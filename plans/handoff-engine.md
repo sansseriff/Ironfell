@@ -87,11 +87,12 @@ Every checkpoint records the phase's **measured** net lines (`git diff --shortst
 Why: `EN-9` and `EN-10` flattened every per-frame row but accepted several per-event passes one at a time, while the user was away, and built some indexes by hand. The user wants one consistent way of avoiding whole-document passes (engine spec §4.4) and the document eventually loaded in part (`EN-11`), where any pass left becomes a full load.
 
 1. **The rule in code.**
-   - Move `Document::root_names`/`root_types` into `ScopedIndexes` as keyed entries (`Key::Roots` stays the dependency), deleting their own rollback and invariant code.
-   - Do the same for `Reactive::violated` and `Clusters::names` where they are structural, or say why they are graph state.
+   - **Done (2026-11-28); corrected on reading:** `Document::root_names`/`root_types` are not private maps. They are members of `Document`'s derived indexes (with `by_type`, `by_facet`, `by_source`, `by_target`), kept by its mutators, restored by its journal and checked by `check_invariants`, so they stay. The one gap: a root renamed did not touch `Key::Roots`, so a reader asking for a name no root had yet was not told when a root took it. `renote_root` now notes it (canary in `tree.rs`).
+   - `Reactive::violated` and `Clusters::names` are graph state (cached results of cells), not document indexes; they stay with the graph.
    - The spatial scene's maps (`by_root`, `shown_in`, `listed`) stay host-side, but keyed by root and updated from `Changes` only.
    - Audit the ~78 unscoped `nodes_of_type`/`nodes_with` callers: each becomes scoped (§4.4, kinds 1–3) or joins the named list with a reason.
-2. **A reverse-reference index:** for each node, the `Ref` leaves that name it (`Key::RefsTo(n)`), kept at the write choke points. First users: `fire` (an `on.node`'s target finds its listeners) and `inspect` (what names a node through a `Ref` leaf, for its completeness).
+2. **Clicks and hover — done (2026-11-28).** `on.node` is deleted (schema 17; the user agreed): an action listens on its parent, so `handlers` and `hover_listeners` find actions among the `on` nodes of the clicked node's own root (`nodes_of_type_in`). Hover had the same whole-document scan on **every pointer move**, not only clicks. The probe's `fire` row is flat and a `hover` row is new.
+   - **Deferred, the user's request: a doubly indexed reference system.** A `Ref` leaf (an instance's definition, an override's target, a future "listen elsewhere" action) is indexed only forwards. When a feature needs "what refers to this node" (listening on another node, `inspect`'s completeness over `Ref` leaves), build it once for every `Ref` leaf: `Document`'s derived indexes for authored nodes and `ScopedIndexes` for derived ones, noting `Key::RefsTo(n)` (engine spec §4.4). Not before a feature needs it.
 3. **The accepted passes:**
 
    | Pass | Fix |
@@ -99,9 +100,9 @@ Why: `EN-9` and `EN-10` flattened every per-frame row but accepted several per-e
    | `fire` finds listeners by type | the reverse-reference index |
    | A theme switch rechecks every colour-token reader | mark them stale through a theme key; they recompute when read, as a hidden page does |
    | Every 3D node has an entity; `render_active_shapes` and `sync_embed_cameras` pass over them every frame | entities only for shown compositions, per root, as 2D |
-   | The timeline plan lists every clip and machine | **Decided (user, 2026-11-26):** the timeline shows the focused composition's clips and machines only, found per root. Its per-composition playhead is `EN-20` |
+   | The timeline plan lists every clip and machine | **Done (2026-11-28).** The timeline lists the focused composition's clips and machine lanes, and those of the pages it embeds, transitively (`Store::timeline_items`: the owner index's `clips_by_owner`, `entities_by_owner` and `figures_of_comp`, and `EmbedTopology::shown_from`). The host sets `Store::timeline_focus` from the last view the pointer was over that shows a document page (`timeline_focus_system`). With no focus, the loose roots' (`Owner::Free`). Until `EN-20`, the one playhead's end covers the clips of every composition in demand (`clips_in_demand`) |
    | `view_current` with no scope pulls every page | scoped by `EN-19`'s index read; until then accepted |
-   | `current`'s `exact_all()` fallback | delete |
+   | `current`'s `exact_all()` fallback | **done:** `exact_all` and `settle_live`'s same fallback (wake every cell after four rounds of reads reaching further) are deleted. No test in either suite reached them. A debug build now fails there; a release build keeps what it has |
    | Edit plans copy the store (3.6 → 26 ms at +6) | spike storage that shares structure (persistent maps under `Document`), so a copy costs what the plan changes; fall back to the live-store trial (`EN-10`'s judgment call) if the spike passes +1,500 lines |
 4. **Probe rows:** a click (`fire`), selection, SVG export of a shown page, a theme switch, and `inspect` of an instance part with an override. Save stays a canary until `EN-11`.
 

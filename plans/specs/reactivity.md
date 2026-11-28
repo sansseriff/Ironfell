@@ -402,7 +402,8 @@ Phase 4, state and actions:
   saved, never in undo, and dropped when their node goes (open question 1: they
   reset, as Svelte's do).
 - **`on` nodes** (§5.2): `on.event` is `click`, `press`, `release`, `enter` or `leave`;
-  it listens on its parent, or on `on.node`. An event on a node reaches the nearest
+  it listens on its parent (`on.node` was deleted in `EN-18`: unused, and it made a
+  click scan every `on` node). An event on a node reaches the nearest
   listener at or above it. A write is a `write` facet (`target`, `prop`, default
   `let.value`, `to`, or `verb` `toggle` or `step` with `by`), on the `on` itself or on
   `set` children. All writes read the values from before the action; one firing is

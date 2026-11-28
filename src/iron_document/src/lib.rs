@@ -527,6 +527,9 @@ pub struct StoreCore {
     /// in a previewed order, the dragged item where the pointer holds it.
     /// Session state, never saved; a release commits one `Reorder`.
     layout_preview: Option<layout::Preview>,
+    /// The composition the timeline shows (`EN-18`; the user, 2026-11-26):
+    /// session state, set by the host from the view last used.
+    timeline_focus: Option<NodeId>,
     /// The theme colour tokens resolve for (`set_theme`; palette.rs).
     dark: bool,
     /// Declared transitions in flight (affordances.md §8.2), and what layout
@@ -758,6 +761,7 @@ impl StoreCore {
             machines_unsettled: self.machines_unsettled.clone(),
             contexts: self.contexts.clone(),
             layout_preview: None,
+            timeline_focus: self.timeline_focus,
             dark: self.dark,
             motion: Motion::default(),
             machines: self.machines.clone(),
@@ -936,6 +940,7 @@ impl StoreCore {
             machines_unsettled: None,
             contexts: None,
             layout_preview: None,
+            timeline_focus: None,
             dark: false,
             motion: Motion::default(),
             machines: machine::Player::default(),
@@ -1490,6 +1495,47 @@ impl StoreCore {
         }
         self.resample_running();
         self.settle(SettleMode::Live { clusters: true });
+    }
+
+    /// The composition the timeline shows: its clips and its instances'
+    /// machines, never the whole document's (`EN-18`).
+    pub fn timeline_focus(&self) -> Option<NodeId> {
+        self.timeline_focus.filter(|&c| Tree::of(&self.docs).is_live(c))
+    }
+
+    pub fn set_timeline_focus(&mut self, composition: Option<NodeId>) {
+        self.timeline_focus = composition;
+    }
+
+    /// The clips animating something in `composition` or a page it shows
+    /// through embeds (their own nodes, and the entities they picture), and
+    /// the entities they picture or hold: from the owner index and the embed
+    /// topology, without a pass over the document (`EN-18`). With none,
+    /// what is in no composition (loose roots: `Owner::Free`).
+    pub fn timeline_items(&self, composition: Option<NodeId>) -> (Vec<NodeId>, Vec<NodeId>) {
+        let ix = &self.owner_index;
+        let pages: Vec<NodeId> = composition.map(|c| self.embed_topology.shown_from(c).into_iter().collect()).unwrap_or_default();
+        let homes: Vec<clocks::Owner> = if pages.is_empty() { vec![clocks::Owner::Free] } else { pages.iter().map(|&c| clocks::Owner::Composition(c)).collect() };
+        let pictured: BTreeSet<NodeId> = pages.iter().filter_map(|c| ix.figures_of_comp.get(c)).flatten().copied().collect();
+        let owners: Vec<clocks::Owner> = homes.iter().copied().chain(pictured.iter().map(|&e| clocks::Owner::Entity(e))).collect();
+        let clips: BTreeSet<NodeId> = owners.iter().filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
+        let entities: BTreeSet<NodeId> = pictured.into_iter().chain(homes.iter().filter_map(|h| ix.entities_by_owner.get(h)).flatten().copied()).collect();
+        (clips.into_iter().collect(), entities.into_iter().collect())
+    }
+
+    /// The clips animating something in demand: what the one playhead plays
+    /// until each composition has its own (`EN-20`). Observing everything,
+    /// every clip; else the owners in demand's, never a pass over the
+    /// document (`EN-18`).
+    pub fn clips_in_demand(&self) -> Vec<NodeId> {
+        let ix = &self.owner_index;
+        match &self.demand {
+            None => ix.clip_targets.keys().copied().collect(),
+            Some(owners) => {
+                let set: BTreeSet<NodeId> = owners.iter().chain(std::iter::once(&clocks::Owner::Free)).filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
+                set.into_iter().collect()
+            }
+        }
     }
 
     /// Clips that could not be sampled at the current time, by clip node.
@@ -2562,57 +2608,52 @@ impl StoreCore {
         Ok(())
     }
 
-    /// Every live action for `event`, by the node it listens on: `on.node`
-    /// when set, else its parent.
-    fn listeners(&self, event: &str) -> BTreeMap<NodeId, Vec<NodeId>> {
+    /// The live actions for `event` on `node` and the nodes above it, by
+    /// the node each listens on (its parent), nearest first. Found among
+    /// the `on` nodes of `node`'s own root (`nodes_of_type_in`), never a
+    /// pass over the document's (`EN-18`, engine spec §4.4).
+    fn listeners_above(&self, node: NodeId, event: &str) -> Vec<(NodeId, Vec<NodeId>)> {
+        let doc = Tree::of(&self.docs);
+        let mut chain = Vec::new();
+        let mut at = Some(node);
+        while let Some(n) = at {
+            chain.push(n);
+            at = doc.node(n).and_then(|x| x.parent);
+        }
+        let Some(&root) = chain.last() else { return Vec::new() };
         let ty = TypeId::lookup("on").expect("registered");
         let mut by_node: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
-        for on in Tree::of(&self.docs).nodes_of_type(ty).filter(|&n| Tree::of(&self.docs).is_live(n) && !expand::in_repeat_template(Tree::of(&self.docs), n)) {
-            let Some(f) = Tree::of(&self.docs).get::<facet::On>(on) else { continue };
-            if f.event.constant().and_then(|v| v.as_str()) != Some(event) {
+        for on in doc.nodes_of_type_in(root, ty) {
+            if !doc.is_live(on) || expand::in_repeat_template(doc, on) {
                 continue;
             }
-            let named = f.node.constant().and_then(|v| v.as_ref()).filter(|n| n.raw() != 0);
-            let Some(listens) = named.or_else(|| Tree::of(&self.docs).node(on).and_then(|n| n.parent)) else { continue };
-            by_node.entry(listens).or_default().push(on);
+            if doc.get::<facet::On>(on).and_then(|f| f.event.constant().and_then(|v| v.as_str().map(str::to_owned))).as_deref() != Some(event) {
+                continue;
+            }
+            if let Some(parent) = doc.node(on).and_then(|n| n.parent) {
+                by_node.entry(parent).or_default().push(on);
+            }
         }
-        by_node
+        chain.into_iter().filter_map(|n| by_node.remove(&n).map(|ons| (n, ons))).collect()
     }
 
     /// The `on` nodes that `event` on `node` runs (reactivity.md §5.2): those
     /// of the nearest node at or above `node` that has any for this event,
     /// as a click on a button's label reaches the button. With that node.
     pub fn handlers(&self, node: NodeId, event: &str) -> Option<(NodeId, Vec<NodeId>)> {
-        let mut by_node = self.listeners(event);
-        if by_node.is_empty() {
-            return None;
-        }
-        let mut at = Some(node);
-        while let Some(n) = at {
-            if let Some(found) = by_node.remove(&n) {
-                return Some((n, found));
-            }
-            at = Tree::of(&self.docs).node(n).and_then(|x| x.parent);
-        }
-        None
+        self.listeners_above(node, event).into_iter().next()
     }
 
     /// Every node at or above `node` that listens for the pointer coming
     /// or going (`enter`, `leave`): what the pointer is inside, for a host
     /// to compare from one frame to the next.
     pub fn hover_listeners(&self, node: NodeId) -> Vec<NodeId> {
-        let (enter, leave) = (self.listeners("enter"), self.listeners("leave"));
-        if enter.is_empty() && leave.is_empty() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let mut at = Some(node);
-        while let Some(n) = at {
-            if enter.contains_key(&n) || leave.contains_key(&n) {
-                out.push(n);
-            }
-            at = Tree::of(&self.docs).node(n).and_then(|x| x.parent);
-        }
+        let mut out: Vec<NodeId> = self.listeners_above(node, "enter").into_iter().chain(self.listeners_above(node, "leave")).map(|(n, _)| n).collect();
+        // Nearest first, as the chain from `node` up.
+        let doc = Tree::of(&self.docs);
+        let depth = |n: NodeId| std::iter::successors(Some(n), |&x| doc.node(x).and_then(|y| y.parent)).count();
+        out.sort_by_key(|&n| std::cmp::Reverse(depth(n)));
+        out.dedup();
         out
     }
 
@@ -2705,7 +2746,9 @@ impl StoreCore {
     /// writes have applied.
     #[allow(clippy::type_complexity)]
     fn action_writes(&mut self, listens: NodeId, event: &str) -> Result<Option<(Vec<(Leaf, Value)>, Vec<(Leaf, Value)>, Option<String>, Vec<(NodeId, String)>)>, String> {
-        let Some(actions) = self.listeners(event).remove(&listens) else { return Ok(None) };
+        // `listens`'s own actions: the nearest listeners from it up are its
+        // when it has any.
+        let Some(actions) = self.listeners_above(listens, event).into_iter().next().filter(|(n, _)| *n == listens).map(|(_, ons)| ons) else { return Ok(None) };
         let leaf_of = |f: &str| LeafPath::new(facet::FacetKind::Write, f).expect("declared leaf");
         let mut writes: Vec<(Leaf, Value)> = Vec::new();
         let mut session: Vec<(Leaf, Value)> = Vec::new();
@@ -3409,9 +3452,8 @@ impl StoreCore {
     /// never depends on the viewport). Owners leaving it rest; owners
     /// entering it wake, bringing their behind cells up to date. Costs the
     /// owners that changed, never the hidden document, except after every
-    /// cell was woken (leaving observe-all, or `exact_all`: export and the
-    /// host's whole-document commands, `EN-9`), when every hidden owner
-    /// rests again.
+    /// cell was woken (leaving observe-all), when every hidden owner rests
+    /// again.
     fn sync_demand(&mut self) {
         // An edit plan's clone evaluates everything (`scratch`).
         if self.planning {
@@ -3569,16 +3611,6 @@ impl StoreCore {
         }
     }
 
-    /// Bring every resting cell up to date: export, and the store's rare
-    /// fallback (reads that keep reaching further). Hidden owners rest again at the next demand decision.
-    pub fn exact_all(&mut self) {
-        if self.reactive.wake_all(Tree::of(&self.docs)) {
-            self.settle(SettleMode::Live { clusters: true });
-        }
-        self.demand = None;
-        self.demand_dirty = true;
-    }
-
     /// What follows values that moved outside a transaction, as after a
     /// publish: live solves, then what the store derives. Natives read
     /// through the graph; the store's own code between them reads leaves
@@ -3614,12 +3646,11 @@ impl StoreCore {
                 return;
             }
         }
-        // Reads that keep reaching further: derive from an exact graph;
-        // hidden owners rest again at the next demand decision.
-        self.reactive.wake_all(Tree::of(&self.docs));
-        self.demand = None;
-        self.demand_dirty = true;
-        self.settle_pass(clusters);
+        // Reads that keep reaching further after four rounds: no test
+        // reaches this, and waking the whole document here (as it once did)
+        // is a whole-document pass by the back door (`EN-18`, engine spec
+        // §4.4). A debug build says so; a release one keeps what it has.
+        debug_assert!(false, "settle: reads kept reaching further after four rounds");
     }
 
     fn settle_pass(&mut self, clusters: bool) {
@@ -3777,7 +3808,9 @@ impl StoreCore {
             }
             self.settle(SettleMode::Live { clusters: true });
         }
-        self.exact_all();
+        // As `settle_live`'s: never reached by a test, and no longer a
+        // reason to wake the whole document (`EN-18`).
+        debug_assert!(false, "current: reads kept reaching further after four rounds");
         f(self)
     }
 

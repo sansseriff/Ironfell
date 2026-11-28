@@ -395,6 +395,10 @@ impl Store {
         self.call("pin_state", |s| s.pin_state(pin.clone()))
     }
 
+    pub fn set_timeline_focus(&mut self, composition: Option<NodeId>) {
+        self.call("set_timeline_focus", |s| s.set_timeline_focus(composition))
+    }
+
     pub fn set_inside_open(&mut self, part: NodeId, open: bool) {
         self.call("set_inside_open", |s| s.set_inside_open(part, open))
     }

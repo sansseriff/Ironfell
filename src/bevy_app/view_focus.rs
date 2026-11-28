@@ -249,3 +249,19 @@ pub fn view_focus_system(
     focus.views = next;
     focus.stamp = Some(stamp);
 }
+
+/// The composition the timeline shows (`EN-18`; the user, 2026-11-26): the
+/// last view the pointer was over, when it shows a page of the document
+/// (not the timeline or another session page); before any, the first view
+/// that does. Written only when it changes, so the store is not marked
+/// changed every frame.
+pub fn timeline_focus_system(focus: Res<ViewFocus>, views: Res<PanelViews>, mut store: ResMut<DocumentStore>) {
+    let page = |v: &crate::document_bridge::PanelView| v.composition.filter(|c| !c.is_session());
+    let last = focus.last_panel.as_deref().and_then(|p| views.get(p)).and_then(page);
+    let pick = last.or_else(|| store.0.timeline_focus().is_none().then(|| views.0.iter().find_map(page)).flatten());
+    if let Some(c) = pick
+        && store.0.timeline_focus() != Some(c)
+    {
+        store.0.set_timeline_focus(Some(c));
+    }
+}

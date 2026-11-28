@@ -293,7 +293,16 @@ fn context_reads(s: &StoreCore, doc: Tree<'_>) -> Vec<(NodeId, Vec<(String, Opti
 /// `Store::hover_listeners` of every live node that has any, from the
 /// listeners found once rather than once per node (`EN-17`).
 fn hover_listeners(s: &StoreCore, doc: Tree<'_>, live: &[NodeId]) -> Vec<(NodeId, Vec<NodeId>)> {
-    let listening: BTreeSet<NodeId> = s.listeners("enter").into_keys().chain(s.listeners("leave").into_keys()).collect();
+    // A test oracle: a pass over every `on` node is allowed here (engine
+    // spec §4.4). An action listens on its parent.
+    let _ = s;
+    let on_ty = crate::TypeId::lookup("on").expect("registered");
+    let listening: BTreeSet<NodeId> = doc
+        .nodes_of_type(on_ty)
+        .filter(|&on| doc.is_live(on) && !crate::expand::in_repeat_template(doc, on))
+        .filter(|&on| matches!(doc.get::<crate::facet::On>(on).and_then(|f| f.event.constant().and_then(|v| v.as_str().map(str::to_owned))).as_deref(), Some("enter" | "leave")))
+        .filter_map(|on| doc.node(on).and_then(|n| n.parent))
+        .collect();
     if listening.is_empty() {
         return Vec::new();
     }

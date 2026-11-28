@@ -344,6 +344,28 @@ fn three_pages() -> (Store, [NodeId; 6], Vec<RelationId>) {
     (store, [a, b, hidden, ra, rb, rh], rels)
 }
 
+/// The timeline lists the focused composition's clips only (`EN-18`; the
+/// user, 2026-11-26), found through the owner index: a's clip with a
+/// focused, the hidden page's with it, none with b.
+#[test]
+fn the_timeline_lists_the_focused_composition_s_clips() {
+    let (mut store, [a, b, hidden, ra, _, rh], _) = three_pages();
+    let clock = store.ensure_clock().unwrap();
+    let targets = |s: &Store| iron_document::timeline_view::plan(s, clock, None).objects.iter().map(|o| o.target).collect::<Vec<_>>();
+    store.set_timeline_focus(Some(a));
+    assert_eq!(targets(&store), [ra]);
+    store.set_timeline_focus(Some(hidden));
+    assert_eq!(targets(&store), [rh]);
+    store.set_timeline_focus(Some(b));
+    assert!(targets(&store).is_empty());
+    // b embeds the hidden page: what b shows, b's timeline lists.
+    let e = store.authored().next_id();
+    let mut embed = facet::Embed::default();
+    embed.source = Slot::Const(Value::Ref(hidden));
+    store.apply(tx("embed", vec![Op::Create { id: e, ty: ty("embed"), parent: Some(b), order: OrderKey::after(&OrderKey::first()), facets: vec![embed.wrap(), Transform2d::default().wrap()] }])).unwrap();
+    assert_eq!(targets(&store), [rh]);
+}
+
 /// EN-8c.0 (council 2026-11-24): a running clip that gains a target in
 /// another shown composition keeps that composition live too. Before, the
 /// compositions it animates were recomputed only when the set of running

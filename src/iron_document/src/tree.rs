@@ -1339,6 +1339,13 @@ mod tests {
         assert!(e.contains(&Key::Leaf(Leaf { node: r, path: "transform2d.x".parse().unwrap() })), "{e:?}");
         assert!(s.is_empty(), "set_leaf silenced: {s:?}");
 
+        // A root renamed: readers of `roots_named` (which record `Roots`)
+        // hear of it, also for a name no root had before.
+        let (e, _) = run(&docs, "set_leaf", |d| {
+            let _ = d.set_leaf(b, "name.text".parse().unwrap(), Slot::Const(Value::Str("later".into())));
+        });
+        assert!(e.contains(&Key::Roots), "{e:?}");
+
         let (e, s) = run(&docs, "set_solve", |d| {
             let _ = d.set_solve(Leaf { node: copy, path: "transform2d.x".parse().unwrap() }, Some(Slot::Const(Value::Number(17.0))));
         });

@@ -367,15 +367,19 @@ Every lookup the engine or the host makes is one of four kinds:
    `ScopedIndexes` and recorded as `Key::In` / `Key::With`. The document's roots are
    themselves indexed by name and type (`Key::Roots`).
 3. **From a node already held.** Parent, children, relations either way
-   (`Key::Relations`), a `Ref` leaf's target and, backwards, what refers to a node; the
+   (`Key::Relations`), a `Ref` leaf's target (backwards, what refers to a node, is the deferred doubly indexed reference system, handoff `EN-18` step 2); the
    graph's readers of a leaf; `owners_of_body`. Each is kept by the write choke points.
 4. **From what changed.** Writes note the keys they touch (`Touched`), and only cells that
    read one are redone (§3.1): `ViewDelta`, `publish_delta`, touched spatial scopes.
 
 Because (2) and (3) are recorded keys, a lookup built from them is invalidated by §3.1's
-one rule with no refresh code of its own. **A new index is a new `ScopedIndexes` entry or
-`Key`, journaled with the document**, never a private map with its own maintenance,
-rollback and invariant check. The host's indexes (the spatial scene's) follow the same
+one rule with no refresh code of its own. **An index has one of two homes:** the authored
+`Document`'s derived indexes (children, roots, roots by name and type, nodes by type and
+facet, relations by source and target), kept by its mutators, restored by its journal and
+checked by `check_invariants`; or `ScopedIndexes` (per root, authored and derived nodes
+alike). Either way its lookup notes a `Key` and its writes touch it. Never a third kind of
+map with its own upkeep. Graph state (`Reactive::violated`, `Clusters::names`) is a
+cached result of cells, not an index of the document, and stays with the graph. The host's indexes (the spatial scene's) follow the same
 shape: keyed by root, updated from `Changes`.
 
 **Allowed whole-document passes** are a short named list, each with why: load, save, a
@@ -410,7 +414,7 @@ server-side SQL index tables):
   load chunks.
 - **Prerequisites:** §4.4 holding everywhere. Any whole-document pass left on an edit,
   click or frame would force a full load, so `EN-18` clears them first. The indexes §4.4
-  keeps (roots by name and type, per-root type and facet sets, reverse references) are
+  keeps (roots by name and type, per-root type and facet sets, and reverse references once built) are
   what the manifest stores, so a lookup answers without loading the chunks it does not
   name. Edits to a partly loaded store load the nodes they touch and their recorded
   reads; that is the hard part `scopes.md` §8 names.
@@ -455,4 +459,4 @@ the engine:
 | E9 | **Cohesion before scaling, scaling before new variation features.** Finish `EN-12`, `EN-13`, and `EN-7` so `Docs::copies` and `regraph` are gone, land Stage 3 scaling (`EN-8`–`EN-10`), then add node inspectability (`EN-14`) and discrete variations (`EN-15`–`EN-16`). |
 | E10 | **No backwards compatibility.** Delete superseded code, rules, facets, and schema paths in the same change; bump `serial::SCHEMA` freely. |
 | E11 | **Legibility, inspectability, and net-LOC discipline.** Every property and driver on a node must be locally inspectable via `inspect(node)` / `<look connections/>`. Any simplification phase that grows net LOC past +1,500 without deleting its target stops and checks in with the user. |
-| E12 | **One lookup rule** (§4.4, user 2026-11-26). Every lookup starts from what is shown or asked, stays within one root, follows a node already held, or follows what changed; a new index is a `ScopedIndexes` entry or `Key`, never a private map. Whole-document passes are a short named list (load, save, export, invariant checks, oracles); trial edits share structure rather than copy the store. |
+| E12 | **One lookup rule** (§4.4, user 2026-11-26). Every lookup starts from what is shown or asked, stays within one root, follows a node already held, or follows what changed; a new index lives in `Document`'s derived indexes or `ScopedIndexes` and notes a `Key`, never a third kind of map. Whole-document passes are a short named list (load, save, export, invariant checks, oracles); trial edits share structure rather than copy the store. |

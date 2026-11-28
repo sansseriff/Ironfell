@@ -174,6 +174,9 @@ fn the_machine_panel_scrubs_retimes_and_lanes_show_state() {
     let (ops, _) = place_ops(&store, &format!(r#"<place def="{def}" in="bench" x="0" y="0"/>"#)).unwrap();
     store.apply(tx("place", ops)).unwrap();
     let clock = store.ensure_clock().unwrap();
+    // The timeline lists the focused composition's (`EN-18`).
+    let bench = store.tree().roots_named("bench")[0];
+    store.set_timeline_focus(Some(bench));
     let plan = timeline_view::plan(&store, clock, None);
     let lane = plan.objects.iter().flat_map(|o| &o.props).find(|p| p.prop == "args.state").expect("a lane");
     assert!(lane.lane);

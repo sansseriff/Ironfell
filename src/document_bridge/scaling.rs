@@ -28,7 +28,6 @@ const SCALING: &[(&str, &str, &str)] = &[
     ("edit plan", "allocations", "accepted (EN-10): an edit plan works on scratch(), an isolated copy of the store, woken (3.6 ms at +0, 26 ms at +6 copies: document_scaling_time)"),
     ("edit plan", "bytes", "accepted (EN-10): an edit plan works on scratch(), an isolated copy of the store, woken (3.6 ms at +0, 26 ms at +6 copies: document_scaling_time)"),
     ("edit plan", "graph.readers", "accepted (EN-10): an edit plan works on scratch(), an isolated copy of the store, woken (3.6 ms at +0, 26 ms at +6 copies: document_scaling_time)"),
-    ("fire", "nodes_of_type", "accepted (EN-10): an on.node may name any node, so a click finds listeners by type (per event, not per frame)"),
     ("place instance", "allocations", "accepted (EN-10): an edit plan works on scratch(), an isolated copy of the store, woken (3.6 ms at +0, 26 ms at +6 copies: document_scaling_time)"),
     ("place instance", "bytes", "accepted (EN-10): an edit plan works on scratch(), an isolated copy of the store, woken (3.6 ms at +0, 26 ms at +6 copies: document_scaling_time)"),
     ("place instance", "graph.readers", "accepted (EN-10): an edit plan works on scratch(), an isolated copy of the store, woken (3.6 ms at +0, 26 ms at +6 copies: document_scaling_time)"),
@@ -373,6 +372,12 @@ fn operations() -> Vec<Operation> {
             c.frame();
             c.apply("n", vec![Op::Set { id: c.n, path: path("let.value"), slot: Slot::Const(Value::Number(3.0)) }]);
             c.frame();
+        }),
+        // The pointer over the button: what it is inside, asked on every
+        // move (`EN-18`: was a pass over every `on` node).
+        op("hover", |c| {
+            let _ = c.store.hover_listeners(c.button);
+            assert!(c.store.listens_for(c.button, "click").is_some());
         }),
         // A shown binding that reads a hidden page brings that page into
         // demand and lets it rest again (council review of EN-8c).

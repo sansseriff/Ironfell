@@ -512,13 +512,13 @@ facets! {
     }
 
     /// An action (reactivity.md §5.2): writes that run when `event` happens
-    /// on `node` (its parent, when unset), or on something inside it. The
+    /// on its parent, or on something inside it. It listens on its parent
+    /// only, so a click finds it in its own root (`EN-18`). The
     /// writes are its own `write` facet and its `set` children, all
     /// computed before any is applied; one firing is one undo step.
     /// `emit` names an event for the host, queued when it fires.
     On / "on" => On {
         event: Enum = Value::Enum("click".to_owned()) => ["click", "press", "release", "enter", "leave", "drag", "wheel"],
-        node: Ref = Value::Ref(crate::id::NodeId::from_raw(0)),
         emit: Str = Value::Str(String::new()),
         // What a `drag` or `wheel` carries, published as it happens: how
         // far the pointer moved since the last event (document px), where

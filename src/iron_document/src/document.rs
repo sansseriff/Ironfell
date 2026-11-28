@@ -369,8 +369,19 @@ impl Document {
     }
 
     /// Bring `root_names` up to date for `id`: in it while `id` is a root
-    /// in the root list with a constant name.
+    /// in the root list with a constant name. A root renamed notes
+    /// `Key::Roots`, which `Tree::roots_named` records, so a reader asking
+    /// for a name no root had yet hears of the root renamed to it (council
+    /// review of `EN-10`, Opus).
     fn renote_root(&mut self, id: NodeId) {
+        let was = self.root_name_of.get(&id).cloned();
+        self.renote_root_in(id);
+        if self.root_name_of.get(&id) != was.as_ref() {
+            self.touched.note(crate::structure::Key::Roots);
+        }
+    }
+
+    fn renote_root_in(&mut self, id: NodeId) {
         if let Some(old) = self.root_name_of.remove(&id)
             && let Some(ids) = self.root_names.get_mut(&old)
         {
@@ -690,8 +701,9 @@ impl Document {
             }
             self.undo(r);
         }
+        // Putting back notes nothing: the transaction's keys are dropped.
         for id in renote {
-            self.renote_root(id);
+            self.renote_root_in(id);
         }
         // Invariants are checked over both documents together, by
         // `Docs::rollback`: a copy's parent is in the other one.

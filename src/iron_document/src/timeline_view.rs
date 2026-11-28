@@ -63,6 +63,8 @@ pub struct Plan {
     /// Inside one transition of a component (machines.md §6, the state
     /// editor), or `None` for the document's clock.
     pub inside: Option<Inside>,
+    /// The composition whose clips it lists (`Store::timeline_focus`).
+    pub focus: Option<NodeId>,
 }
 
 /// The `end` of a plan skipped while hidden: no real plan has it, so the
@@ -228,7 +230,10 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     let doc = store.tree();
     let mut objects: Vec<Object> = Vec::new();
     let mut end: f64 = 0.0;
-    let clips: Vec<NodeId> = doc.nodes_of_type(ty("clip")).filter(|c| !c.is_session() && !c.is_expanded()).collect();
+    // The focused composition's clips and instances, from the owner index
+    // (`EN-18`): never the whole document's.
+    let (clips, entities) = store.timeline_items(store.timeline_focus());
+    let clips: Vec<NodeId> = clips.into_iter().filter(|c| !c.is_session() && !c.is_expanded() && doc.is_live(*c)).collect();
     for &clip in &clips {
         let prop = doc.get::<crate::facet::Clip>(clip).and_then(|c| c.prop.constant()).and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let start = crate::time::start(doc, clip);
@@ -270,7 +275,7 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     }
     // Every instance of a component with states gets a lane, keyed or not,
     // so what state each one is in reads off the timeline (machines.md §6).
-    for e in doc.nodes_of_type(ty("entity")).filter(|&e| !e.is_session() && !e.is_expanded() && doc.is_live(e)) {
+    for e in entities.into_iter().filter(|&e| !e.is_session() && !e.is_expanded() && doc.is_live(e)) {
         let Some(def) = crate::expand::linked_definition(doc, e) else { continue };
         for (_, port) in crate::machine::machines(doc, def) {
             let prop = format!("args.{port}");
@@ -299,7 +304,7 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     // leave the structure alone.
     let seen = t0 + 2400.0 / pps.max(1.0);
     let end = ((end.max(seen) / 5.0).ceil() * 5.0 + 5.0).max(10.0);
-    Plan { clock, objects, end, tick: tick_for(pps), errors, light: false, inside: None }
+    Plan { clock, objects, end, tick: tick_for(pps), errors, light: false, inside: None, focus: store.timeline_focus() }
 }
 
 /// A property's name in a row: `X`, `Opacity`, `Fill`.
@@ -376,7 +381,7 @@ fn inside_plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>, pin: &cra
     let curves = tweens.values().map(|&w| (w, store.resolved(w, LeafPath::new(FacetKind::Tween, "ease").expect("field")).and_then(|v| v.as_str().map(str::to_owned)).filter(|e| !e.trim().is_empty()).unwrap_or_else(|| whole.clone()))).collect();
     let picked = store.selection().into_iter().flat_map(|(n, _)| projected_tweens(doc, n)).filter(|w| tweens.values().any(|x| x == w)).collect();
     let inside = Inside { def: pin.def, machine: pin.machine, from: from.to_owned(), to: to.to_owned(), transition: p.as_ref().map(|p| p.transition), own, secs, open: store.inside_open().clone(), picked, earliest, curves };
-    Plan { clock, objects, end: secs, tick: tick_for(pps), errors: BTreeSet::new(), light: false, inside: Some(inside) }
+    Plan { clock, objects, end: secs, tick: tick_for(pps), errors: BTreeSet::new(), light: false, inside: Some(inside), focus: store.timeline_focus() }
 }
 
 /// Where the document's animation ends, seconds: each clip's last key, or
@@ -385,7 +390,8 @@ fn inside_plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>, pin: &cra
 pub fn clips_end(store: &StoreCore) -> f64 {
     let doc = store.tree();
     let mut end: f64 = 0.0;
-    for clip in doc.nodes_of_type(ty("clip")).filter(|c| !c.is_session() && !c.is_expanded()) {
+    let clips = store.clips_in_demand();
+    for clip in clips.into_iter().filter(|c| !c.is_session() && !c.is_expanded() && doc.is_live(*c)) {
         let prop = doc.get::<crate::facet::Clip>(clip).and_then(|c| c.prop.constant()).and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let start = crate::time::start(doc, clip);
         let keys = crate::time::keys(doc, clip);
@@ -1228,6 +1234,7 @@ pub fn sync_themed(store: &mut Store, last: &mut Option<(NodeId, Plan)>, light: 
         && !store.shows(c)
     {
         lp.light = light;
+        lp.focus = store.timeline_focus();
         lp.end = STALE;
         return Ok(None);
     }

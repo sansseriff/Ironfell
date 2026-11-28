@@ -2084,7 +2084,7 @@ fn every_fidelity_of_the_agent_s_view_is_current() {
         set_let(&mut store, n["$n"], 3.0);
         let (mut woken, _) = resting_bench();
         set_let(&mut woken, n["$n"], 3.0);
-        woken.exact_all();
+        woken.set_observe_all(true);
         if store.view_current(&query).unwrap() != woken.view(&query).unwrap() {
             bad.push(format!("{fidelity:?} scope {scope:?}"));
         }

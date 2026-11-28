@@ -428,6 +428,21 @@ impl EmbedTopology {
         &self.cyclic_embeds
     }
 
+    /// `home` and every composition it shows through embeds, transitively
+    /// (`EN-18`: what a focused page's timeline covers).
+    pub fn shown_from(&self, home: NodeId) -> std::collections::BTreeSet<NodeId> {
+        let mut seen = std::collections::BTreeSet::from([home]);
+        let mut stack = vec![home];
+        while let Some(c) = stack.pop() {
+            for &t in self.comp_targets.get(&c).into_iter().flatten() {
+                if seen.insert(t) {
+                    stack.push(t);
+                }
+            }
+        }
+        seen
+    }
+
     fn edge_reaches(&self, start: NodeId, goal: NodeId, cache: &mut std::collections::HashMap<(NodeId, NodeId), bool>) -> bool {
         if let Some(&ans) = cache.get(&(start, goal)) {
             return ans;

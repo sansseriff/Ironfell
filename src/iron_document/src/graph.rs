@@ -1125,8 +1125,8 @@ impl Reactive {
         true
     }
 
-    /// Wake every resting cell: what export and the store's rare fallbacks
-    /// read from (`Store::exact_all`).
+    /// Wake every resting cell: observe-all, and an edit plan's `scratch()`
+    /// copy (the last until `EN-18`'s structure-sharing store).
     pub(crate) fn wake_all(&mut self, doc: Tree<'_>) -> bool {
         let all: Vec<CellId> = self.unneeded.iter().copied().collect();
         self.wake_cells(doc, all)

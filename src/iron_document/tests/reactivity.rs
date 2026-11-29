@@ -2280,3 +2280,26 @@ fn an_ask_inside_an_ask_reads_current_values() {
     });
     assert_eq!(x, Some(Value::Number(40.0)));
 }
+
+/// A chain of six resting pages, each reading the one before, read through
+/// `Store::current` after its start moved: every hop is brought up to date,
+/// however long the chain (the user, 2026-11-28: rounds were capped at four,
+/// then the whole document was woken).
+#[test]
+fn a_long_chain_of_resting_pages_is_current_when_read() {
+    let mut store = Store::new();
+    let mut xml = String::from("<edit><composition id=\"$shown\" name=\"shown\" dims=\"2d\"/>");
+    for i in 0..6 {
+        let value = if i == 0 { "1".to_owned() } else { format!("{{= $n{}.let.value + 1}}", i - 1) };
+        xml += &format!("<composition id=\"$p{i}\" name=\"p{i}\" dims=\"2d\"><let id=\"$n{i}\" value=\"{value}\"/></composition>");
+    }
+    xml += "</edit>";
+    let plan = iron_document::edit::plan(&store, &xml, None).unwrap_or_else(|f| panic!("{}", f.message()));
+    store.apply(tx("pages", plan.ops)).unwrap();
+    let n = |i: usize| plan.aliases[&format!("$n{i}")];
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: plan.aliases["$shown"], rect: [-1e3, -1e3, 2e3, 2e3], zoom: 1.0 });
+    set_let(&mut store, n(0), 10.0);
+    let last = store.current(|s| s.resolved(n(5), path("let.value")));
+    assert_eq!(last, Some(Value::Number(15.0)));
+}

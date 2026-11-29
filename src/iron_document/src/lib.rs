@@ -3638,19 +3638,27 @@ impl StoreCore {
         }
     }
 
+    /// How many rounds a catch-up may take: each round wakes a resting
+    /// owner that a read reached and that had something stale, so a chain of
+    /// unseen cross-page reads takes one round per hop, and only a genuine
+    /// cycle between owners runs out (user, 2026-11-28: was a fixed four,
+    /// then the whole document woken).
+    fn catch_up_rounds(&self) -> usize {
+        2 * (self.owner_index.compositions.len() + self.owner_index.pictured_by.len() + 1) + 4
+    }
+
     fn settle_live(&mut self, clusters: bool) {
         self.settle_reads();
-        for _ in 0..4 {
+        for _ in 0..self.catch_up_rounds() {
             self.settle_pass(clusters);
             if !self.settle_reads() {
                 return;
             }
         }
-        // Reads that keep reaching further after four rounds: no test
-        // reaches this, and waking the whole document here (as it once did)
-        // is a whole-document pass by the back door (`EN-18`, engine spec
-        // §4.4). A debug build says so; a release one keeps what it has.
-        debug_assert!(false, "settle: reads kept reaching further after four rounds");
+        // Only a cycle between owners gets here (no test does); waking the
+        // whole document, as it once did, is a whole-document pass by the
+        // back door (`EN-18`, engine spec §4.4).
+        debug_assert!(false, "settle: owners kept waking each other");
     }
 
     fn settle_pass(&mut self, clusters: bool) {
@@ -3795,7 +3803,7 @@ impl StoreCore {
         if self.settle_reads() {
             self.settle(SettleMode::Live { clusters: true });
         }
-        for _ in 0..4 {
+        for _ in 0..self.catch_up_rounds() {
             self.reactive.asking(true);
             let out = self.recorded(&mut f);
             self.reactive.asking(false);
@@ -3808,9 +3816,8 @@ impl StoreCore {
             }
             self.settle(SettleMode::Live { clusters: true });
         }
-        // As `settle_live`'s: never reached by a test, and no longer a
-        // reason to wake the whole document (`EN-18`).
-        debug_assert!(false, "current: reads kept reaching further after four rounds");
+        // As `settle_live`'s: only a cycle between owners gets here.
+        debug_assert!(false, "current: owners kept waking each other");
         f(self)
     }
 

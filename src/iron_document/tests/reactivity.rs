@@ -1825,6 +1825,58 @@ fn a_figures_link_made_and_unmade_in_one_transaction_leaves_the_entity_asleep() 
     assert_eq!(acc(&store), 0.0, "still unpictured, still asleep");
 }
 
+/// EN-18 step 5 (council round 1, Sol and Neon): a document variable reads
+/// a formula on a hidden page that reads another variable. Shared is
+/// awake, so what it reads is too, and the end of the chain follows its
+/// start.
+#[test]
+fn a_document_variable_reading_a_hidden_page_follows_its_input() {
+    let (mut store, _, _, n) = split(
+        r#"<let id="$in" name="in" value="3"/>
+        <composition id="$a" name="a" dims="2d"><rect x="0" y="0" w="1" h="1"/></composition>
+        <composition id="$b" name="b" dims="2d"><let id="$mid" name="mid" value="{= $in * 2}"/></composition>
+        <let id="$out" name="out" value="{= $mid + 4}"/>"#,
+    );
+    let out = |s: &Store| s.resolved(n["$out"], path("let.value")).and_then(|v| v.as_f64());
+    assert_eq!(out(&store), Some(10.0));
+    store.apply(tx("in", vec![Op::Set { id: n["$in"], path: path("let.value"), slot: Slot::Const(Value::Number(10.0)) }])).unwrap();
+    assert_eq!(out(&store), Some(24.0));
+}
+
+/// EN-18 step 5 (council round 1, Neon): an entity inside an entity wakes
+/// and sleeps with the outermost one, so a picture of the outer entity on
+/// the shown page runs the inner one's accumulator.
+#[test]
+fn an_entity_inside_a_pictured_entity_runs_with_it() {
+    let mut store = Store::new();
+    let plan = edit::plan(
+        &store,
+        r#"<edit>
+          <library name="library"><definition id="$def" name="d"/></library>
+          <model name="model">
+            <entity id="$e" name="e" instance.def="$def">
+              <entity id="$sub" name="sub" instance.def="$def">
+                <accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/>
+              </entity>
+            </entity>
+          </model>
+          <composition id="$a" name="a" dims="2d"><rect id="$fig" x="0" y="0" w="1" h="1"/></composition>
+          <link rel="figures" from="$fig" to="$e"/>
+        </edit>"#,
+        None,
+    )
+    .unwrap_or_else(|f| panic!("{}", f.message()));
+    store.apply(tx("setup", plan.ops)).unwrap();
+    let n = plan.aliases;
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    for k in 0..=5 {
+        store.advance(k as f64 * 0.1);
+    }
+    let acc = store.resolved(n["$acc"], path("accumulate.value")).and_then(|v| v.as_f64()).unwrap();
+    assert!(acc > 4.0, "the outer entity is pictured on the shown page: its inner entity runs ({acc})");
+}
+
 /// EN-8c.0: undoing a move of a group into a new hidden composition deletes
 /// that composition and moves the group back to the shown page, where it
 /// runs. Before, the old owner was read from the tree after the undo, where

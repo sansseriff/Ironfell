@@ -200,3 +200,32 @@ fn nothing_copyable_is_an_error() {
     assert!(copy::fragment(&s.store, &[s.comp], "here").is_err());
     assert!(copy::fragment(&s.store, &[], "here").is_err());
 }
+
+/// EN-18 step 5 (council round 1): plain text pasted onto the canvas is
+/// made in a scratch page and lifted to the fragment's root, so it pastes.
+#[test]
+fn plain_text_pastes_into_a_page() {
+    let s = scene();
+    let frag = iron_document::text::fragment("hello", [0.0, 0.0]).expect("a text fragment");
+    let pasted = copy::paste(&s.store, &frag, &Placement { parent: Some(s.comp), ..Default::default() }, "here").unwrap();
+    let mut store = s.store;
+    store.apply(tx("paste", pasted.ops)).unwrap();
+    assert_eq!(store.tree().live(pasted.roots[0]).map(|n| n.parent), Some(Some(s.comp)));
+}
+
+/// EN-18 step 5 (council round 1, Sol): an animated shape pasted into a
+/// document with no timeline brings one, since a clip stands only in a
+/// timeline.
+#[test]
+fn an_animated_shape_pasted_into_a_new_document_brings_a_timeline() {
+    let s = scene();
+    let frag = copy::fragment(&s.store, &[s.b], "test").unwrap();
+    assert!(!frag.extras.is_empty(), "its clip comes along");
+    let mut fresh = Store::new();
+    let page = fresh.authored().next_id();
+    fresh.apply(tx("page", vec![copy::scratch_page(page)])).unwrap();
+    let pasted = copy::paste(&fresh, &frag, &Placement { parent: Some(page), ..Default::default() }, "here").unwrap();
+    fresh.apply(tx("paste", pasted.ops)).unwrap_or_else(|e| panic!("{e:?}"));
+    let timeline = ty("timeline");
+    assert_eq!(fresh.tree().nodes().filter(|n| n.is_live() && n.ty == timeline).count(), 1);
+}

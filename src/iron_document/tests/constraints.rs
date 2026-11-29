@@ -680,6 +680,40 @@ fn a_live_solve_is_written_by_the_next_transaction() {
     assert_eq!(store.tree().leaf(n["a"], x).and_then(Slot::constant), Some(&Value::Number(5.0)));
 }
 
+/// EN-18 step 5 (council round 1, Sol): an edit to a document variable that
+/// reaches a hidden page's cluster through another variable is followed
+/// through it, so the cluster is solved in the edit and its saved pose is
+/// what a fully observed store saves.
+#[test]
+fn a_shared_chain_reaching_a_hidden_cluster_solves_it_in_the_edit() {
+    let mut store = Store::new();
+    let [a, b] = store.authored().next_ids(2)[..] else { unreachable!() };
+    let mut c = facet::Composition::default();
+    c.dims = Slot::Const(Value::Enum("2d".into()));
+    store.apply(tx("pages", vec![
+        Op::Create { id: a, ty: ty("composition"), parent: None, order: OrderKey::first(), facets: vec![named("a").wrap(), c.clone().wrap()] },
+        Op::Create { id: b, ty: ty("composition"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![named("b").wrap(), c.wrap()] },
+    ])).unwrap();
+    let lets = markup::ops(r#"<let id="$in" value="0"/>"#, None, OrderKey::after(&OrderKey::after(&OrderKey::first())), store.authored().next_id()).unwrap();
+    let input = lets.named["in"];
+    store.apply(tx("in", lets.ops)).unwrap();
+    let mid = markup::ops(&format!(r#"<let id="$mid" value="{{= {input}.let.value}}"/>"#), None, OrderKey::after(&OrderKey::after(&OrderKey::after(&OrderKey::first()))), store.authored().next_id()).unwrap();
+    let middle = mid.named["mid"];
+    store.apply(tx("mid", mid.ops)).unwrap();
+    let built = markup::ops(&format!(r#"<group id="$g" x="{{= {middle}.let.value}}" y="0"><rect id="$r" x="15" y="0" w="5" h="5"/></group><constraint id="$p" kind="pin" value="0"/>"#), Some(b), OrderKey::first(), store.authored().next_id()).unwrap();
+    let n = built.named;
+    let mut link = constrains(store.authored().next_relation_ids(1)[0], n["p"], n["r"], "a");
+    if let Op::Link { rel } = &mut link {
+        rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+    }
+    store.apply(tx("pin", built.ops.into_iter().chain([link]).collect())).unwrap_or_else(|e| panic!("{e:?}"));
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: a, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    store.apply(tx("move", vec![Op::Set { id: input, path: path("let.value"), slot: num(10.0) }])).unwrap();
+    let x = path("transform2d.x");
+    assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
+}
+
 /// As above, with each operand in a wrapper group and the wrappers swapped
 /// between the parents: the operands are not touched, but their ancestry
 /// is, and the cluster is solved again (RE-5.5's watchers look again on a

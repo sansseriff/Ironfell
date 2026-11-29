@@ -124,7 +124,10 @@ Why: `EN-9` and `EN-10` flattened every per-frame row but accepted several per-e
    - **Units:** `Owner` moved to `demand.rs` as `Unit { Composition, Entity, Shared }`; every entity is a unit; a native that writes nothing belongs to what it reads, so multi-page clusters tie their pages through their watchers. Deleted: `cluster_groups`, `cluster_ties`, the `held` seeds of `compute_active`, `cell_reader_nodes` and rooted islands' always-free case.
    - **Kept, deviating from the plan:** shared edits are still followed leaf by leaf in `solve_reached_clusters` (shared is read by nearly every page, so following it by unit would reach every page); shared nodes are not forbidden from reading pages (narratives must), they pull instead.
    - **Verified:** plain and differential suites (`IRON_ATOMICITY=1 IRON_OWNER_CHECK=1`), the thousand-seed partial-observation run (seeds 0–633 and 635–999; 634 fails as before), the app's tests with the theme rows removed from the scaling probe and no other growth, a WebGL2 build, `smoke.txt` and `timeline.txt` (its expected rows updated for the focused timeline).
-   - **Open:** library templates' repeats make no items (the test migration noticed; templates are not drawn, so this is likely intended, unchecked).
+   - **Library templates' repeats make no items:** intended (library roots are skipped by design; Neon checked).
+   - **Council round 1 fixes (2026-11-29):** a cell's units are the units among the nodes it writes (or, for a watcher, reads), shared only if all are shared (`OwnerIndex::units_of`); a shared cell is awake, so what it reads is too (a document variable reading a hidden page follows its input); an entity's unit is its outermost entity in the model, and entities in the library are shared; a native spanning several units rests once none is in demand (`Store::rests`; `graph::cells_of` lists it under each); a shared edit is followed through shared readers to the units it reaches (`solve_reached_clusters`, any op kind); plain-text paste lays out in a scratch page (`copy::scratch_page`, `copy::lift`); paste makes a missing model or timeline for the entities, connections and clips it brings. Five regression tests.
+   - **Accepted:** cluster watchers stay rooted. A watcher on a hidden page runs only when an operand changes, and an operand of a resting page changes only in a transaction, which solves the cluster in place anyway (option C); un-rooting needs watchers indexed by what they read, which nothing else needs.
+   - **Behaviour change:** an entity no shown page pictures has a paused clock (its machines, accumulators and traces hold) unless something awake reads it (`reactivity::an_entity_sleeps_unless_a_shown_page_pictures_it`).
 
 
 ### EN-14: done (2026-11-26)
@@ -238,6 +241,10 @@ Not covered by the probe's axes (they grow hidden pages, not the shown one):
 ---
 
 ## 6. Council reviews
+
+### 2026-11-29: review of `EN-18` step 5 (`c616fa16`)
+
+Members: Claude Opus 5.5 6.5/10 (first run hit a rate limit, rerun), GPT Sol 6.2 5/10, Gemini 4 Neon (user-requested third member) 6/10, all high effort. Agreed findings, all fixed (step 5's "Council round 1 fixes"): plain-text paste refused; a shared reader of a hidden page stale; shared edits followed one hop; paste into a document without a model or timeline refused; multi-unit natives never resting; nested and library entities as units; `check_demand` rejecting a legal shared read. Plan advice taken: the `EN-18` audit is a table, each caller scoped (§4.4 kinds 1–3) or listed with a reason, no new kind of index; the spatial scene's `Option` scope keys collapse in it; `view_current` is an explicit exception to `EN-18`'s exit until `EN-19`; `EN-20` splits into an engine part (two clocks, clips owned by a composition, schema) and a UI part, with recording live motion a later key and the playhead an entity follows when two pages at different playheads picture it decided with the user first; `EN-16`'s ghosts (a second simulation state) wait on a circuit-breaker check-in; `EN-11` keeps shared roots small, since they always load. Open for the user: Opus and Sol suggest `EN-19` before `EN-20`.
 
 ### 2026-11-26: round 2, round 1's fixes (`33082b2`)
 

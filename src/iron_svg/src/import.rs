@@ -419,11 +419,7 @@ fn fragment(nodes: Vec<INode>, definitions: Vec<INode>, count: usize) -> Result<
     if library.is_some() {
         ids.next();
     }
-    let mut name = iron_document::facet::Name::default();
-    name.text = Slot::Const(Value::Str("scratch".into()));
-    let mut comp = iron_document::facet::Composition::default();
-    comp.dims = Slot::Const(Value::Enum("2d".into()));
-    let mut ops = vec![Op::Create { id: page, ty: TypeId::lookup("composition").expect("registered"), parent: None, order: OrderKey::first(), facets: vec![name.wrap(), comp.wrap()] }];
+    let mut ops = vec![iron_document::copy::scratch_page(page)];
     fn create(n: INode, parent: Option<NodeId>, order: OrderKey, defs: &[NodeId], ids: &mut impl Iterator<Item = NodeId>, ops: &mut Vec<Op>) -> NodeId {
         let id = ids.next().expect("counted");
         let ty = TypeId::lookup(n.ty).expect("registered type");

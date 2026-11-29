@@ -870,11 +870,7 @@ pub fn fragment(rows: Vec<Vec<String>>, centre: [f64; 2]) -> Result<crate::copy:
     let tx = |ops| TransactionInput { label: "paste table".into(), actor: Actor::System, ts: 0, idempotency_key: None, ops, exact: false };
     // Laid out in a scratch page, then copied out of it.
     let page = store.authored().next_ids(1)[0];
-    let mut name = crate::facet::Name::default();
-    name.text = Slot::Const(Value::Str("scratch".into()));
-    let mut comp = crate::facet::Composition::default();
-    comp.dims = Slot::Const(Value::Enum("2d".into()));
-    store.apply(tx(vec![Op::Create { id: page, ty: crate::TypeId::lookup("composition").expect("registered"), parent: None, order: OrderKey::first(), facets: vec![name.wrap(), comp.wrap()] }])).map_err(|e| format!("the scratch page did not apply: {e:?}"))?;
+    store.apply(tx(vec![crate::copy::scratch_page(page)])).map_err(|e| format!("the scratch page did not apply: {e:?}"))?;
     let (ops, table) = create_ops(store.tree(), Some(page), OrderKey::first(), [0.0, 0.0], &spec)?;
     store.apply(tx(ops)).map_err(|e| format!("the table did not apply: {e:?}"))?;
     // Laid out now: centre it by its size.

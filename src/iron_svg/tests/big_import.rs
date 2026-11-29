@@ -39,8 +39,11 @@ fn big_import() {
     drop(copy);
     // The drop's paste, as `<import-svg>` (iron_document::edit) makes it.
     let mut store = iron_document::Store::new();
+    let page = store.authored().next_id();
+    store.apply(iron_document::TransactionInput { label: "page".into(), actor: iron_document::Actor::Human, ts: 0, idempotency_key: None, ops: vec![iron_document::copy::scratch_page(page)], exact: false }).expect("page");
     let t = Instant::now();
-    let pasted = iron_document::copy::paste(&store, &imported.fragment, &Default::default(), "import").expect("pastes");
+    let place = iron_document::copy::Placement { parent: Some(page), ..Default::default() };
+    let pasted = iron_document::copy::paste(&store, &imported.fragment, &place, "import").expect("pastes");
     let input = iron_document::TransactionInput { label: "import SVG".into(), actor: iron_document::Actor::Human, ts: 0, idempotency_key: None, ops: pasted.ops, exact: false };
     store.apply(input).expect("applies");
     println!("paste and apply {:?}: {} live nodes; rss {:.0} MB", t.elapsed(), store.tree().nodes().filter(|n| n.is_live()).count(), rss_mb());

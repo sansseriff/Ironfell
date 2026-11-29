@@ -149,6 +149,16 @@ fn top_of_type(doc: Tree<'_>, name: &str) -> Option<NodeId> {
     }
 }
 
+/// The page a fragment made in a scratch store is laid out in, as node
+/// `id` (nothing stands outside a page); [`lift`] takes it away again.
+pub fn scratch_page(id: NodeId) -> Op {
+    let mut name = crate::facet::Name::default();
+    name.text = crate::Slot::Const(crate::Value::Str("scratch".into()));
+    let mut comp = crate::facet::Composition::default();
+    comp.dims = crate::Slot::Const(crate::Value::Enum("2d".into()));
+    Op::Create { id, ty: ty("composition"), parent: None, order: OrderKey::first(), facets: vec![crate::LeafStruct::wrap(name), crate::LeafStruct::wrap(comp)] }
+}
+
 /// A fragment's document made in a scratch store (an SVG import, a pasted
 /// table): nothing stands outside a page, so its content was laid out in
 /// the scratch page `page`; here it stands at the root, as a copy's does,
@@ -376,12 +386,22 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
         create.push(r);
         create.extend(frag.doc.descendants(r));
     }
-    // Definitions an SVG import brought go in the library, made if missing.
+    // Extras go in their root (definitions in the library, entities and
+    // connections in the model, clips in a timeline), made if missing:
+    // nothing stands outside one.
+    let extra_types: BTreeSet<&str> = frag.extras.iter().map(|&e| type_name(Tree::authored_only(&frag.doc), e)).collect();
+    let wants_model = extra_types.contains("entity") || extra_types.contains("connection");
     let library = top_of_type(doc, "library");
-    let needs_library = library.is_none() && frag.extras.iter().any(|&e| type_name(Tree::authored_only(&frag.doc), e) == "definition");
-    let mut ids = doc.next_ids(create.len() + usize::from(needs_library));
+    let model = if wants_model { composition::model_root(doc) } else { None };
+    let timeline = if extra_types.contains("clip") { doc.nodes_of_type(ty("timeline")).next() } else { None };
+    let needs_library = library.is_none() && extra_types.contains("definition");
+    let needs_model = model.is_none() && wants_model;
+    let needs_timeline = timeline.is_none() && extra_types.contains("clip");
+    let mut ids = doc.next_ids(create.len() + usize::from(needs_library) + usize::from(needs_model) + usize::from(needs_timeline));
     let made_library = needs_library.then(|| ids.remove(0));
-    let library = library.or(made_library);
+    let made_model = needs_model.then(|| ids.remove(0));
+    let made_timeline = needs_timeline.then(|| ids.remove(0));
+    let (library, model, timeline) = (library.or(made_library), model.or(made_model), timeline.or(made_timeline));
     let map: BTreeMap<NodeId, NodeId> = create.iter().copied().zip(ids.iter().copied()).collect();
     // A copied node, or an expanded node of a copied instance: the paste's.
     let follow = |n: NodeId| -> Option<NodeId> { map.get(&n).copied().or_else(|| n.expanded_parts().and_then(|(owner, local)| map.get(&owner).and_then(|&o| NodeId::expanded(o, local)))) };
@@ -400,8 +420,15 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
     let offset = Affine2::translate(place.offset[0], place.offset[1]);
     let mut last_key: BTreeMap<Option<NodeId>, OrderKey> = BTreeMap::new();
     let mut ops = Vec::new();
-    if let Some(lib) = made_library {
-        ops.push(Op::Create { id: lib, ty: ty("library"), parent: None, order: key_last(doc, None), facets: vec![] });
+    let mut root_key: Option<OrderKey> = None;
+    for (made, kind) in [(made_library, "library"), (made_model, "model"), (made_timeline, "timeline")] {
+        if let Some(id) = made {
+            let root_key = root_key.insert(root_key.as_ref().map_or_else(|| key_last(doc, None), OrderKey::after));
+            let mut name = crate::facet::Name::default();
+            name.text = crate::Slot::Const(crate::Value::Str(kind.into()));
+            let facets = if kind == "library" { vec![] } else { vec![crate::LeafStruct::wrap(name)] };
+            ops.push(Op::Create { id, ty: ty(kind), parent: None, order: root_key.clone(), facets });
+        }
     }
     for &old in &create {
         let node = frag.doc.node(old).expect("fragment node");
@@ -432,9 +459,9 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
                 // Elsewhere: an entity or connection goes in the model, a
                 // clip in the first timeline, a constraint with the roots.
                 let parent = match node.ty.name() {
-                    "entity" | "connection" => composition::model_root(doc),
+                    "entity" | "connection" => model,
                     "definition" => library,
-                    "clip" => doc.nodes_of_type(ty("timeline")).next(),
+                    "clip" => timeline,
                     _ => place.parent,
                 };
                 let k = match last_key.get(&parent) {

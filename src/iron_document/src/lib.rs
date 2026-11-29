@@ -573,7 +573,7 @@ pub struct StoreCore {
     /// presence stepper visits each frame (DS-2), not every repeat.
     presence_moving: BTreeSet<NodeId>,
     presence_at: Option<f64>,
-    /// Each composition's and pictured entity's clock, which the gate
+    /// Each composition's and entity's clock, which the gate
     /// pauses while nothing shows or reads it (clocks.rs).
     clocks: clocks::Clocks,
     /// Incremental owner & cross-owner read index (`EN-8b`).
@@ -587,9 +587,9 @@ pub struct StoreCore {
     gate_mode_switched: bool,
     /// True once `sync_gate` has run at least once.
     gate_initialized: bool,
-    /// Newly created compositions or newly pictured entities not yet gated.
+    /// Newly created compositions or entities not yet gated.
     new_owners: BTreeSet<demand::Unit>,
-    /// Cells whose owner changed (pictured/unpictured entity or cross-owner reparent).
+    /// Cells whose unit changed (an entity made or gone, or a reparent across units).
     owner_dirty_cells: BTreeSet<graph::CellId>,
     /// The host time of the last `advance`: the playhead player's step.
     advanced_at: Option<f64>,
@@ -1087,7 +1087,7 @@ impl StoreCore {
         let c = solve::assemble_clusters(entries, problems);
         self.clusters_rev = Some(rev);
         if c != self.clusters {
-            // Clusters hold their owners in demand.
+            // Which units hold clusters changed (`solve_reached_clusters`).
             self.demand_dirty = true;
             self.held_owners = None;
             // `committed` names current clusters only: `resolve_clusters_live`
@@ -3456,10 +3456,10 @@ impl StoreCore {
     }
 
     /// Decide which owners' cells are evaluated (engine spec §4.1, `EN-8c`):
-    /// the closure, over cross-owner reads and `Figures`, of the free owner,
-    /// every shown composition, `run = always` compositions and the owners
-    /// of constraint clusters (they write the document, so saved content
-    /// never depends on the viewport). Owners leaving it rest; owners
+    /// the closure, over cross-unit reads and `Figures`, of shared nodes,
+    /// every shown composition and `run = always` compositions (`demand.rs`;
+    /// a resting cluster is solved by the transaction that reaches it, so
+    /// saved content never depends on the viewport). Owners leaving it rest; owners
     /// entering it wake, bringing their behind cells up to date. Costs the
     /// owners that changed, never the hidden document, except after every
     /// cell was woken (leaving observe-all), when every hidden owner rests
@@ -3498,7 +3498,10 @@ impl StoreCore {
             // An owner made outside demand rests from the start.
             (Some(old), Some(new)) => (old.difference(new).chain(self.new_owners.iter().filter(|o| !new.contains(o))).copied().collect(), new.difference(old).copied().collect()),
         };
-        let rest_cells: Vec<graph::CellId> = rest.iter().flat_map(|&o| self.cells_of_owner(o)).collect();
+        let rest_cells: Vec<graph::CellId> = match &next {
+            Some(d) => rest.iter().flat_map(|&o| self.cells_of_owner(o)).filter(|&c| self.rests(c, d)).collect(),
+            None => Vec::new(),
+        };
         let wake_cells: Vec<graph::CellId> = wake.iter().flat_map(|&o| self.cells_of_owner(o)).collect();
         // Clips follow what is shown, not what runs on time: one is sampled
         // at the playhead while a page in demand holds a target of it, an
@@ -3553,7 +3556,7 @@ impl StoreCore {
                 graph::CellId::Native(k) => self.clusters.names(k.node()),
             }) {
                 self.held_owners = None;
-                }
+            }
             self.demand_dirty = true;
         }
         edge_cells.extend(moved);
@@ -3573,8 +3576,17 @@ impl StoreCore {
         }
     }
 
-    /// The cells of owner `o`: its nodes' leaves and the natives that write
-    /// only them. The free owner never rests.
+    /// Whether cell `c` rests under `demand` (`demand.rs`, rule 3): a leaf
+    /// with its unit; a native once none of the units it writes is in demand.
+    fn rests(&self, c: graph::CellId, demand: &BTreeSet<demand::Unit>) -> bool {
+        match c {
+            graph::CellId::Leaf(_) => true,
+            graph::CellId::Native(_) => !self.owner_index.units_of(Tree::of(&self.docs), &self.reactive.cell_nodes(c)).iter().any(|u| demand.contains(u)),
+        }
+    }
+
+    /// The cells of unit `o`: its nodes' leaves and the natives that write
+    /// them (one writing several units is each one's). Shared never rests.
     fn cells_of_owner(&self, o: demand::Unit) -> Vec<graph::CellId> {
         let doc = Tree::of(&self.docs);
         let top = match o {
@@ -3596,13 +3608,14 @@ impl StoreCore {
         let doc = Tree::of(&self.docs);
         let (mut rest, mut wake) = (Vec::new(), Vec::new());
         for c in cells {
-            // A native writing to more than one owner rests with none
-            // (`cells_of`).
-            let owners: BTreeSet<demand::Unit> = self.reactive.cell_nodes(c).into_iter().filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
-            match owners.first() {
-                None => {}
-                Some(o) if owners.len() == 1 && !demand.contains(o) => rest.push(c),
-                Some(_) => wake.push(c),
+            let units = self.owner_index.units_of(doc, &self.reactive.cell_nodes(c));
+            if units.is_empty() {
+                continue;
+            }
+            if units.iter().any(|u| demand.contains(u)) {
+                wake.push(c);
+            } else {
+                rest.push(c);
             }
         }
         self.reactive.rest(rest);
@@ -3803,20 +3816,32 @@ impl StoreCore {
         // Shared nodes are read by nearly every page (the palette), so what
         // an edit changed there is followed to its direct readers, leaf by
         // leaf.
+        // A shared reader passes it on (a document variable reading
+        // another), until the chain reaches units.
         if touched.remove(&demand::Unit::Shared) {
+            let mut seen: BTreeSet<graph::CellId> = BTreeSet::new();
+            let mut stack: Vec<graph::CellId> = Vec::new();
             for op in ops {
-                if let Op::Set { id, path, .. } = op
-                    && self.owner_index.owner_of(doc, *id) == demand::Unit::Shared
-                {
-                    for c in self.reactive.readers_of_leaf(Leaf { node: *id, path: *path }) {
-                        let n = match c {
-                            graph::CellId::Leaf(l) => l.node,
-                            graph::CellId::Native(k) => k.node(),
-                        };
-                        if doc.is_live(n) {
-                            touched.insert(self.owner_index.owner_of(doc, n));
-                        }
+                let id = match op {
+                    Op::Create { id, .. } | Op::Delete { id } | Op::AddFacet { id, .. } | Op::RemoveFacet { id, .. } | Op::Set { id, .. } | Op::Reorder { id, .. } | Op::Reparent { id, .. } => *id,
+                    Op::Solve { leaf, .. } => leaf.node,
+                    Op::Link { .. } | Op::Unlink { .. } => continue,
+                };
+                if doc.is_live(id) && self.owner_index.owner_of(doc, id) == demand::Unit::Shared {
+                    stack.extend(self.reactive.readers_of_node(id));
+                }
+            }
+            while let Some(c) = stack.pop() {
+                if !seen.insert(c) {
+                    continue;
+                }
+                let units = self.owner_index.units_of(doc, &self.reactive.cell_nodes(c));
+                if units == [demand::Unit::Shared] {
+                    for l in self.reactive.cell_writes(c) {
+                        stack.extend(self.reactive.readers_of_leaf(l));
                     }
+                } else {
+                    touched.extend(units);
                 }
             }
             touched.remove(&demand::Unit::Shared);
@@ -4339,7 +4364,7 @@ impl StoreCore {
             return;
         };
         let out: Vec<demand::Unit> = self.owner_index.all_units().filter(|o| !demand.contains(o)).collect();
-        let (resting, expected, edges_pending) = self.reactive.resting_state(out.iter().flat_map(|&o| self.cells_of_owner(o)).collect());
+        let (resting, expected, edges_pending) = self.reactive.resting_state(out.iter().flat_map(|&o| self.cells_of_owner(o)).filter(|&c| self.rests(c, demand)).collect());
         if edges_pending {
             return;
         }
@@ -4355,7 +4380,7 @@ impl StoreCore {
         // A rooted native (layout, repeats) of a resting page runs from what
         // its cells held when it rested; one of a page in demand never reads
         // a resting cell.
-        let in_demand = |c: graph::CellId| self.reactive.cell_home(c).into_iter().filter(|&n| doc.is_live(n)).any(|n| demand.contains(&self.owner_index.owner_of(doc, n)));
+        let in_demand = |c: graph::CellId| self.owner_index.units_of(doc, &self.reactive.cell_home(c)).iter().any(|u| demand.contains(u));
         let reads: Vec<_> = self.reactive.awake_reading_resting().into_iter().filter(|&(c, _, rooted)| !rooted || in_demand(c)).collect();
         assert!(reads.is_empty(), "awake cells read resting ones: {:?}", reads.iter().map(|(c, d, _)| (what(&c), what(&d))).collect::<Vec<_>>());
     }

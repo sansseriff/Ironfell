@@ -135,7 +135,7 @@ pub fn fragment(text: &str, centre: [f64; 2]) -> Result<crate::copy::Fragment, S
     let text = text.trim_end_matches('\n');
     let l = iron_text::engine().layout(text, &TextStyle::default(), &[], None);
     let mut store = StoreCore::new();
-    let id = store.authored().next_ids(1)[0];
+    let [page, id] = store.authored().next_ids(2)[..] else { unreachable!("two ids") };
     let mut t = Transform2d::default();
     t.x = Slot::Const(Value::Number((centre[0] - l.width * 0.5).round()));
     t.y = Slot::Const(Value::Number((centre[1] - l.height * 0.5).round()));
@@ -146,12 +146,12 @@ pub fn fragment(text: &str, centre: [f64; 2]) -> Result<crate::copy::Fragment, S
     let mut name = Name::default();
     let first_line: String = text.lines().next().unwrap_or("").chars().take(40).collect();
     name.text = Slot::Const(Value::Str(if first_line.is_empty() { "Text".into() } else { first_line }));
-    let ops = vec![Op::Create { id, ty: TypeId::lookup("text").expect("registered"), parent: None, order: OrderKey::first(), facets: vec![t.wrap(), body.wrap(), Font::default().wrap(), fill.wrap(), name.wrap()] }];
+    let ops = vec![crate::copy::scratch_page(page), Op::Create { id, ty: TypeId::lookup("text").expect("registered"), parent: Some(page), order: OrderKey::first(), facets: vec![t.wrap(), body.wrap(), Font::default().wrap(), fill.wrap(), name.wrap()] }];
     store
         .apply(TransactionInput { label: "paste text".into(), actor: Actor::System, ts: 0, idempotency_key: None, ops, exact: false })
         .map_err(|e| format!("the text did not apply: {e:?}"))?;
     Ok(crate::copy::Fragment {
-        doc: store.authored().clone(),
+        doc: crate::copy::lift(store.authored(), page),
         roots: vec![id],
         extras: Vec::new(),
         homes: BTreeMap::from([(id, (None, OrderKey::first()))]),

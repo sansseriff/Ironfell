@@ -1118,12 +1118,9 @@ impl Reactive {
             out.extend(self.nodes.range(first_leaf(n)..).map(|(l, _)| *l).take_while(|l| l.node == n).map(CellId::Leaf));
             natives.extend(self.owned.range(first_leaf(n)..).take_while(|(l, _)| l.node == n).map(|(_, k)| *k));
         }
-        for k in natives {
-            let of = self.cell_nodes(CellId::Native(k));
-            if !of.is_empty() && of.iter().all(|n| nodes.contains(n)) {
-                out.push(CellId::Native(k));
-            }
-        }
+        // A native writing into several units is each one's: the caller
+        // rests it only once none of them is in demand (`Store::rests`).
+        out.extend(natives.into_iter().map(CellId::Native));
         out
     }
 
@@ -1439,6 +1436,23 @@ impl Reactive {
 
     /// The cells that read `leaf`: bindings and engine computations
     /// (`inspect`, `EN-14`).
+    /// The cells that read any leaf of `node`.
+    pub(crate) fn readers_of_node(&self, node: NodeId) -> Vec<CellId> {
+        let mut out: BTreeSet<CellId> = BTreeSet::new();
+        for (_, ds) in self.dependents.range(first_leaf(node)..).take_while(|(l, _)| l.node == node) {
+            out.extend(ds.iter().copied());
+        }
+        out.into_iter().collect()
+    }
+
+    /// The leaves cell `c` writes: a binding's own leaf, a native's outputs.
+    pub(crate) fn cell_writes(&self, c: CellId) -> Vec<Leaf> {
+        match c {
+            CellId::Leaf(l) => vec![l],
+            CellId::Native(k) => self.natives.get(&k).map(|n| n.rule.outputs().iter().copied().collect()).unwrap_or_default(),
+        }
+    }
+
     pub(crate) fn readers_of_leaf(&self, leaf: Leaf) -> Vec<CellId> {
         self.dependents.get(&leaf).map(|d| d.iter().copied().collect()).unwrap_or_default()
     }

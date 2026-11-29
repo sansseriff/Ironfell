@@ -124,26 +124,31 @@ fn pictured_in(doc: Tree<'_>, n: NodeId) -> BTreeSet<NodeId> {
 /// `n`'s owner, read through `doc` so a recording tree notes what decides it:
 /// its composition root, else its nearest entity, else shared.
 fn owner_through(doc: Tree<'_>, n: NodeId) -> Unit {
-    let comp_ty = TypeId::lookup("composition").expect("registered");
-    let entity_ty = TypeId::lookup("entity").expect("registered");
-    let mut chain: Vec<NodeId> = Vec::new();
-    let mut top = None;
+    unit_by_walk(doc, n)
+}
+
+/// `n`'s unit by a walk to its root (`demand.rs`, rule 1): its composition;
+/// else, in the model, its outermost entity (an entity's parts and the
+/// entities inside it wake and sleep with it); else shared (the library's
+/// definitions and their template entities included).
+fn unit_by_walk(doc: Tree<'_>, n: NodeId) -> Unit {
+    let (comp_ty, entity_ty, model_ty) = (TypeId::lookup("composition").expect("registered"), TypeId::lookup("entity").expect("registered"), TypeId::lookup("model").expect("registered"));
+    let mut outer = None;
     let mut cur = Some(n);
     while let Some(x) = cur.and_then(|c| doc.live(c)) {
-        chain.push(x.id);
-        top = Some(x.ty);
+        if x.ty == comp_ty {
+            return Unit::Composition(x.id);
+        }
+        if x.ty == entity_ty {
+            outer = Some(x.id);
+        }
+        if x.parent.is_none() {
+            return match outer {
+                Some(e) if x.ty == model_ty => Unit::Entity(e),
+                _ => Unit::Shared,
+            };
+        }
         cur = x.parent;
-    }
-    if top == Some(comp_ty) {
-        return Unit::Composition(*chain.last().expect("a live node"));
-    }
-    for &a in &chain {
-        if doc.live(a).is_some_and(|x| x.ty == comp_ty) {
-            return Unit::Composition(a);
-        }
-        if doc.live(a).is_some_and(|x| x.ty == entity_ty) {
-            return Unit::Entity(a);
-        }
     }
     Unit::Shared
 }
@@ -443,8 +448,8 @@ impl OwnerIndex {
             && self.animates_on_target == other.animates_on_target
     }
 
-    /// O(1) ownership lookup for a live node (via `root_of` for compositions,
-    /// and a short parent walk outside compositions for pictured entities).
+    /// A live node's unit: O(1) via `root_of` for compositions, else a walk
+    /// to its root ([`unit_by_walk`]).
     pub(crate) fn owner_of(&self, doc: Tree<'_>, node: NodeId) -> Unit {
         if let Some(root) = doc.root_of(node)
             && self.compositions.contains(&root)
@@ -454,24 +459,33 @@ impl OwnerIndex {
         if self.entity_owner.is_empty() && self.compositions.is_empty() {
             return Unit::Shared;
         }
-        let (comp_ty, entity_ty) = (TypeId::lookup("composition").expect("registered"), TypeId::lookup("entity").expect("registered"));
-        let mut cur = Some(node);
-        while let Some(n) = cur.and_then(|c| doc.live(c)) {
-            if n.ty == comp_ty {
-                return Unit::Composition(n.id);
-            }
-            if n.ty == entity_ty {
-                return Unit::Entity(n.id);
-            }
-            cur = n.parent;
-        }
-        Unit::Shared
+        unit_by_walk(doc, node)
     }
 
     /// Every currently-pausable clock key (live compositions and entities
     /// outside them). Used only on the `observe_all: true -> false` mode switch.
     pub(crate) fn all_clock_keys(&self) -> Vec<NodeId> {
         self.all_units().filter_map(Unit::clock_key).collect()
+    }
+
+    /// The units a cell on `nodes` belongs to (`demand.rs`, rule 3): the
+    /// units among them, or shared if they are all shared. A computation
+    /// that touches a unit and something shared (a watcher reading a page
+    /// and a model wire) wakes and sleeps with the unit.
+    pub(crate) fn units_of(&self, doc: Tree<'_>, nodes: &[NodeId]) -> Vec<Unit> {
+        let mut out: Vec<Unit> = Vec::new();
+        let mut shared = false;
+        for &n in nodes.iter().filter(|&&n| doc.is_live(n)) {
+            match self.owner_of(doc, n) {
+                Unit::Shared => shared = true,
+                u if !out.contains(&u) => out.push(u),
+                _ => {}
+            }
+        }
+        if out.is_empty() && shared {
+            out.push(Unit::Shared);
+        }
+        out
     }
 
     /// Every unit: live compositions and entities outside them.
@@ -558,14 +572,9 @@ impl OwnerIndex {
         if !reactive.cell_exists(cell) {
             return topology_changed;
         }
-        // What a shared cell reads keeps nothing awake (`demand.rs`, rule 1).
-        let mut reader_owners: Vec<Unit> = Vec::new();
-        for n in reactive.cell_nodes(cell) {
-            let o = self.owner_of(doc, n);
-            if o != Unit::Shared && !reader_owners.contains(&o) {
-                reader_owners.push(o);
-            }
-        }
+        // A shared cell (one that writes no unit) is always awake, so what
+        // it reads is awake too (`demand.rs`, rule 2).
+        let reader_owners = self.units_of(doc, &reactive.cell_nodes(cell));
         let reads = reactive.cell_read_leaves(cell);
         let mut new_edges: Vec<(Unit, Unit)> = Vec::new();
         for l in reads {
@@ -607,8 +616,9 @@ impl OwnerIndex {
         let mut active: BTreeSet<Unit> = BTreeSet::new();
         let mut queue: VecDeque<Unit> = VecDeque::new();
 
-        // Shared nodes are always evaluated; they read no unit awake.
+        // Shared nodes are always evaluated, and what they read with them.
         active.insert(Unit::Shared);
+        queue.push_back(Unit::Shared);
 
         // Shown compositions; for clocks, only those an open path reaches.
         // What an `on_demand` composition is the only window onto pauses

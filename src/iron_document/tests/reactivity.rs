@@ -2284,7 +2284,9 @@ fn an_ask_inside_an_ask_reads_current_values() {
 /// A chain of six resting pages, each reading the one before, read through
 /// `Store::current` after its start moved: every hop is brought up to date,
 /// however long the chain (the user, 2026-11-28: rounds were capped at four,
-/// then the whole document was woken).
+/// then the whole document was woken). `current` is the store's own, so
+/// plain builds only, as the agent's-view test above.
+#[cfg(not(feature = "differential"))]
 #[test]
 fn a_long_chain_of_resting_pages_is_current_when_read() {
     let mut store = Store::new();

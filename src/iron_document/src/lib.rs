@@ -485,6 +485,10 @@ struct Run {
     copy_drivers: Vec<solve::Driver>,
 }
 
+/// Rounds a catch-up may take: each is one resting page a read reached
+/// that could not be predicted (the user, 2026-11-28).
+const CATCH_UP_ROUNDS: usize = 4;
+
 pub struct StoreCore {
     /// The authored document plus lean lexical virtual views (`EN-13`).
     docs: tree::Docs,
@@ -527,6 +531,8 @@ pub struct StoreCore {
     /// in a previewed order, the dragged item where the pointer holds it.
     /// Session state, never saved; a release commits one `Reorder`.
     layout_preview: Option<layout::Preview>,
+    /// Catch-ups that ran out of rounds (`catch_up_overruns`).
+    catch_up_overruns: u64,
     /// The composition the timeline shows (`EN-18`; the user, 2026-11-26):
     /// session state, set by the host from the view last used.
     timeline_focus: Option<NodeId>,
@@ -623,9 +629,15 @@ pub struct StoreCore {
     /// Cells to rest or wake with their owner: they moved owner, or were
     /// made or read anew, since they were last placed.
     to_place: BTreeSet<graph::CellId>,
-    /// The owners constraint clusters hold in demand, until clusters or
-    /// owners change.
+    /// The owners holding constraint clusters, until clusters or owners
+    /// change: those a transaction wakes when it reaches them
+    /// (`solve_reached_clusters`, `EN-18`).
     held_owners: Option<Vec<clocks::Owner>>,
+    /// For each owner, the other owners a cluster spanning both shares with
+    /// it: they are in demand together (`decide_demand`), looked up from the
+    /// owners in demand, never a pass over every cluster. Kept until
+    /// clusters or owners change, as `held_owners`.
+    cluster_groups: Option<BTreeMap<clocks::Owner, BTreeSet<clocks::Owner>>>,
     /// How many live settles are running: only the outermost reconciles
     /// rest, never one nested in another's stages.
     settle_depth: u32,
@@ -762,6 +774,7 @@ impl StoreCore {
             contexts: self.contexts.clone(),
             layout_preview: None,
             timeline_focus: self.timeline_focus,
+            catch_up_overruns: 0,
             dark: self.dark,
             motion: Motion::default(),
             machines: self.machines.clone(),
@@ -808,6 +821,7 @@ impl StoreCore {
             demand_dirty: false,
             to_place: self.to_place.clone(),
             held_owners: self.held_owners.clone(),
+            cluster_groups: self.cluster_groups.clone(),
             settle_depth: 0,
             planning: true,
             glide_nodes: self.glide_nodes.clone(),
@@ -941,6 +955,7 @@ impl StoreCore {
             contexts: None,
             layout_preview: None,
             timeline_focus: None,
+            catch_up_overruns: 0,
             dark: false,
             motion: Motion::default(),
             machines: machine::Player::default(),
@@ -986,6 +1001,7 @@ impl StoreCore {
             demand_dirty: true,
             to_place: BTreeSet::new(),
             held_owners: None,
+            cluster_groups: None,
             settle_depth: 0,
             planning: false,
             glide_nodes: BTreeMap::new(),
@@ -1080,6 +1096,7 @@ impl StoreCore {
             // Clusters hold their owners in demand.
             self.demand_dirty = true;
             self.held_owners = None;
+            self.cluster_groups = None;
             // `committed` names current clusters only: `resolve_clusters_live`
             // counts on it.
             self.committed.retain(|k| c.at.contains_key(k));
@@ -3461,17 +3478,18 @@ impl StoreCore {
         }
         self.sync_cross();
         self.demand_dirty = false;
+        if !self.observe_all {
+            self.keep_cluster_groups();
+        }
         let doc = Tree::of(&self.docs);
         let next = if self.observe_all {
             None
         } else {
-            let observed = self.observed_compositions();
-            if self.held_owners.is_none() {
-                let held: BTreeSet<clocks::Owner> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
-                self.held_owners = Some(held.into_iter().collect());
-            }
-            let held = self.held_owners.as_deref().unwrap_or_default();
-            Some(self.owner_index.compute_active(doc, &observed, held, true))
+            // Constraint clusters no longer hold their owners in demand
+            // (`EN-18`, the user's option C): a transaction that reaches one
+            // wakes and solves it in place (`solve_reached_clusters`). A
+            // cluster spanning pages holds them together (`decide_demand`).
+            Some(self.decide_demand())
         };
         let owners_all = |s: &Self| -> Vec<clocks::Owner> { s.owner_index.compositions.iter().map(|&c| clocks::Owner::Composition(c)).chain(s.owner_index.pictured_by.keys().map(|&e| clocks::Owner::Entity(e))).collect() };
         let (rest, wake): (Vec<clocks::Owner>, Vec<clocks::Owner>) = match (&self.demand, &next) {
@@ -3545,6 +3563,7 @@ impl StoreCore {
                 graph::CellId::Native(k) => self.clusters.names(k.node()),
             }) {
                 self.held_owners = None;
+                self.cluster_groups = None;
             }
             self.demand_dirty = true;
         }
@@ -3638,27 +3657,25 @@ impl StoreCore {
         }
     }
 
-    /// How many rounds a catch-up may take: each round wakes a resting
-    /// owner that a read reached and that had something stale, so a chain of
-    /// unseen cross-page reads takes one round per hop, and only a genuine
-    /// cycle between owners runs out (user, 2026-11-28: was a fixed four,
-    /// then the whole document woken).
-    fn catch_up_rounds(&self) -> usize {
-        2 * (self.owner_index.compositions.len() + self.owner_index.pictured_by.len() + 1) + 4
+    /// How many times a catch-up has run out of rounds: a read reached a
+    /// fifth resting page it could not have predicted. The host warns; the
+    /// values it read may be behind until the pages are shown (the user,
+    /// 2026-11-28: four hops are plenty, warn past them).
+    pub fn catch_up_overruns(&self) -> u64 {
+        self.catch_up_overruns
     }
 
     fn settle_live(&mut self, clusters: bool) {
         self.settle_reads();
-        for _ in 0..self.catch_up_rounds() {
+        for _ in 0..CATCH_UP_ROUNDS {
             self.settle_pass(clusters);
             if !self.settle_reads() {
                 return;
             }
         }
-        // Only a cycle between owners gets here (no test does); waking the
-        // whole document, as it once did, is a whole-document pass by the
-        // back door (`EN-18`, engine spec §4.4).
-        debug_assert!(false, "settle: owners kept waking each other");
+        // Waking the whole document here, as it once did, is a
+        // whole-document pass by the back door (`EN-18`, engine spec §4.4).
+        self.catch_up_overruns += 1;
     }
 
     fn settle_pass(&mut self, clusters: bool) {
@@ -3709,6 +3726,7 @@ impl StoreCore {
                     }
                 }
                 self.after_transaction(tx, expanded, full_inverse, true);
+                self.solve_reached_clusters(&tx.ops, full_inverse, expanded);
                 self.post_apply(tx, copy_drivers, expanded, full_inverse)
             }
             SettleMode::Undo | SettleMode::Replay => {
@@ -3743,6 +3761,136 @@ impl StoreCore {
         let out = f(self);
         self.reactive.recording(false);
         out
+    }
+
+    /// The owners in demand (engine spec §4.1): the shown compositions and
+    /// what they read, closed over clusters that span owners: a cluster
+    /// with an owner in demand has all of them in it, since its solve reads
+    /// every operand (`EN-18`: a cluster no longer holds its owners on its
+    /// own; one that touches nothing in demand rests).
+    fn decide_demand(&self) -> BTreeSet<clocks::Owner> {
+        self.decide_demand_fresh(Tree::of(&self.docs))
+    }
+
+    /// The owners each multi-owner cluster ties together.
+    fn cluster_ties(&self, doc: Tree<'_>) -> BTreeMap<clocks::Owner, BTreeSet<clocks::Owner>> {
+        let mut ties: BTreeMap<clocks::Owner, BTreeSet<clocks::Owner>> = BTreeMap::new();
+        for c in &self.clusters.list {
+            let owners: BTreeSet<clocks::Owner> = c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node)).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
+            if owners.len() > 1 {
+                for &o in &owners {
+                    ties.entry(o).or_default().extend(owners.iter().copied().filter(|&x| x != o));
+                }
+            }
+        }
+        ties
+    }
+
+    /// `cluster_groups`, made when clusters or owners changed.
+    fn keep_cluster_groups(&mut self) {
+        if self.cluster_groups.is_none() {
+            self.cluster_groups = Some(self.cluster_ties(Tree::of(&self.docs)));
+        }
+    }
+
+    fn decide_demand_fresh(&self, doc: Tree<'_>) -> BTreeSet<clocks::Owner> {
+        let observed = self.observed_compositions();
+        let made;
+        let ties = match &self.cluster_groups {
+            Some(t) => t,
+            None => {
+                made = self.cluster_ties(doc);
+                &made
+            }
+        };
+        let mut seeds: Vec<clocks::Owner> = Vec::new();
+        loop {
+            let active = self.owner_index.compute_active(doc, &observed, &seeds, true);
+            let more: BTreeSet<clocks::Owner> = if ties.is_empty() { BTreeSet::new() } else { active.iter().filter_map(|o| ties.get(o)).flatten().copied().filter(|o| !active.contains(o)).collect() };
+            if more.is_empty() {
+                return active;
+            }
+            seeds.extend(more);
+        }
+    }
+
+    /// A transaction's reach into resting pages (`EN-18`, the user's option
+    /// C): solved poses are saved (`Document::solved`, EN-12), so a cluster
+    /// whose inputs the transaction may have moved is solved in it, even on
+    /// a page no one shows. The resting owners it edited, and the resting
+    /// owners holding clusters that read what it touched (directly or
+    /// through others: `OwnerIndex::reached_from`), are brought up to date
+    /// before `post_apply` solves, then rest again. Everything else on
+    /// those pages, colours included, stays asleep until shown.
+    fn solve_reached_clusters(&mut self, ops: &[Op], inverse: &[Op], vd: &engine::views::ViewDelta) {
+        let Some(demand) = &self.demand else { return };
+        let doc = Tree::of(&self.docs);
+        let mut nodes: BTreeSet<NodeId> = BTreeSet::new();
+        for op in ops.iter().chain(inverse) {
+            match op {
+                Op::Create { id, parent, .. } => nodes.extend(std::iter::once(*id).chain(*parent)),
+                Op::Delete { id } | Op::AddFacet { id, .. } | Op::RemoveFacet { id, .. } | Op::Set { id, .. } | Op::Reorder { id, .. } => {
+                    nodes.insert(*id);
+                }
+                Op::Reparent { id, parent, .. } => nodes.extend(std::iter::once(*id).chain(*parent)),
+                Op::Link { rel } => nodes.extend([rel.from, rel.to]),
+                Op::Unlink { .. } => {}
+                Op::Solve { leaf, .. } => {
+                    nodes.insert(leaf.node);
+                }
+            }
+        }
+        let owners = |nodes: &mut dyn Iterator<Item = NodeId>| -> BTreeSet<clocks::Owner> {
+            nodes.filter_map(|n| if doc.is_live(n) { Some(n) } else { n.expanded_root().filter(|&r| doc.is_live(r)) }).map(|n| self.owner_index.owner_of(doc, n)).collect()
+        };
+        // What its ops name: a page edited directly wakes (a constraint made
+        // there is assembled and solved).
+        let named = owners(&mut nodes.into_iter());
+        // What it derived anew (a definition edit reaches every instance):
+        // those pages wake only if they hold a cluster, as pages that read
+        // what it touched.
+        let derived = owners(&mut vd.created.iter().chain(&vd.removed).map(|c| c.0).chain(vd.moved.iter().map(|m| m.0)).chain(vd.facet_shaped.iter().copied()).chain(vd.slots.iter().map(|l| l.node)));
+        let mut touched: BTreeSet<clocks::Owner> = named.iter().chain(&derived).copied().collect();
+        // `Free` is read by nearly every page (the palette), so what an edit
+        // changed there is followed to its direct readers, leaf by leaf.
+        if touched.remove(&clocks::Owner::Free) {
+            for op in ops {
+                if let Op::Set { id, path, .. } = op
+                    && self.owner_index.owner_of(doc, *id) == clocks::Owner::Free
+                {
+                    for c in self.reactive.readers_of_leaf(Leaf { node: *id, path: *path }) {
+                        let n = match c {
+                            graph::CellId::Leaf(l) => l.node,
+                            graph::CellId::Native(k) => k.node(),
+                        };
+                        if doc.is_live(n) {
+                            touched.insert(self.owner_index.owner_of(doc, n));
+                        }
+                    }
+                }
+            }
+            touched.remove(&clocks::Owner::Free);
+        }
+        if self.held_owners.is_none() {
+            let held: BTreeSet<clocks::Owner> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
+            self.held_owners = Some(held.into_iter().collect());
+        }
+        let held = self.held_owners.as_deref().unwrap_or_default();
+        // A page gaining a constraint wakes, so its new cluster is
+        // assembled and solved; otherwise only pages holding clusters do.
+        let constraint_ty = TypeId::lookup("constraint").expect("registered");
+        let gains = ops.iter().any(|op| matches!(op, Op::Create { ty, .. } if *ty == constraint_ty) || matches!(op, Op::Link { rel } if rel.rel == RelKind::Constrains));
+        let mut wake: BTreeSet<clocks::Owner> = if gains { named.iter().copied().filter(|o| !demand.contains(o)).collect() } else { BTreeSet::new() };
+        if held.iter().any(|o| !demand.contains(o)) {
+            let reached = self.owner_index.reached_from(touched);
+            wake.extend(held.iter().copied().filter(|o| !demand.contains(o) && reached.contains(o)));
+        }
+        wake.remove(&clocks::Owner::Free);
+        if wake.is_empty() {
+            return;
+        }
+        let cells: Vec<graph::CellId> = wake.into_iter().flat_map(|o| self.cells_of_owner(o)).collect();
+        self.reactive.pull(Tree::of(&self.docs), cells);
     }
 
     /// Bring the resting cells read from outside the graph up to date
@@ -3803,7 +3951,7 @@ impl StoreCore {
         if self.settle_reads() {
             self.settle(SettleMode::Live { clusters: true });
         }
-        for _ in 0..self.catch_up_rounds() {
+        for _ in 0..CATCH_UP_ROUNDS {
             self.reactive.asking(true);
             let out = self.recorded(&mut f);
             self.reactive.asking(false);
@@ -3816,8 +3964,8 @@ impl StoreCore {
             }
             self.settle(SettleMode::Live { clusters: true });
         }
-        // As `settle_live`'s: only a cycle between owners gets here.
-        debug_assert!(false, "current: owners kept waking each other");
+        // As `settle_live`'s: past four hops, warn rather than wake all.
+        self.catch_up_overruns += 1;
         f(self)
     }
 
@@ -4245,8 +4393,7 @@ impl StoreCore {
         if edges_pending {
             return;
         }
-        let held: BTreeSet<clocks::Owner> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
-        let fresh = self.owner_index.compute_active(doc, &self.observed_compositions(), &held.into_iter().collect::<Vec<_>>(), true);
+        let fresh = self.decide_demand_fresh(doc);
         assert_eq!(demand, &fresh, "demand kept differs from a fresh decision");
         let awake: Vec<_> = expected.difference(resting).collect();
         let woken: Vec<_> = resting.difference(&expected).collect();

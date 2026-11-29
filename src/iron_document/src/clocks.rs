@@ -271,6 +271,11 @@ pub(crate) struct OwnerIndex {
     /// `reader_owner -> { src_owner -> count }`. If `reader_owner` is active,
     /// every `src_owner` it reads must also be active.
     read_by: BTreeMap<Owner, BTreeMap<Owner, usize>>,
+    /// The same reads the other way, `src_owner -> { reader_owner -> count }`:
+    /// which owners an edit to `src` may reach
+    /// (`EN-18`: a resting page holding constraints is solved by the
+    /// transaction that reaches it).
+    readers_of: BTreeMap<Owner, BTreeMap<Owner, usize>>,
 }
 
 fn move_member(by_owner: &mut BTreeMap<Owner, BTreeSet<NodeId>>, of: &mut HashMap<NodeId, Owner>, n: NodeId, to: Option<Owner>) {
@@ -489,10 +494,24 @@ impl OwnerIndex {
         self.clip_targets.get(&clip).is_some_and(|owners| owners.keys().any(|o| active.contains(o)))
     }
 
+    /// The owners that read `srcs`, directly or through others that do, and
+    /// `srcs` themselves (`EN-18`).
+    pub(crate) fn reached_from(&self, srcs: impl IntoIterator<Item = Owner>) -> BTreeSet<Owner> {
+        let mut seen: BTreeSet<Owner> = BTreeSet::new();
+        let mut stack: Vec<Owner> = srcs.into_iter().collect();
+        while let Some(o) = stack.pop() {
+            if seen.insert(o) {
+                stack.extend(self.readers_of.get(&o).into_iter().flat_map(|m| m.keys().copied()));
+            }
+        }
+        seen
+    }
+
     /// Rebuild `cell_cross_edges` and `read_by` from scratch (only on `load` / `Reactive::rebuild`).
     pub(crate) fn rebuild_cross_reads(&mut self, doc: Tree<'_>, reactive: &Reactive) {
         self.cell_cross_edges.clear();
         self.read_by.clear();
+        self.readers_of.clear();
         let all_cells = reactive.all_cell_ids();
         for c in all_cells {
             self.reconcile_cell_cross_edges(doc, reactive, c);
@@ -520,6 +539,17 @@ impl OwnerIndex {
         let mut topology_changed = false;
         if let Some(old) = self.cell_cross_edges.remove(&cell) {
             for (reader, src) in old {
+                if let Some(readers) = self.readers_of.get_mut(&src)
+                    && let Some(cnt) = readers.get_mut(&reader)
+                {
+                    *cnt -= 1;
+                    if *cnt == 0 {
+                        readers.remove(&reader);
+                        if readers.is_empty() {
+                            self.readers_of.remove(&src);
+                        }
+                    }
+                }
                 if let Some(srcs) = self.read_by.get_mut(&reader) {
                     if let Some(cnt) = srcs.get_mut(&src) {
                         *cnt -= 1;
@@ -553,7 +583,9 @@ impl OwnerIndex {
         for l in reads {
             let src = self.owner_of(doc, l.node);
             if src == Owner::Free {
-                // `Free` is always active, so cross-edges into `Free` never activate anything new.
+                // `Free` is always active, so cross-edges into `Free` never
+                // activate anything new; nearly every page reads it (the
+                // palette), so an edit there is followed by leaf, not owner.
                 continue;
             }
             for &reader in &reader_owners {
@@ -566,6 +598,7 @@ impl OwnerIndex {
             new_edges.sort_unstable();
             new_edges.dedup();
             for &(reader, src) in &new_edges {
+                *self.readers_of.entry(src).or_default().entry(reader).or_insert(0) += 1;
                 let cnt = self.read_by.entry(reader).or_default().entry(src).or_insert(0);
                 *cnt += 1;
                 if *cnt == 1 {

@@ -425,7 +425,7 @@ pub(crate) fn sync_document(
     assets: Option<Res<MeshAssets>>,
     time: Res<Time>,
     mut origin: ResMut<DocumentOrigin>,
-    (mut drawables, modes, mut ui, mut timeline, clear, latency, mut library_light, mut session_seen, mut inbox, mut spatial): (ResMut<Drawables>, Res<Modes>, ResMut<ui::UiChanges>, Local<Option<(NodeId, iron_document::timeline_view::Plan)>>, Res<ClearColor>, Res<LatencyRequested>, Local<Option<bool>>, Local<u64>, ResMut<ChangeInbox>, ResMut<SpatialScene>),
+    (mut drawables, modes, mut ui, mut timeline, clear, latency, mut library_light, mut session_seen, mut inbox, mut spatial, mut catch_up_seen): (ResMut<Drawables>, Res<Modes>, ResMut<ui::UiChanges>, Local<Option<(NodeId, iron_document::timeline_view::Plan)>>, Res<ClearColor>, Res<LatencyRequested>, Local<Option<bool>>, Local<u64>, ResMut<ChangeInbox>, ResMut<SpatialScene>, Local<u64>),
 ) {
     // The timeline follows the shell's theme, which sets the clear colour
     // (`engine_api::set_dark_mode`).
@@ -624,6 +624,13 @@ pub(crate) fn sync_document(
     structure |= moved.structural();
     for (leaf, err) in &store.0.reactive().errors {
         warn!("binding {leaf}: {err}");
+    }
+    // A read reached more than four resting pages it could not predict
+    // (`Store::catch_up_overruns`): what it read may be behind until shown.
+    let overruns = store.0.catch_up_overruns();
+    if overruns > *catch_up_seen {
+        warn!("a read reached more than four resting pages it could not predict ({overruns} so far); values may be behind until those pages are shown");
+        *catch_up_seen = overruns;
     }
     let version = store.0.authored().version();
     if version != version_before {

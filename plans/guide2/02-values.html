@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 2 · Richer values and definitions — Iron, Part Two</title>
+<title>Part 2 · Richer values and definitions — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="01-orientation.html" aria-label="Previous part">&larr;</a><span class="here">Part 2 of 14</span><a href="03-handles.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="01-orientation.html" aria-label="Previous part">&larr;</a><span class="here">Part 2 of 16</span><a href="03-handles.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html" aria-current="page"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html" aria-current="page"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 2 of 14 · <span class="chip sys-store">Document model</span> <span class="chip sys-react">Bindings & handles</span></p>
+  <p class="kicker">Part 2 of 17 · <span class="chip sys-store">Document model</span> <span class="chip sys-react">Bindings & handles</span></p>
   <h1>Richer values and definitions</h1>
   <p class="lede">The first guide's document stored numbers, strings, colours and vectors, and every node type was a Rust enum variant. Then the optics demo appeared on the horizon. A laser has a power in milliwatts, a fiber has a loss in dB per km, and a "laser" is not something the Rust code should know about. This part covers roadmap stage B: quantities with units, structured records, fields whose names are only known at run time, and definitions that live in the document as data.</p>
   <div class="prereq">
@@ -156,13 +156,7 @@ pub fn format(si: f64, dim: Dim) -&gt; String {</code></pre></div></div></figure
 <p>That's what you see in views and in the inspector: <code>7.94 mW</code>, not <code>0.00794 W</code>.</p>
 
 <h3 id="value">The value enum, now</h3>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:20">src/iron_document/src/value.rs</a><span class="range">lines 20–45</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:16;--len:5"></span><pre class="gutter" aria-hidden="true">20
-21
-22
-23
-24
-25
-26
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:26">src/iron_document/src/value.rs</a><span class="range">lines 26–64</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">26
 27
 28
 29
@@ -181,7 +175,26 @@ pub fn format(si: f64, dim: Dim) -&gt; String {</code></pre></div></div></figure
 42
 43
 44
-45</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
+45
+46
+47
+48
+49
+50
+51
+52
+53
+54
+55
+56
+57
+58
+59
+60
+61
+62
+63
+64</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug)]
 pub enum Value {
     Number(f64),
     Bool(bool),
@@ -203,32 +216,45 @@ pub enum Value {
     /// Field order is canonical (sorted), so files and views are stable.
     Record { kind: &amp;&#x27;static str, fields: BTreeMap&lt;&amp;&#x27;static str, Value&gt; },
     /// A path&#x27;s outlines, packed (plans/specs/packed-paths.md). Shared, so
-    /// copies of a document or an op never copy the anchors. Constant only:
-    /// no expression produces one.
+    /// copies of a document or an op never copy the anchors. An expression
+    /// produces one only as SVG path data (a string) on a `path.d`, which
+    /// the store parses (plans/specs/plot.md §2).
     Geometry(Arc&lt;Geometry&gt;),
+    /// Numbers with one unit (plans/specs/plot.md §1): magnitudes in SI base
+    /// units and their shared dimension. Shared, so copies are free.
+    Series { data: Arc&lt;[f64]&gt;, dim: Dim },
+    /// A function, `x =&gt; body` (plot.md §1.4), closed: every reference in
+    /// its body was replaced by its value when the lambda was evaluated. It
+    /// exists only as a resolved value; no file or op holds one.
+    Fn(Arc&lt;crate::expr::Closure&gt;),
+    /// An ordered run of any values (plans/specs/reactivity.md §7): text,
+    /// references, records, numbers of mixed units. A series is the packed
+    /// form for numbers with one unit and is accepted wherever a list is.
+    /// Shared, so copies are free.
+    List(Arc&lt;[Value]&gt;),
 }</code></pre></div></div></figure>
-<p>Two variants are new since the first guide. <code>Quantity</code> is above. <code>Record</code> is a small structured value with a named schema (a beam with a waist and a wavelength, say). Its fields are read in expressions with dot syntax, <code>#e.args.beam.waist</code>, which parses to <code>Expr::Get</code>. Records exist for the time-domain work in Part 9's future; nothing in the demo uses one yet.</p>
+<p><code>Record</code> represents named fields, read with dot syntax. Lists can hold mixed values and series pack numbers of one dimension. Formulas can use lambdas to map or filter them. A record can carry a query input or one repeat item. The <a href="15-reactive-structure.html">structure chapter</a> follows these values into keyed scopes.</p>
 <p>In files, a quantity is written as <code>{"q": [si, "canonical unit"]}</code>, always in the coherent SI unit, so diffs stay readable. The model surface may also send <code>{"q": "9.58 mW"}</code>, because the model doesn't carry the unit table:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:263">src/iron_document/src/value.rs</a><span class="range">lines 263–276</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">263
-264
-265
-266
-267
-268
-269
-270
-271
-272
-273
-274
-275
-276</pre><pre class="src"><code class="language-rust">// `{&quot;q&quot;: [si, &quot;W&quot;]}` is the file form; `{&quot;q&quot;: &quot;9.58 mW&quot;}`
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:388">src/iron_document/src/value.rs</a><span class="range">lines 388–401</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">388
+389
+390
+391
+392
+393
+394
+395
+396
+397
+398
+399
+400
+401</pre><pre class="src"><code class="language-rust">// `{&quot;q&quot;: [si, &quot;W&quot;]}` is the file form; `{&quot;q&quot;: &quot;9.58 mW&quot;}`
 // is accepted from the model surface, which does not
 // carry the unit table.
 &quot;q&quot; =&gt; match inner {
     J::Array(a) =&gt; match a.as_slice() {
         [n, J::String(u)] =&gt; {
-            let si = n.as_f64().ok_or_else(|| &quot;quantity magnitude must be a number&quot;.to_owned())?;
+            let si = f64_json(n).ok_or_else(|| &quot;quantity magnitude must be a number&quot;.to_owned())?;
             let unit = units::parse_unit(u).map_err(|e| e.to_string())?;
             Ok(Value::quantity(si * unit.factor, unit.dim))
         }
@@ -238,33 +264,33 @@ pub enum Value {
     _ =&gt; Err(&quot;q must be [magnitude, \&quot;unit\&quot;] or \&quot;magnitude unit\&quot;&quot;.to_owned()),</code></pre></div></div></figure>
 
 <h3 id="arith">Arithmetic that checks dimensions</h3>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/expr.rs:368">src/iron_document/src/expr.rs</a><span class="range">lines 368–394</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:4;--len:10"></span><span class="band" style="--from:16;--len:4"></span><pre class="gutter" aria-hidden="true">368
-369
-370
-371
-372
-373
-374
-375
-376
-377
-378
-379
-380
-381
-382
-383
-384
-385
-386
-387
-388
-389
-390
-391
-392
-393
-394</pre><pre class="src"><code class="language-rust">/// `a &lt;op&gt; b` on two numbers or quantities, dimension-checked: `+ - %` and
+<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/expr.rs:733">src/iron_document/src/expr.rs</a><span class="range">lines 733–759</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:4;--len:10"></span><span class="band" style="--from:16;--len:4"></span><pre class="gutter" aria-hidden="true">733
+734
+735
+736
+737
+738
+739
+740
+741
+742
+743
+744
+745
+746
+747
+748
+749
+750
+751
+752
+753
+754
+755
+756
+757
+758
+759</pre><pre class="src"><code class="language-rust">/// `a &lt;op&gt; b` on two numbers or quantities, dimension-checked: `+ - %` and
 /// comparisons need equal dimensions (a plain number is dimensionless, so
 /// `9.58 mW + 2` is an error and `9.58 mW * 2` is not); `*` and `/` combine
 /// them, and a result whose dimension cancels is a plain number.
@@ -292,14 +318,15 @@ fn quantity_op(op: BinOp, a: &amp;Value, b: &amp;Value) -&gt; Option&lt;Result&l
     })
 }</code></pre></div></div></figure>
 <p>Addition, subtraction, remainder and comparison need equal dimensions; multiplication and division combine them. A plain number is a quantity with no dimension, so <code>9.58 mW * 2</code> is fine and <code>9.58 mW + 2</code> is the error <code>cannot combine 9.58 mW + 2</code>. That's exactly the warning you'd have seen in the thermal demo before its port defaults were fixed: <code>cannot combine a plain number - K</code>.</p>
-<p>The lexer turns a number followed by unit characters into a quantity literal, so <code>640 - x * 300</code> stays plain numbers while <code>x / 1 mW</code> reads <code>1 mW</code> as one token (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/expr.rs:689" title="src/iron_document/src/expr.rs:689"><code>expr.rs:689</code></a>). The same stage added the floor functions geometry needs (<code>sin</code>, <code>cos</code>, <code>atan2</code>, <code>sqrt</code>, <code>pow</code>, <code>hypot</code>) and the constant <code>pi</code>. The fiber's loss in Part 9 is <code>pow(10, -loss * length / 10)</code>.</p>
+<p>The lexer turns a number followed by unit characters into a quantity literal, so <code>640 - x * 300</code> stays plain numbers while <code>x / 1 mW</code> reads <code>1 mW</code> as one token (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/expr.rs:1156" title="src/iron_document/src/expr.rs:1156"><code>expr.rs:1156</code></a>). The same stage added the floor functions geometry needs (<code>sin</code>, <code>cos</code>, <code>atan2</code>, <code>sqrt</code>, <code>pow</code>, <code>hypot</code>) and the constant <code>pi</code>. The fiber's loss in Part 9 is <code>pow(10, -loss * length / 10)</code>.</p>
 <div class="box rust"><span class="tab">Reading the Rust</span>
 <p><code>fn quantity_op(...) -&gt; Option&lt;Result&lt;Value, EvalError&gt;&gt;</code> has two layers of "maybe". The outer <code>Option</code> says "is this my case at all?": <code>a.as_quantity()?</code> returns <code>None</code> early if either side isn't a number or quantity, and <code>binary</code> then tries vectors and strings. The inner <code>Result</code> says "it is my case; did it work?". <code>same().map(|_| ...)</code> runs the closure only when the dimensions matched.</p>
 </div>
 
 
 <h2 id="params"><span class="sec">2.2</span>Fields named at run time</h2>
-<p>The fixed bundles of leaves are <strong>facets</strong>: <code>size.w</code>, <code>fill.color</code>, <code>transform2d.x</code>. The store renamed its old <code>Component</code> enum to <code>Facet</code> on October 18, leaving “component” for a reusable authored thing. An entity's arguments have names declared by its definition, so <code>args</code> is a dynamic facet. Names are interned once into shared <code>&amp;'static str</code>s; <code>LeafPath</code> stays cheap to copy.</p>
+<p>A series stores a shared buffer of SI magnitudes with one dimension. Arithmetic broadcasts a scalar over the buffer and requires equal lengths when both operands are series. <code>in_unit(xs, 'nm')</code> returns plain coordinates in the chosen display unit. Path helpers such as <code>points</code> and <code>smooth</code> turn plain x and y coordinates directly into a shared geometry value. A non-finite sample breaks the line into another contour. <a href="../../src/iron_document/src/series.rs">Series and path functions</a></p>
+<p>The fixed bundles of leaves are <strong>facets</strong>: <code>size.w</code>, <code>fill.color</code>, <code>transform2d.x</code>. In the code, a <code>Facet</code> describes a bundle of fields. In the editor, a component is a reusable authored definition and its interface. An entity's arguments have names declared by its definition, so <code>args</code> is a dynamic facet. Names are interned once into shared <code>&amp;'static str</code>s; <code>LeafPath</code> stays cheap to copy.</p>
 <figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/sym.rs:1">src/iron_document/src/sym.rs</a><span class="range">lines 1–27</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1
 2
 3
@@ -372,44 +399,46 @@ scene (composition)
   use  use.notation=&quot;free&quot;
        figures → #entity
        [derived rect, binding rewritten to the entity&#x27;s derived input port]</code></pre></figure>
-<p><code>inputs_of</code> reads the input specs; <code>validate_entity</code> requires exactly their names and checks constant kinds and quantity dimensions. Templates read <code>port.signal</code>, so the library can display a definition at its defaults before any instance exists.</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/definition.rs:43">src/iron_document/src/definition.rs</a><span class="range">lines 43–47</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">43
-44
+<p>A port declaration can constrain units or kinds with <code>datatype</code>, including choices, series and function arity. Its show and group fields control how the UI exposes it. <code>inputs_of</code> reads the input specs; <code>validate_entity</code> requires exactly their names and checks constant kinds and quantity dimensions. Templates read <code>port.signal</code>, so the library can display a definition at its defaults before any instance exists.</p>
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/definition.rs:44">src/iron_document/src/definition.rs</a><span class="range">lines 44–48</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">44
 45
 46
-47</pre><pre class="src"><code class="language-rust">pub struct InputInfo {
+47
+48</pre><pre class="src"><code class="language-rust">pub struct InputInfo {
     pub spec: NodeId,
     pub name: &amp;&#x27;static str,
     pub kind: ValueKind,
     pub default: Value,</code></pre></div></div></figure>
 
+<h3 id="typed-boundary">Follow a value across the component boundary</h3>
+<p>Declare <code>datatype="length in nm"</code> to accept lengths and display them in nanometres. An argument of <code>1550</code> is coerced using that declared display unit. A time in seconds fails the same boundary check. Ports with different display units can still connect when their dimensions agree. A choice-producing port can feed a declared choice input when every output option is accepted by the input.</p>
+<p><code>like(xs)</code> takes its dimension from another input within the entity. A plot can use that rule for its x bounds while accepting different kinds of series. <code>| auto</code> allows the auto sentinel, represented as NaN. Untyped ports are permissive when connecting, while a typed destination checks what actually arrives. This gives expressions dynamic values inside a component and a declared contract at its public ports. <a href="../../src/iron_document/src/types.rs">types.rs</a></p>
+
 <h3 id="instantiate">Placing an instance creates an entity and a use</h3>
 <p><code>instantiate</code> allocates two authored nodes and a <code>figures</code> relation. It returns ops for a transaction; it does not mutate the document. No template subtree is authored at placement time:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/definition.rs:150">src/iron_document/src/definition.rs</a><span class="range">lines 150–174</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">150
-151
-152
-153
-154
-155
-156
-157
-158
-159
-160
-161
-162
-163
-164
-165
-166
-167
-168
-169
-170
-171
-172
-173
-174</pre><pre class="src"><code class="language-rust">pub fn instantiate(doc: &amp;Document, def: NodeId, notation: &amp;str, name: &amp;str, place: &amp;Placement) -&gt; Result&lt;(NodeId, Vec&lt;Op&gt;), String&gt; {
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/definition.rs:177">src/iron_document/src/definition.rs</a><span class="range">lines 177–199</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">177
+178
+179
+180
+181
+182
+183
+184
+185
+186
+187
+188
+189
+190
+191
+192
+193
+194
+195
+196
+197
+198
+199</pre><pre class="src"><code class="language-rust">pub fn instantiate(doc: Tree&lt;&#x27;_&gt;, def: NodeId, notation: &amp;str, name: &amp;str, place: &amp;Placement) -&gt; Result&lt;(NodeId, Vec&lt;Op&gt;), String&gt; {
     let specs = inputs_of(doc, def)?;
     template_of(doc, def, notation).ok_or_else(|| format!(&quot;{def} has no template for notation {notation:?}&quot;))?;
     let ids = doc.next_ids(2);
@@ -431,22 +460,34 @@ scene (composition)
             None =&gt; OrderKey::first(),
         },
         facets: vec![instance.wrap(), args.wrap(), entity_name.wrap()],
-    }];
-    ops.extend(use_ops(doc, u, doc.next_relation_id(), entity, notation, name, place.figure_parent, place.figure_after.clone()));
-    Ok((entity, ops))</code></pre></div></div></figure>
-<p><code>place_figures</code> adds another <code>use</code> for an existing entity. Its arguments and ports stay shared, while each use chooses a notation and placement. <code>instantiate_static</code> is the explicit copying alternative; <code>detach_ops</code> turns a linked instance into authored copies. Old files migrate to detached mode so loading preserves their previous meaning.</p>
+    }];</code></pre></div></div></figure>
+<p><code>place_figures</code> adds another <code>use</code> for an existing entity. Its arguments and ports stay shared, while each use chooses its notation and placement. A sized template also gives each picture its own initial size. Static instantiation makes authored nodes. Detaching an existing linked instance makes authored copies with fresh ids and rewrites external bindings and authored incoming relations that pointed at the virtual addresses. Detach currently rejects definitions that nest entities. <a href="../../src/iron_document/src/definition.rs">Placement and detach operations</a></p>
 
 <h2 id="expansion"><span class="sec">2.4</span>Authored state and expanded state</h2>
-<p><code>expand.rs</code> derives the ports, equations and picture children beside the authored nodes, through the op applier. Expanded identities are paths such as <code>#m/7</code>, built from the owner and the definition-local id; nested instances extend that path. Re-expansion, undo and reload retain those identities. The canonical file excludes expanded nodes and relations, then derives them again on load.</p>
+<p>The owner reconciler builds lexical views over shared <code>Arc&lt;Template&gt;</code> data. An environment resolves names, owned ids and overrides. Each view stores sparse facet differences and indexes derived relations. <code>Tree</code> serves virtual ids such as <code>#m/7</code> alongside authored nodes. Nested uses and keyed items extend the path.</p>
 <p>Edits inside a linked picture are translated into authored <code>override</code> records. Editing a definition changes all linked instances, except where an instance overrides that leaf. The authored input is therefore the definition, the entity's arguments, the use and its overrides; the expanded nodes are the current evaluated picture. A <strong>main</strong> is a use that edits the definition itself. Scope controls whether an edit reaches a component or one of its parts.</p>
-<p><code>Store::make_component</code> builds a definition from selected instances, including nested components, returning one transaction. The port, empty and joint tools expose its interface on the canvas; the session's Library composition offers standard components. Rendering also has lightweight references: a <code>use</code> naming a definition directly, with no figured entity, can draw a repeated SVG template without expanding a node tree (Part 6).</p>
+<p>Suppose a Card definition uses a Badge whose template sets its width to 10. Card can override the nested Badge to 20. A particular Card instance can then override the same Badge to 30. Removing the instance's override exposes 20 again. If the Badge contains a repeat, the repeated items inherit the prototype as overridden in that Card instance, and references between parts of the prototype resolve within each item. <a href="../../src/iron_document/tests/templates.rs">Nested override and repeat fixtures</a></p>
+<p><code>Store::make_component</code> can make a main from sibling shapes or encapsulate placed linked instances. The main moves the selected shapes into its template and keeps their authored ids. Encapsulation creates inner entities and pictures in a new definition, then uses a linked instance to replace the selection. An internal connection moves inside. A connection that crosses the selection boundary gets a new port on the wrapper and is redirected to that port. The port, empty and joint tools expose the interface on the canvas. <a href="../../src/iron_document/src/make.rs">Make component operations</a></p>
+<p>The session’s Library composition offers standard components. A lightweight SVG reference can name a definition in a <code>use</code> and draw its template directly without an expanded picture tree. <a href="06-rendering.html#instances">Instance and reference drawing</a></p>
 
-<h2 id="rename"><span class="sec">2.5</span>The file now uses schema 8</h2>
-<p>Schema 3 renamed depiction/depicts to template/figures; 4 made circles ellipses; 5 introduced contours; 6 replaced parameter specs with input ports, <code>params</code> with <code>args</code>, and the <code>components</code> table with <code>facets</code>; 7 made linked instances explicit; 8 added packed path geometry. The loader accepts schemas 1–8 and migrates the old representations. New saves contain authored facets, never expanded pictures, session state or runtime signals.</p>
-<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/serial.rs:30" title="src/iron_document/src/serial.rs:30"><code>serial::SCHEMA</code></a>
-<div class="box edge"><span class="tab">Current limits</span><p>Expansion still computes the whole wanted set before reconciling it. Cross-document libraries await the project container; detaching nested instances and richer override UI remain follow-ups in <code>plans/specs/component-model.md</code>. Definitions are not an excuse to put derived state in the file.</p></div>
+<h3 id="lexical-example">Resolve a reference inside an instance</h3>
+<p>Suppose a definition declares a port spec <code>#P</code> and its picture template declares a label <code>#A</code> that reads <code>#P.port.signal</code>. Entity <code>#E</code> gets a body scope, so the input becomes <code>#E/P</code> and reads the argument on <code>#E</code>. A drawing use <code>#U</code> gets a picture scope. Its label <code>#U/A</code> reads <code>#E/P.port.signal</code>. Another use of that entity has a different label id and can read the same port. In a main, the body reference stays on the definition instead.</p>
+<p>The template records how to resolve each reference. A sibling resolves under the picture or item owner. A definition body reference in a picture resolves under the figured entity. A size read of the template root can resolve to the use's own size. A repeat prototype can refer to its group's <code>repeat.item</code> and <code>repeat.index</code>, which resolve to <code>item.value</code> and <code>item.index</code> on the item scope. An outside reference keeps its address.</p>
 
-<nav class="nextprev"><a href="01-orientation.html"><small>Previous</small><span>Part 1: Where things stand now</span></a><a class="next" href="03-handles.html"><small>Next</small><span>Part 3: Drags through the store</span></a></nav>
+<h3 id="template-cache">What is compiled and shared</h3>
+<p>The cache compiles a body per definition, a picture per definition and notation, and a collection per repeat or conditional. Nested collections can share a sub-template keyed by the outer template revision and local id. Compilation records structural keys. A relevant write evicts the affected entry and notifies owners that subscribed to it. An unsuccessful edit rolls back the entries and subscriptions it changed.</p>
+<p>A virtual view keeps its template and environment. Compilation pre-indexes facets that may need reference rewrites, input-port bindings and explicit override targets. A view borrows unaffected facets from the template. For a rewritten or overridden facet it keeps only the difference, including an optional facet added by an applicable override. This saves duplicating constant facets, while the graph can still have per-instance cells for bound leaves. <a href="../../src/iron_document/src/engine/template.rs">engine/template.rs</a></p>
+
+<p>For a facet-only edit, the reconciler compares the old and new template revisions once. If ids, parents, types and order agree and the piece retains the same node limit, each view checks the changed template indices plus its sparse overrides. Adding or removing template nodes takes the full piece diff. The differential reference disables this shortcut so it can catch a missing change. Shared templates reduce view storage. Per-instance cells, indexes and authored records still count toward the cost of each placement. <a href="../../src/iron_document/src/engine/views.rs">Virtual view diff</a> · <a href="../../src/iron_document/tests/instance_cost.rs">Memory and work probes</a></p>
+
+<h3 id="owner-worklist">How an edit finds the views to rederive</h3>
+<p>Owner discovery uses scoped indexes for authored entities, uses, repeats and conditionals under a dirty document root. Existing expansion owners record both tree keys and compiled template subscriptions. When a write touches one, the owner reconciler builds the desired piece views, item records and derived relations. An unchanged template, environment and admitted node count lets it reuse a piece view.</p>
+<p>Derived structure can wake a second owner. The worklist processes entities and repeats before uses in each wave, and can run another wave when a later owner has read a key an earlier owner changed. This matters when a picture figures a derived entity. The engine reports a problem if expansion exceeds its nesting, per-owner node or wave limits. A generated relation or node is published as a structural change. The authored log remains a record of the ops that caused it. <a href="../../src/iron_document/src/engine/owners.rs">engine/owners.rs</a></p>
+
+<h2 id="rename">What a file retains</h2>
+<p>The snapshot stores definitions, entity arguments, uses, authored overrides and committed solver slots. Loading derives virtual views again. Reconciliation works per affected top-level owner. The template cache records structural reads so owners can share a template and still rebuild when its source changes.</p>
+
+<nav class="nextprev"><a href="01-orientation.html"><small>Previous</small><span>Part 1: How the engine fits together</span></a><a class="next" href="03-handles.html"><small>Next</small><span>Part 3: Drags through the store</span></a></nav>
 </main>
 </div>
 <script src="highlight.min.js"></script>

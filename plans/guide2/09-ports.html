@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 9 · Ports, connections and physics — Iron, Part Two</title>
+<title>Part 9 · Ports, connections and physics — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="08-workspace.html" aria-label="Previous part">&larr;</a><span class="here">Part 9 of 14</span><a href="10-boundary.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="08-workspace.html" aria-label="Previous part">&larr;</a><span class="here">Part 9 of 16</span><a href="10-boundary.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html" aria-current="page"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html" aria-current="page"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 9 of 14 · <span class="chip sys-ports">Ports & physics</span> <span class="chip sys-react">Bindings & handles</span> <span class="chip sys-solve">Solver & constraints</span></p>
+  <p class="kicker">Part 9 of 17 · <span class="chip sys-ports">Ports & physics</span> <span class="chip sys-react">Bindings & handles</span> <span class="chip sys-solve">Solver & constraints</span></p>
   <h1>Ports, connections and physics</h1>
   <p class="lede">A laser feeds a fiber, which feeds a power meter; a heater warms a block through a thermal link. Entities need a way to be <em>wired together</em> so that a value computed in one flows into another. This part covers roadmap stage F, steps 1–3: port kinds, connections, one-way signals that ride the binding graph, across/through pairs solved as equations, and the two demos (Optics and Thermal) that use them.</p>
   <div class="prereq">
@@ -28,13 +28,11 @@
   <div class="box built"><span class="tab">One-way signal</span><p><strong><code>out</code> → <code>in</code>.</strong> Optical power along a fiber. The in-port's value <em>is</em> its partner out-port's value. It compiles to a dataflow edge in the binding graph, evaluated like any binding; cycles are rejected. A back-reflection would be a second signal running the other way.</p></div>
   <div class="box built"><span class="tab">Across / through pair</span><p><strong>Acausal, as in Modelica, Simscape and SPICE.</strong> Temperature and heat flow; voltage and current. At a joint the across values are equal and the through values sum to zero. These compile to equations, solved together with each part's own behaviour equations. Loops are fine.</p></div>
 </div>
-<p>Editing a signal from either end uses the existing handle inversion; it is not another port flow mode. Ports can also have anchors on their pictures. Flexible connections let a follower track its partner; rigid plugging adds a mate constraint for placement. The connection and the mate are separate document objects.</p>
+<p>Editing a signal from either end uses the existing handle inversion. Ports can also have anchors on their pictures. Flexible connections let a follower track its partner. A connection between eligible rigid anchors can imply a mate constraint for placement. The document stores the connection, and the solver derives the mate from it.</p>
 
 <h2 id="kinds"><span class="sec">9.2</span>Port kinds</h2>
 <p>The vocabulary is code, like node types and constraint kinds:</p>
-<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:22">src/iron_document/src/port.rs</a><span class="range">lines 22–53</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">22
-23
-24
+<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:24">src/iron_document/src/port.rs</a><span class="range">lines 24–55</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">24
 25
 26
 27
@@ -63,7 +61,9 @@
 50
 51
 52
-53</pre><pre class="src"><code class="language-rust">/// How a port kind&#x27;s variables flow.
+53
+54
+55</pre><pre class="src"><code class="language-rust">/// How a port kind&#x27;s variables flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flow {
     /// One value, from an `out` port to an `in` port.
@@ -96,35 +96,43 @@ pub fn kind(name: &amp;str) -&gt; Option&lt;&amp;&#x27;static PortKind&gt; {
     KINDS.iter().find(|k| k.name == name)
 }</code></pre></div></div></figure>
 <p>Every port carries signal and pair fields, plus interface metadata; the kind decides which ones mean anything. Storing <code>signal</code>, <code>across</code> and <code>through</code> on every port was step 1 of the plan: the file format holds both variable sorts from the start, so files never need migrating as the solving arrives.</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/facet.rs:514">src/iron_document/src/facet.rs</a><span class="range">lines 514–542</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">514
-515
-516
-517
-518
-519
-520
-521
-522
-523
-524
-525
-526
-527
-528
-529
-530
-531
-532
-533
-534
-535
-536
-537
-538
-539
-540
-541
-542</pre><pre class="src"><code class="language-rust">/// A port on an entity, or a definition&#x27;s spec for one (ECM §6.1). `kind`
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/facet.rs:850">src/iron_document/src/facet.rs</a><span class="range">lines 850–886</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">850
+851
+852
+853
+854
+855
+856
+857
+858
+859
+860
+861
+862
+863
+864
+865
+866
+867
+868
+869
+870
+871
+872
+873
+874
+875
+876
+877
+878
+879
+880
+881
+882
+883
+884
+885
+886</pre><pre class="src"><code class="language-rust">/// A port on an entity, or a definition&#x27;s spec for one (ECM §6.1). `kind`
 /// names a port kind (`port::KINDS`), which declares its variables: a
 /// one-way `signal`, or an `across`/`through` pair. An out-port&#x27;s signal
 /// is the definition&#x27;s behaviour, a binding; an in-port&#x27;s is its
@@ -139,6 +147,14 @@ Port / &quot;port&quot; =&gt; Port {
     // (&quot;&quot; matches any) and a gender (`any`, `male`, `female`, `neutral`).
     connector: Str = Value::Str(String::new()),
     gender: Enum = Value::Enum(&quot;any&quot;.to_owned()) =&gt; [&quot;any&quot;, &quot;male&quot;, &quot;female&quot;, &quot;neutral&quot;],
+    // What it carries (plans/specs/types-and-units.md): `nm`,
+    // `choice(hidden|shown)`, `like(xs) | auto`…; empty is loose.
+    datatype: Str = Value::Str(String::new()),
+    // Whether it shows as a pin on the component&#x27;s edge (§6): `auto`
+    // (when connected, bound or changed), `pin` (always), `settings`
+    // (only in the inspector); and the group it folds into.
+    show: Enum = Value::Enum(&quot;auto&quot;.to_owned()) =&gt; [&quot;auto&quot;, &quot;pin&quot;, &quot;settings&quot;],
+    group: Str = Value::Str(String::new()),
 }
 
 /// A behaviour equation of a definition or entity (ECM §6.1): `lhs` and
@@ -156,6 +172,7 @@ Connection / &quot;connection&quot; =&gt; Connection { domain: Str = Value::Str(
 
 <h3 id="specs">Ports come from definitions</h3>
 <p>A definition exposes <code>port_spec</code> children and behaviour <code>equation</code>s. Input ports define arguments and defaults, output ports hold bindings, and pair terminals participate in the network. Linked entities derive their ports and equations through expansion; detached instances copy them as authored nodes. Templates read those ports, rewritten to the particular entity, so multiple uses show the same live values (Part 2).</p>
+<p>A port placed on a main creates a spec in the definition and an anchor in the selected template. An existing empty in that main can gain an anchor facet and keep its identity as a geometric control. When an authoring command changes the input list, it also updates the authored entities' argument facets. A renamed input keeps its matching argument when the value kind still fits. <a href="../../src/iron_document/src/author.rs">Component authoring operations</a></p>
 
 <h2 id="connections"><span class="sec">9.3</span>Connections</h2>
 <p>A connection is a <code>connection</code> node under the <code>model</code> root with exactly two <code>connects</code> relations, tagged <code>end: a</code> and <code>end: b</code>. That's all a file stores; nothing about which value flows where.</p>
@@ -168,9 +185,7 @@ Connection / &quot;connection&quot; =&gt; Connection { domain: Str = Value::Str(
   connection       domain=&quot;optical&quot;
     connects → laser.out   end=a
     connects → fiber.in    end=b</code></pre></figure>
-<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:68">src/iron_document/src/port.rs</a><span class="range">lines 68–89</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">68
-69
-70
+<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:70">src/iron_document/src/port.rs</a><span class="range">lines 70–91</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">70
 71
 72
 73
@@ -189,8 +204,10 @@ Connection / &quot;connection&quot; =&gt; Connection { domain: Str = Value::Str(
 86
 87
 88
-89</pre><pre class="src"><code class="language-rust">/// A connection&#x27;s two ends, `a` then `b`, if it has exactly those.
-pub fn ends(doc: &amp;Document, connection: NodeId) -&gt; Option&lt;(NodeId, NodeId)&gt; {
+89
+90
+91</pre><pre class="src"><code class="language-rust">/// A connection&#x27;s two ends, `a` then `b`, if it has exactly those.
+pub fn ends(doc: Tree&lt;&#x27;_&gt;, connection: NodeId) -&gt; Option&lt;(NodeId, NodeId)&gt; {
     let mut a = None;
     let mut b = None;
     for r in doc.relations_from(connection).filter(|r| r.rel == RelKind::Connects) {
@@ -204,7 +221,7 @@ pub fn ends(doc: &amp;Document, connection: NodeId) -&gt; Option&lt;(NodeId, Nod
 }
 
 /// For a one-way connection, which end feeds which: `(out, in)`.
-fn direction(doc: &amp;Document, a: NodeId, b: NodeId) -&gt; Option&lt;(NodeId, NodeId)&gt; {
+fn direction(doc: Tree&lt;&#x27;_&gt;, a: NodeId, b: NodeId) -&gt; Option&lt;(NodeId, NodeId)&gt; {
     match (text(doc, a, &quot;dir&quot;).as_deref(), text(doc, b, &quot;dir&quot;).as_deref()) {
         (Some(&quot;out&quot;), Some(&quot;in&quot;)) =&gt; Some((a, b)),
         (Some(&quot;in&quot;), Some(&quot;out&quot;)) =&gt; Some((b, a)),
@@ -212,106 +229,17 @@ fn direction(doc: &amp;Document, a: NodeId, b: NodeId) -&gt; Option&lt;(NodeId, 
     }
 }</code></pre></div></div></figure>
 
-<h3 id="derived">One-way signals are derived bindings</h3>
-<div class="compare">
-  <div class="box naive"><span class="tab">The simple version</span><p><strong>Write a binding onto the in-port when the connection is made.</strong> Now the file holds the wiring twice (the connection and the binding), deleting the connection must find and remove the binding, and an undo that restores one without the other leaves a ghost.</p></div>
-  <div class="box built"><span class="tab">What was built</span><p><strong>Derive the binding from the connection, never store it.</strong> Every time the graph is rebuilt, each live, valid one-way connection contributes one binding: in-port's signal reads out-port's signal. Delete the connection and the binding is simply not derived next time.</p></div>
-</div>
-<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:91">src/iron_document/src/port.rs</a><span class="range">lines 91–110</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">91
-92
-93
-94
-95
-96
-97
-98
-99
-100
-101
-102
-103
-104
-105
-106
-107
-108
-109
-110</pre><pre class="src"><code class="language-rust">/// Every in-port&#x27;s signal as its partner&#x27;s: one derived binding per live,
-/// valid one-way connection.
-pub fn derived_signals(doc: &amp;Document) -&gt; Vec&lt;(Leaf, Expr)&gt; {
-    let Some(ty) = crate::registry::TypeId::lookup(&quot;connection&quot;) else { return Vec::new() };
-    doc.nodes_of_type(ty)
-        .filter(|&amp;c| doc.is_live(c))
-        .filter_map(|c| {
-            let (a, b) = ends(doc, c)?;
-            if !doc.is_live(a) || !doc.is_live(b) {
-                return None;
-            }
-            let k = kind(&amp;text(doc, a, &quot;kind&quot;)?)?;
-            if k.flow != Flow::Signal {
-                return None;
-            }
-            let (from, to) = direction(doc, a, b)?;
-            Some((signal(to), Expr::Ref(signal(from))))
-        })
-        .collect()
-}</code></pre></div></div></figure>
-<p>The reactive graph (Part 3) folds them in alongside the stored bindings, so a signal is evaluated in topological order with everything else, in the same pass:</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/graph.rs:227">src/iron_document/src/graph.rs</a><span class="range">lines 227–249</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">227
-228
-229
-230
-231
-232
-233
-234
-235
-236
-237
-238
-239
-240
-241
-242
-243
-244
-245
-246
-247
-248
-249</pre><pre class="src"><code class="language-rust">pub fn rebuild(&amp;mut self, doc: &amp;Document) {
-    let old_bound: BTreeSet&lt;Leaf&gt; = self.nodes.keys().copied().collect();
-    self.nodes.clear();
-    self.dependents.clear();
-    // Stored bindings, then the signals connections derive (`port`):
-    // an in-port reads its partner, evaluated like any binding; then
-    // anchors&#x27; positions and followers&#x27; placements (`anchor`).
-    let mut derived = crate::port::derived_signals(doc);
-    derived.extend(crate::anchor::derived(doc));
-    for (leaf, expr) in doc.bound_slots().chain(derived.iter().map(|(l, e)| (*l, e))) {
-        let deps = expr.deps();
-        for d in &amp;deps {
-            self.dependents.entry(*d).or_default().insert(leaf);
-        }
-        self.nodes.insert(
-            leaf,
-            BoundNode {
-                expr: expr.clone(),
-                deps,
-                height: 0,
-            },
-        );
-    }</code></pre></div></div></figure>
-<p>This is what makes the chain feel instant. Move the laser-power slider: the entity's <code>args.power</code> (bound to the slider) changes, then the laser's <code>out.signal</code>, the fiber's <code>in.signal</code> (derived), the fiber's <code>out.signal</code>, the meter's <code>in.signal</code> (derived), and both gauges, all in one glitch-free pass.</p>
+<h3 id="derived">One-way connections install derived bindings</h3>
+<p>A scoped maker derives the legal input-to-output signal bindings from connections. The graph evaluates and records those binding reads alongside authored formulas. Changing the connection changes its structural keys, so readers follow the new source. The destination's authored argument or input default still provides the unconnected value.</p>
 
 <h3 id="invert">Dragging the meter's reading</h3>
 <p>Part 3's handle resolution asks "what is this leaf's expression?". An in-port has no stored expression, so it asks the graph for its derived one:</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/handle.rs:57">src/iron_document/src/handle.rs</a><span class="range">lines 57–62</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">57
-58
-59
-60
-61
-62</pre><pre class="src"><code class="language-rust">// The graph&#x27;s binding is the one in effect: a connected in-port resolves
+<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/handle.rs:64">src/iron_document/src/handle.rs</a><span class="range">lines 64–69</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">64
+65
+66
+67
+68
+69</pre><pre class="src"><code class="language-rust">// The graph&#x27;s binding is the one in effect: a connected in-port resolves
 // through its partner (`port::derived_signals`) in place of its stored
 // binding to its argument, so it inverts through the connection.
 let Some(expr) = reactive.expr_of(leaf).or_else(|| slot.expr()) else {
@@ -348,16 +276,16 @@ fn the_meter_reading_inverts_to_the_laser_power() {
 
 <h3 id="validate">Validation</h3>
 <p>A connection is checked once both <code>connects</code> relations exist, at the end of the transaction that makes it:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/op.rs:356">src/iron_document/src/op.rs</a><span class="range">lines 356–365</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">356
-357
-358
-359
-360
-361
-362
-363
-364
-365</pre><pre class="src"><code class="language-rust">// A connection is checked once both of its ends exist (ECM §6.1).
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/op.rs:427">src/iron_document/src/op.rs</a><span class="range">lines 427–436</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">427
+428
+429
+430
+431
+432
+433
+434
+435
+436</pre><pre class="src"><code class="language-rust">// A connection is checked once both of its ends exist (ECM §6.1).
 if let Op::Link { rel } = op
     &amp;&amp; rel.rel == crate::document::RelKind::Connects
 {
@@ -367,16 +295,7 @@ if let Op::Link { rel } = op
     }
     return Ok(());
 }</code></pre></div></div></figure>
-<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:112">src/iron_document/src/port.rs</a><span class="range">lines 112–144</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">112
-113
-114
-115
-116
-117
-118
-119
-120
-121
+<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:121">src/iron_document/src/port.rs</a><span class="range">lines 121–157</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">121
 122
 123
 124
@@ -399,9 +318,22 @@ if let Op::Link { rel } = op
 141
 142
 143
-144</pre><pre class="src"><code class="language-rust">/// Check a connection: two live ports of one kind; for a one-way kind, an
+144
+145
+146
+147
+148
+149
+150
+151
+152
+153
+154
+155
+156
+157</pre><pre class="src"><code class="language-rust">/// Check a connection: two live ports of one kind; for a one-way kind, an
 /// out joined to an in that nothing else feeds; and no signal loop.
-pub fn validate_connection(doc: &amp;Document, connection: NodeId) -&gt; Result&lt;(), String&gt; {
+pub fn validate_connection(doc: Tree&lt;&#x27;_&gt;, connection: NodeId) -&gt; Result&lt;(), String&gt; {
     let (a, b) = ends(doc, connection).ok_or_else(|| format!(&quot;{connection} needs exactly two connects relations, ends a and b&quot;))?;
     for p in [a, b] {
         let ok = doc.live(p).is_some_and(|n| n.ty.name() == &quot;port&quot;);
@@ -415,7 +347,11 @@ pub fn validate_connection(doc: &amp;Document, connection: NodeId) -&gt; Result&
     }
     let k = kind(&amp;ka).ok_or_else(|| format!(&quot;{connection}: unknown port kind {ka:?}&quot;))?;
     if k.flow == Flow::Signal {
-        let (_, to) = direction(doc, a, b).ok_or_else(|| format!(&quot;{connection}: a {ka} connection joins an out port to an in port&quot;))?;
+        let (from, to) = direction(doc, a, b).ok_or_else(|| format!(&quot;{connection}: a {ka} connection joins an out port to an in port&quot;))?;
+        // Declared types must agree; a loose end is always allowed, and a
+        // typed input checks what arrives (types-and-units.md §3.5).
+        let ty = |p: NodeId| doc.get::&lt;Port&gt;(p).and_then(|x| x.datatype.constant()).and_then(|v| v.as_str()).and_then(|t| crate::types::Type::parse(t).ok()).unwrap_or(crate::types::Type::ANY);
+        ty(from).feeds(&amp;ty(to)).map_err(|e| format!(&quot;{connection}: cannot connect {from} to {to}: {e}&quot;))?;
         let ty = crate::registry::TypeId::lookup(&quot;connection&quot;).expect(&quot;registered&quot;);
         let feeds = doc
             .nodes_of_type(ty)
@@ -464,398 +400,16 @@ pub fn validate_connection(doc: &amp;Document, connection: NodeId) -&gt; Result&
 <figcaption>Four ports give eight unknowns (a temperature T and a heat flow Q at each). The two nets give four equations and the three behaviours four more: eight equations for eight unknowns. With 5 W and 2 K/W, the heater sits at 303.15 K.</figcaption>
 </figure>
 
-<h3 id="network">Assembling the network</h3>
-<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:184">src/iron_document/src/port.rs</a><span class="range">lines 184–200</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">184
-185
-186
-187
-188
-189
-190
-191
-192
-193
-194
-195
-196
-197
-198
-199
-200</pre><pre class="src"><code class="language-rust">/// The across/through network (ECM §6.1, step 3), assembled for the solver:
-/// every pair port&#x27;s across and through value that is not bound is an
-/// unknown, in SI units with its dimension; the equations are every
-/// connection net&#x27;s (across equal, through summing to zero; an unconnected
-/// terminal carries no flow) and every live `equation` node&#x27;s
-/// `lhs - rhs`. Empty when the document has no pair ports.
-pub struct Network {
-    pub unknowns: Vec&lt;(Leaf, crate::units::Dim)&gt;,
-    /// Each a residual over the unknowns: `Linear` sums `coef · unknown`,
-    /// `Expr` evaluates `lhs - rhs` with the unknowns substituted.
-    pub equations: Vec&lt;Equation&gt;,
-}
+<h3 id="network">Assembling and solving the network</h3>
+<p>A per-root maker assembles network topology, with a keyed wiring interface for relationship reads. Native network cells solve the connected equations from their evaluated inputs and publish the claim under <code>ProducerId::NETWORK</code>. The maker represents a constant equation side by a reference to that leaf. Editing the constant lets the existing island rerun from its previous solution. Changing the wiring or a formula’s unknowns can repartition the islands. An equation using <code>deref</code> is assigned conservatively to the unknowns in its root and to any explicit unknowns it names outside. <a href="../../src/iron_document/src/port.rs">Network assembly and island natives</a></p>
 
-pub enum Equation {
-    Linear(Vec&lt;(usize, f64)&gt;),
-    Expr { node: NodeId, lhs: Expr, rhs: Expr },
-}</code></pre></div></div></figure>
-<p><code>network</code> collects every pair port on a live entity. Each port's <code>across</code> and <code>through</code> is an unknown unless it's bound. Ports joined by connections are grouped into <em>nets</em> by union-find (the same trick <code>iron_solve</code> uses for clusters); each net contributes its conservation laws; each live <code>equation</code> on an entity contributes <code>lhs − rhs</code>:</p>
-<figure class="code"><figcaption><span class="chip sys-ports">Ports & physics</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/port.rs:208">src/iron_document/src/port.rs</a><span class="range">lines 208–283</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">208
-209
-210
-211
-212
-213
-214
-215
-216
-217
-218
-219
-220
-221
-222
-223
-224
-225
-226
-227
-228
-229
-230
-231
-232
-233
-234
-235
-236
-237
-238
-239
-240
-241
-242
-243
-244
-245
-246
-247
-248
-249
-250
-251
-252
-253
-254
-255
-256
-257
-258
-259
-260
-261
-262
-263
-264
-265
-266
-267
-268
-269
-270
-271
-272
-273
-274
-275
-276
-277
-278
-279
-280
-281
-282
-283</pre><pre class="src"><code class="language-rust">pub fn network(doc: &amp;Document) -&gt; Network {
-    let port_ty = crate::registry::TypeId::lookup(&quot;port&quot;).expect(&quot;registered&quot;);
-    let pair_ports: Vec&lt;(NodeId, &amp;&#x27;static PortKind)&gt; = doc
-        .nodes_of_type(port_ty)
-        .filter(|&amp;p| doc.is_live(p) &amp;&amp; doc.live(p).and_then(|n| n.parent).is_some_and(|e| doc.is_live(e)))
-        .filter_map(|p| kind(&amp;text(doc, p, &quot;kind&quot;)?).filter(|k| k.flow == Flow::Pair).map(|k| (p, k)))
-        .collect();
-    let mut unknowns = Vec::new();
-    let mut index: BTreeMap&lt;Leaf, usize&gt; = BTreeMap::new();
-    for &amp;(p, k) in &amp;pair_ports {
-        for (field, unit) in [(&quot;across&quot;, k.unit), (&quot;through&quot;, k.through)] {
-            let leaf = Leaf { node: p, path: LeafPath::new(FacetKind::Port, field).expect(&quot;declared&quot;) };
-            if doc.leaf(p, leaf.path).is_some_and(|s| s.expr().is_none()) {
-                index.insert(leaf, unknowns.len());
-                unknowns.push((leaf, dim_of(unit)));
-            }
-        }
-    }
-    let mut equations = Vec::new();
-    if pair_ports.is_empty() {
-        return Network { unknowns, equations };
-    }
-    // Nets: union-find over pair connections.
-    let mut parent: BTreeMap&lt;NodeId, NodeId&gt; = pair_ports.iter().map(|&amp;(p, _)| (p, p)).collect();
-    fn root(parent: &amp;mut BTreeMap&lt;NodeId, NodeId&gt;, p: NodeId) -&gt; NodeId {
-        let mut r = p;
-        while parent[&amp;r] != r {
-            r = parent[&amp;r];
-        }
-        parent.insert(p, r);
-        r
-    }
-    let conn_ty = crate::registry::TypeId::lookup(&quot;connection&quot;).expect(&quot;registered&quot;);
-    for c in doc.nodes_of_type(conn_ty).filter(|&amp;c| doc.is_live(c)) {
-        let Some((a, b)) = ends(doc, c) else { continue };
-        if parent.contains_key(&amp;a) &amp;&amp; parent.contains_key(&amp;b) {
-            let (ra, rb) = (root(&amp;mut parent, a), root(&amp;mut parent, b));
-            parent.insert(ra, rb);
-        }
-    }
-    let mut nets: BTreeMap&lt;NodeId, Vec&lt;NodeId&gt;&gt; = BTreeMap::new();
-    for &amp;(p, _) in &amp;pair_ports {
-        let r = root(&amp;mut parent, p);
-        nets.entry(r).or_default().push(p);
-    }
-    let leaf = |p: NodeId, f: &amp;str| Leaf { node: p, path: LeafPath::new(FacetKind::Port, f).expect(&quot;declared&quot;) };
-    for ports in nets.values() {
-        // Across values equal at the joint (bound ones are knowns: an
-        // equation against a known is an Expr row).
-        for w in ports.windows(2) {
-            let (a, b) = (leaf(w[0], &quot;across&quot;), leaf(w[1], &quot;across&quot;));
-            match (index.get(&amp;a), index.get(&amp;b)) {
-                (Some(&amp;i), Some(&amp;j)) =&gt; equations.push(Equation::Linear(vec![(i, 1.0), (j, -1.0)])),
-                _ =&gt; equations.push(Equation::Expr { node: w[0], lhs: Expr::Ref(a), rhs: Expr::Ref(b) }),
-            }
-        }
-        // Through values sum to zero; alone, a terminal carries none.
-        let throughs: Vec&lt;(usize, f64)&gt; = ports.iter().filter_map(|&amp;p| index.get(&amp;leaf(p, &quot;through&quot;)).map(|&amp;i| (i, 1.0))).collect();
-        if !throughs.is_empty() {
-            equations.push(Equation::Linear(throughs));
-        }
-    }
-    let eq_ty = crate::registry::TypeId::lookup(&quot;equation&quot;).expect(&quot;registered&quot;);
-    for e in doc.nodes_of_type(eq_ty).filter(|&amp;e| doc.is_live(e)) {
-        // A definition&#x27;s own equations describe the template, not a part.
-        if doc.live(e).and_then(|n| n.parent).and_then(|p| doc.live(p)).is_none_or(|n| n.ty.name() != &quot;entity&quot;) {
-            continue;
-        }
-        let Some(eq) = doc.get::&lt;crate::facet::Equation&gt;(e) else { continue };
-        let side = |s: &amp;crate::value::Slot| s.expr().cloned().or_else(|| s.constant().map(|v| Expr::Lit(v.clone())));
-        if let (Some(lhs), Some(rhs)) = (side(&amp;eq.lhs), side(&amp;eq.rhs)) {
-            equations.push(Equation::Expr { node: e, lhs, rhs });
-        }
-    }
-    Network { unknowns, equations }
-}</code></pre></div></div></figure>
-<p>Line 273 skips equations on <em>definitions</em>: a definition's equations describe the template, which has no network of its own. An unconnected terminal ends up in a net of one, where "throughs sum to zero" means it carries no flow, which is the physically right default for an open end.</p>
-
-<h3 id="resolve">Solving, and where the answer lives</h3>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1251">src/iron_document/src/lib.rs</a><span class="range">lines 1251–1321</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1251
-1252
-1253
-1254
-1255
-1256
-1257
-1258
-1259
-1260
-1261
-1262
-1263
-1264
-1265
-1266
-1267
-1268
-1269
-1270
-1271
-1272
-1273
-1274
-1275
-1276
-1277
-1278
-1279
-1280
-1281
-1282
-1283
-1284
-1285
-1286
-1287
-1288
-1289
-1290
-1291
-1292
-1293
-1294
-1295
-1296
-1297
-1298
-1299
-1300
-1301
-1302
-1303
-1304
-1305
-1306
-1307
-1308
-1309
-1310
-1311
-1312
-1313
-1314
-1315
-1316
-1317
-1318
-1319
-1320
-1321</pre><pre class="src"><code class="language-rust">/// Solve the across/through network (ECM §6.1, step 3) and put its
-/// solution in the graph&#x27;s physics layer: derived, never stored, read by
-/// bindings like any value. A network that does not converge keeps its
-/// previous solution and says why.
-fn solve_network(&amp;mut self) {
-    let net = crate::port::network(&amp;self.doc);
-    if net.unknowns.is_empty() {
-        if !self.reactive.published_by(ProducerId::NETWORK).is_empty() {
-            self.reactive.retract(&amp;self.doc, ProducerId::NETWORK);
-        }
-        self.physics_error = None;
-        return;
-    }
-    let magnitude = |v: &amp;Value| match v {
-        Value::Number(n) =&gt; Some(*n),
-        Value::Quantity { si, .. } =&gt; Some(*si),
-        _ =&gt; None,
-    };
-    let index: std::collections::BTreeMap&lt;Leaf, usize&gt; = net.unknowns.iter().enumerate().map(|(i, (l, _))| (*l, i)).collect();
-    let x0: Vec&lt;f64&gt; = net.unknowns.iter().map(|(l, _)| self.reactive.signal(*l).map(|s| &amp;s.value).and_then(magnitude).unwrap_or(0.0)).collect();
-    let solution = {
-        let doc = &amp;self.doc;
-        let reactive = &amp;self.reactive;
-        let unknowns = &amp;net.unknowns;
-        let mut problem = iron_solve::Problem::uniform(x0, 1.0);
-        for eq in &amp;net.equations {
-            match eq {
-                crate::port::Equation::Linear(coefs) =&gt; {
-                    let vars: Vec&lt;usize&gt; = coefs.iter().map(|(i, _)| *i).collect();
-                    let k: Vec&lt;f64&gt; = coefs.iter().map(|(_, c)| *c).collect();
-                    problem.term(iron_solve::Term::new(iron_solve::Tier::Required, vars, 1, move |v, out| {
-                        out[0] = v.iter().zip(&amp;k).map(|(x, c)| x * c).sum();
-                    }));
-                }
-                crate::port::Equation::Expr { lhs, rhs, .. } =&gt; {
-                    let mut vars: Vec&lt;usize&gt; = lhs.deps().into_iter().chain(rhs.deps()).filter_map(|l| index.get(&amp;l).copied()).collect();
-                    vars.sort();
-                    vars.dedup();
-                    if vars.is_empty() {
-                        continue;
-                    }
-                    let (lhs, rhs, index) = (lhs.clone(), rhs.clone(), index.clone());
-                    problem.term(iron_solve::Term::new(iron_solve::Tier::Required, vars.clone(), 1, move |v, out| {
-                        let read = |l: Leaf| match index.get(&amp;l).and_then(|i| vars.iter().position(|j| j == i)) {
-                            Some(pos) =&gt; Some(Value::quantity(v[pos], unknowns[vars[pos]].1)),
-                            None =&gt; reactive.read(doc, l),
-                        };
-                        let side = |e: &amp;Expr| e.eval(&amp;read).ok().as_ref().and_then(magnitude);
-                        out[0] = match (side(&amp;lhs), side(&amp;rhs)) {
-                            (Some(a), Some(b)) =&gt; a - b,
-                            _ =&gt; 1e6,
-                        };
-                    }));
-                }
-            }
-        }
-        // A network is a set of equations, not a drag: nothing should
-        // stay where it was at the expense of an equation (the weak
-        // rows stalled a kΩ–mA circuit short of the tolerance).
-        let options = iron_solve::Options { max_iterations: 100, least_change: false, ..Default::default() };
-        iron_solve::solve(&amp;problem, &amp;options)
-    };
-    if solution.status != iron_solve::Status::Converged {
-        self.physics_error = Some(format!(&quot;the across/through network does not settle (residual {:.3e})&quot;, solution.max_required_residual));
-        return;
-    }
-    self.physics_error = None;
-    let values = net.unknowns.iter().zip(&amp;solution.vars).map(|((l, dim), x)| (*l, Value::quantity(*x, *dim))).collect();
-    self.signal_stamp += 1;
-    self.reactive.publish(&amp;self.doc, ProducerId::NETWORK, values, self.signal_stamp);
-}</code></pre></div></div></figure>
-<p>Every equation becomes a <code>Required</code> term (Part 4's tiers). <code>Linear</code> rows are plain sums; <code>Expr</code> rows evaluate both sides with the unknowns substituted (as quantities with their dimensions, so <code>2 K/W · 5 W</code> is a temperature) and everything else read from the store. The previous solution (read back from the network's own published signals) is the starting point, so a slider drag converges in a step or two.</p>
-<p>The solution is <strong>not written to the document</strong>. It is <em>published</em> into the reactive graph's runtime layer as producer 1, <code>ProducerId::NETWORK</code> (1313–1320), which readers see beneath bindings. When this part was first written the network had its own <code>physics</code> map; on October 17 it became one producer among several (clips are producer 0, layout is producer 3, host simulations are 3 and up; Part 12):</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/graph.rs:417">src/iron_document/src/graph.rs</a><span class="range">lines 417–435</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">417
-418
-419
-420
-421
-422
-423
-424
-425
-426
-427
-428
-429
-430
-431
-432
-433
-434
-435</pre><pre class="src"><code class="language-rust">fn read_with(
-    overlay: &amp;BTreeMap&lt;Leaf, Value&gt;,
-    runtime: &amp;BTreeMap&lt;Leaf, Signal&gt;,
-    resolved: &amp;BTreeMap&lt;Leaf, Value&gt;,
-    nodes: &amp;BTreeMap&lt;Leaf, BoundNode&gt;,
-    doc: &amp;Document,
-    leaf: Leaf,
-) -&gt; Option&lt;Value&gt; {
-    if let Some(v) = overlay.get(&amp;leaf) {
-        return Some(v.clone());
-    }
-    if nodes.contains_key(&amp;leaf) {
-        return resolved.get(&amp;leaf).cloned();
-    }
-    if let Some(s) = runtime.get(&amp;leaf) {
-        return Some(s.value.clone());
-    }
-    doc.leaf(leaf.node, leaf.path)?.constant().cloned()
-}</code></pre></div></div></figure>
-<div class="table-wrap"><table>
-  <thead><tr><th>Order</th><th>Layer</th><th>Comes from</th><th>Stored?</th></tr></thead>
-  <tbody>
-    <tr><td>1</td><td>overlay</td><td>A gesture's previews (Part 3)</td><td>no</td></tr>
-    <tr><td>2</td><td>resolved</td><td>Bindings, stored and derived</td><td>no</td></tr>
-    <tr><td>3</td><td>runtime</td><td>Producers: this network (1), clips (0), layout (2), host simulations (3+)</td><td>no</td></tr>
-    <tr><td>4</td><td>constant</td><td>The document</td><td>yes</td></tr>
-  </tbody>
-</table></div>
-<p>So the heater's gauge, bound to <code>(#out.port.across − 293.15 K) / 1 K · 6</code>, reads the solved temperature like any value, and when the solution changes, <code>publish</code> invalidates its dependents like any change. <code>resolve_physics</code> runs after every transaction, preview, publish and playhead move (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1456" title="src/iron_document/src/lib.rs:1456"><code>lib.rs:1456</code></a>). A solved leaf is <code>Locked</code> for editing, because a producer holds it, with the reason "solved by its across/through network; change a source or a parameter instead" (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/handle.rs:52" title="src/iron_document/src/handle.rs:52"><code>handle.rs:52</code></a>).</p>
-<div class="box rust"><span class="tab">Why not solve-on-apply like constraints?</span>
-<p>Constraint solutions (Part 4) are <em>positions</em>: authored state the user owns, so they are written as derived ops and undone with the transaction. Physics solutions are <em>consequences</em>: the temperature is whatever the heater's power and the link's resistance make it. Storing it would put a cache in the file that could disagree with its own inputs. A network that fails to converge keeps its previous solution and reports why through <code>physics_error()</code>; it never rejects a transaction.</p>
-</div>
+<h3 id="resolve">Where the answer lives</h3>
+<p>Published across and through values are runtime signals. A bound gauge reads them like any other input. When an island fails to converge it keeps its last solution and reports a problem. The saved document still holds the ports, equations and connections. The <a href="f3-bindings.html#layers">read order</a> explains how network publications interact with other claims.</p>
 
 <h2 id="demos"><span class="sec">9.5</span>The two demos</h2>
 <h3 id="optics">Optics: laser → fiber → meter</h3>
 <p>The Optics and Schematic tabs are two compositions of the same three entities: a cartoon (a laser body whose beam brightens with power, a curved fiber path, a meter dial with a gauge) and a block diagram with wires. Each definition carries both templates:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/demo.rs:798">src/document_bridge/demo.rs</a><span class="range">lines 798–821</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">798
-799
-800
-801
-802
-803
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/demo.rs:803">src/document_bridge/demo.rs</a><span class="range">lines 803–826</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">803
 804
 805
 806
@@ -873,7 +427,12 @@ fn solve_network(&amp;mut self) {
 818
 819
 820
-821</pre><pre class="src"><code class="language-rust">let mut ops = vec![
+821
+822
+823
+824
+825
+826</pre><pre class="src"><code class="language-rust">let mut ops = vec![
     Op::Create { id: laser, ty: ty(&quot;definition&quot;), parent: Some(library), order: def_key.clone(), facets: vec![named(&quot;laser&quot;)] },
     spec(power, laser, key(0), &quot;power&quot;, Value::parse_quantity(&quot;10 mW&quot;).expect(&quot;quantity&quot;)),
     Op::Create { id: laser_out, ty: ty(&quot;port_spec&quot;), parent: Some(laser), order: key(1), facets: vec![named(&quot;out&quot;), port(&quot;optical_power&quot;, &quot;out&quot;, Some(format!(&quot;{power}.port.signal&quot;)))] },
@@ -898,12 +457,7 @@ fn solve_network(&amp;mut self) {
     Op::Create { id: meter_schematic, ty: ty(&quot;template&quot;), parent: Some(meter), order: key(2), facets: vec![template(&quot;schematic&quot;)] },
 ];</code></pre></div></div></figure>
 <p>Each entity is instantiated in the cartoon, then drawn again in the schematic with <code>place_figures</code>. The two connections are created with a schematic wire each, and each wire is a figure of its <em>connection</em>, so selecting a wire highlights the connection's ends through the usual <code>figures</code> machinery (Part 5):</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/demo.rs:880">src/document_bridge/demo.rs</a><span class="range">lines 880–904</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">880
-881
-882
-883
-884
-885
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/demo.rs:885">src/document_bridge/demo.rs</a><span class="range">lines 885–909</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">885
 886
 887
 888
@@ -922,11 +476,16 @@ fn solve_network(&amp;mut self) {
 901
 902
 903
-904</pre><pre class="src"><code class="language-rust">// The connections, and their wires in the schematic.
+904
+905
+906
+907
+908
+909</pre><pre class="src"><code class="language-rust">// The connections, and their wires in the schematic.
 for (i, (from, to)) in [((entities[0], &quot;out&quot;), (entities[1], &quot;in&quot;)), ((entities[1], &quot;out&quot;), (entities[2], &quot;in&quot;))].into_iter().enumerate() {
     let (a, b) = (port_of(&amp;scratch, from.0, from.1), port_of(&amp;scratch, to.0, to.1));
-    let id = scratch.document().next_ids(2);
-    let rels = scratch.document().next_relation_ids(3);
+    let id = scratch.authored().next_ids(2);
+    let rels = scratch.authored().next_relation_ids(3);
     let end = |e: &amp;str| BTreeMap::from([(&quot;end&quot;.to_owned(), Value::Str(e.into()))]);
     let (x0, x1) = if i == 0 { (150.0, 240.0) } else { (360.0, 450.0) };
     let shape = PathShape::default();
@@ -941,7 +500,7 @@ for (i, (from, to)) in [((entities[0], &quot;out&quot;), (entities[1], &quot;in&
         Op::Create { id: id[1], ty: ty(&quot;path&quot;), parent: Some(schematic), order: wire_key, facets: vec![at(x0, 125.0), shape.wrap(), stroke([0.1, 0.1, 0.12, 1.0], 2.0), named(&quot;wire&quot;)] },
         Op::Link { rel: Relation { id: rels[2], from: id[1], to: id[0], rel: RelKind::Figures, data: BTreeMap::new() } },
     ]);
-    let pts = scratch.document().next_ids(3);
+    let pts = scratch.authored().next_ids(3);
     phase(&amp;mut scratch, vec![
         Op::Create { id: pts[0], ty: ty(&quot;contour&quot;), parent: Some(id[1]), order: key(0), facets: vec![Contour::default().wrap()] },
         Op::Create { id: pts[1], ty: ty(&quot;point&quot;), parent: Some(pts[0]), order: key(0), facets: vec![at(0.0, 0.0), Handles::default().wrap()] },
@@ -951,12 +510,7 @@ for (i, (from, to)) in [((entities[0], &quot;out&quot;), (entities[1], &quot;in&
 
 <h3 id="thermal">Thermal: heater → link → ambient</h3>
 <p>The Thermal tab is the same pattern with pair ports. Each definition has a <code>heat_flow</code> port per terminal and its behaviour as <code>equation</code> children; the heater's template draws a temperature bar and a heat-flow bar bound to its port:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/demo.rs:1016">src/document_bridge/demo.rs</a><span class="range">lines 1016–1042</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1016
-1017
-1018
-1019
-1020
-1021
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/demo.rs:1021">src/document_bridge/demo.rs</a><span class="range">lines 1021–1047</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1021
 1022
 1023
 1024
@@ -977,7 +531,12 @@ for (i, (from, to)) in [((entities[0], &quot;out&quot;), (entities[1], &quot;in&
 1039
 1040
 1041
-1042</pre><pre class="src"><code class="language-rust">phase(&amp;mut scratch, vec![
+1042
+1043
+1044
+1045
+1046
+1047</pre><pre class="src"><code class="language-rust">phase(&amp;mut scratch, vec![
     Op::Create { id: heater, ty: ty(&quot;definition&quot;), parent: Some(library), order: k0, facets: vec![named(&quot;heater&quot;)] },
     spec(power, heater, key(0), &quot;power&quot;, &quot;5 W&quot;),
     Op::Create { id: h_out, ty: ty(&quot;port_spec&quot;), parent: Some(heater), order: key(1), facets: port(&quot;out&quot;) },
@@ -1004,33 +563,33 @@ for (i, (from, to)) in [((entities[0], &quot;out&quot;), (entities[1], &quot;in&
     template(a_t, ambient, key(3)),
     rect(a_body, a_t, key(0), 330.0, 95.0, n(140.0), 120.0, [0.55, 0.75, 0.95, 1.0], &quot;sink&quot;),
 ]);</code></pre></div></div></figure>
-<p>Note the port defaults (lines 979–980, set where the port specs are built): <code>293.15 K</code> and <code>0 W</code>, in the kind's own units. The template's gauges read the definition's ports before any network exists, and with plain-number defaults they failed with a unit error. An instance's values are then overridden by the physics layer.</p>
-<p>The test that pins the arithmetic: 5 W through 2 K/W into 293.15 K settles at 303.15 K with 5 W flowing (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/tests/ports.rs:229" title="src/iron_document/tests/ports.rs:229"><code>ports.rs:229</code></a>).</p>
+<p>The port specs declare these defaults: <code>293.15 K</code> and <code>0 W</code>, in the kind's own units. The template's gauges read the definition's ports before any network exists, and with plain-number defaults they failed with a unit error. An instance's values are then overridden by the physics layer.</p>
+<p>The test that pins the arithmetic: 5 W through 2 K/W into 293.15 K settles at 303.15 K with 5 W flowing (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/tests/ports.rs:296" title="src/iron_document/tests/ports.rs:296"><code>ports.rs:296</code></a>).</p>
 
 <h2 id="model"><span class="sec">9.6</span>What the model sees</h2>
 <p>The model view (Part 5) lists each entity's ports with their live values, and every connection by its ends' names:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/view.rs:293">src/iron_document/src/view.rs</a><span class="range">lines 293–314</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">293
-294
-295
-296
-297
-298
-299
-300
-301
-302
-303
-304
-305
-306
-307
-308
-309
-310
-311
-312
-313
-314</pre><pre class="src"><code class="language-rust">// Ports with their live values (ECM §6.1): a one-way kind shows its
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/view.rs:343">src/iron_document/src/view.rs</a><span class="range">lines 343–364</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">343
+344
+345
+346
+347
+348
+349
+350
+351
+352
+353
+354
+355
+356
+357
+358
+359
+360
+361
+362
+363
+364</pre><pre class="src"><code class="language-rust">// Ports with their live values (ECM §6.1): a one-way kind shows its
 // signal, a pair its across and through.
 for p in ports {
     let port = doc.get::&lt;crate::facet::Port&gt;(p);
@@ -1064,13 +623,18 @@ for p in ports {
 
 <h2 id="anchors"><span class="sec">9.7</span>Anchors, plugging and joints</h2>
 <p>An <code>empty</code> with an <code>anchor</code> facet locates a port on a picture. Derived <code>anchor.wx</code>, <code>wy</code> and <code>wrot</code> expressions carry its position and facing through ancestor transforms. A following anchor derives its own placement from its connected partner, so the fiber follows the laser when moved. Handle inversion can follow those expressions back to a movable source.</p>
+<p>The graph carries the partner's composition-space position back into the follower's parent space. The two anchors must be in the same composition for this placement rule. When joining two loose ends that would both follow, a connection can designate a held end. Its placement supplies the position and the other end follows. <a href="../../src/iron_document/src/anchor.rs#L155">Follower expressions</a></p>
 <p><code>Store::begin_plug</code>, <code>plug_drag</code> and <code>finish_plug</code> preview and commit a connection. Rigid ports also produce a mate constraint; loose ends form a draggable joint. The port and empty tools, mains and link lines make these interfaces authorable on the canvas, rather than available only in demo code.</p>
+<p>For a rigid mate, the structural pass finds connected anchors on two bodies in one composition. The next pass checks the <code>plug.mate</code> context and resolves each anchor in its own body's coordinate space. That relative frame lets the solver move the body without changing the mate's inputs. In a schematic, the context can suppress the mate while the connection still carries a signal. <a href="../../src/iron_document/src/plug.rs">Candidate mates and local frames</a></p>
+<p>Consider a lead whose local endpoint follows a jack. Moving the jack updates the existing follower bindings. Changing the lead's <code>anchor.follow</code> flag changes what the composition's structural maker installs. When both ends become rigid, the maker withdraws the follower and the connection can produce a mate. The test checks that moving the jack reruns neither composition's maker, while changing the flag reruns the maker for the relevant composition. <a href="../../src/iron_document/tests/anchors.rs">Follower and mate regression tests</a></p>
+
+<h3 id="attachments">Several paths can follow one control</h3>
+<p>Attach Points lets two paths, such as a fiber and its shadow, follow a shared control while their points stay in their own contours. The attachment captures each point's offset in the control's space. The resulting bindings map from that control to the path's local space, so moving the control carries both points and rotating or scaling it transforms their offsets. The Bézier handles remain their own leaves. Detach writes the current positions as path-local constants. A compatible control can also be exposed as a port anchor so plugging and unplugging moves both paths through the same control. <a href="../../src/iron_document/src/attachment.rs">Attachment planning and validation</a> · <a href="../../src/iron_document/tests/authoring.rs">Shared endpoint examples</a></p>
 
 <h2 id="circuit"><span class="sec">9.8</span>The electrical schematic is built</h2>
 <p>The newer Circuit tab uses notation <code>schematic</code>; it is distinct from the optics demo's older Schematic tab. <code>std_parts.xml</code> declares electrical parts as markup. <code>parts.rs</code> turns each into a definition with value input ports, electrical pins, equations and a symbol template. Each pin has an anchored empty in its symbol. The built-in library is read-only; first placement copies the part definition into the document and records <code>import.source = std:&lt;key&gt;</code>.</p>
 <p>The notation's context supplies its palette, shortcuts, grid and snapping. The wire tool creates connection nodes and visible paths whose ends bind to anchor coordinates. Joining a wire creates a junction; ordinary geometric crossings do not alone connect nets. Moving or rotating a symbol updates its wire endpoints through the same graph, not by patching path coordinates from the UI.</p>
 <p>The existing across/through network solves DC voltage/current values, and bound text labels display live readings. <code>&lt;circuit&gt;</code> is a model macro that returns ops; <code>__iron.netlist('circuit')</code> emits a SPICE-like netlist with solved net voltages. This is the initial DC schematic, not a transient simulator or external SPICE engine.</p>
-<div class="box edge"><span class="tab">Open work</span><p>Pair networks still solve as one problem and keep their previous solution on failure. Time-domain signals, richer devices and external computational Model sessions remain separate follow-ups. See <code>plans/specs/schematic.md</code> and the product handoff for implemented phases and remaining work.</p></div>
 
 <nav class="nextprev"><a href="08-workspace.html"><small>Previous</small><span>Part 8: The workspace and the session</span></a><a class="next" href="10-boundary.html"><small>Next</small><span>Part 10: Who computes where things are</span></a></nav>
 </main>

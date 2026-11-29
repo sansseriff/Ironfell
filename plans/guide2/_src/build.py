@@ -34,12 +34,12 @@ SYSTEMS = {
 
 PAGES = [
     # slug, number, title, blurb
-    ("index", "", "Iron, Part Two", ""),
+    ("index", "", "Iron Engine Guide", ""),
     ("f1-document", "F1", "What the document is made of", "Ids, nodes, relations, values and slots, facets, the registry, order keys, tombstones; plus a Rust phrasebook"),
-    ("f2-changes", "F2", "Ops, transactions and undo", "The nine ops and their inverses, all-or-nothing transactions, undo as a transaction, the file, and views"),
-    ("f3-bindings", "F3", "Bindings, the graph and clips", "Expressions, the reactive graph, read layers, gesture previews, and clips on a timeline"),
-    ("f4-bridge", "F4", "Bevy and the model", "How the store reaches the screen, how the shell talks to it, and how Claude edits it"),
-    ("01-orientation", "1", "Where things stand now", "The map: what was added since guide 1, the stages in order, where each system lives, and one drag through everything"),
+    ("f2-changes", "F2", "Ops, transactions and undo", "Ops and their inverses, all-or-nothing transactions, undo as a transaction, the file, and views"),
+    ("f3-bindings", "F3", "Bindings and recorded reads", "Cells, makers, invalidation, producer precedence and settling"),
+    ("f4-bridge", "F4", "Hosts and the model surface", "Store changes, transport, markup and model-authored edits"),
+    ("01-orientation", "1", "How the engine fits together", "Authored state, lexical views, evaluation, time and projection"),
     ("02-values", "2", "Richer values and definitions", "Quantities with units, records, interned fields, definitions, templates and entities"),
     ("03-handles", "3", "Drags through the store", "World transforms, handles that invert bindings, previews, and the same-frame reconcile"),
     ("04-solver", "4", "Constraints and the solver", "iron_solve, constraint nodes, clusters, fingers, and the pendulum"),
@@ -50,9 +50,12 @@ PAGES = [
     ("09-ports", "9", "Ports, connections and physics", "One-way signals derived from connections, and across/through pairs solved as equations"),
     ("10-boundary", "10", "Who computes where things are", "Iron owns every world transform: revisions, a spatial scene in group-local space, flat entities, and entities only for the working set"),
     ("11-frame", "11", "One frame, in order", "Three runtimes, one engine: what crosses the boundary, which system runs when, what each reads and writes, and how answers get out"),
-    ("12-signals", "12", "Runtime signals and producers", "Clips, the port network and Bevy simulations as producers of one runtime layer; freeze; the piston demo"),
+    ("12-signals", "12", "Clocks, rest and wake", "View coverage, owner demand, clock gating, pulling and render liveness"),
     ("13-ownership", "13", "Gestures have owners", "Previews that belong to a gesture, edits that race it, Alt-drag as one undo step, copy and paste, one pointer state machine"),
-    ("14-contexts", "14", "Behaviour as data", "The app today on one page; then contexts: rules the engine reads for selection, controls, keys, motion, palettes, tolerances and chrome"),
+    ("14-contexts", "14", "Behaviour as data", "Context rules for selection, controls, keys, motion, palettes, tolerances and chrome"),
+    ("15-reactive-structure", "15", "Reactive structure and state", "Repeats, conditionals, state, events, machines, steps and queries"),
+    ("16-authoring", "16", "Authoring across views", "Markup, scoped persistence, narrative and bounded agent reads"),
+    ("17-extensions", "17", "Extending the engine", "Choose a document extension, native computation, host producer or view"),
     ("field-guide", "", "Field guide", "Every function and type the guide covers, searchable, with its system and file:line"),
 ]
 
@@ -236,7 +239,7 @@ def page(i, body):
     if prev_:
         pager += f'<a href="{href(prev_[0])}" aria-label="Previous part">&larr;</a>'
     if num:
-        pager += f'<span class="here">{label(num)} of {4 if num.startswith("F") else 14}</span>'
+        pager += f'<span class="here">{label(num)} of {4 if num.startswith("F") else 16}</span>'
     if next_:
         pager += f'<a href="{href(next_[0])}" aria-label="Next part">&rarr;</a>'
     np = '<nav class="nextprev">'
@@ -245,11 +248,11 @@ def page(i, body):
     if next_:
         np += f'<a class="next" href="{href(next_[0])}"><small>Next</small><span>{(label(next_[1]) + ": ") if next_[1] else ""}{next_[2]}</span></a>'
     np += "</nav>"
-    doc_title = title if slug == "index" else f"{(label(num) + ' · ') if num else ''}{title} — Iron, Part Two"
+    doc_title = title if slug == "index" else f"{(label(num) + ' · ') if num else ''}{title} — Iron Engine Guide"
     inner = f"""<title>{html.escape(doc_title)}</title>
 {FONTS}
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager">{pager}</div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager">{pager}</div></div></header>
 <div class="frame">
 <nav class="sidebar" aria-label="Series"><h4>The series</h4><ol>{''.join(nav)}</ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>

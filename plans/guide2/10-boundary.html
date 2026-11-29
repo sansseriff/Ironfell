@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 10 · Who computes where things are — Iron, Part Two</title>
+<title>Part 10 · Who computes where things are — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="09-ports.html" aria-label="Previous part">&larr;</a><span class="here">Part 10 of 14</span><a href="11-frame.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="09-ports.html" aria-label="Previous part">&larr;</a><span class="here">Part 10 of 16</span><a href="11-frame.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html" aria-current="page"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html" aria-current="page"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 10 of 14 · <span class="chip sys-bound">Engine boundary</span> <span class="chip sys-react">Bindings & handles</span></p>
+  <p class="kicker">Part 10 of 17 · <span class="chip sys-bound">Engine boundary</span> <span class="chip sys-react">Bindings & handles</span></p>
   <h1>Who computes where things are</h1>
   <p class="lede">Up to Part 9, three different pieces of code each worked out where a node sits on screen, and Bevy's was the one that drew. On October 17 that was settled the other way round: <strong>Iron computes every world transform, and Bevy only receives them</strong>. That one decision changed what the store tracks, gave the spatial index a different shape, removed Bevy's transform tree for document nodes, and removed most of the entities. This part follows the four commits that did it (<code>161648c</code>, <code>26de602</code>, <code>1cbe2d1</code>, and the signal layer of Part 12), with the data structures each one introduced.</p>
   <div class="prereq">
@@ -103,7 +103,7 @@
   <rect x="24" y="148" width="412" height="26" rx="4" class="hl"/><text class="t-mono-s" x="34" y="165">one frame: sample → affine → solve → bindings, in height order</text>
   <text class="t-s" x="24" y="196">Each step runs once per change, with the equality</text>
   <text class="t-s" x="24" y="212">cut-off. A transaction either yields a solved pose or</text>
-  <text class="t-s" x="24" y="228">is refused before history records it. A preview never</text>
+  <text class="t-s" x="24" y="228">is reported on the constraint. A preview never</text>
   <text class="t-s" x="24" y="244">becomes a transaction.</text>
   <rect x="470" y="112" width="440" height="176" rx="8" class="zone"/>
   <text class="t-b" x="484" y="134">Split (Bevy owns transforms)</text>
@@ -115,7 +115,7 @@
   <text class="t-s" x="484" y="252">iterates to a fixpoint. And "write the document after</text>
   <text class="t-s" x="484" y="268">Bevy computes" makes every frame a transaction.</text>
 </svg>
-<figcaption>Bevy systems run in an order fixed when the app is built. The store's graph runs in an order computed from the data (heights). A graph with transforms in the middle can only be evaluated once per change by the scheduler that owns the whole graph.</figcaption>
+<figcaption>Bevy systems run in an order fixed when the app is built. The store's graph runs in an order computed from dependency order. Iron owns the transforms that evaluation, picking and drawing share. Bevy owns its camera and renderer transforms.</figcaption>
 </figure>
 <p>The project had already hit this once: when Bevy owned the drag, nothing bound to a dragged shape moved until release, and the fix was to move drags into the store (Part 3). Vision 10 states the general rule: <strong>the evaluator lives in Iron; producers live wherever fits</strong> (Part 12). It doesn't say Bevy is the wrong place for physics. A dynamics engine over a population of bodies is a <em>producer</em>; dragging a constrained assembly with one undo step is a <em>document operation</em>.</p>
 <p>One small consequence: Iron computes in <code>f64</code>. An <code>f32</code> at document coordinate 1,000,000 resolves to about 0.06 px, which an infinite canvas reaches. Bevy receives <code>f32</code> only at the end.</p>
@@ -126,9 +126,7 @@
   <div class="box built"><span class="tab">What was built</span><p><strong>Classify each change.</strong> A node's own <code>transform2d</code> moving is a <em>placement</em> change: its descendants' bounds, <em>in its own space</em>, didn't move. Its own size, radius, stroke or outline moving is a <em>local</em> change. Creating, deleting, reparenting or reordering is <em>structure</em>. An index that keeps each group's contents in the group's space then rewrites one entry for a rotation.</p></div>
 </div>
 <p>The classification is one function from a changed leaf to its effect:</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/geom.rs:304">src/iron_document/src/geom.rs</a><span class="range">lines 304–321</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">304
-305
-306
+<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/geom.rs:306">src/iron_document/src/geom.rs</a><span class="range">lines 306–325</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">306
 307
 308
 309
@@ -143,18 +141,24 @@
 318
 319
 320
-321</pre><pre class="src"><code class="language-rust">/// Classify a resolved-value change. A point&#x27;s position is part of its
+321
+322
+323
+324
+325</pre><pre class="src"><code class="language-rust">/// Classify a resolved-value change. A point&#x27;s position is part of its
 /// path&#x27;s outline, not a placement of its own.
-pub fn effect_of(doc: &amp;Document, leaf: Leaf) -&gt; GeometryEffect {
+pub fn effect_of(doc: Tree&lt;&#x27;_&gt;, leaf: Leaf) -&gt; GeometryEffect {
     let Some(node) = doc.live(leaf.node) else { return GeometryEffect::None };
     let ty = node.ty.name();
     match leaf.path.facet {
         FacetKind::Transform2d if matches!(ty, &quot;point&quot; | &quot;contour&quot;) =&gt; enclosing_path(doc, leaf.node).map_or(GeometryEffect::None, GeometryEffect::Local),
         FacetKind::Transform2d =&gt; GeometryEffect::Placement(leaf.node),
         FacetKind::Handles | FacetKind::Contour =&gt; enclosing_path(doc, leaf.node).map_or(GeometryEffect::None, GeometryEffect::Local),
-        FacetKind::Size | FacetKind::PathShape | FacetKind::Text | FacetKind::Font | FacetKind::Radius | FacetKind::Arc | FacetKind::Stroke | FacetKind::Shadow | FacetKind::Frame | FacetKind::Embed | FacetKind::EmbedCamera =&gt; {
+        FacetKind::Size | FacetKind::PathShape | FacetKind::Trim | FacetKind::Text | FacetKind::Font | FacetKind::Radius | FacetKind::Arc | FacetKind::Stroke | FacetKind::Shadow | FacetKind::Frame =&gt; {
             GeometryEffect::Local(leaf.node)
         }
+        FacetKind::Embed | FacetKind::EmbedCamera =&gt; GeometryEffect::Structural(leaf.node),
+        FacetKind::Composition if leaf.path.field == &quot;dims&quot; =&gt; GeometryEffect::Structural(leaf.node),
         // A camera&#x27;s aspect shapes every embed that looks through it; rare,
         // and structure-free, so the embeds are found by the scene on demand.
         FacetKind::Camera =&gt; GeometryEffect::Local(leaf.node),
@@ -163,26 +167,31 @@ pub fn effect_of(doc: &amp;Document, leaf: Leaf) -&gt; GeometryEffect {
 }</code></pre></div></div></figure>
 <p>Line 310 is the subtle one: a <code>point</code> or <code>contour</code> moving isn't a placement of its own. A path's points are its outline, so moving one is a <em>local</em> change of the enclosing <code>path</code> (Part 7 covers contours). A colour, a name or a 3D transform is <code>None</code>: nothing a 2D index cares about.</p>
 <p>The counters live in the store:</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/geom.rs:338">src/iron_document/src/geom.rs</a><span class="range">lines 338–352</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">338
-339
-340
-341
-342
-343
-344
-345
-346
-347
-348
-349
-350
-351
-352</pre><pre class="src"><code class="language-rust">/// Monotonic counters per node and for the tree, bumped as changes are
+<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/geom.rs:371">src/iron_document/src/geom.rs</a><span class="range">lines 371–390</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">371
+372
+373
+374
+375
+376
+377
+378
+379
+380
+381
+382
+383
+384
+385
+386
+387
+388
+389
+390</pre><pre class="src"><code class="language-rust">/// Monotonic counters per node and for the tree, bumped as changes are
 /// taken. A consumer stamps what it derived with the revisions it read and
 /// re-derives when they move; a chain&#x27;s placement stamp is the sum of its
 /// nodes&#x27; placement revisions, so a cached world affine stays valid until
 /// some ancestor moves.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Revisions {
     structure: u64,
     placement: BTreeMap&lt;NodeId, u64&gt;,
@@ -191,153 +200,92 @@ pub struct Revisions {
     /// reports only re-evaluated bindings and previews).
     pending_leaves: BTreeSet&lt;Leaf&gt;,
     pending_structure: bool,
+    /// What structural ops named ([`GeometryChanges::shaped`]); `None`
+    /// inside: the roots.
+    pending_shaped: BTreeSet&lt;Option&lt;NodeId&gt;&gt;,
+    /// A change nothing names (a load): everything.
+    pending_everything: bool,
 }</code></pre></div></div></figure>
-<p>The counters are bumped when someone <em>takes</em> the changes, not when they happen, so there is exactly one consumer: the spatial scene. That raised a problem, because the reconciler already drains the graph's change list every frame. If both read the same list, whichever ran first would leave nothing for the other. So the graph's one place that records a change now writes two sets:</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/graph.rs:334">src/iron_document/src/graph.rs</a><span class="range">lines 334–343</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">334
-335
-336
-337
-338
-339
-340
-341
-342
-343</pre><pre class="src"><code class="language-rust">/// The one place a resolved change is recorded.
-fn note(&amp;mut self, leaf: Leaf, value: Value) {
-    self.touched.insert(leaf);
-    self.changes.insert(leaf, value);
-}
-
-/// Leaves whose resolved value moved since the last take.
-pub fn take_touched(&amp;mut self) -&gt; BTreeSet&lt;Leaf&gt; {
-    std::mem::take(&amp;mut self.touched)
-}</code></pre></div></div></figure>
-<figure class="diagram">
-<svg viewBox="0 0 920 360" role="img" aria-label="Two sources and two drains. Reactive::note writes both changes (a map leaf to value) and touched (a set of leaves). A transaction's ops go to the reconciler through the log and to Revisions as pending leaves and a pending structure flag. The reconciler drains changes; the spatial scene takes touched plus pending, classifies them with effect_of and bumps counters.">
-  <defs><marker id="b3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
-  <text class="t-b" x="20" y="24">Sources</text><text class="t-b" x="330" y="24">State in the store</text><text class="t-b" x="650" y="24">Drains (one owner each)</text>
-  <rect x="20" y="40" width="250" height="72" rx="5" class="s-react"/>
-  <text class="t-mono" x="32" y="62">Reactive::note(leaf, v)</text>
-  <text class="t-s" x="32" y="80">a preview, a publish, a binding that</text>
-  <text class="t-s" x="32" y="96">re-evaluated to a different value</text>
-  <rect x="20" y="210" width="250" height="88" rx="5" class="s-store"/>
-  <text class="t-mono" x="32" y="232">after_transaction(tx)</text>
-  <text class="t-s" x="32" y="250">ops ∪ derived_ops ∪ inverse</text>
-  <text class="t-s" x="32" y="266">(the inverse names what an undo</text>
-  <text class="t-s" x="32" y="282">or a reparent's old parent touched)</text>
-  <rect x="330" y="40" width="270" height="44" rx="5" class="box-fill"/>
-  <text class="t-mono-s" x="342" y="58">changes: BTreeMap&lt;Leaf, Value&gt;</text>
-  <text class="t-xs" x="342" y="74">Reactive</text>
-  <rect x="330" y="96" width="270" height="44" rx="5" class="box-fill"/>
-  <text class="t-mono-s" x="342" y="114">touched: BTreeSet&lt;Leaf&gt;</text>
-  <text class="t-xs" x="342" y="130">Reactive</text>
-  <rect x="330" y="200" width="270" height="44" rx="5" class="box-fill"/>
-  <text class="t-mono-s" x="342" y="218">pending_leaves: BTreeSet&lt;Leaf&gt;</text>
-  <text class="t-xs" x="342" y="234">Revisions (Set ops only)</text>
-  <rect x="330" y="256" width="270" height="44" rx="5" class="box-fill"/>
-  <text class="t-mono-s" x="342" y="274">pending_structure: bool</text>
-  <text class="t-xs" x="342" y="290">Revisions (create, delete, reparent…)</text>
-  <rect x="330" y="312" width="270" height="40" rx="5" class="box-fill"/>
-  <text class="t-mono-s" x="342" y="330">history.log: VecDeque&lt;Transaction&gt;</text>
-  <text class="t-xs" x="342" y="345">read since SyncedVersion</text>
-  <line x1="270" y1="70" x2="328" y2="62" class="ln" marker-end="url(#b3)"/>
-  <line x1="270" y1="80" x2="328" y2="116" class="ln" marker-end="url(#b3)"/>
-  <line x1="270" y1="240" x2="328" y2="222" class="ln" marker-end="url(#b3)"/>
-  <line x1="270" y1="260" x2="328" y2="276" class="ln" marker-end="url(#b3)"/>
-  <line x1="270" y1="280" x2="328" y2="330" class="ln" marker-end="url(#b3)"/>
-  <rect x="650" y="40" width="260" height="110" rx="5" class="s-bound"/>
-  <text class="t-mono" x="662" y="62">drain_changes()</text>
-  <text class="t-s" x="662" y="80">sync_document, post-tool sync</text>
-  <text class="t-s" x="662" y="98">→ Drawables, entities,</text>
-  <text class="t-s" x="662" y="114">DocumentChanges (render)</text>
-  <text class="t-xs" x="662" y="136">plus the log's op ids (collect_ids)</text>
-  <rect x="650" y="190" width="260" height="140" rx="5" class="s-bound"/>
-  <text class="t-mono" x="662" y="212">take_geometry_changes()</text>
-  <text class="t-s" x="662" y="230">prepare_spatial, once per frame</text>
-  <text class="t-s" x="662" y="248">touched ∪ pending → effect_of →</text>
-  <text class="t-mono-s" x="662" y="268">GeometryChanges {</text>
-  <text class="t-mono-s" x="672" y="282">structure: bool,</text>
-  <text class="t-mono-s" x="672" y="296">placement, local: {NodeId} }</text>
-  <text class="t-s" x="662" y="316">counters += 1 → Scene::update</text>
-  <line x1="600" y1="62" x2="648" y2="80" class="ln" marker-end="url(#b3)"/>
-  <line x1="600" y1="332" x2="648" y2="130" class="ln-dim" marker-end="url(#b3)"/>
-  <line x1="600" y1="118" x2="648" y2="230" class="ln" marker-end="url(#b3)"/>
-  <line x1="600" y1="222" x2="648" y2="250" class="ln" marker-end="url(#b3)"/>
-  <line x1="600" y1="278" x2="648" y2="268" class="ln" marker-end="url(#b3)"/>
-</svg>
-<figcaption>Each consumer pairs the graph's changes with the transaction's ops, because the graph only notes leaves whose <em>resolved</em> value moved through it: previews and re-evaluated bindings. A plain <code>Set</code> of a constant reaches the reconciler through the log and the scene through <code>pending_leaves</code>.</figcaption>
-</figure>
-<p>What a few edits produce, using the render benchmark's stress scene (a <code>field</code> group of cells, each a group of rects):</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Edit</th><th>Leaves noted</th><th><code>GeometryChanges</code></th><th>Scene entries rewritten</th></tr></thead>
-  <tbody>
-    <tr><td>Rotate <code>field</code></td><td><code>field.transform2d.rot</code></td><td>placement {field}</td><td>1</td></tr>
-    <tr><td>Drag one rect</td><td><code>r.transform2d.x</code>, <code>.y</code></td><td>placement {r}</td><td>1, up to 3 if the cell's union grows</td></tr>
-    <tr><td>Resize one rect</td><td><code>r.size.w</code></td><td>local {r}</td><td>same</td></tr>
-    <tr><td>Move a path's point</td><td><code>p.transform2d.x</code></td><td>local {path}</td><td>same</td></tr>
-    <tr><td>Recolour</td><td><code>r.fill.color</code></td><td>(empty)</td><td>0</td></tr>
-    <tr><td>Delete, paste, reorder</td><td></td><td>structure</td><td>rebuild (40 ms at 10k, native)</td></tr>
-  </tbody>
-</table></div>
-<p><code>Revisions::chain_stamp</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/geom.rs:369" title="src/iron_document/src/geom.rs:369"><code>geom.rs:369</code></a>) sums the placement revisions up a node's chain: a cheap key for anything derived from a world affine, which stays equal until some ancestor moves. Only a test uses it today; the selection overlay's cache is its intended first user (see the rough edges at the end).</p>
+<p>The store accumulates authored, resolved and virtual-view changes. Its <code>Changes</code> payload distinguishes placement, local shape and structural work. The bridge keeps a change inbox for spatial consumers so a document sync cannot lose a change before spatial processing. Derived repeat items join this path through a net view delta.</p>
+<p>A chain stamp reflects placement changes above a node. A group can move while its descendants keep the same local geometry and spatial index.</p>
+<p>Geometry and text measurement share a <code>Reads</code> interface. A store reader gets resolved values directly. A layout native passes its graph context through the same measurement code so the reads become dependencies. When measuring a layout-owned leaf through <code>layout_base</code>, it reads the stored constant or facet default beneath its own claim. This keeps a layout result from becoming its own measurement input. <a href="../../src/iron_document/src/reads.rs">Measurement reads</a></p>
 
 <h2 id="scene"><span class="sec">10.4</span>The spatial scene: a tree of indexes</h2>
 <p><code>iron_spatial::Scene</code> mirrors the document's groups. Every node with children that hold 2D content gets a <em>scope</em>: one R-tree (<code>BoundsIndex</code>, over <code>understory_index</code>) of its children, in its own local space. A group is then an <em>entry</em> in its parent's scope whose bounds are its own scope's union mapped through its affine.</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:58">src/iron_spatial/src/scene.rs</a><span class="range">lines 58–112</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">58
-59
-60
-61
-62
-63
-64
-65
-66
-67
-68
-69
-70
-71
-72
-73
-74
-75
-76
-77
-78
-79
-80
-81
-82
-83
-84
-85
-86
-87
-88
-89
-90
-91
-92
-93
-94
-95
-96
-97
-98
-99
-100
-101
-102
-103
-104
-105
-106
-107
-108
-109
-110
-111
-112</pre><pre class="src"><code class="language-rust">#[derive(Clone, Copy, Debug, PartialEq)]
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:118">src/iron_spatial/src/scene.rs</a><span class="range">lines 118–191</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">118
+119
+120
+121
+122
+123
+124
+125
+126
+127
+128
+129
+130
+131
+132
+133
+134
+135
+136
+137
+138
+139
+140
+141
+142
+143
+144
+145
+146
+147
+148
+149
+150
+151
+152
+153
+154
+155
+156
+157
+158
+159
+160
+161
+162
+163
+164
+165
+166
+167
+168
+169
+170
+171
+172
+173
+174
+175
+176
+177
+178
+179
+180
+181
+182
+183
+184
+185
+186
+187
+188
+189
+190
+191</pre><pre class="src"><code class="language-rust">#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     /// A drawable node, or a 3D embed&#x27;s frame: its own local bounds.
     Leaf,
@@ -350,10 +298,13 @@ enum Kind {
     Group,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Entry {
     /// The scope that holds this entry: the node&#x27;s parent.
     scope: Option&lt;NodeId&gt;,
+    /// The composition or template it is indexed under, `None` loose: what
+    /// a partial rebuild replaces.
+    root: Option&lt;NodeId&gt;,
     kind: Kind,
     /// The node&#x27;s own transform in the scope&#x27;s space.
     affine: Affine,
@@ -381,8 +332,17 @@ pub struct Scene {
     embeds: Vec&lt;NodeId&gt;,
     /// 2D embeds by the composition they show, for region updates.
     shown_by: BTreeMap&lt;NodeId, Vec&lt;NodeId&gt;&gt;,
+    /// Indexed root (`Some(comp/tmpl)` or `None` loose) of every embed/ref
+    /// recorded in `shown_by` (including currently-empty unframed embeds so
+    /// `rebuild_root` cleans them up and `settle` restores them when content arrives).
+    shown_roots: BTreeMap&lt;NodeId, Option&lt;NodeId&gt;&gt;,
     /// 3D embeds by the camera they look through, for aspect changes.
     camera_embeds: BTreeMap&lt;NodeId, Vec&lt;NodeId&gt;&gt;,
+    /// `shown_roots` the other way: what `rebuild_root` clears, found
+    /// without a pass over every embed (`EN-10`).
+    shown_in: BTreeMap&lt;Option&lt;NodeId&gt;, BTreeSet&lt;NodeId&gt;&gt;,
+    /// The `shown_by` and `camera_embeds` lists each embed is in.
+    listed: BTreeMap&lt;NodeId, (Option&lt;NodeId&gt;, Option&lt;NodeId&gt;)&gt;,
     built: bool,
     /// Bumped by every update that changed anything.
     pub generation: u64,
@@ -391,6 +351,13 @@ pub struct Scene {
     pub damage: Vec&lt;Rect&gt;,
     /// Entries rewritten by the last update.
     pub updated: u32,
+    /// The scopes an index write reached since the last update began: the
+    /// ones whose damage is cleared and that are committed, not every scope
+    /// (`EN-10`).
+    touched: BTreeSet&lt;Option&lt;NodeId&gt;&gt;,
+    /// The entries of each indexed root: what `rebuild_root` replaces,
+    /// found without a pass over every entry (`EN-10`).
+    by_root: BTreeMap&lt;Option&lt;NodeId&gt;, BTreeSet&lt;NodeId&gt;&gt;,
 }</code></pre></div></div></figure>
 <p>Drawn out for the stress scene, rotated:</p>
 <figure class="diagram">
@@ -459,157 +426,80 @@ pub struct Scene {
 
 <h3 id="update">Updating: placement versus local</h3>
 <p>Each frame, <code>prepare_spatial</code> calls <code>Scene::update</code>, which takes the store's changes and branches on their kind:</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:260">src/iron_spatial/src/scene.rs</a><span class="range">lines 260–326</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">260
-261
-262
-263
-264
-265
-266
-267
-268
-269
-270
-271
-272
-273
-274
-275
-276
-277
-278
-279
-280
-281
-282
-283
-284
-285
-286
-287
-288
-289
-290
-291
-292
-293
-294
-295
-296
-297
-298
-299
-300
-301
-302
-303
-304
-305
-306
-307
-308
-309
-310
-311
-312
-313
-314
-315
-316
-317
-318
-319
-320
-321
-322
-323
-324
-325
-326</pre><pre class="src"><code class="language-rust">/// Bring the scene up to date with everything the store reports moved.
-pub fn update(&amp;mut self, store: &amp;mut Store) {
-    let changes = store.take_geometry_changes();
-    if changes.structure || !self.built {
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:371">src/iron_spatial/src/scene.rs</a><span class="range">lines 371–404</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">371
+372
+373
+374
+375
+376
+377
+378
+379
+380
+381
+382
+383
+384
+385
+386
+387
+388
+389
+390
+391
+392
+393
+394
+395
+396
+397
+398
+399
+400
+401
+402
+403
+404</pre><pre class="src"><code class="language-rust">/// Bring the scene up to date with what moved: `changes`, the geometry
+/// part of what the host took from the store (`Store::take_changes`).
+pub fn update(&amp;mut self, store: &amp;Store, changes: GeometryChanges) {
+    if changes.everything() || !self.built {
         self.rebuild(store);
         return;
     }
     if changes.is_empty() {
         return;
     }
+    // The roots structure changed under, each rebuilt whole; one that
+    // went away rebuilds everything. A template is rebuilt as a
+    // composition is, and the references showing it follow its union
+    // (`settle`, `EN-10`).
+    let doc = store.tree();
+    let roots: BTreeSet&lt;Option&lt;NodeId&gt;&gt; = changes.shaped.iter().filter_map(|n| match n {
+        Some(n) =&gt; root_of(doc, *n),
+        None =&gt; Some(None),
+    }).collect();
+    if roots.iter().flatten().any(|&amp;r| !doc.is_live(r)) {
+        self.rebuild(store);
+        return;
+    }
     self.generation = self.generation.wrapping_add(1);
     self.damage.clear();
     self.updated = 0;
-    for s in self.scopes.values_mut() {
-        s.index.begin_changes();
-    }
-    let mut dirty: BTreeSet&lt;Option&lt;NodeId&gt;&gt; = BTreeSet::new();
-    let mut local: BTreeSet&lt;NodeId&gt; = changes.local;
-    // A camera&#x27;s aspect shapes the embeds that look through it.
-    for cam in local.clone() {
-        if let Some(embeds) = self.camera_embeds.get(&amp;cam) {
-            local.extend(embeds.iter().copied());
+    for scope in std::mem::take(&amp;mut self.touched) {
+        if let Some(s) = self.scopes.get_mut(&amp;scope) {
+            s.index.begin_changes();
         }
     }
-    for id in local {
-        let Some((kind, affine, scope)) = self.entries.get(&amp;id).map(|e| (e.kind, e.affine, e.scope)) else { continue };
-        match kind {
-            Kind::Leaf =&gt; {
-                match store.local_bounds(id) {
-                    Some(lb) =&gt; self.upsert(id, scope, Bounds::of_local(&amp;lb, affine), affine),
-                    None =&gt; self.remove(id),
-                }
-                dirty.insert(scope);
-            }
-            Kind::Embed2d { .. } =&gt; {
-                self.refresh_embed(store, id);
-                dirty.insert(scope);
-            }
-            Kind::Group =&gt; {}
-        }
-    }
-    for id in changes.placement {
-        let Some((kind, scope)) = self.entries.get(&amp;id).map(|e| (e.kind, e.scope)) else { continue };
-        let affine = affine_of(store.local_affine(id));
-        match kind {
-            Kind::Leaf =&gt; {
-                if let Some(lb) = store.local_bounds(id) {
-                    self.upsert(id, scope, Bounds::of_local(&amp;lb, affine), affine);
-                }
-            }
-            Kind::Embed2d { .. } =&gt; {
-                self.entries.get_mut(&amp;id).expect(&quot;entry&quot;).affine = affine;
-                self.refresh_embed(store, id);
-            }
-            Kind::Group =&gt; {
-                // One entry: the subtree&#x27;s union under the new affine.
-                let union = self.scopes.get(&amp;scope_of(id)).and_then(|s| s.union);
-                match union {
-                    Some(u) =&gt; self.upsert(id, scope, u.mapped(affine), affine),
-                    None =&gt; self.remove(id),
-                }
-            }
-        }
-        dirty.insert(scope);
-    }
-    self.settle(store, dirty);
-}</code></pre></div></div></figure>
-<p>Structure rebuilds everything (263–266); the scene can't patch painter order or chains cheaply, and structural edits are rare. A local change recomputes one leaf's bounds from <code>Store::local_bounds</code> (288–289). A placement change of a <em>group</em> (314–321) is the case the whole design is for: the group's subtree union is already in its child scope, so its entry in the parent scope becomes that union under the new affine. Nothing below it is touched. Then <code>settle</code> carries changed unions upward:</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:328">src/iron_spatial/src/scene.rs</a><span class="range">lines 328–359</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">328
-329
-330
-331
-332
-333
-334
-335
-336
-337
-338
-339
-340
-341
-342
-343
-344
+    for root in roots {
+        self.rebuild_root(store, root);
+    }</code></pre></div></div></figure>
+<p>Structural changes rebuild affected roots when possible. A removed root or a template that other roots reference can require a full rebuild. A local shape change updates a leaf entry. A group transform updates the placement in its parent scope and the relevant ancestor unions.</p>
+<p>Dirty scopes are processed deepest first. If a group's union changes, the scene rewrites its entry in its parent and marks that scope dirty. A drag can therefore rewrite just the leaf's entry when it stays within the previous union. A composition's union also feeds frameless embeds that show it. If the source goes from empty to nonempty or back, the scene rebuilds the affected embed's owning root so that both the embed's entry and its parent groups match a fresh index. A framed embed keeps its own bounds. <a href="../../src/iron_spatial/tests/scene.rs">Spatial update and embed recovery cases</a></p>
+<p>The scene indexes entries and embed bookkeeping by owning root. Structural edits rebuild the affected composition or template, and any change to its bounds propagates to references through the same union mechanism. For example, adding a rectangle that sticks out of a shared template expands the bounds of references that show it. A deleted indexed root takes the full rebuild path. The bridge's node map holds the document-to-Bevy identity mapping, while the spatial scene assigns painter order per root. <a href="../../src/iron_spatial/src/scene.rs">Spatial update and root rebuild</a> · <a href="../../src/document_bridge/host_reference.rs">Nested template reference case</a></p>
+
+<h3 id="query">Querying: map the question, not the content</h3>
+<p>A point or rectangle query descends the same tree. At each group entry it hits, it maps the query <em>into</em> the group's space through the inverse affine, rather than mapping the group's content out:</p>
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:344">src/iron_spatial/src/scene.rs</a><span class="range">lines 344–367</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">344
 345
 346
 347
@@ -624,66 +514,15 @@ pub fn update(&amp;mut self, store: &amp;mut Store) {
 356
 357
 358
-359</pre><pre class="src"><code class="language-rust">/// Commit every dirty scope, deepest first, and carry changed unions up
-/// through group entries and across to the embeds that show them.
-fn settle(&amp;mut self, store: &amp;Store, mut dirty: BTreeSet&lt;Option&lt;NodeId&gt;&gt;) {
-    while let Some(&amp;scope) = dirty.iter().max_by_key(|s| self.scopes.get(s).map_or(0, |x| x.depth)) {
-        dirty.remove(&amp;scope);
-        let Some(s) = self.scopes.get_mut(&amp;scope) else { continue };
-        s.index.commit();
-        let union = s.index.records().map(|(_, r)| r.bounds).reduce(Bounds::union);
-        let changed = s.union != union;
-        s.union = union;
-        // Damage in composition space: the scope&#x27;s own damage, placed.
-        let placement = self.placement(scope);
-        let rects: Vec&lt;Rect&gt; = self.scopes[&amp;scope].index.damage().iter().map(|r| placement.transform_rect_bbox(*r)).collect();
-        self.damage.extend(rects);
-        if !changed {
-            continue;
-        }
-        let Some(g) = scope else { continue };
-        if is_type(store.document(), g, &quot;composition&quot;) || is_type(store.document(), g, &quot;template&quot;) {
-            // Content changed: the embeds (and references) showing it
-            // follow.
-            for embed in self.shown_by.get(&amp;g).cloned().unwrap_or_default() {
-                let Some(es) = self.entries.get(&amp;embed).filter(|e| matches!(e.kind, Kind::Embed2d { framed: false, .. })).map(|e| e.scope) else { continue };
-                self.refresh_embed(store, embed);
-                dirty.insert(es);
-            }
-        } else if let Some((parent, affine)) = self.entries.get(&amp;g).map(|e| (e.scope, e.affine)) {
-            match union {
-                Some(u) =&gt; self.upsert(g, parent, u.mapped(affine), affine),
-                None =&gt; self.remove(g),
-            }
-            dirty.insert(parent);</code></pre></div></div></figure>
-<p>Dirty scopes are processed deepest first (331). After committing a scope's R-tree, if its union changed, either the scope is a composition, in which case every frameless 2D embed showing it must grow or shrink (347–353), or it's a group, whose entry in its parent is rewritten and the parent marked dirty (354–359). So a dragged leaf costs one entry, and up to its depth more only when it pushes a union outward.</p>
-
-<h3 id="query">Querying: map the question, not the content</h3>
-<p>A point or rectangle query descends the same tree. At each group entry it hits, it maps the query <em>into</em> the group's space through the inverse affine, rather than mapping the group's content out:</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:233">src/iron_spatial/src/scene.rs</a><span class="range">lines 233–256</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">233
-234
-235
-236
-237
-238
-239
-240
-241
-242
-243
-244
-245
-246
-247
-248
-249
-250
-251
-252
-253
-254
-255
-256</pre><pre class="src"><code class="language-rust">fn query(&amp;self, scope: Option&lt;NodeId&gt;, only: Option&lt;&amp;BTreeSet&lt;NodeId&gt;&gt;, point: Option&lt;Point&gt;, rect: Rect, out: &amp;mut Vec&lt;NodeId&gt;) {
+359
+360
+361
+362
+363
+364
+365
+366
+367</pre><pre class="src"><code class="language-rust">fn query(&amp;self, scope: Option&lt;NodeId&gt;, only: Option&lt;&amp;BTreeSet&lt;NodeId&gt;&gt;, point: Option&lt;Point&gt;, rect: Rect, out: &amp;mut Vec&lt;NodeId&gt;) {
     let Some(s) = self.scopes.get(&amp;scope) else { return };
     let hits = match point {
         Some(p) =&gt; s.index.at_point(p),
@@ -724,31 +563,31 @@ fn settle(&amp;mut self, store: &amp;Store, mut dirty: BTreeSet&lt;Option&lt;Nod
 <figcaption>Each step is one R-tree lookup in a scope and one affine inverse. A singular affine (a zero scale) shows nothing and is skipped.</figcaption>
 </figure>
 <p>The same scope tree answers the other question readers need, "what is this node's world affine?", in O(depth) without walking any content: <code>placement(scope)</code> multiplies the group affines above a scope, and <code>world_affine(id) = placement(entry.scope) · entry.affine</code>.</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:163">src/iron_spatial/src/scene.rs</a><span class="range">lines 163–169</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">163
-164
-165
-166
-167
-168
-169</pre><pre class="src"><code class="language-rust">/// An indexed node&#x27;s affine from its local space to its composition&#x27;s:
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:271">src/iron_spatial/src/scene.rs</a><span class="range">lines 271–277</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">271
+272
+273
+274
+275
+276
+277</pre><pre class="src"><code class="language-rust">/// An indexed node&#x27;s affine from its local space to its composition&#x27;s:
 /// its parent scope&#x27;s placement then its own transform. `None` for a
 /// node the scene does not hold (an empty group, a 3D node, a point).
 pub fn world_affine(&amp;self, id: NodeId) -&gt; Option&lt;Affine&gt; {
     let e = self.entries.get(&amp;id)?;
     Some(self.placement(e.scope) * e.affine)
 }</code></pre></div></div></figure>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:206">src/iron_spatial/src/scene.rs</a><span class="range">lines 206–217</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">206
-207
-208
-209
-210
-211
-212
-213
-214
-215
-216
-217</pre><pre class="src"><code class="language-rust">/// The affine from a scope&#x27;s space to its composition&#x27;s: the product of
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_spatial/src/scene.rs:315">src/iron_spatial/src/scene.rs</a><span class="range">lines 315–326</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">315
+316
+317
+318
+319
+320
+321
+322
+323
+324
+325
+326</pre><pre class="src"><code class="language-rust">/// The affine from a scope&#x27;s space to its composition&#x27;s: the product of
 /// the group affines above it. `O(depth)`, no walk of any content.
 fn placement(&amp;self, scope: Option&lt;NodeId&gt;) -&gt; Affine {
     let mut out = Affine::IDENTITY;
@@ -762,7 +601,7 @@ fn placement(&amp;self, scope: Option&lt;NodeId&gt;) -&gt; Affine {
 }</code></pre></div></div></figure>
 <p>Native numbers for the stress shape (100 cells of 100), from <code>tests/scene.rs</code>: rotate update 24 µs, one leaf drag 25 µs, a 1600×1000 visible-rect query 142 µs for 405 hits, structural rebuild 40 ms. In the app, the bounds phase fell from 24.8 ms to under 0.1 ms for the 10k rotation.</p>
 <div class="box rust"><span class="tab">Reading the code</span>
-<p><code>prepare_spatial</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/spatial.rs:33" title="src/document_bridge/spatial.rs:33"><code>spatial.rs:33</code></a>) calls <code>bypass_change_detection()</code> on both the scene and the store before updating. Bevy marks a resource changed whenever a system takes it mutably, and the 2D layer rebuilds its display lists when the scene is changed. So the system compares <code>generation</code> before and after and calls <code>set_changed()</code> only when something moved. Without that, every idle frame would rebuild every view.</p>
+<p><code>prepare_spatial</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/spatial.rs:37" title="src/document_bridge/spatial.rs:37"><code>spatial.rs:37</code></a>) calls <code>bypass_change_detection()</code> on both the scene and the store before updating. Bevy marks a resource changed whenever a system takes it mutably, and the 2D layer rebuilds its display lists when the scene is changed. So the system compares <code>generation</code> before and after and calls <code>set_changed()</code> only when something moved. Without that, every idle frame would rebuild every view.</p>
 </div>
 
 <h2 id="consume"><span class="sec">10.5</span>Bevy consumes: flat entities and draw data by node</h2>
@@ -817,23 +656,7 @@ fn placement(&amp;self, scope: Option&lt;NodeId&gt;) -&gt; Affine {
 <figcaption>What a 2D entity carried was a copy of its node's draw data and a transform Iron also computed. Both now live by <code>NodeId</code> (draw data in <code>Drawables</code>, placement in the scene), and an entity is spawned only when something in Bevy needs a handle on the node.</figcaption>
 </figure>
 <p>The reconciler's first pass now writes draw data for every touched node and spawns an entity only where one is due:</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/materialize.rs:368">src/document_bridge/materialize.rs</a><span class="range">lines 368–399</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">368
-369
-370
-371
-372
-373
-374
-375
-376
-377
-378
-379
-380
-381
-382
-383
-384
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/materialize.rs:384">src/document_bridge/materialize.rs</a><span class="range">lines 384–415</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">384
 385
 386
 387
@@ -848,7 +671,23 @@ fn placement(&amp;self, scope: Option&lt;NodeId&gt;) -&gt; Affine {
 396
 397
 398
-399</pre><pre class="src"><code class="language-rust">// Pass 1: draw data for every touched node, and an entity where one is due.
+399
+400
+401
+402
+403
+404
+405
+406
+407
+408
+409
+410
+411
+412
+413
+414
+415</pre><pre class="src"><code class="language-rust">// Pass 1: draw data for every touched node, and an entity where one is due.
 for &amp;id in affected {
     match (doc.live(id), map.entity(id)) {
         (Some(_), None) =&gt; {
@@ -881,25 +720,25 @@ for &amp;id in affected {
     }
 }</code></pre></div></div></figure>
 <p>A 3D entity's pose comes from <code>Store::world_affine3</code>, written as both <code>Transform</code> and <code>GlobalTransform</code>. A root entity without a parent gets its <code>GlobalTransform</code> copied from its <code>Transform</code> by Bevy's simple sync, so writing both makes that copy a no-op instead of an overwrite, and keeps <code>update_aabbes</code> and the gizmo, which read <code>Transform</code>, current. Since entities are flat, moving a 3D parent has to rewrite its materialised descendants explicitly. That's the second pass:</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/materialize.rs:401">src/document_bridge/materialize.rs</a><span class="range">lines 401–419</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">401
-402
-403
-404
-405
-406
-407
-408
-409
-410
-411
-412
-413
-414
-415
-416
-417
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/materialize.rs:417">src/document_bridge/materialize.rs</a><span class="range">lines 417–435</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">417
 418
-419</pre><pre class="src"><code class="language-rust">// Pass 2: 3D placement below a moved 3D node. Entities are flat (no
+419
+420
+421
+422
+423
+424
+425
+426
+427
+428
+429
+430
+431
+432
+433
+434
+435</pre><pre class="src"><code class="language-rust">// Pass 2: 3D placement below a moved 3D node. Entities are flat (no
 // `ChildOf`, so Bevy propagates nothing for document nodes); the store
 // computes every world affine, and a 3D ancestor&#x27;s move is written to
 // each materialised descendant here. 3D nodes are few; 2D entities carry
@@ -919,13 +758,13 @@ for &amp;id in affected {
     }
 }</code></pre></div></div></figure>
 <p>A 2D reader asks for a world affine through one function, which prefers the scene's cached placement and falls back to the store's walk for nodes the scene doesn't hold (an empty group, a point):</p>
-<figure class="code"><figcaption><span class="chip sys-comp">Compositions</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/nest.rs:173">src/document_bridge/nest.rs</a><span class="range">lines 173–179</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">173
-174
-175
+<figure class="code"><figcaption><span class="chip sys-comp">Compositions</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/nest.rs:175">src/document_bridge/nest.rs</a><span class="range">lines 175–181</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">175
 176
 177
 178
-179</pre><pre class="src"><code class="language-rust">/// A 2D node&#x27;s local space to its composition&#x27;s: the spatial scene&#x27;s cached
+179
+180
+181</pre><pre class="src"><code class="language-rust">/// A 2D node&#x27;s local space to its composition&#x27;s: the spatial scene&#x27;s cached
 /// placement for anything it indexes (every drawable node, group with
 /// content and embed), the store&#x27;s walk for the rest. Both read resolved
 /// values, so previews, bindings and clips are honoured.
@@ -933,26 +772,26 @@ pub fn world_2d(store: &amp;iron_document::Store, spatial: &amp;super::SpatialSc
     spatial.world_affine(id).unwrap_or_else(|| kurbo::Affine::new(store.world_affine(id).0))
 }</code></pre></div></div></figure>
 <p>And the draw walk queries the scene for visible candidates, then restores the groups above them, because a group's opacity or clip must still wrap its visible children once, not once per leaf:</p>
-<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/render.rs:436">src/document_bridge/render.rs</a><span class="range">lines 436–455</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">436
-437
-438
-439
-440
-441
-442
-443
-444
-445
-446
-447
-448
-449
-450
-451
-452
-453
-454
-455</pre><pre class="src"><code class="language-rust">fn walk(&amp;mut self, b: &amp;mut crate::vector::DisplayListBuilder&lt;&#x27;_&gt;, roots: &amp;[NodeId], base: kurbo::Affine, clip: kurbo::Rect, key: &amp;str, depth: u32) {
+<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/render.rs:621">src/document_bridge/render.rs</a><span class="range">lines 621–640</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">621
+622
+623
+624
+625
+626
+627
+628
+629
+630
+631
+632
+633
+634
+635
+636
+637
+638
+639
+640</pre><pre class="src"><code class="language-rust">fn walk(&amp;mut self, b: &amp;mut crate::vector::DisplayListBuilder&lt;&#x27;_&gt;, roots: &amp;[NodeId], base: kurbo::Affine, clip: kurbo::Rect, key: &amp;str, depth: u32) {
     // Expand in device space for antialiasing, then conservatively map the
     // clip AABB back through the view/occurrence affine. Exact clips remain
     // in the display list, so rotation cannot expose extra pixels.
@@ -974,20 +813,17 @@ pub fn world_2d(store: &amp;iron_document::Store, spatial: &amp;super::SpatialSc
 }</code></pre></div></div></figure>
 
 <h2 id="modes"><span class="sec">10.6</span>Modes: entities only for the working set</h2>
-<p>Vision 10 §5.2 says every subtree is in one <em>presentation mode</em>, which decides both what Bevy holds for it and how it's drawn. The modes now combine entity policy with the chunk/raster cache of Part 6:</p>
+<p>Three decisions shape the runtime working set. Entity policy decides which nodes get Bevy components. The renderer decides which recordings and textures it can reuse. The store’s demand set decides which owners keep evaluating. A selected shape may have a Bevy entity and still draw through a retained chunk. A picture can render from the chunk cache with no entities for its individual shapes.</p>
 <div class="table-wrap"><table>
-  <thead><tr><th>Mode</th><th>Entities per node</th><th>Encoded</th><th>Typical use</th><th>Built</th></tr></thead>
+  <thead><tr><th>Decision</th><th>Input</th><th>Runtime result</th></tr></thead>
   <tbody>
-    <tr><td><strong>Live</strong></td><td>one, flat</td><td>every change</td><td>the selection and the hover: what is being edited</td><td>yes</td></tr>
-    <tr><td><strong>Live + simulating</strong></td><td>the same, plus a producer's components (collider, body)</td><td>every change</td><td>physics on document shapes</td><td>no (Part 12's producer has no document entities)</td></tr>
-    <tr><td><strong>Retained vector</strong></td><td>none</td><td>changed chunks re-record; cacheable equal instance runs share recordings</td><td>everything else on screen</td><td>yes, the default</td></tr>
-    <tr><td><strong>Baked</strong></td><td>none in 2D; one per subtree in 3D</td><td>drawn from a texture or merged mesh</td><td>static, complex or tiny on screen</td><td>2D cold chunks: yes; 3D merged meshes: no</td></tr>
-    <tr><td><strong>Compiled</strong></td><td>none</td><td>raster or video made deliberately</td><td></td><td>no</td></tr>
+    <tr><td>Entity materialization</td><td>Supported 3D node types and the 2D Live set</td><td>Flat Bevy entities carrying provenance and the components the host uses</td></tr>
+    <tr><td>Drawing and caching</td><td>Painter order, visual invalidation, heat and reuse</td><td>Recorded 2D commands, tiles where useful, and a retained texture per view</td></tr>
+    <tr><td>Evaluation demand</td><td>Observers, run settings, constraints and cross-owner dependencies</td><td>Current or resting derived values inside the store</td></tr>
   </tbody>
 </table></div>
 <p>The Live set is chosen by policy each frame, from the selection and the hover:</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/materialize.rs:94">src/document_bridge/materialize.rs</a><span class="range">lines 94–122</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">94
-95
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/materialize.rs:95">src/document_bridge/materialize.rs</a><span class="range">lines 95–123</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">95
 96
 97
 98
@@ -1014,7 +850,8 @@ pub fn world_2d(store: &amp;iron_document::Store, spatial: &amp;super::SpatialSc
 119
 120
 121
-122</pre><pre class="src"><code class="language-rust">/// The most descendants a picked node brings into the Live set. Past this
+122
+123</pre><pre class="src"><code class="language-rust">/// The most descendants a picked node brings into the Live set. Past this
 /// a hovered 100k-shape group would spawn an entity per shape (3.9 s at 100k
 /// on the container); its own node, ancestors and direct children suffice
 /// until a producer asks for more (vision 10 §8 Q2).
@@ -1023,7 +860,7 @@ const LIVE_BUDGET: usize = 2_000;
 /// The Live set from the selection and hover: each picked node&#x27;s ancestors
 /// up to its composition and its subtree, the latter within [`LIVE_BUDGET`].
 pub(super) fn decide_modes(store: Res&lt;super::DocumentStore&gt;, sel: Res&lt;crate::SelectionState&gt;, mut modes: ResMut&lt;Modes&gt;) {
-    let doc = store.0.document();
+    let doc = store.0.tree();
     let mut live = BTreeSet::new();
     for &amp;id in sel.selected.iter().chain(sel.hovered.iter()) {
         if doc.live(id).is_none() {
@@ -1066,8 +903,8 @@ pub(super) fn decide_modes(store: Res&lt;super::DocumentStore&gt;, sel: Res&lt;c
 </figure>
 
 <div class="box edge"><span class="tab">Current limits</span>
-<p><strong>Selection geometry is view-scoped.</strong> <code>GeometryRevision::of_view</code> includes the compositions a view shows, including embeds and loose content. Unrelated Stats ticks no longer invalidate a large drawing. The stamp remains conservative within a view; finer selected-subtree keys are still possible.</p>
-<p><strong>Structural changes rebuild the spatial scene.</strong> Value and placement changes patch entries, but painter order and scope changes still take the structural path. The store's own <code>world_affine</code> remains an ancestor walk; the scene caches group placements for 2D readers.</p>
+<p><strong>Selection geometry is view-scoped.</strong> <code>GeometryRevision::of_view</code> includes the compositions a view shows, including embeds and loose content. A change in another composition can leave that stamp unchanged. Within a view, even a change outside the selected subtree can invalidate it.</p>
+<p><strong>Structural changes can rebuild affected roots.</strong> Value and placement changes patch entries. Painter order and scope changes take the structural path. The store's own <code>world_affine</code> remains an ancestor walk; the scene caches group placements for 2D readers.</p>
 <p><strong>Picking and presentation have different barriers.</strong> Picking follows the PreUpdate document sync, while the spatial scene updates in PostUpdate after the second sync. Exact tests can therefore encounter an index from the prior scene update; same-frame tool commits are drawn after the post-tool barrier. Do not infer display latency from this schedule.</p>
 </div>
 

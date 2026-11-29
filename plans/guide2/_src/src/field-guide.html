@@ -29,8 +29,7 @@
   <tbody>
 <!--GUIDE-ROWS-->
   </tbody>
-</table>
-</div>
+</table></div>
 
 <h2 id="how-to-place">Placing something that isn't listed</h2>
-<p>Private helpers, tests and trait implementations are left out. To place any other name, look at its file: the system table in <a href="01-orientation.html#map">Part 1</a> covers every file. Rules of thumb: a function taking <code>&amp;Document</code> and returning ops is the store deciding what an edit means; one whose parameters are <code>Res</code>, <code>ResMut</code>, <code>Query</code> or <code>Commands</code> is a Bevy system; a <code>pub fn</code> in <code>web_ffi.rs</code> is called from TypeScript through the worker.</p>
+<p>Use the <a href="01-orientation.html#map">engine map</a> to locate a subsystem, or search for a symbol in the table above. A function that takes a <code>Tree</code> and returns ops plans a document edit. A recording <code>Tree</code> can also be a maker’s input. A function that takes Bevy resources or queries runs on the presentation or input side.</p>

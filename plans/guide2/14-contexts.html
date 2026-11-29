@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 14 · Behaviour as data — Iron, Part Two</title>
+<title>Part 14 · Behaviour as data — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="13-ownership.html" aria-label="Previous part">&larr;</a><span class="here">Part 14 of 14</span><a href="field-guide.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="13-ownership.html" aria-label="Previous part">&larr;</a><span class="here">Part 14 of 16</span><a href="15-reactive-structure.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html" aria-current="page"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html" aria-current="page"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 14 of 14 · <span class="chip sys-ctx">Contexts</span> <span class="chip sys-tools">Select & pen</span> <span class="chip sys-shell">Shell & views</span></p>
+  <p class="kicker">Part 14 of 17 · <span class="chip sys-ctx">Contexts</span> <span class="chip sys-tools">Select & pen</span> <span class="chip sys-shell">Shell & views</span></p>
   <h1>Behaviour as data</h1>
   <p class="lede">Until October 26 every choice about how Iron <em>behaves</em> was a line of Rust: “a row is passed through”, “a slider scrubs”, “R is the rectangle tool”, “the inspector shows Position before Fill”, “grips are 8 px and blue”. This part covers the change that turned those choices into <strong>data</strong>: <em>contexts</em>, lists of rules the engine reads, with the built-in ones shipped as a read-only library and a document free to override them. It opens with a one-page map of the whole app as it stands, so you can see where contexts sit, then walks the change from the vocabulary up: how a value is resolved, where rules come from, what the select tool asks, what each view offers, keys, reordering and motion, interaction state, chrome, and what is left.</p>
   <div class="prereq">
@@ -22,49 +22,8 @@
   </div>
 </header>
 
-<h2 id="map"><span class="sec">14.1</span>The app today, on one page</h2>
-<p>Four layers, top to bottom. Each talks only to its neighbours, and every arrow that changes the document passes through one door: a transaction applied by the store.</p>
-<figure class="diagram">
-<svg viewBox="0 0 920 560" role="img" aria-label="Architecture map. Top: the Svelte shell in src-ui, with the dock and views, the toolbar, the inspector, the model surface and the document client. It calls the engine through a typed protocol (engine_api functions and engine_dispatch arms, generated TypeScript) and hears back through host events such as Focus. The engine runs in worker wasm, main-thread wasm or the native host. The Bevy app holds the tools (select, pen, text, shape), view focus, the interaction publisher, the overlay drawer, and the document bridge, which syncs the store to Bevy, runs the layout producer and motion clock, and renders through Vello display lists. At the bottom, the iron_document Store: document, ops and history; the reactive graph with bindings, handles and previews; gestures; solver; layout; and, new, contexts, interaction state and motion. Side crates: iron_solve, iron_layout, iron_text, iron_spatial, iron_svg.">
-  <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
-  <rect x="10" y="10" width="900" height="110" rx="8" class="s-shell"/>
-  <text class="t-b" x="24" y="32">Shell · src-ui (Svelte, main thread)</text>
-  <rect x="24" y="44" width="160" height="62" rx="4" class="box-fill"/><text class="t-s" x="34" y="64">Dock and views</text><text class="t-xs" x="34" y="80">tabs, splits; a view =</text><text class="t-xs" x="34" y="94">a composition + notation</text>
-  <rect x="196" y="44" width="160" height="62" rx="4" class="box-fill"/><text class="t-s" x="206" y="64">Toolbar</text><text class="t-xs" x="206" y="80">draws the view's resolved</text><text class="t-xs" x="206" y="94">palette (CompositionTools)</text>
-  <rect x="368" y="44" width="160" height="62" rx="4" class="box-fill"/><text class="t-s" x="378" y="64">Inspector</text><text class="t-xs" x="378" y="80">sections in the order</text><text class="t-xs" x="378" y="94">the context gives</text>
-  <rect x="540" y="44" width="160" height="62" rx="4" class="box-fill"/><text class="t-s" x="550" y="64">Model surface</text><text class="t-xs" x="550" y="80">Claude reads views, writes</text><text class="t-xs" x="550" y="94">&lt;edit&gt;, &lt;context&gt;, &lt;table&gt;</text>
-  <rect x="712" y="44" width="184" height="62" rx="4" class="box-fill"/><text class="t-s" x="722" y="64">document_client</text><text class="t-xs" x="722" y="80">__iron.* calls, focus state,</text><text class="t-xs" x="722" y="94">the showcase transaction</text>
-
-  <rect x="10" y="134" width="900" height="56" rx="8" class="s-bound"/>
-  <text class="t-b" x="24" y="156">Protocol · engine_api.rs + engine_dispatch.rs (typed; TS generated by bun run protocol)</text>
-  <text class="t-xs" x="24" y="176">calls down: edit, view, inspect, computed, contexts, viewContext, showcase …   ·   events up (host_events.rs): Focus {panel, palette, keys}, selection, …   ·   shared host boundary</text>
-  <line x1="300" y1="120" x2="300" y2="132" class="ln" marker-end="url(#m1)"/>
-  <line x1="620" y1="134" x2="620" y2="122" class="ln" marker-end="url(#m1)"/>
-
-  <rect x="10" y="204" width="900" height="150" rx="8" class="zone"/>
-  <text class="t-b" x="24" y="226">Bevy app · src/bevy_app, src/document_bridge, src/vector (worker)</text>
-  <rect x="24" y="238" width="200" height="104" rx="4" class="s-tools"/><text class="t-s" x="34" y="258">Tools</text><text class="t-xs" x="34" y="274">select.rs: press → target,</text><text class="t-xs" x="34" y="288">controls, grips, sequence,</text><text class="t-xs" x="34" y="302">keys; pen, text, shape</text><text class="t-xs" x="34" y="320">ask the resolver, never</text><text class="t-xs" x="34" y="334">a node type</text>
-  <rect x="236" y="238" width="200" height="104" rx="4" class="s-ctx"/><text class="t-s" x="246" y="258">view_focus.rs (new)</text><text class="t-xs" x="246" y="274">each view's Focus →</text><text class="t-xs" x="246" y="288">Offer: palette, keys,</text><text class="t-xs" x="246" y="302">tolerances, chrome</text><text class="t-xs" x="246" y="320">interaction.rs publishes</text><text class="t-xs" x="246" y="334">hovered / selected / …</text>
-  <rect x="448" y="238" width="200" height="104" rx="4" class="s-tools"/><text class="t-s" x="458" y="258">Overlay drawer</text><text class="t-xs" x="458" y="274">draw_select_overlay: boxes,</text><text class="t-xs" x="458" y="288">grips, lit outlines, handles</text><text class="t-xs" x="458" y="302">reads the view's chrome</text>
-  <rect x="660" y="238" width="236" height="104" rx="4" class="s-render"/><text class="t-s" x="670" y="258">document_bridge + vector</text><text class="t-xs" x="670" y="274">sync store → spatial scene,</text><text class="t-xs" x="670" y="288">layout producer, motion clock,</text><text class="t-xs" x="670" y="302">per-view textures via Vello,</text><text class="t-xs" x="670" y="320">demo + showcase builders</text>
-  <line x1="460" y1="190" x2="460" y2="202" class="ln" marker-end="url(#m1)"/>
-
-  <rect x="10" y="368" width="900" height="132" rx="8" class="s-store"/>
-  <text class="t-b" x="24" y="390">iron_document::Store (no Bevy; tested natively)</text>
-  <rect x="24" y="402" width="140" height="86" rx="4" class="box-fill"/><text class="t-s" x="34" y="420">Document</text><text class="t-xs" x="34" y="436">nodes, facets, ops,</text><text class="t-xs" x="34" y="450">transactions, history</text><text class="t-xs" x="34" y="468">F1, F2</text>
-  <rect x="174" y="402" width="140" height="86" rx="4" class="box-fill"/><text class="t-s" x="184" y="420">Reactive graph</text><text class="t-xs" x="184" y="436">bindings, handles,</text><text class="t-xs" x="184" y="450">previews, producers</text><text class="t-xs" x="184" y="468">F3, Parts 3, 12</text>
-  <rect x="324" y="402" width="120" height="86" rx="4" class="box-fill"/><text class="t-s" x="334" y="420">Gestures</text><text class="t-xs" x="334" y="436">owners, suspend,</text><text class="t-xs" x="334" y="450">resume, commit</text><text class="t-xs" x="334" y="468">Part 13</text>
-  <rect x="454" y="402" width="120" height="86" rx="4" class="box-fill"/><text class="t-s" x="464" y="420">Solver, layout</text><text class="t-xs" x="464" y="436">clusters; Taffy</text><text class="t-xs" x="464" y="450">grids and stacks</text><text class="t-xs" x="464" y="468">Part 4</text>
-  <rect x="584" y="402" width="312" height="86" rx="4" class="s-ctx"/><text class="t-s" x="594" y="420">Contexts (this part)</text><text class="t-xs" x="594" y="436">Library (built-in + document), Resolver, interaction</text><text class="t-xs" x="594" y="450">states, layout preview, motion (eased placements)</text><text class="t-xs" x="594" y="468">contexts.rs, interaction.rs, std_contexts.xml</text>
-  <line x1="340" y1="354" x2="340" y2="366" class="ln" marker-end="url(#m1)"/>
-  <line x1="560" y1="366" x2="560" y2="356" class="ln" marker-end="url(#m1)"/>
-
-  <rect x="10" y="512" width="900" height="38" rx="8" class="zone"/>
-  <text class="t-xs" x="24" y="536">Crates beside the store: iron_solve (numeric solver) · iron_layout (Taffy) · iron_text (shaping, outlines) · iron_spatial (picking, bounds) · iron_svg (import, export)</text>
-</svg>
-<figcaption>Down arrows are requests (an edit, a press, a read); up arrows are answers and events. The green boxes are what this part adds: a library of rules in the store, a per-view focus in the app, and the publisher that tells the store what is hovered and selected.</figcaption>
-</figure>
-<p>One frame, briefly (Part 11 has it in full): the host delivers pointer and key input; the tools turn it into previews or transactions; the store applies, re-derives bindings, solves, lays out and, if motion is on, eases what layout moved; the bridge syncs changed nodes to the spatial scene; each view re-encodes what changed; the overlay draws chrome on top; events go back to the shell. Contexts add two steps to that frame: <code>publish_interaction_state</code> (what is hovered, selected, pressed or dragged) and <code>view_focus_system</code> (what each view offers), both cheap and both skipped when nothing they depend on changed.</p>
+<h2 id="map">Where contexts enter the engine</h2>
+<p>A context supplies choices for a tool, view or layout computation. Iron still owns the mechanisms for picking, editing, layout and drawing. The shell reads view-level fields to decide what controls to show. The store's keyed context-library maker follows authored rules; layout cells can react to relevant context inputs. Formula-level <code>@name</code> reads are covered with lexical state in <a href="15-reactive-structure.html#let">Part 15</a>.</p>
 
 <h2 id="idea"><span class="sec">14.2</span>The idea: choices are data, mechanisms are code</h2>
 <div class="compare">
@@ -85,28 +44,28 @@
 
 <h2 id="vocab"><span class="sec">14.3</span>The vocabulary: fields</h2>
 <p>A <strong>field</strong> is a named question with a typed answer, <code>domain.name</code>. The registry is one array; a <code>Field</code> is an index into it, so resolving a node fills a fixed-size array of values with no hashing.</p>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/contexts.rs:75">src/iron_document/src/contexts.rs</a><span class="range">lines 75–96</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">75
-76
-77
-78
-79
-80
-81
-82
-83
-84
-85
-86
-87
-88
-89
+<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/contexts.rs:89">src/iron_document/src/contexts.rs</a><span class="range">lines 89–110</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">89
 90
 91
 92
 93
 94
 95
-96</pre><pre class="src"><code class="language-rust">pub struct FieldSpec {
+96
+97
+98
+99
+100
+101
+102
+103
+104
+105
+106
+107
+108
+109
+110</pre><pre class="src"><code class="language-rust">pub struct FieldSpec {
     pub domain: &amp;&#x27;static str,
     pub name: &amp;&#x27;static str,
     pub kind: Kind,
@@ -129,49 +88,6 @@ pub const FIELDS: &amp;[FieldSpec] = &amp;[
         doc: &quot;what a press reaches: a target; passed through to its children; a target never entered; a window (at the top of a view its content selects directly); inert; or nothing&quot;,
     },</code></pre></div></div></figure>
 <p>Each field has a kind, which is how its value is validated when markup is parsed (a bad value is refused with a message, as <code>bad_context</code>):</p>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/contexts.rs:23">src/iron_document/src/contexts.rs</a><span class="range">lines 23–44</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">23
-24
-25
-26
-27
-28
-29
-30
-31
-32
-33
-34
-35
-36
-37
-38
-39
-40
-41
-42
-43
-44</pre><pre class="src"><code class="language-rust">/// What values a field takes.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Kind {
-    /// One of the field&#x27;s `options`; the first is the default.
-    Choice,
-    /// A palette: tools from [`TOOLS`], space-separated, `|` joining tools
-    /// that share a slot (`select rect|ellipse pen`).
-    Tools,
-    /// A keymap: `key:tool` pairs, space-separated (`v:select r:rect`).
-    Keys,
-    /// Any of these words, space-separated (`box shape`); empty for none.
-    Words(&amp;&#x27;static [&amp;&#x27;static str]),
-    /// A declared transition (affordances.md §8.2): `&lt;ease&gt; &lt;ms&gt; [&lt;when&gt;]`,
-    /// or `none`.
-    Motion,
-    /// One of the node&#x27;s own leaves (`transform2d.rot`), or empty.
-    Leaf,
-    /// A number.
-    Number,
-    /// A colour, `#rrggbb` or `#rrggbbaa`.
-    Color,
-}</code></pre></div></div></figure>
 <p>The fields as of this commit, grouped by what reads them. <em>Node</em> fields answer for one node; <em>view</em> fields (<code>match="view"</code>) answer for a whole view.</p>
 <div class="table-wrap"><table>
   <thead><tr><th>Field</th><th>Of</th><th>Values (first is default)</th><th>Read by</th></tr></thead>
@@ -189,22 +105,16 @@ pub enum Kind {
     <tr><td><code>inspector.sections</code></td><td>view</td><td>words, in order</td><td>SelectionView.svelte</td></tr>
     <tr><td><code>tolerance.slop</code>, <code>double_click</code>, <code>hit</code></td><td>view</td><td>3 · 400 · 1</td><td>select tool, pen</td></tr>
     <tr><td><code>chrome.accent</code>, <code>grip</code>, <code>grip_shape</code>, <code>hover</code></td><td>view</td><td>#0d99ffff · 8 · square round · on off</td><td>overlay (§14.11)</td></tr>
+    <tr><td><code>keys.commands</code>, <code>menu.canvas</code></td><td>view</td><td>chord and command pairs · command ids and dividers</td><td>command routing and context menu</td></tr>
+    <tr><td><code>animate.keys</code></td><td>view</td><td>record · off</td><td>gesture commit policy for keyframes</td></tr>
+    <tr><td><code>motion.value</code></td><td>node</td><td>easing and duration</td><td>display animation after a control's track jump</td></tr>
   </tbody>
 </table></div>
 <div class="box edge"><span class="tab">Rough edge</span><p><code>Field</code> constants are indices: adding a field mid-array would silently renumber the ones after it. New fields go at the end, and <code>every_field_constant_names_its_field</code> in <code>tests/contexts.rs</code> fails if a constant and its path disagree.</p></div>
 
 <h2 id="rules"><span class="sec">14.4</span>Contexts and rules</h2>
 <p>A <strong>context</strong> is a named list of rules. A rule matches by <em>position</em> relative to the node carrying the context (<code>self</code>, <code>children</code>, <code>all</code> = both, or <code>view</code>), optionally by type (<code>type:rect|ellipse</code>) and state (<code>state:hovered</code>), and declares field values. Within a context, later rules win, field by field. A context is carried two ways: a composition's <code>notation</code> names one (<code>free</code> → <code>std:free-2d</code>), and a container type can carry one by <code>for</code>, with a leaf test when the type alone is not enough (a stack is a group with <code>layout.mode=stack_y</code>):</p>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/std_contexts.xml:35">src/iron_document/src/std_contexts.xml</a><span class="range">lines 35–56</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">35
-36
-37
-38
-39
-40
-41
-42
-43
-44
+<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/std_contexts.xml:44">src/iron_document/src/std_contexts.xml</a><span class="range">lines 44–65</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">44
 45
 46
 47
@@ -216,7 +126,16 @@ pub enum Kind {
 53
 54
 55
-56</pre><pre class="src"><code class="language-plaintext">&lt;context name=&quot;std:table&quot; for=&quot;type:table&quot;&gt;
+56
+57
+58
+59
+60
+61
+62
+63
+64
+65</pre><pre class="src"><code class="language-plaintext">&lt;context name=&quot;std:table&quot; for=&quot;type:table&quot;&gt;
   &lt;!-- Rows are structure, not targets: a double-click on a table reaches a
        cell, as in Slides and PowerPoint. --&gt;
   &lt;rule match=&quot;type:row&quot; affords.select=&quot;through&quot;/&gt;
@@ -264,32 +183,32 @@ pub enum Kind {
 </svg>
 <figcaption>The locality rule bounds the cost: resolving a node reads at most its notation, itself and one container, so the answer cannot depend on far-away structure, and a model reading a view can predict it.</figcaption>
 </figure>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/contexts.rs:503">src/iron_document/src/contexts.rs</a><span class="range">lines 503–528</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">503
-504
-505
-506
-507
-508
-509
-510
-511
-512
-513
-514
-515
-516
-517
-518
-519
-520
-521
-522
-523
-524
-525
-526
-527
-528</pre><pre class="src"><code class="language-rust">pub fn values(&amp;self, chain: &amp;[NodeId], i: usize) -&gt; Values {
+<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/contexts.rs:556">src/iron_document/src/contexts.rs</a><span class="range">lines 556–581</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">556
+557
+558
+559
+560
+561
+562
+563
+564
+565
+566
+567
+568
+569
+570
+571
+572
+573
+574
+575
+576
+577
+578
+579
+580
+581</pre><pre class="src"><code class="language-rust">pub fn values(&amp;self, chain: &amp;[NodeId], i: usize) -&gt; Values {
     let mut v = Values::default();
     let Some(node) = self.doc.live(chain[i]) else { return v };
     let ty = node.ty;
@@ -354,40 +273,8 @@ affords.drives=&quot;&quot;</code></pre></figure>
 </svg>
 <figcaption>A document context is an ordinary node (type <code>context</code>, facet <code>context_def.markup</code>) in the document's library, so it is undoable, saved, and editable by the model's <code>&lt;context&gt;</code> verb like any other change. Bad markup is refused at apply time.</figcaption>
 </figure>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1098">src/iron_document/src/lib.rs</a><span class="range">lines 1098–1114</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1098
-1099
-1100
-1101
-1102
-1103
-1104
-1105
-1106
-1107
-1108
-1109
-1110
-1111
-1112
-1113
-1114</pre><pre class="src"><code class="language-rust">/// Merge the document&#x27;s `context` nodes over the built-in library when
-/// their markup changed (contexts.md §2.2).
-fn resolve_contexts(&amp;mut self) {
-    let ty = TypeId::lookup(&quot;context&quot;).expect(&quot;registered&quot;);
-    let markups: Vec&lt;(NodeId, String)&gt; = self
-        .doc
-        .nodes_of_type(ty)
-        .filter(|&amp;n| self.doc.is_live(n))
-        .filter_map(|n| Some((n, self.doc.get::&lt;facet::ContextDef&gt;(n)?.markup.constant()?.as_str()?.to_owned())))
-        .collect();
-    if markups.is_empty() {
-        self.contexts = None;
-    } else if self.contexts.as_ref().is_none_or(|(m, _)| *m != markups) {
-        let lib = contexts::Library::with_document(&amp;markups);
-        self.contexts = Some((markups, lib));
-    }
-}</code></pre></div></div></figure>
 <p>The inline style is CSS-like: <code>field: value</code> pairs separated by semicolons, an unqualified name meaning <code>affords.</code>, a qualified one any node field (<code>chrome.handle: dot</code>). It parses into an ordinary rule with an <code>INLINE</code> source.</p>
+<p>A container can also name its context with a <code>context</code> facet. A linked use or main can inherit that name from its chosen template when the use has no context facet of its own. This lets a reusable component carry its interaction rules into several compositions. The composition still supplies the notation rules. <a href="../../src/iron_document/src/contexts.rs#L433">Context lookup on a container</a></p>
 
 <h2 id="press"><span class="sec">14.7</span>What the select tool asks</h2>
 <p>A press asks its questions in this order. None of them names a type:</p>
@@ -421,7 +308,7 @@ fn resolve_contexts(&amp;mut self) {
 </svg>
 <figcaption>Each branch is one gesture with one owner (Part 13) and ends in one transaction, so one undo takes it back.</figcaption>
 </figure>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/interaction.rs:10">src/iron_document/src/interaction.rs</a><span class="range">lines 10–28</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">10
+<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/interaction.rs:10">src/iron_document/src/interaction.rs</a><span class="range">lines 10–29</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">10
 11
 12
 13
@@ -439,7 +326,8 @@ fn resolve_contexts(&amp;mut self) {
 25
 26
 27
-28</pre><pre class="src"><code class="language-rust">/// Which node along `chain` a press selects: the outermost one whose
+28
+29</pre><pre class="src"><code class="language-rust">/// Which node along `chain` a press selects: the outermost one whose
 /// container is not open, or the hit node itself (`deep`, Cmd). A `through`
 /// node is passed over; a `window` at the top of the view is open, as is any
 /// container `open(i)` says the selection is inside.
@@ -452,31 +340,38 @@ pub fn target(r: &amp;Resolver, chain: &amp;[NodeId], open: &amp;dyn Fn(usize) -
         if v.is(Field::SELECT, &quot;through&quot;) &amp;&amp; i + 1 &lt; chain.len() {
             continue;
         }
-        if !((i == 0 &amp;&amp; v.is(Field::SELECT, &quot;window&quot;)) || open(i)) {
+        let edited = r.editing.is_some() &amp;&amp; crate::expand::main_definition(r.doc, chain[i]) == r.editing;
+        if !((i == 0 &amp;&amp; v.is(Field::SELECT, &quot;window&quot;)) || open(i) || edited) {
             return i;
         }
     }
     chain.len() - 1
 }</code></pre></div></div></figure>
 <p>Controls are the most interesting branch, because they make any plain node a widget. A press on the Dials tab's needle (<code>affords.style="drag: ring; drives: transform2d.rot"</code>) turns its <em>own</em> rotation leaf, and that leaf is bound to a slider (<code>rot = level × π</code>), so the store inverts the binding (Part 3) and the slider moves. A leaf that cannot follow (bound non-linearly) is refused with the handle's reason, and the press does nothing.</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:519">src/bevy_app/select.rs</a><span class="range">lines 519–536</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">519
-520
-521
-522
-523
-524
-525
-526
-527
-528
-529
-530
-531
-532
-533
-534
-535
-536</pre><pre class="src"><code class="language-rust">pub(crate) struct Drive {
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:727">src/bevy_app/select.rs</a><span class="range">lines 727–750</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">727
+728
+729
+730
+731
+732
+733
+734
+735
+736
+737
+738
+739
+740
+741
+742
+743
+744
+745
+746
+747
+748
+749
+750</pre><pre class="src"><code class="language-rust">pub(crate) struct Drive {
     view: PanelView,
     id: NodeId,
     leaf: LeafPath,
@@ -493,6 +388,12 @@ pub fn target(r: &amp;Resolver, chain: &amp;[NodeId], open: &amp;dyn Fn(usize) -
     per_px: f64,
     step: f64,
     label: String,
+    /// A node with a `track` facet maps the pointer to a value absolutely:
+    /// the press itself sets `v0` (timeline.md §7, a ruler scrubbing).
+    jump: bool,
+    /// The track&#x27;s range (`track.min`, `track.max`; no upper end when `max`
+    /// ≤ `min`), which the value never leaves.
+    range: Option&lt;(f64, f64)&gt;,
 }</code></pre></div></div></figure>
 <p>The same mechanism gave <strong>demo 4</strong>, the Data tab: three sliders shown as a table of readouts (<code>{= fmt(#s.slider.value * 100, 0)}</code>) and as bars. A bar's drag drives its bound height; typing into a readout cell edits the slider, because words bound to <code>fmt</code>, <code>str</code> or <code>sci</code> now invert through their number (<code>handle.rs</code>, <code>typed_number</code>: the typed text is parsed, a plain number taking the format's unit). The binding stays.</p>
 <div class="box edge"><span class="tab">Rough edge</span><p><code>track</code> along a <em>path</em> (a bead on a wire) is deferred: a plain node has no leaf of its own holding its parameter, and its bound x and y are not linear in anything, so the own-leaf rule refuses it. It arrives with a component whose instance has an input to drive.</p></div>
@@ -519,24 +420,33 @@ pub fn target(r: &amp;Resolver, chain: &amp;[NodeId], open: &amp;dyn Fn(usize) -
 </svg>
 <figcaption>Recomputed only when the document version, the selection, a text or point edit, or the set of views changes; the event fires only when a view's palette or keymap actually changed.</figcaption>
 </figure>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/view_focus.rs:180">src/bevy_app/view_focus.rs</a><span class="range">lines 180–197</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">180
-181
-182
-183
-184
-185
-186
-187
-188
-189
-190
-191
-192
-193
-194
-195
-196
-197</pre><pre class="src"><code class="language-rust">let f = Focus { world, scope, states };
+<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/view_focus.rs:220">src/bevy_app/view_focus.rs</a><span class="range">lines 220–246</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">220
+221
+222
+223
+224
+225
+226
+227
+228
+229
+230
+231
+232
+233
+234
+235
+236
+237
+238
+239
+240
+241
+242
+243
+244
+245
+246</pre><pre class="src"><code class="language-rust">let f = Focus { world, scope, states };
 let v = r.view_values(&amp;f);
 let num = |f: Field, d: f64| v.get(f).parse::&lt;f64&gt;().unwrap_or(d);
 let tolerances = crate::bevy_app::tolerances::Tolerances { slop: num(Field::SLOP, 3.0) as f32, double_click: num(Field::DOUBLE_CLICK, 400.0) / 1000.0, hit: num(Field::HIT, 1.0) };
@@ -550,9 +460,18 @@ let chrome = Chrome {
     hover: v.get(Field::HOVER) != &quot;off&quot;,
     component: v.get(Field::COMPONENT) != &quot;off&quot;,
 };
-let offer = Offer { palette: v.get(Field::PALETTE).to_owned(), keys: v.get(Field::KEYS).to_owned(), tolerances, chrome, grid: num(Field::GRID, 0.0).max(0.0) };
-if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&amp;o.palette, &amp;o.keys) != (&amp;offer.palette, &amp;offer.keys)) {
-    events.push(EngineEvent::Focus { panel: view.panel.clone(), palette: offer.palette.clone(), keys: offer.keys.clone() });
+let offer = Offer {
+    palette: v.get(Field::PALETTE).to_owned(),
+    keys: v.get(Field::KEYS).to_owned(),
+    commands: iron_document::commands::merge_keymaps(&amp;global, v.get(Field::COMMAND_KEYS)),
+    menu: v.get(Field::MENU).to_owned(),
+    tolerances,
+    chrome,
+    grid: num(Field::GRID, 0.0).max(0.0),
+    record_keys: v.get(Field::ANIMATE_KEYS) != &quot;off&quot;,
+};
+if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&amp;o.palette, &amp;o.keys, &amp;o.commands) != (&amp;offer.palette, &amp;offer.keys, &amp;offer.commands)) {
+    events.push(EngineEvent::Focus { panel: view.panel.clone(), palette: offer.palette.clone(), keys: offer.keys.clone(), commands: offer.commands.clone() });
 }</code></pre></div></div></figure>
 <p>Plain letter keys no longer mean anything in the shell. <code>route_tool_keys</code> turns a letter into <code>tool:&lt;id&gt;</code> through the keymap of the view under the pointer (or the last one it was over), and drops a letter that view does not bind. So in the Pitch tab, <kbd>B</kbd> makes a table and <kbd>R</kbd> does nothing, while in Main <kbd>R</kbd> is the rectangle: same app, different data.</p>
 
@@ -569,54 +488,12 @@ if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&
   <line x1="210" y1="55" x2="238" y2="55" class="ln" marker-end="url(#m6)"/><line x1="490" y1="55" x2="518" y2="55" class="ln" marker-end="url(#m6)"/><line x1="700" y1="55" x2="728" y2="55" class="ln" marker-end="url(#m6)"/>
   <text class="t-xs" x="240" y="112">The store lays the stack out in the previewed order: the others</text>
   <text class="t-xs" x="240" y="126">open a gap by ordinary layout; the document is unchanged.</text>
-  <text class="t-xs" x="730" y="112">Store::start_motion: from where</text><text class="t-xs" x="730" y="126">drawn to where layout puts it;</text><text class="t-xs" x="730" y="140">advance_motion(now) on the host</text><text class="t-xs" x="730" y="154">clock; off unless set_motion(true)</text>
+  <text class="t-xs" x="730" y="112">Glide: from where</text><text class="t-xs" x="730" y="126">drawn to where layout puts it;</text><text class="t-xs" x="730" y="140">advance_motion(now) on the host</text><text class="t-xs" x="730" y="154">clock; off unless set_motion(true)</text>
 </svg>
 <figcaption>Motion is a field too: a document that writes <code>motion.placement="linear 1500 layout"</code> for <code>std:column</code>'s children slows the glide; <code>"none"</code> removes it (<code>sequence.txt</code> does both).</figcaption>
 </figure>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1200">src/iron_document/src/lib.rs</a><span class="range">lines 1200–1221</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1200
-1201
-1202
-1203
-1204
-1205
-1206
-1207
-1208
-1209
-1210
-1211
-1212
-1213
-1214
-1215
-1216
-1217
-1218
-1219
-1220
-1221</pre><pre class="src"><code class="language-rust">fn start_motion(&amp;mut self, values: &amp;BTreeMap&lt;Leaf, Value&gt;) {
-    let (xp, yp): (LeafPath, LeafPath) = (&quot;transform2d.x&quot;.parse().expect(&quot;declared leaf&quot;), &quot;transform2d.y&quot;.parse().expect(&quot;declared leaf&quot;));
-    let shown = self.reactive.published_by(ProducerId::LAYOUT);
-    let num = |m: &amp;BTreeMap&lt;Leaf, Value&gt;, node: NodeId, path: LeafPath| m.get(&amp;Leaf { node, path }).and_then(|v| v.as_f64());
-    let floating = self.layout_preview.as_ref().and_then(|p| p.floating).map(|(n, _)| n);
-    let nodes: Vec&lt;NodeId&gt; = values.keys().filter(|l| l.path == xp).map(|l| l.node).collect();
-    for node in nodes {
-        let (Some(tx), Some(ty)) = (num(values, node, xp), num(values, node, yp)) else { continue };
-        let before = (num(&amp;self.motion.targets, node, xp), num(&amp;self.motion.targets, node, yp));
-        if before == (Some(tx), Some(ty)) || Some(node) == floating {
-            continue;
-        }
-        let (Some(sx), Some(sy)) = (num(&amp;shown, node, xp), num(&amp;shown, node, yp)) else { continue };
-        let chain = contexts::chain_of(&amp;self.doc, node);
-        if chain.is_empty() {
-            continue;
-        }
-        let declared = contexts::Resolver::new(&amp;self.doc, self.contexts()).get(&amp;chain, chain.len() - 1, contexts::Field::PLACEMENT);
-        let Some(m) = contexts::motion(&amp;declared).filter(|m| matches!(m.when, &quot;any&quot; | &quot;layout&quot;) &amp;&amp; m.ms &gt; 0.0) else { continue };
-        self.motion.anims.insert(node, Anim { from: [sx, sy], to: [tx, ty], t0: self.motion.clock, ms: m.ms, ease: m.ease });
-    }
-}</code></pre></div></div></figure>
-<div class="box edge"><span class="tab">Rough edge</span><p>Motion publishes the <em>eased</em> placements through the layout producer, so for the 160 ms of a glide picking sees where an item is drawn, not where it will land. Fine for a glide; a slow declared transition would make clicks during it land on the moving item.</p></div>
+<p>Picking reads the displayed, interpolated placement. A computation that needs the destination, such as a constraint reading settled layout, uses the separate settled read. The graph tracks changes to the glide target as well as the displayed value.</p>
+<p>A control's <code>motion.value</code> is a separate presentation effect. After a slider track jump the displayed thumb can ease toward the new value, while bindings and export already read the target. That tween lives in the store's presentation state. <a href="../../src/iron_document/src/presentation.rs">Control value motion</a></p>
 
 <h2 id="state"><span class="sec">14.10</span>Interaction state</h2>
 <p>Hovered, selected, pressed and dragged are facts the host knows. Each frame <code>publish_interaction_state</code> hands them to the store (<code>Store::set_interaction</code>, a no-op when unchanged), where two things read them:</p>
@@ -625,7 +502,7 @@ if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&
   <li><strong>Bindings</strong> may read a node's state if it opts in with an <code>interaction</code> facet; a producer named <code>interaction</code> publishes <code>interaction.hovered</code> and friends as runtime values. Pitch's card does this: <code>fill.opacity = {= #card.interaction.hovered ? 1 : 0.45}</code>.</li>
 </ul>
 <p>A binding that reads interaction state may only drive how a node looks (appearance, fill, gradient, stroke, shadow); anything else is refused at apply time as <code>out_of_scope</code>. Otherwise hovering could move geometry, which would move what is hovered: a feedback loop through the pointer.</p>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/interaction.rs:44">src/bevy_app/interaction.rs</a><span class="range">lines 44–63</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">44
+<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/interaction.rs:44">src/bevy_app/interaction.rs</a><span class="range">lines 44–81</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">44
 45
 46
 47
@@ -644,7 +521,25 @@ if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&
 60
 61
 62
-63</pre><pre class="src"><code class="language-rust">pub fn publish_interaction_state(mut store: ResMut&lt;crate::document_bridge::DocumentStore&gt;, selection: Res&lt;crate::SelectionState&gt;, tool: Res&lt;crate::bevy_app::select::SelectTool&gt;) {
+63
+64
+65
+66
+67
+68
+69
+70
+71
+72
+73
+74
+75
+76
+77
+78
+79
+80
+81</pre><pre class="src"><code class="language-rust">pub fn publish_interaction_state(mut store: ResMut&lt;crate::document_bridge::DocumentStore&gt;, selection: Res&lt;crate::SelectionState&gt;, tool: Res&lt;crate::bevy_app::select::SelectTool&gt;) {
     use iron_document::{FacetKind, Leaf, NodeId, Value};
     use std::collections::BTreeMap;
     let mut states: BTreeMap&lt;NodeId, Vec&lt;&amp;&#x27;static str&gt;&gt; = BTreeMap::new();
@@ -661,9 +556,27 @@ if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&
     if let Some(h) = selection.hovered {
         states.entry(h).or_default().push(&quot;hovered&quot;);
     }
+    let before = store.0.interaction().clone();
     if !store.bypass_change_detection().0.set_interaction(states.clone()) {
         return;
-    }</code></pre></div></div></figure>
+    }
+    // Only the nodes whose states changed, not every node with an
+    // `interaction` facet in the document (`EN-10`).
+    let doc = store.0.tree();
+    let nodes: Vec&lt;NodeId&gt; = before.keys().chain(states.keys()).copied().collect::&lt;std::collections::BTreeSet&lt;_&gt;&gt;().into_iter().filter(|n| before.get(n) != states.get(n) &amp;&amp; doc.is_live(*n) &amp;&amp; doc.has(*n, FacetKind::Interaction)).collect();
+    if nodes.is_empty() {
+        return;
+    }
+    let mut values = BTreeMap::new();
+    for n in nodes {
+        for field in [&quot;hovered&quot;, &quot;selected&quot;, &quot;pressed&quot;, &quot;dragged&quot;] {
+            let on = states.get(&amp;n).is_some_and(|s| s.contains(&amp;field));
+            values.insert(Leaf { node: n, path: format!(&quot;interaction.{field}&quot;).parse().expect(&quot;declared leaf&quot;) }, Value::Bool(on));
+        }
+    }
+    let producer = store.0.producer(&quot;interaction&quot;).unwrap_or_else(|| store.0.register_producer(&quot;interaction&quot;));
+    store.0.publish_delta(producer, values, &amp;[]);
+}</code></pre></div></div></figure>
 
 <h2 id="chrome"><span class="sec">14.11</span>Chrome</h2>
 <p>The plan (<code>chrome.md</code>) imagined chrome (selection boxes, grips, outlines, handles) as pictures: session nodes drawn over the view, defined as data, picked like content. What was built is the first, cheaper layer of that: chrome's <em>choices and looks</em> are context fields, and the existing overlay drawer reads them.</p>
@@ -682,16 +595,7 @@ if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&
     <tr><td><code>chrome.handle</code></td><td><code>dot</code>: a part's own handle at its origin while it or its container is selected or hovered</td><td>Dials: the needle's pivot</td></tr>
   </tbody>
 </table></div>
-<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/view_focus.rs:30">src/bevy_app/view_focus.rs</a><span class="range">lines 30–50</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">30
-31
-32
-33
-34
-35
-36
-37
-38
-39
+<figure class="code"><figcaption><span class="chip sys-ctx">Contexts</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/view_focus.rs:39">src/bevy_app/view_focus.rs</a><span class="range">lines 39–59</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">39
 40
 41
 42
@@ -702,7 +606,16 @@ if focus.views.iter().find(|(p, ..)| *p == view.panel).is_none_or(|(_, _, o)| (&
 47
 48
 49
-50</pre><pre class="src"><code class="language-rust">/// How a view&#x27;s chrome looks (`chrome.*`, plans/specs/chrome.md&#x27;s revision):
+50
+51
+52
+53
+54
+55
+56
+57
+58
+59</pre><pre class="src"><code class="language-rust">/// How a view&#x27;s chrome looks (`chrome.*`, plans/specs/chrome.md&#x27;s revision):
 /// the overlay drawer reads it. The defaults are today&#x27;s look.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chrome {
@@ -785,38 +698,30 @@ impl Default for Chrome {
     <tr><td><code>chrome.component</code></td><td>off: no violet frame, chip or input pins on parts</td><td>the overlay drawer</td></tr>
   </tbody>
 </table></div>
-<p>The parts library is markup (<code>std_parts.xml</code>), embedded and read-only like the built-in contexts, so a part's whole meaning reads in a dozen lines; a document gets a copy on first placement. A model writes circuits with one verb and reads them back as a netlist:</p>
-<figure class="plainfig"><figcaption>A model's &lt;circuit&gt; edit, and the netlist that answers it</figcaption><pre class="plain"><code class="language-plaintext">&amp;lt;edit&amp;gt;&amp;lt;circuit sheet=&quot;circuit&quot;&amp;gt;
-  &amp;lt;place part=&quot;vsource&quot; name=&quot;V9&quot; x=&quot;620&quot; y=&quot;380&quot; V=&quot;5 V&quot;/&amp;gt;
-  &amp;lt;place part=&quot;resistor&quot; name=&quot;R8&quot; x=&quot;720&quot; y=&quot;320&quot; R=&quot;10 kΩ&quot;/&amp;gt;
-  &amp;lt;place part=&quot;resistor&quot; name=&quot;R9&quot; x=&quot;800&quot; y=&quot;380&quot; rot=&quot;90&quot; R=&quot;10 kΩ&quot;/&amp;gt;
-  &amp;lt;place part=&quot;ground&quot; name=&quot;GND9&quot; x=&quot;620&quot; y=&quot;460&quot;/&amp;gt;
-  &amp;lt;wire from=&quot;V9.p&quot; to=&quot;R8.a&quot; via=&quot;620,320&quot;/&amp;gt;
-  &amp;lt;wire from=&quot;R8.b&quot; to=&quot;R9.a&quot;/&amp;gt; …
-&amp;lt;/circuit&amp;gt;&amp;lt;/edit&amp;gt;
+<p>The parts library is embedded markup. On first placement the document gets an ordinary definition with value inputs, electrical pins, equations and a schematic template. Each template pin anchor points to a port spec. Expansion maps that anchor to the placed entity's port, giving a wire two useful addresses. Its connection refers to the port for the network solve, and its drawn endpoints read the anchor's world coordinates. <a href="../../src/iron_document/src/std_parts.xml">Standard part definitions</a> · <a href="../../src/iron_document/src/parts.rs">Placement and wiring</a></p>
+<p>Drawing a wire onto another wire plans a junction and splits the old wire in a scratch store. The new branch and the two replacement legs commit together, so undo restores the original wire. The model's <code>&lt;circuit&gt;</code> verb also plans placements and pin-to-pin wiring in scratch. Later verbs in that edit can address pins created by earlier placements. The model can read the resulting sheet as a netlist. <a href="../../src/iron_document/tests/schematic.rs">Junction and circuit examples</a></p>
+<figure class="plainfig"><figcaption>A model's &lt;circuit&gt; edit, and the netlist that answers it</figcaption><pre class="plain"><code class="language-plaintext">&lt;edit&gt;&lt;circuit sheet=&quot;circuit&quot;&gt;
+  &lt;place part=&quot;vsource&quot; name=&quot;V9&quot; x=&quot;620&quot; y=&quot;380&quot; V=&quot;5 V&quot;/&gt;
+  &lt;place part=&quot;resistor&quot; name=&quot;R8&quot; x=&quot;720&quot; y=&quot;320&quot; R=&quot;10 kΩ&quot;/&gt;
+  &lt;place part=&quot;resistor&quot; name=&quot;R9&quot; x=&quot;800&quot; y=&quot;380&quot; rot=&quot;90&quot; R=&quot;10 kΩ&quot;/&gt;
+  &lt;place part=&quot;ground&quot; name=&quot;GND9&quot; x=&quot;620&quot; y=&quot;460&quot;/&gt;
+  &lt;wire from=&quot;V9.p&quot; to=&quot;R8.a&quot; via=&quot;620,320&quot;/&gt;
+  &lt;wire from=&quot;R8.b&quot; to=&quot;R9.a&quot;/&gt;
+  &lt;wire from=&quot;R9.b&quot; to=&quot;V9.n&quot;/&gt;
+  &lt;wire from=&quot;V9.n&quot; to=&quot;GND9.g&quot;/&gt;
+&lt;/circuit&gt;&lt;/edit&gt;
 
-V9 N3 0 5 V
-R8 N3 N4 10 kΩ
-R9 N4 0 10 kΩ
+V9 N1 0 5 V
+R8 N1 N2 10 kΩ
+R9 N2 0 10 kΩ
 .end
-* N4 = 2.5 V</code></pre></figure>
+* N2 = 2.5 V</code></pre></figure>
 <div class="box edge"><span class="tab">Rough edge</span><p>DC only (capacitors open, inductors short); transient analysis belongs with time-domain signals. A turned part's labels are kept upright by overrides written at placement, so turning a placed part later leaves them as they were. The model's <code>&lt;delete&gt;</code> removes only what it names; the subject rule is the Delete key's.</p></div>
 
-<h2 id="next"><span class="sec">14.14</span>What is not done, and what comes next</h2>
-<div class="table-wrap"><table>
-  <thead><tr><th>Piece</th><th>State</th></tr></thead>
-  <tbody>
-    <tr><td>The schematic's later items</td><td>Snapping to pins while dragging, ERC (unconnected pins as gentle warnings), a grid drawn in the view, transient analysis; pins as chrome nodes (§§2–7 of chrome.md), where terminal dots and bend handles differ in shape, not only colour.</td></tr>
-    <tr><td>Inspector sections as data</td><td>Ordered and hidden by a field; the sections themselves are still Svelte blocks.</td></tr>
-    <tr><td>Track along a path</td><td>Deferred to a component demo (§14.7).</td></tr>
-    <tr><td>Affordances D</td><td>Drop targets, regions, modes, 3D: when a demo needs them.</td></tr>
-    <tr><td>State machines, workspace defaults</td><td>Steps 9+, on motion's primitives.</td></tr>
-    <tr><td>Toolbar icons and labels; Library and Stats “no toolbar”</td><td>Still in the shell.</td></tr>
-  </tbody>
-</table></div>
-<div class="box recap"><span class="tab">Recap</span><p>The engine now holds <em>mechanisms</em> (picking, gestures, a resolver, layout preview, an interpolator, the overlay) and the <em>choices</em> are rules: built in and never saved, overridden sparsely by a document, resolved locally from notation, self and one container, with provenance. Views resolve their own fields from a focus and tell the shell what to show. A model can read <code>computed</code> to see why something behaves as it does, and write a <code>&lt;context&gt;</code> to change it.</p></div>
+<h2 id="next">Follow the same rule into another view</h2>
+<p>Compare the schematic palette and pointer rules in <a href="../../src/iron_document/src/std_contexts.xml">std_contexts.xml</a> with the context read in the tool. Then compare a timeline or layout sequence. Each notation uses the same mechanisms and supplies different policy through the resolver.</p>
 
-<nav class="nextprev"><a href="13-ownership.html"><small>Previous</small><span>Part 13: Gestures have owners</span></a><a class="next" href="field-guide.html"><small>Next</small><span>Field guide</span></a></nav>
+<nav class="nextprev"><a href="13-ownership.html"><small>Previous</small><span>Part 13: Gestures have owners</span></a><a class="next" href="15-reactive-structure.html"><small>Next</small><span>Part 15: Reactive structure and state</span></a></nav>
 </main>
 </div>
 <script src="highlight.min.js"></script>

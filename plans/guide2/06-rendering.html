@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 6 · Every view is a texture — Iron, Part Two</title>
+<title>Part 6 · Every view is a texture — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="05-compositions.html" aria-label="Previous part">&larr;</a><span class="here">Part 6 of 14</span><a href="07-tools.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="05-compositions.html" aria-label="Previous part">&larr;</a><span class="here">Part 6 of 16</span><a href="07-tools.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html" aria-current="page"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html" aria-current="page"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 6 of 14 · <span class="chip sys-render">Rendering</span></p>
+  <p class="kicker">Part 6 of 17 · <span class="chip sys-render">Rendering</span></p>
   <h1>Every view is a texture</h1>
   <p class="lede">Embedding needed one thing the renderer couldn't do: draw a composition into something other than the window. Fixing that turned into a rewrite of how everything reaches the screen. Every view (a 2D panel, a 3D camera, a 3D view inside a 2D composition, a 2D composition on a plane in 3D) now renders into its own texture, sized to where it's seen, and only when something it shows changed. This part follows <code>plans/specs/view-textures.md</code>: the problem, the model, the three uses, render on demand, and the rendering order, retained chunks, raster tiles and instance sharing.</p>
   <div class="prereq">
@@ -29,7 +29,7 @@
 <div class="box built"><span class="tab">The model</span>
 <p><strong>A view is one source seen one way, rendered into its own texture.</strong> The texture is sized to the view's footprint on screen, kept between frames, and re-rendered only when something it shows changed. A texture has three possible uses: pasted 1:1 into a panel by the window's one camera, drawn inside a 2D view under an affine transform, or sampled on a plane in 3D.</p>
 </div>
-<p>The plan's own summary of why this also enables everything else in Parts 5 and 9: once each view has a texture, "show this composition inside that one" is "draw that texture there".</p>
+<p>Embedding across 2D and 3D uses those textures. A 2D composition embedded in another 2D composition contributes draw commands to the containing view through the embed's transform and clip. That walk keeps the embedded shapes in the containing view's painter order. <a href="05-compositions.html#walk">Drawing and picking through embeds</a></p>
 
 <h2 id="layers"><span class="sec">6.2</span>Vector views</h2>
 <p>A 2D layer is an entity with a <code>DisplayList</code> (the renderer-independent list of fills and strokes the bridge draws) and a <code>VectorLayer</code>. Its view selects the target texture; painter sub-order, affine placement and cache key let multiple chunk layers share that target.</p>
@@ -130,16 +130,16 @@ pub struct Offscreen;
 /// (plans/rendering/architecture.md §5).
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Overlay;</code></pre></div></div></figure>
-<p>Each 2D composition panel spawns one entity that is both a layer and a <code>VectorView</code> over the panel's rectangle (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/render.rs:49" title="src/document_bridge/render.rs:49"><code>render.rs:49</code></a>). Editor feedback (the selection box, grips, hover outlines, the marquee) has its own <code>Overlay</code> view stacked above each panel's content view since October 14, so a hover or selection change re-encodes only that small overlay texture and never the content beneath it.</p>
+<p>Each 2D composition panel spawns one entity that is both a layer and a <code>VectorView</code> over the panel's rectangle (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/render.rs:129" title="src/document_bridge/render.rs:129"><code>render.rs:129</code></a>). Editor feedback (the selection box, grips, hover outlines, the marquee) has its own <code>Overlay</code> view stacked above each panel's content view since October 14, so a hover or selection change re-encodes only that small overlay texture and never the content beneath it.</p>
 <p>The backend gives every view a texture and a quad that pastes it into the window. Sizes round up to 64 px buckets, so dragging a pane divider rarely reallocates:</p>
-<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:288">src/vector/hybrid.rs</a><span class="range">lines 288–295</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">288
-289
+<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:289">src/vector/hybrid.rs</a><span class="range">lines 289–296</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">289
 290
 291
 292
 293
 294
-295</pre><pre class="src"><code class="language-rust">/// A view&#x27;s texture and the quad that pastes it into the window.
+295
+296</pre><pre class="src"><code class="language-rust">/// A view&#x27;s texture and the quad that pastes it into the window.
 #[derive(Component, Debug)]
 pub struct ViewTarget2d {
     pub image: Handle&lt;Image&gt;,
@@ -147,8 +147,7 @@ pub struct ViewTarget2d {
     pub bucket: UVec2,
     material: Handle&lt;ViewCompositeMaterial&gt;,
 }</code></pre></div></div></figure>
-<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:301">src/vector/hybrid.rs</a><span class="range">lines 301–311</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">301
-302
+<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:302">src/vector/hybrid.rs</a><span class="range">lines 302–312</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">302
 303
 304
 305
@@ -157,7 +156,8 @@ pub struct ViewTarget2d {
 308
 309
 310
-311</pre><pre class="src"><code class="language-rust">/// Give every [`VectorView`] a texture (bucketed, so a pane drag rarely
+311
+312</pre><pre class="src"><code class="language-rust">/// Give every [`VectorView`] a texture (bucketed, so a pane drag rarely
 /// reallocates) and a composite quad over its rectangle, and retire both
 /// with the view.
 fn sync_views(
@@ -169,8 +169,7 @@ fn sync_views(
     mut views: Query&lt;(Entity, Ref&lt;VectorView&gt;, Option&lt;&amp;mut ViewTarget2d&gt;, Has&lt;Offscreen&gt;, Has&lt;Overlay&gt;)&gt;,
     composites: Query&lt;(Entity, &amp;ViewCompositeOf)&gt;,</code></pre></div></div></figure>
 <p>Each target keeps its own retained Vello scene and remembers whether its texture already holds it. When no layer of a view changed, the view isn't rendered at all; its texture is still on the GPU and the window pastes it again:</p>
-<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:635">src/vector/hybrid.rs</a><span class="range">lines 635–650</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">635
-636
+<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:636">src/vector/hybrid.rs</a><span class="range">lines 636–651</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">636
 637
 638
 639
@@ -184,7 +183,8 @@ fn sync_views(
 647
 648
 649
-650</pre><pre class="src"><code class="language-rust">/// One target&#x27;s retained scene.
+650
+651</pre><pre class="src"><code class="language-rust">/// One target&#x27;s retained scene.
 struct TargetScene {
     scene: Scene,
     size: UVec2,
@@ -200,6 +200,7 @@ struct TargetScene {
     /// two targets sharing one would overwrite each other&#x27;s.
     own: Option&lt;(Renderer, Resources)&gt;,
 }</code></pre></div></div></figure>
+<p>Three separate pieces can survive a frame. A <code>Recorded</code> list can be shared even when a pan changes the layer's affine. That affine invalidates the target's encoded Vello scene because the strips are built in device space. A target with a current scene and current texture keeps its pixels. Moving a layer from one view to another invalidates both targets, so one gains the layer and the other clears it. If the layer samples a 3D camera, a change to the source texture's version also makes the recording differ. <a href="../../src/vector/display_list.rs">Recording and texture versions</a> · <a href="../../src/vector/hybrid.rs">Extraction and scene retention</a></p>
 
 <h3 id="paste">Pasting texel for pixel</h3>
 <p>The window has exactly one camera now. It clears to the background and draws every view's quad with <code>ViewCompositeMaterial</code>, whose shader computes the texture coordinate from the fragment's window position, so the mapping is exact by construction:</p>
@@ -240,7 +241,9 @@ struct TargetScene {
 
 <h2 id="3d"><span class="sec">6.3</span>3D views</h2>
 <p>A 3D panel's camera renders into its own texture instead of the window, with the same bucketing and the same retention. <code>ViewImage</code> tracks the texture and when the camera needs to run:</p>
-<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/scene3d.rs:474">src/bevy_app/scene3d.rs</a><span class="range">lines 474–494</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:6;--len:6"></span><span class="band" style="--from:15;--len:5"></span><pre class="gutter" aria-hidden="true">474
+<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/scene3d.rs:472">src/bevy_app/scene3d.rs</a><span class="range">lines 472–489</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:12;--len:5"></span><pre class="gutter" aria-hidden="true">472
+473
+474
 475
 476
 477
@@ -255,19 +258,11 @@ struct TargetScene {
 486
 487
 488
-489
-490
-491
-492
-493
-494</pre><pre class="src"><code class="language-rust">/// A texture-backed camera&#x27;s target and the quad that composites it.
+489</pre><pre class="src"><code class="language-rust">/// A texture-backed camera&#x27;s target and the quad that composites it.
 #[derive(Component, Debug)]
 pub(crate) struct ViewImage {
     image: Handle&lt;Image&gt;,
     bucket: UVec2,
-    /// The quad pasting it into the window; none for a 3D embed, whose
-    /// texture the 2D view that embeds it draws instead.
-    composite: Option&lt;Entity&gt;,
     /// Renders this frame: its version moves on, so the 2D view drawing it
     /// re-renders in step (see `EmbedImages`).
     was_active: bool,
@@ -282,12 +277,17 @@ pub(crate) struct ViewImage {
     awake: u8,
 }</code></pre></div></div></figure>
 <p><code>sync_view_images</code> marks a camera active only when something it shows changed: its rectangle, its pose or lens, or any 3D content on its render layers moving, highlighting, appearing or disappearing. Otherwise it sleeps and its texture is reused. Two practical details from getting this right: a camera woken for one frame can render with stale per-view state (lights, visibility), so it stays <em>awake</em> for a few frames after a change; and the system runs before Bevy's frustum and visibility systems, so a camera woken this frame is culled and lit as an active view this frame.</p>
-<p>Camera orders (Bevy needs them unique) come from the lowest free slot, so cameras appearing and disappearing never collide (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/scene3d.rs:270" title="src/bevy_app/scene3d.rs:270"><code>scene3d.rs:270</code></a>).</p>
+<p>Camera orders (Bevy needs them unique) come from the lowest free slot, so cameras appearing and disappearing never collide (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/scene3d.rs:268" title="src/bevy_app/scene3d.rs:268"><code>scene3d.rs:268</code></a>).</p>
 
 <h3 id="3d-in-2d">3D inside 2D</h3>
-<p>A 3D embed's camera renders into a texture sized to the embed's on-screen size (Part 5's <code>EmbedView</code>), and the 2D view that contains the embed draws that texture with <code>DrawCmd::Texture</code>, under the embed's whole transform, in painter order. So a 3D view inside a 2D composition can be rotated, scaled, clipped and drawn over like any other shape. Vello can't read a Bevy camera's sRGB texture directly, so each one is converted into Vello's encoding first (<code>Convert</code>, <a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:1015" title="src/vector/hybrid.rs:1015"><code>hybrid.rs:1015</code></a>).</p>
+<p>A 3D embed's camera renders into a texture sized to the embed's on-screen size (Part 5's <code>EmbedView</code>), and the 2D view that contains the embed draws that texture with <code>DrawCmd::Texture</code>, under the embed's whole transform, in painter order. So a 3D view inside a 2D composition can be rotated, scaled, clipped and drawn over like any other shape. Vello can't read a Bevy camera's sRGB texture directly, so each one is converted into Vello's encoding first (<code>Convert</code>, <a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/hybrid.rs:1021" title="src/vector/hybrid.rs:1021"><code>hybrid.rs:1021</code></a>).</p>
 <p>Picking goes the other way: <code>PointerToCamera</code> stores the map from window pixels to the embed camera's own texture pixels, through every transform on the way, so clicking the torus inside a rotated embed casts the ray from the right place.</p>
-<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/scene3d.rs:496">src/bevy_app/scene3d.rs</a><span class="range">lines 496–512</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">496
+<figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/scene3d.rs:491">src/bevy_app/scene3d.rs</a><span class="range">lines 491–507</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">491
+492
+493
+494
+495
+496
 497
 498
 499
@@ -298,12 +298,7 @@ pub(crate) struct ViewImage {
 504
 505
 506
-507
-508
-509
-510
-511
-512</pre><pre class="src"><code class="language-rust">/// For a camera whose texture is drawn inside a 2D view (a 3D embed), the
+507</pre><pre class="src"><code class="language-rust">/// For a camera whose texture is drawn inside a 2D view (a 3D embed), the
 /// map from window px to its own texture px, through every transform on the
 /// way (it may rotate and scale).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -390,13 +385,7 @@ fn step(d: f64) -&gt; f64 {
 
 <h2 id="on-demand"><span class="sec">6.4</span>Render on demand</h2>
 <p>With every view retaining its texture, a frame where nothing visible changed needs no GPU work at all. <code>WorkerApp::frame</code> runs the main world, asks whether anything the window shows changed, and only then runs extraction and rendering:</p>
-<figure class="code"><figcaption><span class="chip sys-shell">Shell & views</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/lib.rs:108">src/lib.rs</a><span class="range">lines 108–131</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:11;--len:10"></span><pre class="gutter" aria-hidden="true">108
-109
-110
-111
-112
-113
-114
+<figure class="code"><figcaption><span class="chip sys-shell">Shell & views</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/lib.rs:114">src/lib.rs</a><span class="range">lines 114–137</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:11;--len:10"></span><pre class="gutter" aria-hidden="true">114
 115
 116
 117
@@ -413,7 +402,13 @@ fn step(d: f64) -&gt; f64 {
 128
 129
 130
-131</pre><pre class="src"><code class="language-rust">/// One frame. With render on demand (`RedrawNeeded`), the main world runs,
+131
+132
+133
+134
+135
+136
+137</pre><pre class="src"><code class="language-rust">/// One frame. With render on demand (`RedrawNeeded`), the main world runs,
     /// decides at the end of its schedule whether anything the window shows
     /// changed, and only then are the render world&#x27;s extraction and rendering
     /// run; otherwise the window keeps its last picture. The same steps as
@@ -437,13 +432,7 @@ fn step(d: f64) -&gt; f64 {
         subs.main.world_mut().clear_trackers();
         crate::perf::end_frame(start);
     }</code></pre></div></div></figure>
-<figure class="code"><figcaption><span class="chip sys-shell">Shell & views</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/lib.rs:163">src/lib.rs</a><span class="range">lines 163–209</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:19;--len:16"></span><span class="band" style="--from:43;--len:2"></span><pre class="gutter" aria-hidden="true">163
-164
-165
-166
-167
-168
-169
+<figure class="code"><figcaption><span class="chip sys-shell">Shell & views</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/lib.rs:169">src/lib.rs</a><span class="range">lines 169–219</span></figcaption><div class="code-scroll"><div class="code-grid"><span class="band" style="--from:22;--len:17"></span><span class="band" style="--from:47;--len:2"></span><pre class="gutter" aria-hidden="true">169
 170
 171
 172
@@ -483,7 +472,17 @@ fn step(d: f64) -&gt; f64 {
 206
 207
 208
-209</pre><pre class="src"><code class="language-rust">/// Decide, at the end of the main world&#x27;s frame, whether to render it.
+209
+210
+211
+212
+213
+214
+215
+216
+217
+218
+219</pre><pre class="src"><code class="language-rust">/// Decide, at the end of the main world&#x27;s frame, whether to render it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn decide_redraw(
     mut redraw: ResMut&lt;RedrawNeeded&gt;,
@@ -501,11 +500,15 @@ pub(crate) fn decide_redraw(
     mut meshes: MessageReader&lt;AssetEvent&lt;Mesh&gt;&gt;,
     mut materials: MessageReader&lt;AssetEvent&lt;crate::vector::view_composite::ViewCompositeMaterial&gt;&gt;,
     liveness: Option&lt;Res&lt;crate::document_bridge::liveness::Liveness&gt;&gt;,
+    // An agent&#x27;s picture renders offscreen and is read back a few frames after
+    // it is requested, once its bounds hold still; nothing visible changes then.
+    captures: Query&lt;(), With&lt;crate::document_bridge::capture::CaptureView&gt;&gt;,
 ) {
     // A free-running view (plans/specs/free-running.md) renders every frame.
     let live = liveness.is_some_and(|l| l.any());
     // So does a view with tiles left to bake or a chunk about to go cold.
     let changed = live
+        || !captures.is_empty()
         || crate::vector::raster::pending()
         || texture_cameras.iter().any(|c| c.is_active)
         || !lists.is_empty()
@@ -530,7 +533,7 @@ pub(crate) fn decide_redraw(
     redraw.now = redraw.linger &gt; 0;
     redraw.linger = redraw.linger.saturating_sub(1);
 }</code></pre></div></div></figure>
-<p>Changed display lists, views, cameras, panel geometry and assets wake rendering, with a short linger for settling. Raster work keeps rendering until required tiles are ready. Free-running compositions are an explicit exception: Auto follows live sources and embeds, Always runs continuously, and On demand suppresses continuous updates. The Stats composition is itself a live source, so an idle experiment must first set Stats to On demand.</p>
+<p>Changed display lists, views, cameras, panel geometry and assets wake rendering, with a short linger for settling. Raster work keeps rendering until required tiles are ready. Free-running compositions are an explicit exception: Auto follows live sources and embeds, Always runs continuously, and On demand suppresses continuous updates. The composition FPS display counts renders of that view. The main-world tick rate is reported separately.</p>
 <p>The original view-texture migration measurements, before the later cache and Stats changes (historical, unthrottled):</p>
 <div class="table-wrap"><table>
   <thead><tr><th></th><th>1600×1000, before → after</th><th>5K, before → after</th></tr></thead>
@@ -589,14 +592,14 @@ pub(crate) fn decide_redraw(
 
 <h2 id="stage-h"><span class="sec">6.6</span>The current pipeline: retained chunks</h2>
 <p>The old pipeline rebuilt a whole panel's display list and re-encoded its whole scene when one visible shape changed. <code>document_bridge/chunks.rs</code> now cuts a composition into painter-contiguous pieces. A chunk owns an immutable shared <code>Recorded</code> command list, drawn through each panel's pan and zoom. Ordinary chunks are shared across views; chunks containing embeds record per panel because the sampled texture belongs to an occurrence.</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/chunks.rs:74">src/document_bridge/chunks.rs</a><span class="range">lines 74–81</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">74
-75
-76
-77
-78
-79
-80
-81</pre><pre class="src"><code class="language-rust">pub struct Chunk {
+<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/document_bridge/chunks.rs:99">src/document_bridge/chunks.rs</a><span class="range">lines 99–106</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">99
+100
+101
+102
+103
+104
+105
+106</pre><pre class="src"><code class="language-rust">pub struct Chunk {
     /// Consecutive siblings, each drawn with its subtree, in painter order.
     pub roots: Vec&lt;NodeId&gt;,
     pub cost: usize,
@@ -605,6 +608,7 @@ pub(crate) fn decide_redraw(
     /// It draws an embed, so each panel records it ([`Chunks::per_panel`]).
     pub embeds: bool,</code></pre></div></div></figure>
 <p>The target cost is 2,000 commands, counting complex paths by their segments. Large subtrees split along sibling runs; isolated opacity, clipping, nodes that draw with children and embeds impose boundaries so painter order and compositing stay correct. Structural changes can repartition; value changes record affected chunks. Translation of a large split group changes chunk frames and moves cached tiles rigidly. Rotation or scale changes its basis and records those chunks again.</p>
+<p>The panel renderer keeps partitions for the composition roots wanted by current 2D panels. On a recut it carries compatible recordings forward by their roots. Removing the last panel can release that composition’s partition. Reopening it can therefore require a new cut even if its document values stayed current. A composition shown inside an embed can still draw through the embedding panel’s recording. <a href="../../src/document_bridge/render.rs">Panel recording, embed drawing and partition lifetime</a></p>
 <figure class="plainfig"><figcaption>One 2D view today</figcaption><pre class="plain"><code class="language-plaintext">ops + resolved changes
   → draw data and group-local spatial scene
   → affected composition chunks / instance runs
@@ -615,7 +619,8 @@ pub(crate) fn decide_redraw(
 <p>Bevy 0.20 / wgpu 30 / <code>vello_gpu</code> 0.3 provide the current backend. The classic <code>bevy_vello</code> path is gone. Per-view textures and the independent overlay are still the outer model; caching happens inside them.</p>
 
 <h2 id="raster"><span class="sec">6.7</span>Cold content becomes tiles, hot content stays live</h2>
-<p><code>vector/raster.rs</code> groups consecutive cold cacheable chunks, with hot chunks drawing live between them. A changed recording stays hot for 0.5 seconds. Texture, filter and backdrop-dependent content cannot bake; cheap views remain live. The initial raster threshold is 2,000 visible commands, with a lower 1,000-command threshold for switching back.</p>
+<p>Chunk partitioning can cut frequently changing leaves out of otherwise still runs, such as the moving curve on a plot with static axes. <code>vector/raster.rs</code> groups consecutive cold cacheable chunks, with hot chunks drawing live between them. A changed recording stays hot for 0.5 seconds. Texture, filter and backdrop-dependent content cannot bake; cheap views remain live. The initial raster threshold is 2,000 visible commands, with a lower 1,000-command threshold for switching back.</p>
+<p>There are two heat checks. The chunk partitioner marks a node hot after changes on four frames with gaps of at most 0.25 seconds. It can split around that node and rejoin the chunks after more than a second without change. A clipped group can split around hot content when each piece can carry its clip independently. Raster heat, measured per recording, controls when baking can resume. <a href="../../src/document_bridge/chunks.rs">Partition heat</a> · <a href="../../src/vector/raster.rs">Raster heat</a></p>
 <p>Each atlas slot is 256×256 texels: 254×254 content with a one-texel gutter. Atlas pages are 2048² RGBA8, under a default 256 MiB budget. During zoom or fractional translation, existing tiles stretch up to 2×; after motion settles, exact scale and subpixel phase tiles replace them. A missing or damaged square uses another suitable tiling or draws live, so incomplete baking never leaves a hole or stale pixels. Baking prioritizes visible squares and budgets background work at 6 ms per frame.</p>
 <figure class="code"><figcaption><span class="chip sys-render">Rendering</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/vector/raster.rs:55">src/vector/raster.rs</a><span class="range">lines 55–59</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">55
 56
@@ -630,9 +635,10 @@ const SLOT: i32 = TILE + 2 * GUTTER;</code></pre></div></div></figure>
 
 <h2 id="instances"><span class="sec">6.8</span>Equal instances share drawings</h2>
 <p><code>iron_document::analysis</code> follows each picture part's dependencies separately for shape, placement and effects. A channel is <strong>static</strong> if it depends on no input, <strong>keyed</strong> if it depends only on constant arguments or overrides, and <strong>live</strong> if it reaches a wired input, runtime producer, constraint or outside dependency. Painter-contiguous runs become layers. Equal static/keyed runs share recordings and raster tiles across instances; a moving needle stays live while its meter face stays baked.</p>
+<p>The analysis key identifies candidates for reuse. The renderer also includes the placement’s rotation and scale in that key and checks the recorded commands for equality. A font arriving late, for example, can produce different commands under the same analysis key. Each distinct recording then has its own raster cache identity. <a href="../../src/document_bridge/render.rs">Recording instance runs</a> · <a href="../../src/document_bridge/chunks.rs">Shared recording keys</a></p>
 <p>Repeated SVG pieces use lightweight references that draw definition templates without an expanded picture tree. This reduced the measured Prussia import from 42,667 to 14,407 nodes. The recorded near-whole drag fell from 235.5 to 0.6 ms after rigid chunk placement; the earlier raster pass reduced a fitted pan from 177 to 1.2 ms. These are particular benchmark results, not guarantees for every file: <code>plans/rendering/render-benchmark.md</code> and <code>plans/specs/instance-cache.md</code> retain the fixtures and conditions.</p>
 
-<div class="box edge"><span class="tab">What remains</span><p>Instance expansion still has a whole-document wanted-set pass. Live vector retention is a measurement-driven follow-up; it is distinct from the shared command recordings and raster cache already built. The window composite still runs for rendered frames, and 2D-on-3D plane textures have no mipmaps. GPU encoding cost, frame scheduling and actual display presentation are different costs; Part 11 explains native pacing and its measurement limits.</p></div>
+<div class="box edge"><span class="tab">What remains</span><p>Template expansion is now owner-scoped. It reduces document work independently of recording and raster reuse. The <a href="12-signals.html">clock chapter</a> explains why a cacheable drawing can come from a paused composition, and why <code>on_demand</code> can still draw after input.</p></div>
 
 <nav class="nextprev"><a href="05-compositions.html"><small>Previous</small><span>Part 5: Compositions, figures and embeds</span></a><a class="next" href="07-tools.html"><small>Next</small><span>Part 7: The select tool and the pen</span></a></nav>
 </main>

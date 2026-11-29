@@ -5,175 +5,67 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 1 · Where things stand now — Iron, Part Two</title>
+<title>Part 1 · How the engine fits together — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="f4-bridge.html" aria-label="Previous part">&larr;</a><span class="here">Part 1 of 14</span><a href="02-values.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="f4-bridge.html" aria-label="Previous part">&larr;</a><span class="here">Part 1 of 16</span><a href="02-values.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html" aria-current="page"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html" aria-current="page"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 1 of 14 · every system, lightly</p>
-  <h1>Where things stand now</h1>
-  <p class="lede">Iron is a document engine with a dock of views. The store owns authored state, bindings, constraints, linked components and layout; Bevy hosts interaction, runtime producers and drawing. This guide follows the code through October 28, 2026, including contexts, schematic wiring, render caches, shared browser/native protocol and native pacing. This part is the map; Parts 2–14 explain the mechanisms.</p>
-  <div class="prereq">
-    <div><b>You need</b>Foundations 1–4: nodes, components, slots, ops, transactions, bindings, the reconciler, the model surface.</div>
-    <div><b>Plans</b><code>roadmap.md</code> (stages A–I), <code>entity-composition-model.md</code> (ECM), <code>constraint-system.md</code> (CS), <code>view-textures.md</code>, <code>select-tool.md</code>, <code>panels-and-session.md</code>.</div>
-  </div>
+  <h1>How the engine fits together</h1>
+  <p class="lede">A saved part, its instance, the value used to draw it and its pixels are four different things. Start by locating which one your question is about.</p>
 </header>
 
-<h2 id="one-idea"><span class="sec">1.1</span>The same idea, much further</h2>
-<p>The Foundations' one idea still holds: <strong>the document is the truth, and Bevy draws whatever it says.</strong> Everything since has been about what the document can say, and how many ways it can be seen. Vision 10 sharpened it on October 17: Iron also computes everything <em>derived</em> from the document (world transforms, solved poses, evaluated bindings), and Bevy is the renderer, the host and the runtime for things that aren't document nodes (Part 10).</p>
-<figure class="diagram">
-<svg viewBox="0 0 920 400" role="img" aria-label="Four layers. The shell: a dockview workspace of views, the model surface. Bevy: tools, picking, the bridge, per-view textures. The store: document and session, the reactive graph with its layers, the solver, ports. Files: the canonical JSON, saving only the document tier.">
-  <defs><marker id="o1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
-  <rect x="10" y="10" width="900" height="80" rx="8" class="zone"/>
-  <text class="t-b" x="26" y="32">Shell (Svelte, main thread)</text>
-  <rect x="26" y="42" width="270" height="38" rx="5" class="s-shell"/><text class="t-mono" x="161" y="66" text-anchor="middle">dockview: tabs of views · Part 8</text>
-  <rect x="316" y="42" width="270" height="38" rx="5" class="s-shell"/><text class="t-mono" x="451" y="66" text-anchor="middle">HTML views: Document, Inspector</text>
-  <rect x="606" y="42" width="288" height="38" rx="5" class="s-model"/><text class="t-mono" x="750" y="66" text-anchor="middle">model surface: views + SELECTED</text>
+<h2 id="one-idea">Follow one label</h2>
+<p>Imagine a meter with a numeric input, a label bound to it and a layout that places the label. The definition supplies the label's formula and local placement. An authored entity supplies the input and a use inside a composition pictures that entity. A lexical view gives the label an instance address. Evaluation computes its text, layout reads the text and publishes placements, and the bridge draws the resulting scene in each panel that shows the composition.</p>
+<ol>
+  <li><strong>Authored document.</strong> Nodes, relations and facets are changed by transactions. A leaf address is a node id plus a facet field. A slot can name a constant or a formula.</li>
+  <li><strong>Lexical view.</strong> A use, entity or repeat item supplies a scope over a shared template. Names, overrides and derived ids are resolved in that scope. Readers traverse authored and virtual nodes through <code>Tree</code>.</li>
+  <li><strong>Evaluation.</strong> The graph combines explicit formula dependencies with tracked dynamic reads. Native cells and structural makers record the inputs they use. Writes invalidate readers. The store settles the stages and reports value and structure changes.</li>
+  <li><strong>Time and presentation.</strong> The host supplies time and observed views. The store decides what gets evaluated and what advances. The bridge consumes resolved values and geometry changes, then builds or reuses drawings for each panel.</li>
+</ol>
+<p>That separation explains a common debugging surprise. A hidden meter can show a fresh text value when inspected, even while its local animation or accumulator is paused. A second panel showing it can wake the same composition without creating a second instance or a second timeline.</p>
 
-  <rect x="10" y="104" width="900" height="100" rx="8" class="zone"/>
-  <text class="t-b" x="26" y="126">Bevy (wasm worker, or native macOS)</text>
-  <rect x="26" y="136" width="200" height="56" rx="5" class="s-tools"/><text class="t-mono" x="126" y="160" text-anchor="middle">select · pen · pan/zoom</text><text class="t-s" x="126" y="178" text-anchor="middle">Part 7, 8</text>
-  <rect x="246" y="136" width="200" height="56" rx="5" class="s-comp"/><text class="t-mono" x="346" y="160" text-anchor="middle">panels · embeds · chains</text><text class="t-s" x="346" y="178" text-anchor="middle">Part 5</text>
-  <rect x="466" y="136" width="200" height="56" rx="5" class="s-bound"/><text class="t-mono" x="566" y="160" text-anchor="middle">bridge: draw data, scene</text><text class="t-s" x="566" y="178" text-anchor="middle">F4, Parts 10–12</text>
-  <rect x="686" y="136" width="208" height="56" rx="5" class="s-render"/><text class="t-mono" x="790" y="160" text-anchor="middle">a texture per view</text><text class="t-s" x="790" y="178" text-anchor="middle">Part 6</text>
-
-  <rect x="10" y="218" width="900" height="120" rx="8" class="zone"/>
-  <text class="t-b" x="26" y="240">Store (iron_document, no Bevy)</text>
-  <rect x="26" y="250" width="200" height="76" rx="5" class="s-store"/><text class="t-mono" x="126" y="274" text-anchor="middle">document</text><text class="t-s" x="126" y="292" text-anchor="middle">units · definitions · entities</text><text class="t-s" x="126" y="308" text-anchor="middle">compositions · Part 2, 5</text>
-  <rect x="246" y="250" width="200" height="76" rx="5" class="s-react"/><text class="t-mono" x="346" y="274" text-anchor="middle">reactive graph</text><text class="t-s" x="346" y="292" text-anchor="middle">bindings · signals · transforms</text><text class="t-s" x="346" y="308" text-anchor="middle">Parts 3, 10, 12, 13</text>
-  <rect x="466" y="250" width="200" height="76" rx="5" class="s-solve"/><text class="t-mono" x="566" y="274" text-anchor="middle">iron_solve</text><text class="t-s" x="566" y="292" text-anchor="middle">constraints · clusters</text><text class="t-s" x="566" y="308" text-anchor="middle">Part 4</text>
-  <rect x="686" y="250" width="208" height="76" rx="5" class="s-ports"/><text class="t-mono" x="790" y="274" text-anchor="middle">ports · connections</text><text class="t-s" x="790" y="292" text-anchor="middle">signals · network producer</text><text class="t-s" x="790" y="308" text-anchor="middle">Part 9</text>
-
-  <rect x="10" y="352" width="900" height="40" rx="8" class="zone"/>
-  <text class="t-s" x="26" y="377">File: the document tier only. Session (selection, ids ≥ 2⁴⁰) and workspace (layout, in the browser) never enter it.</text>
-  <line x1="126" y1="192" x2="126" y2="248" class="ln" marker-end="url(#o1)"/>
-  <line x1="161" y1="80" x2="161" y2="134" class="ln" marker-end="url(#o1)"/>
-</svg>
-<figcaption>The four layers, with the part that covers each piece. The arrows follow a gesture: the shell hands pointer input to the tools, and the tools ask the store.</figcaption>
-</figure>
-<p>What's new, grouped by the question each piece answers:</p>
+<h2 id="map">Where to read the code</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th>Question</th><th>Answer</th><th>Part</th></tr></thead>
-  <tbody>
-    <tr><td>What does a value mean physically?</td><td>Quantities with units (<code>9.58 mW</code>), dimension-checked; records</td><td>2</td></tr>
-    <tr><td>What is a "laser", as opposed to a drawing of one?</td><td>Definitions, parameters, entities, templates</td><td>2</td></tr>
-    <tr><td>Where is this node on screen, and can I drag it?</td><td>World transforms in the store; handles: direct, linear, locked</td><td>3</td></tr>
-    <tr><td>How do two things stay attached both ways?</td><td>Constraints, solved by <code>iron_solve</code> on drag and on apply</td><td>4</td></tr>
-    <tr><td>How can one thing be drawn in several diagrams?</td><td>Compositions, <code>figures</code>, embeds</td><td>5</td></tr>
-    <tr><td>How does a composition get inside another, or onto a 3D plane?</td><td>Every view renders to its own texture</td><td>6</td></tr>
-    <tr><td>How do clicks and drags work on nested content?</td><td>Figma's selection rules over hit chains; the transform box; the pen</td><td>7</td></tr>
-    <tr><td>Where do panels come from, and where does the selection live?</td><td>A dock of views; the session tier</td><td>8</td></tr>
-    <tr><td>How does a laser feed a fiber?</td><td>Ports, connections, signals and across/through physics</td><td>9</td></tr>
-    <tr><td>Who computes where a node is, and what does Bevy hold?</td><td>Iron, with revisions and a group-local spatial scene; entities only for 3D and the working set</td><td>10</td></tr>
-    <tr><td>In what order does everything happen in a frame?</td><td>Two hosts over one <code>engine_api</code>; producers, sync, tools, reconcile, scene, render</td><td>11</td></tr>
-    <tr><td>How does a Bevy simulation feed the document?</td><td>Runtime signals from producers, read beneath bindings; freeze to commit</td><td>12</td></tr>
-    <tr><td>What if the model edits while you drag?</td><td>Gestures own their previews; other edits are classified, then resume or cancel</td><td>13</td></tr>
-  </tbody>
-</table></div>
-
-<h2 id="stages"><span class="sec">1.2</span>The stages, commit by commit</h2>
-<p>The roadmap (<code>plans/roadmap.md</code> §3) split the work into lettered stages. Here is the order they actually landed in, from <code>5ee0b93</code> (the end of the original spine, which the Foundations pages describe) through the current checkout:</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Date</th><th>Stage</th><th>What landed</th><th>Part</th></tr></thead>
-  <tbody>
-    <tr><td>Oct 10</td><td><strong>A</strong> Groundwork</td><td>Floor trig; <code>geom</code> world transforms; linear binding inversion; drags through the store's preview; changed-node sets instead of one dirty flag</td><td>3</td></tr>
-    <tr><td>Oct 10</td><td><strong>C2</strong> phase 1</td><td><code>iron_solve</code>, the dependency-free solver crate</td><td>4</td></tr>
-    <tr><td>Oct 10</td><td><strong>B</strong> Values</td><td>Primitives-only registry; quantities; interned run-time fields; records and <code>Get</code>; definitions as data</td><td>2</td></tr>
-    <tr><td>Oct 10</td><td><strong>C2</strong>, <strong>D</strong></td><td>Constraints in the document, solved on apply; the pendulum demo</td><td>4</td></tr>
-    <tr><td>Oct 11</td><td><strong>C1</strong> Compositions</td><td>Rename to <code>template</code>/<code>figures</code>; composition and model roots; a panel per composition; selection by id; Link and Show in; model and composition views</td><td>5</td></tr>
-    <tr><td>Oct 11</td><td>ECM §7.4 Embeds</td><td><code>embed</code> and <code>camera</code> nodes; 2D in 2D; 3D in 2D; the <code>main</code> layout</td><td>5</td></tr>
-    <tr><td>Oct 11</td><td>View textures</td><td>Spike, then steps 1–4: every view a texture, render on demand, 2D on planes; two latency fixes</td><td>6</td></tr>
-    <tr><td>Oct 11</td><td><strong>E</strong> Select tool</td><td>Figma's selection, drag and transform semantics</td><td>7</td></tr>
-    <tr><td>Oct 12</td><td>Views and session</td><td>The design note; dockview; pan and zoom per view; the session tier</td><td>8</td></tr>
-    <tr><td>Oct 12</td><td><strong>E</strong> Pen</td><td>Paths of point nodes; the pen; point and handle editing; a first inspector</td><td>7</td></tr>
-    <tr><td>Oct 12</td><td><strong>F</strong> steps 1–3</td><td>Ports and connections; the optics chain; across/through pairs as equations; the thermal network</td><td>9</td></tr>
-    <tr><td>Oct 13–14</td><td><strong>H</strong> first steps</td><td>A render benchmark; selection cache, change-driven picking, independent bounds and culling; the retained overlay target</td><td>6</td></tr>
-    <tr><td>Oct 14</td><td>Shapes, shell</td><td>Figma's shape model (<code>ellipse</code>, corners, arcs, shadows), shape tools, a bottom toolbar; VS Code-style tabs, light/dark theme, settings</td><td>7, 8</td></tr>
-    <tr><td>Oct 15</td><td>Editing</td><td>Copy, paste, duplicate; gesture ownership; one pointer state machine, the 3D gizmo, Alt-drag; SVG import/export, compound paths (contours), gradients, group clips</td><td>7, 13</td></tr>
-    <tr><td>Oct 16</td><td>Native</td><td>A macOS Tauri target sharing the engine through <code>engine_api</code></td><td>11</td></tr>
-    <tr><td>Oct 17</td><td>Vision 10</td><td>Phases 1–4: group-local spatial scene; Bevy consumes Iron's transforms; entities only for the working set; the runtime signal layer and the piston demo. Bevy 0.20 / wgpu 30 / <code>vello_gpu</code> 0.3</td><td>10–12</td></tr>
-      <tr><td>Oct 18–20</td><td>Components and interaction</td><td>Facet vocabulary, inputs/args, linked expansion and overrides, anchors, mains, authoring tools; text, snapping, free running and Stats</td><td>2, 7, 12</td></tr>
-    <tr><td>Oct 22–24</td><td>Rendering</td><td>Packed paths; retained chunks, raster tiles, inspector and instance sharing</td><td>6, 7, 10</td></tr>
-    <tr><td>Oct 26</td><td>Layout and hosts</td><td>Stacks, grids and tables; shared typed protocol, lifecycle and scoped reads</td><td>7, 8, 11, 12</td></tr>
-    <tr><td>Oct 26–27</td><td>Contexts and schematic</td><td>Affordances, motion, focus, chrome; electrical parts, wire tool, junctions, DC values and netlist</td><td>9, 14</td></tr>
-    <tr><td>Oct 27</td><td>Native pacing</td><td>Vsync clock, presentation feedback, GPU budget and adaptive scheduling</td><td>11</td></tr>
+<thead><tr><th>Question</th><th>Start here</th></tr></thead>
+<tbody>
+<tr><td>Who is allowed to write this?</td><td><a href="../../src/iron_document/src/op.rs">op.rs</a> and <a href="f2-changes.html">transactions</a></td></tr>
+<tr><td>Where did this instance member come from?</td><td><a href="../../src/iron_document/src/engine/owners.rs">engine/owners.rs</a>, <a href="../../src/iron_document/src/engine/views.rs">engine/views.rs</a> and <a href="05-compositions.html">compositions</a></td></tr>
+<tr><td>Who read this leaf or published its value?</td><td><a href="../../src/iron_document/src/graph.rs">graph.rs</a>, the subsystem's native cell and <a href="f3-bindings.html">recorded reads</a></td></tr>
+<tr><td>Why did it stop, wake or redraw?</td><td><a href="../../src/iron_document/src/clocks.rs">clocks.rs</a>, <a href="../../src/document_bridge/motion.rs">bridge motion.rs</a> and <a href="12-signals.html">clocks and demand</a></td></tr>
+<tr><td>How did this reach the screen?</td><td><a href="../../src/document_bridge/mod.rs">document_bridge</a>, <a href="../../src/iron_spatial/src/lib.rs">iron_spatial</a> and <a href="11-frame.html">frame order</a></td></tr>
 </tbody>
 </table></div>
-<p>Chunk and raster caching, instance sharing, text, tables, component authoring, contexts and the initial DC schematic are built. Time-domain models, encapsulation and the project container remain open. The roadmap Status table and the two handoffs own the current work order.</p>
 
-<h2 id="map"><span class="sec">1.3</span>Where everything lives</h2>
-<p>Every excerpt in this guide carries a coloured chip naming its system. The systems are:</p>
+<h2 id="drag">Follow one drag</h2>
+<p>The input router identifies the view and the hit. The tool claims the pointer and selects an invertible handle or a solver finger. The store updates gesture and live-solve previews. Their dependents see new values, and the bridge reconciles the changes before drawing. On release the store plans authored ops, records any committed solver pose and clears the preview. The details are in <a href="03-handles.html">Drags through the store</a> and <a href="13-ownership.html">Gestures have owners</a>.</p>
+
+<h2 id="scopes">Which boundary does “owner” mean?</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th>System</th><th>Lives in</th><th>One line</th></tr></thead>
-  <tbody>
-    <tr><td><span class="chip sys-store">Document model</span></td><td><code>iron_document/src/</code> id, value, units, sym, facet, registry, document, definition, op, serial, view, lib; <code>document_bridge/demo.rs</code></td><td>What is stored, how it changes, and the demo that builds it.</td></tr>
-    <tr><td><span class="chip sys-react">Bindings &amp; handles</span></td><td>expr, graph, handle, geom; most of <code>src/document_bridge/</code></td><td>Derived values, how an edit lands, and Bevy reconciled to the store.</td></tr>
-    <tr><td><span class="chip sys-solve">Solver &amp; constraints</span></td><td><code>src/iron_solve/</code>; constraint.rs, solve.rs</td><td>Undirected relationships, solved numerically.</td></tr>
-    <tr><td><span class="chip sys-comp">Compositions</span></td><td>composition.rs; <code>document_bridge/{panel_views,nest}.rs</code></td><td>Diagrams, figures, embeds.</td></tr>
-    <tr><td><span class="chip sys-render">Rendering</span></td><td><code>src/vector/</code>; scene3d, planes, render, ui_panels, timeline</td><td>Views as textures, composited once.</td></tr>
-    <tr><td><span class="chip sys-tools">Select &amp; pen</span></td><td><code>bevy_app/{select,pen,interaction,picking,pointer}.rs</code></td><td>Gestures as state machines over hit chains.</td></tr>
-    <tr><td><span class="chip sys-ports">Ports &amp; physics</span></td><td>port.rs</td><td>Wiring entities together.</td></tr>
-    <tr><td><span class="chip sys-shell">Shell &amp; views</span></td><td><code>src-ui/views/</code>, web_ffi.rs, panels.rs, lib.rs, the worker</td><td>The wasm boundary, the dock, HTML views.</td></tr>
-    <tr><td><span class="chip sys-model">Model surface</span></td><td><code>src-ui/model/</code></td><td>Claude reads views and writes ops.</td></tr>
-    <tr><td><span class="chip sys-bound">Engine boundary</span></td><td><code>src/iron_spatial/</code>; <code>document_bridge/{materialize,spatial,gas}.rs</code>; engine_api, engine_dispatch, host_events; <code>src-native/</code></td><td>What Iron computes and Bevy holds; the hosts.</td></tr>
-  </tbody>
-</table></div>
+<thead><tr><th>Boundary</th><th>Example</th><th>What it controls</th></tr></thead>
+<tbody>
+<tr><td>Document root</td><td>A model root or composition</td><td>Scope for topology makers and indexes, such as <code>nodes_with_in</code>.</td></tr>
+<tr><td>Top-level expansion owner</td><td>An authored use under a group, or an authored linked entity under the model</td><td>Unit of virtual-view rederivation. It can own several nested piece views.</td></tr>
+<tr><td>Piece owner</td><td>A nested use or a keyed item scope</td><td>Lexical environment and path prefix for members borrowed from one template.</td></tr>
+<tr><td>Evaluation and clock owner</td><td>A composition, a pictured entity, or the free owner</td><td>Granularity for demand and local clock gating. One such owner can contain several authored expansion owners.</td></tr>
+</tbody></table></div>
+<p>A use inside an ordinary composition illustrates the difference. The use is an expansion owner. Its repeated labels can live in many piece views. For time and demand, the labels belong to the composition. The ports they read may belong to the separately pictured model entity. That read can contribute a cross-owner edge.</p>
 
-
-<h2 id="drag"><span class="sec">1.4</span>One drag, through everything</h2>
-<p>Move the square whose shadow reads its x. The host sends the press and modifier state through the shared protocol. Picking constructs a hit chain; context rules tell the select tool which node to grab. The tool begins a store gesture and maps the pointer through the view's pan and zoom into document space.</p>
-<ol><li>The handle resolves the destination leaf: direct for the square, inverted through a binding for a bound value, locked for a producer-owned value.</li><li>The store previews it in the overlay. Bound dependents update, constraints and networks solve, and layouts reflow as needed. Authored state is unchanged.</li><li>The post-tool <code>sync_document</code> drains changed values into draw data. The spatial scene updates bounds; touched chunks are re-recorded, while unaffected drawings and tiles are reused. Chrome draws separately.</li><li>On release, the same post-tool sync commits one transaction, and the shell receives coalesced state/history events. One undo restores the authored edit. A reply or completed engine frame does not certify display presentation.</li></ol>
-<p>Parts 3, 4 and 13 cover the store gesture; Part 7 covers the tools; Part 6 covers the caches; Part 11 places the steps in the actual frame.</p>
-
-<h2 id="vocab"><span class="sec">1.5</span>New words</h2>
-<p>The design discussions fixed a vocabulary. These words are used precisely throughout:</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Word</th><th>Means</th><th>Part</th></tr></thead>
-  <tbody>
-    <tr><td><strong>quantity</strong></td><td>A number with a dimension, stored in SI</td><td>2</td></tr>
-    <tr><td><strong>definition / entity</strong></td><td>A kind of thing in the library, and one instance of it in the model</td><td>2</td></tr>
-    <tr><td><strong>template</strong></td><td>A definition's drawing in one notation, expanded for linked uses; copied for detached instances</td><td>2</td></tr>
-    <tr><td><strong>handle</strong></td><td>How an edit to a leaf lands: directly, through one linear source, or not at all (with a reason)</td><td>3</td></tr>
-    <tr><td><strong>preview / overlay</strong></td><td>A gesture's values, read on top of everything, never stored until commit</td><td>3</td></tr>
-    <tr><td><strong>driver / finger</strong></td><td>What the solver must satisfy this solve: a transaction's set, or a drag's grip on a point</td><td>4</td></tr>
-    <tr><td><strong>cluster</strong></td><td>Constraints that share variables, solved together</td><td>4</td></tr>
-    <tr><td><strong>composition / figure</strong></td><td>One diagram; a drawing of an entity inside one</td><td>5</td></tr>
-    <tr><td><strong>embed / chain</strong></td><td>A composition shown inside another; the path from a panel's top level to a hit node</td><td>5</td></tr>
-    <tr><td><strong>view</strong></td><td>A source seen through a notation, rendered into its own texture</td><td>6, 8</td></tr>
-    <tr><td><strong>presenter</strong></td><td>Where a view sits: a tab today; later a popover or a menu</td><td>8</td></tr>
-    <tr><td><strong>session tier</strong></td><td>Store content that is never saved and has its own id range</td><td>8</td></tr>
-    <tr><td><strong>port / connection / net</strong></td><td>A terminal of an entity; a wire between two; ports joined by wires</td><td>9</td></tr>
-    <tr><td><strong>across / through</strong></td><td>A pair variable equal at a joint (temperature), and one that sums to zero there (heat flow)</td><td>9</td></tr>
-    <tr><td><strong>placement / local / structure</strong></td><td>The three kinds of geometric change: a node's own transform, its own shape or paint, the tree's shape</td><td>10</td></tr>
-    <tr><td><strong>scope</strong></td><td>One node's children indexed in that node's own space, in the spatial scene</td><td>10</td></tr>
-    <tr><td><strong>Live / retained</strong></td><td>Presentation modes: Live subtrees have entities (the working set); retained ones are drawn from the store with none</td><td>10</td></tr>
-    <tr><td><strong>producer / signal</strong></td><td>Something that publishes values into the runtime layer (clips, the network, a Bevy system); one such value, tagged with its producer</td><td>12</td></tr>
-    <tr><td><strong>freeze</strong></td><td>Commit a producer's current values as one transaction</td><td>12</td></tr>
-    <tr><td><strong>watched / conflict</strong></td><td>The nodes a gesture reads the pointer against; an edit that touches them, which cancels the gesture</td><td>13</td></tr>
-    <tr><td><strong>manipulator</strong></td><td>How one kind of pointer edit becomes leaf values (<code>Manip</code>), with a shared watch/update/commit lifecycle</td><td>13</td></tr>
-  </tbody>
-</table></div>
-
-<h2 id="run-it"><span class="sec">1.6</span>Running it yourself</h2>
-<p>The document, solver, spatial, SVG, text and layout crates test natively. The workspace defaults to wasm, so pass your Mac's target:</p>
-<figure class="plainfig"><pre class="plain"><code class="language-bash">cargo test -p iron_document --target aarch64-apple-darwin
-cargo test -p iron_solve    --target aarch64-apple-darwin</code></pre></figure>
-<p>The app runs through the <code>/run-iron</code> skill, whose <code>smoke.txt</code> now has a section per stage: drags, the pendulum, Link, embeds, the select tool, the pen, the dock, and the optics and thermal chains. Its expected output is in <code>.claude/skills/run-iron/SKILL.md</code>. Two URL switches are useful when looking at the app: <code>?layout=default</code> forgets the saved dock layout, and <code>?bevy=always</code> turns render on demand off.</p>
-<p>One known failure: <code>iron_solve</code>'s <code>three_link_chain_reaches_a_target</code> hits its 50-iteration cap (Part 4's rough edge).</p>
-
-<div class="box recap"><span class="tab">Before you go on</span>
+<h2 id="extend">Choose the mechanism that fits an extension</h2>
 <ul>
-  <li>The store still owns everything. It has <strong>layers of derived values</strong> (overlay, bindings, runtime signals) above the stored constants, none of them saved, and it computes every world transform (Part 10).</li>
-  <li>An edit to a leaf goes through its <strong>handle</strong>, which may land on a different leaf, through the solver, or nowhere, with a reason.</li>
-  <li>A <strong>composition</strong> is a diagram, an <strong>entity</strong> is a thing, and a <strong>figure</strong> links the two. Views of compositions can nest.</li>
-  <li>Every <strong>view renders to its own texture</strong>, only when what it shows changed.</li>
+<li>A new drawing or reusable tool can start as a definition with typed ports, templates, bindings and declared actions. <code>std:plot</code> is a worked example. <a href="15-reactive-structure.html#example">Reactive structure and state</a></li>
+<li>A topology index belongs in a scoped maker over a recording tree. A computation that consumes resolved leaves and publishes derived values belongs in a native cell. Decide what it reads, which leaves it claims and how status or errors are surfaced. <a href="f3-bindings.html#graph">Bindings and recorded reads</a></li>
+<li>A host simulation can publish signals at runtime. A query asks a host to produce a result asynchronously. An edit that should survive save and undo needs authored ops. <a href="12-signals.html#host-producers">Host producers</a> · <a href="15-reactive-structure.html#queries">Queries</a> · <a href="f2-changes.html">Transactions</a></li>
+<li>A view decides what it presents and observes. Composition or entity ownership determines which evaluation and time can be shared by every view that shows the same thing. <a href="12-signals.html">Clocks, rest and wake</a></li>
 </ul>
-</div>
 
-<nav class="nextprev"><a href="f4-bridge.html"><small>Previous</small><span>Foundations 4: Bevy and the model</span></a><a class="next" href="02-values.html"><small>Next</small><span>Part 2: Richer values and definitions</span></a></nav>
+<h2 id="vocab">Current architecture and plans</h2>
+<p>The engine uses lexical views, sparse preview and solved tables, and clocked producers. Connections exposes a node's derivation, value layers and recorded dependencies. The engine handoff tracks planned finite variations for states, slides and takes and per-composition playheads. <a href="16-authoring.html#connections">Node inspection</a> · <a href="../handoff-engine.md">Engine handoff</a></p>
+<p><code>iron_patch</code> remains in the workspace as a standalone experiment. Its tests enumerate simulated slides, states and instance paths to check how region edits and precedence interact. The running application uses separate paths for template overrides, machine poses and clocks. <a href="../../src/iron_patch/src/lib.rs">Patch experiment</a> · <a href="../notes/postmortem-universal-patch-algebra.md">Why the engine integration was reverted</a></p>
+
+<nav class="nextprev"><a href="f4-bridge.html"><small>Previous</small><span>Foundations 4: Hosts and the model surface</span></a><a class="next" href="02-values.html"><small>Next</small><span>Part 2: Richer values and definitions</span></a></nav>
 </main>
 </div>
 <script src="highlight.min.js"></script>

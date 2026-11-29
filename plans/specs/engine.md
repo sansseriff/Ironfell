@@ -276,10 +276,13 @@ and owner-level demand reuses what `EN-8b` built.*
   numbers, stepper integration, action emits). A read of a resting cell outside a recording
   scope is a `debug_assert!` (not built; `check_demand` covers the rule instead).
 - **No `exact()` / `relax()` / `ROOTED`.** Transactions, `scratch()`, `apply_session`,
-  `fire_at` and the host no longer make every cell exact; only export and unscoped
-  whole-document views call `exact_all()`. `ROOTED`'s 29 facet kinds go: state that runs
+  `fire_at` and the host no longer make every cell exact (`exact_all()` itself was deleted
+  in `EN-18`). `ROOTED`'s 29 facet kinds go: state that runs
   on time already runs only in clock-active owners (`EN-8b`), cross-owner reads keep their
-  sources in demand, store reads pull, and constraint clusters hold their owners.
+  sources in demand, store reads pull, and constraint clusters hold their owners
+  (`EN-18` replaces this: a hidden cluster's page rests, and a transaction whose changes
+  reach a cluster's inputs wakes and solves that cluster in the same transaction, so
+  saved poses never depend on the viewport).
 - **No bridge cone in the first cut.** One cross-owner read keeps the whole source owner in
   demand. A scaling row in which a shown page reads one value from a hidden page shows the
   cost; a cone of only the cells read is added only if that row grows.

@@ -5,19 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 13 · Gestures have owners — Iron, Part Two</title>
+<title>Part 13 · Gestures have owners — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="12-signals.html" aria-label="Previous part">&larr;</a><span class="here">Part 13 of 14</span><a href="14-contexts.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="12-signals.html" aria-label="Previous part">&larr;</a><span class="here">Part 13 of 16</span><a href="14-contexts.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html" aria-current="page"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html" aria-current="page"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 13 of 14 · <span class="chip sys-react">Bindings & handles</span> <span class="chip sys-solve">Solver & constraints</span> <span class="chip sys-tools">Select & pen</span></p>
+  <p class="kicker">Part 13 of 17 · <span class="chip sys-react">Bindings & handles</span> <span class="chip sys-solve">Solver & constraints</span> <span class="chip sys-tools">Select & pen</span></p>
   <h1>Gestures have owners</h1>
   <p class="lede">Part 3's gestures were a store-wide overlay of previews plus one commit on release. That was safe only while nothing else wrote the document during a drag. Since the model applies edits between frames, the inspector writes immediately, and undo can arrive mid-drag, other things do. Commit <code>ac92fa7</code> gave each gesture an identity and a set of watched nodes, and made every other transaction be classified against it first. This part covers the three leaks that forced it (one of them inside the constraint solver), the algorithm in <code>Store::apply</code>, how tools find out, Alt-drag as one undo step, copy and paste, and the pointer state machine that now drives every edit.</p>
   <div class="prereq">
-    <div><b>You need</b>F2 (<code>apply</code>, <code>run</code>, history), F3.5 (the overlay), Part 3 (handles, <code>begin_drag</code>), Part 4 (clusters, fingers, solve-on-apply).</div>
+    <div><b>You need</b>F2 (<code>apply</code>, <code>run</code>, history), F3 (preview precedence), Part 3 (handles, <code>begin_drag</code>), Part 4 (clusters, fingers, solve-on-apply).</div>
     <div><b>Files</b><code>iron_document/src/{gesture,lib,copy}.rs</code>, <code>bevy_app/{select,manipulate}.rs</code>; tests <code>tests/gestures.rs</code>, <code>tests/copies.rs</code>. Specs: <code>infinite-canvas-architecture-patterns.md</code> §4, <code>clipboard-and-assets.md</code>, amendment to <code>document-spine.md</code> §6.</div>
   </div>
 </header>
@@ -79,8 +79,7 @@
 </figure>
 
 <h2 id="data"><span class="sec">13.2</span>What a gesture is now</h2>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/gesture.rs:44">src/iron_document/src/gesture.rs</a><span class="range">lines 44–68</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">44
-45
+<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/gesture.rs:45">src/iron_document/src/gesture.rs</a><span class="range">lines 45–72</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">45
 46
 47
 48
@@ -103,7 +102,11 @@
 65
 66
 67
-68</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
+68
+69
+70
+71
+72</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
 pub enum GestureStatus {
     Active,
     /// Released; its previews became a transaction (or nothing had moved).
@@ -120,6 +123,9 @@ pub enum GestureStatus {
 pub(crate) struct ActiveGesture {
     pub id: GestureId,
     pub nodes: BTreeSet&lt;NodeId&gt;,
+    /// Commits the leaves themselves, never keys (a drag in a view whose
+    /// `animate.keys` is off: the timeline&#x27;s edits of the animation).
+    pub unkeyed: bool,
 }
 
 /// The previews of a gesture set aside while another transaction applies.
@@ -136,7 +142,7 @@ pub(crate) struct Suspended {
   <text class="t-mono-s" x="24" y="56">gesture: Option&lt;ActiveGesture { id, nodes }&gt;</text>
   <text class="t-mono-s" x="24" y="76">drivers: BTreeSet&lt;Leaf&gt;</text>
   <text class="t-mono-s" x="24" y="96">fingers: Vec&lt;Finger { node, anchor, target }&gt;</text>
-  <text class="t-mono-s" x="24" y="116">reactive.overlay: BTreeMap&lt;Leaf, Value&gt;</text>
+  <text class="t-mono-s" x="24" y="116">gesture_preview: BTreeMap&lt;Leaf, Value&gt;</text>
   <text class="t-mono-s" x="24" y="136">ended: Option&lt;(GestureId, GestureStatus)&gt;</text>
   <text class="t-mono-s" x="24" y="156">next_gesture: u64</text>
   <text class="t-xs" x="24" y="184">nodes = the "watched" set: whose pose the tool interprets the pointer against</text>
@@ -154,31 +160,36 @@ pub(crate) struct Suspended {
 </figure>
 
 <h2 id="apply"><span class="sec">13.3</span>The classification in <code>Store::apply</code></h2>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1488">src/iron_document/src/lib.rs</a><span class="range">lines 1488–1507</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1488
-1489
-1490
-1491
-1492
-1493
-1494
-1495
-1496
-1497
-1498
-1499
-1500
-1501
-1502
-1503
-1504
-1505
-1506
-1507</pre><pre class="src"><code class="language-rust">/// Apply a transaction atomically. Either every op applies and the
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:5538">src/iron_document/src/lib.rs</a><span class="range">lines 5538–5561</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">5538
+5539
+5540
+5541
+5542
+5543
+5544
+5545
+5546
+5547
+5548
+5549
+5550
+5551
+5552
+5553
+5554
+5555
+5556
+5557
+5558
+5559
+5560
+5561</pre><pre class="src"><code class="language-rust">/// Apply a transaction atomically. Either every op applies and the
 /// version advances, or nothing applies and every error is reported.
 pub fn apply(&amp;mut self, input: TransactionInput) -&gt; Result&lt;Applied, Vec&lt;ApplyError&gt;&gt; {
     // A transaction from outside a running gesture is classified against
     // it (`gesture`) and applied without its previews.
-    let conflict = self.gesture.as_ref().and_then(|g| gesture::conflict(&amp;self.doc, &amp;input.ops, g, &amp;self.drivers));
+    let conflict = self.gesture.as_ref().and_then(|g| gesture::conflict(Tree::of(&amp;self.docs), &amp;input.ops, g, &amp;self.drivers));
+    let glides = self.gesture.as_ref().and(self.reactive.glide.clone());
     let suspended = self.suspend_gesture();
     let result = self.apply_now(input);
     if let Some(s) = suspended {
@@ -188,48 +199,50 @@ pub fn apply(&amp;mut self, input: TransactionInput) -&gt; Result&lt;Applied, Ve
         };
         match conflict.filter(|_| result.is_ok()).or(moved) {
             Some(reason) =&gt; self.end_gesture(GestureStatus::Cancelled(reason)),
-            None =&gt; self.resume_gesture(s),
+            None =&gt; {
+                self.resume_gesture(s);
+                self.reactive.glide_keep(Tree::of(&amp;self.docs), glides);
+            }
         }
     }
     result
 }</code></pre></div></div></figure>
 <p>Four steps, in this order for reasons:</p>
 <ol>
-  <li><strong>Classify before applying</strong> (1493). <code>conflict</code> asks "is a watched node, or an ancestor of one, deleted?" against the document <em>before</em> the delete, while <code>is_ancestor</code> can still answer.</li>
-  <li><strong>Suspend</strong> (1494): take the driven overlay values, drivers and fingers into a <code>Suspended</code> record and clear the overlay, so the transaction runs and solves against the document alone.</li>
-  <li><strong>Apply</strong>: the ordinary path of F2: run on a clone, swap, <code>after_transaction</code>, solve-on-apply.</li>
-  <li><strong>Decide</strong> (1497–1504): a classified conflict, but only if the transaction actually applied, or the solver having moved a watched node (<code>moved</code> scans <code>derived_ops</code>), ends the gesture with that reason. Otherwise the previews go back on top of the new document and clusters re-solve live with the finger.</li>
+  <li><strong>Classify before applying</strong>. <code>conflict</code> asks "is a watched node, or an ancestor of one, deleted?" against the document <em>before</em> the delete, while <code>is_ancestor</code> can still answer.</li>
+  <li><strong>Suspend</strong>: take the driven overlay values, drivers and fingers into a <code>Suspended</code> record and clear the overlay, so the transaction runs and solves against the document alone.</li>
+  <li><strong>Apply</strong>: the ordinary path of F2: apply ops with journals open, validate and settle the transaction.</li>
+  <li><strong>Decide</strong>: a classified conflict, but only if the transaction actually applied, or the solver having moved a watched node (<code>moved</code> scans <code>derived_ops</code>), ends the gesture with that reason. Otherwise the previews go back on top of the new document and clusters re-solve live with the finger.</li>
 </ol>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:897">src/iron_document/src/lib.rs</a><span class="range">lines 897–920</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">897
-898
-899
-900
-901
-902
-903
-904
-905
-906
-907
-908
-909
-910
-911
-912
-913
-914
-915
-916
-917
-918
-919
-920</pre><pre class="src"><code class="language-rust">/// Set the running gesture&#x27;s previews aside, so another transaction
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1936">src/iron_document/src/lib.rs</a><span class="range">lines 1936–1958</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1936
+1937
+1938
+1939
+1940
+1941
+1942
+1943
+1944
+1945
+1946
+1947
+1948
+1949
+1950
+1951
+1952
+1953
+1954
+1955
+1956
+1957
+1958</pre><pre class="src"><code class="language-rust">/// Set the running gesture&#x27;s previews aside, so another transaction
 /// applies and solves against the document alone.
 fn suspend_gesture(&amp;mut self) -&gt; Option&lt;gesture::Suspended&gt; {
     self.gesture.as_ref()?;
-    let values = self.reactive.overlay().iter().filter(|(l, _)| self.drivers.contains(l)).map(|(l, v)| (*l, v.clone())).collect();
+    let values = self.reactive.gesture_preview().iter().filter(|(l, _)| self.drivers.contains(l)).map(|(l, v)| (*l, v.clone())).collect();
     let suspended = gesture::Suspended { values, drivers: std::mem::take(&amp;mut self.drivers), fingers: std::mem::take(&amp;mut self.fingers) };
-    self.reactive.clear_overlay(&amp;self.doc);
+    self.reactive.clear_previews(Tree::of(&amp;self.docs));
     Some(suspended)
 }
 
@@ -237,25 +250,17 @@ fn suspend_gesture(&amp;mut self) -&gt; Option&lt;gesture::Suspended&gt; {
 fn resume_gesture(&amp;mut self, s: gesture::Suspended) {
     self.drivers = s.drivers;
     self.fingers = s.fingers;
+    // A preview of a node that went is dropped with it.
     for (leaf, v) in s.values {
-        if self.doc.leaf(leaf.node, leaf.path).is_some() {
-            self.reactive.preview(&amp;self.doc, leaf, v);
+        let doc = Tree::of(&amp;self.docs);
+        if doc.is_live(leaf.node) &amp;&amp; doc.leaf(leaf.node, leaf.path).is_some() {
+            self.reactive.preview(Tree::of(&amp;self.docs), leaf, v);
         }
     }
-    if !self.clusters.list.is_empty() {
-        self.resolve_clusters_live();
-    }
-    self.resolve_physics();
+    self.settle(SettleMode::Live { clusters: true });
 }</code></pre></div></div></figure>
-<p>Resume checks that each leaf still exists (912) before re-previewing it. What counts as a conflict:</p>
-<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/gesture.rs:92">src/iron_document/src/gesture.rs</a><span class="range">lines 92–116</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">92
-93
-94
-95
-96
-97
-98
-99
+<p>Resume checks that each leaf still exists before re-previewing it. What counts as a conflict:</p>
+<figure class="code"><figcaption><span class="chip sys-react">Bindings & handles</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/gesture.rs:99">src/iron_document/src/gesture.rs</a><span class="range">lines 99–125</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">99
 100
 101
 102
@@ -272,9 +277,18 @@ fn resume_gesture(&amp;mut self, s: gesture::Suspended) {
 113
 114
 115
-116</pre><pre class="src"><code class="language-rust">/// Why `ops`, about to apply to `doc`, conflict with the gesture; `None`
+116
+117
+118
+119
+120
+121
+122
+123
+124
+125</pre><pre class="src"><code class="language-rust">/// Why `ops`, about to apply to `doc`, conflict with the gesture; `None`
 /// when they are compatible.
-pub(crate) fn conflict(doc: &amp;Document, ops: &amp;[Op], g: &amp;ActiveGesture, drivers: &amp;BTreeSet&lt;Leaf&gt;) -&gt; Option&lt;String&gt; {
+pub(crate) fn conflict(doc: Tree&lt;&#x27;_&gt;, ops: &amp;[Op], g: &amp;ActiveGesture, drivers: &amp;BTreeSet&lt;Leaf&gt;) -&gt; Option&lt;String&gt; {
     for op in ops {
         let reason = match op {
             Op::Delete { id } if watched(doc, g, *id) =&gt; format!(&quot;{id} was deleted&quot;),
@@ -282,6 +296,8 @@ pub(crate) fn conflict(doc: &amp;Document, ops: &amp;[Op], g: &amp;ActiveGesture
             Op::Create { id, .. } if g.nodes.contains(id) =&gt; format!(&quot;{id} was replaced&quot;),
             Op::Set { id, path, .. } if drivers.contains(&amp;Leaf { node: *id, path: *path }) =&gt; format!(&quot;{id}.{path}, which the gesture drives, was set&quot;),
             Op::Set { id, path, slot } if watched(doc, g, *id) &amp;&amp; (GEOMETRY.contains(&amp;path.facet) || slot.expr().is_some()) =&gt; format!(&quot;{id}.{path} was set&quot;),
+            Op::Solve { leaf, .. } if drivers.contains(leaf) =&gt; format!(&quot;{leaf}, which the gesture drives, was solved&quot;),
+            Op::Solve { leaf, .. } if watched(doc, g, leaf.node) &amp;&amp; GEOMETRY.contains(&amp;leaf.path.facet) =&gt; format!(&quot;{leaf} was solved&quot;),
             Op::AddFacet { id, facet } if watched(doc, g, *id) &amp;&amp; GEOMETRY.contains(&amp;facet.kind()) =&gt; format!(&quot;{id} gained {}&quot;, facet.kind().name()),
             Op::RemoveFacet { id, kind } if watched(doc, g, *id) &amp;&amp; GEOMETRY.contains(kind) =&gt; format!(&quot;{id} lost {}&quot;, kind.name()),
             Op::Link { rel } if matches!(rel.rel, RelKind::Constrains | RelKind::Animates) &amp;&amp; g.nodes.contains(&amp;rel.to) =&gt; {
@@ -309,31 +325,31 @@ pub(crate) fn conflict(doc: &amp;Document, ops: &amp;[Op], g: &amp;ActiveGesture
     <tr><td>anything else</td><td>carry on</td><td>a colour, a name, another node's position</td></tr>
   </tbody>
 </table></div>
-<p><code>GEOMETRY</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/gesture.rs:73" title="src/iron_document/src/gesture.rs:73"><code>gesture.rs:73</code></a>) lists the facets a gesture reads to turn the pointer into values: transforms, size, radius, corners, arc, handles, path shape, contour, frame, group clip, slider. A colour isn't one, so recolouring the node you're dragging doesn't stop the drag.</p>
-<p>When history is available, undo and redo cancel a running gesture first (<code>Store::undo</code>, <a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1580" title="src/iron_document/src/lib.rs:1580"><code>lib.rs:1580</code></a>), so Cmd+Z discards the preview before applying history; an unfinished drag is never captured in the undo transaction.</p>
+<p><code>GEOMETRY</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/gesture.rs:77" title="src/iron_document/src/gesture.rs:77"><code>gesture.rs:77</code></a>) lists the facets a gesture reads to turn the pointer into values: transforms, size, radius, corners, arc, handles, path shape, contour, frame, group clip, slider. A colour isn't one, so recolouring the node you're dragging doesn't stop the drag.</p>
+<p>When history is available, undo and redo cancel a running gesture first (<code>Store::undo</code>, <a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:5682" title="src/iron_document/src/lib.rs:5682"><code>Store::undo</code></a>), so Cmd+Z discards the preview before applying history; an unfinished drag is never captured in the undo transaction.</p>
 
 <h2 id="notice"><span class="sec">13.4</span>How the tool finds out</h2>
 <p>The store can't call the tool. The tool keeps the id of the gesture it owns and asks each frame:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:2729">src/bevy_app/select.rs</a><span class="range">lines 2729–2748</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">2729
-2730
-2731
-2732
-2733
-2734
-2735
-2736
-2737
-2738
-2739
-2740
-2741
-2742
-2743
-2744
-2745
-2746
-2747
-2748</pre><pre class="src"><code class="language-rust">// ---- Gesture ownership ----
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:3339">src/bevy_app/select.rs</a><span class="range">lines 3339–3358</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">3339
+3340
+3341
+3342
+3343
+3344
+3345
+3346
+3347
+3348
+3349
+3350
+3351
+3352
+3353
+3354
+3355
+3356
+3357
+3358</pre><pre class="src"><code class="language-rust">// ---- Gesture ownership ----
 // A gesture that edits the document is the store&#x27;s: an edit it conflicts
 // with, undo, or a newer gesture can end it while the button is down.
 // Then it stops here, and its release commits nothing.
@@ -353,95 +369,73 @@ if let Some(g) = tool.owned {
                 tool.marquee = None;
             }
         }</code></pre></div></div></figure>
-<p>Once cancelled, the overlay, drivers and fingers are already gone, so even a commit request would find nothing to write. The tool goes idle, its release does nothing, and the model's edit stands. The inspector's number scrubbing uses the same contract over the host boundary: <code>inspect_scrub("begin")</code> returns the gesture id as a token, and every <code>"move"</code> checks <code>active_gesture() == token</code> before previewing (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/engine_api.rs:1279" title="src/engine_api.rs:1279"><code>engine_api.rs:1279</code></a>). One-off inspector edits go through <code>Store::set_through_handle</code>: a normal transaction through the leaf's handle, outside the overlay, classified like any other.</p>
+<p>Once cancelled, the overlay, drivers and fingers are already gone, so even a commit request would find nothing to write. The tool goes idle, its release does nothing, and the model's edit stands. The inspector's number scrubbing uses the same contract over the host boundary: <code>inspect_scrub("begin")</code> returns the gesture id as a token, and every <code>"move"</code> checks <code>active_gesture() == token</code> before previewing (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/engine_api.rs:1886" title="src/engine_api.rs:1886"><code>engine_api.rs:1886</code></a>). One-off inspector edits go through <code>Store::set_through_handle</code>: a normal transaction through the leaf's handle, outside the overlay, classified like any other.</p>
 
-<h3 id="commit">Commit can now add facets</h3>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:987">src/iron_document/src/lib.rs</a><span class="range">lines 987–1029</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">987
-988
-989
-990
-991
-992
-993
-994
-995
-996
-997
-998
-999
-1000
-1001
-1002
-1003
-1004
-1005
-1006
-1007
-1008
-1009
-1010
-1011
-1012
-1013
-1014
-1015
-1016
-1017
-1018
-1019
-1020
-1021
-1022
-1023
-1024
-1025
-1026
-1027
-1028
-1029</pre><pre class="src"><code class="language-rust">// The gesture&#x27;s own commit: taken first, so `apply` neither suspends
-// its previews nor finds it in conflict with itself.
-let gesture = self.gesture.take();
-if let Some(g) = &amp;gesture {
-    self.ended = Some((g.id, GestureStatus::Committed));
-}
-let mut ops = Vec::new();
-// Leaves of facets the node lacks but allows: the facet is
-// added, defaults with the previewed fields set, before the `Set`s.
-let mut added: BTreeMap&lt;(NodeId, FacetKind), Facet&gt; = BTreeMap::new();
-for (leaf, value) in self.reactive.overlay() {
-    if !self.drivers.contains(leaf) {
-        continue;
+<h3 id="commit">The committed pose has its own write path</h3>
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:2020">src/iron_document/src/lib.rs</a><span class="range">lines 2020–2050</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">2020
+2021
+2022
+2023
+2024
+2025
+2026
+2027
+2028
+2029
+2030
+2031
+2032
+2033
+2034
+2035
+2036
+2037
+2038
+2039
+2040
+2041
+2042
+2043
+2044
+2045
+2046
+2047
+2048
+2049
+2050</pre><pre class="src"><code class="language-rust">pub fn commit_gesture(
+    &amp;mut self,
+    label: impl Into&lt;String&gt;,
+    actor: Actor,
+    ts: u64,
+) -&gt; Option&lt;Result&lt;Applied, Vec&lt;ApplyError&gt;&gt;&gt; {
+    // The gesture&#x27;s own commit: taken first, so `apply` neither suspends
+    // its previews nor finds it in conflict with itself.
+    // What it previews on a resting page may no longer exist there: that
+    // page&#x27;s repeats are made from its values as they are now first, and
+    // a preview of an item that went is dropped with it.
+    let mut asked: Vec&lt;NodeId&gt; = self.reactive.gesture_preview().keys().chain(self.reactive.live_solve_preview().keys()).map(|l| l.node).collect();
+    asked.extend(self.gesture.iter().flat_map(|g| g.nodes.iter().copied()));
+    if self.pull_owners(asked) {
+        self.settle(SettleMode::Live { clusters: true });
     }
-    let Some(slot) = self.doc.leaf(leaf.node, leaf.path) else {
-        let allowed = self.doc.live(leaf.node).is_some_and(|n| n.ty.spec().allows(leaf.path.facet));
-        if allowed &amp;&amp; self.doc.facet(leaf.node, leaf.path.facet).is_none() {
-            let c = added.entry((leaf.node, leaf.path.facet)).or_insert_with(|| leaf.path.facet.default_facet());
-            let _ = c.set(leaf.path.field, Slot::Const(value.clone()));
-        }
-        continue;
-    };
-    if slot.expr().is_some() {
-        continue;
+    let gesture = self.gesture.take();
+    if let Some(g) = &amp;gesture {
+        self.ended = Some((g.id, GestureStatus::Committed));
     }
-    let same = match (slot.constant(), value) {
-        (Some(Value::Number(a)), Value::Number(b)) =&gt; (a - b).abs() &lt; 1e-9,
-        (c, v) =&gt; c == Some(v),
-    };
-    if !same {
-        ops.push(Op::Set {
-            id: leaf.node,
-            path: leaf.path,
-            slot: Slot::Const(value.clone()),
-        });
-    }
-}
-let adds = added.into_iter().map(|((id, _), comp)| Op::AddFacet { id, facet: comp });
-ops = adds.chain(ops).collect();
-if ops.is_empty() {
-    self.cancel_gesture();
-    return None;
-}</code></pre></div></div></figure>
-<p>Dragging a rect's corner-radius dot previews <code>corners.tl</code> on a rect that has no <code>corners</code> facet. <code>handle</code> answers <code>Direct</code> for a leaf of a facet the type allows but the node lacks, and the commit prepends an <code>AddFacet</code> with defaults plus the previewed fields (684–698, 714–715). So "round this corner" is one transaction.</p>
+    let mut ops = Vec::new();
+    // Animated leaves (and with auto-keyframe on, any leaf) write keys,
+    // by the visible mode (timeline.md §12.2), not their authored value,
+    // unless the gesture&#x27;s view records none.
+    let unkeyed = gesture.as_ref().is_some_and(|g| g.unkeyed);
+    // A preview of a node that went during the gesture (a copy its
+    // owner&#x27;s expansion removed) commits nothing: the node is not there
+    // to write to, whether it is a tombstone or gone outright.
+    let gone = |l: &amp;Leaf| !Tree::of(&amp;self.docs).is_live(l.node);
+    // Combine live-solve and user-gesture previews (gesture wins) for driven leaves.
+    let mut previewed: BTreeMap&lt;Leaf, Value&gt; = self.reactive.live_solve_preview().clone();</code></pre></div></div></figure>
+<p>Dragging a rect's corner-radius dot previews <code>corners.tl</code> on a rect that has no <code>corners</code> facet. <code>handle</code> answers <code>Direct</code> for a leaf of a facet the type allows but the node lacks, and the commit prepends an <code>AddFacet</code> with defaults plus the previewed fields. So "round this corner" is one transaction.</p>
+
+<p>The current graph keeps live-solve preview values apart from gesture drivers. On commit, authored solver writes are <code>Set</code> ops and virtual-leaf poses use <code>Op::Solve</code>. The recorded inverses restore those values during undo. See <a href="04-solver.html#when">live solving and recorded poses</a>.</p>
 
 <h2 id="alt"><span class="sec">13.5</span>Alt-drag: a structural edit inside a gesture</h2>
 <p>Figma's Alt-drag duplicates the selection and drags the copies; releasing Alt mid-drag takes the copies back. The spine's rule was that a gesture never spans a structural op. Alt-drag is the one exception, and it's built from three store calls:</p>
@@ -465,7 +459,7 @@ if ops.is_empty() {
   <text class="t-mono-s" x="24" y="200">release with Alt held</text>
   <text class="t-mono-s" x="330" y="200">GestureRequests ← CommitMerged(label, v8)</text>
   <rect x="10" y="218" width="900" height="64" class="band"/>
-  <text class="t-mono-s" x="24" y="240">next frame: sync_document</text>
+  <text class="t-mono-s" x="24" y="240">post-tool sync_document</text>
   <text class="t-mono-s" x="330" y="240">commit_gesture → v9 "move";</text>
   <text class="t-mono-s" x="330" y="256">merge_with_previous(v8, label)</text>
   <text class="t-mono-s" x="640" y="240">… v7, v9 "duplicate rect"</text>
@@ -475,41 +469,41 @@ if ops.is_empty() {
 </svg>
 <figcaption>The duplicate is applied synchronously, not queued, because the copies have to exist for <code>begin_drag</code> to grab them in the same frame. The bridge picks the transaction up from the log at the next sync like any other synchronous apply. Esc mid-drag cancels and retracts.</figcaption>
 </figure>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:922">src/iron_document/src/lib.rs</a><span class="range">lines 922–956</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">922
-923
-924
-925
-926
-927
-928
-929
-930
-931
-932
-933
-934
-935
-936
-937
-938
-939
-940
-941
-942
-943
-944
-945
-946
-947
-948
-949
-950
-951
-952
-953
-954
-955
-956</pre><pre class="src"><code class="language-rust">/// Take back transaction `version` if it is the latest: undo it and drop
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1960">src/iron_document/src/lib.rs</a><span class="range">lines 1960–1994</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1960
+1961
+1962
+1963
+1964
+1965
+1966
+1967
+1968
+1969
+1970
+1971
+1972
+1973
+1974
+1975
+1976
+1977
+1978
+1979
+1980
+1981
+1982
+1983
+1984
+1985
+1986
+1987
+1988
+1989
+1990
+1991
+1992
+1993
+1994</pre><pre class="src"><code class="language-rust">/// Take back transaction `version` if it is the latest: undo it and drop
 /// it from redo, as if it had never been applied. For a gesture that
 /// made something and then thought better of it (releasing Alt during an
 /// Alt-drag removes the copies). `false` when it is not the latest.
@@ -541,7 +535,7 @@ pub fn merge_with_previous(&amp;mut self, previous: Version, label: impl Into&lt
     ops.extend(b.ops);
     let mut inverse = a.inverse;
     inverse.extend(b.inverse);
-    self.history.past.push(Transaction { version: b.version, label: label.into(), actor: b.actor, ts: b.ts, idempotency_key: None, ops, derived_ops: b.derived_ops, inverse, expanded: b.expanded, solver: b.solver });
+    self.history.past.push(Transaction { version: b.version, label: label.into(), actor: b.actor, ts: b.ts, idempotency_key: None, ops, derived_ops: b.derived_ops, inverse, solver: b.solver });
     true
 }</code></pre></div></div></figure>
 <p>The merged entry's inverse is <code>v8.inverse</code> followed by <code>v9.inverse</code>, and <code>undo_ops</code> applies an inverse list in reverse, so undo first moves the copy back, then deletes it.</p>
@@ -559,7 +553,8 @@ pub fn merge_with_previous(&amp;mut self, previous: Version, label: impl Into&lt
     <tr><td><code>selects</code> (session)</td><td>never copied</td></tr>
   </tbody>
 </table></div>
-<p>"Same document" is decided by <code>DocumentOrigin</code>, a random token renewed whenever a document is loaded and stamped into every fragment. A paste in the same tab and session keeps references to outside nodes; one from another tab or an earlier document freezes them. The fragment's text form is the canonical file format with paste metadata, so it survives the system clipboard and migrates like an old file. A paste into a different container keeps the copy where it was on screen, by composing world affines (<code>a_paste_into_another_container_keeps_its_place_on_screen</code>).</p>
+<p>The fragment carries a <code>DocumentOrigin</code>. On a durable scope this is based on the scope id, so tabs and reloads on the same scope can retain outside references. Without a scope the host uses a fresh token. Cross-origin paste freezes outside binding inputs when possible. The fragment uses the current serialization format plus paste metadata. Pasting into another container composes the source and destination affines to preserve placement.</p>
+<p>Clipboard traversal starts from the selected roots. It sorts them by sibling-index paths and follows incoming relations on copied nodes and their virtual parts to find connections, constraints and clips. The copied instance derives its virtual nodes after paste. A reference to an admitted virtual part follows the instance’s fresh id. <a href="../../src/iron_document/src/copy.rs">Fragment closure and id remapping</a></p>
 
 <h2 id="machine"><span class="sec">13.7</span>One pointer state machine, one manipulator lifecycle</h2>
 <p>Commit <code>34389a8</code> folded the select tool's separate drag paths (2D moves, box transforms, 3D moves, plane drags, sliders) into one state machine whose editing state holds one <code>Manip</code>:</p>
@@ -594,36 +589,40 @@ pub fn merge_with_previous(&amp;mut self, previous: Version, label: impl Into&lt
 </svg>
 <figcaption>What differs between manipulators is only how a pointer becomes leaf values: through a panel's affine, through a camera ray onto a plane, through an affine decomposed into position, rotation and size, or through the gizmo handing back a whole transform.</figcaption>
 </figure>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/manipulate.rs:290">src/bevy_app/manipulate.rs</a><span class="range">lines 290–312</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">290
-291
-292
-293
-294
-295
-296
-297
-298
-299
-300
-301
-302
-303
-304
-305
-306
-307
-308
-309
-310
-311
-312</pre><pre class="src"><code class="language-rust">/// Every document edit a pointer can make.
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/manipulate.rs:343">src/bevy_app/manipulate.rs</a><span class="range">lines 343–367</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">343
+344
+345
+346
+347
+348
+349
+350
+351
+352
+353
+354
+355
+356
+357
+358
+359
+360
+361
+362
+363
+364
+365
+366
+367</pre><pre class="src"><code class="language-rust">/// Every document edit a pointer can make.
 pub(crate) enum Manip {
     Drag(Drag),
     Plug(PlugDrag),
     Transform(Transform2),
-    /// A path point&#x27;s Bézier handle, `out` or in, mirrored unless Alt;
-    /// `to_local` maps window px into the path&#x27;s space.
-    PathHandle { point: NodeId, out: bool, to_local: Affine, at: Point },
+    /// A path point&#x27;s Bézier handle, `out` or in; `to_local` maps window
+    /// px into the path&#x27;s space. The other handle follows as `mirror` says
+    /// (read from the handles at the press), or stays at `other`, its value
+    /// then, while Alt is held.
+    PathHandle { point: NodeId, out: bool, to_local: Affine, at: Point, other: kurbo::Vec2, mirror: Mirror },
     /// A path&#x27;s segment bent (Figma&#x27;s Cmd-drag on a segment): the curve
     /// at `t` follows the pointer by moving both its inner handles, from
     /// point `a`&#x27;s out-handle to `b`&#x27;s in-handle; `curve` is the segment at
@@ -632,7 +631,7 @@ pub(crate) enum Manip {
     /// A lone shape&#x27;s own handle; `arc` is (start, sweep, inner) at the press.
     ShapeGrip { id: NodeId, grip: ShapeGrip, to_local: Affine, arc: [f64; 3] },
     /// Scrubbing a slider&#x27;s value along its track.
-    Slider { id: NodeId, mapping: Mapping },
+    Slider { id: NodeId, mapping: Mapping, last: Option&lt;Vec2&gt; },
     /// 2D content dragged on a plane in 3D, through `Store::begin_drag`.
     Plane { handle: DragHandle, mapping: Mapping, press: Vec2, ty: String },
     World(World),
@@ -669,7 +668,7 @@ pub(crate) enum Manip {
 </ul>
 </div>
 
-<nav class="nextprev"><a href="12-signals.html"><small>Previous</small><span>Part 12: Runtime signals and producers</span></a><a class="next" href="14-contexts.html"><small>Next</small><span>Part 14: Behaviour as data</span></a></nav>
+<nav class="nextprev"><a href="12-signals.html"><small>Previous</small><span>Part 12: Clocks, rest and wake</span></a><a class="next" href="14-contexts.html"><small>Next</small><span>Part 14: Behaviour as data</span></a></nav>
 </main>
 </div>
 <script src="highlight.min.js"></script>

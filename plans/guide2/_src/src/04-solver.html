@@ -1,5 +1,5 @@
 <header class="chapter-head">
-  <p class="kicker">Part 4 of 14 · <chip sys="solve"/></p>
+  <p class="kicker">Part 4 of 17 · <chip sys="solve"/></p>
   <h1>Constraints and the solver</h1>
   <p class="lede">Bindings run one way: the bar reads the slider. Many relationships in a diagram run both ways: two joints are coincident, and whichever one you drag, the other follows. This part covers roadmap stages C2 and D: a small numerical solver crate, constraint nodes in the document, the clusters they form, and the pendulum demo that drags through them.</p>
   <div class="prereq">
@@ -50,37 +50,31 @@
 <raw title="The hinge between the platform and the first joint">constraint "hinge"   kind=coincident
   constrains → #platform   role=a  anchor=80,20    (the platform's bottom centre)
   constrains → #joint0     role=b  anchor=0,0</raw>
-<snip file="src/iron_document/src/constraint.rs" lines="21-43" first="#[derive(Clone, Copy, Debug, PartialEq, Eq)]" last="];"/>
-<p>The vocabulary is code, like node types. A <code>value</code> can be bound: the pendulum's three <code>distance</code> constraints read <code>value = #length.slider.value · 100</code>, a <em>driving dimension</em>. Validation rejects malformed constraints and duplicates (two constraints of one kind over the same anchored operands) with an explicit error, because the main author of constraints is going to be a model, and an error teaches more than silent merging.</p>
+<snip file="src/iron_document/src/constraint.rs" lines="22-44" first="#[derive(Clone, Copy, Debug, PartialEq, Eq)]" last="];"/>
+<p>The constraint adapter resolves kind, enabled and value. A distance value can bind to a slider and act as a driving dimension. Malformed and duplicate constraints can appear as derived problems instead of entering a solve. Separately, ordinary invalid operations still fail transaction validation.</p>
 
 <h2 id="adapter"><span class="sec">4.4</span>The adapter: leaves become variables</h2>
 <p><code>solve.rs</code> decides, per solve, what is a variable and what is known:</p>
 <snip file="src/iron_document/src/solve.rs" lines="1-10" first="//! The adapter between constraints in the document and `iron_solve`" last="//! strong terms; the implicit least-change rows keep the rest still."/>
-<snip file="src/iron_document/src/solve.rs" lines="121-125" first="fn is_free(doc: &amp;Document, reactive: &amp;crate::graph::Reactive, leaf: Leaf) -&gt; bool {" last="}"/>
 <p>A leaf is free if it holds a constant, isn't bound, and no producer (a clip, the network, a host simulation; Part 12) drives it right now. Each operand node contributes its free <code>x</code>, <code>y</code> and <code>rot</code>. Constraints connected through shared nodes form one cluster. Then each kind becomes a residual closure:</p>
-<snip file="src/iron_document/src/solve.rs" lines="362-450" first="let b = Builder { doc, read, var_index };" last="}"/>
-<p>Every residual is written in world positions (<code>pose.point(v, anchor)</code>, which uses Part 3's world transforms), so a joint inside a rotated group is constrained where it actually is. Lines 420–424 turn a transaction's <code>Set</code> into a strong "be this value" term; lines 426–448 turn a drag's <em>finger</em> into a strong "this anchor is at the pointer" term.</p>
+<snip file="src/iron_document/src/solve.rs" lines="551-639" first="let b = Builder { doc, read, var_index };" last="}"/>
+<p>Every residual is written in world positions (<code>pose.point(v, anchor)</code>, which uses Part 3's world transforms), so a joint inside a rotated group is constrained where it actually is. A transaction’s numeric <code>Set</code> supplies a strong value request. A drag’s <em>finger</em> supplies a strong anchor position request.</p>
 
-<h2 id="when"><span class="sec">4.5</span>When the solver runs</h2>
-<p>Two moments, with different rules for what is written:</p>
+<h2 id="when">Live solving and recorded poses</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th></th><th>During a drag</th><th>When a transaction applies</th></tr></thead>
-  <tbody>
-    <tr><td>Called from</td><td><code>resolve_clusters_live</code>, after every preview</td><td><code>post_apply</code>, after every transaction</td></tr>
-    <tr><td>Drivers</td><td>Fingers</td><td>The transaction's own <code>Set</code>s</td></tr>
-    <tr><td>Writes</td><td>Previews (the overlay)</td><td><code>Set</code> ops, recorded as the transaction's <code>derived_ops</code></td></tr>
-    <tr><td>On failure</td><td>Keep the last good pose</td><td>Reject the transaction, naming the culprits</td></tr>
-  </tbody>
+<thead><tr><th>Path</th><th>What it reads</th><th>Where it writes</th></tr></thead>
+<tbody>
+<tr><td>Live settle</td><td>Current inputs and optional fingers, through the live solve path</td><td>Sparse live-solve preview values. Gesture input has higher precedence.</td></tr>
+<tr><td>New authored transaction</td><td>Settled leaves and requested numeric edits as strong drivers</td><td>Derived <code>Set</code> ops for authored leaves, <code>Solve</code> ops for virtual leaves, with inverses in history.</td></tr>
+<tr><td>Undo, redo or log replay</td><td>Previously recorded operations</td><td>Restore the recorded pose, then settle its readers without reevaluating the constraint solve.</td></tr>
+</tbody>
 </table></div>
-<snip file="src/iron_document/src/lib.rs" lines="350-380" first="/// Re-solve every cluster from the current resolved values, with the" last="report"/>
-<p>Solve-on-apply is what keeps the document consistent no matter who edits it. A model edit that sets the ball's <code>x</code> to 900 is a driver; the solver moves the joints, and their new positions are recorded as derived ops on the same transaction, so one undo puts everything back:</p>
-<snip file="src/iron_document/src/lib.rs" lines="1646-1721" first="/// What needs the whole transaction in place (constraint-system.md §7):" last="}"/>
-<p>Two refinements matter for the model. The returned <code>SolverSummary</code> reports causes, not every changed value: which clusters re-solved, which nodes moved, and any request the solver couldn't honour (<code>&lt;unmet&gt;</code>). And <code>exact: true</code> on a transaction turns an unmet request into a rejection instead of an adjustment, for edits that must land exactly or not at all.</p>
-<snip file="src/iron_document/src/solve.rs" lines="71-94" first="/// A requested value the solver could not honour." last="}"/>
-<p>Because <code>apply</code> runs <code>post_apply</code> on the committed document and puts the old one back on error, a transaction that makes the constraints unsatisfiable never happens at all (<ref file="src/iron_document/src/lib.rs" line="1523" has="post_apply">lib.rs:1523</ref>).</p>
-<div class="box rust"><span class="tab">Solve-on-apply and a running drag</span>
-<p>The two columns of the table above used to overlap. <code>post_apply</code> reads leaves through the reactive graph and passes the store's active fingers, so if a transaction arrived <em>during</em> a cluster drag (a model edit, an inspector field, even a recolour of something else), the solver read the dragged pose from the overlay, honoured the drag's finger, and wrote the half-finished pose into that unrelated transaction as derived ops. Since October 15, <code>apply</code> first sets the gesture aside (overlay values, drivers and fingers move into a <code>Suspended</code> record), applies and solves against the document alone, and then resumes the gesture or cancels it if the edit conflicts with it, including when the solver moved a node the drag holds. Part 13 has the algorithm.</p>
-</div>
+<p>Scoped makers first find candidate constraints and implied mates by their operands. Component natives read which candidates are enabled, which leaves are free and where their inputs come from. The store orders the resulting effective clusters by their transitive binding dependencies. If a cluster reads its own solved variable back through a binding, or two clusters read each other's outputs, it reports the cycle and skips those solves. Cluster natives separately read the pose and report violated residuals. That lets undo show the problems at the restored pose without solving it again. <a href="../../src/iron_document/src/solve.rs">Constraint grouping and watchers</a></p>
+<p>A moving layout glide can show an intermediate position while a settled read uses the destination. Constraint owners remain in evaluation demand so authored results are independent of the viewport.</p>
+<p>For an unreachable drag, the required constraints can still hold. A three-link chain of 100-pixel links dragged toward a point 400 pixels from the root stops at full extension. The solve reports <code>Converged</code> because the required link lengths hold within tolerance, and the strong driver retains the 100-pixel gap as an error vector. The solver reports the largest absolute component of that vector as its strong residual. <a href="../../src/iron_solve/tests/phase1.rs">Unreachable-target example</a></p>
+<p>A failed required solve can leave the edit applied with derived problems and hold a pose for the cluster. The reply reports newly troubled constraints and unmet requests. An <code>exact</code> edit dry-runs the normal path first and can refuse an unmet request before changing the live store.</p>
+<p>A cluster native reports violated residuals as a side output. The graph indexes the natives with violations, and the store reads that index in solve order. A transaction compares problem node ids before and after the edit, then writes messages for newly troubled nodes. A changed residual on an already troubled node still appears in inspection. <a href="../../src/iron_document/src/lib.rs#L2856">Indexed constraint diagnostics</a></p>
+<p>An unrelated transaction temporarily suspends an active gesture so it cannot commit another gesture's finger and preview. See <a href="13-ownership.html">Gestures have owners</a>.</p>
 
 <h2 id="pendulum"><span class="sec">4.6</span>The pendulum</h2>
 <p>The demo that exercises all of it lives in the Pendulum tab (and in Main, through its embed; Part 5):</p>
@@ -93,8 +87,4 @@
   slider length                0.5–1.5
   constraint fix(platform), coincident(platform@80,20 ~ j0),
              distance(j0, j1) = length·100, distance(j1, j2) = …, distance(j2, ball) = …</raw>
-<p>Dragging the ball places a finger on it; every frame the cluster re-solves and the joints move; the arms, being bindings over the joints' solved positions, follow in the same pass; the height bar follows the ball. Dragging an arm does nothing, with the reason logged: its position is bound to four free leaves, so it has no handle (Part 3). Moving the <code>fix</code> from the platform to the ball (a model edit) turns the mechanism around: now the platform drags and the ball stays put. Each frame logs <code>solve: cluster #V, 12 vars, N iterations, M evaluations, T ms</code>; T is well under the 2 ms budget.</p>
-
-<div class="box edge"><span class="tab">Rough edge</span>
-<p>After dragging the platform toward its reach limit, the committed pose is sometimes a hair short of the solver's fixed point. The next unrelated transaction then re-solves and nudges the platform by a fraction of a pixel, which shows up in the smoke log as <code>"link" by Human: cluster #V re-solved; moved 1 node(s): #W</code>. Harmless, and documented in <code>SKILL.md</code>, but it's solver tolerance leaking into history. A second open item: <code>iron_solve</code>'s test <code>three_link_chain_reaches_a_target</code> fails at its 50-iteration cap, noted in <code>constraint-system.md</code> §14.</p>
-</div>
+<p>Dragging the ball places a finger on it. The solver moves the free joints and the arm bindings follow their solved positions. Moving the fixed constraint from the platform to the ball gives the same geometry a different set of free variables.</p>

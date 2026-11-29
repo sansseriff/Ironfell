@@ -5,26 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Foundations 1 · What the document is made of — Iron, Part Two</title>
+<title>Foundations 1 · What the document is made of — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="index.html" aria-label="Previous part">&larr;</a><span class="here">Foundations 1 of 4</span><a href="f2-changes.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="index.html" aria-label="Previous part">&larr;</a><span class="here">Foundations 1 of 4</span><a href="f2-changes.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html" aria-current="page"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html" aria-current="page"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
   <p class="kicker">Foundations 1 of 4 · <span class="chip sys-store">Document model</span></p>
   <h1>What the document is made of</h1>
-  <p class="lede">Everything in Iron is stored in one place: a document held by a small Rust crate, <code>iron_document</code>, that knows nothing about Bevy. This page covers the data, not yet how it changes: ids, nodes, relations, values, the slots that hold them, facets, the registry of node types, sibling order and deletion. Each piece is introduced by the simple version it replaces and the specific way that version breaks.</p>
+  <p class="lede">The authored document lives in <code>iron_document</code>, independent of the Bevy bridge. Its data gives runtime and presentation their addresses. This page covers the data, not yet how it changes: ids, nodes, relations, values, the slots that hold them, facets, the registry of node types, sibling order and deletion. Each piece is introduced by the simple version it replaces and the specific way that version breaks.</p>
   <div class="prereq">
     <div><b>You need</b>Nothing. If Rust syntax gets in the way, the phrasebook at the end of this page covers the twenty or so constructs the code uses.</div>
     <div><b>Files</b><code>id.rs</code>, <code>value.rs</code>, <code>facet.rs</code>, <code>registry.rs</code>, <code>document.rs</code>, <code>order.rs</code>, all in <code>src/iron_document/src/</code>.</div>
   </div>
 </header>
-
-<div class="box rust"><span class="tab">About the Foundations pages</span>
-<p>These four pages replace guide 1 (<code>plans/archive/guide-spine/</code>) for anyone starting here. They keep only what is still true of the code today, with excerpts from the current tree. Guide 1 described the system at an earlier commit and spent time on decisions that have since been overtaken: the old one-op-per-drag writeback, the Document panel, a fixed list of demo ids. You don't need any of that to read Parts 1–14.</p>
-</div>
 
 <h2 id="obvious"><span class="sec">F1.1</span>Start with the obvious document</h2>
 <div class="box naive"><span class="tab">The simple version</span>
@@ -49,26 +45,21 @@
 </table></div>
 
 <h2 id="ids"><span class="sec">F1.2</span>Identity: <code>NodeId</code></h2>
-<p>An authored node's id is an opaque number that means nothing: not its position, name or type. The store hands out the next number from a counter and never hands it out again, even after deletion. For display it's written in base62 (digits, then A–Z, then a–z) with a <code>#</code> in front: <code>#1</code>, <code>#M</code> (22), <code>#1a</code>. You'll see ids like these in every view and log line.</p>
+<p>An authored node’s id encodes a client and an allocation counter. Client zero gives local ids such as <code>#1</code>, <code>#M</code> and <code>#1a</code>. Other client ids include a prefix, such as <code>#4_a3</code>. Counters never reuse a deleted id, so reparenting, renaming and undo can keep references stable.</p>
 <p>There are two kinds of id, node ids (<code>#…</code>) and relation ids (<code>r…</code>), which need identical code (printing, parsing, JSON). <code>id.rs</code> writes it once as a macro and invokes it twice:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/id.rs:118">src/iron_document/src/id.rs</a><span class="range">lines 118–135</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">118
-119
-120
-121
-122
-123
-124
-125
-126
-127
-128
-129
-130
-131
-132
-133
-134
-135</pre><pre class="src"><code class="language-rust">macro_rules! id_type {
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/id.rs:357">src/iron_document/src/id.rs</a><span class="range">lines 357–369</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">357
+358
+359
+360
+361
+362
+363
+364
+365
+366
+367
+368
+369</pre><pre class="src"><code class="language-rust">macro_rules! id_type {
     ($(#[$m:meta])* $name:ident, $prefix:literal) =&gt; {
         $(#[$m])*
         #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -80,31 +71,27 @@
             }
             pub(crate) fn raw(self) -&gt; u64 {
                 self.0
-            }
-            /// In the session tier: never saved, never in undo.
-            pub fn is_session(self) -&gt; bool {
-                self.0 &gt;= SESSION_BASE &amp;&amp; self.0 &amp; EXPANDED == 0
-            }
-        }</code></pre></div></div></figure>
+            }</code></pre></div></div></figure>
 <div class="box rust"><span class="tab">Reading the Rust</span>
 <p><code>macro_rules! id_type</code> is a template. <code>$name:ident</code> matches an identifier such as <code>NodeId</code>, <code>$prefix:literal</code> a literal such as <code>"#"</code>, and <code>$(#[$m:meta])*</code> "zero or more attributes", which is how the <code>///</code> doc comment is passed through. Everything after <code>=&gt;</code> is pasted once per invocation with those names filled in.</p>
-<p>Line 122 is the point: <code>pub struct $name(u64)</code>, with the field <em>not</em> <code>pub</code>. Code outside the crate can't read or construct the integer; only <code>from_raw</code> and <code>raw</code>, which are <code>pub(crate)</code>, can. JSON writes the id as its string (<code>"#M"</code>, never 22). So nothing outside the store can depend on ids being numbers. <code>is_session</code> belongs to Part 8: ids from 2⁴⁰ up are for state that's never saved.</p>
+<p>The macro declares <code>pub struct $name(u64)</code>, with the field <em>not</em> <code>pub</code>. Code outside the crate can't read or construct the integer; only <code>from_raw</code> and <code>raw</code>, which are <code>pub(crate)</code>, can. JSON writes the id as its string (<code>"#M"</code>, never 22). So nothing outside the store can depend on ids being numbers. <code>is_session</code> belongs to Part 8: ids from 2⁶² in the session range are for state that's never saved.</p>
 </div>
-<p>The third id-like type counts transactions. Every successful one bumps it by exactly one, undo included:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/id.rs:263">src/iron_document/src/id.rs</a><span class="range">lines 263–267</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">263
-264
-265
-266
-267</pre><pre class="src"><code class="language-rust">/// Monotonic document version, bumped once per applied transaction.
+<p>The authored version increments with each successful authored transaction, including undo:</p>
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/id.rs:601">src/iron_document/src/id.rs</a><span class="range">lines 601–605</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">601
+602
+603
+604
+605</pre><pre class="src"><code class="language-rust">/// Monotonic document version, bumped once per applied transaction.
 #[derive(
     Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize,
 )]
 pub struct Version(pub u64);</code></pre></div></div></figure>
 
 <p>Session ids occupy their own range (Part 8). Expanded instance ids are stable owner/local paths such as <code>#m/7</code>, interned by the id registry, rather than fresh allocations from the authored counter (Part 2). They never become authored records in a save.</p>
+<p>The process registry interns one record per path, keyed by its immediate owner and local step. In <code>#m/7/2</code>, the immediate owner is the interned <code>#m/7</code>, the local step is <code>2</code>, and the cached authored root is <code>#m</code>. Looking up published path metadata takes neither a lock nor an allocation. Adding or finding a step uses the registry’s locked index. Formatting a full path walks the owner chain. Files use the path text, so a saved relation to <code>#m/7</code> resolves after a reload even if the process assigns it another registry slot. A repeat key adds a step such as <code>~beta</code> between the repeat and the local node. <a href="../../src/iron_document/src/id.rs">Identity and path interning</a></p>
 <h2 id="nodes"><span class="sec">F1.3</span>The node record, and relations</h2>
 <p>A node holds almost nothing itself. Its properties live in separate facet tables (next section). The node is identity, type and placement:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:17">src/iron_document/src/document.rs</a><span class="range">lines 17–70</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">17
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:17">src/iron_document/src/document.rs</a><span class="range">lines 17–74</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">17
 18
 19
 20
@@ -157,7 +144,11 @@ pub struct Version(pub u64);</code></pre></div></div></figure>
 67
 68
 69
-70</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
+70
+71
+72
+73
+74</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub id: NodeId,
     pub ty: TypeId,
@@ -210,6 +201,10 @@ pub enum RelKind {
     /// §4.1, §5.5): signals cross by bindings; this says where the inner end
     /// is, so an anchor following one finds the other.
     Exposes,
+    /// A session node to the content node it stands for (timeline.md
+    /// §4.3): a timeline segment to its clip. Selection and the probe follow
+    /// it. Session to content only; never saved.
+    Projects,
 }</code></pre></div></div></figure>
 <ul>
   <li><code>parent: Option&lt;NodeId&gt;</code>. <code>None</code> means a root. Placement is a field, not nesting, so moving a node changes this one field.</li>
@@ -220,13 +215,7 @@ pub enum RelKind {
 
 <h2 id="values"><span class="sec">F1.4</span>Values, and the slots that hold them</h2>
 <p>A <em>leaf</em> is one editable authored value, such as "the square's x". Every leaf holds a <code>Value</code> of a known kind:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:20">src/iron_document/src/value.rs</a><span class="range">lines 20–45</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">20
-21
-22
-23
-24
-25
-26
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:26">src/iron_document/src/value.rs</a><span class="range">lines 26–64</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">26
 27
 28
 29
@@ -245,7 +234,26 @@ pub enum RelKind {
 42
 43
 44
-45</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
+45
+46
+47
+48
+49
+50
+51
+52
+53
+54
+55
+56
+57
+58
+59
+60
+61
+62
+63
+64</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug)]
 pub enum Value {
     Number(f64),
     Bool(bool),
@@ -267,40 +275,53 @@ pub enum Value {
     /// Field order is canonical (sorted), so files and views are stable.
     Record { kind: &amp;&#x27;static str, fields: BTreeMap&lt;&amp;&#x27;static str, Value&gt; },
     /// A path&#x27;s outlines, packed (plans/specs/packed-paths.md). Shared, so
-    /// copies of a document or an op never copy the anchors. Constant only:
-    /// no expression produces one.
+    /// copies of a document or an op never copy the anchors. An expression
+    /// produces one only as SVG path data (a string) on a `path.d`, which
+    /// the store parses (plans/specs/plot.md §2).
     Geometry(Arc&lt;Geometry&gt;),
+    /// Numbers with one unit (plans/specs/plot.md §1): magnitudes in SI base
+    /// units and their shared dimension. Shared, so copies are free.
+    Series { data: Arc&lt;[f64]&gt;, dim: Dim },
+    /// A function, `x =&gt; body` (plot.md §1.4), closed: every reference in
+    /// its body was replaced by its value when the lambda was evaluated. It
+    /// exists only as a resolved value; no file or op holds one.
+    Fn(Arc&lt;crate::expr::Closure&gt;),
+    /// An ordered run of any values (plans/specs/reactivity.md §7): text,
+    /// references, records, numbers of mixed units. A series is the packed
+    /// form for numbers with one unit and is accepted wherever a list is.
+    /// Shared, so copies are free.
+    List(Arc&lt;[Value]&gt;),
 }</code></pre></div></div></figure>
 <p><code>Quantity</code> and <code>Record</code> are Part 2's subject. <code>ValueKind</code> is the matching type tag, used to check that a <code>Number</code> field only ever receives numbers; its extra member <code>Any</code> is for fields that take whatever kind their target has (clip endpoints, port defaults).</p>
 <p>A leaf doesn't hold a bare <code>Value</code>, though. It holds a <code>Slot</code>, which answers the fourth problem in the table above:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:425">src/iron_document/src/value.rs</a><span class="range">lines 425–452</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">425
-426
-427
-428
-429
-430
-431
-432
-433
-434
-435
-436
-437
-438
-439
-440
-441
-442
-443
-444
-445
-446
-447
-448
-449
-450
-451
-452</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/value.rs:683">src/iron_document/src/value.rs</a><span class="range">lines 683–710</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">683
+684
+685
+686
+687
+688
+689
+690
+691
+692
+693
+694
+695
+696
+697
+698
+699
+700
+701
+702
+703
+704
+705
+706
+707
+708
+709
+710</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, PartialEq)]
 pub enum Slot {
     Const(Value),
     /// An expression over other leaves (doc 02 §4). Its value is derived and
@@ -331,7 +352,7 @@ impl Slot {
 <ul>
   <li><code>Slot::Const(value)</code>: an authored constant. "x is 500."</li>
   <li><code>Slot::Bound(expr)</code>: an expression over other leaves. "height is <code>#O.slider.value * 300</code>." The slot stores the formula, never its result. Results live in the reactive graph (F3).</li>
-  <li><code>Slot::Animated(Reserved)</code>: can never be built. Its payload contains an enum with no variants, so no value of it exists, and <code>match r._private {}</code> (line 442) is Rust's way of saying "this branch can't run". It was reserved for clip-driven values, which ended up as a layer in the graph instead (F3.6). Ignore it.</li>
+  <li><code>Slot::Animated(Reserved)</code>: can never be built. Its payload contains an enum with no variants, so no value of it exists, and <code>match r._private {}</code> (line 442) is Rust's way of saying "this branch can't run". It was reserved for clip-driven values, which ended up as a layer in the graph instead (see <a href="12-signals.html">clocks and clips</a>). Ignore it.</li>
 </ul>
 <p>In JSON the kind stays visible: numbers, bools and strings are bare, vectors are arrays, and colours, enums, refs and quantities are single-key objects (<code>{"rgba": […]}</code>, <code>{"enum": "linear"}</code>, <code>{"ref": "#M"}</code>, <code>{"q": [0.01, "W"]}</code>). A binding is <code>{"bind": "&lt;expression text&gt;"}</code>.</p>
 
@@ -395,7 +416,7 @@ Radius / &quot;radius&quot; =&gt; Radius {
     ry: Number = Value::Number(50.0),
 }
 </code></pre></div></div></figure>
-<p>Read <code>Radius / "radius" =&gt; Radius { rx: Number = Value::Number(50.0), ry: … }</code> as: "a facet whose enum variant is <code>Radius</code>, whose JSON name is <code>"radius"</code>, whose struct is <code>Radius</code>, with fields <code>rx</code> and <code>ry</code> of kind <code>Number</code>, each defaulting to 50." (Until schema 4 there was a <code>circle</code> type with one <code>r</code>; the loader migrates it to an <code>ellipse</code> with equal radii.) The table now includes additional text, layout, component, interaction and context facets, including the Figma-style appearance added on October 14–15 (<code>corners</code>, <code>arc</code>, <code>shadow</code>, <code>gradient</code>, <code>appearance</code>, <code>group_clip</code>, <code>contour</code>); the later parts introduce them as they come up. Here is the per-facet half of the macro that consumes them:</p>
+<p>Read <code>Radius / "radius" =&gt; Radius { rx: Number = Value::Number(50.0), ry: … }</code> as: "a facet whose enum variant is <code>Radius</code>, whose JSON name is <code>"radius"</code>, whose struct is <code>Radius</code>, with fields <code>rx</code> and <code>ry</code> of kind <code>Number</code>, each defaulting to 50." The table now includes additional text, layout, component, interaction and context facets, including the Figma-style appearance added on October 14–15 (<code>corners</code>, <code>arc</code>, <code>shadow</code>, <code>gradient</code>, <code>appearance</code>, <code>group_clip</code>, <code>contour</code>); the later parts introduce them as they come up. Here is the per-facet half of the macro that consumes them:</p>
 <figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/facet.rs:36">src/iron_document/src/facet.rs</a><span class="range">lines 36–70</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">36
 37
 38
@@ -443,7 +464,7 @@ Radius / &quot;radius&quot; =&gt; Radius {
 
             impl Default for $name {
                 fn default() -&gt; Self {
-                    Self { $( $field: Slot::Const($default), )* }
+                    Self { $( $field: ($default).into(), )* }
                 }
             }
 
@@ -487,36 +508,45 @@ impl LeafStruct for Radius {
   </tbody>
 </table></div>
 <p>The one hand-written method that matters is <code>set</code>, which replaces one field's slot. It type-checks constants and returns the old slot, which, as F2 shows, is exactly what undo needs:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/facet.rs:703">src/iron_document/src/facet.rs</a><span class="range">lines 703–732</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">703
-704
-705
-706
-707
-708
-709
-710
-711
-712
-713
-714
-715
-716
-717
-718
-719
-720
-721
-722
-723
-724
-725
-726
-727
-728
-729
-730
-731
-732</pre><pre class="src"><code class="language-rust">/// Replace one field&#x27;s slot, checking the value kind. Returns the previous
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/facet.rs:1060">src/iron_document/src/facet.rs</a><span class="range">lines 1060–1098</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1060
+1061
+1062
+1063
+1064
+1065
+1066
+1067
+1068
+1069
+1070
+1071
+1072
+1073
+1074
+1075
+1076
+1077
+1078
+1079
+1080
+1081
+1082
+1083
+1084
+1085
+1086
+1087
+1088
+1089
+1090
+1091
+1092
+1093
+1094
+1095
+1096
+1097
+1098</pre><pre class="src"><code class="language-rust">/// Replace one field&#x27;s slot, checking the value kind. Returns the previous
 /// slot, which is what an inverse op needs. An argument must already
 /// exist: arguments are created with the facet (so an inverse is
 /// always a `Set` back), and validated against the definition by the
@@ -527,9 +557,21 @@ pub fn set(&amp;mut self, field: &amp;str, slot: Slot) -&gt; Result&lt;Slot, Lea
         facet: kind,
         field: field.to_owned(),
     })?;
-    if slot.expr().is_some() &amp;&amp; expected == ValueKind::Geometry {
-        return Err(LeafError::ConstantOnly(LeafPath::new(kind, field).expect(&quot;field checked above&quot;)));
-    }
+    // A path&#x27;s outlines may be written as SVG path data, constant or
+    // bound (plans/specs/plot.md §2): text becomes geometry here, and a
+    // binding&#x27;s text in the graph.
+    let slot = match slot {
+        Slot::Const(Value::Str(text)) if expected == ValueKind::Geometry =&gt; {
+            let g = crate::geometry::Geometry::from_svg_path(&amp;text).map_err(|message| LeafError::BadValue { path: LeafPath::new(kind, field).expect(&quot;field checked above&quot;), message })?;
+            Slot::Const(Value::Geometry(std::sync::Arc::new(g)))
+        }
+        // A port&#x27;s declared type must parse.
+        Slot::Const(Value::Str(text)) if kind == FacetKind::Port &amp;&amp; field == &quot;datatype&quot; =&gt; {
+            crate::types::Type::parse(&amp;text).map_err(|message| LeafError::BadValue { path: LeafPath::new(kind, field).expect(&quot;field checked above&quot;), message })?;
+            Slot::Const(Value::Str(text))
+        }
+        slot =&gt; slot,
+    };
     // A binding&#x27;s kind is only known when it is evaluated; the graph
     // reports a mismatch then. Constants are checked here.
     if let Some(v) = slot.constant()
@@ -542,42 +584,46 @@ pub fn set(&amp;mut self, field: &amp;str, slot: Slot) -&gt; Result&lt;Slot, Lea
             expected,
             got: v.kind(),
         });
-    }
-    let target = self.get_mut(field).expect(&quot;field checked above&quot;);
-    Ok(std::mem::replace(target, slot))
-}</code></pre></div></div></figure>
+    }</code></pre></div></div></figure>
 
 <h3 id="leafpath">The leaf address: <code>LeafPath</code></h3>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/facet.rs:805">src/iron_document/src/facet.rs</a><span class="range">lines 805–834</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">805
-806
-807
-808
-809
-810
-811
-812
-813
-814
-815
-816
-817
-818
-819
-820
-821
-822
-823
-824
-825
-826
-827
-828
-829
-830
-831
-832
-833
-834</pre><pre class="src"><code class="language-rust">/// `facet.field`, the address of one editable value.
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/facet.rs:1174">src/iron_document/src/facet.rs</a><span class="range">lines 1174–1210</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1174
+1175
+1176
+1177
+1178
+1179
+1180
+1181
+1182
+1183
+1184
+1185
+1186
+1187
+1188
+1189
+1190
+1191
+1192
+1193
+1194
+1195
+1196
+1197
+1198
+1199
+1200
+1201
+1202
+1203
+1204
+1205
+1206
+1207
+1208
+1209
+1210</pre><pre class="src"><code class="language-rust">/// `facet.field`, the address of one editable value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LeafPath {
     pub facet: FacetKind,
@@ -585,6 +631,13 @@ pub struct LeafPath {
 }
 
 impl LeafPath {
+    /// Whether structure reads this field (which template a picture expands):
+    /// read as its constant until EN-5 makes a binding on it take effect, and a
+    /// binding on it is reported, not ignored (engine.md E3).
+    pub fn is_structural(&amp;self) -&gt; bool {
+        matches!((self.facet, self.field), (FacetKind::Use, &quot;notation&quot;) | (FacetKind::Embed, &quot;source&quot;))
+    }
+
     /// A path into a declared field, or into any argument of a dynamic
     /// facet (whether a node has that parameter is checked at use).
     pub fn new(facet: FacetKind, field: &amp;str) -&gt; Result&lt;LeafPath, LeafError&gt; {
@@ -608,11 +661,11 @@ impl LeafPath {
             })
     }</code></pre></div></div></figure>
 <p>A <code>LeafPath</code> is a facet kind plus a field name. The field is a <code>&amp;'static str</code> pointing into the generated table (or, for a dynamic field, an interned name), so a path is two small values that are free to copy. The only way to make one is <code>LeafPath::new</code> (or <code>"fill.color".parse()</code>), which rejects unknown fields. <strong>An unknown path is an error, never a silent no-op</strong>; that rule recurs all the way up to the model's edit parser.</p>
-<p>When a leaf also needs to say which node, it becomes a <code>Leaf { node, path }</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/expr.rs:27" title="src/iron_document/src/expr.rs:27"><code>expr.rs:27</code></a>), printed <code>#O.slider.value</code>: exactly the syntax expressions use.</p>
+<p>When a leaf also needs to say which node, it becomes a <code>Leaf { node, path }</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/expr.rs:32" title="src/iron_document/src/expr.rs:32"><code>expr.rs:32</code></a>), printed <code>#O.slider.value</code>: exactly the syntax expressions use.</p>
 
 <h2 id="registry"><span class="sec">F1.6</span>The registry: which types exist</h2>
 <p>A node's <code>ty</code> says what kind of thing it is. The registry lists every type: which facets it allows (and requires), what it may contain, and which renderer draws it by default:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/registry.rs:40">src/iron_document/src/registry.rs</a><span class="range">lines 40–74</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">40
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/registry.rs:40">src/iron_document/src/registry.rs</a><span class="range">lines 40–77</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">40
 41
 42
 43
@@ -646,7 +699,10 @@ impl LeafPath {
 71
 72
 73
-74</pre><pre class="src"><code class="language-rust">pub struct TypeSpec {
+74
+75
+76
+77</pre><pre class="src"><code class="language-rust">pub struct TypeSpec {
     pub name: &amp;&#x27;static str,
     /// Allowed facets, with whether each is required on create.
     pub facets: &amp;&#x27;static [(FacetKind, bool)],
@@ -659,7 +715,8 @@ use FacetKind as K;
 static TYPES: &amp;[TypeSpec] = &amp;[
     TypeSpec {
         name: &quot;group&quot;,
-        facets: &amp;[(K::Name, false), (K::Transform2d, false), (K::Appearance, false), (K::GroupClip, false), (K::Host, false), (K::Layout, false), (K::Size, false), (K::LayoutItem, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false)],
+        facets: &amp;[(K::Name, false), (K::Transform2d, false),
+ (K::Constraints, false), (K::Axis, false), (K::Track, false), (K::Appearance, false), (K::GroupClip, false), (K::Host, false), (K::Layout, false), (K::Size, false), (K::LayoutItem, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false), (K::Repeat, false), (K::Item, false), (K::When, false), (K::Selection, false)],
         default_host: Host::Canvas,
         children: ChildPolicy::Any,
     },
@@ -667,12 +724,14 @@ static TYPES: &amp;[TypeSpec] = &amp;[
         name: &quot;rect&quot;,
         facets: &amp;[
             (K::Transform2d, true),
+            (K::Constraints, false),
             (K::Size, true),
             (K::Corners, false),
             (K::Fill, false),
             (K::Gradient, false),
             (K::Appearance, false),
             (K::Stroke, false),
+            (K::Trim, false),
             (K::Shadow, false),
             (K::Name, false),
             (K::Host, false),
@@ -686,7 +745,7 @@ static TYPES: &amp;[TypeSpec] = &amp;[
   <thead><tr><th>Group</th><th>Types</th><th>Covered in</th></tr></thead>
   <tbody>
     <tr><td>Drawing</td><td><code>group</code>, <code>rect</code>, <code>ellipse</code>, <code>path</code> → <code>contour</code> → <code>point</code>, <code>mesh</code>, <code>slider</code>, <code>text</code>, <code>empty</code>, <code>use</code>, <code>table</code>, <code>row</code></td><td>here, Part 7</td></tr>
-    <tr><td>Time</td><td><code>timeline</code>, <code>clip</code></td><td>F3</td></tr>
+    <tr><td>Time</td><td><code>timeline</code>, <code>clip</code>, <code>clock</code></td><td><a href="12-signals.html">Part 12</a></td></tr>
     <tr><td>Things and their kinds</td><td><code>library</code>, <code>definition</code>, <code>template</code>, <code>model</code>, <code>entity</code></td><td>Part 2</td></tr>
     <tr><td>Constraints</td><td><code>constraint</code></td><td>Part 4</td></tr>
     <tr><td>Diagrams</td><td><code>composition</code>, <code>embed</code>, <code>camera</code></td><td>Part 5</td></tr>
@@ -694,40 +753,80 @@ static TYPES: &amp;[TypeSpec] = &amp;[
     <tr><td>Wiring</td><td><code>port_spec</code>, <code>port</code>, <code>equation</code>, <code>connection</code></td><td>Part 9</td></tr>
   </tbody>
 </table></div>
-<p>A <code>TypeId</code> is just an index into that static list. It is never saved as a number, only as the type's name. <code>schema_json()</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/registry.rs:419" title="src/iron_document/src/registry.rs:419"><code>registry.rs:419</code></a>) exports the registry and the facet table as JSON, which becomes the model's manifest and attribute parser (F4). The vocabulary is defined once, in Rust, so the model can't be told about a field the validator would reject.</p>
+<p>A <code>TypeId</code> is just an index into that static list. It is never saved as a number, only as the type's name. <code>schema_json()</code> (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/registry.rs:552" title="src/iron_document/src/registry.rs:552"><code>registry.rs:552</code></a>) exports the registry and the facet table as JSON, which becomes the model's manifest and attribute parser (F4). The vocabulary is defined once, in Rust, so the model can't be told about a field the validator would reject.</p>
 
 <h2 id="document"><span class="sec">F1.7</span>The <code>Document</code>: tables and indexes</h2>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:89">src/iron_document/src/document.rs</a><span class="range">lines 89–109</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">89
-90
-91
-92
-93
-94
-95
-96
-97
-98
-99
-100
-101
-102
-103
-104
-105
-106
-107
-108
-109</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, Default)]
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:131">src/iron_document/src/document.rs</a><span class="range">lines 131–181</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">131
+132
+133
+134
+135
+136
+137
+138
+139
+140
+141
+142
+143
+144
+145
+146
+147
+148
+149
+150
+151
+152
+153
+154
+155
+156
+157
+158
+159
+160
+161
+162
+163
+164
+165
+166
+167
+168
+169
+170
+171
+172
+173
+174
+175
+176
+177
+178
+179
+180
+181</pre><pre class="src"><code class="language-rust">#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
     nodes: BTreeMap&lt;NodeId, Node&gt;,
     facets: BTreeMap&lt;FacetKind, BTreeMap&lt;NodeId, Facet&gt;&gt;,
     relations: BTreeMap&lt;RelationId, Relation&gt;,
-    next_id: u64,
-    next_rel: u64,
+    /// Each client&#x27;s next counter for nodes and for relations (a client
+    /// missing here is at 1): ids are never reused, so these outlive the
+    /// nodes and relations they counted past.
+    next_ids: BTreeMap&lt;u32, u64&gt;,
+    next_rels: BTreeMap&lt;u32, u64&gt;,
+    /// The client new ids are minted as (`id.rs`): 0 unless a server has
+    /// handed this client one for the scope. Who is editing, not content:
+    /// never saved.
+    client: u32,
     /// The session tier&#x27;s own counters (`id::SESSION_BASE` and up).
     next_session_id: u64,
     next_session_rel: u64,
     version: Version,
+    /// Which scope this document is (scopes.md §3). Identity metadata, not
+    /// content: set by the store, saved in the header, never an op.
+    scope: Option&lt;ScopeId&gt;,
 
     // Derived. Rebuilt incrementally by the mutators, wholesale by `reindex`.
     // Only live nodes appear in these.
@@ -737,30 +836,50 @@ pub struct Document {
     by_facet: BTreeMap&lt;FacetKind, BTreeSet&lt;NodeId&gt;&gt;,
     by_source: BTreeMap&lt;NodeId, BTreeSet&lt;RelationId&gt;&gt;,
     by_target: BTreeMap&lt;NodeId, BTreeSet&lt;RelationId&gt;&gt;,
+    /// Live roots by their constant name, and each one&#x27;s name: how a panel
+    /// naming its page, or a session page, is found without a pass over
+    /// the roots (`EN-10`).
+    root_names: BTreeMap&lt;String, BTreeSet&lt;NodeId&gt;&gt;,
+    root_name_of: BTreeMap&lt;NodeId, String&gt;,
+    /// Live roots by type: what is outside every page (`loose`) without a
+    /// pass over the roots (`EN-10`).
+    root_types: BTreeMap&lt;TypeId, BTreeSet&lt;NodeId&gt;&gt;,
+
+    /// Persisted solver poses on derived copies (`Op::Solve`, EN-12):
+    /// saved, journaled, cleared on authored edit or when no constraint
+    /// cluster holds the copy; undo, redo, replay, and load never re-solve.
+    solved: BTreeMap&lt;Leaf, Slot&gt;,
+
+    /// The open transaction&#x27;s undo records (reactive-engine handoff §4.3,
+    /// task 2). Outside equality and cloning: a clone has none open.
+    journal: JournalCell,
+    /// The structural keys written since the store last took them
+    /// (structure-in-the-graph.md §3.3). Not content.
+    touched: crate::structure::Touched,
 }</code></pre></div></div></figure>
 <ul>
-  <li><strong>The tables</strong> (lines 91–99) are the data: nodes by id, facets by kind and then by node, relations by id, the id counters and the version. This is what's saved.</li>
-  <li><strong>The indexes</strong> (lines 103–108) are derived, to make questions fast: a node's children in order, the roots, nodes by type, nodes by facet, relations by source and by target. Never saved; rebuilt after loading.</li>
+  <li><strong>The tables</strong> store nodes, facets, relations, id counters and the authored version. The sparse solved table can also hold committed poses of virtual leaves.</li>
+  <li><strong>The indexes</strong> are derived, to make questions fast: a node's children in order, the roots, nodes by type, nodes by facet, relations by source and by target. Never saved; rebuilt after loading.</li>
 </ul>
-<p>Components are stored by kind first, so "every <code>transform2d</code>" is one lookup and, in the saved file, all <code>transform2d</code> records sit together.</p>
-<h3 id="reads">Reads are public</h3>
-<p>Everything under <code>// ---- reads</code> is <code>pub</code> and takes <code>&amp;self</code>:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:266">src/iron_document/src/document.rs</a><span class="range">lines 266–281</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">266
-267
-268
-269
-270
-271
-272
-273
-274
-275
-276
-277
-278
-279
-280
-281</pre><pre class="src"><code class="language-rust">pub fn facet(&amp;self, id: NodeId, kind: FacetKind) -&gt; Option&lt;&amp;Facet&gt; {
+<p>Facets are stored by kind first, so "every <code>transform2d</code>" is one lookup and, in the saved file, all <code>transform2d</code> records sit together.</p>
+<h3 id="reads">Read authored and virtual structure through Tree</h3>
+<p><code>Store::tree</code> supports traversal across authored and virtual nodes. Its recording form tracks structural queries. For a current value use the evaluator, keeping the difference between a stored slot and a resolved value in mind.</p>
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:503">src/iron_document/src/document.rs</a><span class="range">lines 503–518</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">503
+504
+505
+506
+507
+508
+509
+510
+511
+512
+513
+514
+515
+516
+517
+518</pre><pre class="src"><code class="language-rust">pub fn facet(&amp;self, id: NodeId, kind: FacetKind) -&gt; Option&lt;&amp;Facet&gt; {
     self.facets.get(&amp;kind)?.get(&amp;id)
 }
 
@@ -776,16 +895,27 @@ pub fn facets_of(&amp;self, id: NodeId) -&gt; impl Iterator&lt;Item = &amp;Facet
 pub fn leaf(&amp;self, id: NodeId, path: LeafPath) -&gt; Option&lt;&amp;Slot&gt; {
     self.facet(id, path.facet)?.get(path.field)
 }</code></pre></div></div></figure>
-<p><code>leaf(id, path)</code> is the most used: find the facet, then the field, return the <code>Slot</code>. The <code>?</code> on line 280 means "if this node has no such facet, return <code>None</code>". Others you'll meet: <code>live(id)</code> (the node, only if not deleted), <code>children</code>, <code>descendants</code>, <code>is_ancestor</code>, <code>nodes_of_type</code>, <code>relations_from</code>, <code>relations_to</code>.</p>
+<p><code>leaf(id, path)</code> is the most used: find the facet, then the field, return the <code>Slot</code>. The <code>?</code> means "if this node has no such facet, return <code>None</code>". Others you'll meet: <code>live(id)</code> (the node, only if not deleted), <code>children</code>, <code>descendants</code>, <code>is_ancestor</code>, <code>nodes_of_type</code>, <code>relations_from</code>, <code>relations_to</code>.</p>
+<p>An authored node can be borrowed directly from the document. A virtual node's record is assembled on request from its template and environment. A caller that only needs its type, parent or order key can use the metadata helpers. A facet or slot read borrows from the template, the view's sparse overrides, or the authored document. Child traversal merges authored and virtual siblings in order.</p>
+<p><code>Tree::leaf</code> reads the facet slot. <code>Tree::stored_leaf</code> also checks the committed solved slot. <code>Store::resolved</code> includes runtime claims, computed bindings and previews. A routine that migrates or bakes values needs to choose which of these questions it is answering. <a href="../../src/iron_document/src/tree.rs">tree.rs</a></p>
+
 <h3 id="writes">Writes are <code>pub(crate)</code></h3>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:345">src/iron_document/src/document.rs</a><span class="range">lines 345–349</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">345
-346
-347
-348
-349</pre><pre class="src"><code class="language-rust">// ---- crate-private mutators ---------------------------------------
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:850">src/iron_document/src/document.rs</a><span class="range">lines 850–858</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">850
+851
+852
+853
+854
+855
+856
+857
+858</pre><pre class="src"><code class="language-rust">// ---- crate-private mutators ---------------------------------------
 
 pub(crate) fn set_version(&amp;mut self, v: Version) {
+    let before = self.version;
     self.version = v;
+    if before != v {
+        self.rec(Rec::Version(before));
+    }
 }</code></pre></div></div></figure>
 <p>…and below it <code>insert_node</code>, <code>restore_node</code>, <code>tombstone</code>, <code>set_parent</code>, <code>set_order</code>, <code>insert_facet</code>, <code>remove_facet</code>, <code>insert_relation</code>, <code>remove_relation</code>, all <code>pub(crate)</code>.</p>
 <p>Every method that changes the document is <code>pub(crate)</code>: callable only from inside <code>iron_document</code>. The Bevy app, the FFI and the tests can read the document but cannot write it except by submitting ops (F2). "No code path mutates the store directly" isn't a convention here; code that breaks it won't compile. <code>check_invariants</code> cross-checks every index against the tables, and the tests call it after every transaction.</p>
@@ -806,29 +936,43 @@ pub(crate) fn set_version(&amp;mut self, v: Version) {
   </tbody>
 </table></div>
 <p>It works because the base62 alphabet <code>0-9 A-Z a-z</code> is also in ASCII order, so plain string comparison sorts keys correctly. This is the published rocicorp/fractional-indexing scheme. The rule to remember: <strong>code outside the store never computes order keys</strong>. It asks with <code>OrderKey::first/after/before/between</code>, or from TypeScript with <code>document_place</code>. Inside, a binary search keeps each child list sorted by (key, id), so even two siblings sharing a key have a stable order:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:493">src/iron_document/src/document.rs</a><span class="range">lines 493–508</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">493
-494
-495
-496
-497
-498
-499
-500
-501
-502
-503
-504
-505
-506
-507
-508</pre><pre class="src"><code class="language-rust">fn place(&amp;mut self, id: NodeId) {
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:1160">src/iron_document/src/document.rs</a><span class="range">lines 1160–1186</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1160
+1161
+1162
+1163
+1164
+1165
+1166
+1167
+1168
+1169
+1170
+1171
+1172
+1173
+1174
+1175
+1176
+1177
+1178
+1179
+1180
+1181
+1182
+1183
+1184
+1185
+1186</pre><pre class="src"><code class="language-rust">fn place(&amp;mut self, id: NodeId) {
     let (parent, key) = {
         let n = &amp;self.nodes[&amp;id];
         (n.parent, n.order.clone())
     };
+    if let Some(p) = parent {
+        self.children_entry(p);
+    }
     let nodes = &amp;self.nodes;
     let container = match parent {
-        Some(p) =&gt; self.children.entry(p).or_default(),
+        Some(p) =&gt; self.children.get_mut(&amp;p).expect(&quot;made above&quot;),
         None =&gt; &amp;mut self.roots,
     };
     let pos = container.partition_point(|&amp;c| {
@@ -836,44 +980,50 @@ pub(crate) fn set_version(&amp;mut self, v: Version) {
         (&amp;cn.order, c) &lt; (&amp;key, id)
     });
     container.insert(pos, id);
+    match parent {
+        Some(p) =&gt; self.touched.note(crate::structure::Key::Children(p)),
+        None =&gt; self.touched.note(crate::structure::Key::Roots),
+    }
+    self.rec(Rec::Placed(parent, pos));
+    if parent.is_none() {
+        self.renote_root(id);
+    }
 }</code></pre></div></div></figure>
 
 <h2 id="tombstones"><span class="sec">F1.9</span>Deletion keeps the record</h2>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:413">src/iron_document/src/document.rs</a><span class="range">lines 413–430</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">413
-414
-415
-416
-417
-418
-419
-420
-421
-422
-423
-424
-425
-426
-427
-428
-429
-430</pre><pre class="src"><code class="language-rust">/// Tombstone one node. The caller tombstones descendants separately so
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/document.rs:964">src/iron_document/src/document.rs</a><span class="range">lines 964–980</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">964
+965
+966
+967
+968
+969
+970
+971
+972
+973
+974
+975
+976
+977
+978
+979
+980</pre><pre class="src"><code class="language-rust">/// Tombstone one node. The caller tombstones descendants separately so
 /// each gets its own inverse op.
 pub(crate) fn tombstone(&amp;mut self, id: NodeId, at: Version) {
+    let on = self.touched.on;
+    self.touched.on &amp;= !crate::structure::silenced(&quot;tombstone&quot;);
     self.unplace(id);
-    let n = self.nodes.get_mut(&amp;id).expect(&quot;tombstone of known node&quot;);
-    n.tombstoned = Some(at);
-    let ty = n.ty;
-    if let Some(s) = self.by_type.get_mut(&amp;ty) {
-        s.remove(&amp;id);
-    }
-    for (kind, m) in &amp;self.facets {
-        if m.contains_key(&amp;id)
-            &amp;&amp; let Some(s) = self.by_facet.get_mut(kind)
-        {
-            s.remove(&amp;id);
-        }
-    }
-}</code></pre></div></div></figure>
+    self.write_node(id, |n| n.tombstoned = Some(at));
+    let ty = self.nodes[&amp;id].ty;
+    self.type_remove(ty, id);
+    let kinds: Vec&lt;FacetKind&gt; = self.facets.iter().filter(|(_, m)| m.contains_key(&amp;id)).map(|(k, _)| *k).collect();
+    for kind in kinds {
+        self.facet_index_remove(kind, id);
+        self.touched.note(crate::structure::Key::FacetSet(id));
+        self.touched.note(crate::structure::Key::Facet(id, kind));
+        if self.touched.on
+            &amp;&amp; let Some(f) = self.facets.get(&amp;kind).and_then(|m| m.get(&amp;id))
+        {</code></pre></div></div></figure>
 <p>Deleting a node sets <code>tombstoned = Some(version)</code> and removes it from every index, so <code>children</code> and <code>nodes_of_type</code> stop seeing it. The record and its facets stay, which buys three things:</p>
 <ul>
   <li><strong>Stale references fail loudly.</strong> An op naming a deleted id gets "#M was deleted at version 5", not "no node #M".</li>
@@ -941,7 +1091,7 @@ pub(crate) fn tombstone(&amp;mut self, id: NodeId, at: Version) {
 </ul>
 </div>
 
-<nav class="nextprev"><a href="index.html"><small>Previous</small><span>Iron, Part Two</span></a><a class="next" href="f2-changes.html"><small>Next</small><span>Foundations 2: Ops, transactions and undo</span></a></nav>
+<nav class="nextprev"><a href="index.html"><small>Previous</small><span>Iron Engine Guide</span></a><a class="next" href="f2-changes.html"><small>Next</small><span>Foundations 2: Ops, transactions and undo</span></a></nav>
 </main>
 </div>
 <script src="highlight.min.js"></script>

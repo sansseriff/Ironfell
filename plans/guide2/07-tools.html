@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 7 · The select tool and the pen — Iron, Part Two</title>
+<title>Part 7 · The select tool and the pen — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="06-rendering.html" aria-label="Previous part">&larr;</a><span class="here">Part 7 of 14</span><a href="08-workspace.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="06-rendering.html" aria-label="Previous part">&larr;</a><span class="here">Part 7 of 16</span><a href="08-workspace.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html" aria-current="page"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html" aria-current="page"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 7 of 14 · <span class="chip sys-tools">Select & pen</span> <span class="chip sys-shell">Shell & views</span></p>
+  <p class="kicker">Part 7 of 17 · <span class="chip sys-tools">Select & pen</span> <span class="chip sys-shell">Shell & views</span></p>
   <h1>The select tool and the pen</h1>
-  <p class="lede">You asked for Figma's semantics: its selection rules, its drag, its transform box, its pen. This part covers roadmap stage E as built: how a click picks a node out of a nested scene, how resizing and rotating become leaf values, packed and editable path geometry, text, layout, tables and the inspector. Everything here is a gesture in the sense of Part 3: it previews through the store and commits once.</p>
+  <p class="lede">Follow a pointer from the hit chain to a selection, then through a move, resize or point edit. The panel keeps the interaction state and chrome. The store owns authored changes and applies them as transactions.</p>
   <div class="prereq">
     <div><b>You need</b>Part 3 (previews, <code>begin_drag</code>), Part 5 (hit chains, embeds).</div>
     <div><b>Files</b><code>bevy_app/{select,manipulate,pen,shape_tool,picking,pointer}.rs</code>, <code>iron_document/src/{contour,shape}.rs</code> (paths and shapes), <code>engine_api.rs</code> (inspector), <code>src-ui/views/html/SelectionView.svelte</code>, <code>src-ui/runtime/input_manager.ts</code>. Record: <code>plans/specs/select-tool.md</code>.</div>
@@ -67,21 +67,33 @@
   <div class="box built"><span class="tab">What was built (Figma's rule)</span><p><strong>Select the outermost node whose container isn't open.</strong> A group is closed until you enter it; once something inside is selected, the group is open, so siblings are one click away. Cmd/Ctrl-click selects the innermost node directly. A double-click enters one level.</p></div>
 </div>
 <p>Part 5 showed that every pointer hit carries its <em>chain</em>: the nodes from the panel's top level down through groups and embeds to the hit node. Choosing a node is choosing an index into that chain:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1352">src/bevy_app/select.rs</a><span class="range">lines 1352–1364</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1352
-1353
-1354
-1355
-1356
-1357
-1358
-1359
-1360
-1361
-1362
-1363
-1364</pre><pre class="src"><code class="language-rust">/// outermost one whose container the selection is not inside, or the hit
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1659">src/bevy_app/select.rs</a><span class="range">lines 1659–1677</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1659
+1660
+1661
+1662
+1663
+1664
+1665
+1666
+1667
+1668
+1669
+1670
+1671
+1672
+1673
+1674
+1675
+1676
+1677</pre><pre class="src"><code class="language-rust">/// outermost one whose container the selection is not inside, or the hit
 /// node itself (`deep`).
 fn target_index(cx: &amp;Resolver, chain: &amp;[NodeId], selected: &amp;[&amp;Reach], deep: bool) -&gt; usize {
+    if deep {
+        let normal = target_index(cx, chain, selected, false);
+        if cx.values(chain, normal).is(Field::SELECTION, &quot;modifier&quot;) {
+            return normal;
+        }
+    }
     interaction::target(cx, chain, &amp;|i| selected.iter().any(|r| r.chain.len() &gt; i + 1 &amp;&amp; r.chain[..=i] == chain[..=i]), deep)
 }
 
@@ -101,94 +113,37 @@ Cmd-click:    select the ball directly
 Esc:          up one level (ball → group → embed → nothing)</code></pre></figure>
 
 <h3 id="press">What a press does</h3>
-<p>A press has to be decided before anyone knows whether it's a click or a drag. The tool enters <code>Gesture::Press</code>, recording what a click would do on release and what a drag would become if the pointer travels more than three pixels (Part 13 draws the whole state machine):</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:493">src/bevy_app/select.rs</a><span class="range">lines 493–521</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">493
-494
-495
-496
-497
-498
-499
-500
-501
-502
-503
-504
-505
-506
-507
-508
-509
-510
-511
-512
-513
-514
-515
-516
-517
-518
-519
-520
-521</pre><pre class="src"><code class="language-rust">#[derive(Default)]
-enum Gesture {
-    #[default]
-    Idle,
-    /// Pressed, not yet dragged: a click if released here.
-    Press { panel: String, start: Vec2, then: AfterPress },
-    /// An edit of the document, 2D or 3D: one manipulator under the
-    /// store&#x27;s gesture (`manipulate`).
-    Edit(Manip),
-    Marquee { view: PanelView, start: Point, prefix: Vec&lt;NodeId&gt;, roots: Vec&lt;NodeId&gt;, base: Vec&lt;Reach&gt; },
-    /// Space-drag: the view&#x27;s pan follows the pointer.
-    Pan { panel: String, start: Vec2, pan: Vec2 },
-    /// A line drawn from a component&#x27;s pin (component-authoring.md §3).
-    Link(LinkDrag),
-    /// A standard component dragged out of the Library tab
-    /// (component-authoring.md §6): its key, and the pointer, window px.
-    Library { key: String, at: Point },
-    /// An item of a container that lays its items out in sequence, dragged
-    /// among them (`affords.drag=&quot;sequence&quot;`, affordances.md §6).
-    Sequence(Sequence),
-    /// A control driving one of its node&#x27;s own leaves (`affords.drives`):
-    /// turned (`ring`) or slid (`track` along `axis`), through the leaf&#x27;s
-    /// binding (affordances.md §5.2, §5.4).
-    Drive(Drive),
-}
-
-pub(crate) struct Drive {
-    view: PanelView,
-    id: NodeId,</code></pre></div></div></figure>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:2698">src/bevy_app/select.rs</a><span class="range">lines 2698–2727</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">2698
-2699
-2700
-2701
-2702
-2703
-2704
-2705
-2706
-2707
-2708
-2709
-2710
-2711
-2712
-2713
-2714
-2715
-2716
-2717
-2718
-2719
-2720
-2721
-2722
-2723
-2724
-2725
-2726
-2727</pre><pre class="src"><code class="language-rust">        // A top-level embed&#x27;s background: a drag draws a marquee over
+<p>An ordinary selection press enters <code>Gesture::Press</code>. It remembers what a click would do on release and what drag begins once the pointer travels past the view's slop tolerance. A grip can begin a manipulator immediately. Part 13 follows the whole press, drag and release sequence.</p>
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:3308">src/bevy_app/select.rs</a><span class="range">lines 3308–3337</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">3308
+3309
+3310
+3311
+3312
+3313
+3314
+3315
+3316
+3317
+3318
+3319
+3320
+3321
+3322
+3323
+3324
+3325
+3326
+3327
+3328
+3329
+3330
+3331
+3332
+3333
+3334
+3335
+3336
+3337</pre><pre class="src"><code class="language-rust">        // A top-level embed&#x27;s background: a drag draws a marquee over
         // its content, a click selects it (Figma&#x27;s top-level frame).
         let artboard = chain.len() == 1 &amp;&amp; nest::is_embed(geo.doc(), id) &amp;&amp; !matches!(source, Source::Embed3d);
         if artboard &amp;&amp; !is_selected &amp;&amp; !inside_box {
@@ -219,42 +174,42 @@ pub(crate) struct Drive {
     }
 }</code></pre></div></div></figure>
 <p>The decisions match Figma's. Pressing an unselected node selects it at once and a drag moves it. Pressing an already-selected node in a multi-selection keeps the selection (so the drag moves them all), and only a click without movement narrows it to that node. Pressing an artboard's background starts a marquee over its contents; a click selects the artboard. Meshes in 3D, content on planes, sliders, path handles and shape handles become other kinds of manipulator in the same <code>Gesture::Edit</code> state; since October 15 there are no separate legacy drags, and selected meshes in a 3D panel get a transform gizmo.</p>
-<p>A drag moves every selected node, each through <code>Store::begin_drag</code> (Part 3), so constrained nodes drag through their cluster and bound axes hold with their reason logged. The keyboard follows Figma too: arrows nudge 1 px (Shift: 10), Delete deletes, Enter and Shift+Enter go down and up a level, Tab walks siblings, Cmd+A selects all at the current level. Each is one transaction.</p>
+<p>A move uses <code>Store::begin_drag</code> for each outermost selection in the pressed panel. If a group and its child are both selected, the child moves with the group. A constrained node can drag through its cluster. The engine logs why a locked axis stays in place. On a free canvas, arrows nudge, Delete deletes, and Tab walks siblings. A table or stack can route those keys through its context for navigation or reorder. Selection navigation writes session state. A nudge, deletion or reorder writes an authored edit.</p>
 
 <h2 id="box"><span class="sec">7.2</span>The transform box</h2>
 <p>The box is the unit square mapped onto the selection: a node's own (oriented) box for one node, the axis-aligned bounds of every node's box for several. Grips are found in window pixels, so they stay the same size at any zoom:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1433">src/bevy_app/select.rs</a><span class="range">lines 1433–1464</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1433
-1434
-1435
-1436
-1437
-1438
-1439
-1440
-1441
-1442
-1443
-1444
-1445
-1446
-1447
-1448
-1449
-1450
-1451
-1452
-1453
-1454
-1455
-1456
-1457
-1458
-1459
-1460
-1461
-1462
-1463
-1464</pre><pre class="src"><code class="language-rust">fn grip_at(frame: Affine, p: Point, resizable: bool, rotatable: bool, k: f64) -&gt; Option&lt;Grip&gt; {
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1746">src/bevy_app/select.rs</a><span class="range">lines 1746–1777</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1746
+1747
+1748
+1749
+1750
+1751
+1752
+1753
+1754
+1755
+1756
+1757
+1758
+1759
+1760
+1761
+1762
+1763
+1764
+1765
+1766
+1767
+1768
+1769
+1770
+1771
+1772
+1773
+1774
+1775
+1776
+1777</pre><pre class="src"><code class="language-rust">fn grip_at(frame: Affine, p: Point, resizable: bool, rotatable: bool, k: f64) -&gt; Option&lt;Grip&gt; {
     let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
     let at = |u: f64, v: f64| frame * Point::new(u, v);
     if resizable {
@@ -287,62 +242,7 @@ pub(crate) struct Drive {
     None
 }</code></pre></div></div></figure>
 <p>Corners resize both axes, edges one, and the area just outside a corner rotates, with no separate rotation handle, as in Figma. A resize or rotation becomes one affine map <code>A</code>, in the panel's document pixels:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/manipulate.rs:450">src/bevy_app/manipulate.rs</a><span class="range">lines 450–526</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">450
-451
-452
-453
-454
-455
-456
-457
-458
-459
-460
-461
-462
-463
-464
-465
-466
-467
-468
-469
-470
-471
-472
-473
-474
-475
-476
-477
-478
-479
-480
-481
-482
-483
-484
-485
-486
-487
-488
-489
-490
-491
-492
-493
-494
-495
-496
-497
-498
-499
-500
-501
-502
-503
-504
-505
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/manipulate.rs:505">src/bevy_app/manipulate.rs</a><span class="range">lines 505–582</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">505
 506
 507
 508
@@ -363,7 +263,63 @@ pub(crate) struct Drive {
 523
 524
 525
-526</pre><pre class="src"><code class="language-rust">Manip::Transform(t) =&gt; {
+526
+527
+528
+529
+530
+531
+532
+533
+534
+535
+536
+537
+538
+539
+540
+541
+542
+543
+544
+545
+546
+547
+548
+549
+550
+551
+552
+553
+554
+555
+556
+557
+558
+559
+560
+561
+562
+563
+564
+565
+566
+567
+568
+569
+570
+571
+572
+573
+574
+575
+576
+577
+578
+579
+580
+581
+582</pre><pre class="src"><code class="language-rust">Manip::Transform(t) =&gt; {
     let mut p = t.view.affine().inverse() * screen;
     if let Some(s) = &amp;mut t.snap {
         s.guides.clear();
@@ -415,6 +371,7 @@ pub(crate) struct Drive {
     // The crosses where the moved edges now meet targets.
     if let (Some(s), TransformKind::Resize { grip }) = (&amp;mut t.snap, t.kind)
         &amp;&amp; !snap_bypassed(mods)
+        &amp;&amp; s.grid.is_none()
     {
         let moved = (a * t.frame).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, 1.0, 1.0));
         let edges = |g: f64, alt: bool| -&gt; Vec&lt;f64&gt; { if g == 0.5 { vec![] } else if alt { vec![0.0, 1.0] } else { vec![g] } };
@@ -444,21 +401,21 @@ pub(crate) struct Drive {
 
 <h3 id="decompose">Turning A into leaf values</h3>
 <p>Every node the gesture affects is a <code>Part</code>, captured when the gesture begins:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:779">src/bevy_app/select.rs</a><span class="range">lines 779–793</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">779
-780
-781
-782
-783
-784
-785
-786
-787
-788
-789
-790
-791
-792
-793</pre><pre class="src"><code class="language-rust">/// One node a resize or rotation writes, as it was when the gesture began.
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1045">src/bevy_app/select.rs</a><span class="range">lines 1045–1059</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1045
+1046
+1047
+1048
+1049
+1050
+1051
+1052
+1053
+1054
+1055
+1056
+1057
+1058
+1059</pre><pre class="src"><code class="language-rust">/// One node a resize or rotation writes, as it was when the gesture began.
 #[derive(Clone, Debug)]
 pub(crate) struct Part {
     id: NodeId,
@@ -474,20 +431,20 @@ pub(crate) struct Part {
     packed: Option&lt;std::sync::Arc&lt;iron_document::geometry::Geometry&gt;&gt;,
 }</code></pre></div></div></figure>
 <p>For each part, <code>A</code> is moved into the node's parent space, <code>Q = P⁻¹·A·P</code>, and composed with the node's own transform and its box. The result is decomposed back into position, rotation and size:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1199">src/bevy_app/select.rs</a><span class="range">lines 1199–1212</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1199
-1200
-1201
-1202
-1203
-1204
-1205
-1206
-1207
-1208
-1209
-1210
-1211
-1212</pre><pre class="src"><code class="language-rust">/// Position, rotation, box size and whether `sy` flips, from the map of
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1504">src/bevy_app/select.rs</a><span class="range">lines 1504–1517</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1504
+1505
+1506
+1507
+1508
+1509
+1510
+1511
+1512
+1513
+1514
+1515
+1516
+1517</pre><pre class="src"><code class="language-rust">/// Position, rotation, box size and whether `sy` flips, from the map of
 /// the unit square (or of the node&#x27;s local axes, for size 1) into the
 /// parent&#x27;s space; shear is dropped.
 fn decompose(f: Affine, trs: [f64; 5]) -&gt; (f64, f64, f64, f64, f64, bool) {
@@ -502,89 +459,91 @@ fn decompose(f: Affine, trs: [f64; 5]) -&gt; (f64, f64, f64, f64, f64, bool) {
     (e, g, rot, w, h.abs(), h &lt; 0.0)
 }</code></pre></div></div></figure>
 <p>What gets written depends on the kind of node, which is the important design choice. Resizing a rect writes its <code>size</code>, not its scale, so its stroke keeps its width (Figma's behaviour, and why the shadow rect resizes cleanly). An ellipse writes its two radii about its centre, so a circle stretched along one axis becomes an ellipse. A 2D embed's resize changes its <em>window</em> (its <code>frame</code>) and leaves the content where it is. A path transforms its packed anchors, or its expanded points and handles:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1214">src/bevy_app/select.rs</a><span class="range">lines 1214–1296</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1214
-1215
-1216
-1217
-1218
-1219
-1220
-1221
-1222
-1223
-1224
-1225
-1226
-1227
-1228
-1229
-1230
-1231
-1232
-1233
-1234
-1235
-1236
-1237
-1238
-1239
-1240
-1241
-1242
-1243
-1244
-1245
-1246
-1247
-1248
-1249
-1250
-1251
-1252
-1253
-1254
-1255
-1256
-1257
-1258
-1259
-1260
-1261
-1262
-1263
-1264
-1265
-1266
-1267
-1268
-1269
-1270
-1271
-1272
-1273
-1274
-1275
-1276
-1277
-1278
-1279
-1280
-1281
-1282
-1283
-1284
-1285
-1286
-1287
-1288
-1289
-1290
-1291
-1292
-1293
-1294
-1295
-1296</pre><pre class="src"><code class="language-rust">impl Part {
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:1519">src/bevy_app/select.rs</a><span class="range">lines 1519–1603</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1519
+1520
+1521
+1522
+1523
+1524
+1525
+1526
+1527
+1528
+1529
+1530
+1531
+1532
+1533
+1534
+1535
+1536
+1537
+1538
+1539
+1540
+1541
+1542
+1543
+1544
+1545
+1546
+1547
+1548
+1549
+1550
+1551
+1552
+1553
+1554
+1555
+1556
+1557
+1558
+1559
+1560
+1561
+1562
+1563
+1564
+1565
+1566
+1567
+1568
+1569
+1570
+1571
+1572
+1573
+1574
+1575
+1576
+1577
+1578
+1579
+1580
+1581
+1582
+1583
+1584
+1585
+1586
+1587
+1588
+1589
+1590
+1591
+1592
+1593
+1594
+1595
+1596
+1597
+1598
+1599
+1600
+1601
+1602
+1603</pre><pre class="src"><code class="language-rust">impl Part {
     /// The leaf values that apply `a` (panel document px) to this node, or
     /// to its points.
     pub(crate) fn apply(&amp;self, a: Affine, resize: bool) -&gt; Vec&lt;(NodeId, &amp;&#x27;static str, f64)&gt; {
@@ -597,7 +556,9 @@ fn decompose(f: Affine, trs: [f64; 5]) -&gt; (f64, f64, f64, f64, f64, bool) {
         // from the start: one that returns there must be previewed back.
         let mut put = |path: &amp;&#x27;static str, _start: f64, new: f64| {
             if new.is_finite() {
-                out.push((id, path, new));
+                // A size to six decimals: a drag leaves 395, not
+                // 395.00000000000006 (angles keep their exact snaps).
+                out.push((id, path, if path.starts_with(&quot;size.&quot;) { (new * 1e6).round() / 1e6 } else { new }));
             }
         };
         let (bw, bh) = (self.bounds.width(), self.bounds.height());
@@ -667,43 +628,43 @@ fn decompose(f: Affine, trs: [f64; 5]) -&gt; (f64, f64, f64, f64, f64, bool) {
     }
 }
 </code></pre></div></div></figure>
-<p>Dragging past the opposite edge flips the node by negating its <code>sy</code>. Every leaf is previewed through its handle each frame (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:3313" title="src/bevy_app/select.rs:3313"><code>preview_writes</code></a>), so a locked leaf simply holds still, and the whole gesture commits as one transaction labelled "resize rect" or "rotate 3 nodes".</p>
+<p>Dragging past the opposite edge flips the node by negating its <code>sy</code>. Every leaf is previewed through its handle each frame (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:4224" title="src/bevy_app/select.rs:4224"><code>preview_writes</code></a>), so a locked leaf simply holds still, and the whole gesture commits as one transaction labelled "resize rect" or "rotate 3 nodes".</p>
 
 <h3 id="overlay">The box is not in the document</h3>
 <p>The box, the grips, the hover outline and the marquee are drawn into each panel's <code>Overlay</code> view, a separate retained texture above the panel's content (Part 6), rebuilt from the selection when it changes:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:3515">src/bevy_app/select.rs</a><span class="range">lines 3515–3547</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">3515
-3516
-3517
-3518
-3519
-3520
-3521
-3522
-3523
-3524
-3525
-3526
-3527
-3528
-3529
-3530
-3531
-3532
-3533
-3534
-3535
-3536
-3537
-3538
-3539
-3540
-3541
-3542
-3543
-3544
-3545
-3546
-3547</pre><pre class="src"><code class="language-rust">    mut overlays: Query&lt;(Entity, &amp;SelectOverlay, &amp;mut DisplayList, &amp;mut VectorView), Without&lt;DocumentPanelLayer&gt;&gt;,
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/select.rs:4426">src/bevy_app/select.rs</a><span class="range">lines 4426–4458</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">4426
+4427
+4428
+4429
+4430
+4431
+4432
+4433
+4434
+4435
+4436
+4437
+4438
+4439
+4440
+4441
+4442
+4443
+4444
+4445
+4446
+4447
+4448
+4449
+4450
+4451
+4452
+4453
+4454
+4455
+4456
+4457
+4458</pre><pre class="src"><code class="language-rust">    mut overlays: Query&lt;(Entity, &amp;SelectOverlay, &amp;mut DisplayList, &amp;mut VectorView), Without&lt;DocumentPanelLayer&gt;&gt;,
     tool: Res&lt;SelectTool&gt;,
     sel: Res&lt;crate::SelectionState&gt;,
     views: Res&lt;PanelViews&gt;,
@@ -736,12 +697,16 @@ fn decompose(f: Affine, trs: [f64; 5]) -&gt; (f64, f64, f64, f64, f64, bool) {
             }
         }
     }</code></pre></div></div></figure>
-<p>Rebuilding this small list re-renders only the overlay texture, never the document's content. The geometry it draws (frames, grips, lit outlines) is cached in <code>SelectionGeometryCache</code>, keyed by the view's composition revisions (including embeds), selection reaches and interaction state. An unrelated Stats composition tick no longer invalidates its geometry. Chrome sizes and colours come from the view's resolved context fields (Part 14).</p>
+<p>Rebuilding this list can redraw the overlay texture independently of the document's content. The cache tracks selection reaches, the view's geometry revision, the authored version and playhead time. Pending geometry work can force a refresh, and an embed's box computed before transform propagation is finalized by overlay drawing afterward. Handle affordances also track interaction state. Chrome sizes and colors come from the view's resolved context fields. <a href="14-contexts.html">Contexts and chrome</a></p>
+
+<h3 id="pivot">A control gives artwork an explicit pivot</h3>
+<p>Create Control wraps selected siblings in an <code>empty</code> and offsets each child's local translation so the artwork stays in place. Place Pivot moves an existing control's origin and compensates its direct children by the inverse of the control's linear transform. Afterward a rotation around the control's origin moves the artwork around the new pivot. Each operation produces one transaction. <a href="../../src/iron_document/src/author.rs">Control creation and pivot relocation</a></p>
+<p>The tool keeps the placement cursor and snap guides as overlay state until the user chooses a point. The planner checks that the coordinates can be rewritten safely. A transform binding, clip, constraint, or relevant override can prevent the edit. The control opens as ordinary authorable geometry when the transaction applies, with a screen-sized handle and a name tag supplied by the overlay. <a href="../../src/bevy_app/select.rs">Placement mode and control overlay</a></p>
 
 <h2 id="input"><span class="sec">7.3</span>What the shell had to start sending</h2>
 <p>The tools needed input the canvas never received before:</p>
 <ul>
-  <li><strong>Modifier keys.</strong> Alt and Cmd never arrived as keys. Every pointer, wheel and key event now carries modifier bits (Shift 1, Ctrl 2, Alt 4, Cmd 8) through <a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/engine_api.rs:1506" title="src/engine_api.rs:1506"><code>engine_api::set_modifiers</code></a>.</li>
+  <li><strong>Modifier keys.</strong> Alt and Cmd never arrived as keys. Every pointer, wheel and key event now carries modifier bits (Shift 1, Ctrl 2, Alt 4, Cmd 8) through <a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/engine_api.rs:2228" title="src/engine_api.rs:2228"><code>engine_api::set_modifiers</code></a>.</li>
   <li><strong>Tool keys.</strong> The shell routes editing/navigation commands and suppresses browser defaults. View tool keys are resolved from contexts, then sent as commands (<code>toolKey</code>), not raw keys, so browser behaviours like Tab focus and Cmd+A text selection are prevented.</li>
   <li><strong>Where a press happened.</strong> On a slow frame, the press and the first moves of a drag land in the same frame. A press now carries its own position (<code>left_bt_down_at</code>), and later moves wait for the next frame, so a press is resolved where it happened.</li>
   <li><strong>Cursors.</strong> The canvas lives in a worker, which can't set a cursor, so Rust sends the cursor it wants (<code>EngineEvent::Cursor</code>, through the shared event union) and the main thread sets it. CSS has no rotation cursor, so <code>rotate:&lt;degrees&gt;</code> becomes a small SVG arrow turned toward the corner.</li>
@@ -765,69 +730,19 @@ if pointer.just_pressed_left
 <h2 id="paths"><span class="sec">7.4</span>Shapes, packed paths and editable points</h2>
 <p>A path usually holds all contours in one <code>path.d</code> geometry value. Each contour has closedness and anchors with relative handles. <code>Value::Geometry</code> shares immutable data through an <code>Arc</code>, with outlines and bounds cached on first read; cloning a transaction does not copy every anchor. Schema 8 stores six numbers per anchor, preserving handle bits rather than round-tripping SVG text.</p>
 <p>When points need independent identity for editing, binding or constraints, <code>contour::expand_points</code> returns ops that clear the packed value and create contour/point nodes in one transaction. Selected-path point editing performs this expansion; the pen still authors individual point nodes. Both representations use the same contour reader, renderer, picker and SVG exporter. Moving an expanded point is a local geometry change of its path.</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/contour.rs:48">src/iron_document/src/contour.rs</a><span class="range">lines 48–79</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">48
+<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/contour.rs:47">src/iron_document/src/contour.rs</a><span class="range">lines 47–53</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">47
+48
 49
 50
 51
 52
-53
-54
-55
-56
-57
-58
-59
-60
-61
-62
-63
-64
-65
-66
-67
-68
-69
-70
-71
-72
-73
-74
-75
-76
-77
-78
-79</pre><pre class="src"><code class="language-rust">pub fn packed(doc: &amp;Document, path: NodeId) -&gt; Option&lt;&amp;Arc&lt;Geometry&gt;&gt; {
+53</pre><pre class="src"><code class="language-rust">pub fn packed(doc: Tree&lt;&#x27;_&gt;, path: NodeId) -&gt; Option&lt;&amp;Arc&lt;Geometry&gt;&gt; {
     doc.get::&lt;PathShape&gt;(path).and_then(|p| p.d.constant()).and_then(Value::as_geometry).filter(|g| !g.is_empty())
 }
 
-/// `path`&#x27;s outlines whichever form it takes, as resolved (a resize
-/// previews a packed path&#x27;s `d`): its `path.d` when packed, shared, with its
-/// outlines cached; built from its `contour` and `point` children when
-/// expanded.
-pub fn geometry(store: &amp;Store, path: NodeId) -&gt; Arc&lt;Geometry&gt; {
-    if let Some(Value::Geometry(g)) = store.resolved(path, &quot;path.d&quot;.parse().expect(&quot;declared leaf&quot;))
-        &amp;&amp; !g.is_empty()
-    {
-        return g;
-    }
-    Arc::new(Geometry::new(contours(store, path).into_iter().map(|c| PackedContour { closed: c.closed, anchors: c.points.into_iter().map(|p| p.1).collect() }).collect()))
-}
-
-/// The ops that give a packed `path` point nodes, so its anchors can be
-/// addressed one by one (packed-paths.md §4): `path.d` emptied, and a
-/// `contour` per packed contour with a `point` per anchor. Empty when the
-/// path is not packed.
-pub fn expand_points(store: &amp;Store, path: NodeId) -&gt; Vec&lt;Op&gt; {
-    let doc = store.document();
-    let Some(g) = packed(doc, path) else { return Vec::new() };
-    let runs: Vec&lt;(Vec&lt;Anchor&gt;, bool)&gt; = g.contours().iter().map(|c| (c.anchors.clone(), c.closed)).collect();
-    let mut ids = doc.next_ids(ids_needed(&amp;runs)).into_iter();
-    let mut ops = vec![Op::Set { id: path, path: &quot;path.d&quot;.parse().expect(&quot;declared leaf&quot;), slot: Slot::Const(Value::Geometry(Geometry::empty())) }];
-    ops.extend(contours_ops(path, &amp;runs, &amp;mut ids));
-    ops
-}
-
-/// `path`&#x27;s contours in order, each with its points: an expanded path&#x27;s,</code></pre></div></div></figure>
+/// Whether `path` is drawn by an expression: its `path.d` is bound (SVG path
+/// data, plans/specs/plot.md §2). A third form beside packed and expanded:
+/// drawn from its resolved value, never point-edited, and it has no</code></pre></div></div></figure>
 <p><strong>Shapes</strong> follow Figma's model (October 14). A <code>rect</code> (with optional <code>corners</code>) and an <code>ellipse</code> (with optional <code>arc</code>: start, sweep, inner ratio) keep their parameters, so they stay editable, bindable and constrainable; a lone selected shape shows dots for its corner radii or its arc. <code>iron_document::shape</code> computes their outlines as anchors with handles, the same form a path's points take. Editing a shape point by point first converts it to a path: a <code>Delete</code> and a restoring <code>Create</code> of the <em>same id</em> in one transaction, which keeps its placement, paint, name and relations. What can't survive is anything that reads or drives the old parameters (a binding on <code>size.w</code>, a clip on <code>radius.rx</code>). Those are <em>cuts</em>, and the shell asks before making them.</p>
 
 <h3 id="pen">The pen</h3>
@@ -857,7 +772,8 @@ pub fn expand_points(store: &amp;Store, path: NodeId) -&gt; Vec&lt;Op&gt; {
 //! (an artboard) into the embedded composition, otherwise into the view&#x27;s
 //! own composition.</code></pre></div></div></figure>
 <p>Each placed point is one transaction, so undo removes one point. The first click creates the path, its first contour and its first point together; later clicks add a point to the last contour; a click back on the first point sets <code>contour.closed</code>:</p>
-<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/pen.rs:318">src/bevy_app/pen.rs</a><span class="range">lines 318–340</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">318
+<figure class="code"><figcaption><span class="chip sys-tools">Select & pen</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/bevy_app/pen.rs:317">src/bevy_app/pen.rs</a><span class="range">lines 317–339</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">317
+318
 319
 320
 321
@@ -878,8 +794,7 @@ pub fn expand_points(store: &amp;Store, path: NodeId) -&gt; Vec&lt;Op&gt; {
 336
 337
 338
-339
-340</pre><pre class="src"><code class="language-rust">// Continue the path being drawn in this view, or start one.
+339</pre><pre class="src"><code class="language-rust">// Continue the path being drawn in this view, or start one.
 if let Some((path, path_panel, to_comp)) = pen.path.clone().filter(|(id, p, _)| p == &amp;panel &amp;&amp; doc.live(*id).is_some())
     &amp;&amp; let Some((contour, _, run)) = geo.runs(path).pop()
 {
@@ -906,136 +821,35 @@ if let Some((path, path_panel, to_comp)) = pen.path.clone().filter(|(id, p, _)| 
 <p>When a lone path is selected with the select tool, its points and handles are drawn and take the press before the box's grips. A point drags through <code>begin_drag</code> like any node ("move point"); a handle writes the point's <code>handles</code> leaves, mirrored to the opposite handle unless Alt is held ("move handle").</p>
 
 <h2 id="inspector"><span class="sec">7.5</span>The inspector</h2>
-<p>The right-hand panel shows the first selected node's facets and fields. Rust describes the node, including how an edit to each field would land:</p>
-<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/engine_api.rs:1018">src/engine_api.rs</a><span class="range">lines 1018–1080</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1018
-1019
-1020
-1021
-1022
-1023
-1024
-1025
-1026
-1027
-1028
-1029
-1030
-1031
-1032
-1033
-1034
-1035
-1036
-1037
-1038
-1039
-1040
-1041
-1042
-1043
-1044
-1045
-1046
-1047
-1048
-1049
-1050
-1051
-1052
-1053
-1054
-1055
-1056
-1057
-1058
-1059
-1060
-1061
-1062
-1063
-1064
-1065
-1066
-1067
-1068
-1069
-1070
-1071
-1072
-1073
-1074
-1075
-1076
-1077
-1078
-1079
-1080</pre><pre class="src"><code class="language-rust">pub fn document_inspect(app: &amp;mut WorkerApp, node: String) -&gt; String {
+<p>The Inspector presents fields and handle information from Rust. Selection-wide fields can report mixed values. The inspector pulls the requested node’s resting owner current before constructing its description.</p>
+<figure class="code"><figcaption><span class="chip sys-bound">Engine boundary</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/engine_api.rs:1391">src/engine_api.rs</a><span class="range">lines 1391–1404</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1391
+1392
+1393
+1394
+1395
+1396
+1397
+1398
+1399
+1400
+1401
+1402
+1403
+1404</pre><pre class="src"><code class="language-rust">pub fn document_inspect(app: &amp;mut WorkerApp, node: String) -&gt; String {
     use iron_document::Handle;
+    let Ok(id) = node.parse::&lt;iron_document::NodeId&gt;() else { return &quot;null&quot;.into() };
+    // What the inspector shows of a node on a hidden page is current: only
+    // that node and what it reads are brought up to date (engine spec §4.1).
+    if let Some(mut store) = app.world_mut().get_resource_mut::&lt;crate::document_bridge::DocumentStore&gt;() {
+        store.0.pull_nodes(&amp;[id]);
+    }
     let Some(store) = app.world().get_resource::&lt;crate::document_bridge::DocumentStore&gt;() else {
         return &quot;null&quot;.into();
     };
-    let Ok(id) = node.parse::&lt;iron_document::NodeId&gt;() else { return &quot;null&quot;.into() };
-    let doc = store.0.document();
-    let Some(n) = doc.live(id) else { return &quot;null&quot;.into() };
-    let name = doc.get::&lt;iron_document::facet::Name&gt;(id).and_then(|n| n.text.constant().and_then(|v| v.as_str().map(str::to_owned)));
-    let components: Vec&lt;serde_json::Value&gt; = doc
-        .facets_of(id)
-        .filter(|c| c.kind().name() != &quot;name&quot;)
-        .map(|c| {
-            let kind = c.kind();
-            let fields: Vec&lt;serde_json::Value&gt; = c
-                .field_names()
-                .into_iter()
-                .filter_map(|field| {
-                    let path = iron_document::LeafPath::new(kind, field).ok()?;
-                    let slot = c.get(field)?;
-                    let value = store.0.resolved(id, path);
-                    let (edit, via, why) = match store.0.handle(id, path) {
-                        Handle::Direct =&gt; (&quot;direct&quot;, None, None),
-                        Handle::Linear { source, .. } =&gt; (&quot;via&quot;, Some(source.to_string()), None),
-                        Handle::Locked(reason) =&gt; (&quot;locked&quot;, None, Some(reason)),
-                    };
-                    Some(serde_json::json!({
-                        &quot;leaf&quot;: format!(&quot;{}.{field}&quot;, kind.name()),
-                        &quot;field&quot;: field,
-                        &quot;kind&quot;: value.as_ref().map(|v| format!(&quot;{:?}&quot;, v.kind()).to_lowercase()),
-                        &quot;text&quot;: value.as_ref().map(|v| v.to_string()),
-                        &quot;bind&quot;: slot.expr().map(|e| e.to_string()),
-                        &quot;edit&quot;: edit,
-                        &quot;via&quot;: via,
-                        &quot;why&quot;: why,
-                        &quot;options&quot;: kind.options(field),
-                    }))
-                })
-                .collect();
-            serde_json::json!({&quot;kind&quot;: kind.name(), &quot;fields&quot;: fields})
-        })
-        .collect();
-    // Optional components a person adds and removes from the inspector.
-    let optional = |k: iron_document::FacetKind| n.ty.spec().allows(k) &amp;&amp; !n.ty.spec().requires(k) &amp;&amp; INSPECTOR_OPTIONAL.contains(&amp;k.name());
-    let addable: Vec&lt;&amp;str&gt; = iron_document::FacetKind::ALL.iter().copied().filter(|&amp;k| optional(k) &amp;&amp; doc.facet(id, k).is_none()).map(|k| k.name()).collect();
-    let removable: Vec&lt;&amp;str&gt; = doc.facets_of(id).map(|c| c.kind()).filter(|&amp;k| optional(k)).map(|k| k.name()).collect();
-    let component = inspect_component(&amp;store.0, id);
-    let main = inspect_main(&amp;store.0, id);
-    let port = inspect_port(&amp;store.0, id);
-    // The table this node is, or is a cell of (layout-and-tables.md §5.1).
-    let table = iron_document::table::table_of(doc, id).map(|t| t.to_string());
-    // The inspector&#x27;s sections, as the view holding the selection says
-    // (contexts.md §2.7): that view&#x27;s focus, or the node&#x27;s own world.
-    let focus = app
-        .world()
-        .get_resource::&lt;crate::bevy_app::select::SelectTool&gt;()
-        .and_then(|t| t.reach.get(&amp;id))
-        .and_then(|r| app.world().get_resource::&lt;crate::bevy_app::view_focus::ViewFocus&gt;()?.views.iter().find(|(p, ..)| *p == r.panel).map(|(_, f, _)| f.clone()))
-        .unwrap_or_else(|| iron_document::contexts::Focus { world: iron_document::composition::composition_of(doc, id), ..Default::default() });
-    let sections = iron_document::contexts::Resolver::new(doc, store.0.contexts()).view_values(&amp;focus).get(iron_document::contexts::Field::SECTIONS).to_owned();
-    serde_json::json!({&quot;node&quot;: id.to_string(), &quot;type&quot;: n.ty.name(), &quot;name&quot;: name, &quot;components&quot;: components, &quot;addable&quot;: addable, &quot;removable&quot;: removable, &quot;component&quot;: component, &quot;main&quot;: main, &quot;port&quot;: port, &quot;table&quot;: table, &quot;sections&quot;: sections.split_whitespace().collect::&lt;Vec&lt;_&gt;&gt;()}).to_string()
-}
-</code></pre></div></div></figure>
+    let doc = store.0.tree();
+    // A timeline&#x27;s key diamond or clip bar (session glyphs) inspects the key
+    // or clip it projects: a selected key shows its time, value and easing.</code></pre></div></div></figure>
 <p>A field shows its value as a reader sees it, its binding if bound, and its handle: <code>direct</code>, <code>via</code> a linear binding's source, or <code>locked</code> with the reason (shown as the field's tooltip, with the input disabled). Setting a field parses the text by the field's current kind (number, colour, vector, quantity) and applies it through the handle as one transaction, "set size.w" (<code>Store::set_through_handle</code>, which leaves a running drag alone unless the edit conflicts with it; Part 13). Number fields can also be scrubbed by dragging their label, which runs a real store gesture with a token. So setting the shadow's bound <code>x</code> to 720 moves the square to 620, through <code>x = #square.x + 100</code>.</p>
-<div class="box edge"><span class="tab">What it isn't yet</span>
-<p>This inspector is HTML generated from a JSON description. The design note (<code>plans/specs/panels-and-session.md</code>) makes it a composition in the session whose controls are nodes <em>bound</em> to the target's leaves. The semantics are already the same (edits go through handles, locks say why). What's missing is hosting document nodes as HTML, which Part 8 discusses.</p>
-</div>
 
 
 <h2 id="snapping"><span class="sec">7.6</span>Snapping and smart guides</h2>
@@ -1043,12 +857,12 @@ if let Some((path, path_panel, to_comp)) = pen.path.clone().filter(|(id, p, _)| 
 
 <h2 id="text"><span class="sec">7.7</span>Text is drawn and edited on the canvas</h2>
 <p>A <code>text</code> node has content, font, style runs and sizing (auto width, auto height or fixed). <code>iron_text</code> shapes and measures text; <code>iron_document::text::measure</code> gives bounds, picking, renderer and caret one layout. The display list supports glyph runs. Font catalog entries load on demand through the host; native also discovers installed fonts. New font availability triggers remeasurement and layout.</p>
+<p>The shell's textarea handles typing and input methods. It sends the draft and its selection to the engine in UTF-16 offsets. Rust converts them to byte positions, remaps style runs across text changes and uses the shaped layout for operations such as moving the caret between wrapped lines. The editor previews the draft while typing. On commit, a bound readout with a writable inverse sends the new words through its handle, so typing into a formatted number can update its numeric source. <a href="../../src/bevy_app/text_tool.rs">Draft, selection and commit</a></p>
 <p>The text tool and double-click enter editing. A hidden HTML input handles text/IME and UTF-16 selection offsets; Rust owns the canvas selection, movement and transaction edits. The Text inspector can style selected ranges. Content may be bound, including <code>fmt</code> readouts for quantities, so a live electrical voltage label is an ordinary text binding.</p>
 
 <h2 id="layout"><span class="sec">7.8</span>Layout and tables</h2>
-<p>A group's <code>layout</code> facet chooses horizontal/vertical stack or grid, gaps, padding and alignment. Children's <code>layout_item</code> leaves choose fixed/hug/fill sizing, tracks, spans and absolute placement. <code>iron_layout</code> wraps Taffy; the document's layout producer publishes resulting positions and chosen sizes as runtime signals (Part 12). A laid-out position is therefore locked against a plain move, while a sequence affordance can reorder items and preview the new flow. Motion eases that preview without storing intermediate positions (Part 14).</p>
+<p>A group's <code>layout</code> facet chooses horizontal/vertical stack or grid, gaps, padding and alignment. Children's <code>layout_item</code> leaves choose fixed/hug/fill sizing, tracks, spans and absolute placement. <code>iron_layout</code> wraps Taffy; per-root layout topology and keyed native cells compute placements and sizes, which the layout producer publishes. Font changes and previewed order are tracked inputs. Containment bounds which nodes participate in an isolated layout. See <a href="f3-bindings.html">recorded reads</a>. A laid-out position is therefore locked against a plain move, while a sequence affordance can reorder items and preview the new flow. Motion eases that preview without storing intermediate positions (Part 14).</p>
 <p>A <code>table</code> contains <code>row</code> nodes whose cells are text nodes. Merges use row/column spans; layout computes explicit grid areas, and table decoration draws bands and rules broken around merged cells. Boxed/light presets, row and column edits, spreadsheet paste, a canvas tool, inspector and model <code>&lt;table&gt;</code> markup all use transactions. Style inheritance remains deferred.</p>
-<div class="box edge"><span class="tab">Still open</span><p>Group/ungroup, drag reparenting and inserting points on segments remain in <code>plans/specs/select-tool.md</code>. Text and layout have additional limits recorded in their specs; the inspector is still HTML, with context-driven section order, rather than a session composition of hosted controls.</p></div>
 
 <nav class="nextprev"><a href="06-rendering.html"><small>Previous</small><span>Part 6: Every view is a texture</span></a><a class="next" href="08-workspace.html"><small>Next</small><span>Part 8: The workspace and the session</span></a></nav>
 </main>

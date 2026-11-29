@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 </head>
 <body>
-<title>Part 4 · Constraints and the solver — Iron, Part Two</title>
+<title>Part 4 · Constraints and the solver — Iron Engine Guide</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
 <link rel="stylesheet" href="guide.css">
-<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron, Part Two <span>· from the spine to the engine boundary</span></a><div class="pager"><a href="03-handles.html" aria-label="Previous part">&larr;</a><span class="here">Part 4 of 14</span><a href="05-compositions.html" aria-label="Next part">&rarr;</a></div></div></header>
+<header class="topbar"><div class="topbar-inner"><a class="series" href="index.html">Iron Engine Guide</a><div class="pager"><a href="03-handles.html" aria-label="Previous part">&larr;</a><span class="here">Part 4 of 16</span><a href="05-compositions.html" aria-label="Next part">&rarr;</a></div></div></header>
 <div class="frame">
-<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings, the graph and clips</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Bevy and the model</a></li><li><a href="01-orientation.html"><span class="num">1</span>Where things stand now</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html" aria-current="page"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Runtime signals and producers</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
+<nav class="sidebar" aria-label="Series"><h4>The series</h4><ol><li><a href="index.html"><span class="num"></span>Start here</a></li><li><a href="f1-document.html"><span class="num">F1</span>What the document is made of</a></li><li><a href="f2-changes.html"><span class="num">F2</span>Ops, transactions and undo</a></li><li><a href="f3-bindings.html"><span class="num">F3</span>Bindings and recorded reads</a></li><li><a href="f4-bridge.html"><span class="num">F4</span>Hosts and the model surface</a></li><li><a href="01-orientation.html"><span class="num">1</span>How the engine fits together</a></li><li><a href="02-values.html"><span class="num">2</span>Richer values and definitions</a></li><li><a href="03-handles.html"><span class="num">3</span>Drags through the store</a></li><li><a href="04-solver.html" aria-current="page"><span class="num">4</span>Constraints and the solver</a></li><li><a href="05-compositions.html"><span class="num">5</span>Compositions, figures and embeds</a></li><li><a href="06-rendering.html"><span class="num">6</span>Every view is a texture</a></li><li><a href="07-tools.html"><span class="num">7</span>The select tool and the pen</a></li><li><a href="08-workspace.html"><span class="num">8</span>The workspace and the session</a></li><li><a href="09-ports.html"><span class="num">9</span>Ports, connections and physics</a></li><li><a href="10-boundary.html"><span class="num">10</span>Who computes where things are</a></li><li><a href="11-frame.html"><span class="num">11</span>One frame, in order</a></li><li><a href="12-signals.html"><span class="num">12</span>Clocks, rest and wake</a></li><li><a href="13-ownership.html"><span class="num">13</span>Gestures have owners</a></li><li><a href="14-contexts.html"><span class="num">14</span>Behaviour as data</a></li><li><a href="15-reactive-structure.html"><span class="num">15</span>Reactive structure and state</a></li><li><a href="16-authoring.html"><span class="num">16</span>Authoring across views</a></li><li><a href="17-extensions.html"><span class="num">17</span>Extending the engine</a></li><li><a href="field-guide.html"><span class="num"></span>Field guide</a></li></ol><h4>On this page</h4><ul class="toc"></ul></nav>
 <main>
 <header class="chapter-head">
-  <p class="kicker">Part 4 of 14 · <span class="chip sys-solve">Solver & constraints</span></p>
+  <p class="kicker">Part 4 of 17 · <span class="chip sys-solve">Solver & constraints</span></p>
   <h1>Constraints and the solver</h1>
   <p class="lede">Bindings run one way: the bar reads the slider. Many relationships in a diagram run both ways: two joints are coincident, and whichever one you drag, the other follows. This part covers roadmap stages C2 and D: a small numerical solver crate, constraint nodes in the document, the clusters they form, and the pendulum demo that drags through them.</p>
   <div class="prereq">
@@ -510,8 +510,7 @@ pub struct Analysis {
 <figure class="plainfig"><figcaption>The hinge between the platform and the first joint</figcaption><pre class="plain"><code class="language-plaintext">constraint &quot;hinge&quot;   kind=coincident
   constrains → #platform   role=a  anchor=80,20    (the platform&#x27;s bottom centre)
   constrains → #joint0     role=b  anchor=0,0</code></pre></figure>
-<figure class="code"><figcaption><span class="chip sys-solve">Solver & constraints</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/constraint.rs:21">src/iron_document/src/constraint.rs</a><span class="range">lines 21–43</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">21
-22
+<figure class="code"><figcaption><span class="chip sys-solve">Solver & constraints</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/constraint.rs:22">src/iron_document/src/constraint.rs</a><span class="range">lines 22–44</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">22
 23
 24
 25
@@ -532,7 +531,8 @@ pub struct Analysis {
 40
 41
 42
-43</pre><pre class="src"><code class="language-rust">#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+43
+44</pre><pre class="src"><code class="language-rust">#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConstraintSpec {
     pub kind: &amp;&#x27;static str,
     /// Operand roles, each required exactly once.
@@ -555,7 +555,7 @@ pub const KINDS: &amp;[ConstraintSpec] = &amp;[
     // port (component-model.md §4.3). Connections imply them (`plug.rs`).
     ConstraintSpec { kind: &quot;mate&quot;, roles: &amp;[&quot;a&quot;, &quot;b&quot;], uses_value: false, equations: 3 },
 ];</code></pre></div></div></figure>
-<p>The vocabulary is code, like node types. A <code>value</code> can be bound: the pendulum's three <code>distance</code> constraints read <code>value = #length.slider.value · 100</code>, a <em>driving dimension</em>. Validation rejects malformed constraints and duplicates (two constraints of one kind over the same anchored operands) with an explicit error, because the main author of constraints is going to be a model, and an error teaches more than silent merging.</p>
+<p>The constraint adapter resolves kind, enabled and value. A distance value can bind to a slider and act as a driving dimension. Malformed and duplicate constraints can appear as derived problems instead of entering a solve. Separately, ordinary invalid operations still fail transaction validation.</p>
 
 <h2 id="adapter"><span class="sec">4.4</span>The adapter: leaves become variables</h2>
 <p><code>solve.rs</code> decides, per solve, what is a variable and what is known:</p>
@@ -578,105 +578,96 @@ pub const KINDS: &amp;[ConstraintSpec] = &amp;[
 //! through shared operand nodes form a *cluster*, solved as one problem.
 //! Drivers (a transaction&#x27;s explicit `Set`, or a finger during a drag) are
 //! strong terms; the implicit least-change rows keep the rest still.</code></pre></div></div></figure>
-<figure class="code"><figcaption><span class="chip sys-solve">Solver & constraints</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/solve.rs:121">src/iron_document/src/solve.rs</a><span class="range">lines 121–125</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">121
-122
-123
-124
-125</pre><pre class="src"><code class="language-rust">fn is_free(doc: &amp;Document, reactive: &amp;crate::graph::Reactive, leaf: Leaf) -&gt; bool {
-    doc.leaf(leaf.node, leaf.path).is_some_and(|s| s.constant().is_some())
-        &amp;&amp; !reactive.is_bound(leaf)
-        &amp;&amp; !reactive.is_driven(leaf)
-}</code></pre></div></div></figure>
 <p>A leaf is free if it holds a constant, isn't bound, and no producer (a clip, the network, a host simulation; Part 12) drives it right now. Each operand node contributes its free <code>x</code>, <code>y</code> and <code>rot</code>. Constraints connected through shared nodes form one cluster. Then each kind becomes a residual closure:</p>
-<figure class="code"><figcaption><span class="chip sys-solve">Solver & constraints</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/solve.rs:362">src/iron_document/src/solve.rs</a><span class="range">lines 362–450</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">362
-363
-364
-365
-366
-367
-368
-369
-370
-371
-372
-373
-374
-375
-376
-377
-378
-379
-380
-381
-382
-383
-384
-385
-386
-387
-388
-389
-390
-391
-392
-393
-394
-395
-396
-397
-398
-399
-400
-401
-402
-403
-404
-405
-406
-407
-408
-409
-410
-411
-412
-413
-414
-415
-416
-417
-418
-419
-420
-421
-422
-423
-424
-425
-426
-427
-428
-429
-430
-431
-432
-433
-434
-435
-436
-437
-438
-439
-440
-441
-442
-443
-444
-445
-446
-447
-448
-449
-450</pre><pre class="src"><code class="language-rust">    let b = Builder { doc, read, var_index };
+<figure class="code"><figcaption><span class="chip sys-solve">Solver & constraints</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/solve.rs:551">src/iron_document/src/solve.rs</a><span class="range">lines 551–639</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">551
+552
+553
+554
+555
+556
+557
+558
+559
+560
+561
+562
+563
+564
+565
+566
+567
+568
+569
+570
+571
+572
+573
+574
+575
+576
+577
+578
+579
+580
+581
+582
+583
+584
+585
+586
+587
+588
+589
+590
+591
+592
+593
+594
+595
+596
+597
+598
+599
+600
+601
+602
+603
+604
+605
+606
+607
+608
+609
+610
+611
+612
+613
+614
+615
+616
+617
+618
+619
+620
+621
+622
+623
+624
+625
+626
+627
+628
+629
+630
+631
+632
+633
+634
+635
+636
+637
+638
+639</pre><pre class="src"><code class="language-rust">    let b = Builder { doc, read, var_index };
 
     for c in &amp;cluster.constraints {
         let kind = c.spec.kind;
@@ -765,284 +756,23 @@ pub const KINDS: &amp;[ConstraintSpec] = &amp;[
     }
     (problem, tags)
 }</code></pre></div></div></figure>
-<p>Every residual is written in world positions (<code>pose.point(v, anchor)</code>, which uses Part 3's world transforms), so a joint inside a rotated group is constrained where it actually is. Lines 420–424 turn a transaction's <code>Set</code> into a strong "be this value" term; lines 426–448 turn a drag's <em>finger</em> into a strong "this anchor is at the pointer" term.</p>
+<p>Every residual is written in world positions (<code>pose.point(v, anchor)</code>, which uses Part 3's world transforms), so a joint inside a rotated group is constrained where it actually is. A transaction’s numeric <code>Set</code> supplies a strong value request. A drag’s <em>finger</em> supplies a strong anchor position request.</p>
 
-<h2 id="when"><span class="sec">4.5</span>When the solver runs</h2>
-<p>Two moments, with different rules for what is written:</p>
+<h2 id="when">Live solving and recorded poses</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th></th><th>During a drag</th><th>When a transaction applies</th></tr></thead>
-  <tbody>
-    <tr><td>Called from</td><td><code>resolve_clusters_live</code>, after every preview</td><td><code>post_apply</code>, after every transaction</td></tr>
-    <tr><td>Drivers</td><td>Fingers</td><td>The transaction's own <code>Set</code>s</td></tr>
-    <tr><td>Writes</td><td>Previews (the overlay)</td><td><code>Set</code> ops, recorded as the transaction's <code>derived_ops</code></td></tr>
-    <tr><td>On failure</td><td>Keep the last good pose</td><td>Reject the transaction, naming the culprits</td></tr>
-  </tbody>
+<thead><tr><th>Path</th><th>What it reads</th><th>Where it writes</th></tr></thead>
+<tbody>
+<tr><td>Live settle</td><td>Current inputs and optional fingers, through the live solve path</td><td>Sparse live-solve preview values. Gesture input has higher precedence.</td></tr>
+<tr><td>New authored transaction</td><td>Settled leaves and requested numeric edits as strong drivers</td><td>Derived <code>Set</code> ops for authored leaves, <code>Solve</code> ops for virtual leaves, with inverses in history.</td></tr>
+<tr><td>Undo, redo or log replay</td><td>Previously recorded operations</td><td>Restore the recorded pose, then settle its readers without reevaluating the constraint solve.</td></tr>
+</tbody>
 </table></div>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:350">src/iron_document/src/lib.rs</a><span class="range">lines 350–380</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">350
-351
-352
-353
-354
-355
-356
-357
-358
-359
-360
-361
-362
-363
-364
-365
-366
-367
-368
-369
-370
-371
-372
-373
-374
-375
-376
-377
-378
-379
-380</pre><pre class="src"><code class="language-rust">/// Re-solve every cluster from the current resolved values, with the
-/// active fingers, previewing the results. Used during gestures and when
-/// the playhead moves a cluster&#x27;s input.
-fn resolve_clusters_live(&amp;mut self) -&gt; SolveReport {
-    let mut report = SolveReport { converged: true, ..Default::default() };
-    if self.clusters.list.is_empty() {
-        return report;
-    }
-    let clusters = self.clusters.list.clone();
-    for c in &amp;clusters {
-        let result = {
-            let read = |l: Leaf| self.reactive.read(&amp;self.doc, l);
-            solve::solve_cluster(&amp;self.doc, &amp;read, c, &amp;[], &amp;self.fingers)
-        };
-        report.clusters += 1;
-        report.vars += c.vars.len();
-        report.iterations += result.iterations;
-        report.evaluations += result.evaluations;
-        if result.status != iron_solve::Status::Converged {
-            // Keep the previous pose rather than show a jump (CS §5.5).
-            report.converged = false;
-            continue;
-        }
-        for (leaf, v) in result.values {
-            let value = Value::Number(v);
-            if self.reactive.read(&amp;self.doc, leaf) != Some(value.clone()) {
-                self.reactive.preview(&amp;self.doc, leaf, value);
-            }
-        }
-    }
-    report</code></pre></div></div></figure>
-<p>Solve-on-apply is what keeps the document consistent no matter who edits it. A model edit that sets the ball's <code>x</code> to 900 is a driver; the solver moves the joints, and their new positions are recorded as derived ops on the same transaction, so one undo puts everything back:</p>
-<figure class="code"><figcaption><span class="chip sys-store">Document model</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1646">src/iron_document/src/lib.rs</a><span class="range">lines 1646–1721</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">1646
-1647
-1648
-1649
-1650
-1651
-1652
-1653
-1654
-1655
-1656
-1657
-1658
-1659
-1660
-1661
-1662
-1663
-1664
-1665
-1666
-1667
-1668
-1669
-1670
-1671
-1672
-1673
-1674
-1675
-1676
-1677
-1678
-1679
-1680
-1681
-1682
-1683
-1684
-1685
-1686
-1687
-1688
-1689
-1690
-1691
-1692
-1693
-1694
-1695
-1696
-1697
-1698
-1699
-1700
-1701
-1702
-1703
-1704
-1705
-1706
-1707
-1708
-1709
-1710
-1711
-1712
-1713
-1714
-1715
-1716
-1717
-1718
-1719
-1720
-1721</pre><pre class="src"><code class="language-rust">/// What needs the whole transaction in place (constraint-system.md §7):
-/// every constraint is well formed, bindings and clusters form no cycle,
-/// and every cluster is solved, with leaves this transaction set treated
-/// as drivers. The solver&#x27;s writes are applied and recorded as
-/// `derived_ops`. Runs on the committed document; the caller rolls back
-/// on `Err`.
-fn post_apply(&amp;mut self, tx: &amp;mut Transaction, exact: bool) -&gt; Result&lt;Option&lt;SolverSummary&gt;, Vec&lt;ApplyError&gt;&gt; {
-    let last = tx.ops.len().saturating_sub(1);
-    let err = |kind: ErrorKind, message: String| vec![ApplyError { op: last, kind, message }];
-    {
-        let read = |l: Leaf| self.reactive.read(&amp;self.doc, l);
-        constraint::validate_all(&amp;self.doc, &amp;read).map_err(|m| err(ErrorKind::BadConstraint, m))?;
-    }
-    let clusters = solve::clusters(&amp;self.doc, &amp;self.reactive, self.contexts()).map_err(|m| err(ErrorKind::Cycle, m))?;
-    self.clusters = clusters.clone();
-    if clusters.list.is_empty() {
-        return Ok(None);
-    }
-    let drivers: Vec&lt;solve::Driver&gt; = tx
-        .ops
-        .iter()
-        .filter_map(|op| match op {
-            Op::Set { id, path, slot } =&gt; slot.constant().and_then(|v| v.as_f64()).map(|requested| solve::Driver {
-                leaf: Leaf { node: *id, path: *path },
-                requested,
-            }),
-            _ =&gt; None,
-        })
-        .collect();
-    let mut summary = SolverSummary::default();
-    for c in &amp;clusters.list {
-        let result = {
-            let read = |l: Leaf| self.reactive.read(&amp;self.doc, l);
-            solve::solve_cluster(&amp;self.doc, &amp;read, c, &amp;drivers, &amp;self.fingers)
-        };
-        if result.status != iron_solve::Status::Converged {
-            let names: Vec&lt;String&gt; = result.culprits.iter().map(|c| c.to_string()).collect();
-            return Err(err(
-                ErrorKind::Unsatisfiable,
-                format!(
-                    &quot;constraints of cluster {} cannot all hold (residual {:.3e}); likely at fault: {}&quot;,
-                    c.id,
-                    result.max_required_residual,
-                    if names.is_empty() { &quot;unknown&quot;.to_owned() } else { names.join(&quot;, &quot;) }
-                ),
-            ));
-        }
-        let mut changed = Vec::new();
-        for (leaf, v) in result.values {
-            let current = self.doc.leaf(leaf.node, leaf.path).and_then(|s| s.constant()).and_then(|x| x.as_f64());
-            if current.is_some_and(|c| (c - v).abs() &lt; 1e-9) {
-                continue;
-            }
-            let op = Op::Set { id: leaf.node, path: leaf.path, slot: Slot::Const(Value::Number(v)) };
-            let inverse = op::apply_op(&amp;mut self.doc, last, &amp;op, tx.version).map_err(|e| vec![e])?;
-            tx.derived_ops.push(op);
-            tx.inverse.extend(inverse);
-            changed.push(leaf);
-            if !summary.moved.contains(&amp;leaf.node) {
-                summary.moved.push(leaf.node);
-            }
-        }
-        if !changed.is_empty() || !result.unmet.is_empty() {
-            summary.clusters.push(c.id);
-        }
-        self.reactive.invalidate(&amp;self.doc, changed);
-        summary.unmet.extend(result.unmet);
-    }
-    if exact &amp;&amp; !summary.unmet.is_empty() {
-        let lines: Vec&lt;String&gt; = summary.unmet.iter().map(|u| format!(&quot;{} requested {} but constraints allow {}&quot;, u.leaf, crate::value::fmt_num(u.requested), crate::value::fmt_num(u.solved))).collect();
-        return Err(err(ErrorKind::Unsatisfiable, format!(&quot;exact transaction not honoured: {}&quot;, lines.join(&quot;; &quot;))));
-    }
-    // Drivers that are not variables of any cluster were plain sets;
-    // only a moved node is a cause worth telling the model about.
-    Ok((!summary.is_empty()).then_some(summary))
-}</code></pre></div></div></figure>
-<p>Two refinements matter for the model. The returned <code>SolverSummary</code> reports causes, not every changed value: which clusters re-solved, which nodes moved, and any request the solver couldn't honour (<code>&lt;unmet&gt;</code>). And <code>exact: true</code> on a transaction turns an unmet request into a rejection instead of an adjustment, for edits that must land exactly or not at all.</p>
-<figure class="code"><figcaption><span class="chip sys-solve">Solver & constraints</span><a class="path" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/solve.rs:71">src/iron_document/src/solve.rs</a><span class="range">lines 71–94</span></figcaption><div class="code-scroll"><div class="code-grid"><pre class="gutter" aria-hidden="true">71
-72
-73
-74
-75
-76
-77
-78
-79
-80
-81
-82
-83
-84
-85
-86
-87
-88
-89
-90
-91
-92
-93
-94</pre><pre class="src"><code class="language-rust">/// A requested value the solver could not honour.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Unmet {
-    pub leaf: String,
-    pub requested: f64,
-    pub solved: f64,
-    pub reason: String,
-}
-
-/// What the model is told about a transaction&#x27;s solve (§9): causes, not
-/// every inferred value.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct SolverSummary {
-    pub clusters: Vec&lt;NodeId&gt;,
-    pub moved: Vec&lt;NodeId&gt;,
-    #[serde(default, skip_serializing_if = &quot;Vec::is_empty&quot;)]
-    pub unmet: Vec&lt;Unmet&gt;,
-}
-
-impl SolverSummary {
-    pub fn is_empty(&amp;self) -&gt; bool {
-        self.clusters.is_empty() &amp;&amp; self.moved.is_empty() &amp;&amp; self.unmet.is_empty()
-    }
-}</code></pre></div></div></figure>
-<p>Because <code>apply</code> runs <code>post_apply</code> on the committed document and puts the old one back on error, a transaction that makes the constraints unsatisfiable never happens at all (<a class="ref" href="vscode://file/Users/andrew/Documents/PROGRAM_LOCAL/iron/src/iron_document/src/lib.rs:1523" title="src/iron_document/src/lib.rs:1523"><code>lib.rs:1523</code></a>).</p>
-<div class="box rust"><span class="tab">Solve-on-apply and a running drag</span>
-<p>The two columns of the table above used to overlap. <code>post_apply</code> reads leaves through the reactive graph and passes the store's active fingers, so if a transaction arrived <em>during</em> a cluster drag (a model edit, an inspector field, even a recolour of something else), the solver read the dragged pose from the overlay, honoured the drag's finger, and wrote the half-finished pose into that unrelated transaction as derived ops. Since October 15, <code>apply</code> first sets the gesture aside (overlay values, drivers and fingers move into a <code>Suspended</code> record), applies and solves against the document alone, and then resumes the gesture or cancels it if the edit conflicts with it, including when the solver moved a node the drag holds. Part 13 has the algorithm.</p>
-</div>
+<p>Scoped makers first find candidate constraints and implied mates by their operands. Component natives read which candidates are enabled, which leaves are free and where their inputs come from. The store orders the resulting effective clusters by their transitive binding dependencies. If a cluster reads its own solved variable back through a binding, or two clusters read each other's outputs, it reports the cycle and skips those solves. Cluster natives separately read the pose and report violated residuals. That lets undo show the problems at the restored pose without solving it again. <a href="../../src/iron_document/src/solve.rs">Constraint grouping and watchers</a></p>
+<p>A moving layout glide can show an intermediate position while a settled read uses the destination. Constraint owners remain in evaluation demand so authored results are independent of the viewport.</p>
+<p>For an unreachable drag, the required constraints can still hold. A three-link chain of 100-pixel links dragged toward a point 400 pixels from the root stops at full extension. The solve reports <code>Converged</code> because the required link lengths hold within tolerance, and the strong driver retains the 100-pixel gap as an error vector. The solver reports the largest absolute component of that vector as its strong residual. <a href="../../src/iron_solve/tests/phase1.rs">Unreachable-target example</a></p>
+<p>A failed required solve can leave the edit applied with derived problems and hold a pose for the cluster. The reply reports newly troubled constraints and unmet requests. An <code>exact</code> edit dry-runs the normal path first and can refuse an unmet request before changing the live store.</p>
+<p>A cluster native reports violated residuals as a side output. The graph indexes the natives with violations, and the store reads that index in solve order. A transaction compares problem node ids before and after the edit, then writes messages for newly troubled nodes. A changed residual on an already troubled node still appears in inspection. <a href="../../src/iron_document/src/lib.rs#L2856">Indexed constraint diagnostics</a></p>
+<p>An unrelated transaction temporarily suspends an active gesture so it cannot commit another gesture's finger and preview. See <a href="13-ownership.html">Gestures have owners</a>.</p>
 
 <h2 id="pendulum"><span class="sec">4.6</span>The pendulum</h2>
 <p>The demo that exercises all of it lives in the Pendulum tab (and in Main, through its embed; Part 5):</p>
@@ -1055,11 +785,7 @@ impl SolverSummary {
   slider length                0.5–1.5
   constraint fix(platform), coincident(platform@80,20 ~ j0),
              distance(j0, j1) = length·100, distance(j1, j2) = …, distance(j2, ball) = …</code></pre></figure>
-<p>Dragging the ball places a finger on it; every frame the cluster re-solves and the joints move; the arms, being bindings over the joints' solved positions, follow in the same pass; the height bar follows the ball. Dragging an arm does nothing, with the reason logged: its position is bound to four free leaves, so it has no handle (Part 3). Moving the <code>fix</code> from the platform to the ball (a model edit) turns the mechanism around: now the platform drags and the ball stays put. Each frame logs <code>solve: cluster #V, 12 vars, N iterations, M evaluations, T ms</code>; T is well under the 2 ms budget.</p>
-
-<div class="box edge"><span class="tab">Rough edge</span>
-<p>After dragging the platform toward its reach limit, the committed pose is sometimes a hair short of the solver's fixed point. The next unrelated transaction then re-solves and nudges the platform by a fraction of a pixel, which shows up in the smoke log as <code>"link" by Human: cluster #V re-solved; moved 1 node(s): #W</code>. Harmless, and documented in <code>SKILL.md</code>, but it's solver tolerance leaking into history. A second open item: <code>iron_solve</code>'s test <code>three_link_chain_reaches_a_target</code> fails at its 50-iteration cap, noted in <code>constraint-system.md</code> §14.</p>
-</div>
+<p>Dragging the ball places a finger on it. The solver moves the free joints and the arm bindings follow their solved positions. Moving the fixed constraint from the platform to the ball gives the same geometry a different set of free variables.</p>
 
 <nav class="nextprev"><a href="03-handles.html"><small>Previous</small><span>Part 3: Drags through the store</span></a><a class="next" href="05-compositions.html"><small>Next</small><span>Part 5: Compositions, figures and embeds</span></a></nav>
 </main>

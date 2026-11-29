@@ -149,6 +149,24 @@ fn top_of_type(doc: Tree<'_>, name: &str) -> Option<NodeId> {
     }
 }
 
+/// A fragment's document made in a scratch store (an SVG import, a pasted
+/// table): nothing stands outside a page, so its content was laid out in
+/// the scratch page `page`; here it stands at the root, as a copy's does,
+/// with the page gone.
+pub fn lift(doc: &Document, page: NodeId) -> Document {
+    let tree = Tree::authored_only(doc);
+    let mut nodes: BTreeMap<NodeId, Node> = BTreeMap::new();
+    let mut facets: BTreeMap<FacetKind, BTreeMap<NodeId, Facet>> = BTreeMap::new();
+    for n in doc.live_nodes().filter(|n| n.id != page) {
+        nodes.insert(n.id, Node { id: n.id, ty: n.ty, parent: n.parent.filter(|&p| p != page), order: n.order.clone(), tombstoned: None });
+        for c in tree.facets_of(n.id) {
+            facets.entry(c.kind()).or_default().insert(n.id, c.clone());
+        }
+    }
+    let relations = doc.relations().filter(|r| r.from != page && r.to != page).map(|r| (r.id, r.clone())).collect();
+    Document::from_parts(nodes, facets, relations, Default::default(), doc.version())
+}
+
 /// Copy `roots` (and what belongs with them) out of `store`. Roots inside
 /// another root, dead nodes and uncopyable types are skipped; `Err` when
 /// nothing is left.
@@ -627,7 +645,7 @@ impl Fragment {
         }
         let id = |v: &serde_json::Value| -> Result<NodeId, String> { v.as_str().ok_or("ids are strings")?.parse().map_err(|e: crate::id::IdParseError| e.to_string()) };
         let ids = |k: &str| -> Result<Vec<NodeId>, String> { j.get(k).and_then(|v| v.as_array()).ok_or(format!("missing {k}"))?.iter().map(id).collect() };
-        let doc = crate::serial::load(&j.get("document").ok_or("missing document")?.to_string()).map_err(|e| e.0)?;
+        let doc = crate::serial::load_fragment(&j.get("document").ok_or("missing document")?.to_string()).map_err(|e| e.0)?;
         let mut homes = BTreeMap::new();
         for (k, v) in j.get("homes").and_then(|v| v.as_object()).ok_or("missing homes")? {
             let parent = match v.get("parent") {

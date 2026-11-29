@@ -41,7 +41,7 @@ fn a_failed_session_op_list_leaves_no_trace() {
     let id = store.authored().next_session_ids(1)[0];
     let err = store
         .apply_session(vec![
-            Op::Create { id, ty: ty("group"), parent: None, order: OrderKey::first(), facets: vec![] },
+            crate::page::page_op(id, OrderKey::first()),
             Op::Set { id: comp, path: "name.text".parse().unwrap(), slot: Slot::Const(Value::Str("not session".into())) },
         ])
         .unwrap_err();

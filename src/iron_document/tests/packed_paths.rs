@@ -42,8 +42,9 @@ fn packed_facets(g: Geometry) -> Vec<Facet> {
 /// A store with one packed path of `sample()`.
 fn with_packed() -> (Store, NodeId) {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let id = store.authored().next_ids(1)[0];
-    store.apply(tx("draw", vec![Op::Create { id, ty: ty("path"), parent: None, order: OrderKey::first(), facets: packed_facets(sample()) }])).unwrap();
+    store.apply(tx("draw", vec![Op::Create { id, ty: ty("path"), parent: Some(page), order: OrderKey::first(), facets: packed_facets(sample()) }])).unwrap();
     (store, id)
 }
 
@@ -52,10 +53,11 @@ fn a_packed_path_reads_as_its_expanded_twin() {
     let (store, packed) = with_packed();
     // The twin, built the expanded way.
     let mut store2 = Store::new();
+    let page2 = crate::page::page(&mut store2);
     let twin = store2.authored().next_ids(1)[0];
     let runs: Vec<(Vec<Anchor>, bool)> = sample().contours().iter().map(|c| (c.anchors.clone(), c.closed)).collect();
     let mut ids = store2.authored().next_ids(1 + contour::ids_needed(&runs)).into_iter().skip(1);
-    let mut ops = vec![Op::Create { id: twin, ty: ty("path"), parent: None, order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), PathShape::default().wrap()] }];
+    let mut ops = vec![Op::Create { id: twin, ty: ty("path"), parent: Some(page2), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), PathShape::default().wrap()] }];
     ops.extend(contour::contours_ops(twin, &runs, &mut ids));
     store2.apply(tx("draw", ops)).unwrap();
 

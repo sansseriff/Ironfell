@@ -42,6 +42,7 @@ mod machines;
 mod narrative;
 mod owners;
 mod packed_paths;
+mod page;
 mod plot;
 mod plot_perf;
 mod ports;

@@ -62,8 +62,8 @@ struct Lib {
 /// level's port } } }.
 fn library() -> Lib {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(8);
-    let (scene, slider, library, def, level, power, template, bar) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7]);
+    let ids = store.authored().next_ids(9);
+    let (page, scene, slider, library, def, level, power, template, bar) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7], ids[8]);
     let mut sl = Slider::default();
     sl.value = num(0.4);
     let level_spec = input(Value::Number(0.4));
@@ -81,7 +81,8 @@ fn library() -> Lib {
         .apply(tx(
             "library",
             vec![
-                Op::Create { id: scene, ty: ty("group"), parent: None, order: k0.clone(), facets: vec![named("scene").wrap()] },
+                crate::page::page_op(page, k0.clone()),
+                Op::Create { id: scene, ty: ty("group"), parent: Some(page), order: k0.clone(), facets: vec![named("scene").wrap()] },
                 Op::Create { id: slider, ty: ty("slider"), parent: Some(scene), order: k0.clone(), facets: vec![Transform2d::default().wrap(), sl.wrap(), named("level").wrap()] },
                 Op::Create { id: library, ty: ty("library"), parent: None, order: k1.clone(), facets: vec![] },
                 Op::Create { id: def, ty: ty("definition"), parent: Some(library), order: k0.clone(), facets: vec![named("bar").wrap()] },
@@ -172,7 +173,7 @@ fn a_definition_instantiates_into_an_entity_and_a_figure() {
     assert_eq!(resolved(&store, entity, "args.level"), Value::Number(0.5));
     store.undo(1).unwrap().unwrap();
     // A binding may not reach inside an instance, in either direction.
-    let errs = store.apply(tx("bind inside", vec![Op::Set { id: copy, path: path("size.w"), slot: Slot::Bound(Expr::parse("#2.slider.value").unwrap()) }])).unwrap_err();
+    let errs = store.apply(tx("bind inside", vec![Op::Set { id: copy, path: path("size.w"), slot: Slot::Bound(Expr::parse("#3.slider.value").unwrap()) }])).unwrap_err();
     assert!(errs[0].message.contains("cannot reach it"), "{}", errs[0].message);
     let reader = store.authored().next_id();
     let mut t = Transform2d::default();

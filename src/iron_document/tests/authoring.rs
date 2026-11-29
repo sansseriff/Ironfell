@@ -454,11 +454,12 @@ fn controls_reject_observed_bound_singular_and_animated_coordinates_atomically()
     apply(&mut store,"zero",vec![Op::Set { id: control, path: path("transform2d.sx"), slot: Slot::Const(Value::Number(0.0)) }]);
     assert!(author::relocate_pivot(&store,control,[1.0,2.0]).unwrap_err().contains("zero-scale"));
     store.undo(0).unwrap().unwrap();
-    let clip = store.authored().next_id();
+    let [timeline, clip] = store.authored().next_ids(2).try_into().unwrap();
     let mut c = facet::Clip::default(); c.prop = Slot::Const(Value::Str("transform2d.rot".into()));
     let rel = store.authored().next_relation_id();
     apply(&mut store,"animate",vec![
-        Op::Create { id: clip, ty: ty("clip"), parent: None, order: key(9), facets: vec![c.wrap(), facet::Timing::default().wrap()] },
+        Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: key(9), facets: vec![] },
+        Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: key(0), facets: vec![c.wrap(), facet::Timing::default().wrap()] },
         Op::Link { rel: Relation { id: rel, rel: RelKind::Animates, from: clip, to: control, data: std::collections::BTreeMap::new() } },
     ]);
     let snapshot = content(&store);

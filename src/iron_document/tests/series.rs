@@ -173,6 +173,7 @@ fn colours_from_expressions() {
 #[test]
 fn a_path_bound_to_path_data_follows_its_inputs() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(2);
     let (slider, curve) = (ids[0], ids[1]);
     let mut sl = Slider::default();
@@ -185,8 +186,8 @@ fn a_path_bound_to_path_data_follows_its_inputs() {
         .apply(tx(
             "draw",
             vec![
-                Op::Create { id: slider, ty: ty("slider"), parent: None, order: k0, facets: vec![Transform2d::default().wrap(), sl.wrap()] },
-                Op::Create { id: curve, ty: ty("path"), parent: None, order: k1.clone(), facets: vec![Transform2d::default().wrap(), d.wrap()] },
+                Op::Create { id: slider, ty: ty("slider"), parent: Some(page), order: k0, facets: vec![Transform2d::default().wrap(), sl.wrap()] },
+                Op::Create { id: curve, ty: ty("path"), parent: Some(page), order: k1.clone(), facets: vec![Transform2d::default().wrap(), d.wrap()] },
             ],
         ))
         .unwrap();
@@ -205,7 +206,7 @@ fn a_path_bound_to_path_data_follows_its_inputs() {
     text.insert("d".into(), serde_json::json!("M 0 0 L 30 0 L 30 30 Z"));
     let facet = Facet::from_json(FacetKind::PathShape, &serde_json::Value::Object(text)).unwrap();
     let fixed = store.authored().next_id();
-    store.apply(tx("fixed", vec![Op::Create { id: fixed, ty: ty("path"), parent: None, order: OrderKey::after(&k1), facets: vec![Transform2d::default().wrap(), facet] }])).unwrap();
+    store.apply(tx("fixed", vec![Op::Create { id: fixed, ty: ty("path"), parent: Some(page), order: OrderKey::after(&k1), facets: vec![Transform2d::default().wrap(), facet] }])).unwrap();
     let g = contour::packed(store.tree(), fixed).unwrap();
     assert_eq!((g.anchor_count(), g.contours()[0].closed), (3, true));
     // A bound path cannot also hold contour children.

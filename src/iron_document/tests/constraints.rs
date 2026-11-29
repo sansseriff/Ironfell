@@ -57,6 +57,7 @@ fn content(store: &Store) -> String {
 
 struct Pendulum {
     store: Store,
+    page: NodeId,
     group: NodeId,
     platform: NodeId,
     joints: [NodeId; 3],
@@ -75,7 +76,9 @@ const LINK: f64 = 100.0;
 /// Joints start deliberately off their solution so apply has to solve.
 fn pendulum() -> Pendulum {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(14);
+    let all = store.authored().next_ids(16);
+    let page = all[0];
+    let ids = &all[1..];
     let (group, platform) = (ids[0], ids[1]);
     let joints = [ids[2], ids[3], ids[4]];
     let ball = ids[5];
@@ -91,8 +94,8 @@ fn pendulum() -> Pendulum {
         key = OrderKey::after(&key);
         k
     };
-    let mut ops = Vec::new();
-    ops.push(Op::Create { id: group, ty: ty("group"), parent: None, order: order(), facets: vec![named("pendulum").wrap(), Transform2d::default().wrap()] });
+    let mut ops = vec![crate::page::page_op(page, order())];
+    ops.push(Op::Create { id: group, ty: ty("group"), parent: Some(page), order: order(), facets: vec![named("pendulum").wrap(), Transform2d::default().wrap()] });
     let rect = |x: f64, y: f64, w: f64, h: f64, name: &str| {
         let mut t = Transform2d::default();
         t.x = num(x);
@@ -155,7 +158,7 @@ fn pendulum() -> Pendulum {
     ops.push(Op::Create { id: hinge, ty: ty("constraint"), parent: Some(group), order: order(), facets: constraint("coincident", 0.0, "hinge") });
     ops.push(link(rels[1], hinge, platform, "a", [80.0, 20.0]));
     ops.push(link(rels[2], hinge, joints[0], "b", [0.0, 0.0]));
-    let third = store.authored().next_ids(15)[14];
+    let third = all[15];
     let link_ids = [links[0], links[1], third];
     for i in 0..3 {
         let id = link_ids[i];
@@ -165,7 +168,7 @@ fn pendulum() -> Pendulum {
     }
     store.apply(tx("build pendulum", ops)).unwrap();
     store.authored().check_invariants().unwrap();
-    Pendulum { store, group, platform, joints, ball, arms, bar, fix, hinge, links: link_ids, fix_rel: rels[0] }
+    Pendulum { store, page, group, platform, joints, ball, arms, bar, fix, hinge, links: link_ids, fix_rel: rels[0] }
 }
 
 fn assert_chain_holds(p: &Pendulum) {
@@ -343,7 +346,7 @@ fn a_binding_that_reads_and_feeds_a_cluster_is_a_cycle() {
         .apply(tx(
             "slider",
             vec![
-                Op::Create { id: slider, ty: ty("slider"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![Transform2d::default().wrap(), sl.wrap()] },
+                Op::Create { id: slider, ty: ty("slider"), parent: Some(p.page), order: OrderKey::after(&OrderKey::first()), facets: vec![Transform2d::default().wrap(), sl.wrap()] },
                 Op::Set { id: p.links[2], path: path("constraint.value"), slot: bind(&format!("{slider}.slider.value * 200")) },
             ],
         ))
@@ -505,9 +508,9 @@ fn duplicating_the_pendulum_copies_its_mechanism_and_undo_removes_it() {
     p.store.apply(tx("duplicate group", pasted.ops)).unwrap();
     let doc = p.store.tree();
     let copy = pasted.roots[0];
-    // Right above the original, as a sibling.
-    let roots: Vec<NodeId> = doc.roots().to_vec();
-    assert_eq!(roots, vec![p.group, copy]);
+    // Right above the original, as a sibling in its page.
+    let siblings: Vec<NodeId> = doc.children(p.page).to_vec();
+    assert_eq!(siblings, vec![p.group, copy]);
     // Its constraints are its own: they name the copy's joints.
     let kids = doc.children(copy).to_vec();
     assert_eq!(kids.len(), doc.children(p.group).len());

@@ -41,7 +41,9 @@ struct Scene {
 /// rect (x=50) animated by a clip (x 100 -> 300 over 1..3 s).
 fn scene() -> Scene {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(7);
+    let all = store.authored().next_ids(8);
+    let page = all[0];
+    let ids = &all[1..];
     let key_ids = [ids[5], ids[6]];
     let (gauge, bar, rect, timeline, clip) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
     let rel = store.authored().next_relation_id();
@@ -71,9 +73,10 @@ fn scene() -> Scene {
         .apply(tx(
             "build",
             vec![
-                Op::Create { id: gauge, ty: ty("slider"), parent: None, order: next(), facets: vec![Transform2d::default().wrap(), Size::default().wrap(), sl.wrap()] },
-                Op::Create { id: bar, ty: ty("rect"), parent: None, order: next(), facets: vec![Transform2d::default().wrap(), s.wrap(), Fill::default().wrap()] },
-                Op::Create { id: rect, ty: ty("rect"), parent: None, order: next(), facets: vec![t.wrap(), Size::default().wrap()] },
+                crate::page::page_op(page, next()),
+                Op::Create { id: gauge, ty: ty("slider"), parent: Some(page), order: next(), facets: vec![Transform2d::default().wrap(), Size::default().wrap(), sl.wrap()] },
+                Op::Create { id: bar, ty: ty("rect"), parent: Some(page), order: next(), facets: vec![Transform2d::default().wrap(), s.wrap(), Fill::default().wrap()] },
+                Op::Create { id: rect, ty: ty("rect"), parent: Some(page), order: next(), facets: vec![t.wrap(), Size::default().wrap()] },
                 Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: next(), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: OrderKey::first(), facets: vec![timing.wrap(), c.wrap()] },
                 Op::Create { id: key_ids[0], ty: ty("key"), parent: Some(clip), order: OrderKey::first(), facets: vec![key(0.0, 100.0)] },

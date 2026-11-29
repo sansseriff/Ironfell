@@ -621,7 +621,9 @@ EDITS, inside <edit expect-version="N">  (N = the version you read)
     </group>
   A new node at the top of the edit goes in= a node you saw (or one this edit makes,
   written earlier, or a composition by name); after="#id" or first="true" places it,
-  default last; with no in= it is a root (a composition, a library). id="$a" names a
+  default last. Every shape lives in a page: with no in= a node is a root, and only
+  a composition, model, library, palette, timeline, narrative or let may be one;
+  a shape without in= is refused. id="$a" names a
   new node for the whole edit: any verb or binding may use $a where an id goes
   (h="{= $a.size.w * 2}"), before or after it is written. Leave id off a node
   nothing names. A bare $a in a binding is the value a let, port_spec, channel,

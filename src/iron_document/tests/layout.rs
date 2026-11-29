@@ -53,8 +53,9 @@ fn num(store: &Store, id: NodeId, leaf: &str) -> f64 {
 
 /// A group at (100, 50) laid out by `layout`, holding `kids` (type, facets).
 fn group(store: &mut Store, layout: Layout, kids: Vec<(&str, Vec<Facet>)>) -> (NodeId, Vec<NodeId>) {
+    let page = crate::page::page_of(store);
     let ids = store.authored().next_ids(1 + kids.len());
-    let mut ops = vec![Op::Create { id: ids[0], ty: ty("group"), parent: None, order: OrderKey::first(), facets: vec![at(100.0, 50.0), layout.wrap()] }];
+    let mut ops = vec![Op::Create { id: ids[0], ty: ty("group"), parent: Some(page), order: OrderKey::first(), facets: vec![at(100.0, 50.0), layout.wrap()] }];
     let mut order = OrderKey::first();
     for (i, (t, facets)) in kids.into_iter().enumerate() {
         ops.push(Op::Create { id: ids[i + 1], ty: ty(t), parent: Some(ids[0]), order: order.clone(), facets });
@@ -153,6 +154,7 @@ fn a_grid_places_rects_and_fill_takes_the_cell() {
 fn text_in_a_fixed_width_stack_wraps() {
     inter();
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let mut layout = stack(0.0, 0.0);
     layout.sizing_w = e("fixed");
     let ids = store.authored().next_ids(2);
@@ -164,7 +166,7 @@ fn text_in_a_fixed_width_stack_wraps() {
         .apply(tx(
             "card",
             vec![
-                Op::Create { id: ids[0], ty: ty("group"), parent: None, order: OrderKey::first(), facets: vec![at(0.0, 0.0), layout.wrap(), size.wrap()] },
+                Op::Create { id: ids[0], ty: ty("group"), parent: Some(page), order: OrderKey::first(), facets: vec![at(0.0, 0.0), layout.wrap(), size.wrap()] },
                 Op::Create { id: ids[1], ty: ty("text"), parent: Some(ids[0]), order: OrderKey::first(), facets: vec![at(0.0, 0.0), words("several words that cannot fit on one line"), Font::default().wrap(), fill.wrap()] },
             ],
         ))
@@ -179,9 +181,10 @@ fn text_in_a_fixed_width_stack_wraps() {
 #[test]
 fn add_auto_layout_keeps_the_arrangement_it_was_given() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(4);
     let comp = ids[0];
-    let mut ops = vec![Op::Create { id: comp, ty: ty("group"), parent: None, order: OrderKey::first(), facets: vec![] }];
+    let mut ops = vec![Op::Create { id: comp, ty: ty("group"), parent: Some(page), order: OrderKey::first(), facets: vec![] }];
     // Three 40-wide rects, 10 apart, top-aligned at y = 30, created out of
     // their left-to-right order.
     let mut order = OrderKey::first();

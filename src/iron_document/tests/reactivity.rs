@@ -1707,22 +1707,22 @@ fn reparenting_an_accumulator_into_an_observed_composition_starts_it() {
     assert!((acc(&store) - moved).abs() < 1e-6, "back in hidden $b: paused");
 }
 
-/// EN-8b: unpicturing a model entity (removing its `Figures` relation from a
-/// hidden composition) transitions its owner from `Entity(e)` to `Free` so it
-/// runs freely; undoing restores `Entity(e)` ownership and pauses it again.
+/// EN-18 (`demand.rs`): every entity is a unit. One pictured only on a
+/// hidden page sleeps, and still sleeps once unpictured (nothing shown
+/// shows it); pictured on the shown page, it runs; undone, it sleeps again.
 #[test]
-fn unpicturing_an_entity_transitions_its_owner_to_free() {
+fn an_entity_sleeps_unless_a_shown_page_pictures_it() {
     let mut store = Store::new();
     let plan = edit::plan(
         &store,
         r#"<edit>
-          <definition id="$def" name="d"/>
+          <library name="library"><definition id="$def" name="d"/></library>
           <model name="model">
             <entity id="$e" name="e" instance.def="$def">
               <accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/>
             </entity>
           </model>
-          <composition id="$a" name="a" dims="2d"><rect x="0" y="0" w="1" h="1"/></composition>
+          <composition id="$a" name="a" dims="2d"><rect id="$shown" x="0" y="0" w="1" h="1"/></composition>
           <composition id="$b" name="b" dims="2d"><rect id="$fig" x="0" y="0" w="1" h="1"/></composition>
           <link rel="figures" from="$fig" to="$e"/>
         </edit>"#,
@@ -1734,33 +1734,32 @@ fn unpicturing_an_entity_transitions_its_owner_to_free() {
     store.set_observe_all(false);
     store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     let acc = |s: &Store| s.resolved(n["$acc"], path("accumulate.value")).and_then(|v| v.as_f64()).unwrap();
-
-    // $e is pictured only in hidden $b, so its owner Entity($e) is paused.
     for k in 0..=5 {
         store.advance(k as f64 * 0.1);
     }
-    assert_eq!(acc(&store), 0.0, "pictured only in hidden $b: paused");
+    assert_eq!(acc(&store), 0.0, "pictured only in hidden $b: asleep");
 
-    // Unlink the Figures relation: $e becomes Free and runs immediately.
-    let fig_rel = store
-        .tree()
-        .relations()
-        .find(|r| r.rel == RelKind::Figures && r.from == n["$fig"] && r.to == n["$e"])
-        .expect("figures relation")
-        .id;
+    let fig_rel = store.tree().relations().find(|r| r.rel == RelKind::Figures && r.from == n["$fig"] && r.to == n["$e"]).expect("figures relation").id;
     store.apply(tx("unfigure", vec![Op::Unlink { id: fig_rel }])).unwrap();
     for k in 6..=11 {
         store.advance(k as f64 * 0.1);
     }
-    let free_val = acc(&store);
-    assert!(free_val > 4.0, "unpictured entity is Free and runs ({free_val})");
+    assert_eq!(acc(&store), 0.0, "unpictured: still asleep");
 
-    // Undo restores the Figures link to hidden $b, re-owning $e as Entity($e) and pausing it.
-    store.undo(1).unwrap().unwrap();
-    for k in 12..=20 {
+    let id = store.authored().next_relation_id();
+    let rel = Relation { id, from: n["$shown"], to: n["$e"], rel: RelKind::Figures, data: BTreeMap::new() };
+    store.apply(tx("figure on the shown page", vec![Op::Link { rel }])).unwrap();
+    for k in 12..=17 {
         store.advance(k as f64 * 0.1);
     }
-    assert!((acc(&store) - free_val).abs() < 1e-6, "re-pictured in hidden $b: paused again");
+    let awake = acc(&store);
+    assert!(awake > 4.0, "pictured on shown $a: runs ({awake})");
+
+    store.undo(1).unwrap().unwrap();
+    for k in 18..=24 {
+        store.advance(k as f64 * 0.1);
+    }
+    assert!((acc(&store) - awake).abs() < 0.2, "unpictured again: asleep ({awake} → {})", acc(&store));
 }
 
 /// EN-8c.0 (council 2026-11-24): switching a shown composition that holds an
@@ -1788,22 +1787,22 @@ fn a_shown_composition_switched_to_on_demand_stops_its_accumulator() {
 }
 
 /// EN-8c.0: a `Figures` link made and unmade in one transaction leaves its
-/// entity unpictured, so it stays `Free` and keeps stepping. Before, the
-/// owner index applied the removal first and the link after it.
+/// entity unpictured, so it keeps sleeping (EN-18: an unpictured entity is
+/// a unit nothing shows). Before, the owner index applied the removal first
+/// and the link after it.
 #[test]
-fn a_figures_link_made_and_unmade_in_one_transaction_leaves_the_entity_free() {
+fn a_figures_link_made_and_unmade_in_one_transaction_leaves_the_entity_asleep() {
     let mut store = Store::new();
     let plan = edit::plan(
         &store,
         r#"<edit>
-          <definition id="$def" name="d"/>
+          <library name="library"><definition id="$def" name="d"/></library>
           <model name="model">
             <entity id="$e" name="e" instance.def="$def">
               <accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/>
             </entity>
           </model>
-          <composition id="$a" name="a" dims="2d"><rect x="0" y="0" w="1" h="1"/></composition>
-          <composition id="$b" name="b" dims="2d"><rect id="$fig" x="0" y="0" w="1" h="1"/></composition>
+          <composition id="$a" name="a" dims="2d"><rect id="$fig" x="0" y="0" w="1" h="1"/></composition>
         </edit>"#,
         None,
     )
@@ -1816,33 +1815,32 @@ fn a_figures_link_made_and_unmade_in_one_transaction_leaves_the_entity_free() {
     for k in 0..=5 {
         store.advance(k as f64 * 0.1);
     }
-    let before = acc(&store);
-    assert!(before > 4.0, "unpictured: Free, running ({before})");
+    assert_eq!(acc(&store), 0.0, "unpictured: asleep");
     let id = store.authored().next_relation_id();
     let rel = Relation { id, from: n["$fig"], to: n["$e"], rel: RelKind::Figures, data: BTreeMap::new() };
     store.apply(tx("link and unlink", vec![Op::Link { rel }, Op::Unlink { id }])).unwrap();
     for k in 6..=11 {
         store.advance(k as f64 * 0.1);
     }
-    assert!(acc(&store) > before + 4.0, "still Free, still running ({})", acc(&store));
+    assert_eq!(acc(&store), 0.0, "still unpictured, still asleep");
 }
 
 /// EN-8c.0: undoing a move of a group into a new hidden composition deletes
-/// that composition and moves the group back to model space, where it is
-/// `Free` and runs. Before, the old owner was read from the tree after the
-/// undo, where the deleted composition no longer existed, so the group's
-/// accumulator stayed paused under a dead owner.
+/// that composition and moves the group back to the shown page, where it
+/// runs. Before, the old owner was read from the tree after the undo, where
+/// the deleted composition no longer existed, so the group's accumulator
+/// stayed paused under a dead owner.
 #[test]
-fn undoing_a_move_into_a_new_hidden_composition_frees_what_moved() {
+fn undoing_a_move_into_a_new_hidden_composition_wakes_what_moved() {
     let (mut store, _, _, n) = split(
-        r#"<composition id="$a" name="a" dims="2d"><rect x="0" y="0" w="1" h="1"/></composition>
-        <group id="$s" name="s"><accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/></group>"#,
+        r#"<composition id="$a" name="a" dims="2d"><rect x="0" y="0" w="1" h="1"/>
+        <group id="$s" name="s"><accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/></group></composition>"#,
     );
     let acc = |s: &Store| s.resolved(n["$acc"], path("accumulate.value")).and_then(|v| v.as_f64()).unwrap();
     for k in 0..=5 {
         store.advance(k as f64 * 0.1);
     }
-    assert!(acc(&store) > 4.0, "in model space: Free, running");
+    assert!(acc(&store) > 4.0, "in the shown page: running");
     let c = store.authored().next_id();
     let comp = Composition { dims: Slot::Const(Value::Enum("2d".into())), ..Default::default() }.wrap();
     let name = Name { text: Slot::Const(Value::Str("c".into())), ..Default::default() }.wrap();
@@ -1862,7 +1860,7 @@ fn undoing_a_move_into_a_new_hidden_composition_frees_what_moved() {
     for k in 11..=17 {
         store.advance(k as f64 * 0.1);
     }
-    assert!(acc(&store) > paused + 4.0, "moved back to model space: Free, running ({paused} → {})", acc(&store));
+    assert!(acc(&store) > paused + 4.0, "moved back to the shown page: running ({paused} → {})", acc(&store));
 }
 
 /// Council review of EN-8c: a bound rect moved from a hidden group into a
@@ -1979,7 +1977,7 @@ fn an_entity_pictured_only_on_demand_holds_still() {
     let mut store = Store::new();
     let plan = edit::plan(
         &store,
-        r#"<edit><definition id="$def" name="d"/>
+        r#"<edit><library name="library"><definition id="$def" name="d"/></library>
         <model name="model"><entity id="$e" instance.def="$def"><accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/></entity></model>
         <composition id="$shown" name="shown" dims="2d" run="on_demand"><rect id="$fig" w="1" h="1"/></composition></edit>"#,
         None,
@@ -2174,7 +2172,7 @@ fn an_on_demand_figure_reading_an_entity_does_not_run_it() {
     let mut store = Store::new();
     let plan = edit::plan(
         &store,
-        r#"<edit><definition id="$def" name="d"/>
+        r#"<edit><library name="library"><definition id="$def" name="d"/></library>
         <model name="model"><entity id="$e" instance.def="$def"><accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/></entity></model>
         <composition id="$shown" name="shown" dims="2d" run="on_demand"><rect id="$fig" x="{= $acc.accumulate.value}" w="1" h="1"/></composition></edit>"#,
         None,
@@ -2220,7 +2218,7 @@ fn reading_a_hidden_page_does_not_run_what_it_pictures() {
     let mut store = Store::new();
     let plan = edit::plan(
         &store,
-        r#"<edit><definition id="$def" name="d"/>
+        r#"<edit><library name="library"><definition id="$def" name="d"/></library>
         <model name="model"><entity id="$e" instance.def="$def"><accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/></entity></model>
         <composition id="$h" name="hidden" dims="2d"><rect id="$fig" w="1" h="1"/><rect id="$label" x="7" w="1" h="1"/></composition>
         <composition id="$s" name="shown" dims="2d"><rect id="$r" x="{= $label.transform2d.x}" w="1" h="1"/></composition></edit>"#,

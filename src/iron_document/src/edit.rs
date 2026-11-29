@@ -547,7 +547,16 @@ impl Planner<'_, '_> {
         for (verb, el) in &trees {
             let verb = *verb;
             let parent = match el.attr("in") {
-                None => None,
+                // Only a page, the model, the library, the palette, the
+                // timeline, a narrative or a document variable stands alone;
+                // a shape needs the 2D or 3D space of a page (`EN-18`).
+                None => match TypeId::lookup(&el.name) {
+                    Some(t) if !t.spec().may_be_root() => {
+                        let home = if el.name == "definition" { "a library: give in=\"#library\"" } else { "a page: give in=\"#page\" (a composition, or something in one)" };
+                        return Err(one(self, verb, format!("<{}> must go in {home}", el.name)));
+                    }
+                    _ => None,
+                },
                 Some(raw) if raw.starts_with('#') || raw.starts_with('$') => {
                     let p = self.node(raw).map_err(|e| one(self, verb, format!("in=\"{raw}\": {e}")))?;
                     if raw.starts_with('$') && !made.iter().any(|(op, _)| matches!(op, Op::Create { id, .. } if *id == p)) {

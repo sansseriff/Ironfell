@@ -198,23 +198,16 @@ pub fn chunk_hue(first: NodeId) -> [f32; 3] {
     [r + m, g + m, b + m]
 }
 
-/// What a panel draws, home by home: its composition, then for the viewer
-/// the loose 2D nodes.
+/// What a panel draws, home by home: its composition.
 pub fn panel_homes(view: &super::PanelView) -> Vec<Home> {
-    let mut out: Vec<Home> = view.composition.map(Home::Composition).into_iter().collect();
-    if view.loose {
-        out.push(Home::Loose);
-    }
-    out
+    view.composition.map(Home::Composition).into_iter().collect()
 }
 
-/// The roots a home's content hangs from: a composition's children, or the
-/// loose 2D roots.
+/// The roots a home's content hangs from: a composition's children.
 pub fn home_roots(doc: Tree<'_>, home: Home) -> Vec<NodeId> {
     match home {
         Home::Composition(c) => doc.children(c).to_vec(),
-        Home::Loose => nest::loose_roots(doc),
-        Home::Unknown => Vec::new(),
+        Home::Outside | Home::Unknown => Vec::new(),
     }
 }
 

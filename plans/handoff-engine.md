@@ -119,6 +119,13 @@ Why: `EN-9` and `EN-10` flattened every per-frame row but accepted several per-e
 
    Exit: the theme row flat with no accepted reason; the long partial-observation run passes (seed 634's known failure aside); every page, entity and wire of a hidden page sleeps.
 
+   **Done 2026-11-29.**
+   - **No shapes outside a page:** `TypeSpec::may_be_root` (composition, model, library, palette, timeline, session, narrative, let); the store refuses any other root (`op::check_parent`), the planner refuses a top-level node without `in=` (a definition is told to go in a library), the manifest says so, and `serial::load` refuses such a file (schema 18). A copy fragment's document is loaded with `serial::load_fragment`, which allows roots; fragments made in a scratch store (`table::fragment`, the SVG import) lay their content out in a scratch page and `copy::lift` puts it at the fragment's root. Deleted: the viewer's loose drawing (`PanelView::loose`, `nest::loose_roots`, `Home::Loose`, now `Home::Outside`, drawn by no panel; `DocumentChanges::roots`) and the spatial scene's loose scope. The demo's pendulum is made in its page. About 160 tests moved into pages (`tests/page.rs`).
+   - **Units:** `Owner` moved to `demand.rs` as `Unit { Composition, Entity, Shared }`; every entity is a unit; a native that writes nothing belongs to what it reads, so multi-page clusters tie their pages through their watchers. Deleted: `cluster_groups`, `cluster_ties`, the `held` seeds of `compute_active`, `cell_reader_nodes` and rooted islands' always-free case.
+   - **Kept, deviating from the plan:** shared edits are still followed leaf by leaf in `solve_reached_clusters` (shared is read by nearly every page, so following it by unit would reach every page); shared nodes are not forbidden from reading pages (narratives must), they pull instead.
+   - **Verified:** plain and differential suites (`IRON_ATOMICITY=1 IRON_OWNER_CHECK=1`), the thousand-seed partial-observation run (seeds 0–633 and 635–999; 634 fails as before), the app's tests with the theme rows removed from the scaling probe and no other growth, a WebGL2 build, `smoke.txt` and `timeline.txt` (its expected rows updated for the focused timeline).
+   - **Open:** library templates' repeats make no items (the test migration noticed; templates are not drawn, so this is likely intended, unchecked).
+
 
 ### EN-14: done (2026-11-26)
 

@@ -18,7 +18,8 @@ use std::fmt;
 
 /// The format's version. Only this one loads: there are no saved files
 /// from earlier versions to keep (decided 2026-11-02), so a format change
-/// bumps it and drops the old reader rather than migrating. Schema 17
+/// bumps it and drops the old reader rather than migrating. Schema 18
+/// refused shapes outside a page (`EN-18`); 17
 /// dropped `on.node` (an action listens on its parent, `EN-18`); 16 added
 /// flat persisted solver poses (`solved`, `Op::Solve`, EN-12); 15 added
 /// `layout.contain`; 14 permits a context on component templates; 13 added
@@ -28,7 +29,7 @@ use std::fmt;
 /// (background, grid); 9 named
 /// the scope in the header (scopes.md §3); 8 packed paths' outlines into
 /// `path.d`; history before that is in git.
-pub const SCHEMA: u64 = 17;
+pub const SCHEMA: u64 = 18;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError(pub String);
@@ -157,6 +158,16 @@ fn n_compact(v: &J) -> String {
 }
 
 pub fn load(text: &str) -> Result<Document, LoadError> {
+    load_with(text, true)
+}
+
+/// A copy fragment's document (`copy::Fragment`): what was copied stands at
+/// its root until a paste places it in a page.
+pub(crate) fn load_fragment(text: &str) -> Result<Document, LoadError> {
+    load_with(text, false)
+}
+
+fn load_with(text: &str, in_pages: bool) -> Result<Document, LoadError> {
     let root: J = serde_json::from_str(text).map_err(|e| LoadError(e.to_string()))?;
     let obj = root
         .as_object()
@@ -247,6 +258,9 @@ pub fn load(text: &str) -> Result<Document, LoadError> {
         );
     }
     for n in nodes.values() {
+        if in_pages && n.parent.is_none() && n.is_live() && !n.ty.spec().may_be_root() {
+            return Err(LoadError(format!("{} ({}) is outside every page", n.id, n.ty)));
+        }
         if let Some(p) = n.parent {
             let pn = nodes
                 .get(&p)

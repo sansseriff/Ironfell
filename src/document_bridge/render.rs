@@ -332,12 +332,12 @@ pub fn render_document_layer(
         // with it, so where it drew is counted.
         .then(|| changed.nodes.iter().filter(|&&n| doc.node(n).is_some()).map(|&n| nest::home(doc, n)).collect())
         .filter(|h: &std::collections::BTreeSet<nest::Home>| !h.contains(&nest::Home::Unknown));
-    let shows = |composition: Option<NodeId>, loose: bool| {
+    let shows = |composition: Option<NodeId>| {
         homes.as_ref().is_none_or(|homes| {
             let shown = nest::shown_compositions(doc, composition);
             homes.iter().any(|h| match h {
                 nest::Home::Composition(c) => shown.contains(c),
-                nest::Home::Loose => loose,
+                nest::Home::Outside => false,
                 nest::Home::Unknown => true,
             })
         })
@@ -357,9 +357,6 @@ pub fn render_document_layer(
         let shaped: Option<BTreeSet<nest::Home>> = (changed.structure && !changed.shaped.is_empty())
             .then(|| {
                 let mut homes: BTreeSet<nest::Home> = changed.shaped.iter().filter(|&&n| doc.node(n).is_some()).map(|&n| nest::home(doc, n)).collect();
-                if changed.roots {
-                    homes.insert(nest::Home::Loose);
-                }
                 // A template that changed shape: the homes showing it through
                 // a reference, whose cut knows which templates they show.
                 let templates: BTreeSet<NodeId> = changed.shaped.iter().filter_map(|&n| template_of(doc, n)).collect();
@@ -468,7 +465,7 @@ pub fn render_document_layer(
             // Screen-space backdrop precedes every content chunk; it is never
             // raster cached with document geometry or included in exports.
             panel_list.rebuild(|b| draw_backdrop(b, &store.0, view, clear.0, dpr.0));
-            let panel_shows = shows(view.composition, view.loose);
+            let panel_shows = shows(view.composition);
             if !panel_shows {
                 skipped += 1;
             }
@@ -562,7 +559,7 @@ pub fn render_document_layer(
     cx.highlights = Some(&highlights);
     for (mut plane_list, layer, vview, capture) in &mut plane_layers {
         cx.highlights = if capture { None } else { Some(&highlights) };
-        if !capture && !planes_only && !shows(Some(layer.source), false) {
+        if !capture && !planes_only && !shows(Some(layer.source)) {
             skipped += 1;
             continue;
         }

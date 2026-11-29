@@ -8,13 +8,14 @@ fn tx(ops: Vec<Op>) -> TransactionInput {
 fn num(v: f64) -> Slot { Slot::Const(Value::Number(v)) }
 fn fixture() -> (Store, NodeId, NodeId) {
     let mut s = Store::new();
+    let page = crate::page::page(&mut s);
     let ids = s.authored().next_ids(2);
     let [g, r] = [ids[0], ids[1]];
     let mut t = Transform2d::default();
     t.x = num(100.0); t.y = num(50.0); t.rot = num(std::f64::consts::FRAC_PI_2);
     let clip = GroupClip { w: num(120.0), h: num(80.0), radius: num(20.0), ..Default::default() };
     s.apply(tx(vec![
-        Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![t.wrap(), clip.wrap(), Appearance::default().wrap()] },
+        Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![t.wrap(), clip.wrap(), Appearance::default().wrap()] },
         Op::Create { id: r, ty: TypeId::lookup("rect").unwrap(), parent: Some(g), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), Size::default().wrap(), Fill::default().wrap(), Gradient::default().wrap()] },
     ])).unwrap();
     (s, g, r)

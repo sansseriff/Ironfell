@@ -3,5 +3,7 @@
 //! test's text measure partway through the run.
 
 mod layout;
+#[allow(dead_code)]
+mod page;
 mod table;
 mod text;

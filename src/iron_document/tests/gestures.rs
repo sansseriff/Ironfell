@@ -31,6 +31,7 @@ fn set(id: NodeId, p: &str, v: f64) -> Op {
 
 struct Scene {
     store: Store,
+    page: NodeId,
     group: NodeId,
     /// A free rect at (10, 20).
     a: NodeId,
@@ -47,8 +48,8 @@ struct Scene {
 
 fn scene() -> Scene {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(8);
-    let [group, a, other, slider, bar, p, q, link] = ids.try_into().unwrap();
+    let ids = store.authored().next_ids(9);
+    let [page, group, a, other, slider, bar, p, q, link] = ids.try_into().unwrap();
     let rels = store.authored().next_relation_ids(2);
     let mut key = OrderKey::first();
     let mut order = || {
@@ -87,7 +88,8 @@ fn scene() -> Scene {
             "scene",
             Actor::System,
             vec![
-                Op::Create { id: group, ty: ty("group"), parent: None, order: order(), facets: vec![Transform2d::default().wrap()] },
+                crate::page::page_op(page, order()),
+                Op::Create { id: group, ty: ty("group"), parent: Some(page), order: order(), facets: vec![Transform2d::default().wrap()] },
                 Op::Create { id: a, ty: ty("rect"), parent: Some(group), order: order(), facets: vec![at(10.0, 20.0), size(), Fill::default().wrap()] },
                 Op::Create { id: other, ty: ty("rect"), parent: Some(group), order: order(), facets: vec![at(300.0, 20.0), size(), Fill::default().wrap()] },
                 Op::Create { id: slider, ty: ty("slider"), parent: Some(group), order: order(), facets: vec![at(0.0, 200.0), sl.wrap()] },
@@ -100,7 +102,7 @@ fn scene() -> Scene {
             ],
         ))
         .unwrap();
-    Scene { store, group, a, other, slider, bar, p, q, link }
+    Scene { store, page, group, a, other, slider, bar, p, q, link }
 }
 
 /// Drag `id` by its origin to `to`, leaving the gesture open.
@@ -154,7 +156,7 @@ fn structural_and_binding_changes_cancel() {
     let cases: Vec<(&str, Box<dyn Fn(&Scene) -> Vec<Op>>)> = vec![
         ("delete", Box::new(|s: &Scene| vec![Op::Delete { id: s.a }])),
         ("delete parent", Box::new(|s: &Scene| vec![Op::Delete { id: s.group }])),
-        ("reparent", Box::new(|s: &Scene| vec![Op::Reparent { id: s.a, parent: None, order: OrderKey::first() }])),
+        ("reparent", Box::new(|s: &Scene| vec![Op::Reparent { id: s.a, parent: Some(s.page), order: OrderKey::first() }])),
         ("parent moves", Box::new(|s: &Scene| vec![set(s.group, "transform2d.x", 50.0)])),
         ("rebind", Box::new(|s: &Scene| vec![Op::Set { id: s.a, path: path("transform2d.y"), slot: Slot::Bound(Expr::parse(&format!("{}.transform2d.y", s.other)).unwrap()) }])),
         ("resize", Box::new(|s: &Scene| vec![set(s.a, "size.w", 40.0)])),

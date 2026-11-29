@@ -64,6 +64,7 @@ fn check(store: &Store) {
 
 struct Scene {
     store: Store,
+    page: NodeId,
     group: NodeId,
     rect: NodeId,
     circle: NodeId,
@@ -74,8 +75,8 @@ struct Scene {
 /// group { rect, circle, inner_group { mesh } }
 fn scene() -> Scene {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(5);
-    let (group, rect, circle, inner, mesh) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+    let ids = store.authored().next_ids(6);
+    let (page, group, rect, circle, inner, mesh) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
     let k0 = OrderKey::first();
     let k1 = OrderKey::after(&k0);
     let k2 = OrderKey::after(&k1);
@@ -85,10 +86,11 @@ fn scene() -> Scene {
         .apply(tx(
             "build scene",
             vec![
+                crate::page::page_op(page, k0.clone()),
                 Op::Create {
                     id: group,
                     ty: ty("group"),
-                    parent: None,
+                    parent: Some(page),
                     order: k0.clone(),
                     facets: vec![name.wrap()],
                 },
@@ -136,6 +138,7 @@ fn scene() -> Scene {
     check(&store);
     Scene {
         store,
+        page,
         group,
         rect,
         circle,
@@ -160,6 +163,7 @@ fn relation(store: &Store, from: NodeId, to: NodeId) -> Relation {
 fn every_op_kind_inverts_exactly() {
     let s = scene();
     let Scene {
+        page,
         group,
         rect,
         circle,
@@ -169,19 +173,22 @@ fn every_op_kind_inverts_exactly() {
     } = s;
     let mut store = s.store;
     // A clip and a relation so link/unlink have something to work on.
-    let clip = store.authored().next_id();
+    let [timeline, clip] = store.authored().next_ids(2).try_into().unwrap();
     let mut timing = Timing::default();
     timing.start = num(0.0);
     store
         .apply(tx(
             "add clip",
-            vec![Op::Create {
-                id: clip,
-                ty: ty("clip"),
-                parent: None,
-                order: OrderKey::first(),
-                facets: vec![timing.wrap(), facet::Clip::default().wrap()],
-            }],
+            vec![
+                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::first(), facets: vec![] },
+                Op::Create {
+                    id: clip,
+                    ty: ty("clip"),
+                    parent: Some(timeline),
+                    order: OrderKey::first(),
+                    facets: vec![timing.wrap(), facet::Clip::default().wrap()],
+                },
+            ],
         ))
         .unwrap();
     let rel = relation(&store, clip, mesh);
@@ -214,10 +221,10 @@ fn every_op_kind_inverts_exactly() {
             }],
         ),
         (
-            "reparent to root",
+            "reparent to the page",
             vec![Op::Reparent {
                 id: circle,
-                parent: None,
+                parent: Some(page),
                 order: OrderKey::first(),
             }],
         ),
@@ -262,7 +269,7 @@ fn every_op_kind_inverts_exactly() {
                 Op::Delete { id: inner },
                 Op::Reparent {
                     id: rect,
-                    parent: None,
+                    parent: Some(page),
                     order: OrderKey::first(),
                 },
             ],
@@ -382,13 +389,14 @@ fn replay_of_log_equals_snapshot_and_load_roundtrips() {
     // does not collide.
     let mut loaded = loaded;
     let id = loaded.authored().next_id();
+    let page = loaded.tree().roots()[0];
     loaded
         .apply(tx(
             "after load",
             vec![Op::Create {
                 id,
                 ty: ty("group"),
-                parent: None,
+                parent: Some(page),
                 order: OrderKey::first(),
                 facets: vec![],
             }],
@@ -502,7 +510,7 @@ fn structural_rules() {
             vec![Op::Create {
                 id: rect,
                 ty: ty("group"),
-                parent: None,
+                parent: Some(s.page),
                 order: OrderKey::first(),
                 facets: vec![],
             }],
@@ -558,7 +566,7 @@ fn structural_rules() {
     for n in [group, inner, rect] {
         assert_eq!(store.tree().node(n).unwrap().tombstoned, Some(v), "{n}");
     }
-    assert!(store.tree().roots().is_empty());
+    assert!(store.tree().children(s.page).is_empty());
     check(&store);
 
     // Undo brings the subtree back, parents before children.
@@ -621,16 +629,16 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         })
         .unwrap();
     assert!(
-        full.contains("<group id=\"#1\" name=\"scene\" count=\"3\">"),
+        full.contains("<group id=\"#2\" name=\"scene\" count=\"3\">"),
         "{full}"
     );
     assert!(
         full.contains(
-            "<rect id=\"#2\" x=\"0\" y=\"0\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"100\" h=\"100\""
+            "<rect id=\"#3\" x=\"0\" y=\"0\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"100\" h=\"100\""
         ),
         "{full}"
     );
-    assert!(full.contains("<mesh id=\"#5\" pos=\"0,0,0\""), "{full}");
+    assert!(full.contains("<mesh id=\"#6\" pos=\"0,0,0\""), "{full}");
     assert!(!full.contains("elided"));
 
     // Depth limit: the inner group is shown but its child is not, and that is marked.
@@ -638,11 +646,11 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         .view(&ViewQuery { connections: Vec::new(), omit_defaults: false, expand: Vec::new(), relation: Default::default(),
             scope: None,
             fidelity: Fidelity::Full,
-            depth: Some(1),
+            depth: Some(2),
         })
         .unwrap();
     assert!(
-        shallow.contains("<group id=\"#4\" count=\"1\" elided/>"),
+        shallow.contains("<group id=\"#5\" count=\"1\" elided/>"),
         "{shallow}"
     );
     assert!(!shallow.contains("<mesh"));
@@ -655,7 +663,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
             depth: None,
         })
         .unwrap();
-    assert!(skel.contains("<rect id=\"#2\"/>"), "{skel}");
+    assert!(skel.contains("<rect id=\"#3\"/>"), "{skel}");
     assert!(!skel.contains("x="));
 
     // Summary elides a big child list to two samples, and edits to hidden
@@ -707,17 +715,20 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
     );
 
     // Relations render as child elements on their source.
-    let clip = store.authored().next_id();
+    let [timeline, clip] = store.authored().next_ids(2).try_into().unwrap();
     store
         .apply(tx(
             "clip",
-            vec![Op::Create {
-                id: clip,
-                ty: ty("clip"),
-                parent: None,
-                order: OrderKey::after(&OrderKey::first()),
-                facets: vec![Timing::default().wrap(), facet::Clip::default().wrap()],
-            }],
+            vec![
+                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![] },
+                Op::Create {
+                    id: clip,
+                    ty: ty("clip"),
+                    parent: Some(timeline),
+                    order: OrderKey::first(),
+                    facets: vec![Timing::default().wrap(), facet::Clip::default().wrap()],
+                },
+            ],
         ))
         .unwrap();
     let rel = relation(&store, clip, rect);
@@ -729,7 +740,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
             depth: None,
         })
         .unwrap();
-    assert!(v.contains("<animates to=\"#2\" prop=\"opacity\"/>"), "{v}");
+    assert!(v.contains("<animates to=\"#3\" prop=\"opacity\"/>"), "{v}");
     assert_eq!(store.tree().relations_to(rect).count(), 1);
 
     // Views of tombstoned scopes are errors, not empty documents.
@@ -782,7 +793,7 @@ fn ops_and_transactions_roundtrip_through_json() {
     assert!(text.contains(r#""t":"create""#));
     assert!(text.contains(r#""ty":"rect""#));
     let op: Op =
-        serde_json::from_str(r##"{"t":"set","id":"#2","path":"transform2d.x","slot":12}"##)
+        serde_json::from_str(r##"{"t":"set","id":"#3","path":"transform2d.x","slot":12}"##)
             .unwrap();
     assert_eq!(
         op,
@@ -800,8 +811,8 @@ fn ops_and_transactions_roundtrip_through_json() {
 #[test]
 fn deleting_a_subtree_with_sibling_bindings_undoes() {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(3);
-    let (g, b, a) = (ids[0], ids[1], ids[2]);
+    let ids = store.authored().next_ids(4);
+    let (page, g, b, a) = (ids[0], ids[1], ids[2], ids[3]);
     let k0 = OrderKey::first();
     let k1 = OrderKey::after(&k0);
     let mut ta = Transform2d::default();
@@ -812,7 +823,8 @@ fn deleting_a_subtree_with_sibling_bindings_undoes() {
         .apply(tx(
             "scene",
             vec![
-                Op::Create { id: g, ty: ty("group"), parent: None, order: k0.clone(), facets: vec![Transform2d::default().wrap()] },
+                crate::page::page_op(page, k0.clone()),
+                Op::Create { id: g, ty: ty("group"), parent: Some(page), order: k0.clone(), facets: vec![Transform2d::default().wrap()] },
                 Op::Create { id: b, ty: ty("rect"), parent: Some(g), order: k1.clone(), facets: rect(Transform2d::default()) },
                 Op::Create { id: a, ty: ty("rect"), parent: Some(g), order: k0.clone(), facets: rect(ta) },
             ],

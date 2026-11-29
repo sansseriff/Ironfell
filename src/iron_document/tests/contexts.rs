@@ -11,7 +11,8 @@ fn tx(ops: Vec<Op>) -> TransactionInput {
 }
 
 fn table(store: &mut Store) -> NodeId {
-    table_in(store, None)
+    let page = crate::page::page(store);
+    table_in(store, Some(page))
 }
 
 fn table_in(store: &mut Store, parent: Option<NodeId>) -> NodeId {
@@ -276,11 +277,12 @@ fn a_tables_cells_navigate_as_a_grid() {
 #[test]
 fn a_stacks_items_navigate_as_a_list_and_alt_moves_one() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(4);
     let (g, items) = (ids[0], &ids[1..]);
     let mut layout = facet::Layout::default();
     layout.mode = Slot::Const(Value::Enum("stack_y".into()));
-    let mut ops = vec![Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), layout.wrap()] }];
+    let mut ops = vec![Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), layout.wrap()] }];
     let mut key = OrderKey::first();
     for &id in items {
         ops.push(Op::Create { id, ty: TypeId::lookup("rect").unwrap(), parent: Some(g), order: key.clone(), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap()] });
@@ -307,11 +309,12 @@ fn a_stacks_items_navigate_as_a_list_and_alt_moves_one() {
 #[test]
 fn a_previewed_order_lays_the_stack_out_and_floats_the_dragged_item() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(4);
     let (g, items) = (ids[0], &ids[1..]);
     let mut layout = facet::Layout::default();
     layout.mode = Slot::Const(Value::Enum("stack_y".into()));
-    let mut ops = vec![Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), layout.wrap()] }];
+    let mut ops = vec![Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), layout.wrap()] }];
     let mut key = OrderKey::first();
     for &id in items {
         let mut size = facet::Size::default();
@@ -341,11 +344,12 @@ fn a_stacks_items_glide_when_layout_moves_them_and_only_with_a_clock() {
     let build = |motion: bool| {
         let mut store = Store::new();
         store.set_motion(motion);
+        let page = crate::page::page(&mut store);
         let ids = store.authored().next_ids(4);
         let (g, items) = (ids[0], ids[1..].to_vec());
         let mut layout = facet::Layout::default();
         layout.mode = Slot::Const(Value::Enum("stack_y".into()));
-        let mut ops = vec![Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), layout.wrap()] }];
+        let mut ops = vec![Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), layout.wrap()] }];
         let mut key = OrderKey::first();
         for &id in &items {
             let mut size = facet::Size::default();
@@ -428,10 +432,11 @@ fn a_definitions_part_declares_its_drag_for_every_instance_and_drives_through_it
 #[test]
 fn interaction_state_drives_looks_only_and_rules_can_match_it() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let id = store.authored().next_id();
     let mut fill = facet::Fill::default();
     fill.opacity = Slot::Bound(Expr::parse(&format!("{id}.interaction.hovered ? 1 : 0.4")).unwrap());
-    store.apply(tx(vec![Op::Create { id, ty: TypeId::lookup("rect").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap(), fill.wrap(), facet::Interaction::default().wrap()] }])).unwrap();
+    store.apply(tx(vec![Op::Create { id, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap(), fill.wrap(), facet::Interaction::default().wrap()] }])).unwrap();
     let opacity = |s: &Store| s.resolved(id, "fill.opacity".parse().unwrap()).and_then(|v| v.as_f64()).unwrap();
     assert_eq!(opacity(&store), 0.4);
     // The host publishes the state: the look follows, the document does not change.
@@ -486,6 +491,7 @@ fn a_views_chrome_is_context_data_and_a_part_can_ask_for_its_handle() {
 #[test]
 fn typing_into_a_readout_edits_what_it_reads() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(3);
     let (s, cell, power) = (ids[0], ids[1], ids[2]);
     let mut slider = facet::Slider::default();
@@ -493,10 +499,10 @@ fn typing_into_a_readout_edits_what_it_reads() {
     let readout = |id: NodeId, e: String| {
         let mut t = facet::Text::default();
         t.content = Slot::Bound(Expr::parse(&e).unwrap());
-        Op::Create { id, ty: TypeId::lookup("text").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), t.wrap(), facet::Font::default().wrap()] }
+        Op::Create { id, ty: TypeId::lookup("text").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), t.wrap(), facet::Font::default().wrap()] }
     };
     store.apply(tx(vec![
-        Op::Create { id: s, ty: TypeId::lookup("slider").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), slider.wrap()] },
+        Op::Create { id: s, ty: TypeId::lookup("slider").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), slider.wrap()] },
         readout(cell, format!("fmt({s}.slider.value * 100, 0)")),
         readout(power, format!("fmt({s}.slider.value * 20 mW, \"mW\", 1)")),
     ])).unwrap();
@@ -516,14 +522,15 @@ fn typing_into_a_readout_edits_what_it_reads() {
 #[test]
 fn a_context_facet_names_a_containers_context() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(3);
     let (g, a, b) = (ids[0], ids[1], ids[2]);
     let mut named = facet::ContextOf::default();
     named.name = Slot::Const(Value::Str("palette".into()));
     store.apply(tx(vec![
-        Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), named.wrap()] },
+        Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), named.wrap()] },
         Op::Create { id: a, ty: TypeId::lookup("rect").unwrap(), parent: Some(g), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap()] },
-        Op::Create { id: b, ty: TypeId::lookup("rect").unwrap(), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap()] },
+        Op::Create { id: b, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: OrderKey::after(&OrderKey::first()), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap()] },
     ])).unwrap();
     let (ops, _) = contexts::put_ops(store.tree(), r#"<context name="palette"><rule match="children" affords.drag="none" affords.activate="toggle" affords.drives="appearance.opacity"/></context>"#).unwrap();
     store.apply(tx(ops)).unwrap();

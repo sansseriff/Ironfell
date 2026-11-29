@@ -191,8 +191,6 @@ pub struct DocumentChanges {
     /// The nodes whose structure changed: made, gone or moved, with their
     /// parents. Empty with `structure` set means anything may have (a load).
     pub shaped: BTreeSet<NodeId>,
-    /// The root list changed with them: the loose home is cut again.
-    pub roots: bool,
 }
 
 impl DocumentChanges {
@@ -268,16 +266,13 @@ impl GeometryRevision {
     }
 
     /// A stamp for what a 2D view shows: the revisions of the compositions
-    /// it draws (its own and what its embeds show, to any depth), loose
-    /// nodes for the viewer, and changes of unknown home. A change anywhere
+    /// it draws (its own and what its embeds show, to any depth), and
+    /// changes of unknown home. A change anywhere
     /// else, a Stats tick beside a large drawing, leaves it alone
     /// (render-cache.md §4.3).
     pub fn of_view(&self, doc: Tree<'_>, view: &PanelView) -> u64 {
         let get = |h: nest::Home| self.1.get(&h).copied().unwrap_or(0);
         let mut stamp = get(nest::Home::Unknown);
-        if view.loose {
-            stamp = stamp.wrapping_add(get(nest::Home::Loose));
-        }
         for c in nest::shown_compositions(doc, view.composition) {
             stamp = stamp.wrapping_add(get(nest::Home::Composition(c)));
         }
@@ -614,11 +609,9 @@ pub(crate) fn sync_document(
     let moved = inbox.take_reconcile();
     affected.extend(moved.nodes());
     let mut shaped: BTreeSet<NodeId> = moved.created.iter().chain(&moved.loaded).chain(&moved.unloaded).copied().collect();
-    let mut roots = moved.structure.iter().any(Option::is_none);
     for &(n, p) in moved.removed.iter().chain(&moved.moved) {
         shaped.insert(n);
         shaped.extend(p);
-        roots |= p.is_none();
     }
     shaped.extend(moved.structure.iter().flatten().copied());
     structure |= moved.structural();
@@ -653,7 +646,6 @@ pub(crate) fn sync_document(
         changes.structure = true;
     } else if !changes.structure || !changes.shaped.is_empty() {
         changes.shaped.extend(shaped);
-        changes.roots |= roots;
         changes.structure |= structure;
     }
 }

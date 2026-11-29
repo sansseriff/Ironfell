@@ -1,12 +1,8 @@
 //! Composition clocks and incremental owner index (`EN-8b`, PT-1.2,
 //! reactive-engine.md §10.1).
 //!
-//! Every live node belongs to one `Owner`:
-//! - `Owner::Composition(c)` — a composition and everything drawn under it.
-//! - `Owner::Entity(e)` — a model entity pictured by at least one composition
-//!   via `RelKind::Figures` (and everything under it outside compositions).
-//! - `Owner::Free` — anything outside every composition and pictured entity
-//!   (timeline, loose roots, unpictured model entities, rooted network islands).
+//! Every live node belongs to one `Unit` (`demand.rs`): its page, else its
+//! nearest entity, else it is shared.
 //!
 //! `OwnerIndex` maintains per-owner runtime node membership and cross-owner
 //! reactive read counts incrementally, so computing `ActiveOwners` and applying
@@ -14,6 +10,7 @@
 //! and never scans hidden compositions or their descendants.
 
 use crate::composition::{self, RunMode};
+use crate::demand::Unit;
 use crate::document::RelKind;
 use crate::expr::Leaf;
 use crate::facet::FacetKind;
@@ -22,25 +19,6 @@ use crate::id::{NodeId, RelationId};
 use crate::registry::TypeId;
 use crate::tree::Tree;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-
-/// Ownership partition of live nodes for clock gating and demand activation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Owner {
-    Composition(NodeId),
-    Entity(NodeId),
-    Free,
-}
-
-impl Owner {
-    /// The clock key for this owner, if it has a pausable clock (`Free` always
-    /// reads presentation time).
-    pub(crate) fn clock_key(self) -> Option<NodeId> {
-        match self {
-            Owner::Composition(c) | Owner::Entity(c) => Some(c),
-            Owner::Free => None,
-        }
-    }
-}
 
 /// Delta-maintained composition and pictured-entity clocks (`EN-8b`).
 #[derive(Clone, Debug, Default)]
@@ -111,16 +89,16 @@ impl Clocks {
 pub(crate) struct RootRuntime {
     /// The root, if it is a live composition, and its run mode.
     pub(crate) compositions: BTreeMap<NodeId, RunMode>,
-    pub(crate) traces: BTreeMap<NodeId, Owner>,
-    pub(crate) accs: BTreeMap<NodeId, Owner>,
+    pub(crate) traces: BTreeMap<NodeId, Unit>,
+    pub(crate) accs: BTreeMap<NodeId, Unit>,
     pub(crate) queries: BTreeSet<NodeId>,
-    pub(crate) entities: BTreeMap<NodeId, Owner>,
+    pub(crate) entities: BTreeMap<NodeId, Unit>,
     /// Entities under the root that live `Figures` picture, and the
     /// compositions picturing each.
     pub(crate) pictured: BTreeMap<NodeId, BTreeSet<NodeId>>,
     /// `Animates` from live clips under the root: clip, target, and the
     /// target's owner.
-    pub(crate) animates: BTreeMap<RelationId, (NodeId, NodeId, Owner)>,
+    pub(crate) animates: BTreeMap<RelationId, (NodeId, NodeId, Unit)>,
 }
 
 impl RootRuntime {
@@ -144,9 +122,10 @@ fn pictured_in(doc: Tree<'_>, n: NodeId) -> BTreeSet<NodeId> {
 }
 
 /// `n`'s owner, read through `doc` so a recording tree notes what decides it:
-/// its composition root, else its nearest pictured ancestor, else `Free`.
-fn owner_through(doc: Tree<'_>, n: NodeId) -> Owner {
+/// its composition root, else its nearest entity, else shared.
+fn owner_through(doc: Tree<'_>, n: NodeId) -> Unit {
     let comp_ty = TypeId::lookup("composition").expect("registered");
+    let entity_ty = TypeId::lookup("entity").expect("registered");
     let mut chain: Vec<NodeId> = Vec::new();
     let mut top = None;
     let mut cur = Some(n);
@@ -156,17 +135,17 @@ fn owner_through(doc: Tree<'_>, n: NodeId) -> Owner {
         cur = x.parent;
     }
     if top == Some(comp_ty) {
-        return Owner::Composition(*chain.last().expect("a live node"));
+        return Unit::Composition(*chain.last().expect("a live node"));
     }
     for &a in &chain {
         if doc.live(a).is_some_and(|x| x.ty == comp_ty) {
-            return Owner::Composition(a);
+            return Unit::Composition(a);
         }
-        if !pictured_in(doc, a).is_empty() {
-            return Owner::Entity(a);
+        if doc.live(a).is_some_and(|x| x.ty == entity_ty) {
+            return Unit::Entity(a);
         }
     }
-    Owner::Free
+    Unit::Shared
 }
 
 /// `root`'s summary, read only through `doc` (a recording `Tree` in the
@@ -183,7 +162,7 @@ pub(crate) fn root_runtime(doc: Tree<'_>, root: NodeId) -> RootRuntime {
     if comp {
         out.compositions.insert(root, composition::run_mode(doc, root));
     }
-    let owner = |n: NodeId| if comp { Owner::Composition(root) } else { owner_through(doc, n) };
+    let owner = |n: NodeId| if comp { Unit::Composition(root) } else { owner_through(doc, n) };
     for n in doc.nodes_with_in(root, FacetKind::Trace).into_iter().filter(|&n| doc.is_live(n)) {
         out.traces.insert(n, owner(n));
     }
@@ -214,9 +193,9 @@ pub(crate) fn root_runtime(doc: Tree<'_>, root: NodeId) -> RootRuntime {
 pub(crate) struct RuntimeDiff {
     /// Traces, accumulators and entities that appeared or changed owner
     /// (`Some`), or are gone (`None`).
-    pub(crate) traces: Vec<(NodeId, Option<Owner>)>,
-    pub(crate) accs: Vec<(NodeId, Option<Owner>)>,
-    pub(crate) entities: Vec<(NodeId, Option<Owner>)>,
+    pub(crate) traces: Vec<(NodeId, Option<Unit>)>,
+    pub(crate) accs: Vec<(NodeId, Option<Unit>)>,
+    pub(crate) entities: Vec<(NodeId, Option<Unit>)>,
     pub(crate) queries_added: Vec<NodeId>,
     pub(crate) queries_gone: Vec<NodeId>,
     /// Clips whose targets changed.
@@ -224,8 +203,8 @@ pub(crate) struct RuntimeDiff {
     /// What decides the active set changed: compositions, run modes,
     /// compositions holding accumulators, `Figures`.
     pub(crate) gate: bool,
-    pub(crate) new_owners: Vec<Owner>,
-    pub(crate) gone_owners: Vec<Owner>,
+    pub(crate) new_owners: Vec<Unit>,
+    pub(crate) gone_owners: Vec<Unit>,
     /// Entities that became or stopped being pictured: their subtrees
     /// changed owner.
     pub(crate) reowned: Vec<NodeId>,
@@ -247,38 +226,38 @@ pub(crate) struct OwnerIndex {
     pub(crate) figures_of_comp: BTreeMap<NodeId, BTreeSet<NodeId>>,
 
     /// Per-owner live `Trace` nodes and reverse owner lookup.
-    pub(crate) traces_by_owner: BTreeMap<Owner, BTreeSet<NodeId>>,
-    pub(crate) trace_owner: HashMap<NodeId, Owner>,
+    pub(crate) traces_by_owner: BTreeMap<Unit, BTreeSet<NodeId>>,
+    pub(crate) trace_owner: HashMap<NodeId, Unit>,
     /// Per-owner live `Accumulate` nodes and reverse owner lookup.
-    pub(crate) accs_by_owner: BTreeMap<Owner, BTreeSet<NodeId>>,
-    pub(crate) acc_owner: HashMap<NodeId, Owner>,
+    pub(crate) accs_by_owner: BTreeMap<Unit, BTreeSet<NodeId>>,
+    pub(crate) acc_owner: HashMap<NodeId, Unit>,
     /// Every live `Query` node.
     pub(crate) live_queries: BTreeSet<NodeId>,
     /// Per-owner live `entity` nodes and reverse owner lookup (for machines).
-    pub(crate) entities_by_owner: BTreeMap<Owner, BTreeSet<NodeId>>,
-    pub(crate) entity_owner: HashMap<NodeId, Owner>,
+    pub(crate) entities_by_owner: BTreeMap<Unit, BTreeSet<NodeId>>,
+    pub(crate) entity_owner: HashMap<NodeId, Unit>,
 
     /// Per-owner clips (`owner -> { clip -> target_edge_count }`), reverse
     /// `clip -> { owner -> target_edge_count }`, and `target -> { Animates }`.
-    pub(crate) clips_by_owner: BTreeMap<Owner, BTreeMap<NodeId, usize>>,
-    pub(crate) clip_targets: BTreeMap<NodeId, BTreeMap<Owner, usize>>,
+    pub(crate) clips_by_owner: BTreeMap<Unit, BTreeMap<NodeId, usize>>,
+    pub(crate) clip_targets: BTreeMap<NodeId, BTreeMap<Unit, usize>>,
     pub(crate) animates_on_target: HashMap<NodeId, BTreeSet<RelationId>>,
 
     /// Cross-owner reactive edges per cell: only cells with >= 1 cross-owner
     /// read are stored here (`(reader_owner, src_owner)` pairs with `reader != src`).
-    cell_cross_edges: HashMap<CellId, Vec<(Owner, Owner)>>,
+    cell_cross_edges: HashMap<CellId, Vec<(Unit, Unit)>>,
     /// Aggregated refcounted cross-owner read graph:
     /// `reader_owner -> { src_owner -> count }`. If `reader_owner` is active,
     /// every `src_owner` it reads must also be active.
-    read_by: BTreeMap<Owner, BTreeMap<Owner, usize>>,
+    read_by: BTreeMap<Unit, BTreeMap<Unit, usize>>,
     /// The same reads the other way, `src_owner -> { reader_owner -> count }`:
     /// which owners an edit to `src` may reach
     /// (`EN-18`: a resting page holding constraints is solved by the
     /// transaction that reaches it).
-    readers_of: BTreeMap<Owner, BTreeMap<Owner, usize>>,
+    readers_of: BTreeMap<Unit, BTreeMap<Unit, usize>>,
 }
 
-fn move_member(by_owner: &mut BTreeMap<Owner, BTreeSet<NodeId>>, of: &mut HashMap<NodeId, Owner>, n: NodeId, to: Option<Owner>) {
+fn move_member(by_owner: &mut BTreeMap<Unit, BTreeSet<NodeId>>, of: &mut HashMap<NodeId, Unit>, n: NodeId, to: Option<Unit>) {
     if let Some(old) = of.remove(&n)
         && let Some(set) = by_owner.get_mut(&old)
     {
@@ -323,7 +302,7 @@ impl OwnerIndex {
             match now {
                 Some(m) => {
                     if self.compositions.insert(c) {
-                        d.new_owners.push(Owner::Composition(c));
+                        d.new_owners.push(Unit::Composition(c));
                     }
                     if *m == RunMode::Always {
                         self.run_always.insert(c);
@@ -334,7 +313,7 @@ impl OwnerIndex {
                 None => {
                     self.compositions.remove(&c);
                     self.run_always.remove(&c);
-                    d.gone_owners.push(Owner::Composition(c));
+                    d.gone_owners.push(Unit::Composition(c));
                 }
             }
         }
@@ -356,9 +335,21 @@ impl OwnerIndex {
         }
         for n in keys(&old.entities, &new.entities) {
             let now = new.entities.get(&n).copied();
-            if old.entities.get(&n).copied() != now {
+            let was = old.entities.get(&n).copied();
+            if was != now {
                 move_member(&mut self.entities_by_owner, &mut self.entity_owner, n, now);
                 d.entities.push((n, now));
+                // Every entity outside a page is a unit of its own.
+                let unit = Some(Unit::Entity(n));
+                if (was == unit) != (now == unit) {
+                    d.gate = true;
+                    if now == unit {
+                        d.new_owners.push(Unit::Entity(n));
+                    } else {
+                        d.gone_owners.push(Unit::Entity(n));
+                    }
+                    d.reowned.push(n);
+                }
             }
         }
         for &q in old.queries.difference(&new.queries) {
@@ -389,14 +380,8 @@ impl OwnerIndex {
             }
             if now.is_empty() {
                 self.pictured_by.remove(&e);
-                d.gone_owners.push(Owner::Entity(e));
-                d.reowned.push(e);
             } else {
                 self.pictured_by.insert(e, now.clone());
-                if was.is_empty() {
-                    d.new_owners.push(Owner::Entity(e));
-                    d.reowned.push(e);
-                }
             }
         }
         let rels: BTreeSet<RelationId> = old.animates.keys().chain(new.animates.keys()).copied().collect();
@@ -460,45 +445,51 @@ impl OwnerIndex {
 
     /// O(1) ownership lookup for a live node (via `root_of` for compositions,
     /// and a short parent walk outside compositions for pictured entities).
-    pub(crate) fn owner_of(&self, doc: Tree<'_>, node: NodeId) -> Owner {
+    pub(crate) fn owner_of(&self, doc: Tree<'_>, node: NodeId) -> Unit {
         if let Some(root) = doc.root_of(node)
             && self.compositions.contains(&root)
         {
-            return Owner::Composition(root);
+            return Unit::Composition(root);
         }
-        if self.pictured_by.is_empty() && self.compositions.is_empty() {
-            return Owner::Free;
+        if self.entity_owner.is_empty() && self.compositions.is_empty() {
+            return Unit::Shared;
         }
-        let comp_ty = TypeId::lookup("composition").expect("registered");
+        let (comp_ty, entity_ty) = (TypeId::lookup("composition").expect("registered"), TypeId::lookup("entity").expect("registered"));
         let mut cur = Some(node);
         while let Some(n) = cur.and_then(|c| doc.live(c)) {
             if n.ty == comp_ty {
-                return Owner::Composition(n.id);
+                return Unit::Composition(n.id);
             }
-            if self.pictured_by.contains_key(&n.id) {
-                return Owner::Entity(n.id);
+            if n.ty == entity_ty {
+                return Unit::Entity(n.id);
             }
             cur = n.parent;
         }
-        Owner::Free
+        Unit::Shared
     }
 
-    /// Every currently-pausable clock key (live compositions + pictured
-    /// entities). Used only on the `observe_all: true -> false` mode switch.
+    /// Every currently-pausable clock key (live compositions and entities
+    /// outside them). Used only on the `observe_all: true -> false` mode switch.
     pub(crate) fn all_clock_keys(&self) -> Vec<NodeId> {
-        self.compositions.iter().chain(self.pictured_by.keys()).copied().collect()
+        self.all_units().filter_map(Unit::clock_key).collect()
+    }
+
+    /// Every unit: live compositions and entities outside them.
+    pub(crate) fn all_units(&self) -> impl Iterator<Item = Unit> + '_ {
+        let entities = self.entities_by_owner.keys().copied().filter(|u| matches!(u, Unit::Entity(_)));
+        self.compositions.iter().map(|&c| Unit::Composition(c)).chain(entities)
     }
 
     /// Whether clip `c` animates at least one target whose owner is active.
-    pub(crate) fn clip_is_active(&self, clip: NodeId, active: &BTreeSet<Owner>) -> bool {
+    pub(crate) fn clip_is_active(&self, clip: NodeId, active: &BTreeSet<Unit>) -> bool {
         self.clip_targets.get(&clip).is_some_and(|owners| owners.keys().any(|o| active.contains(o)))
     }
 
     /// The owners that read `srcs`, directly or through others that do, and
     /// `srcs` themselves (`EN-18`).
-    pub(crate) fn reached_from(&self, srcs: impl IntoIterator<Item = Owner>) -> BTreeSet<Owner> {
-        let mut seen: BTreeSet<Owner> = BTreeSet::new();
-        let mut stack: Vec<Owner> = srcs.into_iter().collect();
+    pub(crate) fn reached_from(&self, srcs: impl IntoIterator<Item = Unit>) -> BTreeSet<Unit> {
+        let mut seen: BTreeSet<Unit> = BTreeSet::new();
+        let mut stack: Vec<Unit> = srcs.into_iter().collect();
         while let Some(o) = stack.pop() {
             if seen.insert(o) {
                 stack.extend(self.readers_of.get(&o).into_iter().flat_map(|m| m.keys().copied()));
@@ -567,25 +558,22 @@ impl OwnerIndex {
         if !reactive.cell_exists(cell) {
             return topology_changed;
         }
-        let (reader_nodes, always_free) = reactive.cell_reader_nodes(cell);
-        let mut reader_owners: Vec<Owner> = Vec::with_capacity(reader_nodes.len() + usize::from(always_free));
-        if always_free {
-            reader_owners.push(Owner::Free);
-        }
-        for n in reader_nodes {
+        // What a shared cell reads keeps nothing awake (`demand.rs`, rule 1).
+        let mut reader_owners: Vec<Unit> = Vec::new();
+        for n in reactive.cell_nodes(cell) {
             let o = self.owner_of(doc, n);
-            if !reader_owners.contains(&o) {
+            if o != Unit::Shared && !reader_owners.contains(&o) {
                 reader_owners.push(o);
             }
         }
         let reads = reactive.cell_read_leaves(cell);
-        let mut new_edges: Vec<(Owner, Owner)> = Vec::new();
+        let mut new_edges: Vec<(Unit, Unit)> = Vec::new();
         for l in reads {
             let src = self.owner_of(doc, l.node);
-            if src == Owner::Free {
-                // `Free` is always active, so cross-edges into `Free` never
-                // activate anything new; nearly every page reads it (the
-                // palette), so an edit there is followed by leaf, not owner.
+            if src == Unit::Shared {
+                // Shared is always evaluated, so a read of it wakes nothing;
+                // nearly every page reads it (the palette), so an edit there
+                // is followed by leaf, not unit.
                 continue;
             }
             for &reader in &reader_owners {
@@ -614,14 +602,13 @@ impl OwnerIndex {
     /// never scanning hidden compositions. Without `demand`, the owners whose clocks
     /// run. With it, the owners whose cells are evaluated (`EN-8c`): every shown
     /// composition counts, `on_demand` or not (what is shown is evaluated even while
-    /// its clock holds), and `held` owners seed it too.
-    pub(crate) fn compute_active(&self, doc: Tree<'_>, observed: &[NodeId], held: &[Owner], demand: bool) -> BTreeSet<Owner> {
-        let mut active: BTreeSet<Owner> = BTreeSet::new();
-        let mut queue: VecDeque<Owner> = VecDeque::new();
+    /// its clock holds).
+    pub(crate) fn compute_active(&self, doc: Tree<'_>, observed: &[NodeId], demand: bool) -> BTreeSet<Unit> {
+        let mut active: BTreeSet<Unit> = BTreeSet::new();
+        let mut queue: VecDeque<Unit> = VecDeque::new();
 
-        // `Owner::Free` always runs (timeline, loose roots, unpictured entities, rooted islands).
-        active.insert(Owner::Free);
-        queue.push_back(Owner::Free);
+        // Shared nodes are always evaluated; they read no unit awake.
+        active.insert(Unit::Shared);
 
         // Shown compositions; for clocks, only those an open path reaches.
         // What an `on_demand` composition is the only window onto pauses
@@ -632,7 +619,7 @@ impl OwnerIndex {
         let open = if demand { BTreeSet::new() } else { composition::reach(doc, observed, &shown).running };
         for c in shown {
             if demand || open.contains(&c) {
-                let o = Owner::Composition(c);
+                let o = Unit::Composition(c);
                 if active.insert(o) {
                     queue.push_back(o);
                 }
@@ -643,12 +630,7 @@ impl OwnerIndex {
         // and what runs is evaluated: their steppers, items and machines
         // read their own cells.
         for &c in &self.run_always {
-            let o = Owner::Composition(c);
-            if active.insert(o) {
-                queue.push_back(o);
-            }
-        }
-        for &o in held {
+            let o = Unit::Composition(c);
             if active.insert(o) {
                 queue.push_back(o);
             }
@@ -660,12 +642,12 @@ impl OwnerIndex {
             // What a composition pictures runs with it only where it is
             // seen: on an open path or run always, never one reached only
             // because something reads it (council round 3 of EN-8c).
-            if let Owner::Composition(c) = owner
+            if let Unit::Composition(c) = owner
                 && (demand || open.contains(&c) || self.run_always.contains(&c))
                 && let Some(entities) = self.figures_of_comp.get(&c)
             {
                 for &e in entities {
-                    let eo = Owner::Entity(e);
+                    let eo = Unit::Entity(e);
                     if active.insert(eo) {
                         queue.push_back(eo);
                     }

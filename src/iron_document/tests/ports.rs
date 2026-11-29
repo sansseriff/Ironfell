@@ -226,14 +226,15 @@ fn connections_must_join_one_kind_one_way_once() {
 /// temperature, heat summing to zero) and each part's behaviour equation
 /// are solved together: the heater sits at 303.15 K and 5 W flows.
 /// A thermal library (a heater, a link, an ambient) and a model, as
-/// definitions: `(store, model, [heater, link, ambient])`.
+/// definitions, and a page for their figures: `(store, model, [heater,
+/// link, ambient])`.
 fn thermal() -> (Store, NodeId, [NodeId; 3]) {
     use iron_document::facet::Equation;
     let mut store = Store::new();
     let q = |s: &str| Value::parse_quantity(s).unwrap();
     let k = |n: u32| (0..n).fold(OrderKey::first(), |k, _| OrderKey::after(&k));
-    let ids = store.authored().next_ids(19);
-    let [library, model, heater, power, h_out, h_eq, h_t, link, r, l_a, l_b, l_eq1, l_eq2, l_t, ambient, t, a_p, a_eq, a_t] = ids.try_into().unwrap();
+    let ids = store.authored().next_ids(20);
+    let [library, page, model, heater, power, h_out, h_eq, h_t, link, r, l_a, l_b, l_eq1, l_eq2, l_t, ambient, t, a_p, a_eq, a_t] = ids.try_into().unwrap();
     let param = |id, parent, order, name: &str, v: Value| {
         let mut p = Port::default();
         p.kind = Slot::Const(Value::Str("value".into()));
@@ -259,6 +260,7 @@ fn thermal() -> (Store, NodeId, [NodeId; 3]) {
             "thermal library",
             vec![
                 Op::Create { id: library, ty: ty("library"), parent: None, order: k(0), facets: vec![named("library")] },
+                crate::page::page_op(page, k(2)),
                 Op::Create { id: model, ty: ty("model"), parent: None, order: k(1), facets: vec![named("model")] },
                 def(heater, "heater", k(0)),
                 param(power, heater, k(0), "power", q("5 W")),
@@ -283,10 +285,11 @@ fn thermal() -> (Store, NodeId, [NodeId; 3]) {
     (store, model, [heater, link, ambient])
 }
 
-/// An instance of `def` in `model`, by its entity.
+/// An instance of `def` in `model`, by its entity, pictured in the page.
 fn place(store: &mut Store, model: NodeId, def: NodeId, name: &str) -> NodeId {
     let after = store.tree().children(model).last().map(|&c| store.tree().live(c).unwrap().order.clone());
-    let place = Placement { entity_parent: Some(model), entity_after: after, figure_parent: None, figure_after: None };
+    let page = store.tree().roots().iter().copied().find(|&r| store.tree().live(r).is_some_and(|n| n.ty == ty("composition")));
+    let place = Placement { entity_parent: Some(model), entity_after: after, figure_parent: page, figure_after: None };
     let (e, ops) = definition::instantiate(store.tree(), def, "cartoon", name, &place).unwrap();
     store.apply(tx(name, ops)).unwrap();
     e

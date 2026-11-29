@@ -38,8 +38,6 @@ const SCALING: &[(&str, &str, &str)] = &[
     ("save (canary)", "allocations", "canary: must always grow"),
     ("save (canary)", "bytes", "canary: must always grow"),
     ("save (canary)", "relations", "canary: must always grow"),
-    ("theme", "allocations", "accepted until decided (EN-18): circuit network islands are rooted (always run, owned by Free), so pages with circuits stay awake and a theme switch recolours them; constraint pages now rest"),
-    ("theme", "bytes", "accepted until decided (EN-18): circuit network islands are rooted (always run, owned by Free), so pages with circuits stay awake and a theme switch recolours them; constraint pages now rest"),
     ("walk (canary)", "allocations", "canary: must always grow"),
     ("walk (canary)", "bytes", "canary: must always grow"),
     ("walk (canary)", "descendants", "canary: must always grow"),

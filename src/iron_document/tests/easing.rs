@@ -122,6 +122,7 @@ fn trim_mode_treats_pieces_together_or_in_turn() {
 #[test]
 fn a_key_eases_with_easy_ease() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(5);
     let (dot, timeline, clip, k0, k1) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
     let key = |t: f64, v: f64, easing: &str| {
@@ -135,7 +136,7 @@ fn a_key_eases_with_easy_ease() {
     c.prop = Slot::Const(Value::Str("transform2d.x".into()));
     let first = OrderKey::first();
     let ops = vec![
-        Op::Create { id: dot, ty: TypeId::lookup("rect").unwrap(), parent: None, order: first.clone(), facets: vec![Transform2d::default().wrap(), facet::Size::default().wrap()] },
+        Op::Create { id: dot, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: first.clone(), facets: vec![Transform2d::default().wrap(), facet::Size::default().wrap()] },
         Op::Create { id: timeline, ty: TypeId::lookup("timeline").unwrap(), parent: None, order: OrderKey::after(&first), facets: vec![] },
         Op::Create { id: clip, ty: TypeId::lookup("clip").unwrap(), parent: Some(timeline), order: first.clone(), facets: vec![Timing::default().wrap(), c.wrap()] },
         Op::Create { id: k0, ty: TypeId::lookup("key").unwrap(), parent: Some(clip), order: first.clone(), facets: vec![key(0.0, 0.0, "easy_ease")] },

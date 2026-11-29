@@ -10,13 +10,15 @@ fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {
     TransactionInput { label: label.into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }
 }
 
-fn rect(store: &Store, n: usize) -> (Vec<NodeId>, Vec<Op>) {
+/// `n` rects in the page (made first if there is none).
+fn rect(store: &mut Store, n: usize) -> (Vec<NodeId>, Vec<Op>) {
+    let page = crate::page::page_of(store);
     let ids = store.authored().next_ids(n);
     let mut key = OrderKey::first();
     let ops = ids
         .iter()
         .map(|&id| {
-            let op = Op::Create { id, ty: TypeId::lookup("rect").unwrap(), parent: None, order: key.clone(), facets: vec![Transform2d::default().wrap(), Size::default().wrap()] };
+            let op = Op::Create { id, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: key.clone(), facets: vec![Transform2d::default().wrap(), Size::default().wrap()] };
             key = OrderKey::after(&key);
             op
         })
@@ -31,7 +33,7 @@ fn reached(panel: &str) -> BTreeMap<String, Value> {
 #[test]
 fn the_selection_lives_in_the_session_and_nowhere_else() {
     let mut store = Store::new();
-    let (ids, ops) = rect(&store, 2);
+    let (ids, ops) = rect(&mut store, 2);
     store.apply(tx("two rects", ops)).unwrap();
     let saved = store.save();
     let version = store.authored().version();
@@ -52,7 +54,7 @@ fn the_selection_lives_in_the_session_and_nowhere_else() {
     assert!(store.session_version() > 0);
 
     // A content transaction keeps the selection; undoing it does too.
-    let (more, ops) = rect(&store, 1);
+    let (more, ops) = rect(&mut store, 1);
     assert_eq!(more[0], next, "session ids did not take content ids");
     store.apply(tx("third", ops)).unwrap();
     store.undo(0).unwrap().unwrap();
@@ -73,7 +75,7 @@ fn the_selection_lives_in_the_session_and_nowhere_else() {
 #[test]
 fn content_ops_are_refused_as_session_ops() {
     let mut store = Store::new();
-    let (ids, ops) = rect(&store, 1);
+    let (ids, ops) = rect(&mut store, 1);
     store.apply(tx("rect", ops)).unwrap();
     let err = store.apply_session(vec![Op::Delete { id: ids[0] }]).unwrap_err();
     assert_eq!(err.kind, ErrorKind::BadId);

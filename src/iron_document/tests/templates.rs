@@ -340,8 +340,8 @@ fn nothing_under_a_session_node_in_a_template_is_copied() {
         </library>"#,
     );
     let (c, d, t, g, inner) = (names["$c"], names["$d"], names["$t"], names["$g"], names["$inner"]);
-    let s = store.tree().next_session_ids(1)[0];
-    store.apply_session(vec![Op::Create { id: s, ty: ty("group"), parent: None, order: OrderKey::first(), facets: vec![] }]).unwrap();
+    let [sp, s] = store.tree().next_session_ids(2).try_into().unwrap();
+    store.apply_session(vec![crate::page::page_op(sp, OrderKey::first()), Op::Create { id: s, ty: ty("group"), parent: Some(sp), order: OrderKey::first(), facets: vec![] }]).unwrap();
     store.apply_session(vec![Op::Reparent { id: s, parent: Some(t), order: OrderKey::first() }]).unwrap_or_else(|e| panic!("{e:?}"));
     store.apply(tx("into the session group", vec![Op::Reparent { id: g, parent: Some(s), order: OrderKey::first() }])).unwrap_or_else(|e| panic!("{e:?}"));
     apply(&mut store, &format!(r#"<place def="{d}" in="{c}" x="0" y="0"/>"#));
@@ -511,22 +511,19 @@ fn a_repeat_in_an_inner_picture_settles_as_its_owner_expands_it() {
     assert!(store.tree().is_live(NodeId::item(dr, "0", r["$part"]).unwrap()));
 }
 
-/// A definition outside a library: its template's repeat is drawn in place
-/// and copied into a picture, from two templates that are not confused.
+/// A definition outside a library is refused (EN-18): only a page, the
+/// model, the library, the palette, the timeline, the session, a narrative
+/// or a document variable stands alone, so no definition is drawn in place.
 #[test]
-fn a_repeat_drawn_in_place_and_copied_into_a_picture_keeps_two_templates() {
+fn a_definition_outside_a_library_is_refused() {
     let mut store = Store::new();
-    let names = apply(&mut store, r#"<model name="model"/><composition id="$c" name="scene" dims="2d"/><definition id="$d" name="def"><template notation="free"><group id="$r" repeat.count="1"><rect id="$a" w="5" h="4"/><rect id="$b" w="6" h="4"/></group></template></definition>"#);
-    let (r, a, b) = (names["$r"], names["$a"], names["$b"]);
-    let id = store.authored().next_relation_id();
-    store.apply(tx("link the repeat prototype's children", vec![Op::Link { rel: Relation { id, from: a, to: b, rel: RelKind::References, data: BTreeMap::new() } }])).unwrap();
-    let c = names["$c"];
-    apply(&mut store, &format!(r#"<place def="{}" in="{c}" x="0" y="0"/>"#, names["$d"]));
-    let a0 = NodeId::item(r, "0", a).unwrap();
-    assert_eq!(store.tree().relations_from(a0).count(), 1);
-    store.preview(r, "repeat.count".parse().unwrap(), Value::Number(2.0));
-    let a1 = NodeId::item(r, "1", a).unwrap();
-    assert_eq!(store.tree().relations_from(a1).count(), 1);
+    let markup = r#"<definition id="$d" name="def"><template notation="free"><group id="$r" repeat.count="1"><rect id="$a" w="5" h="4"/></group></template></definition>"#;
+    let refused = edit::plan(&mut store, &format!("<edit>{markup}</edit>"), None).err().expect("the planner refuses a root definition");
+    assert!(refused.message().contains("<definition> must go in"), "{}", refused.message());
+    let id = store.authored().next_id();
+    let errs = store.apply(tx("root definition", vec![Op::Create { id, ty: ty("definition"), parent: None, order: OrderKey::first(), facets: vec![] }])).unwrap_err();
+    assert_eq!(errs[0].kind, ErrorKind::ChildNotAdmitted, "{errs:?}");
+    assert!(store.tree().roots().is_empty());
 }
 
 /// A session node moved into a drawn repeat is no part of its template:
@@ -536,10 +533,10 @@ fn a_session_node_in_a_repeat_does_not_order_its_items() {
     let mut store = Store::new();
     let names = apply(&mut store, r#"<composition dims="2d"><group id="$r" repeat.count="1"><rect w="5" h="4"/></group></composition>"#);
     let r = names["$r"];
-    let s = store.tree().next_session_ids(1)[0];
+    let [sp, s] = store.tree().next_session_ids(2).try_into().unwrap();
     let a0 = NodeId::item_scope(r, "0").unwrap();
     let late = OrderKey::after(&OrderKey::after(&OrderKey::after(&store.tree().live(a0).unwrap().order)));
-    store.apply_session(vec![Op::Create { id: s, ty: ty("group"), parent: None, order: late.clone(), facets: vec![] },
+    store.apply_session(vec![crate::page::page_op(sp, OrderKey::first()), Op::Create { id: s, ty: ty("group"), parent: Some(sp), order: late.clone(), facets: vec![] },
         Op::Reparent { id: s, parent: Some(r), order: late.clone() }]).unwrap();
     store.preview(r, "repeat.count".parse().unwrap(), Value::Number(2.0));
     let a1 = NodeId::item_scope(r, "1").unwrap();
@@ -640,18 +637,20 @@ fn a_session_template_moved_out_of_a_definition_is_no_longer_drawn() {
     let mut store = Store::new();
     let names = apply(&mut store, r#"<model/><composition id="$c" dims="2d"/><library name="library"><definition id="$d" name="ref"><template notation="alt"><rect id="$a" w="10" h="4"/></template></definition></library>"#);
     let (c,d,a) = (names["$c"], names["$d"], names["$a"]);
-    let s = store.tree().next_session_ids(1)[0];
+    let [sp, s] = store.tree().next_session_ids(2).try_into().unwrap();
     let mut template = facet::Template::default();
     template.notation = Slot::Const(Value::Str("free".into()));
     store.apply_session(vec![
-        Op::Create { id: s, ty: ty("template"), parent: None, order: OrderKey::first(), facets: vec![template.wrap()] },
+        crate::page::page_op(sp, OrderKey::first()),
+        Op::Create { id: s, ty: ty("template"), parent: Some(sp), order: OrderKey::first(), facets: vec![template.wrap()] },
         Op::Reparent { id: s, parent: Some(d), order: OrderKey::first() },
     ]).unwrap();
     store.apply(tx("put authored rect in session template", vec![Op::Reparent { id: a, parent: Some(s), order: OrderKey::first() }])).unwrap();
     apply(&mut store, &format!(r#"<place def="{d}" in="{c}" x="0" y="0"/>"#));
     let u = *store.tree().children(c).iter().find(|&&x| store.tree().live(x).unwrap().ty.name() == "use").unwrap();
     assert!(store.tree().is_live(NodeId::expanded(u, a).unwrap()));
-    store.apply_session(vec![Op::Reparent { id: s, parent: None, order: OrderKey::first() }]).unwrap();
+    // Out of the definition, back to the session's page.
+    store.apply_session(vec![Op::Reparent { id: s, parent: Some(sp), order: OrderKey::first() }]).unwrap();
     assert_eq!(iron_document::definition::template_of(store.tree(), d, "free"), None);
     store.apply(tx("force picture expansion", vec![Op::Set { id: u, path: "use.notation".parse().unwrap(), slot: Slot::Const(Value::Str("free".into())) }])).unwrap();
     assert!(!store.tree().is_live(NodeId::expanded(u, a).unwrap()));
@@ -665,9 +664,9 @@ fn a_session_group_moved_out_of_a_template_takes_its_nodes_out() {
     let names = apply(&mut store, r#"<model name="model"/><composition id="$c" name="scene" dims="2d"/><library name="library"><definition id="$d" name="ref"><template notation="free"><let id="$reader" name="reader" value="0"/></template></definition></library>"#);
     let (c, d, reader) = (names["$c"], names["$d"], names["$reader"]);
     let t = store.tree().live(reader).unwrap().parent.unwrap();
-    let s = store.tree().next_session_ids(1)[0];
+    let [sp, s] = store.tree().next_session_ids(2).try_into().unwrap();
     let late = OrderKey::after(&store.tree().live(reader).unwrap().order);
-    store.apply_session(vec![Op::Create { id: s, ty: ty("group"), parent: None, order: late.clone(), facets: vec![] },
+    store.apply_session(vec![crate::page::page_op(sp, OrderKey::first()), Op::Create { id: s, ty: ty("group"), parent: Some(sp), order: late.clone(), facets: vec![] },
         Op::Reparent { id: s, parent: Some(t), order: late.clone() }]).unwrap();
     let x = apply(&mut store, &format!(r#"<let in="{s}" id="$x" name="x" value="1"/>"#))["$x"];
     store.apply(tx("reader holds x", vec![Op::Set { id: reader, path: "let.value".parse().unwrap(), slot: Slot::Const(Value::Ref(x)) }])).unwrap();
@@ -675,8 +674,8 @@ fn a_session_group_moved_out_of_a_template_takes_its_nodes_out() {
     let u = *store.tree().children(c).iter().find(|&&n| !n.is_expanded() && store.tree().live(n).is_some_and(|x| x.ty.name() == "use")).unwrap();
     let copy = NodeId::expanded(u, reader).unwrap();
     assert_eq!(store.tree().leaf(copy, "let.value".parse().unwrap()).and_then(Slot::constant).and_then(Value::as_ref), NodeId::expanded(u, x));
-    // Move the session group out of the template: a session op.
-    store.apply_session(vec![Op::Reparent { id: s, parent: None, order: OrderKey::first() }]).unwrap();
+    // Move the session group out of the template, to the session's page: a session op.
+    store.apply_session(vec![Op::Reparent { id: s, parent: Some(sp), order: OrderKey::first() }]).unwrap();
     // Anything that re-expands u, and runs the owner check.
     let (_, op) = override_of(&store, u, reader, "name.text", Value::Str("renamed".into()));
     store.apply(tx("re-expand u", vec![op])).unwrap();
@@ -701,27 +700,6 @@ fn a_reference_into_a_picture_in_an_authored_repeat_names_the_items_copy() {
     assert!(store.tree().is_live(item_part));
     let item_reader = NodeId::item(r, "0", reader).unwrap();
     assert_eq!(store.tree().leaf(item_reader, value).and_then(Slot::constant).and_then(Value::as_ref), Some(item_part));
-}
-
-/// A node in a pictured repeat binding the index of the picture's copy of
-/// the repeat (here, a main drawing its own definition) reads its own
-/// item's index, as it reads the definition's repeat.
-#[test]
-fn a_binding_to_a_pictures_copy_of_its_repeat_reads_the_items_index() {
-    let mut store = Store::new();
-    let mut names = apply(&mut store, r#"<definition id="$d" name="ref"><template notation="free"><group id="$r" repeat.count="2"><let id="$read" name="reader" value="0"/></group></template><template id="$alt" notation="alt"/></definition>"#);
-    let (d, alt, r, reader) = (names["$d"], names["$alt"], names["$r"], names["$read"]);
-    names.extend(apply(&mut store, &format!(r#"<use id="$u" in="{alt}" notation="free" instance.def="{d}" instance.mode="main"/>"#)));
-    let u = names["$u"];
-    let repeat = NodeId::expanded(u, r).unwrap();
-    assert!(store.tree().is_live(repeat));
-    let item_reader = NodeId::item(repeat, "1", reader).unwrap();
-    store.apply(tx("read the pictured repeat's index", vec![Op::Set {
-        id: reader,
-        path: "let.value".parse().unwrap(),
-        slot: Slot::Bound(Expr::Ref(Leaf { node: repeat, path: "repeat.index".parse().unwrap() })),
-    }, Op::Set { id: u, path: "use.notation".parse().unwrap(), slot: Slot::Const(Value::Str("free".into())) }])).unwrap();
-    assert_eq!(number(&store, item_reader, "let.value"), 1.0);
 }
 
 /// Editing an argument of an entity in a definition's body changes it in

@@ -38,7 +38,9 @@ struct Scene {
 /// timeline view.
 fn scene() -> Scene {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(6);
+    let all = store.authored().next_ids(7);
+    let page = all[0];
+    let ids = &all[1..];
     let key_ids = [ids[3], ids[4]];
     let (rect, timeline, clip, view) = (ids[0], ids[1], ids[2], ids[5]);
     let rel = store.authored().next_relation_id();
@@ -61,17 +63,20 @@ fn scene() -> Scene {
         .apply(tx(
             "build",
             vec![
-                Op::Create { id: rect, ty: ty("rect"), parent: None, order: k0.clone(), facets: vec![t.wrap(), Size::default().wrap()] },
+                crate::page::page_op(page, OrderKey::before(&k0)),
+                Op::Create { id: rect, ty: ty("rect"), parent: Some(page), order: k0.clone(), facets: vec![t.wrap(), Size::default().wrap()] },
                 Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: k1, facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: OrderKey::first(), facets: vec![timing.wrap(), c.wrap()] },
                 Op::Create { id: key_ids[0], ty: ty("key"), parent: Some(clip), order: OrderKey::first(), facets: vec![key(0.0, 100.0)] },
                 Op::Create { id: key_ids[1], ty: ty("key"), parent: Some(clip), order: OrderKey::after(&OrderKey::first()), facets: vec![key(2.0, 300.0)] },
                 Op::Link { rel: Relation { id: rel, from: clip, to: rect, rel: RelKind::Animates, data: BTreeMap::new() } },
-                Op::Create { id: view, ty: ty("group"), parent: None, order: k2, facets: vec![Axis::default().wrap()] },
+                Op::Create { id: view, ty: ty("group"), parent: Some(page), order: k2, facets: vec![Axis::default().wrap()] },
             ],
         ))
         .unwrap();
     store.take_changes();
+    // The timeline lists the clips of the page in focus.
+    store.set_timeline_focus(Some(page));
     Scene { store, rect, clip, keys: key_ids }
 }
 

@@ -1,6 +1,7 @@
 //! The document's 2D content as a tree of indexes: one [`BoundsIndex`] per
 //! scope, a scope being the children of one node in that node's local space
-//! (`None`: loose roots, in document space). A group with content is an
+//! (`None` for document space, which holds no shapes: every shape is in a
+//! page, `EN-18`). A group with content is an
 //! entry in its parent's scope whose bounds are its own subtree's union
 //! under its local affine. Queries descend from a composition's scope through
 //! group entries, mapping the query through each group's inverse affine, and
@@ -54,12 +55,9 @@ fn template_order(doc: Tree<'_>) -> Vec<NodeId> {
     out
 }
 
-/// Root types whose content is not 2D: not loose roots.
-const NOT_LOOSE: [&str; 6] = ["composition", "model", "library", "timeline", "session", "narrative"];
-
 /// The root `id`'s content is indexed under: the composition or template it
-/// is in (itself included), `Some(None)` for a loose 2D root's, `None` for
-/// content nothing indexes. Tombstones count, so a deleted node finds the
+/// is in (itself included), `None` for content nothing indexes (outside
+/// every page). Tombstones count, so a deleted node finds the
 /// root it left.
 fn root_of(doc: Tree<'_>, id: NodeId) -> Option<Option<NodeId>> {
     let mut at = id;
@@ -79,7 +77,7 @@ fn root_of(doc: Tree<'_>, id: NodeId) -> Option<Option<NodeId>> {
         }
         match node.parent {
             Some(p) => at = p,
-            None => return (!NOT_LOOSE.contains(&ty)).then_some(None),
+            None => return None,
         }
     }
 }
@@ -95,12 +93,6 @@ fn numbering(doc: Tree<'_>, roots: &[NodeId]) -> BTreeMap<NodeId, u32> {
         stack.extend(doc.children(id).iter().rev().copied());
     }
     order
-}
-
-/// The loose 2D roots.
-fn loose_roots(doc: Tree<'_>) -> Vec<NodeId> {
-    let except: Vec<TypeId> = NOT_LOOSE.iter().filter_map(|t| TypeId::lookup(t)).collect();
-    doc.roots_except(&except)
 }
 
 /// Insert `id` into a sorted list once.
@@ -132,7 +124,7 @@ enum Kind {
 struct Entry {
     /// The scope that holds this entry: the node's parent.
     scope: Option<NodeId>,
-    /// The composition or template it is indexed under, `None` loose: what
+    /// The composition or template it is indexed under: what
     /// a partial rebuild replaces.
     root: Option<NodeId>,
     kind: Kind,
@@ -162,7 +154,7 @@ pub struct Scene {
     embeds: Vec<NodeId>,
     /// 2D embeds by the composition they show, for region updates.
     shown_by: BTreeMap<NodeId, Vec<NodeId>>,
-    /// Indexed root (`Some(comp/tmpl)` or `None` loose) of every embed/ref
+    /// Indexed root (a composition or template) of every embed/ref
     /// recorded in `shown_by` (including currently-empty unframed embeds so
     /// `rebuild_root` cleans them up and `settle` restores them when content arrives).
     shown_roots: BTreeMap<NodeId, Option<NodeId>>,
@@ -326,8 +318,8 @@ impl Scene {
     }
 
     /// Leaves under `roots` whose bounds meet `point` (interaction) or
-    /// `rect` (painted), in painter order. `roots` are siblings or loose
-    /// roots: what one panel walks.
+    /// `rect` (painted), in painter order. `roots` are siblings: what one
+    /// panel walks.
     pub fn candidates(&self, roots: &[NodeId], point: Option<Point>, rect: Rect) -> Vec<NodeId> {
         let root_set: BTreeSet<NodeId> = roots.iter().copied().collect();
         let scopes: BTreeSet<Option<NodeId>> = roots.iter().filter_map(|r| self.entries.get(r).map(|e| e.scope)).collect();
@@ -335,9 +327,8 @@ impl Scene {
         for scope in scopes {
             self.query(scope, Some(&root_set), point, rect, &mut out);
         }
-        // Painter order is numbered per root; a panel draws its
-        // composition, then the loose roots.
-        out.sort_by_cached_key(|id| (self.entries[id].root.is_none(), self.entries[id].order));
+        // Painter order is numbered per root.
+        out.sort_by_cached_key(|id| self.entries[id].order);
         out
     }
 
@@ -385,7 +376,7 @@ impl Scene {
         let doc = store.tree();
         let roots: BTreeSet<Option<NodeId>> = changes.shaped.iter().filter_map(|n| match n {
             Some(n) => root_of(doc, *n),
-            None => Some(None),
+            None => None,
         }).collect();
         if roots.iter().flatten().any(|&r| !doc.is_live(r)) {
             self.rebuild(store);
@@ -608,9 +599,8 @@ impl Scene {
         *self = Scene { generation: self.generation.wrapping_add(1), built: true, ..Default::default() };
         self.damage = old_damage;
         // Painter order is the document's preorder within each root (a
-        // composition, a template, the loose roots), as the reconciler's:
-        // queries compare it only within one.
-        // 2D compositions' children, then loose 2D roots.
+        // composition or a template), as the reconciler's: queries compare
+        // it only within one.
         let mut top: Vec<(Option<NodeId>, Vec<NodeId>)> = Vec::new();
         for c in composition::compositions(doc) {
             if composition::dims(doc, c) == Some(Dims::Two) {
@@ -633,7 +623,6 @@ impl Scene {
             let made: BTreeSet<Option<NodeId>> = self.scopes.keys().copied().filter(|k| !before.contains(k)).collect();
             self.settle(store, made);
         }
-        top.push((None, loose_roots(doc)));
         for (scope, roots) in top {
             let mut s = Scope::default();
             s.depth = 0;
@@ -674,8 +663,8 @@ impl Scene {
         self.damage.extend(self.entries.keys().filter_map(|id| self.painted(*id)).collect::<Vec<_>>());
     }
 
-    /// Replace what is indexed under `root` (a live 2D composition, or the
-    /// loose roots) with its content now, as [`Self::rebuild`] would index
+    /// Replace what is indexed under `root` (a live 2D composition or a
+    /// template) with its content now, as [`Self::rebuild`] would index
     /// it: its entries, scopes, chains and embeds. What shows it (embeds
     /// elsewhere) follows when its union changed.
     fn rebuild_root(&mut self, store: &Store, root: Option<NodeId>) {
@@ -703,10 +692,9 @@ impl Scene {
         let template = root.is_some_and(|r| is_type(doc, r, "template"));
         let kids = match root {
             Some(c) if template || composition::dims(doc, c) == Some(Dims::Two) => doc.children(c).to_vec(),
-            Some(_) => Vec::new(),
-            None => loose_roots(doc),
+            _ => Vec::new(),
         };
-        let shown = root.is_none() || template || !kids.is_empty() || root.is_some_and(|c| composition::dims(doc, c) == Some(Dims::Two));
+        let shown = template || !kids.is_empty() || root.is_some_and(|c| composition::dims(doc, c) == Some(Dims::Two));
         if shown {
             self.scopes.insert(root, Scope { union, ..Default::default() });
         }

@@ -25,6 +25,7 @@ pub use structure::silence_for_canary;
 pub mod reads;
 mod engine;
 mod clocks;
+mod demand;
 pub mod analysis;
 pub mod composition;
 pub mod compose;
@@ -578,7 +579,7 @@ pub struct StoreCore {
     /// Incremental owner & cross-owner read index (`EN-8b`).
     owner_index: clocks::OwnerIndex,
     /// Currently active owners as last decided by `sync_gate` (`EN-8b`).
-    active_owners: BTreeSet<clocks::Owner>,
+    active_owners: BTreeSet<demand::Unit>,
     /// Whether `sync_gate` must recompute `active_owners` (observers, embeds,
     /// `composition.run`, `Figures`, or accumulators changed).
     gate_dirty: bool,
@@ -587,7 +588,7 @@ pub struct StoreCore {
     /// True once `sync_gate` has run at least once.
     gate_initialized: bool,
     /// Newly created compositions or newly pictured entities not yet gated.
-    new_owners: BTreeSet<clocks::Owner>,
+    new_owners: BTreeSet<demand::Unit>,
     /// Cells whose owner changed (pictured/unpictured entity or cross-owner reparent).
     owner_dirty_cells: BTreeSet<graph::CellId>,
     /// The host time of the last `advance`: the playhead player's step.
@@ -622,7 +623,7 @@ pub struct StoreCore {
     owner_makers: PerRootMakers<clocks::RootRuntime>,
     /// The owners whose cells are evaluated (`EN-8c`); `None` while
     /// everything is (observing all, or before the first decision).
-    demand: Option<BTreeSet<clocks::Owner>>,
+    demand: Option<BTreeSet<demand::Unit>>,
     /// Whether demand must be decided again: clusters changed, or every
     /// cell was woken.
     demand_dirty: bool,
@@ -632,12 +633,7 @@ pub struct StoreCore {
     /// The owners holding constraint clusters, until clusters or owners
     /// change: those a transaction wakes when it reaches them
     /// (`solve_reached_clusters`, `EN-18`).
-    held_owners: Option<Vec<clocks::Owner>>,
-    /// For each owner, the other owners a cluster spanning both shares with
-    /// it: they are in demand together (`decide_demand`), looked up from the
-    /// owners in demand, never a pass over every cluster. Kept until
-    /// clusters or owners change, as `held_owners`.
-    cluster_groups: Option<BTreeMap<clocks::Owner, BTreeSet<clocks::Owner>>>,
+    held_owners: Option<Vec<demand::Unit>>,
     /// How many live settles are running: only the outermost reconciles
     /// rest, never one nested in another's stages.
     settle_depth: u32,
@@ -821,7 +817,6 @@ impl StoreCore {
             demand_dirty: false,
             to_place: self.to_place.clone(),
             held_owners: self.held_owners.clone(),
-            cluster_groups: self.cluster_groups.clone(),
             settle_depth: 0,
             planning: true,
             glide_nodes: self.glide_nodes.clone(),
@@ -1001,7 +996,6 @@ impl StoreCore {
             demand_dirty: true,
             to_place: BTreeSet::new(),
             held_owners: None,
-            cluster_groups: None,
             settle_depth: 0,
             planning: false,
             glide_nodes: BTreeMap::new(),
@@ -1096,7 +1090,6 @@ impl StoreCore {
             // Clusters hold their owners in demand.
             self.demand_dirty = true;
             self.held_owners = None;
-            self.cluster_groups = None;
             // `committed` names current clusters only: `resolve_clusters_live`
             // counts on it.
             self.committed.retain(|k| c.at.contains_key(k));
@@ -1528,13 +1521,13 @@ impl StoreCore {
     /// through embeds (their own nodes, and the entities they picture), and
     /// the entities they picture or hold: from the owner index and the embed
     /// topology, without a pass over the document (`EN-18`). With none,
-    /// what is in no composition (loose roots: `Owner::Free`).
+    /// what is in no composition (shared: `demand::Unit::Shared`).
     pub fn timeline_items(&self, composition: Option<NodeId>) -> (Vec<NodeId>, Vec<NodeId>) {
         let ix = &self.owner_index;
         let pages: Vec<NodeId> = composition.map(|c| self.embed_topology.shown_from(c).into_iter().collect()).unwrap_or_default();
-        let homes: Vec<clocks::Owner> = if pages.is_empty() { vec![clocks::Owner::Free] } else { pages.iter().map(|&c| clocks::Owner::Composition(c)).collect() };
+        let homes: Vec<demand::Unit> = if pages.is_empty() { vec![demand::Unit::Shared] } else { pages.iter().map(|&c| demand::Unit::Composition(c)).collect() };
         let pictured: BTreeSet<NodeId> = pages.iter().filter_map(|c| ix.figures_of_comp.get(c)).flatten().copied().collect();
-        let owners: Vec<clocks::Owner> = homes.iter().copied().chain(pictured.iter().map(|&e| clocks::Owner::Entity(e))).collect();
+        let owners: Vec<demand::Unit> = homes.iter().copied().chain(pictured.iter().map(|&e| demand::Unit::Entity(e))).collect();
         let clips: BTreeSet<NodeId> = owners.iter().filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
         let entities: BTreeSet<NodeId> = pictured.into_iter().chain(homes.iter().filter_map(|h| ix.entities_by_owner.get(h)).flatten().copied()).collect();
         (clips.into_iter().collect(), entities.into_iter().collect())
@@ -1549,7 +1542,7 @@ impl StoreCore {
         match &self.demand {
             None => ix.clip_targets.keys().copied().collect(),
             Some(owners) => {
-                let set: BTreeSet<NodeId> = owners.iter().chain(std::iter::once(&clocks::Owner::Free)).filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
+                let set: BTreeSet<NodeId> = owners.iter().chain(std::iter::once(&demand::Unit::Shared)).filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
                 set.into_iter().collect()
             }
         }
@@ -3478,9 +3471,6 @@ impl StoreCore {
         }
         self.sync_cross();
         self.demand_dirty = false;
-        if !self.observe_all {
-            self.keep_cluster_groups();
-        }
         let doc = Tree::of(&self.docs);
         let next = if self.observe_all {
             None
@@ -3488,11 +3478,11 @@ impl StoreCore {
             // Constraint clusters no longer hold their owners in demand
             // (`EN-18`, the user's option C): a transaction that reaches one
             // wakes and solves it in place (`solve_reached_clusters`). A
-            // cluster spanning pages holds them together (`decide_demand`).
+            // cluster spanning pages holds them together through its watcher
+            // (`demand.rs`, rule 3).
             Some(self.decide_demand())
         };
-        let owners_all = |s: &Self| -> Vec<clocks::Owner> { s.owner_index.compositions.iter().map(|&c| clocks::Owner::Composition(c)).chain(s.owner_index.pictured_by.keys().map(|&e| clocks::Owner::Entity(e))).collect() };
-        let (rest, wake): (Vec<clocks::Owner>, Vec<clocks::Owner>) = match (&self.demand, &next) {
+        let (rest, wake): (Vec<demand::Unit>, Vec<demand::Unit>) = match (&self.demand, &next) {
             (None, None) => (Vec::new(), Vec::new()),
             (Some(_), None) => {
                 let woke = self.reactive.wake_all(doc);
@@ -3504,7 +3494,7 @@ impl StoreCore {
                 }
                 return;
             }
-            (None, Some(d)) => (owners_all(self).into_iter().filter(|o| !d.contains(o)).collect(), Vec::new()),
+            (None, Some(d)) => (self.owner_index.all_units().filter(|o| !d.contains(o)).collect(), Vec::new()),
             // An owner made outside demand rests from the start.
             (Some(old), Some(new)) => (old.difference(new).chain(self.new_owners.iter().filter(|o| !new.contains(o))).copied().collect(), new.difference(old).copied().collect()),
         };
@@ -3563,8 +3553,7 @@ impl StoreCore {
                 graph::CellId::Native(k) => self.clusters.names(k.node()),
             }) {
                 self.held_owners = None;
-                self.cluster_groups = None;
-            }
+                }
             self.demand_dirty = true;
         }
         edge_cells.extend(moved);
@@ -3586,17 +3575,17 @@ impl StoreCore {
 
     /// The cells of owner `o`: its nodes' leaves and the natives that write
     /// only them. The free owner never rests.
-    fn cells_of_owner(&self, o: clocks::Owner) -> Vec<graph::CellId> {
+    fn cells_of_owner(&self, o: demand::Unit) -> Vec<graph::CellId> {
         let doc = Tree::of(&self.docs);
         let top = match o {
-            clocks::Owner::Composition(c) | clocks::Owner::Entity(c) => c,
-            clocks::Owner::Free => return Vec::new(),
+            demand::Unit::Composition(c) | demand::Unit::Entity(c) => c,
+            demand::Unit::Shared => return Vec::new(),
         };
         if !doc.is_live(top) {
             return Vec::new();
         }
         let mut nodes: BTreeSet<NodeId> = BTreeSet::from([top]);
-        nodes.extend(doc.descendants(top).into_iter().filter(|&n| matches!(o, clocks::Owner::Composition(_)) || self.owner_index.owner_of(doc, n) == o));
+        nodes.extend(doc.descendants(top).into_iter().filter(|&n| matches!(o, demand::Unit::Composition(_)) || self.owner_index.owner_of(doc, n) == o));
         self.reactive.cells_of(&nodes)
     }
 
@@ -3609,7 +3598,7 @@ impl StoreCore {
         for c in cells {
             // A native writing to more than one owner rests with none
             // (`cells_of`).
-            let owners: BTreeSet<clocks::Owner> = self.reactive.cell_nodes(c).into_iter().filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
+            let owners: BTreeSet<demand::Unit> = self.reactive.cell_nodes(c).into_iter().filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
             match owners.first() {
                 None => {}
                 Some(o) if owners.len() == 1 && !demand.contains(o) => rest.push(c),
@@ -3763,55 +3752,15 @@ impl StoreCore {
         out
     }
 
-    /// The owners in demand (engine spec §4.1): the shown compositions and
-    /// what they read, closed over clusters that span owners: a cluster
-    /// with an owner in demand has all of them in it, since its solve reads
-    /// every operand (`EN-18`: a cluster no longer holds its owners on its
-    /// own; one that touches nothing in demand rests).
-    fn decide_demand(&self) -> BTreeSet<clocks::Owner> {
+    /// The units in demand (engine spec §4.1, `demand.rs`): the shown
+    /// compositions and what they read. A cluster spanning units holds them
+    /// together through its watcher, which reads every operand (rule 3).
+    fn decide_demand(&self) -> BTreeSet<demand::Unit> {
         self.decide_demand_fresh(Tree::of(&self.docs))
     }
 
-    /// The owners each multi-owner cluster ties together.
-    fn cluster_ties(&self, doc: Tree<'_>) -> BTreeMap<clocks::Owner, BTreeSet<clocks::Owner>> {
-        let mut ties: BTreeMap<clocks::Owner, BTreeSet<clocks::Owner>> = BTreeMap::new();
-        for c in &self.clusters.list {
-            let owners: BTreeSet<clocks::Owner> = c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node)).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
-            if owners.len() > 1 {
-                for &o in &owners {
-                    ties.entry(o).or_default().extend(owners.iter().copied().filter(|&x| x != o));
-                }
-            }
-        }
-        ties
-    }
-
-    /// `cluster_groups`, made when clusters or owners changed.
-    fn keep_cluster_groups(&mut self) {
-        if self.cluster_groups.is_none() {
-            self.cluster_groups = Some(self.cluster_ties(Tree::of(&self.docs)));
-        }
-    }
-
-    fn decide_demand_fresh(&self, doc: Tree<'_>) -> BTreeSet<clocks::Owner> {
-        let observed = self.observed_compositions();
-        let made;
-        let ties = match &self.cluster_groups {
-            Some(t) => t,
-            None => {
-                made = self.cluster_ties(doc);
-                &made
-            }
-        };
-        let mut seeds: Vec<clocks::Owner> = Vec::new();
-        loop {
-            let active = self.owner_index.compute_active(doc, &observed, &seeds, true);
-            let more: BTreeSet<clocks::Owner> = if ties.is_empty() { BTreeSet::new() } else { active.iter().filter_map(|o| ties.get(o)).flatten().copied().filter(|o| !active.contains(o)).collect() };
-            if more.is_empty() {
-                return active;
-            }
-            seeds.extend(more);
-        }
+    fn decide_demand_fresh(&self, doc: Tree<'_>) -> BTreeSet<demand::Unit> {
+        self.owner_index.compute_active(doc, &self.observed_compositions(), true)
     }
 
     /// A transaction's reach into resting pages (`EN-18`, the user's option
@@ -3840,7 +3789,7 @@ impl StoreCore {
                 }
             }
         }
-        let owners = |nodes: &mut dyn Iterator<Item = NodeId>| -> BTreeSet<clocks::Owner> {
+        let owners = |nodes: &mut dyn Iterator<Item = NodeId>| -> BTreeSet<demand::Unit> {
             nodes.filter_map(|n| if doc.is_live(n) { Some(n) } else { n.expanded_root().filter(|&r| doc.is_live(r)) }).map(|n| self.owner_index.owner_of(doc, n)).collect()
         };
         // What its ops name: a page edited directly wakes (a constraint made
@@ -3850,13 +3799,14 @@ impl StoreCore {
         // those pages wake only if they hold a cluster, as pages that read
         // what it touched.
         let derived = owners(&mut vd.created.iter().chain(&vd.removed).map(|c| c.0).chain(vd.moved.iter().map(|m| m.0)).chain(vd.facet_shaped.iter().copied()).chain(vd.slots.iter().map(|l| l.node)));
-        let mut touched: BTreeSet<clocks::Owner> = named.iter().chain(&derived).copied().collect();
-        // `Free` is read by nearly every page (the palette), so what an edit
-        // changed there is followed to its direct readers, leaf by leaf.
-        if touched.remove(&clocks::Owner::Free) {
+        let mut touched: BTreeSet<demand::Unit> = named.iter().chain(&derived).copied().collect();
+        // Shared nodes are read by nearly every page (the palette), so what
+        // an edit changed there is followed to its direct readers, leaf by
+        // leaf.
+        if touched.remove(&demand::Unit::Shared) {
             for op in ops {
                 if let Op::Set { id, path, .. } = op
-                    && self.owner_index.owner_of(doc, *id) == clocks::Owner::Free
+                    && self.owner_index.owner_of(doc, *id) == demand::Unit::Shared
                 {
                     for c in self.reactive.readers_of_leaf(Leaf { node: *id, path: *path }) {
                         let n = match c {
@@ -3869,10 +3819,10 @@ impl StoreCore {
                     }
                 }
             }
-            touched.remove(&clocks::Owner::Free);
+            touched.remove(&demand::Unit::Shared);
         }
         if self.held_owners.is_none() {
-            let held: BTreeSet<clocks::Owner> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
+            let held: BTreeSet<demand::Unit> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
             self.held_owners = Some(held.into_iter().collect());
         }
         let held = self.held_owners.as_deref().unwrap_or_default();
@@ -3880,12 +3830,12 @@ impl StoreCore {
         // assembled and solved; otherwise only pages holding clusters do.
         let constraint_ty = TypeId::lookup("constraint").expect("registered");
         let gains = ops.iter().any(|op| matches!(op, Op::Create { ty, .. } if *ty == constraint_ty) || matches!(op, Op::Link { rel } if rel.rel == RelKind::Constrains));
-        let mut wake: BTreeSet<clocks::Owner> = if gains { named.iter().copied().filter(|o| !demand.contains(o)).collect() } else { BTreeSet::new() };
+        let mut wake: BTreeSet<demand::Unit> = if gains { named.iter().copied().filter(|o| !demand.contains(o)).collect() } else { BTreeSet::new() };
         if held.iter().any(|o| !demand.contains(o)) {
             let reached = self.owner_index.reached_from(touched);
             wake.extend(held.iter().copied().filter(|o| !demand.contains(o) && reached.contains(o)));
         }
-        wake.remove(&clocks::Owner::Free);
+        wake.remove(&demand::Unit::Shared);
         if wake.is_empty() {
             return;
         }
@@ -3925,7 +3875,7 @@ impl StoreCore {
     fn pull_owners(&mut self, ids: impl IntoIterator<Item = NodeId>) -> bool {
         let Some(demand) = &self.demand else { return false };
         let doc = Tree::of(&self.docs);
-        let owners: BTreeSet<clocks::Owner> = ids
+        let owners: BTreeSet<demand::Unit> = ids
             .into_iter()
             .filter_map(|n| if doc.is_live(n) { Some(n) } else { n.expanded_root().filter(|&r| doc.is_live(r)) })
             .map(|n| self.owner_index.owner_of(doc, n))
@@ -4011,7 +3961,7 @@ impl StoreCore {
         out
     }
 
-    fn is_owner_active(&self, owner: clocks::Owner) -> bool {
+    fn is_owner_active(&self, owner: demand::Unit) -> bool {
         self.observe_all || !self.gate_initialized || self.active_owners.contains(&owner)
     }
 
@@ -4020,7 +3970,7 @@ impl StoreCore {
         for &clip in &self.running_clips {
             if let Some(owners) = self.owner_index.clip_targets.get(&clip) {
                 for owner in owners.keys() {
-                    if let clocks::Owner::Composition(c) = *owner {
+                    if let demand::Unit::Composition(c) = *owner {
                         self.animated.insert(c);
                     }
                 }
@@ -4388,7 +4338,7 @@ impl StoreCore {
             assert!(resting.is_empty(), "nothing rests while everything is evaluated: {resting:?}");
             return;
         };
-        let out: Vec<clocks::Owner> = self.owner_index.compositions.iter().map(|&c| clocks::Owner::Composition(c)).chain(self.owner_index.pictured_by.keys().map(|&e| clocks::Owner::Entity(e))).filter(|o| !demand.contains(o)).collect();
+        let out: Vec<demand::Unit> = self.owner_index.all_units().filter(|o| !demand.contains(o)).collect();
         let (resting, expected, edges_pending) = self.reactive.resting_state(out.iter().flat_map(|&o| self.cells_of_owner(o)).collect());
         if edges_pending {
             return;
@@ -4450,12 +4400,12 @@ impl StoreCore {
         }
 
         let observed = self.observed_compositions();
-        let next_active = self.owner_index.compute_active(Tree::of(&self.docs), &observed, &[], false);
+        let next_active = self.owner_index.compute_active(Tree::of(&self.docs), &observed, false);
 
         if self.gate_mode_switched || !self.gate_initialized {
             // One-time initialization when switching into partial observation (`observe_all == false`).
             for k in self.owner_index.all_clock_keys() {
-                let is_active = next_active.contains(&clocks::Owner::Composition(k)) || next_active.contains(&clocks::Owner::Entity(k));
+                let is_active = next_active.contains(&demand::Unit::Composition(k)) || next_active.contains(&demand::Unit::Entity(k));
                 if is_active {
                     self.clocks.resume(k, now);
                 } else {
@@ -4488,8 +4438,8 @@ impl StoreCore {
         }
 
         // Incremental delta transition: touch ONLY owners that entered or left `active_owners`.
-        let resumed: Vec<clocks::Owner> = next_active.difference(&self.active_owners).copied().collect();
-        let paused: Vec<clocks::Owner> = self.active_owners.difference(&next_active).copied().collect();
+        let resumed: Vec<demand::Unit> = next_active.difference(&self.active_owners).copied().collect();
+        let paused: Vec<demand::Unit> = self.active_owners.difference(&next_active).copied().collect();
         let new_owners = std::mem::take(&mut self.new_owners);
         for o in new_owners {
             if !next_active.contains(&o)
@@ -4813,8 +4763,12 @@ impl StoreCore {
         }
         for (k, island) in want {
             let same = self.reactive.native(k).and_then(|n| n.as_any().downcast_ref::<port::IslandNative>()) == Some(&island);
+            // Not rooted: a circuit's values are derived, never saved, so
+            // its page sleeps when hidden and the island catches up when the
+            // page is shown (the user, 2026-11-28: every page off screen
+            // sleeps). One spanning pages is awake while any of them is.
             if !same {
-                batch.push((k, Some((std::sync::Arc::new(island), true))));
+                batch.push((k, Some((std::sync::Arc::new(island), false))));
             }
         }
         if !batch.is_empty() {

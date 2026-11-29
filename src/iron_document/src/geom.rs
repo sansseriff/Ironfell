@@ -558,6 +558,19 @@ mod tests {
         ])
     }
 
+    /// A 2D page, in its own transaction: no shape stands at the root (EN-18).
+    fn page(store: &mut StoreCore) -> NodeId {
+        use crate::facet::{Composition, Name};
+        let id = store.authored().next_id();
+        let mut c = Composition::default();
+        c.dims = Slot::Const(Value::Enum("2d".into()));
+        let mut name = Name::default();
+        name.text = Slot::Const(Value::Str("page".into()));
+        let ops = vec![Op::Create { id, ty: TypeId::lookup("composition").unwrap(), parent: None, order: OrderKey::first(), facets: vec![name.wrap(), c.wrap()] }];
+        store.apply(TransactionInput { label: "page".into(), actor: Actor::System, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
+        id
+    }
+
     fn lcg(seed: &mut u64) -> f64 {
         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         ((*seed >> 11) as f64) / ((1u64 << 53) as f64)
@@ -580,6 +593,7 @@ mod tests {
                 ));
             }
             let mut store = StoreCore::new();
+            let page = page(&mut store);
             let ids = store.authored().next_ids(depth);
             let mut ops = Vec::new();
             for (i, &(x, y, rot, sx, sy)) in chain.iter().enumerate() {
@@ -592,7 +606,7 @@ mod tests {
                 ops.push(Op::Create {
                     id: ids[i],
                     ty: TypeId::lookup("group").unwrap(),
-                    parent: (i > 0).then(|| ids[i - 1]),
+                    parent: Some(if i > 0 { ids[i - 1] } else { page }),
                     order: OrderKey::first(),
                     facets: vec![t.wrap()],
                 });
@@ -660,9 +674,11 @@ mod tests {
         assert!((q[0] - 4.0).abs() < 1e-12 && q[1].abs() < 1e-12, "{q:?}");
     }
 
-    /// A rect under a group under a root group; returns (root, group, rect).
+    /// A rect under a group under a top group in a page; returns (top,
+    /// group, rect).
     fn nested(store: &mut StoreCore) -> [NodeId; 3] {
         use crate::facet::Size;
+        let page = page(store);
         let ids = store.authored().next_ids(3);
         let mut t = Transform2d::default();
         t.x = Slot::Const(Value::Number(10.0));
@@ -676,7 +692,7 @@ mod tests {
                 ts: 0,
                 idempotency_key: None,
                 ops: vec![
-                    Op::Create { id: ids[0], ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![Transform2d::default().wrap()] },
+                    Op::Create { id: ids[0], ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![Transform2d::default().wrap()] },
                     Op::Create { id: ids[1], ty: TypeId::lookup("group").unwrap(), parent: Some(ids[0]), order: OrderKey::first(), facets: vec![t.wrap()] },
                     Op::Create { id: ids[2], ty: TypeId::lookup("rect").unwrap(), parent: Some(ids[1]), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), size.wrap()] },
                 ],
@@ -736,6 +752,7 @@ mod tests {
     fn a_points_move_is_its_paths_local_change() {
         use crate::facet::PathShape;
         let mut store = StoreCore::new();
+        let page = page(&mut store);
         let ids = store.authored().next_ids(4);
         let [path, contour, point, other] = [ids[0], ids[1], ids[2], ids[3]];
         let mut at = Transform2d::default();
@@ -747,7 +764,7 @@ mod tests {
                 ts: 0,
                 idempotency_key: None,
                 ops: vec![
-                    Op::Create { id: path, ty: TypeId::lookup("path").unwrap(), parent: None, order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), PathShape::default().wrap()] },
+                    Op::Create { id: path, ty: TypeId::lookup("path").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), PathShape::default().wrap()] },
                     Op::Create { id: contour, ty: TypeId::lookup("contour").unwrap(), parent: Some(path), order: OrderKey::first(), facets: vec![crate::facet::Contour::default().wrap()] },
                     Op::Create { id: point, ty: TypeId::lookup("point").unwrap(), parent: Some(contour), order: OrderKey::first(), facets: vec![at.clone().wrap(), crate::facet::Handles::default().wrap()] },
                     Op::Create { id: other, ty: TypeId::lookup("point").unwrap(), parent: Some(contour), order: OrderKey::after(&OrderKey::first()), facets: vec![at.wrap(), crate::facet::Handles::default().wrap()] },
@@ -769,6 +786,7 @@ mod tests {
     fn local_bounds_follow_shape_type_and_paint() {
         use crate::facet::{Radius, Shadow, Stroke};
         let mut store = StoreCore::new();
+        let page = page(&mut store);
         let ids = store.authored().next_ids(2);
         let mut r = Radius::default();
         r.rx = Slot::Const(Value::Number(10.0));
@@ -786,8 +804,8 @@ mod tests {
                 ts: 0,
                 idempotency_key: None,
                 ops: vec![
-                    Op::Create { id: ids[0], ty: TypeId::lookup("ellipse").unwrap(), parent: None, order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), r.wrap(), stroke.wrap()] },
-                    Op::Create { id: ids[1], ty: TypeId::lookup("rect").unwrap(), parent: None, order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), crate::facet::Size::default().wrap(), shadow.wrap()] },
+                    Op::Create { id: ids[0], ty: TypeId::lookup("ellipse").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), r.wrap(), stroke.wrap()] },
+                    Op::Create { id: ids[1], ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), crate::facet::Size::default().wrap(), shadow.wrap()] },
                 ],
                 exact: false,
             })
@@ -804,6 +822,7 @@ mod tests {
     #[test]
     fn world_affine_reads_previews_and_skips_missing_transforms() {
         let mut store = StoreCore::new();
+        let page = page(&mut store);
         let ids = store.authored().next_ids(2);
         let mut t = Transform2d::default();
         t.x = Slot::Const(Value::Number(100.0));
@@ -815,7 +834,7 @@ mod tests {
                 idempotency_key: None,
                 ops: vec![
                     // A group without transform2d is the identity.
-                    Op::Create { id: ids[0], ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![] },
+                    Op::Create { id: ids[0], ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![] },
                     Op::Create {
                         id: ids[1],
                         ty: TypeId::lookup("group").unwrap(),

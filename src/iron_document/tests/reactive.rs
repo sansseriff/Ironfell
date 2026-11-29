@@ -30,14 +30,15 @@ fn resolved_num(store: &Store, id: NodeId, p: &str) -> f64 {
 /// A slider and a bar whose height and y are bound to it.
 struct Scene {
     store: Store,
+    page: NodeId,
     slider: NodeId,
     bar: NodeId,
 }
 
 fn scene() -> Scene {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(2);
-    let (slider, bar) = (ids[0], ids[1]);
+    let ids = store.authored().next_ids(3);
+    let (page, slider, bar) = (ids[0], ids[1], ids[2]);
     let mut sl = Slider::default();
     sl.value = num(0.25);
     let mut t = Transform2d::default();
@@ -50,29 +51,30 @@ fn scene() -> Scene {
         .apply(tx(
             "build",
             vec![
+                crate::page::page_op(page, OrderKey::first()),
                 Op::Create {
                     id: slider,
                     ty: ty("slider"),
-                    parent: None,
+                    parent: Some(page),
                     order: OrderKey::first(),
                     facets: vec![Transform2d::default().wrap(), sl.wrap()],
                 },
                 Op::Create {
                     id: bar,
                     ty: ty("rect"),
-                    parent: None,
+                    parent: Some(page),
                     order: OrderKey::after(&OrderKey::first()),
                     facets: vec![t.wrap(), s.wrap(), Fill::default().wrap()],
                 },
             ],
         ))
         .unwrap();
-    Scene { store, slider, bar }
+    Scene { store, page, slider, bar }
 }
 
 #[test]
 fn bindings_resolve_on_apply_and_on_change() {
-    let Scene { mut store, slider, bar } = scene();
+    let Scene { mut store, slider, bar, .. } = scene();
     assert_eq!(resolved_num(&store, bar, "size.h"), 75.0);
     assert_eq!(resolved_num(&store, bar, "transform2d.y"), 565.0);
     // The authored slot is still the binding, not the value.
@@ -96,15 +98,15 @@ fn bindings_resolve_on_apply_and_on_change() {
 fn views_show_value_and_binding() {
     let Scene { store, bar, .. } = scene();
     let v = store.view(&ViewQuery { connections: Vec::new(), omit_defaults: false, expand: Vec::new(), relation: Default::default(), scope: Some(bar), fidelity: Fidelity::Full, depth: None }).unwrap();
-    assert!(v.contains("y=\"565\" y.bind=\"640 - #1.slider.value * 300\""), "{v}");
-    assert!(v.contains("h=\"75\" h.bind=\"#1.slider.value * 300\""), "{v}");
+    assert!(v.contains("y=\"565\" y.bind=\"640 - #2.slider.value * 300\""), "{v}");
+    assert!(v.contains("h=\"75\" h.bind=\"#2.slider.value * 300\""), "{v}");
 }
 
 #[test]
 fn bindings_survive_the_file_and_replay() {
     let Scene { store, bar, .. } = scene();
     let text = store.save();
-    assert!(text.contains(r##""h":{"bind":"#1.slider.value * 300"}"##), "{text}");
+    assert!(text.contains(r##""h":{"bind":"#2.slider.value * 300"}"##), "{text}");
     let loaded = Store::load(&text).unwrap();
     assert_eq!(loaded.save(), text);
     assert_eq!(resolved_num(&loaded, bar, "size.h"), 75.0);
@@ -113,7 +115,7 @@ fn bindings_survive_the_file_and_replay() {
 #[test]
 fn diamond_is_glitch_free_and_cutoff_stops_propagation() {
     // a = slider.value; b = a * 2 (bar.size.w); c = a + b (bar.size.h).
-    let Scene { mut store, slider, bar } = scene();
+    let Scene { mut store, page, slider, bar } = scene();
     store
         .apply(tx(
             "rebind",
@@ -150,7 +152,7 @@ fn diamond_is_glitch_free_and_cutoff_stops_propagation() {
                 Op::Create {
                     id: other,
                     ty: ty("rect"),
-                    parent: None,
+                    parent: Some(page),
                     order: OrderKey::first(),
                     facets: vec![t.wrap(), Size::default().wrap(), f.wrap()],
                 },
@@ -171,7 +173,7 @@ fn diamond_is_glitch_free_and_cutoff_stops_propagation() {
 
 #[test]
 fn invalid_bindings_are_rejected() {
-    let Scene { mut store, slider, bar } = scene();
+    let Scene { mut store, page, slider, bar } = scene();
     // Self-dependency through another leaf.
     let e = store
         .apply(tx("cycle", vec![Op::Set { id: slider, path: path("slider.value"), slot: bind(&format!("{bar}.size.h / 300")) }]))
@@ -202,7 +204,7 @@ fn invalid_bindings_are_rejected() {
             vec![Op::Create {
                 id,
                 ty: ty("rect"),
-                parent: None,
+                parent: Some(page),
                 order: OrderKey::first(),
                 facets: vec![Transform2d::default().wrap(), s.wrap()],
             }],
@@ -214,7 +216,7 @@ fn invalid_bindings_are_rejected() {
 
 #[test]
 fn gestures_preview_then_commit_once() {
-    let Scene { mut store, slider, bar } = scene();
+    let Scene { mut store, slider, bar, .. } = scene();
     store.take_changes();
     let v0 = store.authored().version();
 
@@ -264,7 +266,7 @@ fn gestures_preview_then_commit_once() {
 
 #[test]
 fn undoing_a_binding_makes_the_slot_constant_again() {
-    let Scene { mut store, slider, bar } = scene();
+    let Scene { mut store, slider, bar, .. } = scene();
     store.apply(tx("unbind", vec![Op::Set { id: bar, path: path("size.h"), slot: num(10.0) }])).unwrap();
     assert_eq!(resolved_num(&store, bar, "size.h"), 10.0);
     store.take_changes();

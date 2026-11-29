@@ -26,6 +26,7 @@ fn x_of(store: &Store, id: NodeId) -> f64 {
 
 struct Scene {
     store: Store,
+    page: NodeId,
     rect: NodeId,
     bar: NodeId,
     clip: NodeId,
@@ -37,7 +38,9 @@ struct Scene {
 /// keys at 0 (100) and 2 (300) on transform2d.x) animating rect.
 fn scene(easing: &str) -> Scene {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(6);
+    let all = store.authored().next_ids(7);
+    let page = all[0];
+    let ids = &all[1..];
     let (rect, bar, timeline, clip) = (ids[0], ids[1], ids[2], ids[3]);
     let keys = [ids[4], ids[5]];
     let rel = store.authored().next_relation_id();
@@ -61,11 +64,12 @@ fn scene(easing: &str) -> Scene {
         .apply(tx(
             "build",
             vec![
-                Op::Create { id: rect, ty: ty("rect"), parent: None, order: k0.clone(), facets: vec![t.wrap(), Size::default().wrap()] },
+                crate::page::page_op(page, OrderKey::before(&k0)),
+                Op::Create { id: rect, ty: ty("rect"), parent: Some(page), order: k0.clone(), facets: vec![t.wrap(), Size::default().wrap()] },
                 Op::Create {
                     id: bar,
                     ty: ty("rect"),
-                    parent: None,
+                    parent: Some(page),
                     order: OrderKey::after(&k0),
                     facets: vec![Transform2d::default().wrap(), s.wrap(), Fill::default().wrap()],
                 },
@@ -78,7 +82,7 @@ fn scene(easing: &str) -> Scene {
         ))
         .unwrap();
     store.take_changes();
-    Scene { store, rect, bar, clip, rel, keys }
+    Scene { store, page, rect, bar, clip, rel, keys }
 }
 
 #[test]
@@ -108,8 +112,9 @@ fn playhead_samples_clips_and_bindings_follow() {
 /// withdraws what it gave (council review of DS-2, Sol).
 #[test]
 fn scrubbing_before_the_first_key_withdraws_the_clip() {
-    let Scene { mut store, rect, .. } = scene("linear");
+    let Scene { mut store, page, rect, .. } = scene("linear");
     store.set_observe_all(false);
+    crate::page::show(&mut store, page);
     store.advance(0.0);
     store.set_time(2.0);
     store.advance(0.1);
@@ -123,8 +128,9 @@ fn scrubbing_before_the_first_key_withdraws_the_clip() {
 /// authored value (council review of DS-2, Opus).
 #[test]
 fn a_clip_retargeted_lets_go_of_its_old_leaf() {
-    let Scene { mut store, rect, clip, .. } = scene("linear");
+    let Scene { mut store, page, rect, clip, .. } = scene("linear");
     store.set_observe_all(false);
+    crate::page::show(&mut store, page);
     store.advance(0.0);
     store.set_time(2.0);
     store.advance(0.1);

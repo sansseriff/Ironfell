@@ -776,29 +776,6 @@ impl Reactive {
         self.nodes.keys().map(|&l| CellId::Leaf(l)).chain(self.natives.keys().map(|&k| CellId::Native(k))).collect()
     }
 
-    /// The nodes where cell `c` runs, and whether it always runs as `Owner::Free`
-    /// (a rooted network island).
-    pub(crate) fn cell_reader_nodes(&self, c: CellId) -> (Vec<NodeId>, bool) {
-        match c {
-            CellId::Leaf(l) => (vec![l.node], false),
-            CellId::Native(k) => {
-                let Some(native) = self.natives.get(&k) else {
-                    return (Vec::new(), false);
-                };
-                let always_free = native.rooted && matches!(k, NativeKey::Island(_));
-                let outputs = native.rule.outputs();
-                let mut nodes: Vec<NodeId> = if outputs.is_empty() {
-                    vec![k.node()]
-                } else {
-                    outputs.iter().map(|o| o.node).collect()
-                };
-                nodes.sort_unstable();
-                nodes.dedup();
-                (nodes, always_free)
-            }
-        }
-    }
-
     /// The leaves cell `c` reads (for `OwnerIndex` cross-owner edge accounting).
     pub(crate) fn cell_read_leaves(&self, c: CellId) -> Vec<Leaf> {
         match c {
@@ -1150,12 +1127,26 @@ impl Reactive {
         out
     }
 
-    /// The nodes a cell belongs to, for its owner: a leaf's node, a
-    /// native's outputs'.
+    /// The nodes a cell belongs to, for its unit (`demand.rs`, rule 3): a
+    /// leaf's node, a native's outputs', or for a native that writes nothing
+    /// (a cluster's watcher) the nodes it reads, else its key's node.
     pub(crate) fn cell_nodes(&self, cell: CellId) -> Vec<NodeId> {
         match cell {
             CellId::Leaf(l) => vec![l.node],
-            CellId::Native(k) => self.natives.get(&k).map(|n| n.rule.outputs().iter().map(|o| o.node).collect()).unwrap_or_default(),
+            CellId::Native(k) => {
+                let Some(n) = self.natives.get(&k) else { return Vec::new() };
+                let outputs = n.rule.outputs();
+                let mut nodes: Vec<NodeId> = if !outputs.is_empty() {
+                    outputs.iter().map(|o| o.node).collect()
+                } else if !n.reads.is_empty() {
+                    n.reads.iter().map(|l| l.node).collect()
+                } else {
+                    vec![k.node()]
+                };
+                nodes.sort_unstable();
+                nodes.dedup();
+                nodes
+            }
         }
     }
 

@@ -60,7 +60,7 @@ fn two_clients_create_at_once_and_the_server_keeps_both() {
     // The scope as uploaded: made locally, as client 0.
     let mut server = Store::new();
     let root = server.authored().next_id();
-    server.apply(tx("root", vec![group(&server, root, None, "root")])).unwrap();
+    server.apply(tx("root", vec![crate::page::page_op(root, OrderKey::first())])).unwrap();
     let snapshot = server.save();
 
     // Two clients open it and each create a node before hearing of the
@@ -103,7 +103,7 @@ fn two_clients_create_at_once_and_the_server_keeps_both() {
 fn every_clients_counter_survives_a_save() {
     let mut store = Store::new();
     let root = store.authored().next_id();
-    store.apply(tx("root", vec![group(&store, root, None, "root")])).unwrap();
+    store.apply(tx("root", vec![crate::page::page_op(root, OrderKey::first())])).unwrap();
     store.set_client(9);
     let ids = store.authored().next_ids(2);
     store.apply(tx("two", vec![group(&store, ids[0], Some(root), "x"), group(&store, ids[1], Some(root), "y")])).unwrap();

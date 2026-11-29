@@ -24,9 +24,8 @@ pub fn observe(mut store: ResMut<DocumentStore>, views: Res<super::PanelViews>, 
     let everything = [f64::MIN / 4.0, f64::MIN / 4.0, f64::MAX / 2.0, f64::MAX / 2.0];
     let mut want: BTreeMap<String, iron_document::Interest> = BTreeMap::new();
     {
-        let doc = store.0.tree();
         for view in &views.0 {
-            for c in super::liveness::panel_compositions(doc, view) {
+            for c in super::liveness::panel_compositions(view) {
                 want.insert(format!("{}:{c}", view.panel), iron_document::Interest::Region { composition: c, rect: everything, zoom: 1.0 });
             }
         }

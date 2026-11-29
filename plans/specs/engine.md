@@ -255,12 +255,16 @@ and owner-level demand reuses what `EN-8b` built.*
   cell say whether it is behind its inputs, so no stored set is needed for correctness.
   Whether a cell is *needed* is a rule over its owner, not a stored `unneeded` set:
   `needed(cell) = observe_all || demand.contains(owner(cell))`. A leaf cell's owner is its
-  node's; a native's is its root's.
-- **The demand set** is the closure, over cross-owner reads (`read_by`) and `Figures`, of:
-  the `Free` owner; every shown composition (`on_demand` or not: what is shown is
-  evaluated, even when its clock holds); `run = always` compositions; and the owners of
-  constraint clusters (Stage 4 writers to `Document::solved`, so saved content never
-  depends on the viewport). The clock-active set (`compute_active`) is the same traversal
+  node's; a native's is the unit of what it writes, or for one that writes nothing (a
+  cluster's watcher) of what it reads (`demand.rs`, rule 3).
+- **The demand set** (`EN-18` step 5, `demand.rs`) is the closure, over cross-unit reads
+  (`read_by`) and `Figures`, of every shown composition (`on_demand` or not: what is shown
+  is evaluated, even when its clock holds) and `run = always` compositions. Units are pages
+  and entities (every entity, pictured or not). Everything else outside a page (palette,
+  library, timeline, document variables, narratives, the model's wires) is shared: always
+  evaluated, never what keeps a unit awake; a shared read of a sleeping unit pulls that
+  value only. A cluster spanning units holds them together through its watcher; a
+  transaction reaching a resting cluster solves it in place (`solve_reached_clusters`). The clock-active set (`compute_active`) is the same traversal
   minus the `on_demand` compositions it holds. Because demand is per owner, a hidden layout
   that has not yet claimed its leaves, a waiting producer, or a sleeping `deref` needs no
   per-edge demand rule: its owner is in demand or it is not.
@@ -328,7 +332,9 @@ and owner-level demand reuses what `EN-8b` built.*
 
 ### 4.2 Owner index and the visibility gate (`EN-8b`, `EN-8c.0`)
 
-- Each node's **owner** is its composition, else its nearest pictured entity, else `Free`.
+- Each node's **unit** (`demand::Unit`) is its composition, else its nearest entity, else
+  it is shared. No shape stands outside a page: the store refuses a root whose type may not
+  be one (`TypeSpec::may_be_root`), and a file holding one does not load (schema 18).
 - **The owner index is derived per root, not classified from ops** (`EN-8c.0`). A
   `RootRuntime` summary per top-level root (run mode; traces, accumulators, queries and
   entities with their entity-ancestor chains; outgoing `Figures` and `Animates`) is made

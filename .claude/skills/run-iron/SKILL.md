@@ -2957,7 +2957,7 @@ summary bar spans all its keys (display only).
 
 ```
 "{}"
-"clock at 0, auto-keyframe false, last key at 8; rows [\"o:torus\",\"p:rot\",\"o:square\",\"p:x\",\"o:t\",\"p:value\",\"o:displacement plot\",\"p:vis\",\"o:phase portrait\",\"p:vis\",\"o:angle plot\",\"p:vis\",\"o:intensity plot\",\"p:vis\",\"o:packet plot\",\"p:vis\",\"o:speed plot\",\"p:vis\",\"o:butterfly\",\"p:vis\",\"o:x vs time\",\"p:vis\",\"o:planck plot\",\"p:vis\",\"o:rate plot\",\"p:vis\",\"o:Lineweaver–Burk plot\",\"p:vis\",\"o:charging plot\",\"p:vis\"]"
+"clock at 0, auto-keyframe false, last key at 4; rows [\"o:torus\",\"p:rot\",\"o:square\",\"p:x\"]"
 "scrubbed to 2.60 s; square at x 700; version 2"
 "slide: start=\"1.5\""
 "over the last key: cursor trim-end"
@@ -2979,8 +2979,8 @@ clicked [data-timeline-column] [data-prop="transform2d.x"] [data-key=toggle]
 "after undo: slide clip back"
 "at 2 s"
 "lost release: playhead at 0"
-applied "open demo scene" (282 ops, System) -> v1
-applied "open showcase" (1314 ops, System) -> v2
+applied "open demo scene" (301 ops, System) -> v1
+applied "open showcase" (1308 ops, System) -> v2
 applied "retime slide" (1 ops, Human) -> v3
 applied "undo: retime slide" (1 ops, System) -> v4
 applied "move key of slide" (1 ops, Human) -> v5

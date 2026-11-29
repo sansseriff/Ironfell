@@ -18,9 +18,10 @@ fn endpoint_thumbs_and_their_grab_margin_are_inside_the_spatial_hit_bounds() {
 #[test]
 fn slider_defaults_follow_tokens_and_custom_colours_round_trip() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let id = store.authored().next_id();
     let apply = |store: &mut Store, ops| store.apply(TransactionInput { label: "slider".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: false, ops }).unwrap();
-    apply(&mut store, vec![Op::Create { id, ty: TypeId::lookup("slider").unwrap(), parent: None, order: OrderKey::first(), facets: vec![Slider::default().wrap(), Transform2d::default().wrap(), Size::default().wrap()] }]);
+    apply(&mut store, vec![Op::Create { id, ty: TypeId::lookup("slider").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![Slider::default().wrap(), Transform2d::default().wrap(), Size::default().wrap()] }]);
     let color = "slider.color".parse().unwrap();
     assert_eq!(store.resolved(id, color), Some(Value::Color(palette::hex("#ae743e"))));
     store.set_theme(true);
@@ -35,10 +36,11 @@ fn slider_defaults_follow_tokens_and_custom_colours_round_trip() {
 
 fn slider_bench() -> (Store, NodeId) {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let id = store.authored().next_id();
     let mut slider = Slider::default();
     slider.value = Value::Number(0.0).into();
-    store.apply(TransactionInput { label: "slider".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: false, ops: vec![Op::Create { id, ty: TypeId::lookup("slider").unwrap(), parent: None, order: OrderKey::first(), facets: vec![slider.wrap(), Transform2d::default().wrap()] }] }).unwrap();
+    store.apply(TransactionInput { label: "slider".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: false, ops: vec![Op::Create { id, ty: TypeId::lookup("slider").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![slider.wrap(), Transform2d::default().wrap()] }] }).unwrap();
     (store, id)
 }
 

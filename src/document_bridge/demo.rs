@@ -222,7 +222,7 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     let links = [next(), next(), next()];
     let mut name = DocName::default();
     name.text = Slot::Const(Value::Str("pendulum".into()));
-    ops.push(Op::Create { id: pendulum, ty: ty("group"), parent: None, order: order(), facets: vec![name.wrap(), Transform2d::default().wrap()] });
+    ops.push(Op::Create { id: pendulum, ty: ty("group"), parent: Some(scene), order: order(), facets: vec![name.wrap(), Transform2d::default().wrap()] });
     let mut porder = OrderKey::first();
     let mut porder_next = move || {
         let k = porder.clone();

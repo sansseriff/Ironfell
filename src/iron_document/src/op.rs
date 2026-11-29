@@ -292,7 +292,12 @@ fn check_parent(
     parent: Option<NodeId>,
     child_ty: TypeId,
 ) -> Result<(), ApplyError> {
-    let Some(p) = parent else { return Ok(()) };
+    let Some(p) = parent else {
+        if !child_ty.spec().may_be_root() {
+            return Err(cx.err(ErrorKind::ChildNotAdmitted, format!("a {child_ty} must be inside a page: say which page it goes in")));
+        }
+        return Ok(());
+    };
     let pn = live(doc, cx, p).map_err(|e| cx.err(ErrorKind::BadParent, e.message))?;
     // A copy's children are its owner's to derive: an authored or session
     // node placed there would outlive the copy when the owner expands again

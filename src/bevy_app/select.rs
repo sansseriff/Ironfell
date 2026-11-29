@@ -5263,13 +5263,22 @@ mod tests {
     /// A square path at (100, 50) of four point nodes.
     fn square() -> (Store, NodeId, Vec<NodeId>) {
         let mut store = Store::new();
-        let path = store.authored().next_ids(1)[0];
+        let [page, path] = store.authored().next_ids(2)[..] else { unreachable!() };
         let mut t = Transform2d::default();
         (t.x, t.y) = (Slot::Const(Value::Number(100.0)), Slot::Const(Value::Number(50.0)));
         let corner = |x, y| Anchor { at: Point::new(x, y), inn: kurbo::Vec2::ZERO, out: kurbo::Vec2::ZERO };
         let runs = vec![(vec![corner(0.0, 0.0), corner(10.0, 0.0), corner(10.0, 10.0), corner(0.0, 10.0)], true)];
-        let mut next = store.authored().next_ids(1 + contour::ids_needed(&runs)).into_iter().skip(1);
-        let mut ops = vec![Op::Create { id: path, ty: TypeId::lookup("path").unwrap(), parent: None, order: OrderKey::first(), facets: vec![t.wrap(), PathShape::default().wrap()] }];
+        let mut next = store.authored().next_ids(2 + contour::ids_needed(&runs)).into_iter().skip(2);
+        let mut ops = vec![
+            Op::Create { id: page, ty: TypeId::lookup("composition").unwrap(), parent: None, order: OrderKey::first(), facets: {
+                let mut name = iron_document::facet::Name::default();
+                name.text = Slot::Const(Value::Str("page".into()));
+                let mut c = iron_document::facet::Composition::default();
+                c.dims = Slot::Const(Value::Enum("2d".into()));
+                vec![name.wrap(), c.wrap()]
+            } },
+            Op::Create { id: path, ty: TypeId::lookup("path").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![t.wrap(), PathShape::default().wrap()] },
+        ];
         ops.extend(contour::contours_ops(path, &runs, &mut next));
         store.apply(TransactionInput { label: "draw".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
         let points = contour::contours(&store, path).into_iter().flat_map(|c| c.points).map(|p| p.0).collect();

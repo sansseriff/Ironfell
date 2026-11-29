@@ -410,12 +410,20 @@ fn inline_singles(mut drawing: Vec<INode>, mut defs: Vec<INode>) -> (Vec<INode>,
 /// in the document's library.
 fn fragment(nodes: Vec<INode>, definitions: Vec<INode>, count: usize) -> Result<Fragment, String> {
     let mut store = Store::new();
-    let library = (!definitions.is_empty()).then(|| store.authored().next_id());
-    let mut ids = store.authored().next_ids(count + usize::from(library.is_some())).into_iter();
+    // Laid out in a scratch page, since nothing stands outside one; the
+    // fragment lifts its content to the root (`copy::lift`).
+    let page = store.authored().next_id();
+    let library = (!definitions.is_empty()).then(|| store.authored().next_ids(2)[1]);
+    let mut ids = store.authored().next_ids(1 + count + usize::from(library.is_some())).into_iter();
+    ids.next();
     if library.is_some() {
         ids.next();
     }
-    let mut ops = Vec::new();
+    let mut name = iron_document::facet::Name::default();
+    name.text = Slot::Const(Value::Str("scratch".into()));
+    let mut comp = iron_document::facet::Composition::default();
+    comp.dims = Slot::Const(Value::Enum("2d".into()));
+    let mut ops = vec![Op::Create { id: page, ty: TypeId::lookup("composition").expect("registered"), parent: None, order: OrderKey::first(), facets: vec![name.wrap(), comp.wrap()] }];
     fn create(n: INode, parent: Option<NodeId>, order: OrderKey, defs: &[NodeId], ids: &mut impl Iterator<Item = NodeId>, ops: &mut Vec<Op>) -> NodeId {
         let id = ids.next().expect("counted");
         let ty = TypeId::lookup(n.ty).expect("registered type");
@@ -440,7 +448,7 @@ fn fragment(nodes: Vec<INode>, definitions: Vec<INode>, count: usize) -> Result<
     let mut homes = BTreeMap::new();
     let mut parent_world = BTreeMap::new();
     if let Some(lib) = library {
-        ops.push(Op::Create { id: lib, ty: TypeId::lookup("library").expect("registered"), parent: None, order: OrderKey::first(), facets: vec![] });
+        ops.push(Op::Create { id: lib, ty: TypeId::lookup("library").expect("registered"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![] });
         // Inner definitions first: each one's id exists before a template
         // that references it is created.
         let mut k = OrderKey::first();
@@ -454,7 +462,7 @@ fn fragment(nodes: Vec<INode>, definitions: Vec<INode>, count: usize) -> Result<
         }
         let mut k = OrderKey::after(&OrderKey::first());
         for n in nodes {
-            let id = create(n, None, k.clone(), &defs, &mut ids, &mut ops);
+            let id = create(n, Some(page), k.clone(), &defs, &mut ids, &mut ops);
             roots.push(id);
             homes.insert(id, (None, k.clone()));
             parent_world.insert(id, Affine2::IDENTITY);
@@ -463,11 +471,11 @@ fn fragment(nodes: Vec<INode>, definitions: Vec<INode>, count: usize) -> Result<
         store
             .apply(TransactionInput { label: "import SVG".into(), actor: Actor::System, ts: 0, idempotency_key: None, ops, exact: false })
             .map_err(|e| format!("the import did not apply: {e:?}"))?;
-        return Ok(Fragment { doc: store.into_document(), roots, extras, homes, parent_world, externals: BTreeMap::new(), origin: "svg".into(), dropped: Vec::new() });
+        return Ok(Fragment { doc: iron_document::copy::lift(&store.into_document(), page), roots, extras, homes, parent_world, externals: BTreeMap::new(), origin: "svg".into(), dropped: Vec::new() });
     }
     let mut k = OrderKey::first();
     for n in nodes {
-        let id = create(n, None, k.clone(), &[], &mut ids, &mut ops);
+        let id = create(n, Some(page), k.clone(), &[], &mut ids, &mut ops);
         roots.push(id);
         homes.insert(id, (None, k.clone()));
         parent_world.insert(id, Affine2::IDENTITY);
@@ -476,7 +484,7 @@ fn fragment(nodes: Vec<INode>, definitions: Vec<INode>, count: usize) -> Result<
     store
         .apply(TransactionInput { label: "import SVG".into(), actor: Actor::System, ts: 0, idempotency_key: None, ops, exact: false })
         .map_err(|e| format!("the import did not apply: {e:?}"))?;
-    Ok(Fragment { doc: store.into_document(), roots, extras: Vec::new(), homes, parent_world, externals: BTreeMap::new(), origin: "svg".into(), dropped: Vec::new() })
+    Ok(Fragment { doc: iron_document::copy::lift(&store.into_document(), page), roots, extras: Vec::new(), homes, parent_world, externals: BTreeMap::new(), origin: "svg".into(), dropped: Vec::new() })
 }
 
 fn affine(t: usvg::Transform) -> Affine {

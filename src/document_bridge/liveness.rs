@@ -7,7 +7,6 @@
 //! `composition::reach` is the rule; this module applies it to the panels
 //! and embed views on screen.
 
-use iron_document::Tree;
 use super::{DocumentStore, EmbedViews, PanelViews};
 use bevy::prelude::*;
 use iron_document::composition;
@@ -37,22 +36,16 @@ impl Liveness {
     }
 }
 
-/// The compositions a panel shows directly: its composition, and for the
-/// viewer the compositions its loose embeds show.
-pub(super) fn panel_compositions(doc: Tree<'_>, view: &super::PanelView) -> Vec<NodeId> {
-    let mut out: Vec<NodeId> = view.composition.into_iter().collect();
-    if view.loose {
-        let loose: Vec<NodeId> = super::nest::panel_roots(doc, view).into_iter().filter(|&r| composition::composition_of(doc, r).is_none()).collect();
-        out.extend(super::nest::preorder(doc, &loose).into_iter().filter_map(|n| composition::embedded(doc, n)));
-    }
-    out
+/// The compositions a panel shows directly: its composition.
+pub(super) fn panel_compositions(view: &super::PanelView) -> Vec<NodeId> {
+    view.composition.into_iter().collect()
 }
 
 pub fn compute_liveness(store: Res<DocumentStore>, views: Res<PanelViews>, embeds: Res<EmbedViews>, sources: Res<LiveSources>, mut out: ResMut<Liveness>) {
     let doc = store.0.tree();
     let mut next = Liveness::default();
     for view in &views.0 {
-        let reach = composition::reach(doc, &panel_compositions(doc, view), &sources.0);
+        let reach = composition::reach(doc, &panel_compositions(view), &sources.0);
         if reach.live {
             next.panels.insert(view.panel.clone());
         }

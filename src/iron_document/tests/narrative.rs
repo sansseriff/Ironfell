@@ -17,13 +17,14 @@ fn texts(store: &Store, n: NodeId) -> Vec<String> {
 /// A rect to mention, and a narrative of three blocks about it.
 fn scene() -> (Store, NodeId, NodeId) {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let rect = store.authored().next_id();
     let mut t = facet::Transform2d::default();
     t.x = Slot::Const(Value::Number(10.0));
     let mut s = facet::Size::default();
     s.w = Slot::Const(Value::Number(40.0));
     store
-        .apply(tx("add rect", vec![Op::Create { id: rect, ty: TypeId::lookup("rect").unwrap(), parent: None, order: OrderKey::first(), facets: vec![t.wrap(), s.wrap()] }]))
+        .apply(tx("add rect", vec![Op::Create { id: rect, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![t.wrap(), s.wrap()] }]))
         .unwrap();
     let blocks = narrative::parse_markdown(&format!("# A lesson\n\nThe :e[box]{{{rect}}} is :val{{{rect}.size.w digits=0}} wide.\n\n- a point"));
     let (n, ops) = narrative::create_ops(store.tree(), "lesson", &blocks);

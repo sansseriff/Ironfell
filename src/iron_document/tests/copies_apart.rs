@@ -159,11 +159,11 @@ fn nothing_but_its_owner_places_children_in_a_copy() {
     let err = store.apply(tx("move", vec![Op::Reparent { id: n["g"], parent: Some(copy), order: OrderKey::first() }])).expect_err("moved under a copy");
     assert_eq!(err[0].kind, ErrorKind::BadId, "{err:?}");
 
-    let s = store.tree().next_session_ids(1)[0];
-    store.apply_session(vec![Op::Create { id: s, ty: ty("group"), parent: None, order: OrderKey::first(), facets: vec![] }]).unwrap();
+    let [sp, s] = store.tree().next_session_ids(2).try_into().unwrap();
+    store.apply_session(vec![crate::page::page_op(sp, OrderKey::first()), Op::Create { id: s, ty: ty("group"), parent: Some(sp), order: OrderKey::first(), facets: vec![] }]).unwrap();
     let err = store.apply_session(vec![Op::Reparent { id: s, parent: Some(copy), order: OrderKey::first() }]).expect_err("a session node under a copy");
     assert_eq!(err.kind, ErrorKind::BadParent, "{err:?}");
-    assert_eq!(store.tree().node(s).unwrap().parent, None);
+    assert_eq!(store.tree().node(s).unwrap().parent, Some(sp));
 }
 
 /// The solver can write a copy's transform: an authored distance constraint
@@ -215,7 +215,7 @@ fn load_refuses_a_document_holding_a_copy() {
     let copy = store.tree().live_nodes().map(|n| n.id).find(|id| id.is_expanded()).unwrap();
     let mut json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     let nodes = json["nodes"].as_object_mut().unwrap();
-    nodes.insert(copy.to_string(), serde_json::json!({ "order": "a9", "parent": null, "ty": "group" }));
+    nodes.insert(copy.to_string(), serde_json::json!({ "order": "a9", "parent": comp.to_string(), "ty": "group" }));
     let err = Store::load(&json.to_string()).err().expect("a copy in the file");
     assert!(err.to_string().contains("derived copy"), "{err}");
 }

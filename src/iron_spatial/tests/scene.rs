@@ -52,7 +52,7 @@ fn set(id: NodeId, leaf: &str, v: f64) -> Op {
 }
 
 /// A composition holding `field` (a group at (100, 100)) of `cells` cell
-/// groups, each `per` 10×10 rects spaced 20 px apart, plus one loose rect.
+/// groups, each `per` 10×10 rects spaced 20 px apart, plus one rect beside the field.
 struct Fixture {
     store: Store,
     composition: NodeId,
@@ -69,7 +69,7 @@ fn fixture(cells: usize, per: usize) -> Fixture {
     let mut ops = vec![
         Op::Create { id: composition, ty: ty("composition"), parent: None, order: OrderKey::first(), facets: vec![comp2d(), named("scene")] },
         Op::Create { id: field, ty: ty("group"), parent: Some(composition), order: OrderKey::first(), facets: vec![at(100.0, 100.0, 0.0)] },
-        Op::Create { id: loose, ty: ty("rect"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![at(-50.0, -50.0, 0.0), size(10.0, 10.0)] },
+        Op::Create { id: loose, ty: ty("rect"), parent: Some(composition), order: OrderKey::after(&OrderKey::first()), facets: vec![at(-50.0, -50.0, 0.0), size(10.0, 10.0)] },
     ];
     let mut cell_ids = Vec::new();
     let mut rect_ids = Vec::new();
@@ -194,10 +194,8 @@ fn check_conservative(scene: &Scene, store: &Store, roots: &[NodeId]) {
     }
 }
 
-fn roots_of(store: &Store, composition: NodeId, loose: NodeId) -> Vec<NodeId> {
-    let mut r = store.tree().children(composition).to_vec();
-    r.push(loose);
-    r
+fn roots_of(store: &Store, composition: NodeId) -> Vec<NodeId> {
+    store.tree().children(composition).to_vec()
 }
 
 
@@ -206,15 +204,15 @@ fn queries_match_the_reference_and_painter_order() {
     let mut f = fixture(3, 5);
     let mut scene = Scene::default();
     update(&mut scene, &mut f.store);
-    assert_eq!(scene.len(), 1 + 3 + 15 + 1, "field, cells, rects, loose");
-    let roots = roots_of(&f.store, f.composition, f.loose);
+    assert_eq!(scene.len(), 1 + 3 + 15 + 1, "field, cells, rects, the rect beside it");
+    let roots = roots_of(&f.store, f.composition);
     check_flat(&scene, &f.store, &roots);
     check_conservative(&scene, &f.store, &roots);
     // Painter order: the first cell's rects before the second's.
     let all = scene.candidates(&roots, None, Rect::new(-1000.0, -1000.0, 5000.0, 5000.0));
     assert_eq!(all.len(), 16);
     assert_eq!(all[0], f.rects[0]);
-    assert_eq!(all[15], f.loose, "a loose root created after the composition draws last");
+    assert_eq!(all[15], f.loose, "the rect made after the field draws last");
     assert_eq!(scene.chain(f.rects[7]), &[f.field, f.cells[1], f.rects[7]]);
     assert!(scene.painted(f.field).unwrap().contains(Point::new(105.0, 105.0)));
 }
@@ -224,7 +222,7 @@ fn rotating_the_field_touches_one_entry_not_its_descendants() {
     let mut f = fixture(4, 25);
     let mut scene = Scene::default();
     update(&mut scene, &mut f.store);
-    let roots = roots_of(&f.store, f.composition, f.loose);
+    let roots = roots_of(&f.store, f.composition);
     // A preview, as a slider scrub would.
     f.store.preview(f.field, "transform2d.rot".parse().unwrap(), Value::Number(0.7));
     update(&mut scene, &mut f.store);
@@ -246,7 +244,7 @@ fn a_leaf_edit_updates_its_entry_and_the_unions_above_it() {
     let mut f = fixture(2, 3);
     let mut scene = Scene::default();
     update(&mut scene, &mut f.store);
-    let roots = roots_of(&f.store, f.composition, f.loose);
+    let roots = roots_of(&f.store, f.composition);
     let before = scene.painted(f.field).unwrap();
     f.store.apply(tx("grow", vec![set(f.rects[5], "size.w", 500.0)])).unwrap();
     update(&mut scene, &mut f.store);
@@ -268,7 +266,7 @@ fn a_leaf_at_a_nan_position_is_left_out_until_its_position_is_a_number() {
     let mut f = fixture(2, 3);
     let mut scene = Scene::default();
     update(&mut scene, &mut f.store);
-    let roots = roots_of(&f.store, f.composition, f.loose);
+    let roots = roots_of(&f.store, f.composition);
     let everything = Rect::new(-1e6, -1e6, 1e6, 1e6);
     assert!(scene.candidates(&roots, None, everything).contains(&f.rects[5]));
     f.store.apply(tx("nan", vec![set(f.rects[5], "transform2d.y", f64::NAN)])).unwrap();
@@ -287,7 +285,7 @@ fn structure_rebuilds_and_deletion_drops_entries() {
     let mut f = fixture(2, 3);
     let mut scene = Scene::default();
     update(&mut scene, &mut f.store);
-    let roots = roots_of(&f.store, f.composition, f.loose);
+    let roots = roots_of(&f.store, f.composition);
     f.store.apply(tx("delete", vec![Op::Delete { id: f.cells[0] }])).unwrap();
     update(&mut scene, &mut f.store);
     assert_eq!(scene.len(), 1 + 1 + 3 + 1);
@@ -348,7 +346,7 @@ fn ten_thousand_shapes_rotate_as_one_entry() {
     update(&mut scene, &mut f.store);
     let built = t.elapsed();
     assert_eq!(scene.len(), 1 + 100 + 10_000 + 1);
-    let roots = roots_of(&f.store, f.composition, f.loose);
+    let roots = roots_of(&f.store, f.composition);
     let t = std::time::Instant::now();
     f.store.preview(f.field, "transform2d.rot".parse().unwrap(), Value::Number(0.3));
     let previewed = t.elapsed();
@@ -397,7 +395,7 @@ fn structure_in_one_composition_leaves_another_alone() {
     let mut fresh = Scene::default();
     fresh.update(&f.store, iron_document::geom::GeometryChanges { structure: true, ..Default::default() });
     assert_eq!(scene.diff(&fresh), None);
-    let roots = roots_of(&f.store, f.composition, f.loose);
+    let roots = roots_of(&f.store, f.composition);
     check_flat(&scene, &f.store, &roots);
     assert_eq!(scene.candidates(&[dot], None, Rect::new(0.0, 0.0, 20.0, 20.0)), vec![dot]);
 }

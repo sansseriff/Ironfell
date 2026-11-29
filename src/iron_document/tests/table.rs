@@ -34,7 +34,8 @@ fn rows(text: &str) -> Vec<Vec<String>> {
 
 fn make(store: &mut Store, text: &str, preset: Preset) -> NodeId {
     let spec = Spec { rows: rows(text), preset, header: 1, label_col: true, emphasis: Some(2), align: vec![] };
-    let (ops, t) = table::create_ops(store.tree(), None, OrderKey::first(), [40.0, 30.0], &spec).unwrap();
+    let page = crate::page::page_of(store);
+    let (ops, t) = table::create_ops(store.tree(), Some(page), OrderKey::first(), [40.0, 30.0], &spec).unwrap();
     store.apply(tx("add table", ops)).unwrap();
     t
 }

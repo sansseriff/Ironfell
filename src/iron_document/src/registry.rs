@@ -535,6 +535,14 @@ impl TypeSpec {
         matches!(self.name, "model" | "composition" | "session")
     }
 
+    /// Types that may be a top-level root (`EN-18`; the user, 2026-11-29):
+    /// pages, the model, the library, the palette, the timeline, the
+    /// session, narratives and document variables. Anything drawn needs the
+    /// 2D or 3D space of a page, so a shape is never a root.
+    pub fn may_be_root(&self) -> bool {
+        matches!(self.name, "composition" | "model" | "library" | "palette" | "timeline" | "session" | "narrative" | "let")
+    }
+
     pub fn admits_child(&self, child: TypeId) -> bool {
         if child.spec().root_only() {
             return false;

@@ -18,7 +18,7 @@ const replies = new Map<string, Reply>();
 const plans = new Map<string, { ok: true; plan: Plan } | { ok: false; errors?: { op: number | null; kind: string; message: string; verb?: string }[]; failure?: string }>();
 const revisions = new Map<string, { ok: true; edit: string } | { ok: false; error: string }>();
 
-const prose = (text: string): Reply => ({ edit: null, revise: null, picture: null, expand: [], topics: [], continue: false, note: text.trim(), bare: text.trim() });
+const prose = (text: string): Reply => ({ edit: null, revise: null, picture: null, expand: [], connections: [], topics: [], continue: false, note: text.trim(), bare: text.trim() });
 
 function markup(part: Part): string {
   if (typeof part === 'string') return part;

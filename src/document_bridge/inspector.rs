@@ -220,7 +220,7 @@ pub fn info(world: &World, panel: &str) -> serde_json::Value {
         "recent": recent,
         "commands": perf.get("commands"),
         "culled": perf.get("culled"),
-        "homes": panel_homes(view).iter().map(|h| match h { nest::Home::Composition(c) => c.to_string(), nest::Home::Loose => "loose".into(), nest::Home::Unknown => "?".into() }).collect::<Vec<_>>(),
+        "homes": panel_homes(view).iter().map(|h| match h { nest::Home::Composition(c) => c.to_string(), nest::Home::Outside => "outside".into(), nest::Home::Unknown => "?".into() }).collect::<Vec<_>>(),
     })
 }
 

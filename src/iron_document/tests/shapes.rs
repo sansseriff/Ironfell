@@ -34,11 +34,12 @@ fn at(x: f64, y: f64) -> Facet {
 #[test]
 fn a_rect_becomes_a_path_with_the_same_id_and_undo_brings_it_back() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let id = store.authored().next_ids(1)[0];
     let mut s = Size::default();
     s.w = num(40.0);
     s.h = num(20.0);
-    store.apply(tx("draw", vec![Op::Create { id, ty: ty("rect"), parent: None, order: OrderKey::first(), facets: vec![at(10.0, 10.0), s.wrap(), Fill::default().wrap()] }])).unwrap();
+    store.apply(tx("draw", vec![Op::Create { id, ty: ty("rect"), parent: Some(page), order: OrderKey::first(), facets: vec![at(10.0, 10.0), s.wrap(), Fill::default().wrap()] }])).unwrap();
     let facets = |s: &Store| s.tree().facets_of(id).cloned().collect::<Vec<_>>();
     let before = facets(&store);
 
@@ -65,6 +66,7 @@ fn a_rect_becomes_a_path_with_the_same_id_and_undo_brings_it_back() {
 #[test]
 fn converting_an_ellipse_reports_and_bakes_what_reads_or_drives_its_radii() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(3);
     let (slider, ellipse, reader) = (ids[0], ids[1], ids[2]);
     let mut sl = Slider::default();
@@ -78,9 +80,9 @@ fn converting_an_ellipse_reports_and_bakes_what_reads_or_drives_its_radii() {
         .apply(tx(
             "scene",
             vec![
-                Op::Create { id: slider, ty: ty("slider"), parent: None, order: OrderKey::first(), facets: vec![at(0.0, 0.0), sl.wrap()] },
-                Op::Create { id: ellipse, ty: ty("ellipse"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![at(100.0, 100.0), r.wrap()] },
-                Op::Create { id: reader, ty: ty("rect"), parent: None, order: OrderKey::after(&OrderKey::after(&OrderKey::first())), facets: vec![at(0.0, 0.0), s.wrap()] },
+                Op::Create { id: slider, ty: ty("slider"), parent: Some(page), order: OrderKey::first(), facets: vec![at(0.0, 0.0), sl.wrap()] },
+                Op::Create { id: ellipse, ty: ty("ellipse"), parent: Some(page), order: OrderKey::after(&OrderKey::first()), facets: vec![at(100.0, 100.0), r.wrap()] },
+                Op::Create { id: reader, ty: ty("rect"), parent: Some(page), order: OrderKey::after(&OrderKey::after(&OrderKey::first())), facets: vec![at(0.0, 0.0), s.wrap()] },
             ],
         ))
         .unwrap();
@@ -102,20 +104,22 @@ fn converting_an_ellipse_reports_and_bakes_what_reads_or_drives_its_radii() {
 #[test]
 fn only_rects_and_ellipses_convert() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let id = store.authored().next_ids(1)[0];
-    store.apply(tx("group", vec![Op::Create { id, ty: ty("group"), parent: None, order: OrderKey::first(), facets: vec![] }])).unwrap();
+    store.apply(tx("group", vec![Op::Create { id, ty: ty("group"), parent: Some(page), order: OrderKey::first(), facets: vec![] }])).unwrap();
     assert!(!shape::convertible(&store, id));
     assert!(shape::to_path(&store, id).is_err());
 }
 
 fn rect_at(store: &mut Store, w: f64, h: f64, extra: Vec<Facet>) -> NodeId {
+    let page = crate::page::page_of(store);
     let id = store.authored().next_ids(1)[0];
     let mut s = Size::default();
     s.w = num(w);
     s.h = num(h);
     let mut facets = vec![at(0.0, 0.0), s.wrap()];
     facets.extend(extra);
-    store.apply(tx("draw", vec![Op::Create { id, ty: ty("rect"), parent: None, order: OrderKey::first(), facets }])).unwrap();
+    store.apply(tx("draw", vec![Op::Create { id, ty: ty("rect"), parent: Some(page), order: OrderKey::first(), facets }])).unwrap();
     id
 }
 
@@ -167,10 +171,11 @@ fn an_arc_is_a_pie_a_ring_segment_or_a_ring() {
     // the other way, so it stays a ring under the non-zero rule.
     assert_eq!(ellipse_outline(10.0, 10.0, Some([0.0, TAU, 0.5])).len(), 2);
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let id = store.authored().next_ids(1)[0];
     let mut arc = iron_document::facet::Arc::default();
     arc.inner = num(0.5);
-    store.apply(tx("ring", vec![Op::Create { id, ty: ty("ellipse"), parent: None, order: OrderKey::first(), facets: vec![at(0.0, 0.0), Radius::default().wrap(), arc.wrap()] }])).unwrap();
+    store.apply(tx("ring", vec![Op::Create { id, ty: ty("ellipse"), parent: Some(page), order: OrderKey::first(), facets: vec![at(0.0, 0.0), Radius::default().wrap(), arc.wrap()] }])).unwrap();
     let conv = shape::to_path(&store, id).unwrap();
     store.apply(tx("convert to path", conv.ops)).unwrap();
     let contours = contour::contours(&store, id);

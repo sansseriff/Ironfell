@@ -59,21 +59,10 @@ pub fn draw_shape(shape: &Shape2d) -> crate::vector::Shape {
     }
 }
 
-/// The roots one composition panel walks: the composition's children, and
-/// for the viewer, 2D nodes outside every composition.
+/// The roots one composition panel walks: the composition's children.
+/// Every shape is in a page (`EN-18`), so nothing else draws.
 pub fn panel_roots(doc: Tree<'_>, view: &PanelView) -> Vec<NodeId> {
-    let mut roots: Vec<NodeId> = view.composition.map(|c| doc.children(c).to_vec()).unwrap_or_default();
-    if view.loose {
-        roots.extend(loose_roots(doc));
-    }
-    roots
-}
-
-/// 2D nodes outside every composition: what the viewer draws besides its
-/// composition.
-pub fn loose_roots(doc: Tree<'_>) -> Vec<NodeId> {
-    let structural = ["composition", "model", "library", "timeline", "session", "narrative"].map(|t| TypeId::lookup(t).expect("registered"));
-    doc.roots_except(&structural)
+    view.composition.map(|c| doc.children(c).to_vec()).unwrap_or_default()
 }
 
 /// Where a changed node draws, for deciding which panels rebuild
@@ -82,8 +71,9 @@ pub fn loose_roots(doc: Tree<'_>) -> Vec<NodeId> {
 pub enum Home {
     /// Inside this composition.
     Composition(NodeId),
-    /// A 2D node outside every composition: the viewer draws it.
-    Loose,
+    /// Outside every composition (the palette, the model, the library):
+    /// no 2D panel draws it.
+    Outside,
     /// No record of it: every panel rebuilds.
     Unknown,
 }
@@ -102,7 +92,7 @@ pub fn home(doc: Tree<'_>, id: NodeId) -> Home {
         }
         cur = n.parent.and_then(|p| doc.node(p));
     }
-    Home::Loose
+    Home::Outside
 }
 
 /// The compositions a panel showing `root` draws: `root` and whatever its
@@ -208,7 +198,7 @@ pub fn embed_2d(store: &iron_document::Store, spatial: &super::SpatialScene, emb
 
 /// `id` and its ancestors inside its composition, outermost first: the part
 /// of a selection chain (`bevy_app::select`) one composition contributes.
-/// Stops below the composition root, or at a loose root.
+/// Stops below the composition root.
 pub fn lineage(doc: Tree<'_>, id: NodeId) -> Vec<NodeId> {
     let composition = TypeId::lookup("composition").expect("registered");
     let template = TypeId::lookup("template").expect("registered");
@@ -363,7 +353,7 @@ pub fn locate(store: &iron_document::Store, spatial: &super::SpatialScene, view:
     let target = composition::composition_of(doc, node);
     // A group's entry is already its subtree's union.
     let own = |n: NodeId| -> Option<kurbo::Rect> { spatial.painted(n) };
-    if target == view.composition || (target.is_none() && view.loose) {
+    if target.is_some() && target == view.composition {
         return own(node);
     }
     fn walk(

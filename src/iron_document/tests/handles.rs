@@ -47,8 +47,8 @@ struct Scene {
 
 fn scene() -> Scene {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(4);
-    let (slider, bar, v, rect) = (ids[0], ids[1], ids[2], ids[3]);
+    let ids = store.authored().next_ids(5);
+    let (page, slider, bar, v, rect) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
     let mut sl = Slider::default();
     sl.value = num(0.4);
     let mut bt = Transform2d::default();
@@ -66,10 +66,11 @@ fn scene() -> Scene {
         .apply(tx(
             "build",
             vec![
-                Op::Create { id: slider, ty: ty("slider"), parent: None, order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), sl.wrap()] },
-                Op::Create { id: bar, ty: ty("rect"), parent: None, order: OrderKey::first(), facets: vec![bt.wrap(), bs.wrap(), Fill::default().wrap()] },
-                Op::Create { id: v, ty: ty("slider"), parent: None, order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), vs.wrap()] },
-                Op::Create { id: rect, ty: ty("rect"), parent: None, order: OrderKey::first(), facets: vec![rt.wrap(), Size::default().wrap()] },
+                crate::page::page_op(page, OrderKey::first()),
+                Op::Create { id: slider, ty: ty("slider"), parent: Some(page), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), sl.wrap()] },
+                Op::Create { id: bar, ty: ty("rect"), parent: Some(page), order: OrderKey::first(), facets: vec![bt.wrap(), bs.wrap(), Fill::default().wrap()] },
+                Op::Create { id: v, ty: ty("slider"), parent: Some(page), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), vs.wrap()] },
+                Op::Create { id: rect, ty: ty("rect"), parent: Some(page), order: OrderKey::first(), facets: vec![rt.wrap(), Size::default().wrap()] },
             ],
         ))
         .unwrap();

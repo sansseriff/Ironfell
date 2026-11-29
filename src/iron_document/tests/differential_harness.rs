@@ -14,9 +14,11 @@ fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {
     TransactionInput { label: label.into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }
 }
 
-fn group(store: &Store) -> (NodeId, Op) {
-    let id = store.authored().next_id();
-    (id, Op::Create { id, ty: TypeId::lookup("group").unwrap(), parent: None, order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap()] })
+/// A group in a new page: the ops that make both, and the group.
+fn group(store: &Store) -> (NodeId, Vec<Op>) {
+    let ids = store.authored().next_ids(2);
+    let (page, id) = (ids[0], ids[1]);
+    (id, vec![crate::page::page_op(page, OrderKey::first()), Op::Create { id, ty: TypeId::lookup("group").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap()] }])
 }
 
 /// A published value in the subject only: the stores now differ in one
@@ -58,8 +60,8 @@ static DIVERGE: [Intended; 1] = [Intended { name: "harness test: accepted by one
 #[test]
 fn an_unexplained_difference_fails() {
     let mut store = Store::new();
-    let (g, op) = group(&store);
-    store.apply(tx("group", vec![op])).unwrap();
+    let (g, ops) = group(&store);
+    store.apply(tx("group", ops)).unwrap();
     differ(&mut store, g, "x");
     assert!(fails(|| store.set_time(1.0)));
 }
@@ -68,13 +70,13 @@ fn an_unexplained_difference_fails() {
 fn a_normaliser_relaxes_only_what_it_names() {
     with_intended(&NORMALISE_X, || {
         let mut store = Store::new();
-        let (g, op) = group(&store);
-        store.apply(tx("group", vec![op])).unwrap();
+        let (g, ops) = group(&store);
+        store.apply(tx("group", ops)).unwrap();
         differ(&mut store, g, "x");
         assert!(!fails(|| store.set_time(1.0)), "the normaliser explains a difference in x");
         let mut store = Store::new();
-        let (g, op) = group(&store);
-        store.apply(tx("group", vec![op])).unwrap();
+        let (g, ops) = group(&store);
+        store.apply(tx("group", ops)).unwrap();
         differ(&mut store, g, "y");
         assert!(fails(|| store.set_time(1.0)), "but not one in y");
     });
@@ -84,17 +86,17 @@ fn a_normaliser_relaxes_only_what_it_names() {
 fn a_divergence_ends_comparison_for_its_script_only() {
     with_intended(&DIVERGE, || {
         let mut store = Store::new();
-        let (g, op) = group(&store);
+        let (g, ops) = group(&store);
         // The subject alone has the group, so a set on it is accepted there
         // and refused by the reference.
-        store.subject_mut_for_test().apply(tx("group", vec![op])).unwrap();
+        store.subject_mut_for_test().apply(tx("group", ops)).unwrap();
         store.apply(tx("move", vec![Op::Set { id: g, path: "transform2d.x".parse().unwrap(), slot: Slot::Const(Value::Number(3.0)) }])).unwrap();
         assert_eq!(store.diverged(), Some("harness test: accepted by one"));
         store.set_time(2.0);
         // A new script is compared again.
         let mut store = Store::new();
-        let (g, op) = group(&store);
-        store.apply(tx("group", vec![op])).unwrap();
+        let (g, ops) = group(&store);
+        store.apply(tx("group", ops)).unwrap();
         differ(&mut store, g, "x");
         assert!(fails(|| store.set_time(1.0)));
     });
@@ -105,9 +107,9 @@ fn a_divergence_ends_comparison_for_its_script_only() {
 fn a_divergence_must_match_its_case() {
     with_intended(&DIVERGE, || {
         let mut store = Store::new();
-        let (g, op) = group(&store);
+        let (g, ops) = group(&store);
         // The reference alone would accept: not the entry's case.
-        store.apply(tx("group", vec![op])).unwrap();
+        store.apply(tx("group", ops)).unwrap();
         let s = store.subject_mut_for_test();
         s.apply(tx("delete", vec![Op::Delete { id: g }])).unwrap();
         assert!(fails(|| {

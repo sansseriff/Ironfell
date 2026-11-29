@@ -38,6 +38,7 @@ const LINK: f64 = 100.0;
 /// tests/constraints.rs's pendulum, moved right by `dx`, applied to `store`.
 /// Returns its ball.
 fn pendulum(store: &mut Store, order: &mut OrderKey, dx: f64) -> NodeId {
+    let page = crate::page::page_of(store);
     let ids = store.authored().next_ids(15);
     let (group, platform) = (ids[0], ids[1]);
     let joints = [ids[2], ids[3], ids[4]];
@@ -57,7 +58,7 @@ fn pendulum(store: &mut Store, order: &mut OrderKey, dx: f64) -> NodeId {
     *order = OrderKey::after(order);
     let mut gt = Transform2d::default();
     gt.x = num(dx);
-    ops.push(Op::Create { id: group, ty: ty("group"), parent: None, order: order.clone(), facets: vec![named("pendulum").wrap(), gt.wrap()] });
+    ops.push(Op::Create { id: group, ty: ty("group"), parent: Some(page), order: order.clone(), facets: vec![named("pendulum").wrap(), gt.wrap()] });
     let rect = |x: f64, y: f64, w: f64, h: f64, name: &str| {
         let mut t = Transform2d::default();
         t.x = num(x);
@@ -140,12 +141,13 @@ fn solver_cost_with_clusters_at_rest() {
         let balls: Vec<NodeId> = (0..count).map(|k| pendulum(&mut store, &mut order, 900.0 * k as f64)).collect();
         assert_eq!(store.clusters().list.len(), count);
         // An unrelated rect, for the constant edit.
+        let page = crate::page::page_of(&mut store);
         let rect = store.authored().next_id();
         order = OrderKey::after(&order);
         let mut s = Size::default();
         s.w = num(10.0);
         s.h = num(10.0);
-        store.apply(tx("rect", vec![Op::Create { id: rect, ty: ty("rect"), parent: None, order, facets: vec![Transform2d::default().wrap(), s.wrap()] }])).unwrap();
+        store.apply(tx("rect", vec![Op::Create { id: rect, ty: ty("rect"), parent: Some(page), order, facets: vec![Transform2d::default().wrap(), s.wrap()] }])).unwrap();
         let h = store.begin_drag(balls[0], [0.0, 0.0]);
         let mut steps = Vec::new();
         for i in 0..60 {

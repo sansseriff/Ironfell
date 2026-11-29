@@ -864,11 +864,18 @@ pub fn paste_ops(store: &dyn crate::reads::Reads, table: NodeId, at: Option<Node
 /// preset with a header row (§5.1: a spreadsheet's cells pasted on the
 /// canvas).
 pub fn fragment(rows: Vec<Vec<String>>, centre: [f64; 2]) -> Result<crate::copy::Fragment, String> {
-    use crate::{Actor, Affine2, TransactionInput};
+    use crate::{Actor, TransactionInput};
     let mut store = StoreCore::new();
     let spec = Spec { rows, preset: Preset::Light, header: 1, label_col: false, emphasis: None, align: Vec::new() };
-    let (ops, table) = create_ops(store.tree(), None, OrderKey::first(), [0.0, 0.0], &spec)?;
     let tx = |ops| TransactionInput { label: "paste table".into(), actor: Actor::System, ts: 0, idempotency_key: None, ops, exact: false };
+    // Laid out in a scratch page, then copied out of it.
+    let page = store.authored().next_ids(1)[0];
+    let mut name = crate::facet::Name::default();
+    name.text = Slot::Const(Value::Str("scratch".into()));
+    let mut comp = crate::facet::Composition::default();
+    comp.dims = Slot::Const(Value::Enum("2d".into()));
+    store.apply(tx(vec![Op::Create { id: page, ty: crate::TypeId::lookup("composition").expect("registered"), parent: None, order: OrderKey::first(), facets: vec![name.wrap(), comp.wrap()] }])).map_err(|e| format!("the scratch page did not apply: {e:?}"))?;
+    let (ops, table) = create_ops(store.tree(), Some(page), OrderKey::first(), [0.0, 0.0], &spec)?;
     store.apply(tx(ops)).map_err(|e| format!("the table did not apply: {e:?}"))?;
     // Laid out now: centre it by its size.
     let size = |l: &str| store.resolved(table, l.parse().expect("declared leaf")).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -877,11 +884,11 @@ pub fn fragment(rows: Vec<Vec<String>>, centre: [f64; 2]) -> Result<crate::copy:
     let ops = place.iter().map(|(l, v)| Op::Set { id: table, path: l.parse().expect("declared leaf"), slot: Slot::Const(Value::Number(*v)) }).collect();
     store.apply(tx(ops)).map_err(|e| format!("the table did not apply: {e:?}"))?;
     Ok(crate::copy::Fragment {
-        doc: store.authored().clone(),
+        doc: crate::copy::lift(store.authored(), page),
         roots: vec![table],
         extras: Vec::new(),
         homes: std::collections::BTreeMap::from([(table, (None, OrderKey::first()))]),
-        parent_world: std::collections::BTreeMap::from([(table, Affine2::IDENTITY)]),
+        parent_world: std::collections::BTreeMap::from([(table, crate::Affine2::IDENTITY)]),
         externals: std::collections::BTreeMap::new(),
         origin: "table".into(),
         dropped: Vec::new(),

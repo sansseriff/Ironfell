@@ -14,7 +14,7 @@
 
 use iron_document::Tree;
 use super::DocumentStore;
-use crate::panels::{COMPOSITION_PANEL, PanelRect, Panels, VIEWER_PANEL};
+use crate::panels::{COMPOSITION_PANEL, PanelRect, Panels};
 use bevy::prelude::*;
 use iron_document::composition::{self, Dims};
 use iron_document::NodeId;
@@ -35,8 +35,6 @@ pub struct PanelView {
     pub dims: Dims,
     /// The render layer of the composition's 3D content (0 when none).
     pub layer: usize,
-    /// The viewer panel also draws 2D nodes outside every composition.
-    pub loose: bool,
     /// A 2D view's pan: document space's origin sits at the panel's
     /// top-left plus this offset, in window px (`ViewCameras`).
     pub pan: Vec2,
@@ -71,10 +69,7 @@ impl PanelView {
 
     /// Whether a node drawn in `composition` belongs in this panel.
     pub fn shows(&self, composition: Option<NodeId>) -> bool {
-        match composition {
-            Some(c) => self.composition == Some(c),
-            None => self.loose,
-        }
+        composition.is_some() && composition == self.composition
     }
 }
 
@@ -219,7 +214,6 @@ pub(crate) fn resolve_panel_views(
                 composition,
                 dims,
                 layer: if dims == Dims::Three { layers.of(composition) } else { 0 },
-                loose: observes.as_deref().unwrap_or(id) == VIEWER_PANEL,
                 observes,
                 pan: cameras.0.get(id).map_or(Vec2::ZERO, |c| c.pan),
                 zoom: cameras.0.get(id).copied().unwrap_or_default().scale(dpr.0),

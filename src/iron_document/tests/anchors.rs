@@ -168,7 +168,7 @@ fn close(a: (f64, f64), b: (f64, f64)) -> bool {
 fn dragging_a_loose_end_off_unplugs_it_in_one_step() {
     let Bench { mut store, jack_use, lead_anchor, .. } = bench();
     let lead_use = lead_anchor.expanded_root().unwrap();
-    let connected = |s: &Store| s.port_anchors().iter().any(|a| a.anchor == lead_anchor && a.connection.is_some());
+    let connected = |s: &Store| anchors(s).iter().any(|a| a.anchor == lead_anchor && a.connection.is_some());
     assert!(connected(&store));
     let entries = store.history().past().len();
     // Unplugged for the drag: the end stays where it was, the jack too.
@@ -198,7 +198,7 @@ fn dragging_a_loose_end_off_unplugs_it_in_one_step() {
 fn plugging_two_rigid_ports_mates_their_parts() {
     let Bench { mut store, jack_use, lead_anchor, .. } = bench();
     // Free the jack's out: unplug the lead.
-    let c = store.port_anchors().into_iter().find(|a| a.anchor == lead_anchor).unwrap().connection.unwrap();
+    let c = anchors(&store).into_iter().find(|a| a.anchor == lead_anchor).unwrap().connection.unwrap();
     store.unplug(c, "unplug", Actor::Human).unwrap();
     // A socket: an in port at (0, 5) facing down (+y), placed at (400, 0).
     let library = store.tree().roots()[0];
@@ -230,7 +230,7 @@ fn plugging_two_rigid_ports_mates_their_parts() {
     let socket_use = *store.tree().children(comp).last().unwrap();
     store.apply(tx("move socket", vec![Op::Set { id: socket_use, path: path("transform2d.x"), slot: Slot::Const(Value::Number(400.0)) }])).unwrap();
     let socket_anchor = NodeId::expanded(socket_use, socket_anchor).unwrap();
-    let jack_anchor = store.port_anchors().into_iter().find(|a| a.body == jack_use).unwrap().anchor;
+    let jack_anchor = anchors(&store).into_iter().find(|a| a.body == jack_use).unwrap().anchor;
     assert_eq!(world(&store, socket_anchor), (400.0, 5.0));
 
     // Dragged by its port onto the jack's: it snaps there, turned to face it.
@@ -301,7 +301,7 @@ fn plugging_two_rigid_ports_mates_their_parts() {
 #[test]
 fn pulling_a_part_off_a_loose_end_leaves_the_end_where_it_was() {
     let Bench { mut store, jack_use, lead_anchor, .. } = bench();
-    let jack_anchor = store.port_anchors().into_iter().find(|a| a.body == jack_use).unwrap().anchor;
+    let jack_anchor = anchors(&store).into_iter().find(|a| a.body == jack_use).unwrap().anchor;
     assert_eq!(world(&store, lead_anchor), (150.0, 210.0));
     let p = store.begin_plug(jack_anchor, jack_use).unwrap();
     assert_eq!(world(&store, lead_anchor), (150.0, 210.0), "unplugged");
@@ -315,7 +315,7 @@ fn pulling_a_part_off_a_loose_end_leaves_the_end_where_it_was() {
 fn a_loose_end_dropped_once_and_plugged_again_stays_put_when_its_part_leaves() {
     let Bench { mut store, jack_use, lead_anchor, .. } = bench();
     let lead_use = lead_anchor.expanded_root().unwrap();
-    let jack_anchor = store.port_anchors().into_iter().find(|a| a.body == jack_use).unwrap().anchor;
+    let jack_anchor = anchors(&store).into_iter().find(|a| a.body == jack_use).unwrap().anchor;
     // Dropped far away: its place is now an override.
     let p = store.begin_plug(lead_anchor, lead_use).unwrap();
     store.plug_drag(&p, [900.0, 700.0], None);
@@ -372,7 +372,7 @@ fn add_tail(store: &mut Store) -> (NodeId, NodeId, NodeId) {
 #[test]
 fn two_loose_ends_join_and_the_one_landed_on_holds() {
     let Bench { mut store, lead_anchor, .. } = bench();
-    let c = store.port_anchors().into_iter().find(|a| a.anchor == lead_anchor).unwrap().connection.unwrap();
+    let c = anchors(&store).into_iter().find(|a| a.anchor == lead_anchor).unwrap().connection.unwrap();
     store.unplug(c, "unplug", Actor::Human).unwrap();
     let (tail, tail_use, tail_anchor) = add_tail(&mut store);
     assert_eq!(world(&store, tail_anchor), (600.0, 50.0));
@@ -393,8 +393,8 @@ fn two_loose_ends_join_and_the_one_landed_on_holds() {
     // Gender: two male connectors do not mate.
     store.undo(1).unwrap().unwrap();
     store.undo(1).unwrap().unwrap();
-    let lead_port = store.port_anchors().into_iter().find(|a| a.anchor == lead_anchor).unwrap().outer;
-    let tail_port = store.port_anchors().into_iter().find(|a| a.anchor == tail_anchor).unwrap().outer;
+    let lead_port = anchors(&store).into_iter().find(|a| a.anchor == lead_anchor).unwrap().outer;
+    let tail_port = anchors(&store).into_iter().find(|a| a.anchor == tail_anchor).unwrap().outer;
     let _ = tail;
     let lead_entity = lead_port.expanded_root().unwrap();
     let (_, lead_spec) = lead_port.expanded_parts().unwrap();
@@ -495,4 +495,9 @@ fn canary_a_silenced_anchor_facet_fails_the_derived_oracle() {
         .unwrap();
     iron_document::silence_for_canary(Some("insert_facet"));
     store.apply(tx("add anchor", vec![Op::AddFacet { id: empty, facet: Anchor::default().wrap() }])).unwrap();
+}
+
+/// Every port anchor on every page.
+fn anchors(store: &Store) -> Vec<iron_document::plug::PortAnchor> {
+    iron_document::composition::compositions(store.tree()).into_iter().flat_map(|c| store.port_anchors(c)).collect()
 }

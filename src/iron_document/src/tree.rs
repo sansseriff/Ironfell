@@ -851,6 +851,21 @@ impl<'a> Tree<'a> {
         found
     }
 
+    /// The first live root of type `ty` in root order, not in the session
+    /// tier, from the document's index of roots by type: a singleton root
+    /// (library, model, timeline, palette) without a pass over every node
+    /// of its type (engine spec §4.4, kind 2).
+    pub fn root_of_type(self, ty: TypeId) -> Option<NodeId> {
+        self.note(crate::structure::Key::Roots);
+        let found: Vec<NodeId> = self.doc.roots_of_type(ty).filter(|r| !r.is_session()).collect();
+        crate::work::visit(crate::work::Site::Roots, found.len());
+        match found.as_slice() {
+            [] => None,
+            [one] => Some(*one),
+            _ => found.into_iter().min_by_key(|r| self.doc.roots().iter().position(|x| x == r)),
+        }
+    }
+
     /// O(1) top-level root containing live node `id` (authored or expanded),
     /// via `ScopedIndexes::root_of`. Unkeyed — used only by internal indexes.
     pub(crate) fn root_of(self, id: NodeId) -> Option<NodeId> {

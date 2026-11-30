@@ -4257,8 +4257,8 @@ fn hot_port_within(geo: &Geo, view: &PanelView, screen: Point, here: &[&Reach], 
     let doc = geo.doc();
     let comp = view.composition?;
     let mut best: Option<(f64, iron_document::plug::PortAnchor, Vec<NodeId>)> = None;
-    for a in geo.store.port_anchors() {
-        if a.sealed || a.composition != Some(comp) {
+    for a in geo.store.port_anchors(comp) {
+        if a.sealed {
             continue;
         }
         // Two ports on one spot (a fiber's end on the meter it plugs
@@ -4325,7 +4325,7 @@ fn joint_at(geo: &Geo, view: &PanelView, screen: Point, here: &[&Reach], deep: b
     let partner = a.partner?;
     let comp = view.composition?;
     let doc = geo.doc();
-    let b = geo.store.port_anchors().into_iter().find(|b| b.outer == partner && b.composition == a.composition && b.anchor != a.anchor)?;
+    let b = geo.store.port_anchors(comp).into_iter().find(|b| b.outer == partner && b.anchor != a.anchor)?;
     let mut chain = vec![b.anchor];
     let mut up = b.anchor;
     while let Some(p) = doc.live(up).and_then(|n| n.parent) {

@@ -185,7 +185,9 @@ pub fn make(doc: Tree<'_>, resolved: &dyn Fn(Leaf) -> Option<Value>, selection: 
     let mut wiring = Vec::new();
     let mut relink: Vec<(Relation, NodeId)> = Vec::new();
     let conn_ty = ty("connection");
-    for c in doc.nodes_of_type(conn_ty).filter(|&c| doc.is_live(c) && !c.is_expanded()).collect::<Vec<_>>() {
+    // Wires are in the model, as the entities they join are.
+    let wires = crate::composition::model_root(doc).map(|m| doc.nodes_of_type_in(m, conn_ty)).unwrap_or_default();
+    for c in wires.into_iter().filter(|&c| doc.is_live(c) && !c.is_expanded()) {
         let ends: Vec<&Relation> = doc.relations_from(c).filter(|r| r.rel == RelKind::Connects).collect();
         let ins: Vec<&&Relation> = ends.iter().filter(|r| inner_set.contains(&r.to.path()[0])).collect();
         if ins.is_empty() {

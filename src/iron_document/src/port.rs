@@ -139,14 +139,9 @@ pub fn validate_connection(doc: Tree<'_>, connection: NodeId) -> Result<(), Stri
         // typed input checks what arrives (types-and-units.md §3.5).
         let ty = |p: NodeId| doc.get::<Port>(p).and_then(|x| x.datatype.constant()).and_then(|v| v.as_str()).and_then(|t| crate::types::Type::parse(t).ok()).unwrap_or(crate::types::Type::ANY);
         ty(from).feeds(&ty(to)).map_err(|e| format!("{connection}: cannot connect {from} to {to}: {e}"))?;
-        let ty = crate::registry::TypeId::lookup("connection").expect("registered");
-        let feeds = doc
-            .nodes_of_type(ty)
-            .filter(|&c| c != connection && doc.is_live(c))
-            .filter_map(|c| ends(doc, c))
-            .filter(|&(x, y)| x == to || y == to)
-            .count();
-        if feeds > 0 {
+        // The connections at `to`, from its relations (§4.4, kind 3).
+        let feeds = doc.relations_to(to).filter(|r| r.rel == RelKind::Connects && r.from != connection && doc.is_live(r.from)).any(|r| ends(doc, r.from).is_some());
+        if feeds {
             return Err(format!("{connection}: {to} already has a connection feeding it"));
         }
     }

@@ -726,8 +726,10 @@ pub fn find_in(doc: Tree<'_>, key: &str) -> Option<NodeId> {
 
 /// The next free designator for `part` in `doc`: `R3` after `R1` and `R2`.
 pub fn next_designator(doc: Tree<'_>, part: &Part) -> String {
-    let n = doc
-        .nodes_of_type(ty("entity"))
+    let n = crate::composition::model_root(doc)
+        .map(|m| doc.nodes_of_type_in(m, ty("entity")))
+        .unwrap_or_default()
+        .into_iter()
         .filter(|&e| doc.is_live(e))
         .filter_map(|e| doc.get::<Name>(e)?.text.constant()?.as_str()?.strip_prefix(part.prefix.as_str())?.parse::<u32>().ok())
         .max()
@@ -1023,9 +1025,12 @@ pub fn delete_subject_ops(doc: Tree<'_>, figure: NodeId) -> Vec<Op> {
         }
     };
     if doc.live(subject).is_some_and(|n| n.ty.name() == "entity") {
-        let ports: Vec<NodeId> = doc.children(subject).to_vec();
-        for c in doc.nodes_of_type(ty("connection")).filter(|&c| doc.is_live(c)) {
-            if crate::port::ends(doc, c).is_some_and(|(a, b)| ports.contains(&a) || ports.contains(&b)) {
+        // The connections at its ports, from their relations.
+        let mut wires: Vec<NodeId> = doc.children(subject).iter().flat_map(|&p| doc.relations_to(p).filter(|r| r.rel == crate::RelKind::Connects).map(|r| r.from).collect::<Vec<_>>()).collect();
+        wires.sort();
+        wires.dedup();
+        for c in wires.into_iter().filter(|&c| doc.is_live(c)) {
+            if crate::port::ends(doc, c).is_some() {
                 for f in figures_of(c) {
                     add(f, &mut gone);
                 }
@@ -1155,18 +1160,18 @@ pub fn wire_between(store: &crate::StoreCore, sheet: NodeId, from: Terminal, to:
 }
 
 /// The sheet a model names: a composition's id or name.
-pub(crate) fn sheet_named(doc: Tree<'_>, s: &str) -> Result<NodeId, String> {
+pub fn sheet_named(doc: Tree<'_>, s: &str) -> Result<NodeId, String> {
     if let Some(id) = s.starts_with('#').then(|| s.parse::<NodeId>().ok()).flatten() {
         return doc.live(id).filter(|n| n.ty.name() == "composition").map(|_| id).ok_or_else(|| format!("{s} is not a composition"));
     }
-    doc.nodes_of_type(ty("composition"))
-        .find(|&c| doc.is_live(c) && doc.get::<Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(s))
-        .ok_or_else(|| format!("no composition named {s}"))
+    // Pages are roots, indexed by name.
+    doc.roots_named(s).into_iter().find(|&c| doc.live(c).is_some_and(|n| n.ty.name() == "composition")).ok_or_else(|| format!("no composition named {s}"))
 }
 
 /// A placed part by its designator.
 fn entity_named(doc: Tree<'_>, name: &str) -> Option<NodeId> {
-    doc.nodes_of_type(ty("entity")).find(|&e| doc.is_live(e) && doc.get::<Name>(e).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name))
+    let model = crate::composition::model_root(doc)?;
+    doc.nodes_of_type_in(model, ty("entity")).into_iter().find(|&e| doc.is_live(e) && doc.get::<Name>(e).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name))
 }
 
 /// The ops for a model's `<circuit>` (schematic.md §5): parts placed and
@@ -1312,7 +1317,8 @@ pub fn netlist(store: &crate::StoreCore, sheet: NodeId) -> String {
         parent.insert(p, r);
         r
     }
-    for c in doc.nodes_of_type(ty("connection")).filter(|&c| doc.is_live(c)) {
+    let model = crate::composition::model_root(doc);
+    for c in model.map(|m| doc.nodes_of_type_in(m, ty("connection"))).unwrap_or_default().into_iter().filter(|&c| doc.is_live(c)) {
         if let Some((a, b)) = crate::port::ends(doc, c) {
             let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
             parent.insert(ra, rb);

@@ -138,15 +138,9 @@ fn preorder_key(doc: Tree<'_>, id: NodeId) -> Vec<usize> {
     key
 }
 
-/// The first top-level node of type `name` in root order, found by type,
-/// not by a pass over the roots (`EN-9`).
+/// The first top-level node of type `name` in root order.
 fn top_of_type(doc: Tree<'_>, name: &str) -> Option<NodeId> {
-    let tops: Vec<NodeId> = doc.nodes_of_type(ty(name)).filter(|&r| doc.live(r).is_some_and(|n| n.parent.is_none())).collect();
-    match tops.as_slice() {
-        [] => None,
-        [one] => Some(*one),
-        _ => tops.into_iter().min_by_key(|&r| preorder_key(doc, r)),
-    }
+    doc.root_of_type(ty(name))
 }
 
 /// The page a fragment made in a scratch store is laid out in, as node

@@ -1420,7 +1420,7 @@ pub fn key_ops(store: &StoreCore, leaves: &[(Leaf, Value)]) -> (Vec<Op>, Vec<Lea
     let now = store.time();
     let auto = autokey(store);
     let mut ids = Ids { nodes: doc.next_ids(leaves.len() * 3 + 1).into_iter(), rels: doc.next_relation_ids(leaves.len()).into_iter() };
-    let mut timeline: Option<NodeId> = doc.nodes_of_type(ty("timeline")).find(|t| !t.is_session());
+    let mut timeline: Option<NodeId> = doc.root_of_type(ty("timeline"));
     let mut ops = Vec::new();
     let mut handled = Vec::new();
     for (leaf, value) in leaves {
@@ -1537,7 +1537,7 @@ fn new_clip_ops(store: &StoreCore, leaf: Leaf, keys: &[(f64, Value, &str)]) -> V
     let doc = store.tree();
     let mut ids = doc.next_ids(keys.len() + 2).into_iter();
     let mut ops = Vec::new();
-    let tl = match doc.nodes_of_type(ty("timeline")).find(|t| !t.is_session()) {
+    let tl = match doc.root_of_type(ty("timeline")) {
         Some(t) => t,
         None => {
             let id = ids.next().expect("an id");

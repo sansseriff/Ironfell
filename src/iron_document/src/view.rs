@@ -319,7 +319,9 @@ fn render_model(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &V
         }
         false
     };
-    for id in doc.nodes_of_type(entity).filter(|&e| doc.is_live(e) && !in_definition(e) && e.expanded_root().is_none_or(|r| q.expand.contains(&r))) {
+    let model = crate::composition::model_root(doc);
+    let in_model = |ty: crate::registry::TypeId| model.map(|m| doc.nodes_of_type_in(m, ty)).unwrap_or_default();
+    for id in in_model(entity).into_iter().filter(|&e| doc.is_live(e) && !in_definition(e) && e.expanded_root().is_none_or(|r| q.expand.contains(&r))) {
         if q.scope.is_some_and(|s| s != id) {
             continue;
         }
@@ -385,7 +387,7 @@ fn render_model(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &V
         let owner = doc.live(p).and_then(|n| n.parent);
         format!("{}.{}", owner.and_then(name_of).unwrap_or_else(|| owner.map(|o| o.to_string()).unwrap_or_default()), name_of(p).unwrap_or_else(|| p.to_string()))
     };
-    for c in doc.nodes_of_type(connection).filter(|&c| doc.is_live(c)) {
+    for c in in_model(connection).into_iter().filter(|&c| doc.is_live(c)) {
         let Some((a, b)) = crate::port::ends(doc, c) else { continue };
         let mut ca: Vec<(String, String)> = vec![("id".into(), c.to_string()), ("a".into(), end_name(a)), ("b".into(), end_name(b))];
         if let Some(k) = doc.get::<crate::facet::Port>(a).and_then(|p| p.kind.constant()).and_then(|v| v.as_str()) {

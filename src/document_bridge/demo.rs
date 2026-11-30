@@ -1125,10 +1125,6 @@ fn components(base: &iron_document::Store, before: &[Op], model: NodeId) -> Vec<
         };
         kids.last().and_then(|&k| doc.live(k)).map(|n| n.order.clone())
     };
-    let definition = |s: &iron_document::Store, name: &str| {
-        s.tree().nodes_of_type(ty("definition")).find(|&d| s.tree().is_live(d) && name_of(s, d).as_deref() == Some(name)).expect("optics definition")
-    };
-    let _ = definition;
     // The tab's own definitions, whose pictures mark where their ports sit
     // with anchors (empties with an `anchor` facet). A fiber's anchors
     // follow what its ports are plugged into, and its curve runs between

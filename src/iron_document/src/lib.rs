@@ -1321,10 +1321,27 @@ impl StoreCore {
 
     // ---- Plugging (component-model.md §4.3) --------------------------------
 
-    /// Every port anchor, with where it is and what it is connected to.
-    pub fn port_anchors(&self) -> Vec<plug::PortAnchor> {
+    /// The port anchors in `composition`, with where each is and what it is
+    /// connected to.
+    pub fn port_anchors(&self, composition: NodeId) -> Vec<plug::PortAnchor> {
         let read = |l: Leaf| self.reactive.read(Tree::of(&self.docs), l);
-        plug::port_anchors(Tree::of(&self.docs), &read)
+        plug::port_anchors(Tree::of(&self.docs), composition, &read)
+    }
+
+    /// The pages a port's anchors can be in: its own page, and those
+    /// picturing the entities it is inside.
+    fn port_pages(&self, port: NodeId) -> BTreeSet<NodeId> {
+        let doc = Tree::of(&self.docs);
+        let mut out: BTreeSet<NodeId> = composition::composition_of(doc, port).into_iter().collect();
+        let entity = TypeId::lookup("entity").expect("registered");
+        let mut at = doc.live(port).and_then(|n| n.parent);
+        while let Some(n) = at.and_then(|a| doc.live(a)) {
+            if n.ty == entity {
+                out.extend(composition::figures_of(doc, n.id).into_iter().filter_map(|f| composition::composition_of(doc, f)));
+            }
+            at = n.parent;
+        }
+        out
     }
 
     /// Remove a connection, as one transaction: the far ends that followed
@@ -1333,9 +1350,10 @@ impl StoreCore {
     pub fn unplug(&mut self, connection: NodeId, label: impl Into<String>, actor: Actor) -> Result<Version, String> {
         let t2 = |f: &str| LeafPath::new(FacetKind::Transform2d, f).expect("declared");
         let ends = port::ends(Tree::of(&self.docs), connection).ok_or_else(|| format!("{connection} is not a connection"))?;
-        let pins: Vec<(NodeId, f64, f64)> = self
-            .port_anchors()
+        let pages: BTreeSet<NodeId> = self.port_pages(ends.0).into_iter().chain(self.port_pages(ends.1)).collect();
+        let pins: Vec<(NodeId, f64, f64)> = pages
             .into_iter()
+            .flat_map(|c| self.port_anchors(c))
             .filter(|a| a.follow && (a.outer == ends.0 || a.outer == ends.1 || a.port == ends.0 || a.port == ends.1))
             .filter_map(|a| Some((a.anchor, self.resolved(a.anchor, t2("x"))?.as_f64()?, self.resolved(a.anchor, t2("y"))?.as_f64()?)))
             .collect();
@@ -1369,7 +1387,8 @@ impl StoreCore {
     /// at once, so the drag shows it free; `finish_plug` or `cancel_plug`
     /// settles it.
     pub fn begin_plug(&mut self, anchor: NodeId, moved: NodeId) -> Result<Plugging, String> {
-        let from = self.port_anchors().into_iter().find(|a| a.anchor == anchor).ok_or_else(|| format!("{anchor} is not a port's anchor"))?;
+        let page = composition::composition_of(Tree::of(&self.docs), anchor).ok_or_else(|| format!("{anchor} is not on a page"))?;
+        let from = self.port_anchors(page).into_iter().find(|a| a.anchor == anchor).ok_or_else(|| format!("{anchor} is not a port's anchor"))?;
         if from.sealed {
             return Err(format!("{} is inside a component that does not expose it", from.port));
         }
@@ -1392,7 +1411,8 @@ impl StoreCore {
 
     /// The ports the drag could plug into now.
     pub fn plug_targets(&self, p: &Plugging) -> Vec<plug::PortAnchor> {
-        self.port_anchors().into_iter().filter(|t| plug::compatible(Tree::of(&self.docs), &p.from, t).is_ok()).collect()
+        let Some(page) = p.from.composition else { return Vec::new() };
+        self.port_anchors(page).into_iter().filter(|t| plug::compatible(Tree::of(&self.docs), &p.from, t).is_ok()).collect()
     }
 
     /// Move the drag's port to `world` (its composition), or snap it onto
@@ -3778,6 +3798,29 @@ impl StoreCore {
         let Some(demand) = &self.demand else { return };
         let doc = Tree::of(&self.docs);
         let held: BTreeSet<demand::Unit> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).filter(|u| *u != demand::Unit::Shared && !demand.contains(u)).collect();
+        self.solve_units(held);
+    }
+
+    /// Solve the resting units `page` reaches (itself, the pages it
+    /// embeds, the entities they picture) before it is exported: what the
+    /// export draws, not every hidden page as a save needs (§4.4, kind 1).
+    pub fn solve_resting_for(&mut self, page: NodeId) {
+        let Some(demand) = &self.demand else { return };
+        let ix = &self.owner_index;
+        let doc = Tree::of(&self.docs);
+        let pages = self.embed_topology.shown_from(page);
+        let units: BTreeSet<demand::Unit> = pages
+            .iter()
+            .map(|&c| demand::Unit::Composition(c))
+            .chain(pages.iter().filter_map(|c| ix.figures_of_comp.get(c)).flatten().map(|&e| ix.owner_of(doc, e)))
+            .filter(|u| *u != demand::Unit::Shared && !demand.contains(u))
+            .collect();
+        self.solve_units(units);
+    }
+
+    /// Wake `held` with the resting cells they read, settle with clusters
+    /// solving live, and rest them again.
+    fn solve_units(&mut self, held: BTreeSet<demand::Unit>) {
         if held.is_empty() {
             return;
         }
@@ -6075,7 +6118,9 @@ impl StoreCore {
         }
         // What `attachment::validate` compares against: the points attached
         // before.
-        let attached: Vec<NodeId> = Tree::of(&self.docs).nodes_with(FacetKind::Attachment).filter(|p| !p.is_expanded()).collect();
+        // Only in the roots the ops touch (§4.4, kind 4).
+        let mut touched = attachment::roots_touched(Tree::of(&self.docs), &input.ops);
+        let attached = attachment::attached_in(Tree::of(&self.docs), &touched);
         self.docs.begin();
         self.docs.views.begin_net();
         self.owners.begin_tx();
@@ -6159,7 +6204,8 @@ impl StoreCore {
             }
         }
         if errors.is_empty() {
-            if let Err(message) = attachment::validate(&attached, Tree::of(docs)) {
+            touched.extend(attachment::roots_touched(Tree::of(docs), &input.ops));
+            if let Err(message) = attachment::validate(&attached, Tree::of(docs), &touched) {
                 errors.push(ApplyError { op: 0, kind: ErrorKind::BadParent, message });
             }
         }

@@ -121,10 +121,11 @@ fn find(store: &Store, shown: Option<&[NodeId]>) -> Option<Targets> {
     let is_cylinder = |c: NodeId| name_of(store, c).as_deref() == Some("cylinder") && composition::dims(doc, c) == Some(Dims::Three);
     let composition = match shown {
         Some(shown) => shown.iter().copied().find(|&c| is_cylinder(c))?,
-        None => doc.nodes_of_type(TypeId::lookup("composition")?).find(|&c| is_cylinder(c))?,
+        None => doc.roots_named("cylinder").into_iter().find(|&c| is_cylinder(c))?,
     };
     let child = |name: &str| doc.children(composition).iter().copied().find(|&k| name_of(store, k).as_deref() == Some(name));
-    let gauge = doc.nodes_of_type(TypeId::lookup("port_spec")?).find(|&p| name_of(store, p).as_deref() == Some("pressure"))?;
+    let library = doc.root_of_type(TypeId::lookup("library")?)?;
+    let gauge = doc.nodes_of_type_in(library, TypeId::lookup("port_spec")?).into_iter().find(|&p| name_of(store, p).as_deref() == Some("pressure"))?;
     Some(Targets { composition, chamber: child("chamber")?, piston: child("piston")?, gauge })
 }
 

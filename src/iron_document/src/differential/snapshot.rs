@@ -162,7 +162,7 @@ pub fn snapshot(s: &StoreCore) -> Snapshot {
         clock: s.clock(),
         producers: s.producers().map(|(p, n)| (p, n.to_owned())).collect(),
         clusters: s.clusters().clone(),
-        port_anchors: s.port_anchors(),
+        port_anchors: crate::composition::compositions(s.tree()).into_iter().flat_map(|c| s.port_anchors(c)).collect(),
         gesture_in_progress: s.gesture_in_progress(),
         active_gesture: s.active_gesture(),
         gesture_status,

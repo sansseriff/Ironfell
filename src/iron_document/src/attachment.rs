@@ -3,6 +3,39 @@
 use crate::Tree;
 use crate::{Expr, FacetKind, Leaf, LeafPath, LeafStruct, NodeId, Op, Slot, StoreCore, Value};
 use crate::facet::Attachment;
+use std::collections::BTreeSet;
+
+/// The top-level roots `ops` can change an attachment in: the root of each
+/// node they name, and of each parent they give. A point and its control
+/// share a template or page (`pair`), so attachments elsewhere are
+/// untouched.
+pub fn roots_touched(doc: Tree<'_>, ops: &[Op]) -> BTreeSet<NodeId> {
+    let mut out = BTreeSet::new();
+    let mut add = |n: NodeId| out.extend(doc.top_root(n));
+    for op in ops {
+        match op {
+            Op::Create { id, parent, .. } => match parent {
+                Some(p) => add(*p),
+                None => add(*id),
+            },
+            Op::Reparent { id, parent, .. } => {
+                add(*id);
+                parent.iter().for_each(|&p| add(p));
+            }
+            Op::Delete { id } | Op::Reorder { id, .. } | Op::Set { id, .. } | Op::AddFacet { id, .. } | Op::RemoveFacet { id, .. } => add(*id),
+            Op::Solve { leaf, .. } => add(leaf.node),
+            Op::Link { .. } | Op::Unlink { .. } => {}
+        }
+    }
+    out
+}
+
+/// The authored points attached in `roots`, in id order.
+pub fn attached_in(doc: Tree<'_>, roots: &BTreeSet<NodeId>) -> Vec<NodeId> {
+    let mut out: Vec<NodeId> = roots.iter().flat_map(|&r| doc.nodes_with_in(r, FacetKind::Attachment)).filter(|p| doc.is_live(*p) && !p.is_expanded()).collect();
+    out.sort();
+    out
+}
 
 fn path(s: &str) -> LeafPath { s.parse().expect("declared leaf") }
 fn r(id: NodeId, s: &str) -> Expr { Expr::Ref(Leaf { node: id, path: path(s) }) }
@@ -97,13 +130,13 @@ pub fn detach(store: &StoreCore, points: &[NodeId]) -> Result<Vec<Op>, String> {
 /// Whether every attachment still holds after a transaction. `before` is the
 /// points attached before it (live, not derived, in id order): one whose
 /// attachment went must have been detached, its position made constant.
-pub fn validate(before: &[NodeId], doc: Tree<'_>) -> Result<(), String> {
+pub fn validate(before: &[NodeId], doc: Tree<'_>, roots: &BTreeSet<NodeId>) -> Result<(), String> {
     for &point in before.iter().filter(|point| doc.is_live(**point) && doc.get::<Attachment>(**point).is_none()) {
         if ["transform2d.x", "transform2d.y"].into_iter().any(|field| doc.leaf(point, path(field)).and_then(Slot::constant).is_none()) {
             return Err(format!("{point}: detach before removing attachment metadata"));
         }
     }
-    for p in doc.nodes_with(FacetKind::Attachment).filter(|p| doc.is_live(*p) && !p.is_expanded()) {
+    for p in attached_in(doc, roots) {
         let a = doc.get::<Attachment>(p).expect("indexed");
         let control = a.control.constant().and_then(Value::as_ref).ok_or("An attachment needs a constant control reference")?;
         pair(doc, p, control)?;

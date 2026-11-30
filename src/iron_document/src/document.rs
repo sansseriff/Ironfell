@@ -363,6 +363,11 @@ impl Document {
         self.root_names.get(name).into_iter().flatten().copied()
     }
 
+    /// The live roots of type `ty`, in id order.
+    pub fn roots_of_type(&self, ty: TypeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.root_types.get(&ty).into_iter().flatten().copied()
+    }
+
     /// The live roots of each type, in id order.
     pub fn roots_by_type(&self) -> impl Iterator<Item = (TypeId, &BTreeSet<NodeId>)> + '_ {
         self.root_types.iter().map(|(t, ids)| (*t, ids))

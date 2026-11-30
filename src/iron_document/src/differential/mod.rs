@@ -399,6 +399,10 @@ impl Store {
         self.call("solve_resting", |s| s.solve_resting())
     }
 
+    pub fn solve_resting_for(&mut self, page: NodeId) {
+        self.call("solve_resting_for", |s| s.solve_resting_for(page))
+    }
+
     pub fn set_timeline_focus(&mut self, composition: Option<NodeId>) {
         self.call("set_timeline_focus", |s| s.set_timeline_focus(composition))
     }

@@ -1047,9 +1047,9 @@ pub fn document_netlists(app: &mut WorkerApp) -> String {
         return serde_json::json!({"ok": false, "error": "document bridge not installed"}).to_string();
     };
     let doc = store.0.tree();
-    let netlists: Vec<serde_json::Value> = doc
-        .nodes_of_type(iron_document::TypeId::lookup("composition").expect("registered"))
-        .filter(|&c| doc.is_live(c) && iron_document::composition::notation(doc, c).as_deref() == Some(iron_document::parts::NOTATION))
+    let netlists: Vec<serde_json::Value> = iron_document::composition::compositions(doc)
+        .into_iter()
+        .filter(|&c| iron_document::composition::notation(doc, c).as_deref() == Some(iron_document::parts::NOTATION))
         .map(|c| {
             let sheet = doc.get::<iron_document::facet::Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| c.to_string());
             serde_json::json!({"sheet": sheet, "netlist": iron_document::parts::netlist(&store.0, c)})
@@ -1067,10 +1067,7 @@ pub fn document_netlist(app: &mut WorkerApp, sheet: String) -> String {
         let doc = store.0.tree();
         let id = match sheet.parse::<iron_document::NodeId>() {
             Ok(id) if sheet.starts_with('#') => id,
-            _ => doc
-                .nodes_of_type(iron_document::TypeId::lookup("composition").expect("registered"))
-                .find(|&c| doc.is_live(c) && doc.get::<iron_document::facet::Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(sheet.as_str()))
-                .ok_or_else(|| format!("no composition named {sheet}"))?,
+            _ => iron_document::parts::sheet_named(doc, &sheet)?,
         };
         Ok(serde_json::json!({"ok": true, "netlist": iron_document::parts::netlist(&store.0, id)}))
     };
@@ -1278,8 +1275,6 @@ pub fn document_export_svg(app: &mut WorkerApp, scope: String) -> String {
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else {
         return serde_json::json!({"ok": false, "error": "no document"}).to_string();
     };
-    // Hidden pages' clusters solve first, as before a save (`EN-18` step 5).
-    store.0.solve_resting();
     let doc = store.0.tree();
     let name_of = |c: iron_document::NodeId| doc.get::<iron_document::facet::Name>(c).and_then(|n| n.text.constant().and_then(|v| v.as_str().map(str::to_owned)));
     let scope = if scope == "selection" {
@@ -1298,6 +1293,15 @@ pub fn document_export_svg(app: &mut WorkerApp, scope: String) -> String {
             None => return serde_json::json!({"ok": false, "error": format!("no composition named {scope:?}")}).to_string(),
         }
     };
+    // The resting pages it draws solve their clusters first, as all do
+    // before a save (`EN-18` step 5).
+    let pages: std::collections::BTreeSet<iron_document::NodeId> = match &scope {
+        iron_svg::Scope::Composition(c) => [*c].into(),
+        iron_svg::Scope::Nodes(ids) => ids.iter().filter_map(|&n| composition::composition_of(doc, n)).collect(),
+    };
+    for page in pages {
+        store.0.solve_resting_for(page);
+    }
     // A file handed to the user: what it draws is current, pulled page by
     // page as the export reads it (`EN-9`).
     match store.0.current(|s| iron_svg::export(s, &scope)) {
@@ -1537,7 +1541,9 @@ fn port_json(store: &iron_document::Store, spec: iron_document::NodeId) -> serde
     let Some(p) = doc.get::<iron_document::facet::Port>(spec) else { return serde_json::Value::Null };
     let text = |s: &iron_document::Slot| s.constant().and_then(|v| v.as_str()).map(str::to_owned);
     let name = doc.get::<iron_document::facet::Name>(spec).and_then(|n| n.text.constant().and_then(|v| v.as_str().map(str::to_owned)));
-    let follow = doc.nodes_with(iron_document::FacetKind::Anchor).filter(|a| !a.is_expanded()).find(|&a| doc.get::<iron_document::facet::Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref()) == Some(spec)).and_then(|a| doc.get::<iron_document::facet::Anchor>(a)).and_then(|x| x.follow.constant()).and_then(|v| v.as_bool());
+    // The spec's anchor is in its definition's template.
+    let def = doc.live(spec).and_then(|n| n.parent);
+    let follow = def.map(|d| doc.descendants(d)).unwrap_or_default().into_iter().filter(|a| !a.is_expanded()).find(|&a| doc.get::<iron_document::facet::Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref()) == Some(spec)).and_then(|a| doc.get::<iron_document::facet::Anchor>(a)).and_then(|x| x.follow.constant()).and_then(|v| v.as_bool());
     serde_json::json!({
         "spec": spec.to_string(),
         "name": name,

@@ -299,7 +299,7 @@ fn both_paths_follow_a_plugged_instance_and_unplug_without_jumping() {
     let laser = store.place_standard("laser", comp, [400.0, 300.0], Actor::Human).unwrap();
     let entity = expand::use_entity(store.tree(), instance).unwrap();
     let input = NodeId::expanded(entity, spec).unwrap();
-    let laser_anchor = store.port_anchors().into_iter().find(|p| p.anchor.path().first() == Some(&laser)).unwrap();
+    let laser_anchor = anchors(&store).into_iter().find(|p| p.anchor.path().first() == Some(&laser)).unwrap();
     let read = |l: Leaf| store.resolved(l.node, l.path);
     let ops = author::connect(store.tree(), &read, laser_anchor.port, input).unwrap();
     apply(&mut store, "connect", ops);
@@ -465,4 +465,9 @@ fn controls_reject_observed_bound_singular_and_animated_coordinates_atomically()
     let snapshot = content(&store);
     assert!(author::relocate_pivot(&store,control,[1.0,2.0]).unwrap_err().contains("Animated"));
     assert_eq!(content(&store),snapshot);
+}
+
+/// Every port anchor on every page.
+fn anchors(store: &Store) -> Vec<iron_document::plug::PortAnchor> {
+    iron_document::composition::compositions(store.tree()).into_iter().flat_map(|c| store.port_anchors(c)).collect()
 }

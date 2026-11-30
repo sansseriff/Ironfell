@@ -255,7 +255,7 @@ pub fn ensure_ops(doc: Tree<'_>, ops: &[Op]) -> Vec<Op> {
         }
     }
     let mut out = Vec::new();
-    let palette = match doc.nodes_of_type(ty("palette")).find(|&p| doc.is_live(p) && !p.is_session()) {
+    let palette = match doc.root_of_type(ty("palette")) {
         Some(p) => p,
         None => {
             let id = next;
@@ -293,7 +293,7 @@ pub fn add_ops(doc: Tree<'_>, name: &str, light: [f32; 4], dark: [f32; 4]) -> Ve
     // The built-in theme first, as a first use would add it.
     let probe = Op::Set { id: NodeId::from_raw(0), path: LeafPath::new(FacetKind::Fill, "color").expect("declared"), slot: Slot::Bound(Expr::Token("surface".into())) };
     let mut ops = if tokens(doc).is_empty() { ensure_ops(doc, &[probe]) } else { Vec::new() };
-    let palette = doc.nodes_of_type(ty("palette")).find(|&p| doc.is_live(p) && !p.is_session()).or_else(|| ops.iter().find_map(|o| match o {
+    let palette = doc.root_of_type(ty("palette")).or_else(|| ops.iter().find_map(|o| match o {
         Op::Create { id, ty: t, .. } if *t == ty("palette") => Some(*id),
         _ => None,
     }));

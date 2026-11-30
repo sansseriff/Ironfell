@@ -111,11 +111,12 @@ fn body_of(doc: Tree<'_>, id: NodeId) -> NodeId {
     at
 }
 
-/// Every port anchor in the document, with resolved positions.
-pub fn port_anchors(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>) -> Vec<PortAnchor> {
+/// The port anchors in `composition` (a page), with resolved positions
+/// (engine spec §4.4, kind 2).
+pub fn port_anchors(doc: Tree<'_>, composition: NodeId, read: &dyn Fn(Leaf) -> Option<Value>) -> Vec<PortAnchor> {
     let num = |l: Leaf| read(l).and_then(|v| v.as_f64()).unwrap_or(0.0);
     let mut out = Vec::new();
-    for a in doc.nodes_with(FacetKind::Anchor) {
+    for a in doc.nodes_with_in(composition, FacetKind::Anchor) {
         if !doc.live(a).is_some_and(|n| n.ty.name() == "empty") {
             continue;
         }

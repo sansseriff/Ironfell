@@ -172,8 +172,7 @@ pub fn figures_of(doc: Tree<'_>, entity: NodeId) -> Vec<NodeId> {
 
 /// The `model` root, if the document has one.
 pub fn model_root(doc: Tree<'_>) -> Option<NodeId> {
-    let model = TypeId::lookup("model").expect("registered");
-    doc.roots().iter().copied().find(|&r| doc.live(r).is_some_and(|n| n.ty == model))
+    doc.root_of_type(TypeId::lookup("model").expect("registered"))
 }
 
 // ---------------------------------------------------------------------------
@@ -330,7 +329,7 @@ fn new_entity_ops(doc: Tree<'_>, a: NodeId, b: NodeId) -> Vec<Op> {
     let after = |k: Option<crate::order::OrderKey>| k.map_or_else(crate::order::OrderKey::first, |k| crate::order::OrderKey::after(&k));
 
     let model = model_root(doc);
-    let library = doc.nodes_of_type(ty("library")).find(|&l| doc.is_live(l));
+    let library = doc.root_of_type(ty("library"));
     let thing = library.and_then(|l| doc.children(l).iter().copied().find(|&d| doc.live(d).is_some_and(|n| n.ty == ty("definition")) && name_of(doc, d).as_deref() == Some("thing")));
     let wanted = model.is_none() as usize + library.is_none() as usize + thing.is_none() as usize + 1;
     let mut ids = doc.next_ids(wanted).into_iter();

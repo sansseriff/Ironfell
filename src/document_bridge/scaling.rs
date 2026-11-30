@@ -88,6 +88,8 @@ struct Ctx {
     card: NodeId,
     card_state: NodeId,
     card_panel: NodeId,
+    /// The panel as drawn in the shown page's instance, with an override.
+    card_part: NodeId,
     /// The host (`EN-10`): the bridge's own systems in a headless world,
     /// run after every frame, so what the host does per operation is
     /// measured with the store's.
@@ -175,6 +177,9 @@ fn fixture(snapshot: &str, copies: usize, big: usize) -> Ctx {
     store.apply(tx("card", card.ops)).unwrap();
     let card_def = card.roots[0];
     edit(&mut store, &format!(r#"<place def="{card_def}" in="{}" x="500" y="100"/>"#, perf["$c"]));
+    // The instance's panel, as drawn in the page, given an override there.
+    let card_part = store.tree().descendants(perf["$c"]).into_iter().find(|n| n.path().last() == Some(&card.named["panel"])).expect("the instance draws its panel");
+    edit(&mut store, &format!(r#"<set id="{card_part}" size.w="25"/>"#));
     store.clear_history();
     store.set_observe_all(false);
     store.set_motion(true);
@@ -201,6 +206,7 @@ fn fixture(snapshot: &str, copies: usize, big: usize) -> Ctx {
         card: card_def,
         card_state: card.named["hidden"],
         card_panel: card.named["panel"],
+        card_part,
     };
     ctx.settle();
     let shown = ctx.host.0.resource::<super::PanelViews>().0.iter().map(|v| v.composition).collect::<Vec<_>>();
@@ -519,6 +525,27 @@ fn operations() -> Vec<Operation> {
             c.store.pull_nodes(&[c.r]);
             assert!(c.store.resolved(c.r, path("transform2d.x")).is_some());
             assert!(c.store.inspect(c.r).is_some());
+        }),
+        // Picking a shape on the shown page and letting go: the store's
+        // selection and the host's highlights (`EN-18`).
+        op("selection", |c| {
+            for picked in [vec![c.r], Vec::new()] {
+                let items: Vec<(NodeId, BTreeMap<String, Value>)> = picked.iter().map(|&n| (n, BTreeMap::new())).collect();
+                c.store.set_selection(&items).unwrap();
+                c.host.0.resource_mut::<crate::SelectionState>().selected = picked;
+                c.frame();
+            }
+        }),
+        // The shown page as an SVG file, as `document_export_svg` makes it.
+        op("svg export", |c| {
+            c.store.solve_resting_for(c.perf);
+            let scope = iron_svg::Scope::Composition(c.perf);
+            assert!(c.store.current(|s| iron_svg::export(s, &scope)).is_ok());
+        }),
+        // The inspector on a part of an instance, which has an override.
+        op("inspect instance part", |c| {
+            c.store.pull_nodes(&[c.card_part]);
+            assert!(c.store.inspect(c.card_part).is_some());
         }),
         op("save (canary)", |c| {
             assert!(!c.store.save().is_empty());

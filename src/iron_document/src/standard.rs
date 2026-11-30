@@ -92,7 +92,9 @@ fn source(key: &str) -> Option<&'static str> {
 /// The definition `key` already copied into `doc`, if any.
 pub fn find(doc: Tree<'_>, key: &str) -> Option<NodeId> {
     let source = format!("std:{key}");
-    doc.nodes_of_type(ty("definition")).find(|&d| doc.is_live(d) && doc.get::<Import>(d).and_then(|i| i.source.constant()).and_then(|v| v.as_str()) == Some(source.as_str()))
+    // Standard definitions are copied into the library (`definition_ops`).
+    let library = root_of(doc, "library")?;
+    doc.children(library).iter().copied().find(|&d| doc.live(d).is_some_and(|n| n.ty == ty("definition")) && doc.get::<Import>(d).and_then(|i| i.source.constant()).and_then(|v| v.as_str()) == Some(source.as_str()))
 }
 
 /// The ops creating standard definition `key` under `library`, with ids
@@ -115,14 +117,9 @@ pub fn definition_ops(key: &str, library: NodeId, order: OrderKey, first: u64) -
 }
 
 /// The first top-level node of type `ty_` in root order, not in the
-/// session tier: found by type, not by a pass over the roots (`EN-9`).
+/// session tier.
 pub(crate) fn root_of(doc: Tree<'_>, ty_: &str) -> Option<NodeId> {
-    let tops: Vec<NodeId> = doc.nodes_of_type(ty(ty_)).filter(|&r| !r.is_session() && doc.live(r).is_some_and(|n| n.parent.is_none())).collect();
-    match tops.as_slice() {
-        [] => None,
-        [one] => Some(*one),
-        _ => tops.into_iter().min_by_key(|r| doc.roots().iter().position(|x| x == r)),
-    }
+    doc.root_of_type(ty(ty_))
 }
 
 pub(crate) fn after_last(doc: Tree<'_>, parent: Option<NodeId>) -> OrderKey {

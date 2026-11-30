@@ -236,9 +236,11 @@ pub fn edit_port(doc: &crate::Document, spec: NodeId, patch: &PortPatch) -> Resu
         };
         ops.push(Op::Set { id: spec, path: path("signal"), slot });
     }
+    // The spec's anchors are in its definition's template.
+    let anchors: Vec<NodeId> = doc.live(spec).and_then(|n| n.parent).map(|d| doc.descendants(d)).unwrap_or_default().into_iter().filter(|a| !a.is_expanded() && doc.get::<Anchor>(*a).is_some()).collect();
     if let Some(follow) = patch.follow {
-        for a in doc.nodes_with(FacetKind::Anchor) {
-            if !a.is_expanded() && doc.is_live(a) && doc.get::<Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref()) == Some(spec) {
+        for a in anchors.iter().copied() {
+            if doc.get::<Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref()) == Some(spec) {
                 ops.push(Op::Set { id: a, path: LeafPath::new(FacetKind::Anchor, "follow").expect("declared"), slot: Slot::Const(Value::Bool(follow)) });
                 if let Some(name) = renamed.last().map(|(_, n)| n.clone()) {
                     ops.push(Op::Set { id: a, path: LeafPath::new(FacetKind::Name, "text").expect("declared"), slot: Slot::Const(Value::Str(name)) });
@@ -246,8 +248,8 @@ pub fn edit_port(doc: &crate::Document, spec: NodeId, patch: &PortPatch) -> Resu
             }
         }
     } else if let Some(name) = renamed.last().map(|(_, n)| n.clone()) {
-        for a in doc.nodes_with(FacetKind::Anchor) {
-            if !a.is_expanded() && doc.is_live(a) && doc.get::<Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref()) == Some(spec) {
+        for a in anchors.iter().copied() {
+            if doc.get::<Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref()) == Some(spec) {
                 ops.push(Op::Set { id: a, path: LeafPath::new(FacetKind::Name, "text").expect("declared"), slot: Slot::Const(Value::Str(name.clone())) });
             }
         }
@@ -409,7 +411,8 @@ pub fn connect(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, a: NodeId, b
 /// The port_specs of `def`, for an inspector: name, direction and whether
 /// it is placed on a picture.
 pub fn ports_of(doc: Tree<'_>, def: NodeId) -> Vec<(NodeId, String, String, bool)> {
-    let placed: Vec<NodeId> = doc.nodes_with(FacetKind::Anchor).filter(|a| !a.is_expanded() && doc.is_live(*a)).filter_map(|a| doc.get::<Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref())).collect();
+    // A spec's anchor is in its definition's template (§4.4, kind 3).
+    let placed: Vec<NodeId> = doc.descendants(def).into_iter().filter(|a| !a.is_expanded() && doc.has(*a, FacetKind::Anchor)).filter_map(|a| doc.get::<Anchor>(a).and_then(|x| x.port.constant()).and_then(|v| v.as_ref())).collect();
     doc.children(def)
         .iter()
         .copied()

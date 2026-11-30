@@ -156,10 +156,13 @@ pub(super) fn headless(store: Store) -> (World, Vec<SystemId>) {
     world.init_resource::<super::ViewCameras>();
     world.init_resource::<super::PanelViews>();
     world.insert_resource(crate::Dpr(1.0));
+    world.init_resource::<crate::SelectionState>();
+    world.init_resource::<super::Highlights>();
     let views = world.register_system(super::panel_views::resolve_panel_views);
     let sync = world.register_system(sync_document);
     let spatial = world.register_system(spatial::prepare_spatial);
-    (world, vec![views, sync, spatial])
+    let lit = world.register_system(super::highlight::update_highlights);
+    (world, vec![views, sync, spatial, lit])
 }
 
 /// One frame of [`headless`]'s systems.

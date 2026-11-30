@@ -2,7 +2,7 @@
 //! reactive-engine.md §10.1).
 //!
 //! Every live node belongs to one `Unit` (`demand.rs`): its page, else its
-//! nearest entity, else it is shared.
+//! outermost entity in the model, else it is shared.
 //!
 //! `OwnerIndex` maintains per-owner runtime node membership and cross-owner
 //! reactive read counts incrementally, so computing `ActiveOwners` and applying
@@ -160,7 +160,9 @@ pub(crate) fn root_runtime(doc: Tree<'_>, root: NodeId) -> RootRuntime {
     let (comp_ty, entity_ty, clip_ty) = (ty("composition"), ty("entity"), ty("clip"));
     let mut out = RootRuntime::default();
     let Some(r) = doc.live(root) else { return out };
-    if r.parent.is_some() {
+    // A definition's steppers, machines and queries are its instances' to
+    // run: the library's own are a blueprint, never stepped.
+    if r.parent.is_some() || r.ty == ty("library") {
         return out;
     }
     let comp = r.ty == comp_ty;
@@ -468,10 +470,26 @@ impl OwnerIndex {
         self.all_units().filter_map(Unit::clock_key).collect()
     }
 
-    /// The units a cell on `nodes` belongs to (`demand.rs`, rule 3): the
-    /// units among them, or shared if they are all shared. A computation
-    /// that touches a unit and something shared (a watcher reading a page
-    /// and a model wire) wakes and sleeps with the unit.
+    /// The units cell `c` belongs to (`demand.rs`, rule 3): those of the
+    /// nodes it writes. A watcher writes nothing and counts the units it
+    /// reads, shared only if it reads nothing else (one reading a page and
+    /// a model wire wakes and sleeps with the page).
+    pub(crate) fn cell_units(&self, doc: Tree<'_>, reactive: &Reactive, c: CellId) -> Vec<Unit> {
+        let nodes = reactive.cell_nodes(c);
+        if reactive.writes_nothing(c) {
+            return self.units_of(doc, &nodes);
+        }
+        let mut out: Vec<Unit> = Vec::new();
+        for &n in nodes.iter().filter(|&&n| doc.is_live(n)) {
+            let u = self.owner_of(doc, n);
+            if !out.contains(&u) {
+                out.push(u);
+            }
+        }
+        out
+    }
+
+    /// The units among `nodes`, or shared if they are all shared.
     pub(crate) fn units_of(&self, doc: Tree<'_>, nodes: &[NodeId]) -> Vec<Unit> {
         let mut out: Vec<Unit> = Vec::new();
         let mut shared = false;
@@ -574,7 +592,7 @@ impl OwnerIndex {
         }
         // A shared cell (one that writes no unit) is always awake, so what
         // it reads is awake too (`demand.rs`, rule 2).
-        let reader_owners = self.units_of(doc, &reactive.cell_nodes(cell));
+        let reader_owners = self.cell_units(doc, reactive, cell);
         let reads = reactive.cell_read_leaves(cell);
         let mut new_edges: Vec<(Unit, Unit)> = Vec::new();
         for l in reads {
@@ -656,9 +674,10 @@ impl OwnerIndex {
                 && (demand || open.contains(&c) || self.run_always.contains(&c))
                 && let Some(entities) = self.figures_of_comp.get(&c)
             {
+                // A pictured entity wakes its unit, its outermost entity.
                 for &e in entities {
-                    let eo = Unit::Entity(e);
-                    if active.insert(eo) {
+                    let eo = self.owner_of(doc, e);
+                    if eo != Unit::Shared && active.insert(eo) {
                         queue.push_back(eo);
                     }
                 }

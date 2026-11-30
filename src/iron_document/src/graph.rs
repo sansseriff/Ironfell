@@ -1061,18 +1061,6 @@ impl Reactive {
         (&self.unneeded, can_rest, !self.edge_changed_cells.is_empty() || self.edges_rebuilt || !self.woke.is_empty())
     }
 
-    /// Under the differential harness: where a cell lives, for its owner —
-    /// its nodes (`cell_nodes`) and, for a native, the node its key names
-    /// (a layout that publishes nothing still lays out that root).
-    #[cfg(feature = "differential")]
-    pub(crate) fn cell_home(&self, c: CellId) -> Vec<NodeId> {
-        let mut out = self.cell_nodes(c);
-        if let CellId::Native(k) = c {
-            out.push(k.node());
-        }
-        out
-    }
-
     /// Under the differential harness: awake cells that read a resting one,
     /// each with whether it is a rooted native (`Store::check_demand`).
     #[cfg(feature = "differential")]
@@ -1109,8 +1097,8 @@ impl Reactive {
         self.wake_cells(doc, all)
     }
 
-    /// The leaf cells of `nodes`, and the natives that belong only to them
-    /// (`cell_nodes`): what rests with the owner `nodes` make up.
+    /// The leaf cells of `nodes`, and the natives writing any of them: what
+    /// rests and wakes with the unit `nodes` make up.
     pub(crate) fn cells_of(&self, nodes: &BTreeSet<NodeId>) -> Vec<CellId> {
         let mut out: Vec<CellId> = Vec::new();
         let mut natives: BTreeSet<NativeKey> = BTreeSet::new();
@@ -1127,6 +1115,11 @@ impl Reactive {
     /// The nodes a cell belongs to, for its unit (`demand.rs`, rule 3): a
     /// leaf's node, a native's outputs', or for a native that writes nothing
     /// (a cluster's watcher) the nodes it reads, else its key's node.
+    /// Whether `cell` is a native that writes no leaf (a cluster's watcher).
+    pub(crate) fn writes_nothing(&self, cell: CellId) -> bool {
+        matches!(cell, CellId::Native(k) if self.natives.get(&k).is_some_and(|n| n.rule.outputs().is_empty()))
+    }
+
     pub(crate) fn cell_nodes(&self, cell: CellId) -> Vec<NodeId> {
         match cell {
             CellId::Leaf(l) => vec![l.node],

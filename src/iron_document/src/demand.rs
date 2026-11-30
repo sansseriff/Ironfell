@@ -1,18 +1,22 @@
 //! Units of demand (`EN-18`, engine.md §4.1): what sleeps and wakes.
 //!
 //! The rules, for everything in the document:
-//! 1. **Units are pages (compositions) and entities.** Every entity is one,
-//!    pictured or not. Everything else outside a page (the palette, the
-//!    library, the timeline, document variables, narratives, the model's
-//!    wires) is **shared**: always evaluated, and never what keeps a unit
-//!    awake. A shared read of a sleeping unit pulls that value only.
+//! 1. **Units are pages (compositions) and entities in the model.** An
+//!    entity's unit is its outermost entity, pictured or not. Everything
+//!    else outside a page (the palette, the library and its definitions, the
+//!    timeline, document variables, narratives, the model's wires) is
+//!    **shared**: always awake. The library's steppers never run (its
+//!    definitions are blueprints).
 //! 2. **A unit is awake** if a shown page shows it (the page on screen, an
-//!    entity a shown page pictures) or an awake computation reads from it.
+//!    entity a shown page pictures) or something awake reads from it,
+//!    shared nodes included: a document variable reading one value of a
+//!    hidden page keeps that page awake, clock and all.
 //! 3. **A computation is awake if any unit it writes into is awake**; one
 //!    that writes nothing of its own (a constraint cluster's watcher)
 //!    counts the units it reads, so a cluster spanning pages holds them
-//!    together. An edit wakes what it changes and the units whose
-//!    computations it reaches, then everything rests again.
+//!    together. An edit wakes what it changes and the units whose clusters
+//!    it reaches (through shared nodes too, `solve_reached_clusters`),
+//!    solves them, then everything rests again.
 
 use crate::id::NodeId;
 

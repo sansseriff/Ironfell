@@ -1877,6 +1877,40 @@ fn an_entity_inside_a_pictured_entity_runs_with_it() {
     assert!(acc > 4.0, "the outer entity is pictured on the shown page: its inner entity runs ({acc})");
 }
 
+/// EN-18 step 5 (council round 2, Opus and Sol): a picture linked to an
+/// entity inside another wakes the outer entity, its unit, so the inner
+/// one's accumulator runs.
+#[test]
+fn picturing_a_nested_entity_runs_it() {
+    let mut store = Store::new();
+    let plan = edit::plan(
+        &store,
+        r#"<edit>
+          <library name="library"><definition id="$def" name="d"/></library>
+          <model name="model">
+            <entity id="$e" name="e" instance.def="$def">
+              <entity id="$sub" name="sub" instance.def="$def">
+                <accumulate id="$acc" initial="0" next="{= $acc + $acc.accumulate.dt * 10}"/>
+              </entity>
+            </entity>
+          </model>
+          <composition id="$a" name="a" dims="2d"><rect id="$fig" x="0" y="0" w="1" h="1"/></composition>
+          <link rel="figures" from="$fig" to="$sub"/>
+        </edit>"#,
+        None,
+    )
+    .unwrap_or_else(|f| panic!("{}", f.message()));
+    store.apply(tx("setup", plan.ops)).unwrap();
+    let n = plan.aliases;
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    for k in 0..=5 {
+        store.advance(k as f64 * 0.1);
+    }
+    let acc = store.resolved(n["$acc"], path("accumulate.value")).and_then(|v| v.as_f64()).unwrap();
+    assert!(acc > 4.0, "the inner entity is pictured on the shown page: it runs ({acc})");
+}
+
 /// EN-8c.0: undoing a move of a group into a new hidden composition deletes
 /// that composition and moves the group back to the shown page, where it
 /// runs. Before, the old owner was read from the tree after the undo, where

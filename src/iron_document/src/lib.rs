@@ -1526,10 +1526,12 @@ impl StoreCore {
         let ix = &self.owner_index;
         let pages: Vec<NodeId> = composition.map(|c| self.embed_topology.shown_from(c).into_iter().collect()).unwrap_or_default();
         let homes: Vec<demand::Unit> = if pages.is_empty() { vec![demand::Unit::Shared] } else { pages.iter().map(|&c| demand::Unit::Composition(c)).collect() };
-        let pictured: BTreeSet<NodeId> = pages.iter().filter_map(|c| ix.figures_of_comp.get(c)).flatten().copied().collect();
-        let owners: Vec<demand::Unit> = homes.iter().copied().chain(pictured.iter().map(|&e| demand::Unit::Entity(e))).collect();
+        // A pictured entity's unit is its outermost entity (`demand.rs`).
+        let doc = Tree::of(&self.docs);
+        let pictured: BTreeSet<demand::Unit> = pages.iter().filter_map(|c| ix.figures_of_comp.get(c)).flatten().map(|&e| ix.owner_of(doc, e)).filter(|u| matches!(u, demand::Unit::Entity(_))).collect();
+        let owners: Vec<demand::Unit> = homes.iter().copied().chain(pictured).collect();
         let clips: BTreeSet<NodeId> = owners.iter().filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
-        let entities: BTreeSet<NodeId> = pictured.into_iter().chain(homes.iter().filter_map(|h| ix.entities_by_owner.get(h)).flatten().copied()).collect();
+        let entities: BTreeSet<NodeId> = owners.iter().filter_map(|h| ix.entities_by_owner.get(h)).flatten().copied().collect();
         (clips.into_iter().collect(), entities.into_iter().collect())
     }
 
@@ -3581,7 +3583,7 @@ impl StoreCore {
     fn rests(&self, c: graph::CellId, demand: &BTreeSet<demand::Unit>) -> bool {
         match c {
             graph::CellId::Leaf(_) => true,
-            graph::CellId::Native(_) => !self.owner_index.units_of(Tree::of(&self.docs), &self.reactive.cell_nodes(c)).iter().any(|u| demand.contains(u)),
+            graph::CellId::Native(_) => !self.owner_index.cell_units(Tree::of(&self.docs), &self.reactive, c).iter().any(|u| demand.contains(u)),
         }
     }
 
@@ -3608,7 +3610,7 @@ impl StoreCore {
         let doc = Tree::of(&self.docs);
         let (mut rest, mut wake) = (Vec::new(), Vec::new());
         for c in cells {
-            let units = self.owner_index.units_of(doc, &self.reactive.cell_nodes(c));
+            let units = self.owner_index.cell_units(doc, &self.reactive, c);
             if units.is_empty() {
                 continue;
             }
@@ -3807,45 +3809,12 @@ impl StoreCore {
         };
         // What its ops name: a page edited directly wakes (a constraint made
         // there is assembled and solved).
-        let named = owners(&mut nodes.into_iter());
+        let named = owners(&mut nodes.iter().copied());
         // What it derived anew (a definition edit reaches every instance):
         // those pages wake only if they hold a cluster, as pages that read
         // what it touched.
         let derived = owners(&mut vd.created.iter().chain(&vd.removed).map(|c| c.0).chain(vd.moved.iter().map(|m| m.0)).chain(vd.facet_shaped.iter().copied()).chain(vd.slots.iter().map(|l| l.node)));
-        let mut touched: BTreeSet<demand::Unit> = named.iter().chain(&derived).copied().collect();
-        // Shared nodes are read by nearly every page (the palette), so what
-        // an edit changed there is followed to its direct readers, leaf by
-        // leaf.
-        // A shared reader passes it on (a document variable reading
-        // another), until the chain reaches units.
-        if touched.remove(&demand::Unit::Shared) {
-            let mut seen: BTreeSet<graph::CellId> = BTreeSet::new();
-            let mut stack: Vec<graph::CellId> = Vec::new();
-            for op in ops {
-                let id = match op {
-                    Op::Create { id, .. } | Op::Delete { id } | Op::AddFacet { id, .. } | Op::RemoveFacet { id, .. } | Op::Set { id, .. } | Op::Reorder { id, .. } | Op::Reparent { id, .. } => *id,
-                    Op::Solve { leaf, .. } => leaf.node,
-                    Op::Link { .. } | Op::Unlink { .. } => continue,
-                };
-                if doc.is_live(id) && self.owner_index.owner_of(doc, id) == demand::Unit::Shared {
-                    stack.extend(self.reactive.readers_of_node(id));
-                }
-            }
-            while let Some(c) = stack.pop() {
-                if !seen.insert(c) {
-                    continue;
-                }
-                let units = self.owner_index.units_of(doc, &self.reactive.cell_nodes(c));
-                if units == [demand::Unit::Shared] {
-                    for l in self.reactive.cell_writes(c) {
-                        stack.extend(self.reactive.readers_of_leaf(l));
-                    }
-                } else {
-                    touched.extend(units);
-                }
-            }
-            touched.remove(&demand::Unit::Shared);
-        }
+        let touched: BTreeSet<demand::Unit> = named.iter().chain(&derived).copied().collect();
         if self.held_owners.is_none() {
             let held: BTreeSet<demand::Unit> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
             self.held_owners = Some(held.into_iter().collect());
@@ -3857,7 +3826,28 @@ impl StoreCore {
         let gains = ops.iter().any(|op| matches!(op, Op::Create { ty, .. } if *ty == constraint_ty) || matches!(op, Op::Link { rel } if rel.rel == RelKind::Constrains));
         let mut wake: BTreeSet<demand::Unit> = if gains { named.iter().copied().filter(|o| !demand.contains(o)).collect() } else { BTreeSet::new() };
         if held.iter().any(|o| !demand.contains(o)) {
-            let reached = self.owner_index.reached_from(touched);
+            let mut reached = self.owner_index.reached_from(touched.iter().copied().filter(|&u| u != demand::Unit::Shared));
+            // The unit graph keeps no edges out of shared nodes (nearly
+            // every page reads the palette), so a chain through them (a
+            // document variable between two pages) is followed cell by
+            // cell from what the ops name, deleted nodes included, through
+            // everything it reaches.
+            if touched.contains(&demand::Unit::Shared) || reached.contains(&demand::Unit::Shared) {
+                let mut seen: BTreeSet<graph::CellId> = BTreeSet::new();
+                let mut stack: Vec<graph::CellId> = nodes.iter().flat_map(|&n| self.reactive.readers_of_node(n)).collect();
+                let mut cone: BTreeSet<demand::Unit> = BTreeSet::new();
+                while let Some(c) = stack.pop() {
+                    if !seen.insert(c) {
+                        continue;
+                    }
+                    cone.extend(self.owner_index.cell_units(doc, &self.reactive, c));
+                    for l in self.reactive.cell_writes(c) {
+                        stack.extend(self.reactive.readers_of_leaf(l));
+                    }
+                }
+                cone.remove(&demand::Unit::Shared);
+                reached.extend(self.owner_index.reached_from(cone));
+            }
             wake.extend(held.iter().copied().filter(|o| !demand.contains(o) && reached.contains(o)));
         }
         wake.remove(&demand::Unit::Shared);
@@ -4380,7 +4370,7 @@ impl StoreCore {
         // A rooted native (layout, repeats) of a resting page runs from what
         // its cells held when it rested; one of a page in demand never reads
         // a resting cell.
-        let in_demand = |c: graph::CellId| self.owner_index.units_of(doc, &self.reactive.cell_home(c)).iter().any(|u| demand.contains(u));
+        let in_demand = |c: graph::CellId| self.owner_index.cell_units(doc, &self.reactive, c).iter().any(|u| demand.contains(u));
         let reads: Vec<_> = self.reactive.awake_reading_resting().into_iter().filter(|&(c, _, rooted)| !rooted || in_demand(c)).collect();
         assert!(reads.is_empty(), "awake cells read resting ones: {:?}", reads.iter().map(|(c, d, _)| (what(&c), what(&d))).collect::<Vec<_>>());
     }

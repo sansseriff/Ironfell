@@ -393,7 +393,7 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
     let wants_model = extra_types.contains("entity") || extra_types.contains("connection");
     let library = top_of_type(doc, "library");
     let model = if wants_model { composition::model_root(doc) } else { None };
-    let timeline = if extra_types.contains("clip") { doc.nodes_of_type(ty("timeline")).next() } else { None };
+    let timeline = if extra_types.contains("clip") { top_of_type(doc, "timeline") } else { None };
     let needs_library = library.is_none() && extra_types.contains("definition");
     let needs_model = model.is_none() && wants_model;
     let needs_timeline = timeline.is_none() && extra_types.contains("clip");
@@ -428,6 +428,7 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
             name.text = crate::Slot::Const(crate::Value::Str(kind.into()));
             let facets = if kind == "library" { vec![] } else { vec![crate::LeafStruct::wrap(name)] };
             ops.push(Op::Create { id, ty: ty(kind), parent: None, order: root_key.clone(), facets });
+            last_key.insert(None, root_key.clone());
         }
     }
     for &old in &create {

@@ -634,6 +634,9 @@ pub struct StoreCore {
     /// change: those a transaction wakes when it reaches them
     /// (`solve_reached_clusters`, `EN-18`).
     held_owners: Option<Vec<demand::Unit>>,
+    /// Resting cells a transaction woke to solve a cluster it reached
+    /// (`solve_reached_clusters`), rested again after its solves.
+    reached: Vec<graph::CellId>,
     /// How many live settles are running: only the outermost reconciles
     /// rest, never one nested in another's stages.
     settle_depth: u32,
@@ -817,6 +820,7 @@ impl StoreCore {
             demand_dirty: false,
             to_place: self.to_place.clone(),
             held_owners: self.held_owners.clone(),
+            reached: Vec::new(),
             settle_depth: 0,
             planning: true,
             glide_nodes: self.glide_nodes.clone(),
@@ -996,6 +1000,7 @@ impl StoreCore {
             demand_dirty: true,
             to_place: BTreeSet::new(),
             held_owners: None,
+            reached: Vec::new(),
             settle_depth: 0,
             planning: false,
             glide_nodes: BTreeMap::new(),
@@ -3731,7 +3736,9 @@ impl StoreCore {
                 }
                 self.after_transaction(tx, expanded, full_inverse, true);
                 self.solve_reached_clusters(&tx.ops, full_inverse, expanded);
-                self.post_apply(tx, copy_drivers, expanded, full_inverse)
+                let summary = self.post_apply(tx, copy_drivers, expanded, full_inverse);
+                self.rest_reached();
+                summary
             }
             SettleMode::Undo | SettleMode::Replay => {
                 self.after_transaction(tx, expanded, full_inverse, false);
@@ -3782,8 +3789,8 @@ impl StoreCore {
     /// C): solved poses are saved (`Document::solved`, EN-12), so a cluster
     /// whose inputs the transaction may have moved is solved in it, even on
     /// a page no one shows. The resting owners it edited, and the resting
-    /// owners holding clusters that read what it touched (directly or
-    /// through others: `OwnerIndex::reached_from`), are brought up to date
+    /// owners holding clusters downstream of what it touched (the cone of
+    /// cells it reaches, through solves too), are brought up to date
     /// before `post_apply` solves, then rest again. Everything else on
     /// those pages, colours included, stays asleep until shown.
     fn solve_reached_clusters(&mut self, ops: &[Op], inverse: &[Op], vd: &engine::views::ViewDelta) {
@@ -3826,27 +3833,27 @@ impl StoreCore {
         let gains = ops.iter().any(|op| matches!(op, Op::Create { ty, .. } if *ty == constraint_ty) || matches!(op, Op::Link { rel } if rel.rel == RelKind::Constrains));
         let mut wake: BTreeSet<demand::Unit> = if gains { named.iter().copied().filter(|o| !demand.contains(o)).collect() } else { BTreeSet::new() };
         if held.iter().any(|o| !demand.contains(o)) {
-            let mut reached = self.owner_index.reached_from(touched.iter().copied().filter(|&u| u != demand::Unit::Shared));
-            // The unit graph keeps no edges out of shared nodes (nearly
-            // every page reads the palette), so a chain through them (a
-            // document variable between two pages) is followed cell by
-            // cell from what the ops name, deleted nodes included, through
-            // everything it reaches.
-            if touched.contains(&demand::Unit::Shared) || reached.contains(&demand::Unit::Shared) {
-                let mut seen: BTreeSet<graph::CellId> = BTreeSet::new();
-                let mut stack: Vec<graph::CellId> = nodes.iter().flat_map(|&n| self.reactive.readers_of_node(n)).collect();
-                let mut cone: BTreeSet<demand::Unit> = BTreeSet::new();
-                while let Some(c) = stack.pop() {
-                    if !seen.insert(c) {
-                        continue;
-                    }
-                    cone.extend(self.owner_index.cell_units(doc, &self.reactive, c));
-                    for l in self.reactive.cell_writes(c) {
-                        stack.extend(self.reactive.readers_of_leaf(l));
-                    }
+            // What the transaction may have moved: the cone of cells
+            // downstream of every node it names (deleted and moved ones
+            // included) and every node it derived anew, through shared
+            // nodes and pages alike. A cluster's watcher counts as writing
+            // its variables, so a solve leads on to what reads them.
+            let mut reached: BTreeSet<demand::Unit> = touched.clone();
+            let seeds = nodes.iter().copied().chain(vd.created.iter().chain(&vd.removed).map(|c| c.0)).chain(vd.moved.iter().map(|m| m.0)).chain(vd.facet_shaped.iter().copied()).chain(vd.slots.iter().map(|l| l.node));
+            let mut stack: Vec<graph::CellId> = seeds.flat_map(|n| self.reactive.readers_of_node(n)).collect();
+            let mut seen: BTreeSet<graph::CellId> = BTreeSet::new();
+            while let Some(c) = stack.pop() {
+                if !seen.insert(c) {
+                    continue;
                 }
-                cone.remove(&demand::Unit::Shared);
-                reached.extend(self.owner_index.reached_from(cone));
+                reached.extend(self.owner_index.cell_units(doc, &self.reactive, c));
+                let writes = match c {
+                    graph::CellId::Native(graph::NativeKey::Cluster(k)) => self.clusters.at.get(&k).map(|&i| self.clusters.list[i].vars.clone()).unwrap_or_default(),
+                    _ => self.reactive.cell_writes(c),
+                };
+                for l in writes {
+                    stack.extend(self.reactive.readers_of_leaf(l));
+                }
             }
             wake.extend(held.iter().copied().filter(|o| !demand.contains(o) && reached.contains(o)));
         }
@@ -3854,8 +3861,29 @@ impl StoreCore {
         if wake.is_empty() {
             return;
         }
+        // Awake through `post_apply`, so a solve there that feeds them (a
+        // shown pin's pose read by a variable a hidden pin depends on) runs
+        // them too; `rest_reached` rests them after.
         let cells: Vec<graph::CellId> = wake.into_iter().flat_map(|o| self.cells_of_owner(o)).collect();
-        self.reactive.pull(Tree::of(&self.docs), cells);
+        self.reached.extend(cells.iter().copied());
+        self.reactive.wake_cells(Tree::of(&self.docs), cells);
+    }
+
+    /// Rest again what `solve_reached_clusters` woke, once the
+    /// transaction's solves are done (what demand now holds stays awake).
+    fn rest_reached(&mut self) {
+        let cells = std::mem::take(&mut self.reached);
+        let Some(demand) = &self.demand else { return };
+        let rest: Vec<graph::CellId> = cells.into_iter().filter(|&c| self.rests(c, demand) && !self.unit_in_demand(c, demand)).collect();
+        self.reactive.rest(rest);
+    }
+
+    /// Whether a leaf cell's unit is in `demand` (`rests` judges natives).
+    fn unit_in_demand(&self, c: graph::CellId, demand: &BTreeSet<demand::Unit>) -> bool {
+        match c {
+            graph::CellId::Leaf(l) => demand.contains(&self.owner_index.owner_of(Tree::of(&self.docs), l.node)),
+            graph::CellId::Native(_) => false,
+        }
     }
 
     /// Bring the resting cells read from outside the graph up to date

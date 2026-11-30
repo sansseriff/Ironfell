@@ -1133,3 +1133,101 @@ fn canary_a_silenced_context_edit_fails_the_oracle() {
         }]))
         .unwrap();
 }
+
+/// EN-18 step 5 (council round 3, Sol): a deleted document variable whose reader falls back to a default moves a hidden pin; the edit solves it.
+#[test]
+fn deleting_a_shared_input_solves_a_hidden_cluster() {
+    let mut store = Store::new();
+    let [a, b] = store.authored().next_ids(2)[..] else { unreachable!() };
+    let mut c = facet::Composition::default();
+    c.dims = Slot::Const(Value::Enum("2d".into()));
+    store.apply(tx("pages", vec![
+        Op::Create { id: a, ty: ty("composition"), parent: None, order: OrderKey::first(), facets: vec![named("a").wrap(), c.clone().wrap()] },
+        Op::Create { id: b, ty: ty("composition"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![named("b").wrap(), c.wrap()] },
+    ])).unwrap();
+    let lets = markup::ops(r#"<let id="$in" value="0"/>"#, None, OrderKey::after(&OrderKey::after(&OrderKey::first())), store.authored().next_id()).unwrap();
+    let input = lets.named["in"];
+    store.apply(tx("in", lets.ops)).unwrap();
+    let mid = markup::ops(&format!(r#"<let id="$mid" value="{{= deref({input}, 'let.value', 10)}}"/>"#), None, OrderKey::after(&OrderKey::after(&OrderKey::after(&OrderKey::first()))), store.authored().next_id()).unwrap();
+    let middle = mid.named["mid"];
+    store.apply(tx("mid", mid.ops)).unwrap();
+    let built = markup::ops(&format!(r#"<group id="$g" x="{{= {middle}.let.value}}" y="0"><rect id="$r" x="15" y="0" w="5" h="5"/></group><constraint id="$p" kind="pin" value="0"/>"#), Some(b), OrderKey::first(), store.authored().next_id()).unwrap();
+    let n = built.named;
+    let mut link = constrains(store.authored().next_relation_ids(1)[0], n["p"], n["r"], "a");
+    if let Op::Link { rel } = &mut link {
+        rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+    }
+    store.apply(tx("pin", built.ops.into_iter().chain([link]).collect())).unwrap_or_else(|e| panic!("{e:?}"));
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: a, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    store.apply(tx("move", vec![Op::Delete { id: input }])).unwrap();
+    assert_eq!(store.resolved(middle, path("let.value")), Some(Value::Number(10.0)));
+    let x = path("transform2d.x");
+    assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
+}
+
+/// EN-18 step 5 (council round 3, Sol): a shown pin's solve writes what a document variable reads, which a hidden pin depends on; the walk follows the solve.
+#[test]
+fn a_solve_feeding_a_shared_variable_solves_the_next_hidden_cluster() {
+    let mut store = Store::new();
+    let plan = iron_document::edit::plan(&store, r#"<edit>
+      <let id="$input" value="0"/>
+      <composition id="$a" name="a" dims="2d">
+        <group id="$ga" x="{= $input}"><rect id="$ra" x="15" w="5" h="5"/></group>
+        <constraint id="$pa" kind="pin" value="0"/>
+      </composition>
+      <let id="$mid" value="{= $ra.transform2d.x}"/>
+      <composition id="$b" name="b" dims="2d">
+        <group id="$gb" x="{= $mid}"><rect id="$rb" x="0" w="5" h="5"/></group>
+        <constraint id="$pb" kind="pin" value="0"/>
+      </composition>
+    </edit>"#, None).unwrap_or_else(|e| panic!("{}", e.message()));
+    let n = plan.aliases;
+    let relids = store.authored().next_relation_ids(2);
+    let pin = |i, node, rect| {
+        let mut link = constrains(relids[i], n[node], n[rect], "a");
+        if let Op::Link { rel } = &mut link {
+            rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+        }
+        link
+    };
+    store.apply(tx("setup", plan.ops.into_iter().chain([pin(0, "$pa", "$ra"), pin(1, "$pb", "$rb")]).collect())).unwrap_or_else(|e| panic!("{e:?}"));
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    let x = path("transform2d.x");
+    assert_eq!(store.tree().leaf(n["$rb"], x).and_then(Slot::constant), Some(&Value::Number(0.0)));
+    store.apply(tx("move", vec![Op::Set { id: n["$input"], path: path("let.value"), slot: num(10.0) }])).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(store.tree().leaf(n["$ra"], x).and_then(Slot::constant), Some(&Value::Number(5.0)));
+    assert_eq!(store.tree().leaf(n["$rb"], x).and_then(Slot::constant), Some(&Value::Number(10.0)));
+}
+
+/// EN-18 step 5 (council round 3, Sol): a document variable moved into a page and changed in one edit still reaches the hidden pin.
+#[test]
+fn moving_a_shared_input_into_a_page_solves_a_hidden_cluster() {
+    let mut store = Store::new();
+    let [a, b] = store.authored().next_ids(2)[..] else { unreachable!() };
+    let mut c = facet::Composition::default();
+    c.dims = Slot::Const(Value::Enum("2d".into()));
+    store.apply(tx("pages", vec![
+        Op::Create { id: a, ty: ty("composition"), parent: None, order: OrderKey::first(), facets: vec![named("a").wrap(), c.clone().wrap()] },
+        Op::Create { id: b, ty: ty("composition"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![named("b").wrap(), c.wrap()] },
+    ])).unwrap();
+    let lets = markup::ops(r#"<let id="$in" value="0"/>"#, None, OrderKey::after(&OrderKey::after(&OrderKey::first())), store.authored().next_id()).unwrap();
+    let input = lets.named["in"];
+    store.apply(tx("in", lets.ops)).unwrap();
+    let mid = markup::ops(&format!(r#"<let id="$mid" value="{{= {input}.let.value}}"/>"#), None, OrderKey::after(&OrderKey::after(&OrderKey::after(&OrderKey::first()))), store.authored().next_id()).unwrap();
+    let middle = mid.named["mid"];
+    store.apply(tx("mid", mid.ops)).unwrap();
+    let built = markup::ops(&format!(r#"<group id="$g" x="{{= {middle}.let.value}}" y="0"><rect id="$r" x="15" y="0" w="5" h="5"/></group><constraint id="$p" kind="pin" value="0"/>"#), Some(b), OrderKey::first(), store.authored().next_id()).unwrap();
+    let n = built.named;
+    let mut link = constrains(store.authored().next_relation_ids(1)[0], n["p"], n["r"], "a");
+    if let Op::Link { rel } = &mut link {
+        rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+    }
+    store.apply(tx("pin", built.ops.into_iter().chain([link]).collect())).unwrap_or_else(|e| panic!("{e:?}"));
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: a, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    store.apply(tx("move", vec![Op::Reparent { id: input, parent: Some(a), order: OrderKey::first() }, Op::Set { id: input, path: path("let.value"), slot: num(10.0) }])).unwrap();
+    let x = path("transform2d.x");
+    assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
+}

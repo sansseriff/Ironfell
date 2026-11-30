@@ -2389,3 +2389,42 @@ fn a_long_chain_of_resting_pages_is_current_when_read() {
     let last = store.current(|s| s.resolved(n(5), path("let.value")));
     assert_eq!(last, Some(Value::Number(15.0)));
 }
+
+/// EN-18 step 5 (council round 3, Sol): a pictured entity moved into another
+/// outer entity wakes that one instead: the clock decision is made again.
+#[test]
+fn moving_a_pictured_nested_entity_moves_which_entity_runs() {
+    let mut store = Store::new();
+    let plan = edit::plan(
+        &store,
+        r#"<edit>
+          <library name="library"><definition id="$def" name="d"/></library>
+          <model name="model">
+            <entity id="$e" name="e" instance.def="$def">
+              <entity id="$sub" name="sub" instance.def="$def"/>
+              <accumulate id="$old" initial="0" next="{= $old + $old.accumulate.dt * 10}"/>
+            </entity>
+            <entity id="$dest" name="dest" instance.def="$def">
+              <accumulate id="$new" initial="0" next="{= $new + $new.accumulate.dt * 10}"/>
+            </entity>
+          </model>
+          <composition id="$a" name="a" dims="2d"><rect id="$fig" x="0" y="0" w="1" h="1"/></composition>
+          <link rel="figures" from="$fig" to="$sub"/>
+        </edit>"#,
+        None,
+    ).unwrap_or_else(|f| panic!("{}", f.message()));
+    store.apply(tx("setup", plan.ops)).unwrap();
+    let n = plan.aliases;
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    for k in 0..=5 { store.advance(k as f64 * 0.1); }
+    let val = |store: &Store, key: &str| store.resolved(n[key], path("accumulate.value")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let old = val(&store, "$old");
+    assert!(old > 4.0);
+    assert_eq!(val(&store, "$new"), 0.0);
+    let order = OrderKey::after(&store.tree().live(n["$new"]).unwrap().order);
+    store.apply(tx("move", vec![Op::Reparent { id: n["$sub"], parent: Some(n["$dest"]), order }])).unwrap_or_else(|e| panic!("{e:?}"));
+    for k in 6..=12 { store.advance(k as f64 * 0.1); }
+    let (was, now) = (val(&store, "$old"), val(&store, "$new"));
+    assert!((was - old).abs() < 1e-9 && (now - 6.0).abs() < 1e-9, "the old outer entity holds, the new one runs: ({was}, {now})");
+}

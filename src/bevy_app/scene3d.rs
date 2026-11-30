@@ -148,13 +148,21 @@ pub(crate) fn sync_panel_cameras(
     }
 }
 
+/// Outlines for the lit meshes: the highlighted nodes and what is under
+/// them, looked up from the highlights (`EN-18`), never a pass over every
+/// 3D shape.
 pub(crate) fn render_active_shapes(
     mut gizmos: Gizmos,
+    highlights: Res<crate::document_bridge::Highlights>,
+    store: Res<crate::document_bridge::DocumentStore>,
+    map: Res<crate::document_bridge::NodeMap>,
     query: Query<(&Shape, &Transform, &ActiveState)>,
 ) {
     use bevy::color::palettes::css::BLANCHED_ALMOND;
     use bevy::color::palettes::tailwind::BLUE_400;
-    for (shape, transform, active_state) in query.iter() {
+    let doc = store.0.tree();
+    let lit: std::collections::BTreeSet<iron_document::NodeId> = highlights.selected.iter().chain(&highlights.hovered).flat_map(|&n| std::iter::once(n).chain(doc.descendants(n))).collect();
+    for (shape, transform, active_state) in lit.into_iter().filter_map(|n| map.entity(n)).filter_map(|e| query.get(e).ok()) {
         if !active_state.is_active() {
             continue;
         }
@@ -383,16 +391,21 @@ pub(crate) fn sync_embed_cameras(
             // the dead zone (`FRAME_SLACK`) keeps the framing; past it, the
             // view eases to the new one (`FRAME_EASE`).
             None => {
-                // Meshes, and the corners of planes (2D compositions in it).
-                let plane_corners = planes.iter().filter(|(_, _, within)| within.0 == Some(view.source)).flat_map(|(gt, plane, _)| {
+                // Meshes, and the corners of planes (2D compositions in it):
+                // the shown composition's own nodes (`EN-18`), never a pass
+                // over every 3D entity.
+                let doc = store.0.tree();
+                let own: Vec<Entity> = doc.descendants(view.source).into_iter().filter_map(|n| map.entity(n)).collect();
+                let plane_corners = own.iter().filter_map(|&e| planes.get(e).ok()).filter(|(_, _, within)| within.0 == Some(view.source)).flat_map(|(gt, plane, _)| {
                     let (w, h) = ((plane.region.width() / crate::document_bridge::planes::PX_PER_UNIT) as f32, (plane.region.height() / crate::document_bridge::planes::PX_PER_UNIT) as f32);
                     [Vec3::ZERO, Vec3::new(w, 0.0, 0.0), Vec3::new(w, -h, 0.0), Vec3::new(0.0, -h, 0.0)].map(|c| {
                         let p = gt.transform_point(c);
                         (p, p)
                     })
                 });
-                let bounds = volumes
+                let bounds = own
                     .iter()
+                    .filter_map(|&e| volumes.get(e).ok())
                     .filter(|(_, within)| within.0 == Some(view.source))
                     .map(|(v, _)| (Vec3::from(v.min), Vec3::from(v.max)))
                     .chain(plane_corners)

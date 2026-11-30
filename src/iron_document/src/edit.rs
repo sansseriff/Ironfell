@@ -41,7 +41,7 @@
 //! instance's port (`#use.port` for an instance the document has), so a
 //! mark can sit on a plot: leaves that read a place are set once it exists.
 
-use crate::compose::{self, ComposeError, Named};
+use crate::compose::{self, Named};
 use crate::document::{RelKind, Relation};
 use crate::facet::LeafPath;
 use crate::id::{NodeId, RelationId};
@@ -610,23 +610,23 @@ impl Planner<'_, '_> {
         if verbs.is_empty() {
             self.push_each(before, before_verb)?;
         } else {
-            let composed = compose::compose_els(self.store, before, verbs).map_err(|e| match e {
-                ComposeError::Ops(errors) => errors.iter().map(|e| self.error(before_verb.get(e.op).copied().unwrap_or(0), &kind_name(e), e.message.clone())).collect::<Vec<_>>(),
-                ComposeError::Verb(m) => {
-                    // `<place> 2: why`: the second component verb; the edit
-                    // names it by its own number.
-                    let (n, why) = m.strip_prefix('<').and_then(|r| r.split_once("> ")).and_then(|(_, r)| r.split_once(": ")).and_then(|(n, why)| Some((n.trim().parse::<usize>().ok()?, why.to_owned()))).unwrap_or((1, m.clone()));
-                    let verb = lifted.get(n.saturating_sub(1)).map_or(0, |p| p.verb);
-                    vec![self.error(verb, "compose", why)]
-                }
+            // On the plan's own scratch, `before` first (`EN-18b`: not a
+            // second copy of the store replaying it).
+            self.push_each(before, before_verb)?;
+            let composed = compose::compose_els(&mut self.scratch, verbs).map_err(|m| {
+                // `<place> 2: why`: the second component verb; the edit
+                // names it by its own number.
+                let (n, why) = m.strip_prefix('<').and_then(|r| r.split_once("> ")).and_then(|(_, r)| r.split_once(": ")).and_then(|(n, why)| Some((n.trim().parse::<usize>().ok()?, why.to_owned()))).unwrap_or((1, m.clone()));
+                let verb = lifted.get(n.saturating_sub(1)).map_or(0, |p| p.verb);
+                vec![self.error(verb, "compose", why)]
             })?;
-            let mut op_verb = before_verb.clone();
-            let mut start = before_verb.len();
+            // Already applied to the scratch, verb by verb.
+            let mut start = 0;
             for (k, &end) in composed.ends.iter().enumerate() {
-                op_verb.extend(std::iter::repeat_n(lifted[k].verb, end - start));
+                self.op_verb.extend(std::iter::repeat_n(lifted[k].verb, end - start));
                 start = end;
             }
-            self.push_each(composed.ops, op_verb)?;
+            self.ops.extend(composed.ops);
             self.summary.extend(composed.lines);
             for (alias, named) in composed.named {
                 self.places.insert(alias.trim_start_matches('$').to_owned(), named);
@@ -868,8 +868,10 @@ impl Planner<'_, '_> {
                     self.node(&sheet).map_err(|e| fail(self, "circuit", e))?;
                 }
                 drop(names);
-                let (ops, summary) = crate::parts::circuit_ops(&self.scratch, &markup).map_err(|e| fail(self, "circuit", e))?;
-                self.push(i, ops).map_err(Failure::Errors)?;
+                // On the plan's own scratch, which it applies to as it goes.
+                let (ops, summary) = crate::parts::circuit_ops_on(&mut self.scratch, &markup).map_err(|e| fail(self, "circuit", e))?;
+                self.op_verb.extend(std::iter::repeat_n(i, ops.len()));
+                self.ops.extend(ops);
                 self.summary.push(format!("  <circuit>{summary}</circuit>"));
                 if let Ok(id) = crate::parts::sheet_named(self.scratch.tree(), &sheet) {
                     self.summary.push(format!("  <netlist sheet=\"{sheet}\">\n{}\n  </netlist>", crate::parts::netlist(&self.scratch, id)));

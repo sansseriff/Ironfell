@@ -24,10 +24,12 @@ pub(crate) struct ScopedIndexes {
     pub(crate) root_of: BTreeMap<NodeId, NodeId>,
     by_type: BTreeMap<(NodeId, TypeId), BTreeSet<NodeId>>,
     by_facet: BTreeMap<(NodeId, FacetKind), BTreeSet<NodeId>>,
-    /// Global virtual-only type & facet indexes so `Tree::nodes_of_type` and
-    /// `Tree::nodes_with` never scan `Document::roots()` across hidden pages.
-    virtual_by_type: BTreeMap<TypeId, BTreeSet<NodeId>>,
-    virtual_by_facet: BTreeMap<FacetKind, BTreeSet<NodeId>>,
+    /// How many derived nodes of each type, and carrying each facet, the
+    /// roots hold: whether the unscoped `Tree::nodes_of_type`/`nodes_with`
+    /// need to look past the document at all, without a second index of
+    /// every derived node.
+    virtual_types: BTreeMap<TypeId, usize>,
+    virtual_facets: BTreeMap<FacetKind, usize>,
     /// Direct `let` children per parent (`None`: root `let`s), keyed by
     /// `Key::LetsIn(parent)` so `@name` lookups touch only ancestor scopes in O(depth).
     lets_by_parent: BTreeMap<Option<NodeId>, BTreeSet<NodeId>>,
@@ -98,11 +100,24 @@ impl ScopedIndexes {
         }
     }
 
+    fn count<K: Ord>(m: &mut BTreeMap<K, usize>, k: K, id: NodeId, up: bool) {
+        if !id.is_expanded() {
+            return;
+        }
+        let n = m.entry(k).or_default();
+        if up {
+            *n += 1;
+        } else {
+            *n -= 1;
+        }
+        if *n == 0 {
+            m.retain(|_, n| *n > 0);
+        }
+    }
+
     pub(crate) fn insert_type(&mut self, root: NodeId, ty: TypeId, id: NodeId, journal: &mut Option<Vec<ScopedRec>>, touched: &mut crate::structure::Touched) {
         if self.by_type.entry((root, ty)).or_default().insert(id) {
-            if id.is_expanded() {
-                self.virtual_by_type.entry(ty).or_default().insert(id);
-            }
+            Self::count(&mut self.virtual_types, ty, id, true);
             if let Some(j) = journal {
                 j.push(ScopedRec::ByType(root, ty, id, true));
             }
@@ -117,14 +132,7 @@ impl ScopedIndexes {
             if s.is_empty() {
                 self.by_type.remove(&(root, ty));
             }
-            if id.is_expanded()
-                && let Some(vs) = self.virtual_by_type.get_mut(&ty)
-            {
-                vs.remove(&id);
-                if vs.is_empty() {
-                    self.virtual_by_type.remove(&ty);
-                }
-            }
+            Self::count(&mut self.virtual_types, ty, id, false);
             if let Some(j) = journal {
                 j.push(ScopedRec::ByType(root, ty, id, false));
             }
@@ -134,9 +142,7 @@ impl ScopedIndexes {
 
     pub(crate) fn insert_facet(&mut self, root: NodeId, kind: FacetKind, id: NodeId, journal: &mut Option<Vec<ScopedRec>>, touched: &mut crate::structure::Touched) {
         if self.by_facet.entry((root, kind)).or_default().insert(id) {
-            if id.is_expanded() {
-                self.virtual_by_facet.entry(kind).or_default().insert(id);
-            }
+            Self::count(&mut self.virtual_facets, kind, id, true);
             if let Some(j) = journal {
                 j.push(ScopedRec::ByFacet(root, kind, id, true));
             }
@@ -151,14 +157,7 @@ impl ScopedIndexes {
             if s.is_empty() {
                 self.by_facet.remove(&(root, kind));
             }
-            if id.is_expanded()
-                && let Some(vs) = self.virtual_by_facet.get_mut(&kind)
-            {
-                vs.remove(&id);
-                if vs.is_empty() {
-                    self.virtual_by_facet.remove(&kind);
-                }
-            }
+            Self::count(&mut self.virtual_facets, kind, id, false);
             if let Some(j) = journal {
                 j.push(ScopedRec::ByFacet(root, kind, id, false));
             }
@@ -185,19 +184,10 @@ impl ScopedIndexes {
                                 self.by_type.remove(&(root, ty));
                             }
                         }
-                        if id.is_expanded()
-                            && let Some(vs) = self.virtual_by_type.get_mut(&ty)
-                        {
-                            vs.remove(&id);
-                            if vs.is_empty() {
-                                self.virtual_by_type.remove(&ty);
-                            }
-                        }
+                        Self::count(&mut self.virtual_types, ty, id, false);
                     } else {
                         self.by_type.entry((root, ty)).or_default().insert(id);
-                        if id.is_expanded() {
-                            self.virtual_by_type.entry(ty).or_default().insert(id);
-                        }
+                        Self::count(&mut self.virtual_types, ty, id, true);
                     }
                 }
                 ScopedRec::LetParent(parent, id, inserted) => {
@@ -220,19 +210,10 @@ impl ScopedIndexes {
                                 self.by_facet.remove(&(root, kind));
                             }
                         }
-                        if id.is_expanded()
-                            && let Some(vs) = self.virtual_by_facet.get_mut(&kind)
-                        {
-                            vs.remove(&id);
-                            if vs.is_empty() {
-                                self.virtual_by_facet.remove(&kind);
-                            }
-                        }
+                        Self::count(&mut self.virtual_facets, kind, id, false);
                     } else {
                         self.by_facet.entry((root, kind)).or_default().insert(id);
-                        if id.is_expanded() {
-                            self.virtual_by_facet.entry(kind).or_default().insert(id);
-                        }
+                        Self::count(&mut self.virtual_facets, kind, id, true);
                     }
                 }
             }
@@ -712,6 +693,23 @@ impl<'a> Tree<'a> {
             if scoped.by_facet != expected_facet {
                 return Err("scoped.by_facet mismatch".into());
             }
+            let mut types: BTreeMap<TypeId, usize> = BTreeMap::new();
+            for ((_, ty), ids) in &expected_type {
+                let n = ids.iter().filter(|id| id.is_expanded()).count();
+                if n > 0 {
+                    *types.entry(*ty).or_default() += n;
+                }
+            }
+            let mut facets: BTreeMap<FacetKind, usize> = BTreeMap::new();
+            for ((_, kind), ids) in &expected_facet {
+                let n = ids.iter().filter(|id| id.is_expanded()).count();
+                if n > 0 {
+                    *facets.entry(*kind).or_default() += n;
+                }
+            }
+            if scoped.virtual_types != types || scoped.virtual_facets != facets {
+                return Err("scoped virtual counts mismatch".into());
+            }
         }
         Ok(())
     }
@@ -1020,15 +1018,24 @@ impl<'a> Tree<'a> {
         false
     }
 
+    /// Every live node of `ty`, authored then derived. A whole-document
+    /// pass for the named list only (engine spec §4.4): the derived ones come
+    /// from each root's index, not from a global one kept for this.
     pub fn nodes_of_type(self, ty: TypeId) -> impl Iterator<Item = NodeId> + 'a {
         self.unkeyed("nodes_of_type");
-        let virtuals = self.scoped.and_then(|s| s.virtual_by_type.get(&ty)).into_iter().flatten().copied();
+        // Lazily: a caller that stops at an authored node walks no roots.
+        let doc = self.doc;
+        let virtuals = self.scoped.filter(|s| s.virtual_types.contains_key(&ty)).into_iter().flat_map(move |s| doc.roots().iter().filter_map(move |&r| s.by_type.get(&(r, ty))).flatten().copied().filter(|id| id.is_expanded()));
         self.doc.nodes_of_type(ty).chain(virtuals)
     }
 
+    /// Every live node carrying `kind`, authored then derived; as
+    /// [`Self::nodes_of_type`].
     pub fn nodes_with(self, kind: FacetKind) -> impl Iterator<Item = NodeId> + 'a {
         self.unkeyed("nodes_with");
-        let virtuals = self.scoped.and_then(|s| s.virtual_by_facet.get(&kind)).into_iter().flatten().copied();
+        // Lazily: a caller that stops at an authored node walks no roots.
+        let doc = self.doc;
+        let virtuals = self.scoped.filter(|s| s.virtual_facets.contains_key(&kind)).into_iter().flat_map(move |s| doc.roots().iter().filter_map(move |&r| s.by_facet.get(&(r, kind))).flatten().copied().filter(|id| id.is_expanded()));
         self.doc.nodes_with(kind).chain(virtuals)
     }
 

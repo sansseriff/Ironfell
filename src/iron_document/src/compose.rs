@@ -51,16 +51,8 @@ pub(crate) struct Named {
 /// Attributes of `<place>` that are not arguments.
 const PLACE_ATTRS: &[&str] = &["def", "entity", "in", "x", "y", "rot", "notation", "name", "id", "size.w", "size.h"];
 
-/// Why [`compose_els`] failed: one of the ops before the verbs (each
-/// error indexes `before`), or a verb.
-#[derive(Debug)]
-pub enum ComposeError {
-    Ops(Vec<crate::ApplyError>),
-    Verb(String),
-}
-
-/// What the component verbs made: every op (`before`'s first), one summary
-/// line and the end of its ops for each verb, and what each `as` named.
+/// What the component verbs made: their ops, one summary line and the end
+/// of its ops for each verb, and what each `as` named.
 pub(crate) struct Composed {
     pub(crate) ops: Vec<Op>,
     pub(crate) lines: Vec<String>,
@@ -69,25 +61,12 @@ pub(crate) struct Composed {
 }
 
 /// The component verbs (an edit's `<place>`s and `<make-component>`s,
-/// edit.rs): `before` applied first, then each verb, seeing what came before
-/// it, so a `<place>` can name a definition `before` creates. The ops
-/// returned start with `before` and make one transaction.
-pub(crate) fn compose_els(store: &crate::StoreCore, before: Vec<Op>, els: Vec<El>) -> Result<Composed, ComposeError> {
-    run_verbs(store, before, els)
-}
-
-/// The verbs run on a scratch copy holding `before`.
-fn run_verbs(store: &crate::StoreCore, before: Vec<Op>, els: Vec<El>) -> Result<Composed, ComposeError> {
-    let mut scratch = store.scratch();
-    if !before.is_empty() {
-        scratch
-            .apply(crate::TransactionInput { label: "scratch".into(), actor: crate::Actor::Model, ts: 0, idempotency_key: None, ops: before.clone(), exact: false })
-            .map_err(ComposeError::Ops)?;
-    }
-    compose_verbs(scratch, before, els).map_err(ComposeError::Verb)
-}
-
-fn compose_verbs(mut scratch: crate::StoreCore, mut ops: Vec<Op>, els: Vec<El>) -> Result<Composed, String> {
+/// edit.rs), run on the edit plan's scratch: each verb sees what came before
+/// it (so a `<place>` can name a definition the edit creates) and its ops are
+/// applied to `scratch` as it goes. A failure fails the whole plan, so a
+/// half-applied scratch is thrown away.
+pub(crate) fn compose_els(scratch: &mut crate::StoreCore, els: Vec<El>) -> Result<Composed, String> {
+    let mut ops: Vec<Op> = Vec::new();
     let mut aliases: BTreeMap<String, Named> = BTreeMap::new();
     let mut lines = Vec::new();
     let mut ends = Vec::new();
@@ -104,8 +83,8 @@ fn compose_verbs(mut scratch: crate::StoreCore, mut ops: Vec<Op>, els: Vec<El>) 
         drop(names);
         let el = &el;
         let (new, line, named) = match el.name.as_str() {
-            "place" => place(&scratch, el, &aliases).map_err(at)?,
-            "make-component" => make(&scratch, el, &aliases).map_err(at)?,
+            "place" => place(scratch, el, &aliases).map_err(at)?,
+            "make-component" => make(scratch, el, &aliases).map_err(at)?,
             other => return Err(format!("<{other}>: these verbs are place and make-component")),
         };
         scratch

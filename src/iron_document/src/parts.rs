@@ -1143,6 +1143,14 @@ fn split(scratch: &mut crate::StoreCore, sheet: NodeId, wire: NodeId, at: [f64; 
 /// two ends first and last): a wire ending on a wire splits it at a new
 /// junction. One transaction's worth.
 pub fn wire_between(store: &crate::StoreCore, sheet: NodeId, from: Terminal, to: Terminal, points: &[[f64; 2]]) -> Result<Vec<Op>, String> {
+    // Pin to pin reads the store as it is; only a split needs a scratch
+    // copy to make its junction in (`EN-18b`).
+    if let (Terminal::Pin(a), Terminal::Pin(b)) = (from, to) {
+        if a.pin == b.pin {
+            return Err("a wire joins two different pins".into());
+        }
+        return Ok(wire_ops(store.tree(), sheet, a, b, points)?.0);
+    }
     let mut scratch = store.scratch();
     let mut ops = Vec::new();
     let end = |t: Terminal, scratch: &mut crate::StoreCore, ops: &mut Vec<Op>| match t {
@@ -1194,13 +1202,19 @@ fn entity_named(doc: Tree<'_>, name: &str) -> Option<NodeId> {
 /// parts placed here or before, through the `via` corners (and one elbow,
 /// horizontal first, to reach the end). Returns the ops and a summary.
 pub fn circuit_ops(store: &crate::StoreCore, markup: &str) -> Result<(Vec<Op>, String), String> {
+    circuit_ops_on(&mut store.scratch(), markup)
+}
+
+/// [`circuit_ops`] on `scratch` itself, which it applies the ops to as it
+/// goes: an edit plan's own scratch, not a copy of it (`EN-18b`). A failure
+/// leaves part of the circuit applied; the plan fails with it.
+pub(crate) fn circuit_ops_on(scratch: &mut crate::StoreCore, markup: &str) -> Result<(Vec<Op>, String), String> {
     let els = elements(markup)?;
     let [circuit] = &els[..] else { return Err("write one <circuit> at a time".into()) };
     if circuit.name != "circuit" {
         return Err(format!("expected <circuit>, got <{}>", circuit.name));
     }
-    let sheet = sheet_named(store.tree(), circuit.need("sheet")?)?;
-    let mut scratch = store.scratch();
+    let sheet = sheet_named(scratch.tree(), circuit.need("sheet")?)?;
     let mut ops: Vec<Op> = Vec::new();
     let apply = |scratch: &mut crate::StoreCore, new: Vec<Op>, ops: &mut Vec<Op>| -> Result<(), String> {
         scratch.apply(crate::TransactionInput { label: "scratch".into(), actor: crate::Actor::Model, ts: 0, idempotency_key: None, ops: new.clone(), exact: false }).map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))?;
@@ -1229,7 +1243,7 @@ pub fn circuit_ops(store: &crate::StoreCore, markup: &str) -> Result<(Vec<Op>, S
                     return Err(at(format!("{n} is placed already")));
                 }
                 let (place, p) = place_ops(scratch.authored(), part, sheet, [x, y], deg.to_radians(), name)?;
-                apply(&mut scratch, place, &mut ops).map_err(at)?;
+                apply(scratch, place, &mut ops).map_err(at)?;
                 let mut sets = Vec::new();
                 for (k, v) in &el.attrs {
                     if matches!(k.as_str(), "part" | "name" | "x" | "y" | "rot") {
@@ -1246,7 +1260,7 @@ pub fn circuit_ops(store: &crate::StoreCore, markup: &str) -> Result<(Vec<Op>, S
                     sets.push(Op::Set { id: p.entity, path: format!("args.{k}").parse().map_err(|e| at(format!("{e:?}")))?, slot });
                 }
                 if !sets.is_empty() {
-                    apply(&mut scratch, sets, &mut ops).map_err(at)?;
+                    apply(scratch, sets, &mut ops).map_err(at)?;
                 }
                 placed.push(scratch.tree().get::<Name>(p.entity).and_then(|n| n.text.constant()).and_then(|v| v.as_str()).unwrap_or("?").to_owned());
             }
@@ -1278,8 +1292,8 @@ pub fn circuit_ops(store: &crate::StoreCore, markup: &str) -> Result<(Vec<Op>, S
                         return Err(at(format!("({}, {}) to ({}, {}) is not horizontal or vertical; add a via corner", w[0][0], w[0][1], w[1][0], w[1][1])));
                     }
                 }
-                let new = wire_between(&scratch, sheet, Terminal::Pin(a), Terminal::Pin(b), &pts).map_err(at)?;
-                apply(&mut scratch, new, &mut ops).map_err(at)?;
+                let new = wire_between(scratch, sheet, Terminal::Pin(a), Terminal::Pin(b), &pts).map_err(at)?;
+                apply(scratch, new, &mut ops).map_err(at)?;
                 wired += 1;
             }
             other => return Err(format!("a <circuit> holds place and wire, not <{other}>")),

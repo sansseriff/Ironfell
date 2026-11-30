@@ -205,8 +205,6 @@ struct NativeCell {
     base: BTreeSet<Leaf>,
     /// Epoch at which this native was last confirmed current (`EN-8a`).
     verified_at: u64,
-    /// Epoch at which this native's outputs/errors last changed (`EN-8a`).
-    changed_at: u64,
     /// Explicitly queued to run (newly created, primed, promoted, or unblocked).
     must_run: bool,
     /// Run whether or not anything observed needs it.
@@ -553,8 +551,6 @@ struct BoundNode {
     tracked: BTreeSet<Leaf>,
     /// Epoch at which this binding was last confirmed current (`EN-8a`).
     verified_at: u64,
-    /// Epoch at which this binding's value or error last changed (`EN-8a`).
-    changed_at: u64,
     /// Explicitly queued to run (newly created, rechecked, or unblocked).
     must_run: bool,
 }
@@ -864,21 +860,6 @@ impl Reactive {
                 if let Some(n) = self.natives.get_mut(&k) {
                     n.verified_at = ep;
                     n.must_run = false;
-                }
-            }
-        }
-    }
-
-    fn mark_changed(&mut self, c: CellId, ep: u64) {
-        match c {
-            CellId::Leaf(l) => {
-                if let Some(n) = self.nodes.get_mut(&l) {
-                    n.changed_at = ep;
-                }
-            }
-            CellId::Native(k) => {
-                if let Some(n) = self.natives.get_mut(&k) {
-                    n.changed_at = ep;
                 }
             }
         }
@@ -1607,7 +1588,6 @@ impl Reactive {
                     tracks,
                     tracked: BTreeSet::new(),
                     verified_at: 0,
-                    changed_at: 0,
                     must_run: true,
                 },
             );
@@ -1954,7 +1934,6 @@ impl Reactive {
                 tracks,
                 tracked: BTreeSet::new(),
                 verified_at: 0,
-                changed_at: 0,
                 must_run: true,
             },
         );
@@ -2652,7 +2631,6 @@ impl Reactive {
                 };
                 self.mark_verified(cell, pass_epoch);
                 if changed {
-                    self.mark_changed(cell, pass_epoch);
                     self.stamp_leaf(leaf, pass_epoch);
                     let ds: Vec<CellId> = self.readers_of(cell).collect();
                     let mut pass = Pass {
@@ -2918,9 +2896,6 @@ impl Reactive {
         self.mark_verified(cell, pass.pass_epoch);
         changed.sort();
         changed.dedup();
-        if !changed.is_empty() {
-            self.mark_changed(cell, pass.pass_epoch);
-        }
         for o in changed {
             self.stamp_leaf(o, pass.pass_epoch);
             let ds: Vec<CellId> = self.dependents.get(&o).into_iter().flatten().copied().filter(|d| *d != cell).collect();
@@ -3535,7 +3510,6 @@ impl Reactive {
                     reads: BTreeSet::new(),
                     base: BTreeSet::new(),
                     verified_at: 0,
-                    changed_at: 0,
                     must_run: true,
                     rooted,
                     runs,

@@ -633,8 +633,8 @@ pub struct StoreCore {
     /// How many live settles are running: only the outermost reconciles
     /// rest, never one nested in another's stages.
     settle_depth: u32,
-    /// An edit plan's `scratch` clone: everything in it is evaluated, and
-    /// demand is never decided (nothing rests while it plans).
+    /// An edit plan's `scratch` clone: it keeps the store's demand, never
+    /// deciding it again while it plans.
     planning: bool,
     glide_nodes: BTreeMap<NodeId, Vec<NodeId>>,
     /// Each drawn repeat/conditional's settled inputs (`each`, `count`, `key`,
@@ -742,8 +742,6 @@ impl StoreCore {
         docs.gone.clear();
         let mut reactive = self.reactive.clone();
         reactive.clear_previews(Tree::of(&docs));
-        // A plan reads every cell exact (`EN-9`: pull only what it reads).
-        let woke = reactive.wake_all(Tree::of(&docs));
         let mut scratch = StoreCore {
             docs,
             owners: self.owners.clone(),
@@ -806,10 +804,11 @@ impl StoreCore {
             derived_makers: self.derived_makers.clone(),
             repeat_makers: self.repeat_makers.clone(),
             owner_makers: self.owner_makers.clone(),
-            // Every cell of the clone was woken: nothing rests in it, and
-            // nothing is rested again while it plans (`EN-9`: pull only what
-            // a plan reads).
-            demand: None,
+            // What rests here rests in the clone (`EN-18b`): a plan computes
+            // what it reads, pulled on ask as views are, and its edits wake
+            // what they change as the store's own do. Demand is not decided
+            // again while it plans.
+            demand: self.demand.clone(),
             demand_dirty: false,
             to_place: self.to_place.clone(),
             settle_depth: 0,
@@ -850,9 +849,7 @@ impl StoreCore {
         } else {
             scratch.reactive.glide = None;
         }
-        if woke {
-            scratch.settle(SettleMode::Live { clusters: true });
-        } else if glided {
+        if glided {
             scratch.reactive.flush(Tree::of(&scratch.docs));
         }
         scratch
@@ -3480,7 +3477,7 @@ impl StoreCore {
     /// cell was woken (leaving observe-all), when every hidden owner rests
     /// again.
     fn sync_demand(&mut self) {
-        // An edit plan's clone evaluates everything (`scratch`).
+        // An edit plan's clone keeps the store's demand (`scratch`).
         if self.planning {
             return;
         }
@@ -4323,10 +4320,12 @@ impl StoreCore {
     /// decision gives, the resting cells are exactly the cells of the
     /// owners it leaves out, and no awake cell reads a resting one (council
     /// review of EN-8c: rest state kept by transitions drifted from it).
+    /// Not in an edit plan's scratch, which keeps the store's demand
+    /// without deciding it again (`EN-18b`).
     #[cfg(feature = "differential")]
     fn check_demand(&self) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("IRON_OWNER_CHECK").is_some()) || !self.owner_makers.init || self.demand_dirty || !self.to_place.is_empty() || !self.owner_dirty_cells.is_empty() {
+        if !*ON.get_or_init(|| std::env::var_os("IRON_OWNER_CHECK").is_some()) || self.planning || !self.owner_makers.init || self.demand_dirty || !self.to_place.is_empty() || !self.owner_dirty_cells.is_empty() {
             return;
         }
         let doc = Tree::of(&self.docs);

@@ -716,6 +716,13 @@ impl Planner<'_, '_> {
     /// One verb, planned and applied to the scratch document.
     fn verb(&mut self, i: usize, el: &El) -> Result<(), Failure> {
         let fail = |p: &Self, kind: &str, m: String| Failure::Errors(vec![p.error(i, kind, m)]);
+        // A derived node it names that a resting page has not made yet (an
+        // item its repeat now makes) is made when asked for (pull on ask,
+        // `EN-18b`): the scratch keeps the store's rest state.
+        let asked: Vec<NodeId> = el.attrs.iter().filter_map(|(_, v)| v.trim().parse::<NodeId>().ok()).filter(|id| id.is_expanded() && !self.scratch.tree().is_live(*id)).collect();
+        if !asked.is_empty() {
+            self.scratch.pull_nodes(&asked);
+        }
         // What a verb would not read is refused, not dropped.
         if (PLAIN.contains(&el.name.as_str()) || el.name == "link-figures") && (!el.children.is_empty() || !el.text.trim().is_empty()) {
             return Err(fail(self, "parse", format!("<{}> holds nothing; give what it changes as attributes", el.name)));
@@ -952,7 +959,8 @@ impl Planner<'_, '_> {
                 ops.push(Op::Set { id: t, path: "table.header".parse().expect("declared leaf"), slot: Slot::Const(Value::Number(h)) });
             }
             self.push(i, ops).map_err(flatten)?;
-            let now = self.scratch.resolved(t, "table.preset".parse().expect("declared leaf")).and_then(|p| p.as_str().map(str::to_owned));
+            let preset = "table.preset".parse().expect("declared leaf");
+            let now = self.scratch.current(|s| s.resolved(t, preset)).and_then(|p| p.as_str().map(str::to_owned));
             if let Some(p) = el.attr("preset").filter(|p| Some(*p) != now.as_deref()) {
                 let (ops, _) = table::edit_ops(&self.scratch, t, &format!("preset:{p}"), &[])?;
                 self.push(i, ops).map_err(flatten)?;

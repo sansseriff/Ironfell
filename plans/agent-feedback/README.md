@@ -7,7 +7,9 @@ This folder keeps those answers and turns them into work another agent can pick 
 | File | Holds |
 |---|---|
 | [`recommendations.md`](recommendations.md) | **The work list.** Each recommendation as an `AF-n` item, with evidence, code pointers and a done check |
-| [`2026-11-30-layout-session.md`](2026-11-30-layout-session.md) | Source: the session (layout of a panel and two cards, then auto-layout) and the agent's feedback, verbatim |
+| [`2026-11-30-layout-session.md`](2026-11-30-layout-session.md) | Source: a panel and two cards, then auto-layout; feedback on the layout API (`AF-1`–`AF-8`) |
+| [`2026-11-25-circuit-boards-session.md`](2026-11-25-circuit-boards-session.md) | Source: two circuit boards with electrical ports; feedback on the view's size, history, markup, electrical modelling (`AF-9`–`AF-17`) |
+| [`2026-11-06-component-session.md`](2026-11-06-component-session.md) | Source: a multi-context component and why it took 14,000 tokens of thinking (`AF-18`–`AF-20`); oldest, partly addressed since |
 
 Work keys use the prefix **`AF`** (see `plans/README.md`, "Work keys"). New sessions
 add a source file named `<date>-<topic>.md` and append items to `recommendations.md`
@@ -23,17 +25,23 @@ says what to verify in code before building.
 
 ## Finding these chats
 
-Chats are workspace state, saved per scope as `chats.json` in OPFS
-(`src-ui/runtime/scope_storage.ts`, `src-ui/chat/history.ts`), not in the repo. On
-this machine the scope was open in Helium, whose OPFS keeps files under hashed names:
+**The bridge log (use this).** `bun run dev:agent` runs the agent bridge
+(`scripts/agent-bridge/`), which appends every model call and every turn's outcome to
+`.agents/agent-logs/<date>.jsonl` (gitignored; `IRON_AGENT_LOG` moves or disables it;
+`scripts/agent-bridge/log.ts` documents the records). Turn records (`kind: "turn"`)
+have `instruction`, `note` (the answer), `edit`, `outcome`, `trace` and `error`; call
+records (`kind: "call"`) have the exact messages sent, which is how `AF-9` was
+confirmed. To list every turn's request:
 
 ```sh
-grep -rl -s '^{"version":1,"views"' \
-  "$HOME/Library/Application Support/net.imput.helium/Default/File System"
+python3 -I -c 'import json,glob
+for f in sorted(glob.glob(".agents/agent-logs/*.jsonl")):
+  for l in open(f):
+    r=json.loads(l)
+    if r.get("kind")=="turn": print(f[-16:-6], r["turn"][:8], r.get("instruction","")[:100])'
 ```
 
-Other places that can hold a scope: `~/Library/WebKit/iron-native/WebsiteData`
-(the native app), Chrome's `Default/File System`, and T3's preview partitions under
-`~/Library/Application Support/t3code-v2/Partitions`. Each turn has `instruction`,
-`result.note` (the answer), `result.edit`, and `result.trace` (attempts, including
-failed edits with their error text).
+**The app's saved chats.** Each scope also saves its chat panels as `chats.json` in
+the browser's OPFS (`src-ui/runtime/scope_storage.ts`), under hashed file names, and
+only while the scope exists. The 2026-11-30 session was also found there, in Helium:
+`grep -rl -s '^{"version":1,"views"' "$HOME/Library/Application Support/net.imput.helium/Default/File System"`.

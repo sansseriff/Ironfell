@@ -5,17 +5,19 @@ built yet. Sources are in this folder; read [`README.md`](README.md) first, whic
 why each item starts with a check in code rather than taking the agent's diagnosis as
 given.
 
-Suggested order: `AF-4` (a likely real bug, and it decides what `AF-1` must explain),
-then `AF-3` (small, removes a whole class of failed first attempts), `AF-1`, `AF-2`,
-then `AF-6`/`AF-7` (prompt docs, once the behaviour they describe is settled), `AF-5`,
-`AF-8`.
+Suggested order: the two confirmed bugs first, `AF-9` (history silently cut
+mid-edit) and `AF-4` (nested layout groups overlap; it also decides what `AF-1` must
+explain); then `AF-3` (ambiguous bare fields, raised in two sessions), `AF-10`,
+`AF-11` (the view's size, the largest token cost), `AF-13`, `AF-1`, `AF-2`, `AF-12`;
+then the prompt items (`AF-6`, `AF-18`, `AF-19`) once the behaviour they describe is
+settled; then the rest. `AF-7` and `AF-15` are design questions for the user.
 
 Principles that apply to all of them: the model's reads are computed on demand for
 what it asks, never the whole document (`compute what is asked`); breaking changes to
 markup and views are welcome, so prefer the clean form over a compatible one
 (`AGENTS.md`); every document change is an op through `iron_document`.
 
-| Key | Recommendation | Size | Source turns |
+| Key | Recommendation | Size | Source (11-30 turns, or session date) |
 |---|---|---|---|
 | `AF-1` | A layout report: what the solver did, per parent and child | M | 6, 7 |
 | `AF-2` | Composition-space bounds in the model's view | S–M | 3, 4, 7 |
@@ -25,6 +27,18 @@ markup and views are welcome, so prefer the clean form over a compatible one
 | `AF-6` | A worked nested-card example in the layout topic | S | 7 |
 | `AF-7` | A supported padded-card pattern: background follows size, content drives height | M (design) | 7 |
 | `AF-8` | Show where a leaf's value comes from (binding vs resolved token) | S | 3 |
+| `AF-9` | **Bug:** history cuts each message at 8,000 chars, mid-edit, with no marker | S | 11-25 |
+| `AF-10` | The stored turn records whether its edit applied | S | 11-25 |
+| `AF-11` | Scope the view to the request; print the model once; collapse derived instance ports | L | 11-25 |
+| `AF-12` | Readable values: round shown floats, snap solver residuals to 0, simplify units | S–M | 11-25 |
+| `AF-13` | A problem digest at the top of the view | S | 11-25 |
+| `AF-14` | Path geometry the model can check without a screenshot | S | 11-25 |
+| `AF-15` | Electrical primitives for real boards: net-ties, port repeats, multi-pin connectors | L (design) | 11-25 |
+| `AF-16` | A stable data→px contract for overlays on `std:plot` | S–M | 11-25 |
+| `AF-17` | The Claude CLI adapter sends account details the request does not need | S | 11-25 |
+| `AF-18` | Worked edits and a "which way to build it" guide in the core prompt | S | 11-06 |
+| `AF-19` | Tell the model to send its best attempt early | XS | 11-06 |
+| `AF-20` | Reasoning effort by request kind | S | 11-06 |
 
 ---
 
@@ -81,6 +95,14 @@ agent wrote `w="340"` meaning the layout size, the group got a clip frame, and i
 bindings `{= $panel.size.w}` failed with `binding reads $panel.size.w, but $panel has
 no size component` (`op.rs:605`). The view also prints `w="340"` on the group, so
 reading it back does not say what to write.
+
+**Also raised 2026-11-25** (circuit-board session): on a repeat group the view
+printed `count="2" … count="1"`, `repeat.count` and the number of children under one
+name; on paths, bare `opacity="0"`, `width`, `end`, `mode` depend on facet order, and
+`opacity="0"` on a stroked path reads as "invisible" but is fill opacity. That session
+suggested qualified names in the view while still accepting bare names in edits; this
+one suggests refusing ambiguous ones. Do both: print qualified where ambiguous, refuse
+only the ambiguous bare names.
 
 **Build.** (Breaking changes welcome.)
 1. When a bare field name is carried by more than one of the node type's facets, the
@@ -180,3 +202,152 @@ source easy to spot".
 (`markup.rs`: `k.bind="e"` is printed beside the value). If that already shows the
 binding, this is a prompt note, not code: tell the model in the core prompt that the
 `.bind` form is the one to edit and the plain value is resolved. Otherwise print it.
+
+---
+
+Items from the 2026-11-25 session ([source](2026-11-25-circuit-boards-session.md)).
+The view has changed since (EN-18 and others), so re-measure before building `AF-11`.
+
+## `AF-9` History cuts messages mid-edit, silently (confirmed bug)
+
+**Evidence.** The call for turn `00331cd7` carried the previous assistant message cut
+at exactly 8,000 characters, inside an `<equation … rhs="0`, with the next user
+message straight after it. The model noticed and said a model imitating its history
+"will learn to emit broken edits".
+
+**Where.** `src-ui/model/conversation.ts`, `boundedHistory`: last 12 messages, each
+`content.slice(0, Math.min(8000, remaining))`, 48,000 characters in all.
+
+**Build.** Never cut inside an `<edit>`/`<revise>` block or mid-line. Replace a long
+edit in history with an explicit marker carrying its outcome, e.g.
+`<edit elided="1 group, 64 ports, 32 equations" applied="v9"/>`, and keep the prose
+around it. A message still too long after that is cut at a paragraph boundary with
+`[… N characters omitted]`. Test `boundedHistory` with an edit longer than the limit.
+
+## `AF-10` The stored turn says whether its edit applied
+
+**What the agent said.** The protocol has the model write its summary before the
+edit runs; the board turn said "Both boards are now in main" without knowing.
+
+**Build.** When a turn is stored for history, append the outcome the harness saw
+(`[applied v3]`, or `[edit failed: …; not applied]`, or the version after revisions).
+Pairs with `AF-9`'s marker; one format for both.
+
+## `AF-11` Scope the model's view to the request
+
+**What the agent said.** (a) Every entity is printed twice, in `<model-view>` and again
+under `<model id="#m">`. (b) Each of 13 `std:plot` linked instances listed all 33
+ports, twice, with boilerplate bindings: ~850 lines meaning "uses the plot
+definition". (c) Every request carries the whole document, even a question about the
+harness. (d) Its suggestion: the target composition in full, others as one-line
+summaries, `<look expand>` on demand.
+
+**Verify first.** Measure the view for the `?demo` scope today (characters per
+section) and check what the EN work already scoped. This is the `compute what is
+asked` principle applied to the model's read.
+
+**Build.** One printing of each entity. A linked instance shows only args that differ
+from the definition's defaults and outputs something reads; the rest behind `<look>`.
+The view chosen by the request's target composition, with other compositions summarised
+in a line each. Done when the demo view shrinks by a measured amount and the run-iron
+agent tests still pass.
+
+## `AF-12` Readable values
+
+**What the agent said.** Float noise printed verbatim (`spectrum(0.00000039500000000000003 m)`,
+`x="331.9292514938022"`); solver residuals shown as values (ground `-107 yV`, probe
+`71 zA`); compound units unsimplified (`s3*K/m2*kg` for `K/W`).
+
+**Build.** In what the view shows (never in stored values): round to a fixed number of
+significant digits; show values within the solver's tolerance as `0`; simplify units
+to a named derived unit where one matches (`units.rs`). An edit that writes back a
+rounded number is fine; the stored value is what the user set.
+
+## `AF-13` A problem digest at the top of the view
+
+**What the agent said.** The Lorenz accumulators failed (`at takes a series, got
+number`) and both plots with them, shown only as `problem=` attributes deep in the
+tree. Suggests "3 failing nodes: #Cx, #Cy, #Cz (same cause)" at the top.
+
+**Build.** A short `<problems>` block first in the view: failing nodes grouped by
+cause, with the root cause first (problems propagate, reactivity.md), and a count when
+long. Could also carry lint the agent noticed: a binding reading a definition's
+`port_spec` from outside any instance. Problems are already data (reactivity.md
+phases 1–5), so this is a read, not new tracking.
+
+## `AF-14` Path geometry the model can check
+
+**What the agent said.** `d="16 contours, 48 anchors"` says nothing about whether
+traces go where intended; the only check is a screenshot.
+
+**Build.** Beside the summary, the path's bounds and, for open contours, start and end
+points (composition space, as `AF-2`); full anchors through `<look>` on demand.
+
+## `AF-15` Electrical primitives for real boards (design; ask the user)
+
+**What the agent said.** Saying "these 16 pairs are shorted" took 32 port_specs and 32
+hand-written equations. Asks for: a built-in short/net-tie or pin-map table; repeat for
+ports and equations; multi-pin connector ports with a pin map and one mate; connector
+compatibility checks (ERM8 with ERF8, male with female; today free text); coax as
+signal plus shield; something above DC (trace impedance and length, a frequency or
+S-parameter mode, or properties attached for later); clear semantics for unconnected
+nets (is `0 V / 0 A` solved or default?).
+
+**Where.** This is largely what [`specs/ports-3d.md`](../specs/ports-3d.md) proposes
+(interface kinds as data, contacts, mates; the ERM8→SMP breakout is its first object),
+plus `specs/schematic.md`. Fold these points into that spec and ask the user which to
+build; do not start separately. The unconnected-net question is small and can go
+first: show "not connected" instead of `0 V`.
+
+## `AF-16` A data→px contract for plot overlays
+
+**What the agent said.** Overlays (the oscillator's phase marker, the Fourier plot
+point) compute pixels with the plot template's private margins (`+ 54`, `- 70`,
+`+ 30`) and will drift if the template changes. The rules now say to mark points in
+data coordinates (`marks_x`/`marks_y`).
+
+**Build.** Check the demo pages for overlays still using margins and move them to
+marks. For overlays that need pixels, `std:plot` exposes a mapping output (a function
+or anchors) as part of its interface (`specs/plot.md`).
+
+## `AF-17` Account details in the Claude CLI call
+
+**What the agent said.** The request carried the user's email though nothing needed
+it. **Checked:** Iron's logged call contains no email; the Claude CLI adds account
+context of its own under a subscription login. Check whether the adapter
+(`scripts/agent-bridge/runtimes.ts`, `specs/agent-runtimes.md`) can stop the CLI
+adding it (its settings or flags); if not, note it in the spec as a known property of
+that transport.
+
+---
+
+Items from the 2026-11-06 session ([source](2026-11-06-component-session.md)), the
+oldest. Its "load reference sections only when needed" was built as prompt topics
+(2026-11-09). Check each of these against the current prompt before building.
+
+## `AF-18` Worked edits and a "which way to build it" guide
+
+**What the agent said.** A visual can be raw shapes, `make-component`, a definition
+with a template, or `place def=`; the prompt says what each does but not when to
+prefer which. Building a component combined rules from four sections. Two or three
+complete `<edit>` blocks for common tasks (a component with a port-bound picture,
+placed and connected) "would probably help most". A decision rule: "a standard
+component if one fits, `make-component` for reusable shapes, raw shapes for one-off
+decoration."
+
+**Where.** The core prompt in `src-ui/model/manifest.ts` (and `specs/prompt-topics.md`).
+Make each example a test fixture so it cannot drift from what applies (as `AF-6`).
+
+## `AF-19` Tell the model to send its best attempt early
+
+**What the agent said.** With no preview, it checks ids, syntax and binding rules in
+advance; the `<edit-failed>`/`<revise>` loop already makes failure cheap, so say "send
+your best attempt; validation will catch errors". One line in the core prompt; check
+it is not there already.
+
+## `AF-20` Reasoning effort by request kind
+
+**What the agent said.** Questions and simple property changes could run at low
+effort, building new structure at high. Check what `src-ui/model/agent.ts` and the
+transports set today, and whether a question-only turn (no `<edit>` expected) can be
+told apart before the call.

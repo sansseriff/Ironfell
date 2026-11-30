@@ -1112,14 +1112,14 @@ impl Reactive {
         out
     }
 
-    /// The nodes a cell belongs to, for its unit (`demand.rs`, rule 3): a
-    /// leaf's node, a native's outputs', or for a native that writes nothing
-    /// (a cluster's watcher) the nodes it reads, else its key's node.
     /// Whether `cell` is a native that writes no leaf (a cluster's watcher).
     pub(crate) fn writes_nothing(&self, cell: CellId) -> bool {
         matches!(cell, CellId::Native(k) if self.natives.get(&k).is_some_and(|n| n.rule.outputs().is_empty()))
     }
 
+    /// The nodes a cell belongs to, for its unit (`demand.rs`, rule 3): a
+    /// leaf's node, a native's outputs', or for a native that writes nothing
+    /// (a cluster's watcher) the nodes it reads, else its key's node.
     pub(crate) fn cell_nodes(&self, cell: CellId) -> Vec<NodeId> {
         match cell {
             CellId::Leaf(l) => vec![l.node],

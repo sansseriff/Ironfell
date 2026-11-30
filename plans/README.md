@@ -43,6 +43,7 @@ work under a plan gets the next free number.
 | `EN` | [`handoff-engine.md`](handoff-engine.md) | `EN-0`–`EN-2c` done; `EN-3`–`EN-6b` retired (reverted 2026-11-23); done: `EN-12`, `EN-13`, `EN-7`, `EN-8a`, `EN-8b`, `EN-8c.0`, `EN-8c` (council-reviewed 2026-11-24), `EN-17`, `EN-9`, `EN-10`, `EN-14`; next: `EN-18`; then: `EN-20`, `EN-19`, `EN-15`, `EN-16`, `EN-11` |
 | `RH` | [`handoff-render.md`](handoff-render.md) | its §4 items (`RH-4`); keys added when it is next edited (`RE-4.3` moved to §10) |
 | `PD` | [`handoff-product.md`](handoff-product.md) | its §4 subsections and items (`PD-4.2.3`); keys added when it is next edited |
+| `AF` | [`agent-feedback/recommendations.md`](agent-feedback/recommendations.md) | `AF-1`–`AF-8` open (from the built-in agent's own feedback, 2026-11-30); new sessions append |
 
 *Retired prefixes (consolidated into `EN` on 2026-11-22, preserved in git history):* `RE`, `DS`, `PT`.
 
@@ -58,6 +59,7 @@ that orders them gives them a key.
 | `rendering/` | Current 2D rendering architecture and its measurements | As rendering work lands |
 | `vision/` | Why: the architecture's reasoning | Rarely |
 | `guide2/` | Generated walkthrough (`guide2/_src/build.py`) | When the system changes enough to mislead |
+| `agent-feedback/` | The built-in agent's feedback on its harness (verbatim, per session) and the `AF` work drawn from it | When a session's feedback is collected or an item lands |
 | `notes/` | Ideas discussed but **not adopted**; do not build from them | Freely |
 | `archive/` | Superseded plans and finished handoffs, kept for provenance | Only by adding to it |
 

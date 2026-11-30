@@ -851,6 +851,14 @@ impl<'a> Tree<'a> {
         found
     }
 
+    /// The authored constant `Ref` leaves that name `n`: an instance's
+    /// definition, an override's target (§4.4, kind 3). Authored holders
+    /// only; a derived copy's leaves are its template's.
+    pub fn refs_to(self, n: NodeId) -> Vec<Leaf> {
+        self.note(crate::structure::Key::RefsTo(n));
+        self.doc.refs_to(n).collect()
+    }
+
     /// The first live root of type `ty` in root order, not in the session
     /// tier, from the document's index of roots by type: a singleton root
     /// (library, model, timeline, palette) without a pass over every node

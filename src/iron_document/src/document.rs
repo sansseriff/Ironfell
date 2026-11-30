@@ -166,6 +166,11 @@ pub struct Document {
     /// Live roots by type: what is outside every page (`loose`) without a
     /// pass over the roots (`EN-10`).
     root_types: BTreeMap<TypeId, BTreeSet<NodeId>>,
+    /// Live nodes' constant `Ref` leaves by the node they name: what refers
+    /// to a node (the instances of a definition, its main, an override's
+    /// target) without a pass over every holder (`EN-18`, engine spec
+    /// §4.4, kind 3).
+    refs_to: BTreeMap<NodeId, BTreeSet<Leaf>>,
 
     /// Persisted solver poses on derived copies (`Op::Solve`, EN-12):
     /// saved, journaled, cleared on authored edit or when no constraint
@@ -205,6 +210,8 @@ enum Rec {
     BySource(NodeId, RelationId, bool),
     TargetKey(NodeId),
     ByTarget(NodeId, RelationId, bool),
+    RefKey(NodeId),
+    RefsTo(NodeId, Leaf, bool),
     ChildrenKey(NodeId),
     /// An id was inserted into a child list (`None`: the roots) at `pos`.
     Placed(Option<NodeId>, usize),
@@ -361,6 +368,11 @@ impl Document {
     /// The live roots named `name` (a constant `name.text`), in id order.
     pub fn roots_named(&self, name: &str) -> impl Iterator<Item = NodeId> + '_ {
         self.root_names.get(name).into_iter().flatten().copied()
+    }
+
+    /// The constant `Ref` leaves of live nodes that name `n`.
+    pub fn refs_to(&self, n: NodeId) -> impl Iterator<Item = Leaf> + '_ {
+        self.refs_to.get(&n).into_iter().flatten().copied()
     }
 
     /// The live roots of type `ty`, in id order.
@@ -781,6 +793,10 @@ impl Document {
                 self.by_target.remove(&n);
             }
             Rec::ByTarget(n, r, inserted) => flip(&mut self.by_target, &n, r, inserted),
+            Rec::RefKey(n) => {
+                self.refs_to.remove(&n);
+            }
+            Rec::RefsTo(n, leaf, inserted) => flip(&mut self.refs_to, &n, leaf, inserted),
             Rec::ChildrenKey(id) => {
                 self.children.remove(&id);
             }
@@ -842,6 +858,29 @@ impl Document {
     fn facet_index_remove(&mut self, kind: FacetKind, id: NodeId) {
         if self.by_facet.get_mut(&kind).is_some_and(|s| s.remove(&id)) {
             self.rec(Rec::ByFacet(kind, id, false));
+        }
+    }
+
+    /// Index (`insert`) or unindex `facet`'s constant `Ref` leaves on `id`.
+    fn index_refs(&mut self, id: NodeId, facet: &Facet, insert: bool) {
+        for (to, leaf) in ref_leaves(id, facet) {
+            self.index_ref(to, leaf, insert);
+        }
+    }
+
+    fn index_ref(&mut self, to: NodeId, leaf: Leaf, insert: bool) {
+        self.touched.note(crate::structure::Key::RefsTo(to));
+        if insert {
+            let created = !self.refs_to.contains_key(&to);
+            let inserted = self.refs_to.entry(to).or_default().insert(leaf);
+            if created {
+                self.rec(Rec::RefKey(to));
+            }
+            if inserted {
+                self.rec(Rec::RefsTo(to, leaf, true));
+            }
+        } else if self.refs_to.get_mut(&to).is_some_and(|s| s.remove(&leaf)) {
+            self.rec(Rec::RefsTo(to, leaf, false));
         }
     }
 
@@ -978,6 +1017,9 @@ impl Document {
         let kinds: Vec<FacetKind> = self.facets.iter().filter(|(_, m)| m.contains_key(&id)).map(|(k, _)| *k).collect();
         for kind in kinds {
             self.facet_index_remove(kind, id);
+            if let Some(f) = self.facets.get(&kind).and_then(|m| m.get(&id)).cloned() {
+                self.index_refs(id, &f, false);
+            }
             self.touched.note(crate::structure::Key::FacetSet(id));
             self.touched.note(crate::structure::Key::Facet(id, kind));
             if self.touched.on
@@ -1020,10 +1062,12 @@ impl Document {
         let kind = c.kind();
         let created = !self.facets.contains_key(&kind);
         self.note_facet_leaves(id, &c);
+        let refs = ref_leaves(id, &c);
         let before = self.facets.entry(kind).or_default().insert(id, c);
         if let Some(prev) = &before {
             self.note_facet_leaves(id, prev);
         }
+        let old_refs = before.as_ref().map(|p| ref_leaves(id, p)).unwrap_or_default();
         self.touched.note(crate::structure::Key::FacetSet(id));
         self.touched.note(crate::structure::Key::Facet(id, kind));
         if self.recording() {
@@ -1034,6 +1078,12 @@ impl Document {
         }
         if self.is_live(id) {
             self.facet_index_insert(kind, id);
+            for (to, leaf) in old_refs {
+                self.index_ref(to, leaf, false);
+            }
+            for (to, leaf) in refs {
+                self.index_ref(to, leaf, true);
+            }
         }
         if kind == FacetKind::Name {
             self.renote_root(id);
@@ -1059,6 +1109,7 @@ impl Document {
             self.rec(Rec::Facet(kind, id, Some(c.clone())));
         }
         self.facet_index_remove(kind, id);
+        self.index_refs(id, &c, false);
         if kind == FacetKind::Name {
             self.renote_root(id);
         }
@@ -1088,6 +1139,7 @@ impl Document {
                 return None;
             }
         };
+        let to = slot_ref(&slot);
         let old = match comp.set(path.field, slot) {
             Ok(old) => old,
             Err(e) => {
@@ -1097,6 +1149,16 @@ impl Document {
         };
         if let Some(before) = before {
             self.rec(Rec::Facet(path.facet, id, Some(before)));
+        }
+        let was = slot_ref(&old);
+        if was != to && self.is_live(id) {
+            let leaf = Leaf { node: id, path };
+            if let Some(was) = was {
+                self.index_ref(was, leaf, false);
+            }
+            if let Some(to) = to {
+                self.index_ref(to, leaf, true);
+            }
         }
         self.touched.note(crate::structure::Key::Facet(id, path.facet));
         self.touched.note(crate::structure::Key::Leaf(Leaf { node: id, path }));
@@ -1280,6 +1342,7 @@ impl Document {
         self.root_names.clear();
         self.root_name_of.clear();
         self.root_types.clear();
+        self.refs_to.clear();
         let live: Vec<NodeId> = self
             .nodes
             .values()
@@ -1297,9 +1360,12 @@ impl Document {
             self.place(id);
         }
         for (kind, m) in &self.facets {
-            for id in m.keys() {
+            for (id, f) in m {
                 if self.nodes.get(id).is_some_and(|n| n.is_live()) {
                     self.by_facet.entry(*kind).or_default().insert(*id);
+                    for (to, leaf) in ref_leaves(*id, f) {
+                        self.refs_to.entry(to).or_default().insert(leaf);
+                    }
                 }
             }
         }
@@ -1402,12 +1468,22 @@ impl Document {
                 }
             }
         }
+        let mut refs: BTreeMap<NodeId, BTreeSet<Leaf>> = BTreeMap::new();
         for (kind, m) in &self.facets {
-            for id in m.keys() {
+            for (id, f) in m {
                 if !self.nodes.contains_key(id) {
                     return Err(format!("component {} on unknown node {id}", kind.name()));
                 }
+                if self.is_live(*id) {
+                    for (to, leaf) in ref_leaves(*id, f) {
+                        refs.entry(to).or_default().insert(leaf);
+                    }
+                }
             }
+        }
+        let kept: BTreeMap<NodeId, BTreeSet<Leaf>> = self.refs_to.iter().filter(|(_, s)| !s.is_empty()).map(|(k, s)| (*k, s.clone())).collect();
+        if refs != kept {
+            return Err(format!("refs_to {kept:?}, from the facets {refs:?}"));
         }
         for r in self.relations.values() {
             if !self
@@ -1421,6 +1497,17 @@ impl Document {
         }
         Ok(())
     }
+}
+
+/// The node a slot names, if it is a constant `Ref`.
+fn slot_ref(slot: &Slot) -> Option<NodeId> {
+    slot.constant().and_then(|v| v.as_ref())
+}
+
+/// `facet`'s constant `Ref` leaves on `id`, with the node each names.
+fn ref_leaves(id: NodeId, facet: &Facet) -> Vec<(NodeId, Leaf)> {
+    let kind = facet.kind();
+    facet.field_names().into_iter().filter_map(|field| Some((slot_ref(facet.get(field)?)?, Leaf { node: id, path: LeafPath::new(kind, field).ok()? }))).collect()
 }
 
 /// The journal (reactive-engine handoff §4.3, task 2): whatever the mutators

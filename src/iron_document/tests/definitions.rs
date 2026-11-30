@@ -373,3 +373,39 @@ fn setting_a_missing_declared_argument_catches_the_entity_up() {
     store.undo(1).unwrap().unwrap();
     assert_eq!(resolved(&store, entity, "args.power"), Value::parse_quantity("1 mW").unwrap());
 }
+
+/// What refers to a definition is indexed (`EN-18`, the reverse-reference
+/// index): its instances and main are found without a pass over every
+/// entity, and the index follows a retarget, a delete, a refused
+/// transaction and undo.
+#[test]
+fn what_refers_to_a_definition_is_indexed() {
+    let mut store = Store::new();
+    let plan = edit::plan(&store, r#"<edit><library id="$lib"><definition id="$d" name="d"><template notation="free"><rect w="4" h="4"/></template></definition><definition id="$e" name="e"><template notation="free"><rect w="6" h="6"/></template></definition></library><composition id="$c" name="c" dims="2d"/></edit>"#, None).unwrap_or_else(|f| panic!("{}", f.message()));
+    store.apply(tx("defs", plan.ops)).unwrap();
+    let (d, e, c) = (plan.aliases["$d"], plan.aliases["$e"], plan.aliases["$c"]);
+    let placed = edit::plan(&store, &format!(r#"<edit><place def="{d}" in="{c}" id="$p"/></edit>"#), None).unwrap_or_else(|f| panic!("{}", f.message()));
+    store.apply(tx("place", placed.ops)).unwrap();
+    let entity = |s: &Store, def: NodeId| expand::holders_of(s.tree(), def).into_iter().filter(|&n| s.tree().live(n).is_some_and(|x| x.ty == ty("entity"))).collect::<Vec<_>>();
+    let ents = entity(&store, d);
+    assert_eq!(ents.len(), 1, "the placed instance refers to d");
+    assert!(entity(&store, e).is_empty());
+    let it = ents[0];
+    store.tree().check_invariants().unwrap();
+
+    store.apply(tx("retarget", vec![Op::Set { id: it, path: path("instance.def"), slot: Slot::Const(Value::Ref(e)) }])).unwrap();
+    assert!(entity(&store, d).is_empty() && entity(&store, e) == vec![it], "a retarget moves it");
+    store.tree().check_invariants().unwrap();
+
+    let refused = store.apply(tx("bad", vec![Op::Set { id: it, path: path("instance.def"), slot: Slot::Const(Value::Ref(d)) }, Op::Delete { id: it }, Op::Delete { id: it }]));
+    assert!(refused.is_err());
+    assert_eq!(entity(&store, e), vec![it], "a refused transaction leaves it");
+    store.tree().check_invariants().unwrap();
+
+    store.apply(tx("delete", vec![Op::Delete { id: it }])).unwrap();
+    assert!(entity(&store, e).is_empty(), "a deleted instance refers to nothing");
+    store.tree().check_invariants().unwrap();
+    assert!(store.undo(0).is_some_and(|r| r.is_ok()));
+    assert_eq!(entity(&store, e), vec![it], "undo brings it back");
+    store.tree().check_invariants().unwrap();
+}

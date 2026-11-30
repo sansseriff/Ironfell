@@ -30,6 +30,9 @@ pub(crate) enum Key {
     With(NodeId, FacetKind),
     /// Relations leaving or arriving at `n`.
     Relations(NodeId),
+    /// The authored constant `Ref` leaves that name `n` (an instance's
+    /// definition, an override's target).
+    RefsTo(NodeId),
     /// One relation by id.
     Relation(RelationId),
     /// The document's top-level roots list.

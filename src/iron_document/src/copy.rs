@@ -578,7 +578,7 @@ fn mains_to_instances(doc: Tree<'_>, ops: &mut Vec<Op>) {
         // An instance is numbered after the main and the instances there
         // are (the main "card", then "card 2", "card 3"), so the two can be told apart by
         // name wherever they are listed.
-        let count = doc.nodes_of_type(TypeId::lookup("entity").expect("registered")).filter(|&e| doc.is_live(e) && !e.is_session() && !e.is_expanded() && crate::expand::linked_definition(doc, e) == Some(def)).count() + made.iter().filter(|&&d| d == def).count();
+        let count = crate::expand::holders_of(doc, def).into_iter().filter(|&e| !e.is_session() && crate::expand::linked_definition(doc, e) == Some(def)).count() + made.iter().filter(|&&d| d == def).count();
         made.push(def);
         let name = facets.iter_mut().find_map(|f| match f {
             Facet::Name(n) => {

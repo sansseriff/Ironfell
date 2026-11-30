@@ -12,7 +12,7 @@ use crate::Tree;
 use crate::definition;
 use crate::expand;
 use crate::expr::Leaf;
-use crate::facet::{Anchor, Args, Facet, FacetKind, Instance, LeafPath, LeafStruct, Name, Port, Transform2d};
+use crate::facet::{Anchor, Args, Facet, FacetKind, LeafPath, LeafStruct, Name, Port, Transform2d};
 use crate::id::NodeId;
 use crate::op::{self, Op};
 use crate::order::OrderKey;
@@ -50,10 +50,7 @@ fn fresh_name(doc: Tree<'_>, def: NodeId, base: &str) -> String {
 
 /// The authored entities that instantiate `def`.
 pub fn entities_of(doc: Tree<'_>, def: NodeId) -> Vec<NodeId> {
-    doc.nodes_of_type(ty("entity"))
-        .filter(|&e| !e.is_expanded() && doc.is_live(e))
-        .filter(|&e| doc.get::<Instance>(e).and_then(|i| i.def.constant()).and_then(|v| v.as_ref()) == Some(def))
-        .collect()
+    crate::expand::holders_of(doc, def).into_iter().filter(|&e| doc.live(e).is_some_and(|n| n.ty == ty("entity"))).collect()
 }
 
 /// The ops `ops` need so every instance of `def` keeps valid arguments
@@ -472,11 +469,15 @@ pub fn type_suggestions(doc: Tree<'_>, spec: NodeId) -> Vec<String> {
 
 /// Every picture of `def`: its main and its linked instances' uses.
 pub fn pictures_of(doc: Tree<'_>, def: NodeId) -> Vec<NodeId> {
+    // Its main, and the uses figuring the entities linked to it.
     let use_ty = crate::registry::TypeId::lookup("use").expect("registered");
-    doc.nodes_of_type(use_ty)
-        .filter(|&u| doc.is_live(u) && !u.is_expanded())
-        .filter(|&u| crate::expand::main_definition(doc, u) == Some(def) || crate::expand::use_entity(doc, u).and_then(|e| crate::expand::linked_definition(doc, e)) == Some(def))
-        .collect()
+    let holders = crate::expand::holders_of(doc, def);
+    let main = holders.iter().copied().filter(|&u| crate::expand::main_definition(doc, u) == Some(def));
+    let linked = holders.iter().copied().filter(|&e| crate::expand::linked_definition(doc, e) == Some(def)).flat_map(|e| doc.relations_to(e).filter(|r| r.rel == crate::RelKind::Figures).map(|r| r.from).collect::<Vec<_>>());
+    let mut out: Vec<NodeId> = main.chain(linked).filter(|&u| !u.is_expanded() && doc.live(u).is_some_and(|n| n.ty == use_ty)).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The main's **Resizable** toggle (frame-constraints.md §4): on gives the

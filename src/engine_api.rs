@@ -3065,7 +3065,7 @@ pub fn machine_view(app: &mut WorkerApp, node: String) -> String {
             })
             .collect();
         // The component's main, for "Edit main" from an instance.
-        let main_of = doc.nodes_of_type(iron_document::TypeId::lookup("use").expect("registered")).find(|&u| !u.is_expanded() && doc.is_live(u) && expand::main_definition(doc, u) == Some(def));
+        let main_of = expand::main_of(doc, def);
         // Each channel with the parts that read it (the editor's rows are
         // parts and their properties): the part as the main shows it.
         let readers = machine::readers(doc, def);

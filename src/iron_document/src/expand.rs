@@ -87,6 +87,18 @@ pub fn reference_template(doc: Tree<'_>, u: NodeId) -> Option<NodeId> {
 
 /// The definition a `use` is the main of (component-authoring.md §1): its
 /// `instance` facet says `main`.
+/// The authored live nodes whose `instance.def` names `def`: its entities,
+/// its main and its pictures (§4.4, kind 3: the reverse-reference index).
+pub fn holders_of(doc: Tree<'_>, def: NodeId) -> Vec<NodeId> {
+    let path = crate::facet::LeafPath::new(crate::facet::FacetKind::Instance, "def").expect("declared leaf");
+    doc.refs_to(def).into_iter().filter(|l| l.path == path && doc.is_live(l.node)).map(|l| l.node).collect()
+}
+
+/// `def`'s main: the `use` that shows its template.
+pub fn main_of(doc: Tree<'_>, def: NodeId) -> Option<NodeId> {
+    holders_of(doc, def).into_iter().find(|&u| main_definition(doc, u) == Some(def))
+}
+
 pub fn main_definition(doc: Tree<'_>, u: NodeId) -> Option<NodeId> {
     let inst = doc.get::<Instance>(u)?;
     if inst.mode.constant().and_then(|v| v.as_str()) != Some("main") {

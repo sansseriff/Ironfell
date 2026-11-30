@@ -348,7 +348,7 @@ fn inside_plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>, pin: &cra
         .unwrap_or_default();
     // The parts as the main shows them, so a row names what the canvas
     // selects and hovers.
-    let main = doc.nodes_of_type(ty("use")).find(|&u| !u.is_expanded() && doc.is_live(u) && crate::expand::main_definition(doc, u) == Some(pin.def));
+    let main = crate::expand::main_of(doc, pin.def);
     let readers = machine::readers(doc, pin.def);
     let mut objects: Vec<Object> = Vec::new();
     for (c, name, _) in machine::channels(doc, pin.def) {

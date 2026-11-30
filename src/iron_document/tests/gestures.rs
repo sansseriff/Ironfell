@@ -78,7 +78,7 @@ fn scene() -> Scene {
     let mut sl = Slider::default();
     sl.value = num(0.5);
     let mut bt = Transform2d::default();
-    bt.x = Slot::Bound(Expr::parse(&format!("{slider}.slider.value * 100")).unwrap());
+    bt.x = Slot::bound(Expr::parse(&format!("{slider}.slider.value * 100")).unwrap());
     let mut c = Constraint::default();
     c.kind = Slot::Const(Value::Enum("distance".into()));
     c.value = num(100.0);
@@ -158,7 +158,7 @@ fn structural_and_binding_changes_cancel() {
         ("delete parent", Box::new(|s: &Scene| vec![Op::Delete { id: s.group }])),
         ("reparent", Box::new(|s: &Scene| vec![Op::Reparent { id: s.a, parent: Some(s.page), order: OrderKey::first() }])),
         ("parent moves", Box::new(|s: &Scene| vec![set(s.group, "transform2d.x", 50.0)])),
-        ("rebind", Box::new(|s: &Scene| vec![Op::Set { id: s.a, path: path("transform2d.y"), slot: Slot::Bound(Expr::parse(&format!("{}.transform2d.y", s.other)).unwrap()) }])),
+        ("rebind", Box::new(|s: &Scene| vec![Op::Set { id: s.a, path: path("transform2d.y"), slot: Slot::bound(Expr::parse(&format!("{}.transform2d.y", s.other)).unwrap()) }])),
         ("resize", Box::new(|s: &Scene| vec![set(s.a, "size.w", 40.0)])),
     ];
     for (name, ops) in cases {

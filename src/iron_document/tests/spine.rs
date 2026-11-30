@@ -817,7 +817,7 @@ fn deleting_a_subtree_with_sibling_bindings_undoes() {
     let k1 = OrderKey::after(&k0);
     let mut ta = Transform2d::default();
     // `a` comes first in sibling order and reads `b`, which comes after it.
-    ta.x = Slot::Bound(Expr::parse(&format!("{b}.transform2d.x + 10")).unwrap());
+    ta.x = Slot::bound(Expr::parse(&format!("{b}.transform2d.x + 10")).unwrap());
     let rect = |t: Transform2d| vec![t.wrap(), Size::default().wrap()];
     store
         .apply(tx(

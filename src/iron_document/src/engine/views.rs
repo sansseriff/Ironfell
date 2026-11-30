@@ -449,7 +449,7 @@ impl VirtualViews {
     }
 
     /// Every bound slot on live virtual nodes of `kind`, sorted by `NodeId`.
-    pub(crate) fn bound_slots_of(&self, kind: FacetKind) -> Vec<(Leaf, &Expr)> {
+    pub(crate) fn bound_slots_of(&self, kind: FacetKind) -> Vec<(Leaf, &std::sync::Arc<Expr>)> {
         let mut out = Vec::new();
         for view in self.views.values() {
             // Template-declared bound facets (reuses sparse override/rewrite when present).
@@ -1663,10 +1663,10 @@ mod tests {
         lb.provide = Slot::Const(Value::Enum("yes".into()));
         lb.value = Slot::Const(Value::Number(25.0));
         let mut size = Size::default();
-        size.w = Slot::Bound(Expr::parse("@gap").unwrap());
+        size.w = Slot::bound(Expr::parse("@gap").unwrap());
         size.h = Slot::Const(Value::Number(5.0));
         let mut fill = Fill::default();
-        fill.color = Slot::Bound(Expr::parse("@brand").unwrap());
+        fill.color = Slot::bound(Expr::parse("@brand").unwrap());
         let mut tf = crate::facet::Token::default();
         let light_c = Value::Color([0.1, 0.2, 0.3, 1.0]);
         let dark_c = Value::Color([0.9, 0.8, 0.7, 1.0]);
@@ -1791,9 +1791,9 @@ mod tests {
         let mut lf = crate::facet::Let::default();
         lf.value = Slot::Const(Value::Ref(x));
         let mut sx = Size::default();
-        sx.w = Slot::Bound(Expr::parse(&format!("deref({y}, 'size.w') + 1")).unwrap());
+        sx.w = Slot::bound(Expr::parse(&format!("deref({y}, 'size.w') + 1")).unwrap());
         let mut sy = Size::default();
-        sy.w = Slot::Bound(Expr::parse(&format!("deref({ptr}.let.value, 'size.w') + 1")).unwrap());
+        sy.w = Slot::bound(Expr::parse(&format!("deref({ptr}.let.value, 'size.w') + 1")).unwrap());
         let mut sz = Size::default();
         sz.w = Slot::Const(Value::Number(10.0));
         store
@@ -1830,7 +1830,7 @@ mod tests {
         let mut t2 = crate::facet::Token::default();
         t2.light = Slot::Const(c_second.clone());
         let mut fill = Fill::default();
-        fill.color = Slot::Bound(Expr::parse("@dup").unwrap());
+        fill.color = Slot::bound(Expr::parse("@dup").unwrap());
         let first_ord = OrderKey::first();
         let second_ord = OrderKey::after(&first_ord);
         let third_ord = OrderKey::after(&second_ord);

@@ -131,7 +131,7 @@ fn a_bound_cell_relays_the_table() {
     let cell = table::cells(store.tree(), t)[3];
     let w = num(&store, t, "size.w");
     let e = Expr::parse("\"a much longer reading than before\"").unwrap();
-    store.apply(tx("bind", vec![Op::Set { id: cell, path: path("text.content"), slot: Slot::Bound(e) }])).unwrap();
+    store.apply(tx("bind", vec![Op::Set { id: cell, path: path("text.content"), slot: Slot::bound(e) }])).unwrap();
     assert!(num(&store, t, "size.w") > w + 100.0);
 }
 
@@ -248,7 +248,7 @@ fn a_model_reads_a_table_as_its_rows() {
     // One cell restyled by hand, one merged pair, one bound cell.
     store.apply(tx("red", vec![Op::Set { id: cells[9], path: path("fill.color"), slot: Slot::Const(Value::Color([0.8, 0.1, 0.1, 1.0])) }])).unwrap();
     let e = Expr::parse("fmt(0.5, \"dB\", 2)").unwrap();
-    store.apply(tx("bind", vec![Op::Set { id: cells[22], path: path("text.content"), slot: Slot::Bound(e) }])).unwrap();
+    store.apply(tx("bind", vec![Op::Set { id: cells[22], path: path("text.content"), slot: Slot::bound(e) }])).unwrap();
     edit(&mut store, t, "merge", &[cells[28], cells[29]]);
     let v = view(&store);
     println!("{v}");

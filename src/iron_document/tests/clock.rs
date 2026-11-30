@@ -18,7 +18,7 @@ fn num(n: f64) -> Slot {
 }
 
 fn bound(e: &str) -> Slot {
-    Slot::Bound(Expr::parse(e).unwrap())
+    Slot::bound(Expr::parse(e).unwrap())
 }
 
 fn path(s: &str) -> LeafPath {

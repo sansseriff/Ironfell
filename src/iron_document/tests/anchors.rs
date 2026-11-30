@@ -91,8 +91,8 @@ fn bench() -> Bench {
     // The lead's tip sits on its anchor.
     let tip = store.authored().next_id();
     let mut t = Transform2d::default();
-    t.x = Slot::Bound(Expr::parse(&format!("{lead_anchor}.transform2d.x")).unwrap());
-    t.y = Slot::Bound(Expr::parse(&format!("{lead_anchor}.transform2d.y")).unwrap());
+    t.x = Slot::bound(Expr::parse(&format!("{lead_anchor}.transform2d.x")).unwrap());
+    t.y = Slot::bound(Expr::parse(&format!("{lead_anchor}.transform2d.y")).unwrap());
     store.apply(tx("tip", vec![Op::Create { id: tip, ty: ty("rect"), parent: Some(lead_t), order: key(1), facets: vec![t.wrap(), Size::default().wrap(), named("tip")] }])).unwrap();
 
     let place = |s: &Store| Placement {

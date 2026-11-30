@@ -83,7 +83,7 @@ fn each_copy_reads_its_own_element_and_nothing_derived_is_saved() {
     let again = Store::load(&text).unwrap();
     assert_eq!(copies(&again, g), vec![0.0, 20.0, 40.0, 60.0]);
     // A count bound to another leaf follows it when that changes.
-    store.apply(tx("each", vec![Op::Set { id: g, path: path("repeat.each"), slot: Slot::Bound(Expr::parse("range(0, 10, 2)").unwrap()) }])).unwrap();
+    store.apply(tx("each", vec![Op::Set { id: g, path: path("repeat.each"), slot: Slot::bound(Expr::parse("range(0, 10, 2)").unwrap()) }])).unwrap();
     assert_eq!(copies(&store, g), vec![0.0, 20.0]);
     assert!(store.reactive().errors.is_empty(), "{:?}", store.reactive().errors);
 }

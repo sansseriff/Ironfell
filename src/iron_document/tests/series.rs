@@ -179,7 +179,7 @@ fn a_path_bound_to_path_data_follows_its_inputs() {
     let mut sl = Slider::default();
     sl.value = Slot::Const(Value::Number(1.0));
     let mut d = PathShape::default();
-    d.d = Slot::Bound(Expr::parse(&format!("points(range(0, 100, 11), {slider}.slider.value * 10 * sin(range(0, 100, 11) / 10))")).unwrap());
+    d.d = Slot::bound(Expr::parse(&format!("points(range(0, 100, 11), {slider}.slider.value * 10 * sin(range(0, 100, 11) / 10))")).unwrap());
     let k0 = OrderKey::first();
     let k1 = OrderKey::after(&k0);
     store
@@ -199,7 +199,7 @@ fn a_path_bound_to_path_data_follows_its_inputs() {
     let h2 = height(&store);
     assert!((h2 - 2.0 * h1).abs() < 1e-3, "{h1} → {h2}");
     // Path data that does not parse is a binding error, not a crash.
-    store.apply(tx("bad", vec![Op::Set { id: curve, path: path("path.d"), slot: Slot::Bound(Expr::parse("'M 0 0 Q'").unwrap()) }])).unwrap();
+    store.apply(tx("bad", vec![Op::Set { id: curve, path: path("path.d"), slot: Slot::bound(Expr::parse("'M 0 0 Q'").unwrap()) }])).unwrap();
     assert!(store.reactive().errors.keys().any(|l| l.node == curve), "{:?}", store.reactive().errors);
     // A constant `d` written as text is parsed into geometry.
     let mut text = serde_json::Map::new();

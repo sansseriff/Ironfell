@@ -435,7 +435,7 @@ fn interaction_state_drives_looks_only_and_rules_can_match_it() {
     let page = crate::page::page(&mut store);
     let id = store.authored().next_id();
     let mut fill = facet::Fill::default();
-    fill.opacity = Slot::Bound(Expr::parse(&format!("{id}.interaction.hovered ? 1 : 0.4")).unwrap());
+    fill.opacity = Slot::bound(Expr::parse(&format!("{id}.interaction.hovered ? 1 : 0.4")).unwrap());
     store.apply(tx(vec![Op::Create { id, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap(), fill.wrap(), facet::Interaction::default().wrap()] }])).unwrap();
     let opacity = |s: &Store| s.resolved(id, "fill.opacity".parse().unwrap()).and_then(|v| v.as_f64()).unwrap();
     assert_eq!(opacity(&store), 0.4);
@@ -445,7 +445,7 @@ fn interaction_state_drives_looks_only_and_rules_can_match_it() {
     store.publish(producer, std::collections::BTreeMap::from([(Leaf { node: id, path: "interaction.hovered".parse().unwrap() }, Value::Bool(true))]));
     assert_eq!((opacity(&store), store.authored().version()), (1.0, version));
     // State may not drive what the document holds.
-    let set = Op::Set { id, path: "transform2d.x".parse().unwrap(), slot: Slot::Bound(Expr::parse(&format!("{id}.interaction.hovered ? 10 : 0")).unwrap()) };
+    let set = Op::Set { id, path: "transform2d.x".parse().unwrap(), slot: Slot::bound(Expr::parse(&format!("{id}.interaction.hovered ? 10 : 0")).unwrap()) };
     let err = store.apply(tx(vec![set])).unwrap_err().remove(0);
     assert_eq!(err.kind, ErrorKind::OutOfScope);
     // Rules match a node's state through the store's resolver.
@@ -498,7 +498,7 @@ fn typing_into_a_readout_edits_what_it_reads() {
     slider.value = Slot::Const(Value::Number(0.5));
     let readout = |id: NodeId, e: String| {
         let mut t = facet::Text::default();
-        t.content = Slot::Bound(Expr::parse(&e).unwrap());
+        t.content = Slot::bound(Expr::parse(&e).unwrap());
         Op::Create { id, ty: TypeId::lookup("text").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), t.wrap(), facet::Font::default().wrap()] }
     };
     store.apply(tx(vec![

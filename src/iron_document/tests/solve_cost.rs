@@ -24,7 +24,7 @@ fn num(n: f64) -> Slot {
 }
 
 fn bind(text: &str) -> Slot {
-    Slot::Bound(Expr::parse(text).unwrap())
+    Slot::bound(Expr::parse(text).unwrap())
 }
 
 fn named(text: &str) -> Name {

@@ -40,7 +40,7 @@ fn themed(c: [f32; 4]) -> Slot {
         .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))
         .expect("tokens");
     let text = if c[3] < 1.0 { format!("mix(@surface, @{name}, {})", c[3]) } else { format!("@{name}") };
-    Slot::Bound(Expr::parse(&text).expect("a colour token"))
+    Slot::bound(Expr::parse(&text).expect("a colour token"))
 }
 
 pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInput {
@@ -187,8 +187,8 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     // square through linear inversion of `x = #square.x + 100`.
     let shadow = next();
     let mut t = Transform2d::default();
-    t.x = Slot::Bound(Expr::parse(&format!("{square}.transform2d.x + 100")).expect("demo binding"));
-    t.y = Slot::Bound(Expr::parse(&format!("{square}.transform2d.y")).expect("demo binding"));
+    t.x = Slot::bound(Expr::parse(&format!("{square}.transform2d.x + 100")).expect("demo binding"));
+    t.y = Slot::bound(Expr::parse(&format!("{square}.transform2d.y")).expect("demo binding"));
     let mut s = Size::default();
     s.w = n(80.0);
     s.h = n(80.0);
@@ -272,12 +272,12 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     for i in 0..3 {
         let (a, b) = (chain[i], chain[i + 1]);
         let mut t = Transform2d::default();
-        t.rot = Slot::Bound(Expr::parse(&format!("atan2({b}.transform2d.y - {a}.transform2d.y, {b}.transform2d.x - {a}.transform2d.x) - pi / 2")).expect("demo binding"));
-        t.x = Slot::Bound(Expr::parse(&format!("{a}.transform2d.x - 5 * cos({}.transform2d.rot)", arms[i])).expect("demo binding"));
-        t.y = Slot::Bound(Expr::parse(&format!("{a}.transform2d.y - 5 * sin({}.transform2d.rot)", arms[i])).expect("demo binding"));
+        t.rot = Slot::bound(Expr::parse(&format!("atan2({b}.transform2d.y - {a}.transform2d.y, {b}.transform2d.x - {a}.transform2d.x) - pi / 2")).expect("demo binding"));
+        t.x = Slot::bound(Expr::parse(&format!("{a}.transform2d.x - 5 * cos({}.transform2d.rot)", arms[i])).expect("demo binding"));
+        t.y = Slot::bound(Expr::parse(&format!("{a}.transform2d.y - 5 * sin({}.transform2d.rot)", arms[i])).expect("demo binding"));
         let mut s = Size::default();
         s.w = n(10.0);
-        s.h = Slot::Bound(Expr::parse(&format!("hypot({b}.transform2d.x - {a}.transform2d.x, {b}.transform2d.y - {a}.transform2d.y)")).expect("demo binding"));
+        s.h = Slot::bound(Expr::parse(&format!("hypot({b}.transform2d.x - {a}.transform2d.x, {b}.transform2d.y - {a}.transform2d.y)")).expect("demo binding"));
         ops.push(Op::Create { id: arms[i], ty: ty("rect"), parent: Some(pendulum), order: arm_keys[i].clone(), facets: vec![t.wrap(), s.wrap(), color([0.35, 0.5, 0.7, 1.0]).wrap(), named(&format!("arm{}", i + 1)).wrap()] });
     }
     // A bar whose height is bound to the ball's y.
@@ -286,7 +286,7 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     t.y = n(60.0);
     let mut s = Size::default();
     s.w = n(24.0);
-    s.h = Slot::Bound(Expr::parse(&format!("{ball}.transform2d.y - 60")).expect("demo binding"));
+    s.h = Slot::bound(Expr::parse(&format!("{ball}.transform2d.y - 60")).expect("demo binding"));
     ops.push(Op::Create { id: height_bar, ty: ty("rect"), parent: Some(pendulum), order: porder_next(), facets: vec![t.wrap(), s.wrap(), color([0.3, 0.65, 0.4, 1.0]).wrap(), named("height").wrap()] });
     // The length slider: 0.5 to 1.5 times 100 px per link.
     let mut t = Transform2d::default();
@@ -321,7 +321,7 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     for i in 0..3 {
         let mut comps = constraint("distance", &format!("link{}", i + 1));
         if let iron_document::Facet::Constraint(c) = &mut comps[0] {
-            c.value = Slot::Bound(Expr::parse(&format!("{length}.slider.value * 100")).expect("demo binding"));
+            c.value = Slot::bound(Expr::parse(&format!("{length}.slider.value * 100")).expect("demo binding"));
         }
         ops.push(Op::Create { id: links[i], ty: ty("constraint"), parent: Some(pendulum), order: porder_next(), facets: comps });
         ops.push(constrains(rel_ids[5 + 2 * i], links[i], chain[i], "a", [0.0, 0.0]));
@@ -446,10 +446,10 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     });
     let mut t = Transform2d::default();
     t.x = n(780.0);
-    t.y = Slot::Bound(Expr::parse(&format!("640 - {level}.port.signal * 300")).expect("demo binding"));
+    t.y = Slot::bound(Expr::parse(&format!("640 - {level}.port.signal * 300")).expect("demo binding"));
     let mut s = Size::default();
     s.w = n(60.0);
-    s.h = Slot::Bound(Expr::parse(&format!("{level}.port.signal * 300")).expect("demo binding"));
+    s.h = Slot::bound(Expr::parse(&format!("{level}.port.signal * 300")).expect("demo binding"));
     let mut f = Fill::default();
     f.color = Slot::Const(Value::Color([0.2, 0.5, 0.9, 1.0]));
     let mut name = DocName::default();
@@ -503,7 +503,7 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     ops.push(Op::Create { id: controls_embed, ty: ty("embed"), parent: Some(main), order: k_controls, facets: vec![embed(controls_comp), Transform2d::default().wrap(), name.wrap()] });
     // The entity's argument follows the slider: the exit of ECM phase 1.
     let level_path: LeafPath = "args.level".parse().expect("argument path");
-    ops.push(Op::Set { id: entity, path: level_path, slot: Slot::Bound(Expr::parse(&format!("{slider}.slider.value")).expect("demo binding")) });
+    ops.push(Op::Set { id: entity, path: level_path, slot: Slot::bound(Expr::parse(&format!("{slider}.slider.value")).expect("demo binding")) });
 
     // Stage F: laser → fiber → power meter, each a definition with ports,
     // drawn as a cartoon and as a schematic (ECM phase 3). Built last, from
@@ -576,7 +576,7 @@ fn piston(base: &iron_document::Store, before: &[Op], library: NodeId) -> Vec<Op
         f.color = Slot::Const(Value::Color(c));
         f.wrap()
     };
-    let bound = |e: String| Slot::Bound(Expr::parse(&e).expect("demo binding"));
+    let bound = |e: String| Slot::bound(Expr::parse(&e).expect("demo binding"));
     let v3 = |v: [f64; 3]| Slot::Const(Value::Vec3(v));
     // In creation order: ids must ascend with the ops that mint them.
     let ids = scratch.authored().next_ids(14);
@@ -748,7 +748,7 @@ fn optics(base: &iron_document::Store, before: &[Op], library: NodeId, model: No
         p.dir = Slot::Const(Value::Enum(dir.into()));
         // In the kind's unit, so the template's own bindings evaluate.
         p.signal = match signal {
-            Some(e) => Slot::Bound(Expr::parse(&e).expect("demo behaviour")),
+            Some(e) => Slot::bound(Expr::parse(&e).expect("demo behaviour")),
             None => Slot::Const(Value::parse_quantity("0 W").expect("quantity")),
         };
         p.wrap()
@@ -780,7 +780,7 @@ fn optics(base: &iron_document::Store, before: &[Op], library: NodeId, model: No
     // in the layout, cartoon and schematic alike.
     let gauge = |id: NodeId, parent: NodeId, order: OrderKey, input: NodeId, x: f64, y: f64, scale: f64, c: [f32; 4]| {
         let mut s = Size::default();
-        s.w = Slot::Bound(Expr::parse(&format!("{input}.port.signal / 1 mW * {scale}")).expect("demo binding"));
+        s.w = Slot::bound(Expr::parse(&format!("{input}.port.signal / 1 mW * {scale}")).expect("demo binding"));
         s.h = n(14.0);
         rect_op(id, parent, order, vec![at(x, y), s.wrap(), fill(c), named("reading")])
     };
@@ -828,7 +828,7 @@ fn optics(base: &iron_document::Store, before: &[Op], library: NodeId, model: No
     ops.push(rect_op(laser_body, laser_cartoon, key(0), vec![at(60.0, 140.0), size(130.0, 70.0), fill([0.18, 0.2, 0.26, 1.0]), named("body")]));
     let mut beam = Fill::default();
     beam.color = Slot::Const(Value::Color([0.95, 0.15, 0.1, 1.0]));
-    beam.opacity = Slot::Bound(Expr::parse(&format!("clamp({power}.port.signal / 20 mW, 0.15, 1)")).expect("demo binding"));
+    beam.opacity = Slot::bound(Expr::parse(&format!("clamp({power}.port.signal / 20 mW, 0.15, 1)")).expect("demo binding"));
     ops.push(rect_op(laser_beam, laser_cartoon, key(1), vec![at(190.0, 168.0), size(50.0, 14.0), beam.wrap(), named("beam")]));
     // The fiber: a curve from the laser to the meter.
     ops.push(Op::Create { id: fiber_path, ty: ty("path"), parent: Some(fiber_cartoon), order: key(0), facets: vec![at(240.0, 175.0), PathShape::default().wrap(), stroke([0.96, 0.7, 0.15, 1.0], 6.0), named("fiber")] });
@@ -923,8 +923,8 @@ fn optics(base: &iron_document::Store, before: &[Op], library: NodeId, model: No
     let k = last(&scratch, Some(cartoon));
     phase(&mut scratch, vec![slider_op(ids[0], 340.0, 10.0, "laser power", k.clone()), slider_op(ids[1], 390.0, 2.0, "fiber length", OrderKey::after(&k))]);
     phase(&mut scratch, vec![
-        Op::Set { id: entities[0], path: "args.power".parse().expect("argument"), slot: Slot::Bound(Expr::parse(&format!("{}.slider.value * 1 mW", ids[0])).expect("demo binding")) },
-        Op::Set { id: entities[1], path: "args.length_km".parse().expect("argument"), slot: Slot::Bound(Expr::parse(&format!("{}.slider.value", ids[1])).expect("demo binding")) },
+        Op::Set { id: entities[0], path: "args.power".parse().expect("argument"), slot: Slot::bound(Expr::parse(&format!("{}.slider.value * 1 mW", ids[0])).expect("demo binding")) },
+        Op::Set { id: entities[1], path: "args.length_km".parse().expect("argument"), slot: Slot::bound(Expr::parse(&format!("{}.slider.value", ids[1])).expect("demo binding")) },
     ]);
     out
 }
@@ -974,7 +974,7 @@ fn thermal(base: &iron_document::Store, before: &[Op], library: NodeId, model: N
         f.color = Slot::Const(Value::Color(c));
         Op::Create { id, ty: ty("rect"), parent: Some(parent), order, facets: vec![t.wrap(), sz.wrap(), f.wrap(), named(name)] }
     };
-    let bound = |e: String| Slot::Bound(Expr::parse(&e).expect("demo binding"));
+    let bound = |e: String| Slot::bound(Expr::parse(&e).expect("demo binding"));
     let port = |name: &str| {
         let mut p = Port::default();
         p.kind = Slot::Const(Value::Str("heat_flow".into()));
@@ -987,8 +987,8 @@ fn thermal(base: &iron_document::Store, before: &[Op], library: NodeId, model: N
     };
     let equation = |lhs: String, rhs: String| {
         let mut e = Equation::default();
-        e.lhs = Slot::Bound(Expr::parse(&lhs).expect("demo equation"));
-        e.rhs = Slot::Bound(Expr::parse(&rhs).expect("demo equation"));
+        e.lhs = Slot::bound(Expr::parse(&lhs).expect("demo equation"));
+        e.rhs = Slot::bound(Expr::parse(&rhs).expect("demo equation"));
         e.wrap()
     };
     let spec = |id: NodeId, parent: NodeId, order: OrderKey, name: &str, default: &str| {
@@ -1090,8 +1090,8 @@ fn thermal(base: &iron_document::Store, before: &[Op], library: NodeId, model: N
     let k = next_key(after(&scratch, Some(comp)));
     phase(&mut scratch, vec![slider(ids[0], 320.0, 0.0, 20.0, 5.0, "heater power", k.clone()), slider(ids[1], 370.0, 0.5, 5.0, 2.0, "link resistance", OrderKey::after(&k))]);
     phase(&mut scratch, vec![
-        Op::Set { id: entities[0], path: "args.power".parse().expect("argument"), slot: Slot::Bound(Expr::parse(&format!("{}.slider.value * 1 W", ids[0])).expect("demo binding")) },
-        Op::Set { id: entities[1], path: "args.r".parse().expect("argument"), slot: Slot::Bound(Expr::parse(&format!("{}.slider.value * 1 K/W", ids[1])).expect("demo binding")) },
+        Op::Set { id: entities[0], path: "args.power".parse().expect("argument"), slot: Slot::bound(Expr::parse(&format!("{}.slider.value * 1 W", ids[0])).expect("demo binding")) },
+        Op::Set { id: entities[1], path: "args.r".parse().expect("argument"), slot: Slot::bound(Expr::parse(&format!("{}.slider.value * 1 K/W", ids[1])).expect("demo binding")) },
     ]);
     out
 }
@@ -1149,7 +1149,7 @@ fn components(base: &iron_document::Store, before: &[Op], model: NodeId) -> Vec<
         t.y = n(y);
         t
     };
-    let bound = |e: String| Slot::Bound(Expr::parse(&e).expect("demo binding"));
+    let bound = |e: String| Slot::bound(Expr::parse(&e).expect("demo binding"));
     let cartoon = || {
         let mut t = Template::default();
         t.notation = Slot::Const(Value::Str("cartoon".into()));
@@ -1347,7 +1347,7 @@ fn components(base: &iron_document::Store, before: &[Op], model: NodeId) -> Vec<
     let k = last(&scratch, Some(comp)).map_or_else(OrderKey::first, |k| OrderKey::after(&k));
     phase(&mut scratch, vec![Op::Create { id: slider, ty: ty("slider"), parent: Some(comp), order: k, facets: vec![t.wrap(), sz.wrap(), sl.wrap(), name.wrap()] }]);
     phase(&mut scratch, vec![
-        Op::Set { id: source, path: "args.power".parse().expect("argument"), slot: Slot::Bound(Expr::parse(&format!("{slider}.slider.value * 1 mW")).expect("demo binding")) },
+        Op::Set { id: source, path: "args.power".parse().expect("argument"), slot: Slot::bound(Expr::parse(&format!("{slider}.slider.value * 1 mW")).expect("demo binding")) },
         Op::Set { id: short, path: "args.length_km".parse().expect("argument"), slot: Slot::Const(Value::Number(0.5)) },
         Op::Set { id: long, path: "args.length_km".parse().expect("argument"), slot: Slot::Const(Value::Number(10.0)) },
     ]);
@@ -1406,7 +1406,7 @@ pub fn showcase(store: &iron_document::Store) -> Result<iron_document::Transacti
         t
     };
     // Colours are the theme's tokens (palette.rs), so light and dark both read.
-    let token = |name: &str| Slot::Bound(Expr::parse(&format!("@{name}")).expect("a colour token"));
+    let token = |name: &str| Slot::bound(Expr::parse(&format!("@{name}")).expect("a colour token"));
     // Text draws with its fill: the theme's ink unless a caption says otherwise.
     let words = |content: &str, size: f64| -> Vec<iron_document::Facet> {
         let mut t = Text::default();
@@ -1422,7 +1422,7 @@ pub fn showcase(store: &iron_document::Store) -> Result<iron_document::Transacti
         a.style = Slot::Const(Value::Str(style.into()));
         a.wrap()
     };
-    let bound = |e: String| Slot::Bound(Expr::parse(&e).expect("showcase binding"));
+    let bound = |e: String| Slot::bound(Expr::parse(&e).expect("showcase binding"));
     let paint = |name: &str| {
         let mut f = Fill::default();
         f.color = token(name);

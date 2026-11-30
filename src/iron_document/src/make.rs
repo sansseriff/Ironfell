@@ -167,9 +167,9 @@ pub fn make(doc: Tree<'_>, resolved: &dyn Fn(Leaf) -> Option<Value>, selection: 
                         p.dir = Slot::Const(Value::Enum("in".into()));
                         p.signal = Slot::Const(resolved(Leaf { node: e, path: LeafPath::new(FacetKind::Args, field).expect("argument path") }).unwrap_or(Value::Number(0.0)));
                         let (id, _) = new_port(field, p, Some(Slot::Bound(expr)));
-                        args.insert(field, Slot::Bound(Expr::Ref(Leaf { node: id, path: "port.signal".parse().expect("declared") })));
+                        args.insert(field, Slot::bound(Expr::Ref(Leaf { node: id, path: "port.signal".parse().expect("declared") })));
                     } else {
-                        args.insert(field, Slot::Bound(rewrite_inside(&expr)));
+                        args.insert(field, Slot::bound(rewrite_inside(&expr)));
                     }
                 }
             }
@@ -215,7 +215,7 @@ pub fn make(doc: Tree<'_>, resolved: &dyn Fn(Leaf) -> Option<Value>, selection: 
         p.dir = Slot::Const(Value::Enum(dir.clone()));
         match (flow, dir.as_str()) {
             (Some(crate::port::Flow::Signal), "out") => {
-                p.signal = Slot::Bound(Expr::Ref(Leaf { node: inner_port, path: "port.signal".parse().expect("declared") }));
+                p.signal = Slot::bound(Expr::Ref(Leaf { node: inner_port, path: "port.signal".parse().expect("declared") }));
                 let (id, _) = new_port(&port_name, p, None);
                 wiring.push(Op::Link { rel: Relation { id: fresh_rel(), from: id, to: inner_port, rel: RelKind::Exposes, data: BTreeMap::new() } });
                 relink.push(((*r).clone(), id));
@@ -236,7 +236,7 @@ pub fn make(doc: Tree<'_>, resolved: &dyn Fn(Leaf) -> Option<Value>, selection: 
                 if let Some(Op::Create { facets, .. }) = inner_ops.iter_mut().find(|op| matches!(op, Op::Create { id, .. } if Some(*id) == moved.get(&owner).copied())) {
                     for f in facets.iter_mut() {
                         if let Facet::Args(args) = f {
-                            args.insert(&port_name, Slot::Bound(Expr::Ref(Leaf { node: id, path: "port.signal".parse().expect("declared") })));
+                            args.insert(&port_name, Slot::bound(Expr::Ref(Leaf { node: id, path: "port.signal".parse().expect("declared") })));
                         }
                     }
                 }
@@ -338,7 +338,7 @@ fn remap_facet(mut f: Facet, map: &BTreeMap<NodeId, NodeId>) -> Facet {
         match f.get(field).cloned() {
             Some(Slot::Bound(e)) => {
                 let e = e.map_refs(&|l: Leaf| Leaf { node: remap(l.node, map), path: l.path });
-                let _ = f.set(field, Slot::Bound(e));
+                let _ = f.set(field, Slot::bound(e));
             }
             Some(Slot::Const(Value::Ref(r))) => {
                 let _ = f.set(field, Slot::Const(Value::Ref(remap(r, map))));
@@ -358,7 +358,7 @@ fn remap_op(op: Op, map: &BTreeMap<NodeId, NodeId>) -> Op {
         Op::Reorder { id, order } => Op::Reorder { id: m(id), order },
         Op::Set { id, path, slot } => {
             let slot = match slot {
-                Slot::Bound(e) => Slot::Bound(e.map_refs(&|l: Leaf| Leaf { node: m(l.node), path: l.path })),
+                Slot::Bound(e) => Slot::bound(e.map_refs(&|l: Leaf| Leaf { node: m(l.node), path: l.path })),
                 Slot::Const(Value::Ref(r)) => Slot::Const(Value::Ref(m(r))),
                 other => other,
             };

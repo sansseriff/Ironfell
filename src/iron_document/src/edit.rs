@@ -683,7 +683,7 @@ impl Planner<'_, '_> {
             let (kind, field) = markup::leaf(ty, &key).map_err(|e| one(self, verb, e))?;
             let path = LeafPath::new(kind, &field).map_err(|e| one(self, verb, format!("{key}: {e:?}")))?;
             let expr = crate::expr::Expr::parse(&text).map_err(|e| one(self, verb, format!("{key}=\"{raw}\": {e}")))?;
-            later.push((Op::Set { id, path, slot: Slot::Bound(expr) }, verb));
+            later.push((Op::Set { id, path, slot: Slot::bound(expr) }, verb));
         }
         let (ops, op_verb): (Vec<Op>, Vec<usize>) = later.into_iter().unzip();
         self.push_each(ops, op_verb)?;

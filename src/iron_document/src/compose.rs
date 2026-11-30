@@ -135,7 +135,7 @@ fn arg_slot(kind: ValueKind, raw: &str, entity: NodeId) -> Result<Slot, String> 
     let t = raw.trim();
     if let Some(e) = t.strip_prefix("{=").and_then(|r| r.strip_suffix('}')) {
         let e = e.trim().replace("$self.", &format!("{entity}.args."));
-        return Expr::parse(&e).map(Slot::Bound).map_err(|err| format!("{raw:?}: {err}"));
+        return Expr::parse(&e).map(Slot::bound).map_err(|err| format!("{raw:?}: {err}"));
     }
     let v = match kind {
         // One value is a series of one.
@@ -347,7 +347,7 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
         };
         // A colour token (`@series-2`) is a binding to it.
         if v.trim().starts_with('@') {
-            let slot = Expr::parse(v.trim()).map(Slot::Bound).map_err(|e| format!("{name}: {e}"))?;
+            let slot = Expr::parse(v.trim()).map(Slot::bound).map_err(|e| format!("{name}: {e}"))?;
             sets.push(Op::Set { id: entity, path: format!("args.{name}").parse().map_err(|e| format!("args.{name}: {e:?}"))?, slot });
             continue;
         }

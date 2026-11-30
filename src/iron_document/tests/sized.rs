@@ -25,7 +25,7 @@ fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {
 }
 
 fn bound(e: String) -> Slot {
-    Slot::Bound(Expr::parse(&e).unwrap())
+    Slot::bound(Expr::parse(&e).unwrap())
 }
 
 fn num(store: &Store, id: NodeId, p: &str) -> f64 {

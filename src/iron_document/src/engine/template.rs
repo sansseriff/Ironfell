@@ -570,7 +570,7 @@ impl Template {
                         match f.get(field) {
                             Some(Slot::Bound(e)) => {
                                 let e = e.map_refs(&follow);
-                                f.set(field, Slot::Bound(e)).expect("field exists");
+                                f.set(field, Slot::bound(e)).expect("field exists");
                             }
                             Some(Slot::Const(Value::Ref(to))) => {
                                 let to = self.follow_node(env, *to);
@@ -583,7 +583,7 @@ impl Template {
                 if needs_arg
                     && let (Some(arg), Facet::Port(p)) = (n.arg, &mut f)
                 {
-                    p.signal = Slot::Bound(Expr::Ref(Leaf { node: env.owner, path: arg }));
+                    p.signal = Slot::bound(Expr::Ref(Leaf { node: env.owner, path: arg }));
                 }
                 if needs_ov {
                     apply_facet_overrides(self, n, env, kind, &mut f);

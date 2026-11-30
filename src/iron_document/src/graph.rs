@@ -1502,10 +1502,10 @@ impl Reactive {
         let mut made: Vec<CellId> = Vec::new();
         for leaf in changed {
             let want: Option<std::sync::Arc<Expr>> = self.derived.get(&leaf).cloned().or_else(|| {
-                doc.is_live(leaf.node).then(|| doc.leaf(leaf.node, leaf.path).and_then(Slot::expr).cloned().map(std::sync::Arc::new)).flatten()
+                doc.is_live(leaf.node).then(|| doc.leaf(leaf.node, leaf.path).and_then(Slot::shared_expr).cloned()).flatten()
             });
             match (self.nodes.get(&leaf).map(|n| &n.expr), want) {
-                (Some(old), Some(e)) if **old == *e => {}
+                (Some(old), Some(e)) if std::sync::Arc::ptr_eq(old, &e) || **old == *e => {}
                 (_, Some(e)) => {
                     self.set_cell(doc, leaf, e, tokens);
                     made.push(CellId::Leaf(leaf));
@@ -1566,7 +1566,7 @@ impl Reactive {
         // `DerivedBindingMakers` (derived takes precedence over stored).
         let derived: Vec<(Leaf, std::sync::Arc<Expr>)> = self.derived.iter().map(|(l, e)| (*l, e.clone())).collect();
         let tokens = crate::palette::leaves(doc);
-        let stored: Vec<(Leaf, std::sync::Arc<Expr>)> = doc.bound_slots().map(|(l, e)| (l, std::sync::Arc::new(e.clone()))).collect();
+        let stored: Vec<(Leaf, std::sync::Arc<Expr>)> = doc.bound_slots().map(|(l, e)| (l, e.clone())).collect();
         for (leaf, shared) in stored.into_iter().chain(derived) {
             let expr = shared.as_ref();
             let mut deps = expr.deps();
@@ -1722,10 +1722,10 @@ impl Reactive {
 
         for leaf in look {
             let want: Option<std::sync::Arc<Expr>> = self.derived.get(&leaf).cloned().or_else(|| {
-                doc.is_live(leaf.node).then(|| doc.leaf(leaf.node, leaf.path).and_then(Slot::expr).cloned().map(std::sync::Arc::new)).flatten()
+                doc.is_live(leaf.node).then(|| doc.leaf(leaf.node, leaf.path).and_then(Slot::shared_expr).cloned()).flatten()
             });
             match (self.nodes.get(&leaf).map(|n| &n.expr), want) {
-                (Some(old), Some(e)) if **old == *e => {}
+                (Some(old), Some(e)) if std::sync::Arc::ptr_eq(old, &e) || **old == *e => {}
                 (_, Some(e)) => {
                     self.set_cell(doc, leaf, e, tokens);
                     primed.insert(CellId::Leaf(leaf));
@@ -3844,7 +3844,7 @@ mod tests {
         let (a, b) = (n["$a"], n["$b"]);
         let _ = native(&mut s, 0, vec![leaf(a, "size.w")], vec![leaf(b, "size.h")], Mode::Sum, true);
         // a.w reads the native's output: a cycle.
-        set(&mut s, leaf(a, "size.w"), Slot::Bound(crate::expr::Expr::parse(&format!("{b}.size.h + 1")).unwrap()));
+        set(&mut s, leaf(a, "size.w"), Slot::bound(crate::expr::Expr::parse(&format!("{b}.size.h + 1")).unwrap()));
         let failed = s.reactive.errors.contains_key(&leaf(a, "size.w")) || s.reactive.errors.contains_key(&leaf(b, "size.h"));
         assert!(failed, "a cycle is reported: {:?}", s.reactive.errors);
         // Unbound again, it settles.
@@ -3970,7 +3970,7 @@ mod tests {
         let (mut s, n) = doc(r#"<rect id="$a" w="10" h="1"/><rect id="$b" w="1" h="1"/><rect id="$c" w="0" h="1"/>"#);
         let (a, b, c) = (n["$a"], n["$b"], n["$c"]);
         let _ = native(&mut s, 0, vec![leaf(a, "size.w")], vec![leaf(b, "size.h")], Mode::Sum, true);
-        set(&mut s, leaf(c, "size.w"), Slot::Bound(crate::expr::Expr::parse(&format!("{b}.size.h + {a}.size.w")).unwrap()));
+        set(&mut s, leaf(c, "size.w"), Slot::bound(crate::expr::Expr::parse(&format!("{b}.size.h + {a}.size.w")).unwrap()));
         let e0 = s.reactive.evaluations;
         set(&mut s, leaf(a, "size.w"), Slot::Const(Value::Number(7.0)));
         assert_eq!(num(&s, leaf(c, "size.w")), Some(14.0));
@@ -4000,7 +4000,7 @@ mod tests {
         let (mut s, n) = doc(r#"<rect id="$a" w="1" h="1"/><rect id="$b" w="1" h="1"/>"#);
         let (a, b) = (n["$a"], n["$b"]);
         let _ = native(&mut s, 0, vec![leaf(a, "size.w")], vec![leaf(b, "size.h")], Mode::Sum, true);
-        set(&mut s, leaf(a, "size.w"), Slot::Bound(crate::expr::Expr::parse(&format!("{b}.size.h + 1")).unwrap()));
+        set(&mut s, leaf(a, "size.w"), Slot::bound(crate::expr::Expr::parse(&format!("{b}.size.h + 1")).unwrap()));
         assert!(s.reactive.errors.get(&leaf(b, "size.h")).is_some_and(|e| e.contains("cycle")), "{:?}", s.reactive.errors);
         assert!(s.reactive.errors.get(&leaf(a, "size.w")).is_some_and(|e| e.contains("depends on")), "{:?}", s.reactive.errors);
         // The read that closed it is no edge: the graph remains acyclic.
@@ -4023,7 +4023,7 @@ mod tests {
         assert_eq!(num(&s, leaf(c, "size.w")), Some(2.0));
         // A binding of its own on an output: dropping the native keeps the
         // binding's error.
-        set(&mut s, leaf(b, "size.h"), Slot::Bound(crate::expr::Expr::parse("1 + 'x'").unwrap()));
+        set(&mut s, leaf(b, "size.h"), Slot::bound(crate::expr::Expr::parse("1 + 'x'").unwrap()));
         let own = s.reactive.errors.get(&leaf(b, "size.h")).cloned();
         assert!(own.is_some(), "the binding fails on its own");
         s.reactive.set_natives(Tree::of(&s.docs), vec![(NativeKey::Test(b, 0), None)], true);

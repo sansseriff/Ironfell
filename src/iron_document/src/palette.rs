@@ -291,7 +291,7 @@ fn named(t: &str) -> crate::facet::Facet {
 /// theme is whole).
 pub fn add_ops(doc: Tree<'_>, name: &str, light: [f32; 4], dark: [f32; 4]) -> Vec<Op> {
     // The built-in theme first, as a first use would add it.
-    let probe = Op::Set { id: NodeId::from_raw(0), path: LeafPath::new(FacetKind::Fill, "color").expect("declared"), slot: Slot::Bound(Expr::Token("surface".into())) };
+    let probe = Op::Set { id: NodeId::from_raw(0), path: LeafPath::new(FacetKind::Fill, "color").expect("declared"), slot: Slot::bound(Expr::Token("surface".into())) };
     let mut ops = if tokens(doc).is_empty() { ensure_ops(doc, &[probe]) } else { Vec::new() };
     let palette = doc.root_of_type(ty("palette")).or_else(|| ops.iter().find_map(|o| match o {
         Op::Create { id, ty: t, .. } if *t == ty("palette") => Some(*id),

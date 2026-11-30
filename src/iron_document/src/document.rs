@@ -552,11 +552,11 @@ impl Document {
     }
 
     /// `bound_slots` for one facet kind.
-    pub(crate) fn bound_slots_of(&self, kind: FacetKind) -> impl Iterator<Item = (Leaf, &Expr)> {
+    pub(crate) fn bound_slots_of(&self, kind: FacetKind) -> impl Iterator<Item = (Leaf, &std::sync::Arc<Expr>)> {
         self.facets.get(&kind).into_iter().flat_map(move |table| {
             table.iter().inspect(|_| crate::work::visit(crate::work::Site::BoundSlots, 1)).filter(move |(id, _)| self.is_live(**id)).flat_map(move |(id, comp)| {
                 comp.field_names().into_iter().filter_map(move |field| {
-                    let expr = comp.get(field)?.expr()?;
+                    let expr = comp.get(field)?.shared_expr()?;
                     let path = LeafPath::new(kind, field).expect("declared field");
                     Some((Leaf { node: *id, path }, expr))
                 })

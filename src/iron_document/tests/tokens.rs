@@ -56,7 +56,7 @@ fn close(a: [f32; 4], hex: &str) -> bool {
 fn a_token_follows_the_theme_and_the_built_in_palette_joins_on_first_use() {
     let (mut store, r) = bench();
     assert!(palette::tokens(store.tree()).is_empty());
-    store.apply(tx("token", vec![Op::Set { id: r, path: path("fill.color"), slot: Slot::Bound(Expr::parse("@series-2").unwrap()) }])).unwrap();
+    store.apply(tx("token", vec![Op::Set { id: r, path: path("fill.color"), slot: Slot::bound(Expr::parse("@series-2").unwrap()) }])).unwrap();
     assert!(palette::tokens(store.tree()).contains_key("series-8"), "the whole built-in theme joined");
     assert!(close(fill(&store, r), "#eb6834"), "{:?}", fill(&store, r));
     store.set_theme(true);
@@ -80,7 +80,7 @@ fn a_token_follows_the_theme_and_the_built_in_palette_joins_on_first_use() {
 #[test]
 fn an_unknown_token_is_a_binding_error() {
     let (mut store, r) = bench();
-    store.apply(tx("token", vec![Op::Set { id: r, path: path("fill.color"), slot: Slot::Bound(Expr::parse("@nope").unwrap()) }])).unwrap();
+    store.apply(tx("token", vec![Op::Set { id: r, path: path("fill.color"), slot: Slot::bound(Expr::parse("@nope").unwrap()) }])).unwrap();
     let errs: Vec<String> = store.reactive().errors.values().cloned().collect();
     assert!(errs.iter().any(|e| e.contains("@nope")), "{errs:?}");
     assert!(palette::tokens(store.tree()).is_empty(), "no theme for a name it does not have");
@@ -89,7 +89,7 @@ fn an_unknown_token_is_a_binding_error() {
 #[test]
 fn tokens_mix_in_formulas() {
     let (mut store, r) = bench();
-    store.apply(tx("token", vec![Op::Set { id: r, path: path("fill.color"), slot: Slot::Bound(Expr::parse("mix(@surface, @series-1, 0.2)").unwrap()) }])).unwrap();
+    store.apply(tx("token", vec![Op::Set { id: r, path: path("fill.color"), slot: Slot::bound(Expr::parse("mix(@surface, @series-1, 0.2)").unwrap()) }])).unwrap();
     assert!(store.reactive().errors.is_empty(), "{:?}", store.reactive().errors);
     let before = fill(&store, r);
     store.set_theme(true);

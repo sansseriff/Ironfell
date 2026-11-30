@@ -43,7 +43,8 @@ pub enum Value {
     /// A small structured value (a beam, a pulse shape), ECM §3.2. `kind`
     /// names its schema; fields are read with `Expr::Get` (`beam.waist`).
     /// Field order is canonical (sorted), so files and views are stable.
-    Record { kind: &'static str, fields: BTreeMap<&'static str, Value> },
+    /// Shared, so a value stays small and copies are free (`EN-18b`).
+    Record { kind: &'static str, fields: Arc<BTreeMap<&'static str, Value>> },
     /// A path's outlines, packed (plans/specs/packed-paths.md). Shared, so
     /// copies of a document or an op never copy the anchors. An expression
     /// produces one only as SVG path data (a string) on a `path.d`, which
@@ -245,7 +246,7 @@ impl Value {
     pub fn record(kind: &str, fields: impl IntoIterator<Item = (impl AsRef<str>, Value)>) -> Value {
         Value::Record {
             kind: intern(kind),
-            fields: fields.into_iter().map(|(k, v)| (intern(k.as_ref()), v)).collect(),
+            fields: Arc::new(fields.into_iter().map(|(k, v)| (intern(k.as_ref()), v)).collect()),
         }
     }
 
@@ -407,7 +408,7 @@ impl Value {
                             for (k, v) in fields {
                                 out.insert(intern(k), Value::from_json(v).map_err(|e| format!("{kind}.{k}: {e}"))?);
                             }
-                            Ok(Value::Record { kind: intern(kind), fields: out })
+                            Ok(Value::Record { kind: intern(kind), fields: Arc::new(out) })
                         }
                         _ => Err("rec must be [\"kind\", {fields}]".to_owned()),
                     },
@@ -684,13 +685,19 @@ enum Uninhabited {}
 pub enum Slot {
     Const(Value),
     /// An expression over other leaves (doc 02 §4). Its value is derived and
-    /// lives in the reactive graph, never here.
-    Bound(Expr),
+    /// lives in the reactive graph, never here. Shared, so a slot stays
+    /// small and the graph holds the same expression (`EN-18b`).
+    Bound(Arc<Expr>),
     /// Reserved: the value is driven by clips through relations (doc 05).
     Animated(Reserved),
 }
 
 impl Slot {
+    /// A binding to `e`.
+    pub fn bound(e: Expr) -> Slot {
+        Slot::Bound(Arc::new(e))
+    }
+
     /// The authored constant, if this slot is one. Bound slots answer `None`;
     /// their current value comes from `Store::resolved`.
     pub fn constant(&self) -> Option<&Value> {
@@ -702,6 +709,11 @@ impl Slot {
     }
 
     pub fn expr(&self) -> Option<&Expr> {
+        self.shared_expr().map(|e| &**e)
+    }
+
+    /// The binding's expression as the slot holds it, to share.
+    pub fn shared_expr(&self) -> Option<&Arc<Expr>> {
         match self {
             Slot::Bound(e) => Some(e),
             _ => None,
@@ -734,7 +746,7 @@ impl<'de> Deserialize<'de> for Slot {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let raw = serde_json::Value::deserialize(d)?;
         if let Some(text) = raw.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("bind")).and_then(|b| b.as_str()) {
-            return Expr::parse(text).map(Slot::Bound).map_err(serde::de::Error::custom);
+            return Expr::parse(text).map(Slot::bound).map_err(serde::de::Error::custom);
         }
         Value::from_json(&raw).map(Slot::Const).map_err(serde::de::Error::custom)
     }

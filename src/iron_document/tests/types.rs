@@ -105,7 +105,7 @@ fn arguments_are_checked_against_their_types_when_set_and_when_computed() {
     assert!(set(&mut store, e, "args.y_min", Slot::Const(Value::Number(f64::NAN))).is_ok());
     // A formula's result is checked when it is computed: the error sits on
     // the argument.
-    set(&mut store, e, "args.x_min", Slot::Bound(Expr::parse("3 s").unwrap())).unwrap();
+    set(&mut store, e, "args.x_min", Slot::bound(Expr::parse("3 s").unwrap())).unwrap();
     let errs = errors(&store, e, u);
     assert!(errs.iter().any(|m| m.contains("args.x_min") && m.contains("xs's unit")), "{errs:#?}");
 }

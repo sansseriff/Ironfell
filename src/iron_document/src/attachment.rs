@@ -102,7 +102,7 @@ pub fn attach(store: &StoreCore, control: NodeId, points: &[NodeId]) -> Result<V
         a.dy = Slot::Const(Value::Number(offset[1]));
         ops.push(Op::AddFacet { id: p, facet: a.wrap() });
         for (f, expr) in ["transform2d.x", "transform2d.y"].into_iter().zip(bindings(doc, p, control)) {
-            ops.push(Op::Set { id: p, path: path(f), slot: Slot::Bound(expr) });
+            ops.push(Op::Set { id: p, path: path(f), slot: Slot::bound(expr) });
         }
     }
     Ok(ops)

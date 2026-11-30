@@ -610,7 +610,7 @@ fn at(x: f64, y: f64, rot: f64) -> Facet {
 /// Parts draw in the theme's colour tokens (palette.rs), so a schematic
 /// reads in light and dark: symbols and wires in `@ink`, labels `@ink-2`.
 fn token(name: &str) -> Slot {
-    Slot::Bound(crate::Expr::parse(&format!("@{name}")).expect("a colour token"))
+    Slot::bound(crate::Expr::parse(&format!("@{name}")).expect("a colour token"))
 }
 fn stroke(width: f64) -> Facet {
     let mut s = Stroke::default();
@@ -667,8 +667,8 @@ pub fn definition_ops(part: &Part, library: NodeId, order: OrderKey, first: u64)
     let expr = |e: &str| Expr::parse(&names.resolve(e)).map_err(|err| format!("part {}: {e}: {err}", part.key));
     for (l, r) in &part.equations {
         let mut eq = Equation::default();
-        eq.lhs = Slot::Bound(expr(l)?);
-        eq.rhs = Slot::Bound(expr(r)?);
+        eq.lhs = Slot::bound(expr(l)?);
+        eq.rhs = Slot::bound(expr(r)?);
         let e = id();
         child(&mut ops, e, "equation", def, vec![eq.wrap()]);
     }
@@ -700,7 +700,7 @@ pub fn definition_ops(part: &Part, library: NodeId, order: OrderKey, first: u64)
             Mark::Label { at: p, text, .. } => {
                 let mut words = Text::default();
                 words.content = match text.strip_prefix('{').and_then(|t| t.strip_suffix('}')) {
-                    Some(e) => Slot::Bound(expr(e)?),
+                    Some(e) => Slot::bound(expr(e)?),
                     None => Slot::Const(Value::Str(text.clone())),
                 };
                 let mut f = Font::default();
@@ -935,7 +935,7 @@ pub fn wire_ops(doc: Tree<'_>, sheet: NodeId, a: End, b: End, points: &[[f64; 2]
     ops.push(Op::Create { id: path, ty: ty("path"), parent: Some(sheet), order: crate::standard::after_last(doc, Some(sheet)), facets: vec![at(0.0, 0.0, 0.0), PathShape::default().wrap(), s.wrap(), named("wire")] });
     ops.push(Op::Link { rel: Relation { id: rel, from: path, to: connection, rel: RelKind::Figures, data: Default::default() } });
     ops.push(Op::Create { id: contour, ty: ty("contour"), parent: Some(path), order: OrderKey::first(), facets: vec![Contour::default().wrap()] });
-    let bind = |anchor: NodeId, f: &str| Slot::Bound(Expr::parse(&format!("{anchor}.anchor.{f}")).expect("anchor leaf"));
+    let bind = |anchor: NodeId, f: &str| Slot::bound(Expr::parse(&format!("{anchor}.anchor.{f}")).expect("anchor leaf"));
     let num = |v: f64| Slot::Const(Value::Number(v));
     let last = points.len() - 1;
     let mut key = OrderKey::first();
@@ -1254,7 +1254,7 @@ pub(crate) fn circuit_ops_on(scratch: &mut crate::StoreCore, markup: &str) -> Re
                     }
                     // A value, or a binding: `R="{= #s.slider.value * 1 kΩ}"`.
                     let slot = match v.trim().strip_prefix("{=").and_then(|r| r.strip_suffix('}')) {
-                        Some(e) => Slot::Bound(Expr::parse(e.trim()).map_err(|e| at(format!("{k}=\"{v}\": {e}")))?),
+                        Some(e) => Slot::bound(Expr::parse(e.trim()).map_err(|e| at(format!("{k}=\"{v}\": {e}")))?),
                         None => Slot::Const(Value::parse_quantity(v).map_err(|e| at(format!("{k}=\"{v}\": {e}")))?),
                     };
                     sets.push(Op::Set { id: p.entity, path: format!("args.{k}").parse().map_err(|e| at(format!("{e:?}")))?, slot });

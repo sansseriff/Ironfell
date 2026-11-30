@@ -21,7 +21,7 @@ fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {
 }
 
 fn bind(e: &str) -> Slot {
-    Slot::Bound(Expr::parse(e).unwrap())
+    Slot::bound(Expr::parse(e).unwrap())
 }
 
 /// A 2D composition named `sheet` holding `markup`, and a model root.
@@ -1500,7 +1500,7 @@ fn the_network_reads_a_hidden_rect_through_the_branch_its_solution_opens() {
         let [entity, p, q, eq_p, eq_q, meter] = ids[..] else { unreachable!() };
         let create = |id, t: &str, parent, facets| Op::Create { id, ty: ty(t), parent: Some(parent), order: OrderKey::first(), facets };
         let port = |name: &str| vec![Port { kind: Slot::Const(Value::Str("electrical".into())), ..Default::default() }.wrap(), Name { text: Slot::Const(Value::Str(name.into())) }.wrap()];
-        let bound = |s: String| Slot::Bound(Expr::parse(&s).unwrap());
+        let bound = |s: String| Slot::bound(Expr::parse(&s).unwrap());
         let equation = |l: String, r: String| vec![Equation { lhs: bound(l), rhs: bound(r) }.wrap()];
         let mut at = Transform2d::default();
         at.x = bound(format!("{q}.port.across / (1 V)"));

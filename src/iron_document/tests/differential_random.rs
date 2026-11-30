@@ -289,7 +289,7 @@ fn step(w: &mut World) {
                 ("words", (0..len).map(|_| format!("'{}'", words[w.rng.below(words.len())])).collect())
             };
             let before: BTreeSet<String> = w.items(w.names["$rows"]).into_iter().map(|(k, _)| k).collect();
-            if w.set(w.names["$names"], "let.value", Slot::Bound(Expr::parse(&format!("list({})", list.join(", "))).unwrap())).is_ok() {
+            if w.set(w.names["$names"], "let.value", Slot::bound(Expr::parse(&format!("list({})", list.join(", "))).unwrap())).is_ok() {
                 if kind != w.names_kind {
                     w.reach("keys changed kind");
                 }
@@ -373,7 +373,7 @@ fn step(w: &mut World) {
             let derived: Vec<NodeId> = nodes.iter().copied().filter(|n| n.is_expanded()).collect();
             let ops = match (w.rng.below(3), w.rng.pick(&derived), w.id("$lo").or(w.id("$open"))) {
                 (0, Some(d), _) => vec![Op::Delete { id: d }],
-                (1, _, Some(l)) => vec![Op::Set { id: l, path: path("let.value"), slot: Slot::Bound(Expr::parse(&format!("{l}.let.value + 1")).unwrap()) }],
+                (1, _, Some(l)) => vec![Op::Set { id: l, path: path("let.value"), slot: Slot::bound(Expr::parse(&format!("{l}.let.value + 1")).unwrap()) }],
                 _ => {
                     let a = w.store.authored().next_id();
                     vec![Op::Set { id: a, path: path("transform2d.x"), slot: num(1.0) }]
@@ -521,8 +521,8 @@ fn step(w: &mut World) {
         26 if doc_has(w, "$da") => {
             let (a, b) = (w.names["$da"], w.names["$db"]);
             let ops = match w.rng.below(4) {
-                0 => vec![Op::Set { id: a, path: path("size.w"), slot: Slot::Bound(Expr::parse(&format!("deref({b}, 'size.w')")).unwrap()) }],
-                1 => vec![Op::Set { id: b, path: path("size.w"), slot: Slot::Bound(Expr::parse(&format!("{a}.size.w + 1")).unwrap()) }],
+                0 => vec![Op::Set { id: a, path: path("size.w"), slot: Slot::bound(Expr::parse(&format!("deref({b}, 'size.w')")).unwrap()) }],
+                1 => vec![Op::Set { id: b, path: path("size.w"), slot: Slot::bound(Expr::parse(&format!("{a}.size.w + 1")).unwrap()) }],
                 2 => vec![Op::Set { id: b, path: path("size.w"), slot: num(w.rng.below(9) as f64) }],
                 _ => vec![Op::Set { id: a, path: path("size.w"), slot: num(1.0) }],
             };

@@ -282,7 +282,7 @@ fn host_reference_follows_derived_structure() {
         host.world.resource_mut::<PendingTransactions>().push(step, Actor::Human, vec![Op::Set { id, path: path(leaf), slot }]);
         host.frame(step);
     };
-    let bound = |e: &str| iron_document::Slot::Bound(iron_document::Expr::parse(e).unwrap());
+    let bound = |e: &str| iron_document::Slot::bound(iron_document::Expr::parse(e).unwrap());
     for v in [3.0, 7.5, 12.0, 0.0] {
         set(&mut host, "slide the ticks", lo, "let.value", iron_document::Slot::Const(Value::Number(v)));
     }

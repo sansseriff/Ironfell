@@ -166,7 +166,7 @@ fn an_argument_bound_in_the_parent_is_wired() {
     let level = doc.children(s).iter().copied().find(|&p| name(doc, p) == "value").unwrap();
     let path: LeafPath = "args.range".parse().unwrap();
     let expr = Expr::parse(&format!("{level}.port.signal * 1 mW")).unwrap();
-    store.apply(TransactionInput { label: "bind".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: e, path, slot: Slot::Bound(expr) }], exact: false }).unwrap();
+    store.apply(TransactionInput { label: "bind".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: e, path, slot: Slot::bound(expr) }], exact: false }).unwrap();
     let doc = store.tree();
     let a = analysis::classify(doc, store.reactive(), meter).unwrap();
     assert!(matches!(&a.inputs["range"], Input::Wired(w) if w.starts_with("bound to")), "{:?}", a.inputs);

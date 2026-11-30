@@ -53,11 +53,11 @@ fn a_datatype_set_to_like_tracks_the_argument_it_reads() {
 
     sp.signal = Slot::Const(q("1 mm"));
     let mut args = facet::Args::default();
-    args.insert("xs", Slot::Bound(Expr::parse(&format!("{l}.let.value")).unwrap()));
+    args.insert("xs", Slot::bound(Expr::parse(&format!("{l}.let.value")).unwrap()));
     let mut port = Port::default();
     port.kind = Slot::Const(Value::Str("value".into()));
     port.dir = Slot::Const(Value::Enum("out".into()));
-    port.signal = Slot::Bound(Expr::parse("2 mm").unwrap());
+    port.signal = Slot::bound(Expr::parse("2 mm").unwrap());
     store.apply(tx("make", vec![
         Op::Create { id: spec, ty: ty("port_spec"), parent: Some(def), order: OrderKey::first(), facets: vec![name("xs"), sp.wrap()] },
         Op::Create { id: model, ty: ty("model"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![] },
@@ -86,7 +86,7 @@ fn a_port_spec_datatype_set_checks_instances_arguments_again() {
     store.apply(tx("make", vec![
         Op::Create { id: spec, ty: ty("port_spec"), parent: Some(def), order: OrderKey::first(), facets: vec![name("n"), port.wrap()] },
         Op::Create { id: model, ty: ty("model"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![] },
-        Op::Create { id: e, ty: ty("entity"), parent: Some(model), order: OrderKey::first(), facets: vec![inst(def, "linked"), { let mut a = facet::Args::default(); a.insert("n", Slot::Bound(Expr::parse("2 + 3").unwrap())); a.wrap() }] },
+        Op::Create { id: e, ty: ty("entity"), parent: Some(model), order: OrderKey::first(), facets: vec![inst(def, "linked"), { let mut a = facet::Args::default(); a.insert("n", Slot::bound(Expr::parse("2 + 3").unwrap())); a.wrap() }] },
     ])).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(errs(&store).is_empty(), "{:?}", errs(&store));
     store.apply(tx("retype", vec![Op::Set { id: spec, path: path("port.datatype"), slot: Slot::Const(Value::Str("bool".into())) }])).unwrap_or_else(|e| panic!("{e:?}"));
@@ -101,11 +101,11 @@ fn a_deref_cycle_broken_by_a_rebind_recovers() {
     let (a, b) = (built.named["a"], built.named["b"]);
     store.apply(tx("rects", built.ops)).unwrap();
     store.apply(tx("cycle", vec![
-        Op::Set { id: a, path: path("size.w"), slot: Slot::Bound(Expr::parse(&format!("deref({b}, 'size.w')")).unwrap()) },
-        Op::Set { id: b, path: path("size.w"), slot: Slot::Bound(Expr::parse(&format!("{a}.size.w + 1")).unwrap()) },
+        Op::Set { id: a, path: path("size.w"), slot: Slot::bound(Expr::parse(&format!("deref({b}, 'size.w')")).unwrap()) },
+        Op::Set { id: b, path: path("size.w"), slot: Slot::bound(Expr::parse(&format!("{a}.size.w + 1")).unwrap()) },
     ])).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(errs(&store).iter().any(|m| m.contains("cycle")), "{:?}", errs(&store));
-    store.apply(tx("break", vec![Op::Set { id: b, path: path("size.w"), slot: Slot::Bound(Expr::parse("5").unwrap()) }])).unwrap_or_else(|e| panic!("{e:?}"));
+    store.apply(tx("break", vec![Op::Set { id: b, path: path("size.w"), slot: Slot::bound(Expr::parse("5").unwrap()) }])).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(errs(&store).is_empty(), "the cycle has ended: {:?}", errs(&store));
     assert_eq!(store.resolved(a, path("size.w")), Some(Value::Number(5.0)));
 }

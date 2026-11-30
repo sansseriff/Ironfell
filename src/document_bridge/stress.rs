@@ -163,7 +163,7 @@ pub fn stress_scene(store: &Store, shapes: usize) -> (TransactionInput, StressId
     // Rotation pivots about the field's centre, which starts in view.
     field_at.x = n(40.0 + width / 2.0);
     field_at.y = n(80.0 + height / 2.0);
-    field_at.rot = Slot::Bound(Expr::parse(&format!("{slider}.slider.value * 6.2832")).expect("stress binding"));
+    field_at.rot = Slot::bound(Expr::parse(&format!("{slider}.slider.value * 6.2832")).expect("stress binding"));
     ops.push(Op::Create { id: field, ty: ty("group"), parent: Some(composition), order: order(), facets: vec![named("field"), field_at.wrap()] });
     ops.push(Op::Create { id: slider, ty: ty("slider"), parent: Some(composition), order: order(), facets: vec![named("spin"), at(40.0, 30.0, 0.0), sl.wrap(), sz.wrap()] });
 
@@ -299,7 +299,7 @@ pub fn meters_scene(store: &mut Store, count: usize) -> Result<serde_json::Value
     let first = meters.first().and_then(|&m| iron_document::expand::use_entity(doc, m)).ok_or("no meter")?;
     let expr = Expr::parse(&format!("{value}.port.signal")).map_err(|e| e.to_string())?;
     let path = "args.in".parse().map_err(|e: iron_document::facet::LeafError| e.to_string())?;
-    store.apply(tx("drive the first meter", vec![Op::Set { id: first, path, slot: Slot::Bound(expr) }])).map_err(err)?;
+    store.apply(tx("drive the first meter", vec![Op::Set { id: first, path, slot: Slot::bound(expr) }])).map_err(err)?;
     Ok(serde_json::json!({
         "ok": true,
         "composition": composition.to_string(),

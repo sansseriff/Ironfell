@@ -26,7 +26,7 @@ fn port(kind: &str, dir: &str, signal: Option<String>) -> Facet {
     p.kind = Slot::Const(Value::Str(kind.into()));
     p.dir = Slot::Const(Value::Enum(dir.into()));
     if let Some(e) = signal {
-        p.signal = Slot::Bound(Expr::parse(&e).unwrap());
+        p.signal = Slot::bound(Expr::parse(&e).unwrap());
     }
     p.wrap()
 }
@@ -127,7 +127,7 @@ fn lab() -> Lab {
     // reads its in-port.
     let more = store.authored().next_ids(2);
     let mut s = Size::default();
-    s.w = Slot::Bound(Expr::parse(&format!("{meter_in}.port.signal / 1 mW * 20")).unwrap());
+    s.w = Slot::bound(Expr::parse(&format!("{meter_in}.port.signal / 1 mW * 20")).unwrap());
     let fiber_t = more[0];
     store
         .apply(tx(
@@ -245,8 +245,8 @@ fn thermal() -> (Store, NodeId, [NodeId; 3]) {
     let pspec = |id, parent, order, name: &str| Op::Create { id, ty: ty("port_spec"), parent: Some(parent), order, facets: vec![named(name), port("heat_flow", "in", None)] };
     let eq = |id, parent, order, lhs: String, rhs: String| {
         let mut e = Equation::default();
-        e.lhs = Slot::Bound(Expr::parse(&lhs).unwrap());
-        e.rhs = Slot::Bound(Expr::parse(&rhs).unwrap());
+        e.lhs = Slot::bound(Expr::parse(&lhs).unwrap());
+        e.rhs = Slot::bound(Expr::parse(&rhs).unwrap());
         Op::Create { id, ty: ty("equation"), parent: Some(parent), order, facets: vec![e.wrap()] }
     };
     let template = |id, parent, order| {
@@ -524,7 +524,7 @@ fn making_a_component_keeps_every_signal_and_nests_live_instances() {
     let key = OrderKey::after(&lab.store.tree().live(*lab.store.tree().children(cartoon).last().unwrap()).unwrap().order);
     lab.store.apply(tx("slider", vec![
         Op::Create { id: slider, ty: ty("slider"), parent: Some(cartoon), order: key, facets: vec![Transform2d::default().wrap(), sl.wrap()] },
-        Op::Set { id: lab.laser, path: path("args.power"), slot: Slot::Bound(Expr::parse(&format!("{slider}.slider.value * 1 W")).unwrap()) },
+        Op::Set { id: lab.laser, path: path("args.power"), slot: Slot::bound(Expr::parse(&format!("{slider}.slider.value * 1 W")).unwrap()) },
     ])).unwrap();
     let reading = watts(&lab.signal(lab.meter, "in"));
     assert!((reading - 0.010 * 10f64.powf(-0.1)).abs() < 1e-12);
@@ -626,7 +626,7 @@ fn independent_models_and_deref_equations_stay_isolated() {
     at.x = Slot::Const(Value::Number(7.0));
     let mut w = Let::default();
     w.value = Slot::Const(Value::Ref(h_rect));
-    let bound = |s: String| Slot::Bound(Expr::parse(&s).unwrap());
+    let bound = |s: String| Slot::bound(Expr::parse(&s).unwrap());
     let mut eq1_f = Equation::default();
     eq1_f.lhs = bound(format!("{p1}.port.across"));
     eq1_f.rhs = bound(format!("deref({w_let}.let.value, 'transform2d.x', 0) * (1 V)"));

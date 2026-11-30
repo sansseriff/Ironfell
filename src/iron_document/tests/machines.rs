@@ -106,7 +106,7 @@ fn card() -> Card {
     // The template: one panel whose opacity is the fade channel.
     let panel = store.authored().next_id();
     let mut op = Appearance::default();
-    op.opacity = Slot::Bound(Expr::parse(&format!("{fade}.channel.value")).unwrap());
+    op.opacity = Slot::bound(Expr::parse(&format!("{fade}.channel.value")).unwrap());
     store
         .apply(tx("panel", vec![Op::Create { id: panel, ty: ty("rect"), parent: Some(template), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap(), op.wrap(), named("panel")] }]))
         .unwrap();
@@ -272,7 +272,7 @@ fn an_instance_times_its_transitions_by_an_input_or_an_override() {
             "input",
             vec![
                 Op::Create { id: spec, ty: ty("port_spec"), parent: Some(def), order: OrderKey::after(&after), facets: vec![named("out_ms"), p.wrap()] },
-                Op::Set { id: disappear, path: path("transition.ms"), slot: Slot::Bound(Expr::parse(&format!("{spec}.port.signal")).unwrap()) },
+                Op::Set { id: disappear, path: path("transition.ms"), slot: Slot::bound(Expr::parse(&format!("{spec}.port.signal")).unwrap()) },
             ],
         ))
         .unwrap();
@@ -377,7 +377,7 @@ fn a_parents_transition_sequences_its_childrens_own() {
     p.dir = Slot::Const(Value::Enum("in".into()));
     p.signal = n(-1.0);
     let mut mf = facet::Machine::default();
-    mf.at = Slot::Bound(Expr::parse(&format!("{at_port}.port.signal")).unwrap());
+    mf.at = Slot::bound(Expr::parse(&format!("{at_port}.port.signal")).unwrap());
     store
         .apply(tx("driven", vec![
             Op::Create { id: at_port, ty: ty("port_spec"), parent: Some(def), order: OrderKey::after(&OrderKey::after(&OrderKey::after(&OrderKey::after(&OrderKey::after(&OrderKey::first()))))), facets: vec![named("vis_at"), p.wrap()] },
@@ -430,7 +430,7 @@ fn a_parents_transition_sequences_its_childrens_own() {
         tw.ease = str_("linear");
         tw.wrap()
     };
-    let bind = |e: String| Slot::Bound(Expr::parse(&e).unwrap());
+    let bind = |e: String| Slot::bound(Expr::parse(&e).unwrap());
     store
         .apply(tx("pair machine", vec![
             Op::Create { id: vis, ty: ty("port_spec"), parent: Some(pair), order: k(0), facets: vec![named("vis"), vis_port.wrap()] },
@@ -500,7 +500,7 @@ fn place_ops(store: &iron_document::Store, markup: &str) -> Result<(Vec<iron_doc
 #[test]
 fn a_refused_channel_is_not_an_unsettled_machine() {
     let Card { mut store, entity, fade, .. } = card();
-    store.apply(tx("bind", vec![Op::Set { id: fade, path: path("channel.value"), slot: Slot::Bound(Expr::parse("1").unwrap()) }])).unwrap();
+    store.apply(tx("bind", vec![Op::Set { id: fade, path: path("channel.value"), slot: Slot::bound(Expr::parse("1").unwrap()) }])).unwrap();
     store.advance(0.0);
     store.advance(0.1);
     assert!(!store.problems().iter().any(|p| p.kind == "machine"), "{:?}", store.problems());

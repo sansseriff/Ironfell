@@ -50,7 +50,7 @@ fn scene() -> Scene {
     let mut sl = Slider::default();
     sl.value = num(0.25);
     let mut s = Size::default();
-    s.w = Slot::Bound(Expr::parse(&format!("{gauge}.slider.value * 200")).unwrap());
+    s.w = Slot::bound(Expr::parse(&format!("{gauge}.slider.value * 200")).unwrap());
     let mut t = Transform2d::default();
     t.x = num(50.0);
     let mut timing = Timing::default();

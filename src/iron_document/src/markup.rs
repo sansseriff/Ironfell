@@ -421,11 +421,11 @@ pub(crate) fn slot(kind: ValueKind, raw: &str, names: &Names) -> Result<Slot, St
     let t = raw.trim();
     if let Some(e) = t.strip_prefix("{=").and_then(|r| r.strip_suffix('}')) {
         let e = resolve(e.trim(), names)?;
-        return Expr::parse(&e).map(Slot::Bound).map_err(|err| err.to_string());
+        return Expr::parse(&e).map(Slot::bound).map_err(|err| err.to_string());
     }
     // A colour token, as CSS writes a variable (palette.rs).
     if t.starts_with('@') && matches!(kind, ValueKind::Color | ValueKind::Any) {
-        return Expr::parse(t).map(Slot::Bound).map_err(|err| err.to_string());
+        return Expr::parse(t).map(Slot::bound).map_err(|err| err.to_string());
     }
     let number = |t: &str| -> Option<f64> { if t.eq_ignore_ascii_case("nan") { Some(f64::NAN) } else { t.strip_suffix("px").unwrap_or(t).parse().ok() } };
     let empty_series = || Value::series(Vec::<f64>::new(), crate::units::Dim::NONE);

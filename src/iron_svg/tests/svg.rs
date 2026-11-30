@@ -191,7 +191,7 @@ fn fixture() -> (Store, NodeId) {
     s.value = num(0.25);
     let slider = b.add("slider", Some(comp), vec![at(20.0, 420.0), s.wrap(), size(160.0, 24.0), named("level")]);
     let mut sz = Size::default();
-    sz.w = Slot::Bound(Expr::parse(&format!("{slider}.slider.value * 200")).unwrap());
+    sz.w = Slot::bound(Expr::parse(&format!("{slider}.slider.value * 200")).unwrap());
     sz.h = num(20.0);
     let bar = b.add("rect", Some(comp), vec![at(220.0, 420.0), sz.wrap(), fill(BLUE, 1.0), named("bar")]);
     let mut c = Constraint::default();

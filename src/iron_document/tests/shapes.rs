@@ -72,10 +72,10 @@ fn converting_an_ellipse_reports_and_bakes_what_reads_or_drives_its_radii() {
     let mut sl = Slider::default();
     sl.value = num(30.0);
     let mut r = Radius::default();
-    r.rx = Slot::Bound(Expr::parse(&format!("{slider}.slider.value")).unwrap());
+    r.rx = Slot::bound(Expr::parse(&format!("{slider}.slider.value")).unwrap());
     r.ry = num(10.0);
     let mut s = Size::default();
-    s.w = Slot::Bound(Expr::parse(&format!("{ellipse}.radius.ry * 3")).unwrap());
+    s.w = Slot::bound(Expr::parse(&format!("{ellipse}.radius.ry * 3")).unwrap());
     store
         .apply(tx(
             "scene",

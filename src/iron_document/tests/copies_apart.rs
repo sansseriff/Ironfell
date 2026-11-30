@@ -350,7 +350,7 @@ fn a_reorder_moves_copies_and_makes_none() {
     let (mut store, comp) = sheet();
     let n = draw(&mut store, comp, r#"<let id="$names" name="names" value="{= list('a', 'b', 'c')}"/><group id="$rows" name="rows" repeat.each="{= $names}"><rect name="row" x="0" y="{= $rows.repeat.index * 10}" w="5" h="5"/></group>"#);
     store.take_changes();
-    store.apply(tx("reorder", vec![Op::Set { id: n["names"], path: path("let.value"), slot: Slot::Bound(Expr::parse("list('c', 'a', 'b')").unwrap()) }])).unwrap();
+    store.apply(tx("reorder", vec![Op::Set { id: n["names"], path: path("let.value"), slot: Slot::bound(Expr::parse("list('c', 'a', 'b')").unwrap()) }])).unwrap();
     let changes = store.take_changes();
     assert!(changes.created.is_empty() && changes.removed.is_empty(), "{changes:?}");
     assert!(!changes.moved.is_empty(), "{changes:?}");
@@ -619,7 +619,7 @@ fn a_template_edit_of_a_held_leaf_reaches_the_copy() {
     let rels = store.authored().next_relation_ids(3);
     store.apply(tx("tie", built.ops.into_iter().chain([constrains(rels[0], c["fix"], n["p"], "a"), constrains(rels[1], c["d"], n["p"], "a"), constrains(rels[2], c["d"], copy, "b")]).collect())).unwrap_or_else(|e| panic!("{e:?}"));
     let x = path("transform2d.x");
-    store.apply(tx("rebind", vec![Op::Set { id: n["row"], path: x, slot: Slot::Bound(Expr::parse("20").unwrap()) }])).unwrap_or_else(|e| panic!("{e:?}"));
+    store.apply(tx("rebind", vec![Op::Set { id: n["row"], path: x, slot: Slot::bound(Expr::parse("20").unwrap()) }])).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(store.resolved(copy, x), Some(Value::Number(20.0)));
 }
 
@@ -633,7 +633,7 @@ fn a_released_copy_reads_its_templates_binding() {
     let copy = store.tree().children(NodeId::item_scope(n["r"], "0").unwrap())[0];
     let p = pin(&mut store, comp, copy, [-40.0, 0.0]);
     let x = path("transform2d.x");
-    store.apply(tx("bind, unpin", vec![Op::Set { id: n["row"], path: x, slot: Slot::Bound(Expr::parse(&format!("{}.let.value", n["k"])).unwrap()) }, Op::Delete { id: p }])).unwrap_or_else(|e| panic!("{e:?}"));
+    store.apply(tx("bind, unpin", vec![Op::Set { id: n["row"], path: x, slot: Slot::bound(Expr::parse(&format!("{}.let.value", n["k"])).unwrap()) }, Op::Delete { id: p }])).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(store.resolved(copy, x), Some(Value::Number(70.0)));
     store.undo(0).unwrap().unwrap();
     store.redo(0).unwrap().unwrap();
@@ -684,7 +684,7 @@ fn a_fixed_copys_binding_replaced_by_a_constant() {
     let (mut store, comp) = sheet();
     let n = draw(&mut store, comp, r#"<rect id="$s" x="15" y="0" w="5" h="5"/><group id="$r" repeat.count="1"><rect id="$row" y="0" w="5" h="5"/></group>"#);
     let x = path("transform2d.x");
-    store.apply(tx("bind", vec![Op::Set { id: n["row"], path: x, slot: Slot::Bound(Expr::parse(&format!("{}.transform2d.x", n["s"])).unwrap()) }])).unwrap_or_else(|e| panic!("{e:?}"));
+    store.apply(tx("bind", vec![Op::Set { id: n["row"], path: x, slot: Slot::bound(Expr::parse(&format!("{}.transform2d.x", n["s"])).unwrap()) }])).unwrap_or_else(|e| panic!("{e:?}"));
     let copy = store.tree().children(NodeId::item_scope(n["r"], "0").unwrap())[0];
     fix(&mut store, comp, copy);
     store.apply(tx("constant, and move the sibling", vec![Op::Set { id: n["row"], path: x, slot: num(15.0) }, Op::Set { id: n["s"], path: x, slot: num(80.0) }])).unwrap_or_else(|e| panic!("{e:?}"));
@@ -744,7 +744,7 @@ fn a_failed_expansion_does_not_record_what_it_wanted() {
     let facets: Vec<_> = store.tree().facets_of(k).cloned().collect();
     let parent = store.tree().live(k).unwrap().parent;
     let order = store.tree().live(k).unwrap().order.clone();
-    let bound = store.apply(tx("bind, and delete what it reads", vec![Op::Set { id: n["row"], path: x, slot: Slot::Bound(Expr::parse(&format!("{k}.let.value")).unwrap()) }, Op::Delete { id: k }]));
+    let bound = store.apply(tx("bind, and delete what it reads", vec![Op::Set { id: n["row"], path: x, slot: Slot::bound(Expr::parse(&format!("{k}.let.value")).unwrap()) }, Op::Delete { id: k }]));
     if bound.is_err() {
         return;
     }

@@ -1788,7 +1788,7 @@ fn inspector_patch_ops(store: &iron_document::Store, id: iron_document::NodeId, 
             if let Some(formula) = text.as_str().and_then(inspector_formula) {
                 let formula = formula.replace("$self.", &format!("#{}.args.", id.to_string().trim_start_matches('#')));
                 let expr = iron_document::Expr::parse(&formula).map_err(|e| format!("formula: {e}"))?;
-                bindings.push(Op::Set { id, path, slot: Slot::Bound(expr) });
+                bindings.push(Op::Set { id, path, slot: Slot::bound(expr) });
                 continue;
             }
             let current = inspector_current(store, id, path).ok_or_else(|| format!("no property {id}.{path}"))?;
@@ -2398,7 +2398,7 @@ pub fn document_inspect_bind(app: &mut WorkerApp, node: String, leaf: String, ex
         }
     } else {
         match Expr::parse(expr.trim()) {
-            Ok(e) => Slot::Bound(e),
+            Ok(e) => Slot::bound(e),
             Err(e) => return fail(e.to_string()),
         }
     };

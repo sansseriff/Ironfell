@@ -94,7 +94,7 @@ fn the_view_summarises_a_packed_path() {
 #[test]
 fn path_d_may_be_bound_to_path_data() {
     let (mut store, id) = with_packed();
-    let bound = Slot::Bound(Expr::parse("'M 0 0 L 40 0 L 40 20'").unwrap());
+    let bound = Slot::bound(Expr::parse("'M 0 0 L 40 0 L 40 20'").unwrap());
     store.apply(tx("bind", vec![Op::Set { id, path: path("path.d"), slot: bound.clone() }])).unwrap();
     assert!(contour::packed(store.tree(), id).is_none());
     assert!(contour::bound(store.tree(), id));

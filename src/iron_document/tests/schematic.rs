@@ -101,15 +101,15 @@ fn a_wire_bound_to_a_pin_follows_its_part() {
     // A point outside the instance may read where its pin is.
     let id = store.authored().next_id();
     let mut t = facet::Transform2d::default();
-    t.x = Slot::Bound(Expr::parse(&format!("{anchor}.anchor.wx")).unwrap());
-    t.y = Slot::Bound(Expr::parse(&format!("{anchor}.anchor.wy")).unwrap());
+    t.x = Slot::bound(Expr::parse(&format!("{anchor}.anchor.wx")).unwrap());
+    t.y = Slot::bound(Expr::parse(&format!("{anchor}.anchor.wy")).unwrap());
     store.apply(tx(vec![Op::Create { id, ty: TypeId::lookup("empty").unwrap(), parent: Some(s), order: OrderKey::after(&OrderKey::first()), facets: vec![t.wrap()] }])).unwrap();
     store.apply(tx(vec![Op::Set { id: r1.figure, path: "transform2d.x".parse().unwrap(), slot: Slot::Const(Value::Number(260.0)) }])).unwrap();
     assert_eq!((si(&store, id, "transform2d.x"), si(&store, id, "transform2d.y")), (290.0, 100.0));
     // But not the rest of its picture.
     let inside = store.tree().children(r1.figure)[0];
     let mut t = facet::Transform2d::default();
-    t.x = Slot::Bound(Expr::parse(&format!("{inside}.transform2d.x")).unwrap());
+    t.x = Slot::bound(Expr::parse(&format!("{inside}.transform2d.x")).unwrap());
     let err = store.apply(tx(vec![Op::Create { id: store.authored().next_id(), ty: TypeId::lookup("empty").unwrap(), parent: Some(s), order: OrderKey::after(&OrderKey::after(&OrderKey::first())), facets: vec![t.wrap()] }])).unwrap_err();
     assert!(err[0].message.contains("inside instance"), "{err:?}");
 }

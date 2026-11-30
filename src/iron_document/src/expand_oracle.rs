@@ -338,7 +338,7 @@ fn want_items(doc: Tree<'_>, r: NodeId, keys: &[String], out: &mut Wanted) {
                         match c.get(field) {
                             Some(Slot::Bound(e)) => {
                                 let e = e.map_refs(&follow);
-                                c.set(field, Slot::Bound(e)).expect("field exists");
+                                c.set(field, Slot::bound(e)).expect("field exists");
                             }
                             Some(Slot::Const(Value::Ref(to))) => {
                                 let to = follow(Leaf { node: *to, path: any }).node;
@@ -391,7 +391,7 @@ fn want_entity(doc: Tree<'_>, entity: NodeId, def: NodeId, out: &mut Wanted) {
             let arg = Leaf { node: entity, path: LeafPath::new(FacetKind::Args, input.name).expect("argument path") };
             for f in &mut facets {
                 if let Facet::Port(p) = f {
-                    p.signal = Slot::Bound(Expr::Ref(arg));
+                    p.signal = Slot::bound(Expr::Ref(arg));
                 }
             }
         }
@@ -524,7 +524,7 @@ fn rewritten(doc: Tree<'_>, node: NodeId, follow: &dyn Fn(Leaf) -> Leaf) -> Vec<
                 match c.get(field) {
                     Some(Slot::Bound(expr)) => {
                         let e = expr.map_refs(follow);
-                        c.set(field, Slot::Bound(e)).expect("field exists");
+                        c.set(field, Slot::bound(e)).expect("field exists");
                     }
                     Some(Slot::Const(Value::Ref(r))) => {
                         let any = LeafPath::new(FacetKind::Name, "text").expect("declared");

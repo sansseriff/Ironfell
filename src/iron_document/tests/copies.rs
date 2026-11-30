@@ -81,8 +81,8 @@ fn scene() -> Scene {
             vec![
                 Op::Create { id: comp, ty: ty("composition"), parent: None, order: order(), facets: vec![name.wrap(), c.wrap()] },
                 Op::Create { id: slider, ty: ty("slider"), parent: Some(comp), order: order(), facets: vec![Transform2d::default().wrap(), s.wrap()] },
-                Op::Create { id: a, ty: ty("rect"), parent: Some(comp), order: order(), facets: rect(10.0, 20.0, Slot::Bound(Expr::parse(&format!("{slider}.slider.value * 100")).unwrap())) },
-                Op::Create { id: b, ty: ty("rect"), parent: Some(comp), order: order(), facets: rect(30.0, 40.0, Slot::Bound(Expr::parse(&format!("{a}.size.w + 1")).unwrap())) },
+                Op::Create { id: a, ty: ty("rect"), parent: Some(comp), order: order(), facets: rect(10.0, 20.0, Slot::bound(Expr::parse(&format!("{slider}.slider.value * 100")).unwrap())) },
+                Op::Create { id: b, ty: ty("rect"), parent: Some(comp), order: order(), facets: rect(30.0, 40.0, Slot::bound(Expr::parse(&format!("{a}.size.w + 1")).unwrap())) },
                 Op::Create { id: group, ty: ty("group"), parent: Some(comp), order: order(), facets: vec![g.wrap()] },
                 Op::Create { id: inner, ty: ty("rect"), parent: Some(group), order: order(), facets: rect(5.0, 0.0, num(10.0)) },
                 Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: order(), facets: vec![] },

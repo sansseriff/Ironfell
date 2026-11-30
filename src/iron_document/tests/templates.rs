@@ -615,7 +615,7 @@ fn a_binding_into_an_inner_picture_in_a_repeat_reads_the_items_copy() {
     store.apply(tx("repeat the inner picture", vec![Op::Reparent { id: iu, parent: Some(r), order: OrderKey::first() }])).unwrap();
     let w = "size.w".parse().unwrap();
     let authored_picture_box = NodeId::expanded(iu, bx).unwrap();
-    store.apply(tx("bind repeat rect to the inner picture box", vec![Op::Set { id: reader, path: w, slot: Slot::Bound(Expr::Ref(Leaf { node: authored_picture_box, path: w })) }])).unwrap();
+    store.apply(tx("bind repeat rect to the inner picture box", vec![Op::Set { id: reader, path: w, slot: Slot::bound(Expr::Ref(Leaf { node: authored_picture_box, path: w })) }])).unwrap();
     let repeat = NodeId::expanded(u, r).unwrap();
     let prototype_box = NodeId::from_path(&[u, iu, bx]).unwrap();
     let item_scope = NodeId::item_scope(repeat, "0").unwrap();

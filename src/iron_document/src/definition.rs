@@ -299,7 +299,7 @@ pub fn instantiate_static(doc: Tree<'_>, def: NodeId, notation: &str, name: &str
             let arg = Leaf { node: entity, path: LeafPath::new(FacetKind::Args, input.name).expect("argument path") };
             for f in &mut facets {
                 if let Facet::Port(p) = f {
-                    p.signal = Slot::Bound(Expr::Ref(arg));
+                    p.signal = Slot::bound(Expr::Ref(arg));
                 }
             }
         }
@@ -358,7 +358,7 @@ fn rewritten(doc: Tree<'_>, old: NodeId, new_id: &BTreeMap<NodeId, NodeId>) -> V
             for field in c.field_names() {
                 if let Some(expr) = c.get(field).and_then(|s| s.expr()) {
                     let rewritten = expr.map_refs(&rewrite);
-                    c.set(field, Slot::Bound(rewritten)).expect("field exists");
+                    c.set(field, Slot::bound(rewritten)).expect("field exists");
                 }
             }
             c
@@ -431,7 +431,7 @@ pub fn detach_ops(doc: Tree<'_>, entity: NodeId) -> Result<Vec<Op>, String> {
         for field in f.field_names() {
             if let Some(expr) = f.get(field).and_then(|s| s.expr()) {
                 let e = expr.map_refs(&follow);
-                f.set(field, Slot::Bound(e)).expect("field exists");
+                f.set(field, Slot::bound(e)).expect("field exists");
             }
         }
         f
@@ -454,7 +454,7 @@ pub fn detach_ops(doc: Tree<'_>, entity: NodeId) -> Result<Vec<Op>, String> {
         if leaf.node.is_expanded() || !expr.deps().iter().any(|d| map.contains_key(&d.node)) {
             continue;
         }
-        ops.push(Op::Set { id: leaf.node, path: leaf.path, slot: Slot::Bound(expr.map_refs(&follow)) });
+        ops.push(Op::Set { id: leaf.node, path: leaf.path, slot: Slot::bound(expr.map_refs(&follow)) });
     }
     Ok(ops)
 }

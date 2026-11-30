@@ -80,7 +80,7 @@ fn content_binds_through_fmt() {
     let mut sl = Slider::default();
     sl.value = Slot::Const(Value::Number(0.123456));
     store.apply(tx("gauge", vec![Op::Create { id: gauge, ty: ty("slider"), parent: Some(page), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), sl.wrap()] }])).unwrap();
-    let readout = text(&mut store, Slot::Bound(Expr::parse(&format!("\"v = \" + fmt({gauge}.slider.value, 2)")).unwrap()), "auto_width");
+    let readout = text(&mut store, Slot::bound(Expr::parse(&format!("\"v = \" + fmt({gauge}.slider.value, 2)")).unwrap()), "auto_width");
     assert_eq!(iron_document::text::content(&store, readout), "v = 0.12");
     store.apply(tx("set", vec![Op::Set { id: gauge, path: path("slider.value"), slot: Slot::Const(Value::Number(0.987)) }])).unwrap();
     assert_eq!(iron_document::text::content(&store, readout), "v = 0.99");

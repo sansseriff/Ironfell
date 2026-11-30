@@ -382,7 +382,7 @@ fn operations() -> Vec<Operation> {
         // demand and lets it rest again (council review of EN-8c).
         op("cross-owner read", |c| {
             let read = iron_document::Expr::parse(&format!("{}.transform2d.x + 1", c.quiet_r)).unwrap();
-            c.apply("read", vec![Op::Set { id: c.r, path: path("transform2d.x"), slot: Slot::Bound(read) }]);
+            c.apply("read", vec![Op::Set { id: c.r, path: path("transform2d.x"), slot: Slot::bound(read) }]);
             c.frame();
             assert_eq!(c.store.resolved(c.r, path("transform2d.x")), Some(Value::Number(11.0)));
             c.apply("unread", vec![Op::Set { id: c.r, path: path("transform2d.x"), slot: Slot::Const(Value::Number(100.0)) }]);

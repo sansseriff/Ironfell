@@ -548,7 +548,7 @@ const GROUPS: [(&str, &str); 6] = [
 ];
 
 fn bound(e: &str) -> Slot {
-    Slot::Bound(Expr::parse(e).unwrap_or_else(|err| panic!("timeline binding {e:?}: {err}")))
+    Slot::bound(Expr::parse(e).unwrap_or_else(|err| panic!("timeline binding {e:?}: {err}")))
 }
 
 fn lit(v: f64) -> String {
@@ -811,7 +811,7 @@ fn wants(plan: &Plan, comp: NodeId) -> Vec<Want> {
                             push("tracks", format!("band {k} {}", o.target), "rect", vec![place(&at(&from), &ry(row.y + 1.0)), sized(&w, &lit(LANE_H)), rounded(4.0), paint(over(*index, 0.3))], Some(*k));
                             let h = LANE_H;
                             let mut shape = crate::facet::PathShape::default();
-                            shape.d = Slot::Bound(Expr::parse(&format!("'M 0,{h} L ' + str({w}) + ',0 L ' + str({w}) + ',{h} Z'")).expect("a band's path"));
+                            shape.d = Slot::bound(Expr::parse(&format!("'M 0,{h} L ' + str({w}) + ',0 L ' + str({w}) + ',{h} Z'")).expect("a band's path"));
                             let mut fill = Fill::default();
                             fill.color = Slot::Const(Value::Color(over(*index, 0.75)));
                             push("tracks", format!("band ramp {k} {}", o.target), "path", vec![place(&at(&from), &ry(row.y + 1.0)), shape.wrap(), fill.wrap()], Some(*k));
@@ -1041,7 +1041,7 @@ fn inside_wants(plan: &Plan, comp: NodeId, inside: &Inside) -> Vec<Want> {
                         }
                         d.push('\'');
                         let mut shape = crate::facet::PathShape::default();
-                        shape.d = Slot::Bound(Expr::parse(&d).expect("a curve's path"));
+                        shape.d = Slot::bound(Expr::parse(&d).expect("a curve's path"));
                         let mut st = Stroke::default();
                         st.color = Slot::Const(Value::Color(pal.segment));
                         st.width = Slot::Const(Value::Number(1.25));

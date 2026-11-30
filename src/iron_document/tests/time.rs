@@ -47,7 +47,7 @@ fn scene(easing: &str) -> Scene {
     let mut t = Transform2d::default();
     t.x = num(50.0);
     let mut s = Size::default();
-    s.h = Slot::Bound(Expr::parse(&format!("{rect}.transform2d.x * 2")).unwrap());
+    s.h = Slot::bound(Expr::parse(&format!("{rect}.transform2d.x * 2")).unwrap());
     let mut timing = Timing::default();
     timing.start = num(1.0);
     let mut c = Clip::default();

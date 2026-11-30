@@ -1010,7 +1010,7 @@ pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Ve
         out.push(Op::Create { id: ch, ty: ty("channel"), parent: Some(pin.def), order: order.clone(), facets: vec![named(&name), c.wrap()] });
         order = crate::order::OrderKey::after(&order);
         pose.insert(&name, Slot::Const(v));
-        Slot::Bound(Expr::Ref(Leaf { node: ch, path: "channel.value".parse().expect("declared") }))
+        Slot::bound(Expr::Ref(Leaf { node: ch, path: "channel.value".parse().expect("declared") }))
     };
     let rest: LeafPath = "channel.value".parse().expect("declared");
     for op in ops {

@@ -70,10 +70,10 @@ fn library() -> Lib {
     let power_spec = input(Value::parse_quantity("1 mW").unwrap());
     let mut t = Transform2d::default();
     t.x = num(780.0);
-    t.y = Slot::Bound(Expr::parse(&format!("640 - {level}.port.signal * 300")).unwrap());
+    t.y = Slot::bound(Expr::parse(&format!("640 - {level}.port.signal * 300")).unwrap());
     let mut s = Size::default();
     s.w = num(60.0);
-    s.h = Slot::Bound(Expr::parse(&format!("{level}.port.signal * 300")).unwrap());
+    s.h = Slot::bound(Expr::parse(&format!("{level}.port.signal * 300")).unwrap());
     let k0 = OrderKey::first();
     let k1 = OrderKey::after(&k0);
     let k2 = OrderKey::after(&k1);
@@ -173,15 +173,15 @@ fn a_definition_instantiates_into_an_entity_and_a_figure() {
     assert_eq!(resolved(&store, entity, "args.level"), Value::Number(0.5));
     store.undo(1).unwrap().unwrap();
     // A binding may not reach inside an instance, in either direction.
-    let errs = store.apply(tx("bind inside", vec![Op::Set { id: copy, path: path("size.w"), slot: Slot::Bound(Expr::parse("#3.slider.value").unwrap()) }])).unwrap_err();
+    let errs = store.apply(tx("bind inside", vec![Op::Set { id: copy, path: path("size.w"), slot: Slot::bound(Expr::parse("#3.slider.value").unwrap()) }])).unwrap_err();
     assert!(errs[0].message.contains("cannot reach it"), "{}", errs[0].message);
     let reader = store.authored().next_id();
     let mut t = Transform2d::default();
-    t.x = Slot::Bound(Expr::parse(&format!("{copy}.size.w")).unwrap());
+    t.x = Slot::bound(Expr::parse(&format!("{copy}.size.w")).unwrap());
     let errs = store.apply(tx("read inside", vec![Op::Create { id: reader, ty: ty("rect"), parent: Some(scene), order: OrderKey::first(), facets: vec![t.clone().wrap(), Size::default().wrap()] }])).unwrap_err();
     assert_eq!(errs[0].kind, ErrorKind::OutOfScope, "{}", errs[0].message);
     // Reading its ports is how outside sees inside.
-    t.x = Slot::Bound(Expr::parse(&format!("{level_port}.port.signal * 100")).unwrap());
+    t.x = Slot::bound(Expr::parse(&format!("{level_port}.port.signal * 100")).unwrap());
     store.apply(tx("read port", vec![Op::Create { id: reader, ty: ty("rect"), parent: Some(scene), order: OrderKey::first(), facets: vec![t.wrap(), Size::default().wrap()] }])).unwrap();
     assert_eq!(resolved(&store, reader, "transform2d.x"), Value::Number(40.0));
     store.undo(1).unwrap().unwrap();
@@ -206,7 +206,7 @@ fn an_entity_parameter_bound_to_a_slider_drives_the_figure() {
     let (entity, ops) = definition::instantiate(store.tree(), def, "free", "bar", &place(scene)).unwrap();
     store.apply(tx("instantiate bar", ops)).unwrap();
     store
-        .apply(tx("bind level", vec![Op::Set { id: entity, path: path("args.level"), slot: Slot::Bound(Expr::parse(&format!("{slider}.slider.value")).unwrap()) }]))
+        .apply(tx("bind level", vec![Op::Set { id: entity, path: path("args.level"), slot: Slot::bound(Expr::parse(&format!("{slider}.slider.value")).unwrap()) }]))
         .unwrap();
     let u = store.tree().children(scene).iter().copied().find(|&c| store.tree().live(c).unwrap().ty.name() == "use").unwrap();
     let copy = store.tree().children(u)[0];
@@ -276,10 +276,10 @@ fn entities_are_validated_against_their_definition() {
     // No template for a notation; a definition with a bad spec.
     assert!(definition::instantiate(store.tree(), def, "schematic", "bar3", &place(scene)).unwrap_err().contains("no template"));
     // A definition reads only itself.
-    let errs = store.apply(tx("reach out", vec![Op::Set { id: power, path: path("port.signal"), slot: Slot::Bound(Expr::parse(&format!("{slider}.slider.value")).unwrap()) }])).unwrap_err();
+    let errs = store.apply(tx("reach out", vec![Op::Set { id: power, path: path("port.signal"), slot: Slot::bound(Expr::parse(&format!("{slider}.slider.value")).unwrap()) }])).unwrap_err();
     assert_eq!(errs[0].kind, ErrorKind::OutOfScope, "{}", errs[0].message);
     let level = store.tree().children(def)[0];
-    store.apply(tx("break spec", vec![Op::Set { id: power, path: path("port.signal"), slot: Slot::Bound(Expr::parse(&format!("{level}.port.signal * 1 W")).unwrap()) }])).unwrap();
+    store.apply(tx("break spec", vec![Op::Set { id: power, path: path("port.signal"), slot: Slot::bound(Expr::parse(&format!("{level}.port.signal * 1 W")).unwrap()) }])).unwrap();
     let e = definition::instantiate(store.tree(), def, "free", "bar2", &place(scene)).unwrap_err();
     assert!(e.contains("default must be a constant"), "{e}");
     store.authored().check_invariants().unwrap();

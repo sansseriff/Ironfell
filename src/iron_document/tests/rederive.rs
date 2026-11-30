@@ -50,7 +50,7 @@ fn a_set_on_a_repeat_template_child_reaches_the_items() {
     assert_eq!(copies(&store), vec![Value::Number(4.0); 2]);
     store.apply(tx("wider", vec![Op::Set { id: r, path: path("size.w"), slot: Slot::Const(Value::Number(9.0)) }])).unwrap();
     assert_eq!(copies(&store), vec![Value::Number(9.0); 2]);
-    store.apply(tx("bound", vec![Op::Set { id: r, path: path("size.w"), slot: Slot::Bound(Expr::parse("3 + 4").unwrap()) }])).unwrap();
+    store.apply(tx("bound", vec![Op::Set { id: r, path: path("size.w"), slot: Slot::bound(Expr::parse("3 + 4").unwrap()) }])).unwrap();
     assert_eq!(copies(&store), vec![Value::Number(7.0); 2]);
 }
 
@@ -137,7 +137,7 @@ fn a_datatype_set_checks_the_signal_again() {
     let mut port = Port::default();
     port.kind = Slot::Const(Value::Str("value".into()));
     port.dir = Slot::Const(Value::Enum("out".into()));
-    port.signal = Slot::Bound(Expr::parse("2 + 3").unwrap());
+    port.signal = Slot::bound(Expr::parse("2 + 3").unwrap());
     port.datatype = Slot::Const(Value::Str("bool".into()));
     store
         .apply(tx(

@@ -1156,14 +1156,14 @@ impl<'a> Tree<'a> {
 
     /// Every bound slot on a live node, facet kind by kind, and by `NodeId`
     /// within each kind.
-    pub fn bound_slots(self) -> impl Iterator<Item = (Leaf, &'a Expr)> + 'a {
+    pub fn bound_slots(self) -> impl Iterator<Item = (Leaf, &'a std::sync::Arc<Expr>)> + 'a {
         self.unkeyed("bound_slots");
         let mut kinds: BTreeSet<FacetKind> = self.doc.raw_facets().keys().copied().collect();
         if let Some(views) = self.views {
             views.bound_facet_kinds(&mut kinds);
         }
         kinds.into_iter().flat_map(move |kind| {
-            let v: Vec<(Leaf, &'a Expr)> = self.views.map(|vw| vw.bound_slots_of(kind)).unwrap_or_default();
+            let v: Vec<(Leaf, &'a std::sync::Arc<Expr>)> = self.views.map(|vw| vw.bound_slots_of(kind)).unwrap_or_default();
             self.doc.bound_slots_of(kind).chain(v)
         })
     }

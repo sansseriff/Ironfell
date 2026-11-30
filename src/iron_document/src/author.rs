@@ -228,7 +228,7 @@ pub fn edit_port(doc: &crate::Document, spec: NodeId, patch: &PortPatch) -> Resu
     if let Some(text) = &patch.signal {
         let text = text.trim();
         let slot = match text.strip_prefix("{=").and_then(|t| t.strip_suffix('}')) {
-            Some(e) => Slot::Bound(crate::expr::Expr::parse(e.trim()).map_err(|e| format!("signal: {e}"))?),
+            Some(e) => Slot::bound(crate::expr::Expr::parse(e.trim()).map_err(|e| format!("signal: {e}"))?),
             None => Slot::Const(text.parse::<f64>().map(Value::Number).or_else(|_| Value::parse_quantity(text)).map_err(|_| format!("signal: {text:?} is not a number or quantity"))?),
         };
         ops.push(Op::Set { id: spec, path: path("signal"), slot });

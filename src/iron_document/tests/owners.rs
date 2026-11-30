@@ -105,7 +105,7 @@ fn a_chain_of_copies_reading_each_other_expands_in_one_pass() {
         f.color = slot;
         f.wrap()
     };
-    let bound = |n: NodeId| Slot::Bound(Expr::parse(&format!("{n}.fill.color")).unwrap());
+    let bound = |n: NodeId| Slot::bound(Expr::parse(&format!("{n}.fill.color")).unwrap());
     store
         .apply(tx(
             "fills",

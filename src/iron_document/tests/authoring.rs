@@ -161,7 +161,7 @@ fn ports_inputs_wraps_links_and_lines_are_authored_on_the_main() {
     // the definition's binding, so each instance turns with its own power.
     let shown_empty = NodeId::expanded(main, empty).unwrap();
     let link = Expr::parse(&format!("scale({power}.port.signal, 0 mW, 20 mW, 0, 1.5)")).unwrap();
-    apply(&mut store, "link", vec![Op::Set { id: shown_empty, path: path("transform2d.rot"), slot: Slot::Bound(link) }]);
+    apply(&mut store, "link", vec![Op::Set { id: shown_empty, path: path("transform2d.rot"), slot: Slot::bound(link) }]);
     assert!(store.tree().leaf(empty, path("transform2d.rot")).unwrap().expr().is_some());
     assert!((num(&store, NodeId::expanded(instance, empty).unwrap(), "transform2d.rot") - 0.3).abs() < 1e-12);
 
@@ -278,7 +278,7 @@ fn attachments_survive_instances_and_port_exposure_and_reject_invalid_edits() {
     let restored = Store::load(&saved).unwrap();
     assert_eq!(restored.world_affine(p).translation(), store.world_affine(p).translation());
     // A control driven by its point would create a cycle.
-    assert!(store.apply(tx("cycle", vec![Op::Set { id: control, path: path("transform2d.x"), slot: Slot::Bound(Expr::parse(&format!("{}.transform2d.x", points[0])).unwrap()) }])).is_err());
+    assert!(store.apply(tx("cycle", vec![Op::Set { id: control, path: path("transform2d.x"), slot: Slot::bound(Expr::parse(&format!("{}.transform2d.x", points[0])).unwrap()) }])).is_err());
 }
 
 #[test]
@@ -321,7 +321,7 @@ fn attachment_batch_rejects_foreign_or_driven_points_without_partial_changes() {
     let before = store.save();
     assert!(attachment::attach(&store, control, &[points[0], main]).is_err());
     assert_eq!(store.save(), before);
-    apply(&mut store, "existing driver", vec![Op::Set { id: points[1], path: path("transform2d.x"), slot: Slot::Bound(Expr::parse(&format!("{control}.transform2d.x + 3")).unwrap()) }]);
+    apply(&mut store, "existing driver", vec![Op::Set { id: points[1], path: path("transform2d.x"), slot: Slot::bound(Expr::parse(&format!("{control}.transform2d.x + 3")).unwrap()) }]);
     let before = store.save();
     assert!(attachment::attach(&store, control, &points).is_err());
     assert_eq!(store.save(), before);
@@ -444,7 +444,7 @@ fn pivot_relocation_through_main_preserves_all_instances() {
 #[test]
 fn controls_reject_observed_bound_singular_and_animated_coordinates_atomically() {
     let Desk { mut store, body, beam, .. } = desk();
-    apply(&mut store,"bound",vec![Op::Set { id: body, path: path("transform2d.x"), slot: Slot::Bound(Expr::parse(&format!("{beam}.transform2d.x + 10")).unwrap()) }]);
+    apply(&mut store,"bound",vec![Op::Set { id: body, path: path("transform2d.x"), slot: Slot::bound(Expr::parse(&format!("{beam}.transform2d.x + 10")).unwrap()) }]);
     let snapshot = content(&store);
     assert!(author::create_control(&store,&[body],None).unwrap_err().contains("static"));
     assert!(author::create_control(&store,&[beam],None).unwrap_err().contains("binding reads"));

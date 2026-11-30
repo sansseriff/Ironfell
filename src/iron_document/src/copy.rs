@@ -488,7 +488,7 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
                         for l in frozen.into_inner() {
                             notes.push(format!("{}.{}.{field}: froze its read of {l}", map[&old], c.kind().name()));
                         }
-                        Slot::Bound(rewritten)
+                        Slot::bound(rewritten)
                     }
                     Slot::Const(Value::Ref(r)) => Slot::Const(Value::Ref(follow(r).unwrap_or(r))),
                     other => other,

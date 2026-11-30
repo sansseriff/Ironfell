@@ -258,7 +258,7 @@ pub struct Spec {
 
 /// A colour token (palette.rs) as a slot: tables follow the theme.
 fn token(name: &str) -> Slot {
-    Slot::Bound(crate::Expr::parse(&format!("@{name}")).expect("a colour token"))
+    Slot::bound(crate::Expr::parse(&format!("@{name}")).expect("a colour token"))
 }
 
 /// The style of the cell at (`row`, `col`), as its `font` and the colour
@@ -450,7 +450,7 @@ fn lay_out(rows_in: &[Vec<String>]) -> Result<Laid, String> {
             _ => String::new(),
         };
         let slot = match words.strip_prefix("{=").and_then(|w| w.strip_suffix('}')) {
-            Some(e) => Slot::Bound(crate::Expr::parse(e.trim()).map_err(|e| format!("row {} column {}: {e}", r + 1, c + 1))?),
+            Some(e) => Slot::bound(crate::Expr::parse(e.trim()).map_err(|e| format!("row {} column {}: {e}", r + 1, c + 1))?),
             None => Slot::Const(Value::Str(words)),
         };
         cells.push(((r, c), span, slot));
@@ -523,7 +523,7 @@ pub fn captioned_ops(doc: Tree<'_>, parent: Option<NodeId>, order: OrderKey, at:
     font.weight = Slot::Const(Value::Number(500.0));
     font.letter_spacing = Slot::Const(Value::Number(12.0));
     let mut fill = crate::facet::Fill::default();
-    fill.color = Slot::Bound(crate::expr::Expr::parse("@muted").expect("token"));
+    fill.color = Slot::bound(crate::expr::Expr::parse("@muted").expect("token"));
     let mut ops = vec![
         Op::Create { id: ids[0], ty: TypeId::lookup("group").expect("registered"), parent, order, facets: vec![place.wrap(), stack.wrap(), name.wrap()] },
         Op::Create { id: ids[1], ty: TypeId::lookup("text").expect("registered"), parent: Some(ids[0]), order: OrderKey::first(), facets: vec![Transform2d::default().wrap(), text.wrap(), font.wrap(), fill.wrap()] },

@@ -65,13 +65,13 @@ fn bindings_evaluate_quantities_and_report_dimension_errors() {
     let path = |s: &str| -> LeafPath { s.parse().unwrap() };
     // b = a * 2: a quantity binding.
     store
-        .apply(tx("bind", vec![Op::Set { id: b, path: path("key.value"), slot: Slot::Bound(Expr::parse(&format!("{a}.key.value * 2")).unwrap()) }]))
+        .apply(tx("bind", vec![Op::Set { id: b, path: path("key.value"), slot: Slot::bound(Expr::parse(&format!("{a}.key.value * 2")).unwrap()) }]))
         .unwrap();
     assert_eq!(store.resolved(b, path("key.value")), Some(q("19.16 mW")));
     // to = from + 1 nm: a dimension error, reported on the leaf, which keeps
     // its last good value.
     store
-        .apply(tx("bad", vec![Op::Set { id: b, path: path("key.value"), slot: Slot::Bound(Expr::parse(&format!("{a}.key.value + 1 nm")).unwrap()) }]))
+        .apply(tx("bad", vec![Op::Set { id: b, path: path("key.value"), slot: Slot::bound(Expr::parse(&format!("{a}.key.value + 1 nm")).unwrap()) }]))
         .unwrap();
     let leaf = Leaf { node: b, path: path("key.value") };
     let err = store.reactive().errors.get(&leaf).cloned().unwrap_or_default();

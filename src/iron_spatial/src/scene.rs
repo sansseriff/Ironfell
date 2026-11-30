@@ -56,10 +56,10 @@ fn template_order(doc: Tree<'_>) -> Vec<NodeId> {
 }
 
 /// The root `id`'s content is indexed under: the composition or template it
-/// is in (itself included), `None` for content nothing indexes (outside
-/// every page). Tombstones count, so a deleted node finds the
-/// root it left.
-fn root_of(doc: Tree<'_>, id: NodeId) -> Option<Option<NodeId>> {
+/// is in (itself included), `None` for content nothing indexes (a library
+/// or model outside every page). Tombstones count, so a deleted node finds
+/// the root it left.
+fn root_of(doc: Tree<'_>, id: NodeId) -> Option<NodeId> {
     let mut at = id;
     loop {
         let node = match doc.node(at) {
@@ -73,7 +73,7 @@ fn root_of(doc: Tree<'_>, id: NodeId) -> Option<Option<NodeId>> {
         };
         let ty = node.ty.name();
         if ty == "composition" || ty == "template" {
-            return Some(Some(at));
+            return Some(at);
         }
         match node.parent {
             Some(p) => at = p,
@@ -123,10 +123,10 @@ enum Kind {
 #[derive(Clone, Debug, PartialEq)]
 struct Entry {
     /// The scope that holds this entry: the node's parent.
-    scope: Option<NodeId>,
+    scope: NodeId,
     /// The composition or template it is indexed under: what
     /// a partial rebuild replaces.
-    root: Option<NodeId>,
+    root: NodeId,
     kind: Kind,
     /// The node's own transform in the scope's space.
     affine: Affine,
@@ -145,7 +145,7 @@ struct Scope {
 
 #[derive(Default)]
 pub struct Scene {
-    scopes: BTreeMap<Option<NodeId>, Scope>,
+    scopes: BTreeMap<NodeId, Scope>,
     entries: BTreeMap<NodeId, Entry>,
     /// Every indexed node's ancestors inside its composition, outermost
     /// first, ending with the node: the chain a hit reports.
@@ -157,12 +157,12 @@ pub struct Scene {
     /// Indexed root (a composition or template) of every embed/ref
     /// recorded in `shown_by` (including currently-empty unframed embeds so
     /// `rebuild_root` cleans them up and `settle` restores them when content arrives).
-    shown_roots: BTreeMap<NodeId, Option<NodeId>>,
+    shown_roots: BTreeMap<NodeId, NodeId>,
     /// 3D embeds by the camera they look through, for aspect changes.
     camera_embeds: BTreeMap<NodeId, Vec<NodeId>>,
     /// `shown_roots` the other way: what `rebuild_root` clears, found
     /// without a pass over every embed (`EN-10`).
-    shown_in: BTreeMap<Option<NodeId>, BTreeSet<NodeId>>,
+    shown_in: BTreeMap<NodeId, BTreeSet<NodeId>>,
     /// The `shown_by` and `camera_embeds` lists each embed is in.
     listed: BTreeMap<NodeId, (Option<NodeId>, Option<NodeId>)>,
     built: bool,
@@ -176,15 +176,10 @@ pub struct Scene {
     /// The scopes an index write reached since the last update began: the
     /// ones whose damage is cleared and that are committed, not every scope
     /// (`EN-10`).
-    touched: BTreeSet<Option<NodeId>>,
+    touched: BTreeSet<NodeId>,
     /// The entries of each indexed root: what `rebuild_root` replaces,
     /// found without a pass over every entry (`EN-10`).
-    by_root: BTreeMap<Option<NodeId>, BTreeSet<NodeId>>,
-}
-
-/// The scope key a node's children live in.
-fn scope_of(node: NodeId) -> Option<NodeId> {
-    Some(node)
+    by_root: BTreeMap<NodeId, BTreeSet<NodeId>>,
 }
 
 fn lineage(doc: Tree<'_>, id: NodeId) -> Vec<NodeId> {
@@ -288,7 +283,7 @@ impl Scene {
 
     /// The painted union of a composition's content, in its space.
     pub fn content_bounds(&self, composition: NodeId) -> Option<Rect> {
-        self.scopes.get(&scope_of(composition))?.union.map(|b| b.painted)
+        self.scopes.get(&composition)?.union.map(|b| b.painted)
     }
 
     /// A group's content in the group's own space: the union of its
@@ -296,7 +291,7 @@ impl Scene {
     /// selection frame needs without walking the subtree. `None` for a node
     /// with no indexed content.
     pub fn group_content(&self, group: NodeId) -> Option<Bounds> {
-        self.scopes.get(&scope_of(group))?.union
+        self.scopes.get(&group)?.union
     }
 
     pub fn record(&self, id: NodeId) -> Option<Record> {
@@ -306,11 +301,10 @@ impl Scene {
 
     /// The affine from a scope's space to its composition's: the product of
     /// the group affines above it. `O(depth)`, no walk of any content.
-    fn placement(&self, scope: Option<NodeId>) -> Affine {
+    fn placement(&self, scope: NodeId) -> Affine {
         let mut out = Affine::IDENTITY;
         let mut at = scope;
-        while let Some(g) = at {
-            let Some(e) = self.entries.get(&g) else { break };
+        while let Some(e) = self.entries.get(&at) {
             out = e.affine * out;
             at = e.scope;
         }
@@ -322,7 +316,7 @@ impl Scene {
     /// panel walks.
     pub fn candidates(&self, roots: &[NodeId], point: Option<Point>, rect: Rect) -> Vec<NodeId> {
         let root_set: BTreeSet<NodeId> = roots.iter().copied().collect();
-        let scopes: BTreeSet<Option<NodeId>> = roots.iter().filter_map(|r| self.entries.get(r).map(|e| e.scope)).collect();
+        let scopes: BTreeSet<NodeId> = roots.iter().filter_map(|r| self.entries.get(r).map(|e| e.scope)).collect();
         let mut out = Vec::new();
         for scope in scopes {
             self.query(scope, Some(&root_set), point, rect, &mut out);
@@ -332,7 +326,7 @@ impl Scene {
         out
     }
 
-    fn query(&self, scope: Option<NodeId>, only: Option<&BTreeSet<NodeId>>, point: Option<Point>, rect: Rect, out: &mut Vec<NodeId>) {
+    fn query(&self, scope: NodeId, only: Option<&BTreeSet<NodeId>>, point: Option<Point>, rect: Rect, out: &mut Vec<NodeId>) {
         let Some(s) = self.scopes.get(&scope) else { return };
         let hits = match point {
             Some(p) => s.index.at_point(p),
@@ -351,7 +345,7 @@ impl Scene {
                         continue;
                     }
                     let inv = e.affine.inverse();
-                    self.query(scope_of(id), None, point.map(|p| inv * p), inv.transform_rect_bbox(rect), out);
+                    self.query(id, None, point.map(|p| inv * p), inv.transform_rect_bbox(rect), out);
                 }
             }
         }
@@ -374,11 +368,11 @@ impl Scene {
         // composition is, and the references showing it follow its union
         // (`settle`, `EN-10`).
         let doc = store.tree();
-        let roots: BTreeSet<Option<NodeId>> = changes.shaped.iter().filter_map(|n| match n {
+        let roots: BTreeSet<NodeId> = changes.shaped.iter().filter_map(|n| match n {
             Some(n) => root_of(doc, *n),
             None => None,
         }).collect();
-        if roots.iter().flatten().any(|&r| !doc.is_live(r)) {
+        if roots.iter().any(|&r| !doc.is_live(r)) {
             self.rebuild(store);
             return;
         }
@@ -393,7 +387,7 @@ impl Scene {
         for root in roots {
             self.rebuild_root(store, root);
         }
-        let mut dirty: BTreeSet<Option<NodeId>> = BTreeSet::new();
+        let mut dirty: BTreeSet<NodeId> = BTreeSet::new();
         let mut local: BTreeSet<NodeId> = changes.local;
         // A camera's aspect shapes the embeds that look through it.
         for cam in local.clone() {
@@ -433,7 +427,7 @@ impl Scene {
                 }
                 Kind::Group => {
                     // One entry: the subtree's union under the new affine.
-                    let union = self.scopes.get(&scope_of(id)).and_then(|s| s.union);
+                    let union = self.scopes.get(&id).and_then(|s| s.union);
                     match union {
                         Some(u) => self.upsert(id, scope, u.mapped(affine), affine),
                         None => self.remove(id),
@@ -447,8 +441,8 @@ impl Scene {
 
     /// Commit every dirty scope, deepest first, and carry changed unions up
     /// through group entries and across to the embeds that show them.
-    fn settle(&mut self, store: &Store, mut dirty: BTreeSet<Option<NodeId>>) {
-        let mut rebuild_roots: BTreeSet<Option<NodeId>> = BTreeSet::new();
+    fn settle(&mut self, store: &Store, mut dirty: BTreeSet<NodeId>) {
+        let mut rebuild_roots: BTreeSet<NodeId> = BTreeSet::new();
         while let Some(&scope) = dirty.iter().max_by_key(|s| self.scopes.get(s).map_or(0, |x| x.depth)) {
             dirty.remove(&scope);
             let Some(s) = self.scopes.get_mut(&scope) else { continue };
@@ -464,7 +458,7 @@ impl Scene {
             if !changed {
                 continue;
             }
-            let Some(g) = scope else { continue };
+            let g = scope;
             if is_type(store.tree(), g, "composition") || is_type(store.tree(), g, "template") {
                 // Content changed: the embeds (and references) showing it
                 // follow. When an unframed embed's source transitions between
@@ -502,13 +496,10 @@ impl Scene {
                 // A group that just gained its first content without a
                 // structural change: a leaf whose bounds appeared.
                 let doc = store.tree();
-                let parent = doc.live(g).and_then(|n| n.parent);
+                let Some(parent) = doc.live(g).and_then(|n| n.parent) else { continue };
                 let affine = affine_of(store.local_affine(g));
                 let order = self.entries.values().map(|e| e.order).max().unwrap_or(0);
-                let root = match parent {
-                    Some(p) if self.entries.contains_key(&p) => self.entries[&p].root,
-                    other => other,
-                };
+                let root = self.entries.get(&parent).map_or(parent, |e| e.root);
                 self.entries.insert(g, Entry { scope: parent, root, kind: Kind::Group, affine, bounds: u.mapped(affine), order });
                 self.by_root.entry(root).or_default().insert(g);
                 self.chains.insert(g, lineage(doc, g));
@@ -528,7 +519,7 @@ impl Scene {
         }
     }
 
-    fn upsert(&mut self, id: NodeId, scope: Option<NodeId>, bounds: Bounds, affine: Affine) {
+    fn upsert(&mut self, id: NodeId, scope: NodeId, bounds: Bounds, affine: Affine) {
         let e = self.entries.get_mut(&id).expect("entry");
         e.bounds = bounds;
         e.affine = affine;
@@ -573,7 +564,7 @@ impl Scene {
         // A reference is its template's content placed, geometry and paint
         // alike, as a group's entry is its scope's.
         if iron_document::expand::reference_template(doc, embed).is_some() {
-            match self.scopes.get(&scope_of(source)).and_then(|s| s.union) {
+            match self.scopes.get(&source).and_then(|s| s.union) {
                 Some(u) => self.upsert(embed, scope, u.mapped(affine), affine),
                 None => self.remove(embed),
             }
@@ -601,26 +592,26 @@ impl Scene {
         // Painter order is the document's preorder within each root (a
         // composition or a template), as the reconciler's: queries compare
         // it only within one.
-        let mut top: Vec<(Option<NodeId>, Vec<NodeId>)> = Vec::new();
+        let mut top: Vec<(NodeId, Vec<NodeId>)> = Vec::new();
         for c in composition::compositions(doc) {
             if composition::dims(doc, c) == Some(Dims::Two) {
-                top.push((scope_of(c), doc.children(c).to_vec()));
+                top.push((c, doc.children(c).to_vec()));
             }
         }
         // Definitions' templates, what references show (phase D), first and
         // each settled before any template or composition that references
         // it: a reference's entry is then its template's union, placed.
         for t in template_order(doc) {
-            let before: BTreeSet<Option<NodeId>> = self.scopes.keys().copied().collect();
+            let before: BTreeSet<NodeId> = self.scopes.keys().copied().collect();
             let mut s = Scope::default();
             s.depth = 0;
-            self.scopes.insert(scope_of(t), s);
+            self.scopes.insert(t, s);
             let kids = doc.children(t).to_vec();
             let order = numbering(doc, &kids);
             for c in kids {
-                self.build_node(store, c, scope_of(t), Some(t), 1, &order);
+                self.build_node(store, c, t, t, 1, &order);
             }
-            let made: BTreeSet<Option<NodeId>> = self.scopes.keys().copied().filter(|k| !before.contains(k)).collect();
+            let made: BTreeSet<NodeId> = self.scopes.keys().copied().filter(|k| !before.contains(k)).collect();
             self.settle(store, made);
         }
         for (scope, roots) in top {
@@ -635,7 +626,7 @@ impl Scene {
         // Every scope commits, deepest first, so group entries get their
         // unions. Embed regions that follow content can only be known once
         // every composition's union exists, so they refresh after.
-        let all: BTreeSet<Option<NodeId>> = self.scopes.keys().copied().collect();
+        let all: BTreeSet<NodeId> = self.scopes.keys().copied().collect();
         self.settle(store, all);
         let embeds: Vec<NodeId> = self.entries.iter().filter(|(_, e)| matches!(e.kind, Kind::Embed2d { .. })).map(|(id, _)| *id).collect();
         // Nested embeds resolve in a few passes (a frame-less embed of a
@@ -667,7 +658,7 @@ impl Scene {
     /// template) with its content now, as [`Self::rebuild`] would index
     /// it: its entries, scopes, chains and embeds. What shows it (embeds
     /// elsewhere) follows when its union changed.
-    fn rebuild_root(&mut self, store: &Store, root: Option<NodeId>) {
+    fn rebuild_root(&mut self, store: &Store, root: NodeId) {
         let doc = store.tree();
         let gone: Vec<NodeId> = self.by_root.remove(&root).unwrap_or_default().into_iter().filter(|id| self.entries.get(id).is_some_and(|e| e.root == root)).collect();
         let old_damage: Vec<Rect> = gone.iter().filter_map(|id| self.painted(*id)).collect();
@@ -676,7 +667,7 @@ impl Scene {
         for id in &gone {
             self.entries.remove(id);
             self.chains.remove(id);
-            self.scopes.remove(&scope_of(*id));
+            self.scopes.remove(&*id);
         }
         // Also clear empty unframed embeds/references that belonged to `root`.
         gone_set.extend(self.shown_in.remove(&root).unwrap_or_default());
@@ -689,12 +680,10 @@ impl Scene {
         // The root's own scope starts again from its last union, so what
         // shows it follows only if that changed.
         let union = self.scopes.remove(&root).and_then(|s| s.union);
-        let template = root.is_some_and(|r| is_type(doc, r, "template"));
-        let kids = match root {
-            Some(c) if template || composition::dims(doc, c) == Some(Dims::Two) => doc.children(c).to_vec(),
-            _ => Vec::new(),
-        };
-        let shown = template || !kids.is_empty() || root.is_some_and(|c| composition::dims(doc, c) == Some(Dims::Two));
+        let template = is_type(doc, root, "template");
+        let two = composition::dims(doc, root) == Some(Dims::Two);
+        let kids = if template || two { doc.children(root).to_vec() } else { Vec::new() };
+        let shown = template || two;
         if shown {
             self.scopes.insert(root, Scope { union, ..Default::default() });
         }
@@ -703,10 +692,10 @@ impl Scene {
             self.build_node(store, k, root, root, 1, &order);
         }
         let fresh: Vec<NodeId> = self.by_root.get(&root).into_iter().flatten().copied().collect();
-        let mut made: BTreeSet<Option<NodeId>> = fresh
+        let mut made: BTreeSet<NodeId> = fresh
             .iter()
             .filter(|id| matches!(self.entries[id].kind, Kind::Group))
-            .map(|&id| scope_of(id))
+            .copied()
             .collect();
         if self.scopes.contains_key(&root) {
             made.insert(root);
@@ -742,7 +731,7 @@ impl Scene {
 
     /// Index `id` into `scope`; recurse into its children as a scope of
     /// its own. Returns whether anything below `id` (or `id`) was indexed.
-    fn build_node(&mut self, store: &Store, id: NodeId, scope: Option<NodeId>, root: Option<NodeId>, depth: u32, order: &BTreeMap<NodeId, u32>) -> bool {
+    fn build_node(&mut self, store: &Store, id: NodeId, scope: NodeId, root: NodeId, depth: u32, order: &BTreeMap<NodeId, u32>) -> bool {
         let doc = store.tree();
         let Some(node) = doc.live(id) else { return false };
         // A repeat's template is not drawn, so nothing in it can be hit.
@@ -756,7 +745,7 @@ impl Scene {
             self.show(id, template, root);
             // Its template is indexed and settled already (`rebuild`); one
             // with nothing in it indexes nothing, like an empty group.
-            let Some(u) = self.scopes.get(&scope_of(template)).and_then(|s| s.union) else { return false };
+            let Some(u) = self.scopes.get(&template).and_then(|s| s.union) else { return false };
             self.insert(id, scope, root, Kind::Embed2d { source: template, framed: false }, affine, u.mapped(affine), ord, doc);
             return true;
         }
@@ -798,13 +787,13 @@ impl Scene {
         }
         let mut s = Scope::default();
         s.depth = depth;
-        self.scopes.insert(scope_of(id), s);
+        self.scopes.insert(id, s);
         let mut any = false;
         for c in children {
-            any |= self.build_node(store, c, scope_of(id), root, depth + 1, order);
+            any |= self.build_node(store, c, id, root, depth + 1, order);
         }
         if !any {
-            self.scopes.remove(&scope_of(id));
+            self.scopes.remove(&id);
             return false;
         }
         // Its entry's bounds come from `settle`, once the scope commits.
@@ -813,7 +802,7 @@ impl Scene {
     }
 
     /// `id` shows `source`'s content, and is indexed under `root`.
-    fn show(&mut self, id: NodeId, source: NodeId, root: Option<NodeId>) {
+    fn show(&mut self, id: NodeId, source: NodeId, root: NodeId) {
         add_sorted(self.shown_by.entry(source).or_default(), id);
         if let Some(was) = self.shown_roots.insert(id, root)
             && let Some(ids) = self.shown_in.get_mut(&was)
@@ -844,7 +833,7 @@ impl Scene {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn insert(&mut self, id: NodeId, scope: Option<NodeId>, root: Option<NodeId>, kind: Kind, affine: Affine, bounds: Bounds, order: u32, doc: Tree<'_>) {
+    fn insert(&mut self, id: NodeId, scope: NodeId, root: NodeId, kind: Kind, affine: Affine, bounds: Bounds, order: u32, doc: Tree<'_>) {
         if let Some(old) = self.entries.insert(id, Entry { scope, root, kind, affine, bounds, order })
             && old.root != root
             && let Some(ids) = self.by_root.get_mut(&old.root)

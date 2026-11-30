@@ -104,6 +104,9 @@ suggested qualified names in the view while still accepting bare names in edits;
 one suggests refusing ambiguous ones. Do both: print qualified where ambiguous, refuse
 only the ambiguous bare names.
 
+**Still open (checked 2026-11-30).** The view sent on 11-30 still printed
+`w="340" h="302" … count="6"` on the layout group `#V`, which also has `size.w`.
+
 **Build.** (Breaking changes welcome.)
 1. When a bare field name is carried by more than one of the node type's facets, the
    view prints it qualified (`size.w`, `group_clip.w`), and an edit that writes it
@@ -218,6 +221,10 @@ message straight after it. The model noticed and said a model imitating its hist
 **Where.** `src-ui/model/conversation.ts`, `boundedHistory`: last 12 messages, each
 `content.slice(0, Math.min(8000, remaining))`, 48,000 characters in all.
 
+**Still open (checked 2026-11-30 at `e29864f3`).** No commit has touched
+`conversation.ts` since 11-25. The 11-30 session never hit it only because every
+message stayed under 8,000 characters (the largest was 2,467).
+
 **Build.** Never cut inside an `<edit>`/`<revise>` block or mid-line. Replace a long
 edit in history with an explicit marker carrying its outcome, e.g.
 `<edit elided="1 group, 64 ports, 32 equations" applied="v9"/>`, and keep the prose
@@ -243,7 +250,15 @@ harness. (d) Its suggestion: the target composition in full, others as one-line
 summaries, `<look expand>` on demand.
 
 **Verify first.** Measure the view for the `?demo` scope today (characters per
-section) and check what the EN work already scoped. This is the `compute what is
+section) and check what the EN work already scoped.
+
+**Still open (checked 2026-11-30 at `e29864f3`).** Every turn still sends the model
+view plus the whole document, unscoped (`src-ui/model/agent.ts:85` and `:89`,
+`api.view({ fidelity: 'full', omit_defaults: true })`). Since 11-25, `view.rs` only
+gained `<look connections>` (EN-14) and model nodes read from the model root (EN-18);
+neither scopes the per-turn view. On 11-25 that view was 316,000–351,000 characters
+a call; on 11-30 it was 3,000–5,000, but only because that scope held one small
+mock-up, not because anything was scoped. This is the `compute what is
 asked` principle applied to the model's read.
 
 **Build.** One printing of each entity. A linked instance shows only args that differ
@@ -260,7 +275,8 @@ agent tests still pass.
 
 **Build.** In what the view shows (never in stored values): round to a fixed number of
 significant digits; show values within the solver's tolerance as `0`; simplify units
-to a named derived unit where one matches (`units.rs`). An edit that writes back a
+to a named derived unit where one matches (`units.rs`). **Float noise still open
+(checked 2026-11-30):** the 11-30 view printed `x="73.40124325987631"`. An edit that writes back a
 rounded number is fine; the stored value is what the user set.
 
 ## `AF-13` A problem digest at the top of the view

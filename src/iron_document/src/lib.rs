@@ -3840,7 +3840,9 @@ impl StoreCore {
             // its variables, so a solve leads on to what reads them.
             let mut reached: BTreeSet<demand::Unit> = touched.clone();
             let seeds = nodes.iter().copied().chain(vd.created.iter().chain(&vd.removed).map(|c| c.0)).chain(vd.moved.iter().map(|m| m.0)).chain(vd.facet_shaped.iter().copied()).chain(vd.slots.iter().map(|l| l.node));
-            let mut stack: Vec<graph::CellId> = seeds.flat_map(|n| self.reactive.readers_of_node(n)).collect();
+            // The cells it rewired too (a reader of a deleted `@name`
+            // provider now reads the next one).
+            let mut stack: Vec<graph::CellId> = seeds.flat_map(|n| self.reactive.readers_of_node(n)).chain(self.reactive.edge_changed()).collect();
             let mut seen: BTreeSet<graph::CellId> = BTreeSet::new();
             while let Some(c) = stack.pop() {
                 if !seen.insert(c) {
@@ -3855,6 +3857,11 @@ impl StoreCore {
                     stack.extend(self.reactive.readers_of_leaf(l));
                 }
             }
+            // And unit by unit from what it touched and the cone reached:
+            // a read the transaction rewired is gone from the cone's links
+            // but not from the unit graph.
+            let by_unit = self.owner_index.reached_from(reached.iter().copied().filter(|&u| u != demand::Unit::Shared));
+            reached.extend(by_unit);
             wake.extend(held.iter().copied().filter(|o| !demand.contains(o) && reached.contains(o)));
         }
         wake.remove(&demand::Unit::Shared);
@@ -3864,9 +3871,11 @@ impl StoreCore {
         // Awake through `post_apply`, so a solve there that feeds them (a
         // shown pin's pose read by a variable a hidden pin depends on) runs
         // them too; `rest_reached` rests them after.
+        // What they read wakes with them: a resting page between the edit
+        // and the cluster, holding none of its own, relays the value.
         let cells: Vec<graph::CellId> = wake.into_iter().flat_map(|o| self.cells_of_owner(o)).collect();
-        self.reached.extend(cells.iter().copied());
-        self.reactive.wake_cells(Tree::of(&self.docs), cells);
+        let taken = self.reactive.wake_held(Tree::of(&self.docs), cells);
+        self.reached.extend(taken);
     }
 
     /// Rest again what `solve_reached_clusters` woke, once the

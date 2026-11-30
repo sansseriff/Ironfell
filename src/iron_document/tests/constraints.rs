@@ -1231,3 +1231,161 @@ fn moving_a_shared_input_into_a_page_solves_a_hidden_cluster() {
     let x = path("transform2d.x");
     assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
 }
+
+/// EN-18 step 5 (council round 4, Opus): the value reaches the hidden pin
+/// through a second hidden page that holds no cluster; it wakes with the
+/// pin's page, so the pin solves against the new value.
+#[test]
+fn a_hidden_page_relaying_to_a_hidden_cluster_wakes_with_it() {
+    let mut store = Store::new();
+    let plan = iron_document::edit::plan(&store, r#"<edit>
+      <let id="$input" value="0"/>
+      <composition id="$a" name="a" dims="2d"><rect x="0" y="0" w="1" h="1"/></composition>
+      <composition id="$d" name="d" dims="2d"><rect id="$rd" x="{= $input}" y="0" w="5" h="5"/></composition>
+      <composition id="$b" name="b" dims="2d">
+        <group id="$gb" x="{= $rd.transform2d.x}"><rect id="$rb" x="15" w="5" h="5"/></group>
+        <constraint id="$pb" kind="pin" value="0"/>
+      </composition>
+    </edit>"#, None).unwrap_or_else(|e| panic!("{}", e.message()));
+    let n = plan.aliases;
+    let mut link = constrains(store.authored().next_relation_ids(1)[0], n["$pb"], n["$rb"], "a");
+    if let Op::Link { rel } = &mut link {
+        rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+    }
+    store.apply(tx("setup", plan.ops.into_iter().chain([link]).collect())).unwrap_or_else(|e| panic!("{e:?}"));
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    store.apply(tx("move", vec![Op::Set { id: n["$input"], path: path("let.value"), slot: num(10.0) }])).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(store.tree().leaf(n["$rb"], path("transform2d.x")).and_then(Slot::constant), Some(&Value::Number(5.0)));
+}
+
+/// EN-18 step 5 (council round 4, Sol): a shared count removes a shown repeat item a hidden pin reads through `deref`; the edit solves the pin.
+#[test]
+fn removing_a_repeat_item_moves_a_hidden_pin() {
+    for observe_all in [true, false] {
+        let mut store = Store::new();
+        let plan = iron_document::edit::plan(&store, r#"<edit>
+          <let id="$count" value="2"/>
+          <composition id="$a" name="a" dims="2d">
+            <group id="$repeat" repeat.count="{= $count}"><rect id="$item" x="0" w="5" h="5"/></group>
+          </composition>
+          <composition id="$b" name="b" dims="2d">
+            <group id="$g" x="0"><rect id="$r" x="15" w="5" h="5"/></group>
+            <constraint id="$p" kind="pin" value="0"/>
+          </composition>
+        </edit>"#, None).unwrap_or_else(|e| panic!("{}", e.message()));
+        let n = plan.aliases;
+        let mut link = constrains(store.authored().next_relation_id(), n["$p"], n["$r"], "a");
+        if let Op::Link { rel } = &mut link {
+            rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+        }
+        let item = NodeId::item(n["$repeat"], "1", n["$item"]).unwrap();
+        let x = path("transform2d.x");
+        let direct = |id| Op::Set { id, path: x, slot: bind(&format!("deref({item}, 'transform2d.x', 10)")) };
+        store.apply(tx("setup", plan.ops.into_iter().chain([link]).collect())).unwrap();
+        assert!(store.tree().is_live(item));
+        store.apply(tx("depend on item", vec![direct(n["$g"])])).unwrap();
+        store.set_observe_all(observe_all);
+        store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+        assert_eq!(store.resolved(n["$g"], x), Some(Value::Number(0.0)));
+        store.apply(tx("remove item", vec![Op::Set { id: n["$count"], path: path("let.value"), slot: num(1.0) }])).unwrap();
+        assert!(!store.tree().is_live(item));
+        assert_eq!(store.tree().leaf(n["$r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+    }
+}
+
+/// EN-18 step 5 (council round 4, Sol): as above, with the count on the shown page.
+#[test]
+fn removing_a_local_repeat_item_moves_a_hidden_pin() {
+    for observe_all in [true, false] {
+        let mut store = Store::new();
+        let plan = iron_document::edit::plan(&store, r#"<edit>
+          <composition id="$a" name="a" dims="2d">
+            <let id="$count" value="2"/>
+            <group id="$repeat" repeat.count="{= $count}"><rect id="$item" x="0" w="5" h="5"/></group>
+          </composition>
+          <composition id="$b" name="b" dims="2d">
+            <group id="$g" x="0"><rect id="$r" x="15" w="5" h="5"/></group>
+            <constraint id="$p" kind="pin" value="0"/>
+          </composition>
+        </edit>"#, None).unwrap_or_else(|e| panic!("{}", e.message()));
+        let n = plan.aliases;
+        let mut link = constrains(store.authored().next_relation_id(), n["$p"], n["$r"], "a");
+        if let Op::Link { rel } = &mut link {
+            rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+        }
+        let item = NodeId::item(n["$repeat"], "1", n["$item"]).unwrap();
+        let x = path("transform2d.x");
+        let direct = |id| Op::Set { id, path: x, slot: bind(&format!("deref({item}, 'transform2d.x', 10)")) };
+        store.apply(tx("setup", plan.ops.into_iter().chain([link]).collect())).unwrap();
+        assert!(store.tree().is_live(item));
+        store.apply(tx("depend on item", vec![direct(n["$g"])])).unwrap();
+        store.set_observe_all(observe_all);
+        store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+        assert_eq!(store.resolved(n["$g"], x), Some(Value::Number(0.0)));
+        store.apply(tx("remove item", vec![Op::Set { id: n["$count"], path: path("let.value"), slot: num(1.0) }])).unwrap();
+        assert!(!store.tree().is_live(item));
+        assert_eq!(store.tree().leaf(n["$r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+    }
+}
+
+/// EN-18 step 5 (council round 4, Sol): deleting the first `@origin` provider on the shown page rewires its reader; the hidden pin reading that reader is solved.
+#[test]
+fn removing_a_local_provider_moves_a_hidden_pin() {
+    for observe_all in [true, false] {
+        let mut store = Store::new();
+        let plan = iron_document::edit::plan(&store, r#"<edit>
+          <composition id="$a" name="a" dims="2d">
+          <let id="$old" name="origin" provide="yes" value="0"/>
+          <let id="$new" name="origin" provide="yes" value="10"/>
+          <let id="$middle" value="{= @origin}"/>
+          </composition>
+          <composition id="$b" name="b" dims="2d">
+            <group id="$g" x="{= $middle}"><rect id="$r" x="15" w="5" h="5"/></group>
+            <constraint id="$p" kind="pin" value="0"/>
+          </composition>
+        </edit>"#, None).unwrap_or_else(|e| panic!("{}", e.message()));
+        let n = plan.aliases;
+        let mut link = constrains(store.authored().next_relation_id(), n["$p"], n["$r"], "a");
+        if let Op::Link { rel } = &mut link {
+            rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+        }
+        store.apply(tx("setup", plan.ops.into_iter().chain([link]).collect())).unwrap();
+        store.set_observe_all(observe_all);
+        store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+        assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(0.0)));
+        store.apply(tx("remove first provider", vec![Op::Delete { id: n["$old"] }])).unwrap();
+        assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(10.0)));
+        assert_eq!(store.tree().leaf(n["$r"], path("transform2d.x")).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+    }
+}
+
+/// EN-18 step 5 (council round 4, Sol): as above, with the providers at the document's root.
+#[test]
+fn removing_a_document_provider_moves_a_hidden_pin() {
+    for observe_all in [true, false] {
+        let mut store = Store::new();
+        let plan = iron_document::edit::plan(&store, r#"<edit>
+          <let id="$old" name="origin" provide="yes" value="0"/>
+          <let id="$new" name="origin" provide="yes" value="10"/>
+          <let id="$middle" value="{= @origin}"/>
+          <composition id="$a" name="a" dims="2d"/>
+          <composition id="$b" name="b" dims="2d">
+            <group id="$g" x="{= $middle}"><rect id="$r" x="15" w="5" h="5"/></group>
+            <constraint id="$p" kind="pin" value="0"/>
+          </composition>
+        </edit>"#, None).unwrap_or_else(|e| panic!("{}", e.message()));
+        let n = plan.aliases;
+        let mut link = constrains(store.authored().next_relation_id(), n["$p"], n["$r"], "a");
+        if let Op::Link { rel } = &mut link {
+            rel.data.insert("at".to_owned(), Value::Vec2([15.0, 0.0]));
+        }
+        store.apply(tx("setup", plan.ops.into_iter().chain([link]).collect())).unwrap();
+        store.set_observe_all(observe_all);
+        store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+        assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(0.0)));
+        store.apply(tx("remove first provider", vec![Op::Delete { id: n["$old"] }])).unwrap();
+        assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(10.0)));
+        assert_eq!(store.tree().leaf(n["$r"], path("transform2d.x")).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+    }
+}

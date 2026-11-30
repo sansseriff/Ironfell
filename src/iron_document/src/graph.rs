@@ -757,6 +757,11 @@ impl Reactive {
 
     /// Drain cells whose reactive edges changed since the last take, plus
     /// whether a full `rebuild` occurred (`EN-8b`).
+    /// The cells whose reads changed since the last take, left in place.
+    pub(crate) fn edge_changed(&self) -> impl Iterator<Item = CellId> + '_ {
+        self.edge_changed_cells.iter().copied()
+    }
+
     pub(crate) fn take_edge_changes(&mut self) -> (BTreeSet<CellId>, bool) {
         (std::mem::take(&mut self.edge_changed_cells), std::mem::take(&mut self.edges_rebuilt))
     }
@@ -1227,6 +1232,19 @@ impl Reactive {
         let pulled = self.pulled.take().unwrap_or_default();
         self.rest(pulled);
         !wake.is_empty()
+    }
+
+    /// As `pull`, but what it takes stays awake: `cells` and every resting
+    /// cell they read, directly or through others, are brought up to date
+    /// and returned, for the caller to rest again (`Store::rest_reached`).
+    pub(crate) fn wake_held(&mut self, doc: Tree<'_>, cells: Vec<CellId>) -> Vec<CellId> {
+        self.pulled = Some(BTreeSet::new());
+        let (wake, _) = self.wake_taken(cells);
+        if !wake.is_empty() {
+            let dirty = self.readers(&wake);
+            self.evaluate(doc, &dirty, &wake);
+        }
+        self.pulled.take().unwrap_or_default().into_iter().collect()
     }
 
     /// Take `from` and every unneeded cell it reads, directly or through

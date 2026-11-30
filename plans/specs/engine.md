@@ -264,8 +264,11 @@ and owner-level demand reuses what `EN-8b` built.*
   library, timeline, document variables, narratives, the model's wires) is shared and always
   awake, so what it reads is awake too: a document variable reading a hidden page keeps
   that page awake (the user's rule 2, "read by something awake"). The library's steppers
-  never run. A cluster spanning units holds them together through its watcher; a
-  transaction reaching a resting cluster solves it in place (`solve_reached_clusters`). The clock-active set (`compute_active`) is the same traversal
+  never run. A cluster spanning units holds them together through its watcher. A
+  hidden page's clusters solve when it wakes, or before a save or an export
+  (`Store::solve_resting`; the user's option 2a, 2026-11-29); an edit never predicts which
+  hidden clusters it reaches. With documents served from the cloud and partly loaded
+  (`EN-11`), a page no one opens keeps its last solved pose until it is opened. The clock-active set (`compute_active`) is the same traversal
   minus the `on_demand` compositions it holds. Because demand is per owner, a hidden layout
   that has not yet claimed its leaves, a waiting producer, or a sleeping `deref` needs no
   per-edge demand rule: its owner is in demand or it is not.

@@ -757,11 +757,6 @@ impl Reactive {
 
     /// Drain cells whose reactive edges changed since the last take, plus
     /// whether a full `rebuild` occurred (`EN-8b`).
-    /// The cells whose reads changed since the last take, left in place.
-    pub(crate) fn edge_changed(&self) -> impl Iterator<Item = CellId> + '_ {
-        self.edge_changed_cells.iter().copied()
-    }
-
     pub(crate) fn take_edge_changes(&mut self) -> (BTreeSet<CellId>, bool) {
         (std::mem::take(&mut self.edge_changed_cells), std::mem::take(&mut self.edges_rebuilt))
     }
@@ -1447,23 +1442,6 @@ impl Reactive {
 
     /// The cells that read `leaf`: bindings and engine computations
     /// (`inspect`, `EN-14`).
-    /// The cells that read any leaf of `node`.
-    pub(crate) fn readers_of_node(&self, node: NodeId) -> Vec<CellId> {
-        let mut out: BTreeSet<CellId> = BTreeSet::new();
-        for (_, ds) in self.dependents.range(first_leaf(node)..).take_while(|(l, _)| l.node == node) {
-            out.extend(ds.iter().copied());
-        }
-        out.into_iter().collect()
-    }
-
-    /// The leaves cell `c` writes: a binding's own leaf, a native's outputs.
-    pub(crate) fn cell_writes(&self, c: CellId) -> Vec<Leaf> {
-        match c {
-            CellId::Leaf(l) => vec![l],
-            CellId::Native(k) => self.natives.get(&k).map(|n| n.rule.outputs().iter().copied().collect()).unwrap_or_default(),
-        }
-    }
-
     pub(crate) fn readers_of_leaf(&self, leaf: Leaf) -> Vec<CellId> {
         self.dependents.get(&leaf).map(|d| d.iter().copied().collect()).unwrap_or_default()
     }

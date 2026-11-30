@@ -630,13 +630,6 @@ pub struct StoreCore {
     /// Cells to rest or wake with their owner: they moved owner, or were
     /// made or read anew, since they were last placed.
     to_place: BTreeSet<graph::CellId>,
-    /// The owners holding constraint clusters, until clusters or owners
-    /// change: those a transaction wakes when it reaches them
-    /// (`solve_reached_clusters`, `EN-18`).
-    held_owners: Option<Vec<demand::Unit>>,
-    /// Resting cells a transaction woke to solve a cluster it reached
-    /// (`solve_reached_clusters`), rested again after its solves.
-    reached: Vec<graph::CellId>,
     /// How many live settles are running: only the outermost reconciles
     /// rest, never one nested in another's stages.
     settle_depth: u32,
@@ -819,8 +812,6 @@ impl StoreCore {
             demand: None,
             demand_dirty: false,
             to_place: self.to_place.clone(),
-            held_owners: self.held_owners.clone(),
-            reached: Vec::new(),
             settle_depth: 0,
             planning: true,
             glide_nodes: self.glide_nodes.clone(),
@@ -999,8 +990,6 @@ impl StoreCore {
             demand: None,
             demand_dirty: true,
             to_place: BTreeSet::new(),
-            held_owners: None,
-            reached: Vec::new(),
             settle_depth: 0,
             planning: false,
             glide_nodes: BTreeMap::new(),
@@ -1092,9 +1081,8 @@ impl StoreCore {
         let c = solve::assemble_clusters(entries, problems);
         self.clusters_rev = Some(rev);
         if c != self.clusters {
-            // Which units hold clusters changed (`solve_reached_clusters`).
+            // Which units a cluster ties together changed (`demand.rs`).
             self.demand_dirty = true;
-            self.held_owners = None;
             // `committed` names current clusters only: `resolve_clusters_live`
             // counts on it.
             self.committed.retain(|k| c.at.contains_key(k));
@@ -3482,11 +3470,10 @@ impl StoreCore {
         let next = if self.observe_all {
             None
         } else {
-            // Constraint clusters no longer hold their owners in demand
-            // (`EN-18`, the user's option C): a transaction that reaches one
-            // wakes and solves it in place (`solve_reached_clusters`). A
-            // cluster spanning pages holds them together through its watcher
-            // (`demand.rs`, rule 3).
+            // Constraint clusters do not hold their units in demand: a
+            // hidden page's clusters solve when it wakes, or before a save
+            // (`solve_resting`; the user's option 2a). A cluster spanning
+            // pages holds them together through its watcher (`demand.rs`).
             Some(self.decide_demand())
         };
         let (rest, wake): (Vec<demand::Unit>, Vec<demand::Unit>) = match (&self.demand, &next) {
@@ -3562,8 +3549,7 @@ impl StoreCore {
                 graph::CellId::Leaf(l) => self.clusters.names(l.node),
                 graph::CellId::Native(k) => self.clusters.names(k.node()),
             }) {
-                self.held_owners = None;
-            }
+                }
             self.demand_dirty = true;
         }
         edge_cells.extend(moved);
@@ -3735,10 +3721,7 @@ impl StoreCore {
                     }
                 }
                 self.after_transaction(tx, expanded, full_inverse, true);
-                self.solve_reached_clusters(&tx.ops, full_inverse, expanded);
-                let summary = self.post_apply(tx, copy_drivers, expanded, full_inverse);
-                self.rest_reached();
-                summary
+                self.post_apply(tx, copy_drivers, expanded, full_inverse)
             }
             SettleMode::Undo | SettleMode::Replay => {
                 self.after_transaction(tx, expanded, full_inverse, false);
@@ -3785,105 +3768,24 @@ impl StoreCore {
         self.owner_index.compute_active(doc, &self.observed_compositions(), true)
     }
 
-    /// A transaction's reach into resting pages (`EN-18`, the user's option
-    /// C): solved poses are saved (`Document::solved`, EN-12), so a cluster
-    /// whose inputs the transaction may have moved is solved in it, even on
-    /// a page no one shows. The resting owners it edited, and the resting
-    /// owners holding clusters downstream of what it touched (the cone of
-    /// cells it reaches, through solves too), are brought up to date
-    /// before `post_apply` solves, then rest again. Everything else on
-    /// those pages, colours included, stays asleep until shown.
-    fn solve_reached_clusters(&mut self, ops: &[Op], inverse: &[Op], vd: &engine::views::ViewDelta) {
+    /// Solve the clusters of the resting units that hold any (`EN-18`
+    /// step 5, the user's option 2a, 2026-11-29): a hidden page's poses are
+    /// solved when it wakes, or here, before a save. Its cells, and the
+    /// resting cells they read, wake, settle (the clusters solve live), and
+    /// rest again; the live poses are what `save` writes. Undo and an
+    /// observed store may differ from this by where the solver started.
+    pub fn solve_resting(&mut self) {
         let Some(demand) = &self.demand else { return };
         let doc = Tree::of(&self.docs);
-        let mut nodes: BTreeSet<NodeId> = BTreeSet::new();
-        for op in ops.iter().chain(inverse) {
-            match op {
-                Op::Create { id, parent, .. } => nodes.extend(std::iter::once(*id).chain(*parent)),
-                Op::Delete { id } | Op::AddFacet { id, .. } | Op::RemoveFacet { id, .. } | Op::Set { id, .. } | Op::Reorder { id, .. } => {
-                    nodes.insert(*id);
-                }
-                Op::Reparent { id, parent, .. } => nodes.extend(std::iter::once(*id).chain(*parent)),
-                Op::Link { rel } => nodes.extend([rel.from, rel.to]),
-                Op::Unlink { .. } => {}
-                Op::Solve { leaf, .. } => {
-                    nodes.insert(leaf.node);
-                }
-            }
-        }
-        let owners = |nodes: &mut dyn Iterator<Item = NodeId>| -> BTreeSet<demand::Unit> {
-            nodes.filter_map(|n| if doc.is_live(n) { Some(n) } else { n.expanded_root().filter(|&r| doc.is_live(r)) }).map(|n| self.owner_index.owner_of(doc, n)).collect()
-        };
-        // What its ops name: a page edited directly wakes (a constraint made
-        // there is assembled and solved).
-        let named = owners(&mut nodes.iter().copied());
-        // What it derived anew (a definition edit reaches every instance):
-        // those pages wake only if they hold a cluster, as pages that read
-        // what it touched.
-        let derived = owners(&mut vd.created.iter().chain(&vd.removed).map(|c| c.0).chain(vd.moved.iter().map(|m| m.0)).chain(vd.facet_shaped.iter().copied()).chain(vd.slots.iter().map(|l| l.node)));
-        let touched: BTreeSet<demand::Unit> = named.iter().chain(&derived).copied().collect();
-        if self.held_owners.is_none() {
-            let held: BTreeSet<demand::Unit> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).collect();
-            self.held_owners = Some(held.into_iter().collect());
-        }
-        let held = self.held_owners.as_deref().unwrap_or_default();
-        // A page gaining a constraint wakes, so its new cluster is
-        // assembled and solved; otherwise only pages holding clusters do.
-        let constraint_ty = TypeId::lookup("constraint").expect("registered");
-        let gains = ops.iter().any(|op| matches!(op, Op::Create { ty, .. } if *ty == constraint_ty) || matches!(op, Op::Link { rel } if rel.rel == RelKind::Constrains));
-        let mut wake: BTreeSet<demand::Unit> = if gains { named.iter().copied().filter(|o| !demand.contains(o)).collect() } else { BTreeSet::new() };
-        if held.iter().any(|o| !demand.contains(o)) {
-            // What the transaction may have moved: the cone of cells
-            // downstream of every node it names (deleted and moved ones
-            // included) and every node it derived anew, through shared
-            // nodes and pages alike. A cluster's watcher counts as writing
-            // its variables, so a solve leads on to what reads them.
-            let mut reached: BTreeSet<demand::Unit> = touched.clone();
-            let seeds = nodes.iter().copied().chain(vd.created.iter().chain(&vd.removed).map(|c| c.0)).chain(vd.moved.iter().map(|m| m.0)).chain(vd.facet_shaped.iter().copied()).chain(vd.slots.iter().map(|l| l.node));
-            // The cells it rewired too (a reader of a deleted `@name`
-            // provider now reads the next one).
-            let mut stack: Vec<graph::CellId> = seeds.flat_map(|n| self.reactive.readers_of_node(n)).chain(self.reactive.edge_changed()).collect();
-            let mut seen: BTreeSet<graph::CellId> = BTreeSet::new();
-            while let Some(c) = stack.pop() {
-                if !seen.insert(c) {
-                    continue;
-                }
-                reached.extend(self.owner_index.cell_units(doc, &self.reactive, c));
-                let writes = match c {
-                    graph::CellId::Native(graph::NativeKey::Cluster(k)) => self.clusters.at.get(&k).map(|&i| self.clusters.list[i].vars.clone()).unwrap_or_default(),
-                    _ => self.reactive.cell_writes(c),
-                };
-                for l in writes {
-                    stack.extend(self.reactive.readers_of_leaf(l));
-                }
-            }
-            // And unit by unit from what it touched and the cone reached:
-            // a read the transaction rewired is gone from the cone's links
-            // but not from the unit graph.
-            let by_unit = self.owner_index.reached_from(reached.iter().copied().filter(|&u| u != demand::Unit::Shared));
-            reached.extend(by_unit);
-            wake.extend(held.iter().copied().filter(|o| !demand.contains(o) && reached.contains(o)));
-        }
-        wake.remove(&demand::Unit::Shared);
-        if wake.is_empty() {
+        let held: BTreeSet<demand::Unit> = self.clusters.list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).filter(|&n| doc.is_live(n)).map(|n| self.owner_index.owner_of(doc, n)).filter(|u| *u != demand::Unit::Shared && !demand.contains(u)).collect();
+        if held.is_empty() {
             return;
         }
-        // Awake through `post_apply`, so a solve there that feeds them (a
-        // shown pin's pose read by a variable a hidden pin depends on) runs
-        // them too; `rest_reached` rests them after.
-        // What they read wakes with them: a resting page between the edit
-        // and the cluster, holding none of its own, relays the value.
-        let cells: Vec<graph::CellId> = wake.into_iter().flat_map(|o| self.cells_of_owner(o)).collect();
+        let cells: Vec<graph::CellId> = held.into_iter().flat_map(|o| self.cells_of_owner(o)).collect();
         let taken = self.reactive.wake_held(Tree::of(&self.docs), cells);
-        self.reached.extend(taken);
-    }
-
-    /// Rest again what `solve_reached_clusters` woke, once the
-    /// transaction's solves are done (what demand now holds stays awake).
-    fn rest_reached(&mut self) {
-        let cells = std::mem::take(&mut self.reached);
+        self.settle(SettleMode::Live { clusters: true });
         let Some(demand) = &self.demand else { return };
-        let rest: Vec<graph::CellId> = cells.into_iter().filter(|&c| self.rests(c, demand) && !self.unit_in_demand(c, demand)).collect();
+        let rest: Vec<graph::CellId> = taken.into_iter().filter(|&c| self.rests(c, demand) && !self.unit_in_demand(c, demand)).collect();
         self.reactive.rest(rest);
     }
 
@@ -6337,8 +6239,25 @@ impl StoreCore {
         self.current(|s| s.view(q))
     }
 
+    /// The document as saved, with the poses the solver holds live (a
+    /// woken hidden page's, or one `solve_resting` solved: a host saves
+    /// after it) written into it.
     pub fn save(&self) -> String {
-        serial::save(&self.docs.authored)
+        let preview = self.reactive.live_solve_preview();
+        if preview.is_empty() || self.gesture.is_some() {
+            return serial::save(&self.docs.authored);
+        }
+        let mut doc = self.docs.authored.clone();
+        // As a transaction writes them: a derived copy's pose in the
+        // solved layer, an authored node's as its value.
+        for (leaf, v) in preview {
+            if leaf.node.is_expanded() {
+                doc.set_solve(*leaf, Some(Slot::Const(v.clone())));
+            } else {
+                let _ = doc.set_leaf(leaf.node, leaf.path, Slot::Const(v.clone()));
+            }
+        }
+        serial::save(&doc)
     }
 
     /// A store over a loaded document, with empty history.

@@ -177,9 +177,13 @@ fn map_key_str_to_bevy_key(key_str: &str) -> Option<(BevyKeyCode, Key)> {
 }
 
 pub fn document_save(app: &mut WorkerApp) -> String {
-    app.world()
-        .get_resource::<crate::document_bridge::DocumentStore>()
-        .map(|s| s.0.save())
+    // Hidden pages' clusters are solved before a save (`EN-18` step 5).
+    app.world_mut()
+        .get_resource_mut::<crate::document_bridge::DocumentStore>()
+        .map(|mut s| {
+            s.0.solve_resting();
+            s.0.save()
+        })
         .unwrap_or_default()
 }
 
@@ -1274,6 +1278,8 @@ pub fn document_export_svg(app: &mut WorkerApp, scope: String) -> String {
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else {
         return serde_json::json!({"ok": false, "error": "no document"}).to_string();
     };
+    // Hidden pages' clusters solve first, as before a save (`EN-18` step 5).
+    store.0.solve_resting();
     let doc = store.0.tree();
     let name_of = |c: iron_document::NodeId| doc.get::<iron_document::facet::Name>(c).and_then(|n| n.text.constant().and_then(|v| v.as_str().map(str::to_owned)));
     let scope = if scope == "selection" {

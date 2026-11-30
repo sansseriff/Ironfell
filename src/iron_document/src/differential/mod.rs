@@ -395,6 +395,10 @@ impl Store {
         self.call("pin_state", |s| s.pin_state(pin.clone()))
     }
 
+    pub fn solve_resting(&mut self) {
+        self.call("solve_resting", |s| s.solve_resting())
+    }
+
     pub fn set_timeline_focus(&mut self, composition: Option<NodeId>) {
         self.call("set_timeline_focus", |s| s.set_timeline_focus(composition))
     }

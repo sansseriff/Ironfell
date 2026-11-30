@@ -622,6 +622,14 @@ fn a_drag_in_one_cluster_solves_no_other() {
     assert_chain_holds(&p);
 }
 
+/// A leaf's pose as the saved file holds it (EN-18 step 5, option 2a: a
+/// hidden page's clusters are solved when it wakes or before a save,
+/// `Store::solve_resting`, not by the edit that moved their inputs).
+fn saved_pose(store: &Store, node: NodeId, leaf: LeafPath) -> Option<Value> {
+    let back = Store::load(&store.save()).unwrap_or_else(|e| panic!("{e}"));
+    back.tree().leaf(node, leaf).and_then(Slot::constant).cloned()
+}
+
 fn constrains(id: RelationId, from: NodeId, to: NodeId, role: &str) -> Op {
     let mut data = std::collections::BTreeMap::new();
     data.insert("role".to_owned(), Value::Str(role.into()));
@@ -711,7 +719,8 @@ fn a_shared_chain_reaching_a_hidden_cluster_solves_it_in_the_edit() {
     store.observe(Interest::Region { composition: a, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     store.apply(tx("move", vec![Op::Set { id: input, path: path("let.value"), slot: num(10.0) }])).unwrap();
     let x = path("transform2d.x");
-    assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
+    store.solve_resting();
+    assert_eq!(saved_pose(&store, n["r"], x), Some(Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
 }
 
 /// EN-18 step 5 (council round 2, Sol): the chain starts on the shown page,
@@ -744,7 +753,8 @@ fn a_chain_from_a_page_through_a_shared_variable_solves_a_hidden_cluster() {
     store.observe(Interest::Region { composition: a, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     store.apply(tx("move", vec![Op::Set { id: input, path: path("let.value"), slot: num(10.0) }])).unwrap();
     let x = path("transform2d.x");
-    assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
+    store.solve_resting();
+    assert_eq!(saved_pose(&store, n["r"], x), Some(Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
 }
 
 /// As above, with each operand in a wrapper group and the wrappers swapped
@@ -1163,7 +1173,8 @@ fn deleting_a_shared_input_solves_a_hidden_cluster() {
     store.apply(tx("move", vec![Op::Delete { id: input }])).unwrap();
     assert_eq!(store.resolved(middle, path("let.value")), Some(Value::Number(10.0)));
     let x = path("transform2d.x");
-    assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
+    store.solve_resting();
+    assert_eq!(saved_pose(&store, n["r"], x), Some(Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
 }
 
 /// EN-18 step 5 (council round 3, Sol): a shown pin's solve writes what a document variable reads, which a hidden pin depends on; the walk follows the solve.
@@ -1198,7 +1209,8 @@ fn a_solve_feeding_a_shared_variable_solves_the_next_hidden_cluster() {
     assert_eq!(store.tree().leaf(n["$rb"], x).and_then(Slot::constant), Some(&Value::Number(0.0)));
     store.apply(tx("move", vec![Op::Set { id: n["$input"], path: path("let.value"), slot: num(10.0) }])).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(store.tree().leaf(n["$ra"], x).and_then(Slot::constant), Some(&Value::Number(5.0)));
-    assert_eq!(store.tree().leaf(n["$rb"], x).and_then(Slot::constant), Some(&Value::Number(10.0)));
+    store.solve_resting();
+    assert_eq!(saved_pose(&store, n["$rb"], x), Some(Value::Number(10.0)));
 }
 
 /// EN-18 step 5 (council round 3, Sol): a document variable moved into a page and changed in one edit still reaches the hidden pin.
@@ -1229,7 +1241,8 @@ fn moving_a_shared_input_into_a_page_solves_a_hidden_cluster() {
     store.observe(Interest::Region { composition: a, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     store.apply(tx("move", vec![Op::Reparent { id: input, parent: Some(a), order: OrderKey::first() }, Op::Set { id: input, path: path("let.value"), slot: num(10.0) }])).unwrap();
     let x = path("transform2d.x");
-    assert_eq!(store.tree().leaf(n["r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
+    store.solve_resting();
+    assert_eq!(saved_pose(&store, n["r"], x), Some(Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
 }
 
 /// EN-18 step 5 (council round 4, Opus): the value reaches the hidden pin
@@ -1256,7 +1269,8 @@ fn a_hidden_page_relaying_to_a_hidden_cluster_wakes_with_it() {
     store.set_observe_all(false);
     store.observe(Interest::Region { composition: n["$a"], rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     store.apply(tx("move", vec![Op::Set { id: n["$input"], path: path("let.value"), slot: num(10.0) }])).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(store.tree().leaf(n["$rb"], path("transform2d.x")).and_then(Slot::constant), Some(&Value::Number(5.0)));
+    store.solve_resting();
+    assert_eq!(saved_pose(&store, n["$rb"], path("transform2d.x")), Some(Value::Number(5.0)));
 }
 
 /// EN-18 step 5 (council round 4, Sol): a shared count removes a shown repeat item a hidden pin reads through `deref`; the edit solves the pin.
@@ -1290,7 +1304,8 @@ fn removing_a_repeat_item_moves_a_hidden_pin() {
         assert_eq!(store.resolved(n["$g"], x), Some(Value::Number(0.0)));
         store.apply(tx("remove item", vec![Op::Set { id: n["$count"], path: path("let.value"), slot: num(1.0) }])).unwrap();
         assert!(!store.tree().is_live(item));
-        assert_eq!(store.tree().leaf(n["$r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+        store.solve_resting();
+        assert_eq!(saved_pose(&store, n["$r"], x), Some(Value::Number(5.0)), "observe_all={observe_all}");
     }
 }
 
@@ -1325,7 +1340,8 @@ fn removing_a_local_repeat_item_moves_a_hidden_pin() {
         assert_eq!(store.resolved(n["$g"], x), Some(Value::Number(0.0)));
         store.apply(tx("remove item", vec![Op::Set { id: n["$count"], path: path("let.value"), slot: num(1.0) }])).unwrap();
         assert!(!store.tree().is_live(item));
-        assert_eq!(store.tree().leaf(n["$r"], x).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+        store.solve_resting();
+        assert_eq!(saved_pose(&store, n["$r"], x), Some(Value::Number(5.0)), "observe_all={observe_all}");
     }
 }
 
@@ -1356,7 +1372,8 @@ fn removing_a_local_provider_moves_a_hidden_pin() {
         assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(0.0)));
         store.apply(tx("remove first provider", vec![Op::Delete { id: n["$old"] }])).unwrap();
         assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(10.0)));
-        assert_eq!(store.tree().leaf(n["$r"], path("transform2d.x")).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+        store.solve_resting();
+        assert_eq!(saved_pose(&store, n["$r"], path("transform2d.x")), Some(Value::Number(5.0)), "observe_all={observe_all}");
     }
 }
 
@@ -1386,6 +1403,7 @@ fn removing_a_document_provider_moves_a_hidden_pin() {
         assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(0.0)));
         store.apply(tx("remove first provider", vec![Op::Delete { id: n["$old"] }])).unwrap();
         assert_eq!(store.resolved(n["$middle"], path("let.value")), Some(Value::Number(10.0)));
-        assert_eq!(store.tree().leaf(n["$r"], path("transform2d.x")).and_then(Slot::constant), Some(&Value::Number(5.0)), "observe_all={observe_all}");
+        store.solve_resting();
+        assert_eq!(saved_pose(&store, n["$r"], path("transform2d.x")), Some(Value::Number(5.0)), "observe_all={observe_all}");
     }
 }

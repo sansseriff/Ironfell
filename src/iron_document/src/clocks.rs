@@ -257,11 +257,6 @@ pub(crate) struct OwnerIndex {
     /// `reader_owner -> { src_owner -> count }`. If `reader_owner` is active,
     /// every `src_owner` it reads must also be active.
     read_by: BTreeMap<Unit, BTreeMap<Unit, usize>>,
-    /// The same reads the other way, `src -> { reader -> count }`: which
-    /// units an edit to `src` may reach (`solve_reached_clusters`). Unlike
-    /// the graph's reader links, it still holds a read a transaction
-    /// rewired (a deleted repeat item, a removed `@name` provider).
-    readers_of: BTreeMap<Unit, BTreeMap<Unit, usize>>,
 }
 
 fn move_member(by_owner: &mut BTreeMap<Unit, BTreeSet<NodeId>>, of: &mut HashMap<NodeId, Unit>, n: NodeId, to: Option<Unit>) {
@@ -519,24 +514,10 @@ impl OwnerIndex {
         self.clip_targets.get(&clip).is_some_and(|owners| owners.keys().any(|o| active.contains(o)))
     }
 
-    /// The units that read `srcs`, directly or through others that do, and
-    /// `srcs` themselves.
-    pub(crate) fn reached_from(&self, srcs: impl IntoIterator<Item = Unit>) -> BTreeSet<Unit> {
-        let mut seen: BTreeSet<Unit> = BTreeSet::new();
-        let mut stack: Vec<Unit> = srcs.into_iter().collect();
-        while let Some(o) = stack.pop() {
-            if seen.insert(o) {
-                stack.extend(self.readers_of.get(&o).into_iter().flat_map(|m| m.keys().copied()));
-            }
-        }
-        seen
-    }
-
     /// Rebuild `cell_cross_edges` and `read_by` from scratch (only on `load` / `Reactive::rebuild`).
     pub(crate) fn rebuild_cross_reads(&mut self, doc: Tree<'_>, reactive: &Reactive) {
         self.cell_cross_edges.clear();
         self.read_by.clear();
-        self.readers_of.clear();
         let all_cells = reactive.all_cell_ids();
         for c in all_cells {
             self.reconcile_cell_cross_edges(doc, reactive, c);
@@ -564,17 +545,6 @@ impl OwnerIndex {
         let mut topology_changed = false;
         if let Some(old) = self.cell_cross_edges.remove(&cell) {
             for (reader, src) in old {
-                if let Some(readers) = self.readers_of.get_mut(&src)
-                    && let Some(cnt) = readers.get_mut(&reader)
-                {
-                    *cnt -= 1;
-                    if *cnt == 0 {
-                        readers.remove(&reader);
-                        if readers.is_empty() {
-                            self.readers_of.remove(&src);
-                        }
-                    }
-                }
                 if let Some(srcs) = self.read_by.get_mut(&reader) {
                     if let Some(cnt) = srcs.get_mut(&src) {
                         *cnt -= 1;
@@ -615,7 +585,6 @@ impl OwnerIndex {
             new_edges.sort_unstable();
             new_edges.dedup();
             for &(reader, src) in &new_edges {
-                *self.readers_of.entry(src).or_default().entry(reader).or_insert(0) += 1;
                 let cnt = self.read_by.entry(reader).or_default().entry(src).or_insert(0);
                 *cnt += 1;
                 if *cnt == 1 {

@@ -14,9 +14,12 @@
 //! 3. **A computation is awake if any unit it writes into is awake**; one
 //!    that writes nothing of its own (a constraint cluster's watcher)
 //!    counts the units it reads, so a cluster spanning pages holds them
-//!    together. An edit wakes what it changes and the units whose clusters
-//!    it reaches (through shared nodes too, `solve_reached_clusters`),
-//!    solves them, then everything rests again.
+//!    together.
+//! 4. **A hidden page's constraints solve when it wakes** (shown, or read
+//!    by something awake), and before a save or an export
+//!    (`Store::solve_resting`; the user's option 2a, 2026-11-29). An edit
+//!    never predicts which hidden clusters it reaches. A woken page's poses
+//!    are written by the next transaction, as any live solve is.
 
 use crate::id::NodeId;
 

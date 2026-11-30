@@ -1,6 +1,7 @@
 # Structure sharing for edit plans (`EN-18b`, part 2)
 
-**Status:** proposed 2026-11-29, for the user to check before any code. The user chose
+**Status:** proposed 2026-11-29; **revised 2026-11-30 after a council review** (Opus
+6/10, Sol 7/10, Neon 5.5/10; §8). For the user to check before any code. The user chose
 structure sharing over running the plan on the live store and rolling it back.
 
 ## 1. What the copy is for
@@ -85,26 +86,70 @@ not build it.
 | `rpds` 1.2 | MIT | red-black tree (binary) | Familiar API with in-place `insert_mut`/`remove_mut`; deeper trees, so slower reads |
 | `imbl` 7.0 | MPL-2.0 | B-tree of chunks | The most `BTreeMap`-like and the most used; MPL is file-level copyleft (it applies to the crate's own files, not to Iron), but it is a license to agree to |
 
-## 6. Plan (if the user agrees)
+## 6. Plan (revised after the council)
 
-1. **Spike, about a day, nothing merged:** swap `cells_by_key` and `nodes` (the two
-   biggest) to each of two candidates; measure the clone at +0 and +6, the probe's
-   rows, the live store's per-frame and per-edit cost (`document_scaling_time`), load of
-   the large SVG import, and the differential suite's time. Report and pick one.
-2. **The graph:** the five maps plus `unneeded`, through one adapter module. Probe and
-   timings.
-3. **The document and `ScopedIndexes`:** nodes, facets, relations, children and the
-   indexes (persistent inner sets). The journal stays as it is; its helpers become
-   generic over the map type.
-4. **The rest of the clone** (~1.5 ms at +6): the per-root makers hold each root's
-   value behind an `Arc`, so cloning copies one pointer per page.
-5. **Exit:** the probe's `edit plan`, `place instance` and `let made` rows flat (no
-   accepted rows left but save and the canaries); `document_scaling_time`'s edit plan
-   at +6 within 1.2× of +0; frame and edit costs on the live store within 1.2× of
-   today; every suite and the smoke pass.
+Each step is measured before the next is started; the work stops at whichever step
+meets the budget.
 
-Stop and check in if: the spike shows live reads or load more than 1.2× slower with
-no way around it; or the net passes +1,000 lines.
+**Budget (the exit):** an edit plan at +6 copies within **5 ms** (`document_scaling_time`,
+release), and the live store no slower (below). The probe's bytes and allocation rows
+for plans are then re-accepted with their new numbers. The earlier exit ("no accepted
+rows") is dropped: every field `scratch()` clones grows those counts, so meeting it
+meant converting some 50 more fields one at a time. That was the main scope-creep risk
+all three reviewers found.
+
+0. **Remove the repeated clones (no new dependency, ~30–100 lines).**
+   - `<place>` and `<make-component>` inside an `<edit>` run on the planner's own
+     scratch, not a second clone of the live store replaying the edit so far
+     (`compose_els(self.store, …)`, `edit.rs` ~613, `compose.rs` ~81).
+   - `<circuit>` passes its scratch to `wire_between` instead of `wire_between` cloning
+     it once per wire (`parts.rs` ~1146, ~1281); `wire_between` clones only when it
+     splits a wire.
+   - The scratch does not clone what a plan never uses, each one checked by reading
+     its uses first (candidates the council named: `geometry`, `observers`, `advanced`).
+   - Re-measure, per field, at +0 and +6.
+1. **Cheap baseline (no new dependency, ~100 lines).** Keep the standard maps but put
+   their large values behind an `Arc` (`BoundNode`'s fixed part, the per-leaf sets),
+   so a clone copies tree nodes and bumps counts instead of rebuilding every set; and
+   put cold substructures the scratch rarely writes behind `Arc::make_mut`. No change
+   to how the live store reads. Measure; stop here if within budget.
+2. **Only if still over budget: persistent maps for the graph's largest maps.** `imbl`
+   if the user accepts MPL-2.0 (the only candidate whose API fits without rewriting
+   call sites: `rpds` lacks `entry` and returns no old values, `immutable-chunkmap`
+   lacks `get_mut`); values behind an `Arc` (a shared write copies a 16–64-entry
+   chunk, values included); `Counted` given the same counting methods for the new type,
+   with a test that the counts still move. Inside `graph.rs`, `work.rs` and the few
+   signatures that name the types (`read_with`, `resting_state`).
+3. **The document and `ScopedIndexes`: not in this work.** Only after a user check-in,
+   if the graph alone misses the budget; else left for `EN-11`, whose page-level
+   loading shrinks the copy anyway. The per-root makers' `Arc` (the old step 4) is cut.
+
+**Measured at each step**, native and wasm: `document_scaling_time` (+0, +6, p50 and
+p95), `playback_time` with `FOURIER_CLIP=1` (a 60 Hz frame of reads and stamps),
+`load_demo_time` and the large SVG import (load and rebuild), and
+`instance_cost::memory_per_meter` and `expanded_instances_cost`. Not the differential
+suite's time: its journal shadow clones the document every transaction, so it moves
+for reasons unrelated to production.
+
+**Stop and check in if:**
+- a step passes **+300 net lines**;
+- edits spread beyond signatures outside `graph.rs`, `work.rs`, `lib.rs`'s `scratch()`,
+  `edit.rs`, `compose.rs` and `parts.rs`;
+- a live frame, edit, load or rebuild gets **more than 1.1× slower** (wasm), or memory
+  per meter more than 1.15×;
+- step 2 would need persistent sets nested inside persistent maps;
+- no crate is acceptable: writing our own map (option B) needs the user's sign-off,
+  never a drift into it.
+
+**Bugs this guards against** (the council's ranking): the live store slowing with no
+test noticing (the measurements above); `Counted` silently counting nothing through
+`Deref`, which the probe would read as a pass (the count test); set `insert` and
+`remove` returning the opposite sense in `imbl` (`Option`, not `bool`), and empty-key
+handling that differs between the document (kept, journaled) and the graph (pruned):
+explicit helpers with `BTreeSet`'s meaning; missed invalidation (a test where a plan
+changes a structural key, reads a resting derived item, and leaves the live store
+unchanged after the plan and after a refusal). The journal shadow, `check_invariants`
+and `IRON_OWNER_CHECK` already catch most rollback and index slips.
 
 ## 7. What it leaves for later
 
@@ -112,3 +157,15 @@ no way around it; or the net passes +1,000 lines.
   copy shrinks with it. Sharing makes the copy independent of that.
 - Option C's page shards may still be the right storage for `EN-11`; A does not rule
   it out, since the maps' types live in one adapter module.
+
+## 8. Council review (2026-11-30)
+
+| Member | Score | Scope creep | Main points |
+|---|---|---|---|
+| Claude Opus 5.5 | 6/10 (7.5–8 with changes) | medium: low if graph only, high with the old exit | The exit needed every cloned field converted; cut the makers step, make the document conditional; repeated clones in `<circuit>` (once per wire) and `<place>`; an `Arc`-values baseline first; `imbl` for the graph; live slowdown is the real risk, correctness low |
+| GPT Sol 6.2 | 7/10 | medium | Approve a graph-only spike; measure clone, first write and drop, p95 and dense scenes; `Counted` can silently stop counting; keep the journal records; a test that a plan leaves the live store unchanged |
+| Gemini 4 Neon | 5.5/10 | high as written | The exit's 24-allocation slack forces converting 50+ maps; chunk copy-on-write clones fat values; small persistent sets cost memory; `imbl` set polarity; `ScopedIndexes::check_invariants` misses three indexes; step 0 first and the MPL decision before the spike |
+
+All three: do the cheap fixes first, exit on a time budget, convert the graph only, and
+stop before the document. All three found the plan's direction sound and its exit
+condition the cause of the creep.

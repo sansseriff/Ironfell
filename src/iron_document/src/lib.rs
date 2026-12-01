@@ -3792,6 +3792,13 @@ impl StoreCore {
     /// resting cells they read, wake, settle (the clusters solve live), and
     /// rest again; the live poses are what `save` writes. Undo and an
     /// observed store may differ from this by where the solver started.
+    /// Whether `entity`'s own clock runs: shown somewhere, read by what is,
+    /// or set to run (engine spec §4.1). Everything is awake while observing
+    /// all (the Entities panel, `EN-21`).
+    pub fn entity_awake(&self, entity: NodeId) -> bool {
+        self.observe_all || self.active_owners.contains(&demand::Unit::Entity(entity))
+    }
+
     pub fn solve_resting(&mut self) {
         let Some(demand) = &self.demand else { return };
         let doc = Tree::of(&self.docs);

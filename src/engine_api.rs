@@ -3153,6 +3153,51 @@ pub fn state_key(app: &mut WorkerApp, key: String) -> String {
     result.unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error})).to_string()
 }
 
+/// The Entities panel's list (`EN-21`): every entity under the model root,
+/// with its definition, the pages that picture it (none: pictured nowhere)
+/// and whether it is awake. `{"ok", "entities": [{"id", "name",
+/// "definition": {"id", "name"} | null, "pages": [{"id", "name", "figure",
+/// "figures"}] (each page once, with its first figure and how many),
+/// "awake"}]}`. Reads the model root and each entity's figures only.
+pub fn document_entities(app: &mut WorkerApp) -> String {
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else {
+        return serde_json::json!({"ok": false, "error": "document bridge not installed"}).to_string();
+    };
+    let doc = store.0.tree();
+    let name = |id: iron_document::NodeId| doc.get::<iron_document::facet::Name>(id).and_then(|n| n.text.constant()).and_then(|v| v.as_str().map(str::to_owned));
+    let Some(model) = iron_document::composition::model_root(doc) else {
+        return serde_json::json!({"ok": true, "entities": []}).to_string();
+    };
+    let entity_ty = iron_document::TypeId::lookup("entity").expect("registered");
+    let entities: Vec<serde_json::Value> = doc
+        .nodes_of_type_in(model, entity_ty)
+        .into_iter()
+        .filter(|&e| doc.is_live(e) && !e.is_expanded())
+        .map(|e| {
+            let def = iron_document::expand::linked_definition(doc, e)
+                .or_else(|| doc.get::<iron_document::facet::Instance>(e).and_then(|i| i.def.constant()).and_then(|v| v.as_ref()));
+            // One per page, its first figure there; how many figures it has.
+            let mut pages: Vec<(iron_document::NodeId, iron_document::NodeId, usize)> = Vec::new();
+            for f in iron_document::composition::figures_of(doc, e) {
+                let Some(c) = iron_document::composition::composition_of(doc, f) else { continue };
+                match pages.iter_mut().find(|(p, _, _)| *p == c) {
+                    Some((_, _, n)) => *n += 1,
+                    None => pages.push((c, f, 1)),
+                }
+            }
+            let pages: Vec<serde_json::Value> = pages.into_iter().map(|(c, f, n)| serde_json::json!({"id": c.to_string(), "name": name(c), "figure": f.to_string(), "figures": n})).collect();
+            serde_json::json!({
+                "id": e.to_string(),
+                "name": name(e),
+                "definition": def.map(|d| serde_json::json!({"id": d.to_string(), "name": name(d)})),
+                "pages": pages,
+                "awake": store.0.entity_awake(e),
+            })
+        })
+        .collect();
+    serde_json::json!({"ok": true, "entities": entities}).to_string()
+}
+
 /// The workspace's view selector strip (panel-primitives.md): the views
 /// `std:workspace` (or a document's override of it) offers, in order.
 /// `{"ok", "strip": ["layers", "model", "composition:library", …]}`.

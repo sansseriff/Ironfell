@@ -16,6 +16,7 @@
   import Timer from "@lucide/svelte/icons/timer";
   import ChartGantt from "@lucide/svelte/icons/chart-gantt";
   import Layers from "@lucide/svelte/icons/layers";
+  import Box from "@lucide/svelte/icons/box";
   import X from "@lucide/svelte/icons/x";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Trash from "@lucide/svelte/icons/trash-2";
@@ -66,6 +67,7 @@
   const ICONS: Record<Notation, Component> = {
     composition: Shapes,
     layers: Layers,
+    entities: Box,
     markup: FileCode,
     selection: SlidersHorizontal,
     conversation: Bot,

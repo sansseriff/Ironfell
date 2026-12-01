@@ -52,6 +52,8 @@ function baseLayout(api: DockviewApi) {
   // The standard components (component-authoring.md §6): a view onto the
   // session's library composition; drag one onto a canvas to place it.
   view('library', 'Library', { source: 'library', notation: 'composition' }, { referencePanel: 'model', direction: 'within' }, { inactive: true });
+  // Every entity of the model (`EN-21`), beside Layers and Library.
+  view('entities', 'Entities', { source: 'model', notation: 'entities' }, { referencePanel: 'model', direction: 'within' }, { inactive: true });
   // The layers panel (plans/specs/layers-panel.md): the front tab on the left,
   // following the composition view used last.
   view('layers', 'Layers', { source: 'follow', notation: 'layers' }, { referencePanel: 'model', direction: 'within', index: 0 });

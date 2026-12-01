@@ -55,7 +55,7 @@ pub enum Kind {
 }
 
 /// The short names a `Views` field takes.
-pub const VIEW_NAMES: &[&str] = &["layers", "model", "library", "narratives", "inspector", "timeline", "document"];
+pub const VIEW_NAMES: &[&str] = &["layers", "entities", "model", "library", "narratives", "inspector", "timeline", "document"];
 
 /// A declared transition, parsed (`motion.placement="out 160 layout"`).
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -171,7 +171,7 @@ pub const FIELDS: &[FieldSpec] = &[
     FieldSpec { domain: "affords", name: "delete", view: false, kind: Kind::Choice, options: &["self", "subject"], doc: "what deleting it removes: itself, or what it figures (an entity, with every figure of it and the connections on its ports; a connection, with its figures) or projects (a timeline bar's clip)" },
     FieldSpec { domain: "chrome", name: "component", view: true, kind: Kind::Choice, options: &["on", "off"], doc: "whether a component instance wears its authoring chrome: the violet frame, its chip, and its input pins for linking (match=\"view\")" },
     FieldSpec { domain: "affords", name: "cursor", view: false, kind: Kind::Choice, options: &["auto", "trim-start", "trim-end"], doc: "the cursor over it, when its press does something the arrow would not say: moving where a span starts or ends (a timeline clip's first or last key; auto: what the tool shows)" },
-    FieldSpec { domain: "workspace", name: "strip", view: true, kind: Kind::Views, options: &["layers model narratives library"], doc: "the views a view selector strip offers, in order (panel-primitives.md): its icons switch which of them a panel shows (std:workspace, match=\"view\")" },
+    FieldSpec { domain: "workspace", name: "strip", view: true, kind: Kind::Views, options: &["layers entities model narratives library"], doc: "the views a view selector strip offers, in order (panel-primitives.md): its icons switch which of them a panel shows (std:workspace, match=\"view\")" },
     FieldSpec {
         domain: "keys",
         name: "commands",

@@ -565,7 +565,7 @@ fn every_field_constant_names_its_field() {
 fn the_workspace_strip_is_context_data() {
     let mut store = Store::new();
     let strip = |s: &Store| Resolver::new(s.tree(), s.contexts()).workspace_values().get(Field::STRIP).to_owned();
-    assert_eq!(strip(&store), "layers model narratives library");
+    assert_eq!(strip(&store), "layers entities model narratives library");
     let ctx = r#"<context name="std:workspace"><rule match="view" workspace.strip="model layers composition:library"/></context>"#;
     let (ops, _) = contexts::put_ops(store.tree(), ctx).unwrap();
     store.apply(tx(ops)).unwrap();

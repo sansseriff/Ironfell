@@ -7,6 +7,7 @@ import type { Component } from "svelte";
 import BookOpen from "@lucide/svelte/icons/book-open";
 import FileCode from "@lucide/svelte/icons/file-code";
 import Layers from "@lucide/svelte/icons/layers";
+import Box from "@lucide/svelte/icons/box";
 import LibraryBig from "@lucide/svelte/icons/library-big";
 import MessageSquare from "@lucide/svelte/icons/message-square";
 import PanelLeft from "@lucide/svelte/icons/panel-left";
@@ -21,13 +22,14 @@ export type StripItem = { key: string; label: string; icon: Component<any>; spec
 /** The built-ins' short names: their view spec, dock id, label and icon. */
 const BUILT_IN: Record<string, Omit<StripItem, "key">> = {
   layers: { label: "Layers", icon: Layers, spec: { source: "follow", notation: "layers" }, id: "layers" },
+  entities: { label: "Entities", icon: Box, spec: { source: "model", notation: "entities" }, id: "entities" },
   model: { label: "Model (the agent)", icon: MessageSquare, spec: { source: "document", notation: "conversation" }, id: "model" },
   library: { label: "Library", icon: LibraryBig, spec: { source: "library", notation: "composition" }, id: "library" },
   inspector: { label: "Inspector", icon: SlidersHorizontal, spec: { source: "selection", notation: "selection" }, id: "selection" },
   timeline: { label: "Timeline", icon: Clock, spec: { source: "timeline", notation: "composition" }, id: "timeline" },
   document: { label: "Document", icon: FileCode, spec: { source: "document", notation: "markup" }, id: "document" },
 };
-const ICONS: Partial<Record<Notation, Component<any>>> = { composition: Shapes, narrative: BookOpen, layers: Layers, conversation: MessageSquare, selection: SlidersHorizontal, markup: FileCode };
+const ICONS: Partial<Record<Notation, Component<any>>> = { composition: Shapes, narrative: BookOpen, layers: Layers, entities: Box, conversation: MessageSquare, selection: SlidersHorizontal, markup: FileCode };
 
 class ViewStrip {
   items: StripItem[] = $state([]);

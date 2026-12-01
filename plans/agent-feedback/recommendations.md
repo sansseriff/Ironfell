@@ -1,7 +1,7 @@
 # Agent feedback: recommendations (`AF`)
 
-Work drawn from the built-in agent's own feedback on the harness. Nothing here is
-built yet. Sources are in this folder; read [`README.md`](README.md) first, which says
+Work drawn from the built-in agent's own feedback on the harness. Built so far:
+`AF-11` (a), (c), (d), by `EN-19` (2026-11-30). Sources are in this folder; read [`README.md`](README.md) first, which says
 why each item starts with a check in code rather than taking the agent's diagnosis as
 given.
 
@@ -35,7 +35,7 @@ markup and views are welcome, so prefer the clean form over a compatible one
 | `AF-8` | Show where a leaf's value comes from (binding vs resolved token) | S | 3 |
 | `AF-9` | **Bug:** history cuts each message at 8,000 chars, mid-edit, with no marker | S | 11-25 |
 | `AF-10` | The stored turn records whether its edit applied | S | 11-25 |
-| `AF-11` | Scope the view to the request; print the model once; collapse derived instance ports | L | 11-25 |
+| `AF-11` | Scope the view to the request; print the model once; collapse derived instance ports. **Mostly done (`EN-19`, 2026-11-30):** scoped, model printed once; derived instance ports open | L | 11-25 |
 | `AF-12` | Readable values: round shown floats, snap solver residuals to 0, simplify units | S–M | 11-25 |
 | `AF-13` | A problem digest at the top of the view | S | 11-25 |
 | `AF-14` | Path geometry the model can check without a screenshot | S | 11-25 |
@@ -280,6 +280,16 @@ from the definition's defaults and outputs something reads; the rest behind `<lo
 The view chosen by the request's target composition, with other compositions summarised
 in a line each. Done when the demo view shrinks by a measured amount and the run-iron
 agent tests still pass.
+
+**Done by `EN-19` (2026-11-30, `854fac44`): (a), (c) and (d).** Each request now starts
+with the document's index (one line per root, with the library's definitions and theme
+tokens by name, and which pages are shown), then the shown pages and the selection's
+page in full; `<look scope="#id" depth="n"/>` opens anything else. The model view is no
+longer sent whole, so no entity is printed twice. On the demo the first read went from
+~317,000 characters to ~6,400; the app's first message was 4,431. Fixture agent probes
+pass; the live probes are pending (`EN-19`). **Still open: (b)**, a linked instance's
+ports and boilerplate bindings printed in full inside a shown page: show only args that
+differ from the definition's defaults and outputs something reads.
 
 ## `AF-12` Readable values
 

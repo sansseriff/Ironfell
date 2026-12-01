@@ -12,6 +12,12 @@ explain); then `AF-3` (ambiguous bare fields, raised in two sessions), `AF-10`,
 then the prompt items (`AF-6`, `AF-18`, `AF-19`) once the behaviour they describe is
 settled; then the rest. `AF-7` and `AF-15` are design questions for the user.
 
+The 2026-12-01 session adds a second theme, **how the agent works**: it can't yet
+prove that interactive behaviour works (`AF-21`, `AF-22`), and one change applied to
+many existing nodes costs hundreds of ops (`AF-25`). `AF-21` is the most valuable of
+those and builds on existing pieces; `AF-28`, `AF-27`, `AF-26`, `AF-22` and `AF-24`'s
+prompt half are each under an hour and can go any time.
+
 Principles that apply to all of them: the model's reads are computed on demand for
 what it asks, never the whole document (`compute what is asked`); breaking changes to
 markup and views are welcome, so prefer the clean form over a compatible one
@@ -39,6 +45,14 @@ markup and views are welcome, so prefer the clean form over a compatible one
 | `AF-18` | Worked edits and a "which way to build it" guide in the core prompt | S | 11-06 |
 | `AF-19` | Tell the model to send its best attempt early | XS | 11-06 |
 | `AF-20` | Reasoning effort by request kind | S | 11-06 |
+| `AF-21` | **A gesture probe:** the agent sends a test drag and reads what fired and what it wrote | M | 12-01 |
+| `AF-22` | Prompt: prove a behaviour on one instance, then roll it out; "applied" is not "works" | XS | 12-01 |
+| `AF-23` | Hit areas for thin strokes, and a way to see them | S–M (verify first) | 12-01 |
+| `AF-24` | Teach anchors for points shared across groups; add a reverse conversion if needed | S | 12-01 |
+| `AF-25` | Change many existing nodes at once: a `wrap` verb, and a keyed per-pair edit | M (design) | 12-01 |
+| `AF-26` | Direct-manipulation drags: a worked `on.x`/`on.y` example | XS | 12-01 |
+| `AF-27` | Errors that say what to do instead (`on` under a path) | XS | 12-01 |
+| `AF-28` | **Bug:** the Claude transport hides why a call failed | XS | 12-01, 11-06 |
 
 ---
 
@@ -367,3 +381,142 @@ it is not there already.
 effort, building new structure at high. Check what `src-ui/model/agent.ts` and the
 transports set today, and whether a question-only turn (no `<edit>` expected) can be
 told apart before the call.
+
+---
+
+Items from the 2026-12-01 session ([source](2026-12-01-stripline-session.md)): 21
+fuzz-button pads whose vias should swing about their clamp pads when a trace is
+dragged. The drag reportedly did nothing, and nobody, agent or harness, could say
+why.
+
+## `AF-21` A gesture probe for the agent
+
+**What the agent said.** "The initial image is the same whether the drag handler
+works or never fires." It needed: the hit node, who owned the gesture, the payload,
+which handlers fired, and each write with before and after values or why it was
+refused; and the ability to send a test drag and read the result.
+
+**What exists.** `Store::pointer_action(node, "drag", [dx, dy, x, y, delta])`
+(`src/iron_document/src/lib.rs` ~2735) previews an action's writes and returns its
+name; `listens_for` finds the listener; `cancel_gesture`/`commit_gesture` end it; the
+picture capture shows a state; `<look connections>` (EN-14) shows the static chain.
+The select tool's hit test and `control_at` (`src/bevy_app/select.rs` ~774) decide
+which node a press reaches.
+
+**Build.** A read the model can ask for, in the family of `<look>` and pictures, for
+example `<try drag="#C" at="47,300" by="20,0" steps="4"/>`: hit-test the point in
+the view (or take the node), report the chain and the listener, run the drag through
+`pointer_action` as previews, report each write (leaf, before, after, or the error),
+optionally capture a picture mid-drag, then **cancel** so nothing is applied. One
+report per try, short. Wire it in `src-ui/model/agent.ts` beside `lookView`, with the
+hit test from the engine side (it must use the same hit test as the select tool, not
+a second one). Document it in the prompt topic that covers `on` actions.
+
+**Done when.** Run against the session's trace 25 (rebuild it from the edit in the
+session file), it says either that the drag reaches `Swing via 25` and moves the
+pivot, rim and path end together, or exactly where it stops. Whatever it finds about
+the real drag becomes its own fix.
+
+## `AF-22` Prove one instance, then roll out
+
+**What the agent said.** It rolled an untested gesture out to all 21 traces, and its
+reply said the link was made when only the edit had applied. "I should have done this
+as a one-trace prototype."
+
+**Build.** Two lines in the core prompt (`src-ui/model/manifest.ts`): when building
+behaviour (actions, bindings that move things), make one instance, check it (a
+picture at a non-rest value, or `AF-21`'s try), then apply it to the rest; and say
+"applied" for what applied and "works" only for what was checked. Overlaps `AF-19`
+(send the best attempt early); write them together.
+
+## `AF-23` Hit areas for thin strokes
+
+**What the agent said.** A 1.6-unit trace has no wider hit region; asks for a hit
+area independent of drawing style, a way for an action to own its gesture, and a
+debug overlay showing hit areas.
+
+**Verify first.** Paths have `PATH_HIT = 5` of padding (`src/iron_document/src/geom.rs:228`),
+used for bounds; find whether the stroke hit test itself has a tolerance, whether it
+is in screen or document px (a zoomed-out drawing makes document px tiny), and what
+`AF-21` reports for the real trace. Ownership is probably fine already: a press on a
+node under a listener fires the action ahead of selection (`select.rs` ~774).
+
+**Build if needed.** Hit tolerance in screen px from the contexts' tolerances (as
+`slop` is), so a thin line is grabbable at any zoom; a context or facet field for a
+wider hit stroke where one shape needs it; hit areas drawn by the render inspector
+or chrome when asked. Behaviour belongs in contexts (`specs/contexts.md`,
+`specs/affordances.md`), not in new engine flags.
+
+## `AF-24` Points shared across groups: anchors
+
+**What the agent said.** The via moved by being nested in a rotating group, but the
+landing rim lived in another layer, so it re-derived the same point with
+`37*sin(rot)` and `37*(1-cos(rot))`. "A point reference that can be read in another
+group's coordinate space would remove the duplicated math."
+
+**What exists.** An `empty` with an `anchor` facet publishes its position and facing
+in composition space as `anchor.wx`/`wy`/`wrot` (`src/iron_document/src/anchor.rs`,
+`positions`). An `empty` inside the pivot group, read by the rim and the path's `d`,
+is the single source of truth the agent asked for. The prompt doesn't teach this
+outside ports.
+
+**Build.** (a) A short prompt section with that exact pattern (a point inside a moving
+group, read from another layer). (b) Check whether anything converts back into a
+reader's own space: if the rim's parent is transformed, `wx` is not its local `x`.
+If not, add one formula function rather than a new facet (e.g. `local(#reader, wx,
+wy)`), so a binding can read a point in its parent's space.
+
+## `AF-25` One change to many existing nodes
+
+**What the agent said.** "Apply this behaviour to every numbered route" became 21
+pivots, **84 reparents**, and 21 each of rim, path and handler edits on opaque ids;
+one wrong id would connect a trace to its neighbour's via and still look right at
+rest. Repeats help when drawing from scratch (keyed records, with 24 and 44 as
+exceptions) but not here: the nodes existed and their ids mattered. Applying a shared
+behaviour to existing nodes and making derived copies "are two distinct capabilities".
+
+**Build, in two steps.**
+1. **A `wrap` verb** (small, clearly worth it): `<wrap ids="#1V #1W #1X #1Y" id="$v25"
+   name="…" x="…" y="…"/>` makes a group in their common parent at their place in the
+   order and moves them in, keeping their drawn positions. 84 reparents become 21
+   wraps, and wrapping a path to hang an `on` on it (`AF-27`) becomes one op.
+2. **A keyed per-pair edit** (design; ask the user first): a template of ops written
+   once over a table of rows naming existing nodes, e.g. rows `n, pad, trace, rim`,
+   with `{n}`-style substitution, expanded in Rust (as `<edit>` is planned in
+   `markup.rs`/`edit.rs`) into ordinary ops in one transaction. Before applying, the
+   reply lists the matched rows and flags missing or duplicate ids. Weigh it against
+   leaving this to the model's own text generation: the gain is the check and the
+   short edit, not new power. Keep the XML ops as the inspectable form (the agent
+   asked for that too).
+
+## `AF-26` Direct-manipulation drags
+
+**What the agent said.** Its handler (`rot + dx / 55`) is an angle scrubber: the via
+end moves about two-thirds as far as the pointer and non-linearly. It wanted the
+segment to follow the pointer within a swing range.
+
+**What exists.** `on.x`/`on.y` give the pointer in the listening node's own space
+(the `On` facet in `facet.rs`), so `write.to="{= clamp(atan2(…), -0.4, 0.4)}"` can
+follow the pointer today. The prompt's drag example (`manifest.ts` ~442) shows only
+`dx`. **Build:** add a follow-the-pointer example (rotate about a pivot) next to it.
+
+## `AF-27` Errors that say what to do instead
+
+**What happened.** 21 × "#B (path) does not admit a on child"; the agent worked out
+the wrapper group itself. **Build:** where an `on` (or other non-drawing child) is
+refused under a shape, the error adds the fix: "wrap the path in a group and put the
+`on` there; it fires for presses on anything inside". With `AF-25`'s `wrap`, name that
+verb. Look for other `child_not_admitted` and refusal errors that have one obvious
+fix and add it the same way.
+
+## `AF-28` The Claude transport hides why a call failed (bug)
+
+**What happened.** Both Claude calls in this session ended in about 1 s with "Claude
+did not return a successful text result", no usage and no reply; the user switched to
+Codex. The same message ended two turns on 2026-11-06.
+
+**Where.** `scripts/agent-bridge/runtimes.ts:330` returns that fixed message whenever
+`message.is_error` or `result` is not a string, dropping the CLI's `subtype`, its
+`result` text and stderr. **Build:** put those in the error (and the agent log) so
+the chat says why (sign-in, rate limit, a bad flag such as the `high` effort, an
+oversized prompt). Then find this session's cause from the log.

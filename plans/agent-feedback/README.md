@@ -7,6 +7,7 @@ This folder keeps those answers and turns them into work another agent can pick 
 | File | Holds |
 |---|---|
 | [`recommendations.md`](recommendations.md) | **The work list.** Each recommendation as an `AF-n` item, with evidence, code pointers and a done check |
+| [`2026-12-01-stripline-session.md`](2026-12-01-stripline-session.md) | Source: fuzz-button pads and stripline traces, a drag that didn't work; feedback on proving behaviour and on repeated edits to existing nodes (`AF-21`–`AF-28`) |
 | [`2026-11-30-layout-session.md`](2026-11-30-layout-session.md) | Source: a panel and two cards, then auto-layout; feedback on the layout API (`AF-1`–`AF-8`) |
 | [`2026-11-25-circuit-boards-session.md`](2026-11-25-circuit-boards-session.md) | Source: two circuit boards with electrical ports; feedback on the view's size, history, markup, electrical modelling (`AF-9`–`AF-17`) |
 | [`2026-11-06-component-session.md`](2026-11-06-component-session.md) | Source: a multi-context component and why it took 14,000 tokens of thinking (`AF-18`–`AF-20`); oldest, partly addressed since |

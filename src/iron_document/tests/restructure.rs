@@ -139,3 +139,53 @@ fn reordering_providers_alone_resolves_the_name_again() {
     store.apply(tx("reorder", vec![Op::Reorder { id: b, order: OrderKey::before(&first) }])).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(store.resolved(r, path("size.w")), Some(Value::Number(2.0)));
 }
+
+/// A let renamed to the name a reader asks for provides it, and renamed
+/// away stops: a lookup by name keys on its scope's names (`Key::Names`),
+/// not on each child's name.
+#[test]
+fn renaming_a_let_into_and_out_of_a_name_resolves_it_again() {
+    let (mut store, comp) = sheet();
+    let built = markup::ops(r#"<group id="$g" name="g"><let id="$a" name="other" provide="yes" value="2"/><let id="$d" name="c" provide="default" value="1"/><rect id="$r" w="{= @c}" h="1"/></group>"#, Some(comp), OrderKey::first(), store.authored().next_id()).unwrap();
+    let (a, r) = (built.named["a"], built.named["r"]);
+    store.apply(tx("make", built.ops)).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(store.resolved(r, path("size.w")), Some(Value::Number(1.0)), "only the default provides c");
+    let rename = |n: &str| tx("rename", vec![Op::Set { id: a, path: path("name.text"), slot: Slot::Const(Value::Str(n.into())) }]);
+    store.apply(rename("c")).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(store.resolved(r, path("size.w")), Some(Value::Number(2.0)), "the renamed let provides c");
+    store.apply(rename("elsewhere")).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(store.resolved(r, path("size.w")), Some(Value::Number(1.0)), "renamed away, it no longer does");
+}
+
+/// Two of a definition's ports swap names: each argument of a detached
+/// instance (which the definition's change does not expand again) is
+/// checked against the port that now bears its name.
+#[test]
+fn swapping_port_spec_names_checks_each_argument_again() {
+    let mut store = Store::new();
+    let (_, def) = library_def(&mut store);
+    let ids = store.authored().next_ids(4);
+    let [a, b, model, e] = ids.try_into().unwrap();
+    let port = |datatype: &str| {
+        let mut p = Port::default();
+        p.kind = Slot::Const(Value::Str("value".into()));
+        p.dir = Slot::Const(Value::Enum("in".into()));
+        p.datatype = Slot::Const(Value::Str(datatype.into()));
+        p.wrap()
+    };
+    let mut args = facet::Args::default();
+    args.insert("flag", Slot::bound(Expr::parse("1 < 2").unwrap()));
+    args.insert("count", Slot::bound(Expr::parse("2 + 3").unwrap()));
+    store.apply(tx("make", vec![
+        Op::Create { id: a, ty: ty("port_spec"), parent: Some(def), order: OrderKey::first(), facets: vec![name("flag"), port("bool")] },
+        Op::Create { id: b, ty: ty("port_spec"), parent: Some(def), order: OrderKey::after(&OrderKey::first()), facets: vec![name("count"), port("number")] },
+        Op::Create { id: model, ty: ty("model"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![] },
+        Op::Create { id: e, ty: ty("entity"), parent: Some(model), order: OrderKey::first(), facets: vec![inst(def, "detached"), args.wrap()] },
+    ])).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(errs(&store).is_empty(), "{:?}", errs(&store));
+    let rename = |id: NodeId, n: &str| Op::Set { id, path: path("name.text"), slot: Slot::Const(Value::Str(n.into())) };
+    store.apply(tx("swap", vec![rename(a, "count"), rename(b, "flag")])).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(errs(&store).iter().any(|m| m.contains("expects bool")), "count is checked against the port now named count: {:?}", errs(&store));
+    store.apply(tx("swap back", vec![rename(a, "flag"), rename(b, "count")])).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(errs(&store).is_empty(), "swapped back: {:?}", errs(&store));
+}

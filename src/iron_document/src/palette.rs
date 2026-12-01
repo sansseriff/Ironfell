@@ -137,8 +137,8 @@ pub fn provided(doc: Tree<'_>, reader: NodeId, name: &str, tokens: &BTreeMap<Str
     loop {
         let mut best_yes: Option<(crate::order::OrderKey, NodeId)> = None;
         let mut best_default: Option<(crate::order::OrderKey, NodeId)> = None;
-        for c in doc.lets_in(at) {
-            if c == reader || !doc.is_live(c) || name_of(doc, c).as_deref() != Some(name) {
+        for c in doc.lets_named(at, name) {
+            if c == reader {
                 continue;
             }
             let Some(l) = doc.get::<crate::facet::Let>(c) else { continue };
@@ -182,10 +182,9 @@ pub fn provided(doc: Tree<'_>, reader: NodeId, name: &str, tokens: &BTreeMap<Str
 pub fn declared(doc: Tree<'_>, reader: NodeId, name: &str, within: NodeId) -> bool {
     let mut at = doc.node(reader).and_then(|n| n.parent);
     while let Some(p) = at {
-        let found = doc.children(p).iter().any(|&c| {
+        let found = doc.children_named(p, name).into_iter().any(|c| {
             c != reader
                 && doc.is_live(c)
-                && name_of(doc, c).as_deref() == Some(name)
                 && doc.get::<crate::facet::Let>(c).is_some_and(|l| matches!(l.provide.constant().and_then(Value::as_str), Some("yes" | "default")))
         });
         if found {

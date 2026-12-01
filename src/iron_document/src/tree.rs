@@ -529,6 +529,24 @@ impl Docs {
         let mut keys = self.authored.take_touched();
         keys.append(&mut self.views.take_touched());
         keys.append(&mut self.scoped_touched.keys);
+        // A live child renamed changes its parent's names (`Key::Names`). A
+        // node that went touched `Children`/`LetsIn` instead, and its view
+        // may be gone with it; at the top level only lets are looked up by
+        // name, so renaming a page touches no scope.
+        let doc = Tree::of(self).quiet();
+        let let_ty = TypeId::lookup("let").expect("registered");
+        let names: Vec<crate::structure::Key> = keys
+            .iter()
+            .filter_map(|k| match *k {
+                crate::structure::Key::Facet(n, FacetKind::Name) => {
+                    let node = doc.live(n)?;
+                    let parent = doc.parent_of(n);
+                    (parent.is_some() || node.ty == let_ty).then_some(crate::structure::Key::Names(parent))
+                }
+                _ => None,
+            })
+            .collect();
+        keys.extend(names);
         keys
     }
 
@@ -609,6 +627,12 @@ impl<'a> Tree<'a> {
         }
         let set = self.cyclic_embeds?;
         Some(set.contains(&id))
+    }
+
+    /// This view without its recorder: reads covered by a coarser key the
+    /// caller has noted.
+    fn quiet(self) -> Tree<'a> {
+        Tree { rec: None, ..self }
     }
 
     fn note(self, k: crate::structure::Key) {
@@ -1049,6 +1073,27 @@ impl<'a> Tree<'a> {
             .nodes_of_type(ty)
             .filter(|&id| self.top_root(id) == Some(root))
             .collect()
+    }
+
+    /// The direct live `let` children of `parent` named `name`, keyed by
+    /// `LetsIn(parent)` and `Names(parent)` alone, however many lets the
+    /// scope holds.
+    pub fn lets_named(self, parent: Option<NodeId>, name: &str) -> Vec<NodeId> {
+        self.note(crate::structure::Key::Names(parent));
+        let quiet = self.quiet();
+        self.lets_in(parent).into_iter().filter(|&c| quiet.is_live(c) && quiet.name_is(c, name)).collect()
+    }
+
+    /// The children of `parent` named `name`, keyed by `Children(parent)`
+    /// and `Names(Some(parent))` alone, however many children it has.
+    pub fn children_named(self, parent: NodeId, name: &str) -> Vec<NodeId> {
+        self.note(crate::structure::Key::Names(Some(parent)));
+        let quiet = self.quiet();
+        self.children(parent).iter().copied().filter(|&c| quiet.name_is(c, name)).collect()
+    }
+
+    fn name_is(self, id: NodeId, name: &str) -> bool {
+        self.get::<crate::facet::Name>(id).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name)
     }
 
     /// Direct live `let` children of `parent` (`None`: top-level root `let`s),

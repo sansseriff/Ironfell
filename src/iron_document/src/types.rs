@@ -364,16 +364,14 @@ mod tests {
 /// signal (the port's own, copied from its spec). The entity whose
 /// arguments `like(…)` reads comes with it.
 pub fn declared(doc: Tree<'_>, leaf: crate::expr::Leaf) -> Option<(Type, crate::id::NodeId)> {
-    use crate::facet::{FacetKind, Name, Port};
+    use crate::facet::{FacetKind, Port};
     let parse = |p: &Port| p.datatype.constant().and_then(|v| v.as_str()).filter(|t| !t.trim().is_empty()).and_then(|t| Type::parse(t).ok());
     match leaf.path.facet {
         FacetKind::Args => {
             let def = crate::expand::linked_definition(doc, leaf.node).or_else(|| {
                 doc.get::<crate::facet::Instance>(leaf.node).and_then(|i| i.def.constant()).and_then(|v| v.as_ref())
             })?;
-            let spec = doc.children(def).iter().copied().find(|&c| {
-                doc.get::<Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(leaf.path.field) && doc.get::<Port>(c).is_some()
-            })?;
+            let spec = doc.children_named(def, leaf.path.field).into_iter().find(|&c| doc.get::<Port>(c).is_some())?;
             Some((parse(doc.get::<Port>(spec)?)?, leaf.node))
         }
         FacetKind::Port if leaf.path.field == "signal" => {

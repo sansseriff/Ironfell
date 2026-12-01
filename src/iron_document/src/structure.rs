@@ -37,6 +37,12 @@ pub(crate) enum Key {
     Relation(RelationId),
     /// The document's top-level roots list.
     Roots,
+    /// The `name`s of `parent`'s live children (`None`: of the top-level
+    /// `let`s): touched whenever such a child's `Name` facet is added,
+    /// changed or removed (`Docs::take_touched`). A lookup by name records this once per scope
+    /// instead of every child's `Facet(c, Name)` (`Tree::children_named`,
+    /// `Tree::lets_named`).
+    Names(Option<NodeId>),
     /// Direct `let` children of `parent` (`None`: top-level root `let`s), so
     /// `@name` lookups only subscribe to their own ancestor scopes (`O(depth)`).
     LetsIn(Option<NodeId>),

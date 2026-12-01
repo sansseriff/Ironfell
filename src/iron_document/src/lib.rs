@@ -5321,7 +5321,7 @@ impl StoreCore {
             structure::Key::Relations(n) => self.owner_index.animates_on_target.get(n).is_some_and(|rs| rs.iter().any(|&r| doc.relation(r).is_none())),
             structure::Key::In(_, ty) => *ty == clip_ty || *ty == key_ty,
             structure::Key::With(_, f) => matches!(f, FacetKind::Clip | FacetKind::Key | FacetKind::Timing | FacetKind::Track),
-            structure::Key::Roots | structure::Key::LetsIn(_) | structure::Key::Wiring(_) | structure::Key::RefsTo(_) => false,
+            structure::Key::Roots | structure::Key::LetsIn(_) | structure::Key::Names(_) | structure::Key::Wiring(_) | structure::Key::RefsTo(_) => false,
         });
         if !keys.is_empty() {
             self.theme_maker.note_touched(&keys);

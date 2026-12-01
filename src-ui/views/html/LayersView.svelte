@@ -38,6 +38,7 @@
   import { activeView, noteActive } from "../active_view.svelte";
   import { setViewSpec, showComposition, viewShowing, viewSpec } from "../workspace";
   import { showIn } from "../show_in";
+  import TextInput from "../../lib/ui/TextInput.svelte";
 
   let { spec, panel }: { spec: ViewSpec; panel?: string } = $props();
 
@@ -326,6 +327,32 @@
     }
   }
 
+  // --- Rename (layers-panel.md phase 2): double-click or F2, as Figma ---------
+  /** The row whose name is being edited, and the text so far. */
+  let renaming = $state<string | null>(null);
+  let draft = $state("");
+
+  function startRename(r: Row) {
+    renaming = r.key;
+    draft = r.name ?? "";
+  }
+
+  /** Focus the field and select its text, ready to type over. */
+  function focusField(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
+
+  async function finishRename(r: Row, keep: boolean) {
+    if (renaming !== r.key) return;
+    renaming = null;
+    const name = draft.trim();
+    tree?.focus({ preventScroll: true });
+    if (!keep || !name || name === r.name) return;
+    const result = await doc.command<{ ok: boolean; error?: string }>({ op: "author", verb: "rename", args: JSON.stringify({ node: r.id, name }) });
+    if (!result.ok) error = result.error ?? "rename failed";
+  }
+
   function onKey(e: KeyboardEvent) {
     const i = cursor === null ? -1 : (indexOf.get(cursor) ?? -1);
     const r = i >= 0 ? rows[i] : undefined;
@@ -350,6 +377,9 @@
       case " ":
       case "Enter":
         if (i >= 0) move(i);
+        break;
+      case "F2":
+        if (r) startRename(r);
         break;
       default:
         if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) { typeahead(e.key); break; }
@@ -437,13 +467,24 @@
               aria-expanded={r.count ? open : undefined} aria-selected={selected} tabindex="-1"
               class:selected class:join-up={joinUp} class:join-down={joinDown} class:holding={!selected && holding.has(r.key)} class:cursor={cursor === r.key} class:probe={hovered.has(r.id)} class:flash={flash === r.key}
               style:top="{i * ROW}px" style:padding-left="{8 + r.depth * 24}px"
-              onclick={(e) => pick(e, i)} onpointerenter={() => hover(r)} onkeydown={() => {}}>
+              onclick={(e) => pick(e, i)} ondblclick={(e) => { if (!(e.target as HTMLElement).closest(".twisty, .chip")) startRename(r); }} onpointerenter={() => hover(r)} onkeydown={() => {}}>
               <span class="twisty" class:open aria-hidden="true"
                 onclick={(e) => { e.stopPropagation(); if (r.count) toggle(r.key); }} onkeydown={() => {}} role="presentation">
                 {#if r.count}<ChevronRight size={12} strokeWidth={1.75} />{/if}
               </span>
               <span class="icon" class:figure={!!r.entity}><Icon size={14} strokeWidth={1.5} /></span>
-              <span class="name">{label(r)}</span>
+              {#if renaming === r.key}
+                <TextInput class="rename" bind:value={draft} aria-label="Name" {@attach focusField}
+                  onclick={(e: MouseEvent) => e.stopPropagation()} ondblclick={(e: MouseEvent) => e.stopPropagation()}
+                  onkeydown={(e: KeyboardEvent) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter") void finishRename(r, true);
+                    else if (e.key === "Escape") void finishRename(r, false);
+                  }}
+                  onblur={() => void finishRename(r, true)} />
+              {:else}
+                <span class="name">{label(r)}</span>
+              {/if}
               {#if r.embed}<span class="tag" title="An embed of {r.embed[1] ?? r.embed[0]}: editing inside it changes that composition">→ {r.embed[1] ?? r.embed[0]}</span>{/if}
               {#if r.count >= 10 && !open}<span class="tag">{r.count}</span>{/if}
               <span class="grow"></span>
@@ -497,6 +538,8 @@
   .icon { display: inline-flex; flex: none; color: var(--fg-faint); }
   .icon.figure { color: var(--accent); }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* The rename field: its text can be selected, unlike the rows'. */
+  .layers :global(.rename) { flex: 2 1 auto; min-width: 140px; height: 24px; margin-left: -5px; padding: 0 4px; user-select: text; -webkit-user-select: text; }
   .grow { flex: 1; }
   .tag { flex: none; font-size: var(--text-sm); color: var(--fg-muted); }
   .chip { flex: none; max-width: 96px; }

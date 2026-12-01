@@ -18,12 +18,18 @@ many existing nodes costs hundreds of ops (`AF-25`). `AF-21` is the most valuabl
 those and builds on existing pieces; `AF-28`, `AF-27`, `AF-26`, `AF-22` and `AF-24`'s
 prompt half are each under an hour and can go any time.
 
+The 2026-12-01 interference session (`12-01b`, after `EN-19` landed, so its view
+complaints are about the new scoped view) found a **third** bare-field bug in as many
+sessions (`opacity` went to `fill`, silently). That makes `AF-3` with `AF-34` (dry
+run, resolution echoed) the most repeated problem in this folder: do them first among
+the non-bug items.
+
 Principles that apply to all of them: the model's reads are computed on demand for
 what it asks, never the whole document (`compute what is asked`); breaking changes to
 markup and views are welcome, so prefer the clean form over a compatible one
 (`AGENTS.md`); every document change is an op through `iron_document`.
 
-| Key | Recommendation | Size | Source (11-30 turns, or session date) |
+| Key | Recommendation | Size | Source (11-30 turns, or session date; `12-01b` is the interference session) |
 |---|---|---|---|
 | `AF-1` | A layout report: what the solver did, per parent and child | M | 6, 7 |
 | `AF-2` | Composition-space bounds in the model's view | S–M | 3, 4, 7 |
@@ -53,6 +59,13 @@ markup and views are welcome, so prefer the clean form over a compatible one
 | `AF-26` | Direct-manipulation drags: a worked `on.x`/`on.y` example | XS | 12-01 |
 | `AF-27` | Errors that say what to do instead (`on` under a path) | XS | 12-01 |
 | `AF-28` | **Bug:** the Claude transport hides why a call failed. **Done 2026-11-30 (`59f18c42`)** | XS | 12-01, 11-06 |
+| `AF-29` | Less noise in the view: bound values, live state, template `item="0"`, quantities in their unit | S–M | 12-01b |
+| `AF-30` | Multi-stop gradients, or a fill by function, so a heat strip is one node | M | 12-01b |
+| `AF-31` | The interference page's sliders carry units (demo content) | XS | 12-01b |
+| `AF-32` | Per-item values in repeats: an example, and a lint for duplicated sibling bindings | S | 12-01b |
+| `AF-33` | Working notes between turns (or better, measurements and names so none are needed) | M (design) | 12-01b, 11-06 |
+| `AF-34` | A dry run for edits, and the applied summary says how names resolved | S–M | 12-01b |
+| `AF-35` | Big asks: propose stages and build the first | XS | 12-01b |
 
 ---
 
@@ -120,6 +133,17 @@ only the ambiguous bare names.
 
 **Still open (checked 2026-11-30).** The view sent on 11-30 still printed
 `w="340" h="302" … count="6"` on the layout group `#V`, which also has `size.w`.
+
+**Raised a third time, 2026-12-01** ([interference session](2026-12-01-interference-session.md)):
+bare `opacity="{= …}"` on four stroke-only paths became `fill.opacity` (fill comes
+before appearance), quietly adding a `fill` facet with no visible effect; the fade did
+nothing and nobody noticed until the agent re-read. Also `size` (`font.size` on text
+vs the `size` facet) and the double `count` again
+(`count="6" count.bind="…" item="0" copies="6" count="4"`; print the child count as
+`children=`, which `view.rs:162` already does elsewhere). Its added asks: echo
+resolution in the applied summary (`#AN: opacity → fill.opacity (facet fill added)`,
+in `AF-34`) and warn on leaves with no effect (`fill.*` on a path with no fill,
+`stroke.*` at zero width).
 
 **Build.** (Breaking changes welcome.)
 1. When a bare field name is carried by more than one of the node type's facets, the
@@ -291,6 +315,11 @@ pass; the live probes are pending (`EN-19`). **Still open: (b)**, a linked insta
 ports and boilerplate bindings printed in full inside a shown page: show only args that
 differ from the definition's defaults and outputs something reads.
 
+**Also asked 2026-12-01 (after `EN-19`):** after an edit, send what changed since the
+last version, full views on request (the follow-up already says `(unchanged since
+your edit)` when nothing changed, `agent.ts`); and cost hints for repeats ("205
+copies, about N tokens per view") so the agent reaches for a path function instead.
+
 ## `AF-12` Readable values
 
 **What the agent said.** Float noise printed verbatim (`spectrum(0.00000039500000000000003 m)`,
@@ -300,7 +329,9 @@ differ from the definition's defaults and outputs something reads.
 **Build.** In what the view shows (never in stored values): round to a fixed number of
 significant digits; show values within the solver's tolerance as `0`; simplify units
 to a named derived unit where one matches (`units.rs`). **Float noise still open
-(checked 2026-11-30):** the 11-30 view printed `x="73.40124325987631"`. An edit that writes back a
+(checked 2026-11-30):** the 11-30 view printed `x="73.40124325987631"`.
+Again 2026-12-01: `x="180.5338660909096"`, `h="91.23999999999998"`; its suggestion
+was about 4 significant figures for derived values. An edit that writes back a
 rounded number is fine; the stored value is what the user set.
 
 ## `AF-13` A problem digest at the top of the view
@@ -377,6 +408,11 @@ decoration."
 
 **Where.** The core prompt in `src-ui/model/manifest.ts` (and `specs/prompt-topics.md`).
 Make each example a test fixture so it cannot drift from what applies (as `AF-6`).
+
+**Also 2026-12-01:** put a short "common mistakes" list at the **top** of the prompt
+(bare-field resolution, `appearance.opacity` vs `fill.opacity`); the rules that matter
+most are buried mid-paragraph. Evidence: `arc()` is already in the core prompt
+(`manifest.ts`, beside `line()`) and the agent still sampled arcs by hand.
 
 ## `AF-19` Tell the model to send its best attempt early
 
@@ -519,6 +555,9 @@ refused under a shape, the error adds the fix: "wrap the path in a group and put
 verb. Look for other `child_not_admitted` and refusal errors that have one obvious
 fix and add it the same way.
 
+**Also 2026-12-01:** "a leaf may be bound or animated, not both" should add the usual
+fix: animate a `let` and bind the leaf to it.
+
 ## `AF-28` The Claude transport hides why a call failed (bug)
 
 **What happened.** Both Claude calls in this session ended in about 1 s with "Claude
@@ -537,3 +576,112 @@ when the sign-in is the cause (`claudeFailure`); an exit carries the end of stde
 Test: `tests/agent-runtime.test.ts`, the fixture's `auth-failure-test`. **This session's
 cause, found from the CLI directly:** "Failed to authenticate: OAuth session expired and
 could not be refreshed" (the bridge's Claude Code login had expired).
+
+---
+
+Items from the 2026-12-01 interference session ([source](2026-12-01-interference-session.md)):
+restyling the double-slit page, ten ideas, "do all of these" stopped after 268 s, then
+a small edit with a silent bare-field bug. It ran after `EN-19`, on the scoped view
+(12,672 characters for the last turn's read).
+
+## `AF-29` Less noise in the view
+
+**What the agent said.** (a) A bound leaf prints value and binding
+(`color="#0b0b0bff" color.bind="@ink"`); for tokens and long formulas the value rarely
+helps: print the binding, and the value on request or when surprising (NaN, out of
+range). (b) Live state that is never saved (an accumulator's `value`, `dt`, `next`)
+changes in every view: noise in reasoning and diffs. (c) `item="0"` on a repeat
+template reads as an authored value. (d) Quantity literals print normalised
+(`0.000000001 m`) instead of as written (`1 nm`).
+
+**Build.** Each is a printing rule in `view.rs`; decide per item and measure the
+saving on the demo scope (as `AF-11`). For (a), keep values the model compares
+(positions, sizes) and drop them for colour tokens. For (b), leave live state out
+unless asked. For (d), keep the unit a literal was written in, if the value keeps it
+(`specs/types-and-units.md` says literals keep their unit; check whether printing does).
+
+## `AF-30` Multi-stop gradients, or a fill by function
+
+**What happened.** The screen-pattern strip is 205 rect cells: costly to view, with
+seams that make stripes; the agent spent a turn trying and reverting a fix.
+
+**What exists.** The `gradient` facet is two-stop (`facet.rs`, `start`/`end`).
+
+**Build.** Stops as a series (`gradient.stops="{= …}"`, colours at positions, from a
+formula), so an intensity pattern is one rect with one bound gradient. Check the
+renderer (Vello takes multi-stop gradients) and SVG export
+(`specs/svg-import-export.md`). Breaking change welcome: replace `start`/`end` with
+stops rather than keeping both.
+
+## `AF-31` The interference page's sliders carry units
+
+The page's sliders are unitless and labelled "µm"/"nm" by hand; the intensity formula
+mixes µm, mm and nm and only cancels numerically. `std:slider` has a `unit` port
+(`std/slider.xml`). Rebuild them on it, with formulas on real quantities, wherever the
+page is seeded (`specs/demo.md`). Demo content, not harness.
+
+## `AF-32` Per-item values in repeats
+
+**What happened.** Four crest/trough paths in one repeat item each recompute the same
+`r`, `h` and `th` with one sign flipped. A per-item `let` in the template is possible
+(`specs/repeat.md`), but the prompt doesn't show the pattern.
+
+**Build.** A short example in the repeats topic ("compute once per item, read it from
+each child"). Optionally, a lint in `AF-13`'s digest flagging near-duplicate sibling
+bindings.
+
+## `AF-33` Notes between turns, or no need for them
+
+**What the agent said.** It can't see its earlier reasoning, so each turn it
+re-derives facts like "#A2 is crest spacing in px, the screen is at x=416, slits are
+centred at y=300", and asked for a notes `let` or hidden narrative it could write to.
+The 2026-11-06 agent said the same.
+
+**But the document already holds those facts.** The view it was sent that turn had
+`<let id="#A2" name="crest spacing px" …>`, `<let id="#A3" name="half separation px">`
+and `<rect id="#AP" name="screen" x="416" …>`. A scratch pad would duplicate the
+document and drift from it. What actually costs it each turn:
+
+1. **References are opaque ids.** Formulas read `#A2.let.value`, `#A3.let.value`; to
+   know what a formula means the agent looks each id up elsewhere in the view. Fix:
+   print a reference with the name beside it, or let bindings read by name
+   (`EN-18b` added name-keyed lookups in their scope; check whether markup can use
+   them), so `{= crest_spacing_px * …}` carries its meaning.
+2. **Magic numbers are not data.** "Slits centred at y=300" is a literal `300`
+   repeated across formulas, not a node, so nothing names it. Fix: prompt guidance
+   to name a value used in more than one formula as a `let`, and a lint in `AF-13`'s
+   digest for the same literal repeated across sibling bindings.
+3. **No way to measure.** Composition-space positions, distances and gaps have to
+   be computed by hand from local coordinates, or judged from a screenshot. Fix:
+   `AF-2` (composition-space bounds in the view) and a measuring read, e.g.
+   `<look measure="#AP #AL"/>` answering each node's bounds in composition space and
+   the gaps and alignments between them; `AF-1` (layout report), `AF-14` (path
+   geometry) and `AF-21` (gesture probe) are the same idea for layout, paths and
+   interaction. Measurements are computed on demand, so they never go stale the way
+   notes would.
+
+**Build** 1–3 instead of a notes store. Revisit notes only if the agent still asks
+for them after these; then they would be workspace state per scope, like `chats.json`,
+never in the document or its undo.
+
+## `AF-34` A dry run for edits, and resolution echoed
+
+**What the agent said.** A `<dry-run>` returning name resolution, facets that would be
+added and binding errors, without applying, "would have caught the opacity bug for
+almost nothing"; and the applied summary should say how bare names resolved
+(`#AN: opacity → fill.opacity (facet fill added)`).
+
+**Build.** Edits are planned in Rust before they apply (`edit.rs`, `markup.rs`).
+(1) Add to the `<applied>` summary a line per bare name resolved and per facet an op
+added. Cheap, and it would have caught this bug on the same turn. (2) A dry-run form
+of `<edit>` returning that report plus errors, with no transaction. If `AF-3` refuses
+ambiguous bare names, (1) shrinks to "facets added", still worth saying.
+
+## `AF-35` Big asks: propose stages and build the first
+
+**What happened.** Asked to "do all of these" (ten ideas), the agent thought for
+268 s until the user stopped it; scaled down to one idea, it took 26 s.
+
+**Build.** One prompt line: for a request spanning several independent features,
+build the first one or two, say what's next, and ask before the rest. Pairs with
+`AF-20` (effort by request kind) and `AF-22` (prove one, then roll out).

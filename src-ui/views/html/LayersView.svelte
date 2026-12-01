@@ -283,6 +283,9 @@
     if (!r.ok) { requested = null; error = r.error ?? "select failed"; }
   }
 
+  /** Whether a row is selected: by its chain, or bare by its node. */
+  const isSelected = (r: Row) => selectedKeys.has(r.key) || selectedBare.has(r.id);
+
   function pick(e: MouseEvent, i: number) {
     const r = rows[i];
     const from = anchor === null ? undefined : indexOf.get(anchor);
@@ -427,10 +430,12 @@
           {#each mounted as { r, i } (r.key)}
             {@const Icon = iconOf(r)}
             {@const open = openFor(current.id).includes(r.key)}
-            {@const selected = selectedKeys.has(r.key) || selectedBare.has(r.id)}
+            {@const selected = isSelected(r)}
+            {@const joinUp = selected && i > 0 && isSelected(rows[i - 1])}
+            {@const joinDown = selected && i + 1 < rows.length && isSelected(rows[i + 1])}
             <div class="layer" id={domId(i)} role="treeitem" aria-level={r.depth + 1} aria-setsize={position[i]?.size} aria-posinset={position[i]?.pos}
               aria-expanded={r.count ? open : undefined} aria-selected={selected} tabindex="-1"
-              class:selected class:holding={!selected && holding.has(r.key)} class:cursor={cursor === r.key} class:probe={hovered.has(r.id)} class:flash={flash === r.key}
+              class:selected class:join-up={joinUp} class:join-down={joinDown} class:holding={!selected && holding.has(r.key)} class:cursor={cursor === r.key} class:probe={hovered.has(r.id)} class:flash={flash === r.key}
               style:top="{i * ROW}px" style:padding-left="{8 + r.depth * 24}px"
               onclick={(e) => pick(e, i)} onpointerenter={() => hover(r)} onkeydown={() => {}}>
               <span class="twisty" class:open aria-hidden="true"
@@ -472,11 +477,15 @@
   .layers :global(.comp-pick) { font-weight: 600; }
   .layers :global(.comp-pick > svg:first-child) { flex: none; color: var(--fg-muted); }
   .tree-section { flex: 1; }
-  .tree { position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; }
+  /* Rows are picked, not text: a shift-click range must not select their labels. */
+  .tree { position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; user-select: none; -webkit-user-select: none; }
   .spacer { position: relative; }
   .layer { position: absolute; left: 8px; right: 8px; height: 32px; display: flex; align-items: center; gap: 6px; padding-right: 6px; border-radius: var(--radius); white-space: nowrap; cursor: default; }
   .layer:hover, .layer.probe { background: var(--hover); }
   .layer.selected { background: var(--accent-soft); }
+  /* A run of selected rows reads as one block, rounded only at its ends (as Figma). */
+  .layer.join-up { border-top-left-radius: 0; border-top-right-radius: 0; }
+  .layer.join-down { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   .layer.holding { box-shadow: inset 0 0 0 1px var(--accent-soft); }
   .tree:focus-visible .layer.cursor { box-shadow: inset 0 0 0 1px var(--accent); }
   .layer.flash { animation: flash 1.1s ease-out; }

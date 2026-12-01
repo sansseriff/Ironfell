@@ -21,7 +21,8 @@ for (const asynchronous of [false, true]) {
     await api.plan('<edit/>');
     assert.deepEqual(await api.apply({ ops: [] }, 12), { ok: true });
     await api.selection();
-    await api.netlists();
+    await api.index(['#3']);
+    await api.netlists(['#4']);
     await api.reply('<edit/>');
     await api.stream('<ed');
     await api.revise('<edit/>', '<revise/>');
@@ -31,7 +32,7 @@ for (const asynchronous of [false, true]) {
       ['view', ['{"scope":null,"depth":null,"fidelity":"full","relation":"model"}']],
       ['edit_plan', ['<edit/>']],
       ['apply', ['{"ops":[]}', 12]],
-      ['selection', []], ['netlists', []],
+      ['selection', []], ['index', [['#3']]], ['netlists', [['#4']]],
       ['reply_read', ['<edit/>']], ['reply_stream', ['<ed']], ['edit_revise', ['<edit/>', '<revise/>']],
     ]);
   });

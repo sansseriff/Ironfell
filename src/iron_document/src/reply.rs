@@ -4,7 +4,7 @@
 //!
 //! A reply is prose with markup in it: one `<edit>` (or a `<revise>` of the
 //! rejected edit), `<look picture="…"/>`, `<look expand="…"/>` and
-//! `<look connections="…"/>`,
+//! `<look connections="…"/>`, `<look scope="…" depth="…"/>`,
 //! `<topic name="…"/>` and `<continue/>` (the agent prompt, manifest.ts).
 
 use crate::contexts::attribute_spans;
@@ -25,6 +25,10 @@ pub struct Reply {
     /// The nodes a `<look connections="…"/>` asks about, each as `#id`
     /// (`EN-14`, `Store::inspect`).
     pub connections: Vec<String>,
+    /// The pages and subtrees `<look scope="…" depth="…"/>` opens, each
+    /// `#id` once (`EN-19`: the agent reads an index first and opens what
+    /// it needs).
+    pub scopes: Vec<ScopeLook>,
     /// The topics `<topic name="…"/>` asks for, each once.
     pub topics: Vec<String>,
     /// `<continue/>`: more steps follow this one's edit.
@@ -36,6 +40,13 @@ pub struct Reply {
     /// The reply without its picture looks only, trimmed: what the model
     /// said when its edit is not acted on (an example in a chat reply).
     pub bare: String,
+}
+
+/// A node a `<look scope>` opens, `depth` levels below it (`None`: all).
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ScopeLook {
+    pub id: String,
+    pub depth: Option<u32>,
 }
 
 /// The tags a reply's markup starts with.
@@ -107,6 +118,14 @@ pub fn read(text: &str) -> Reply {
                         if reply.connections.is_empty() {
                             if let Some(s) = el.attr("connections") {
                                 reply.connections = ids(s);
+                            }
+                        }
+                        if let Some(s) = el.attr("scope") {
+                            let depth = el.attr("depth").and_then(|d| d.trim().parse().ok());
+                            for id in ids(s) {
+                                if !reply.scopes.iter().any(|l| l.id == id) {
+                                    reply.scopes.push(ScopeLook { id, depth });
+                                }
                             }
                         }
                     }

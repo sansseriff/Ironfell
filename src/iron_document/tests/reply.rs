@@ -98,6 +98,10 @@ fn a_reply_names_its_edit_revise_looks_topics_and_continue() {
     let r = read("<look expand=\"u e\"/> <topic name=\"tables, circuits\"/><topic name=\"tables\"/>");
     assert_eq!(r.expand, ["#u", "#e"]);
     assert_eq!(read("<look connections=\"#3F 4\"/>").connections, ["#3F", "#4"]);
+    // A scope look opens pages and subtrees, each once, to a depth or all.
+    let scopes = read("<look scope=\"#6a 9w\" depth=\"2\"/><look scope=\"#6a #P\"/>").scopes;
+    let got: Vec<(&str, Option<u32>)> = scopes.iter().map(|l| (l.id.as_str(), l.depth)).collect();
+    assert_eq!(got, [("#6a", Some(2)), ("#9w", Some(2)), ("#P", None)]);
     assert_eq!(r.topics, ["tables", "circuits"]);
     assert!(r.picture.is_none() && !r.continues);
     // An edit's own markup is not the reply's: a <look> written in a

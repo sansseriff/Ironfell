@@ -30,6 +30,8 @@ const SCALING: &[(&str, &str, &str)] = &[
     ("place instance", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
     ("let made", "allocations", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
     ("let made", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
+    ("agent first read", "allocations", "accepted (EN-19): the index is one line per root, so it grows by a line for each page added and not with what any page holds (flat with one big page); EN-11 serves it from the manifest"),
+    ("agent first read", "roots", "accepted (EN-19): the index is one line per root, so it grows by a line for each page added and not with what any page holds (flat with one big page); EN-11 serves it from the manifest"),
     ("save (canary)", "allocations", "canary: must always grow"),
     ("save (canary)", "bytes", "canary: must always grow"),
     ("save (canary)", "relations", "canary: must always grow"),
@@ -513,6 +515,16 @@ fn operations() -> Vec<Operation> {
         op("agent view", |c| {
             let q = iron_document::ViewQuery { connections: Vec::new(), omit_defaults: false, expand: Vec::new(), relation: Default::default(), scope: Some(c.perf), fidelity: iron_document::Fidelity::Full, depth: None };
             assert!(!c.store.view_current(&q).unwrap().is_empty());
+        }),
+        // The agent's first read (`EN-19`): the index, then each page it
+        // names in full (the shown one and the selection's), as `agent.ts`.
+        op("agent first read", |c| {
+            let (index, pages) = c.store.index_view(&[c.r]);
+            assert!(!index.is_empty() && pages.contains(&c.perf));
+            for page in pages {
+                let q = iron_document::ViewQuery { connections: Vec::new(), omit_defaults: true, expand: Vec::new(), relation: Default::default(), scope: Some(page), fidelity: iron_document::Fidelity::Full, depth: None };
+                assert!(!c.store.view_current(&q).unwrap().is_empty());
+            }
         }),
         // The inspector: a node of the shown page asked about, with its
         // connections (`Store::inspect`, `EN-14`).

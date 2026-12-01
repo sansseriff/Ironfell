@@ -79,22 +79,17 @@ async function runAsk(api: DocumentApi, transport: ModelTransport, instruction: 
   emit({ kind: 'phase', phase: 'reading', attempt: 1 });
   const snapshotVersion = await api.version();
   const schema = await api.schema();
-  // The model view first (what things are and where each is drawn, ECM §11),
-  // then the tree, which also holds what no composition does (the library,
-  // timelines, loose roots).
-  const tree = await api.view({ fidelity: 'full', omit_defaults: true });
-  // Each schematic sheet's netlist too: what is wired to what, and the
-  // solved voltages (plans/specs/schematic.md §5).
-  const netlists = ((await api.netlists()).netlists ?? []).map((n) => `<netlist>\n${n.netlist}\n</netlist>`);
-  const view = [await api.view({ fidelity: 'full', relation: 'model', omit_defaults: true }), tree, ...netlists].join('\n');
+  // What the person has selected, so "this" and "the selected one" resolve.
+  const picked = await api.selection();
+  // The document's index and the pages the request most likely concerns,
+  // not the whole document (`EN-19`): the model opens the rest with looks.
+  const view = await firstRead(api, picked.map((p) => p.node));
   // The prompt in topics (manifest.ts): the core, the topics this document
   // and request make relevant (recent conversation counts as the request),
   // and an index of the rest, which the model may ask for with <topic>.
   const asked = [instruction, ...(options.history ?? []).slice(-4).map((m) => m.content)].join('\n');
   const topics = topicsFor(view, asked);
   const system = manifest(schema, options.allowTextReply, topics) + (api.picture ? `\nVISION\nYou can inspect actual 2D composition pixels with <look picture="composition name or #id"/>. It captures the whole content on white, without editor overlays, at up to 1568 pixels. 3D capture is unavailable. To check a visual edit, append a look request after </edit>; the edit is applied before capture, and you may then refine it or finish with prose. At most ${MAX_PICTURES} pictures per request. Attached user images are visual references.\n` : '') + (options.allowTextReply ? '\n\nCONVERSATION\nTo show an existing Iron composition, put ::view{show="composition name" focus=#node} on its own paragraph (focus optional). Never invent visual references or embed raw HTML. Recent conversation is context only; the final document view is current.\n' : '');
-  // What the person has selected, so "this" and "the selected one" resolve.
-  const picked = await api.selection();
   const selection = picked.length
     ? `SELECTED\n${picked.map((p) => `${p.node} (${p.type ?? 'node'}${p.name ? ` "${p.name}"` : ''})`).join('\n')}\n\n`
     : '';
@@ -183,26 +178,28 @@ async function runAsk(api: DocumentApi, transport: ModelTransport, instruction: 
     // Out of pictures: say so rather than end the turn on a reply with no edit.
     // Free the first time (so a prose answer still counts as the first reply);
     // after that it spends an attempt, so it cannot loop.
-    if (picture && !editing && !read.expand.length && !read.connections.length && !executable.note) {
+    if (picture && !editing && !read.expand.length && !read.connections.length && !read.scopes.length && !executable.note) {
       trace.push({ attempt: attempts, kind: 'picture', source: picture, ok: false });
       messages.push({ role: 'assistant', content: text });
       messages.push({ role: 'user', content: `No more pictures this request (at most ${MAX_PICTURES}). Finish with an <edit> or with prose from what you have seen.` });
       if (!toldNoPictures) { toldNoPictures = true; attempts -= 1; }
       continue;
     }
-    // `<look expand="#u #e"/>` or `<look connections="#n"/>` with no edit:
-    // show those instances' derived insides (component-model.md §9), or what
-    // drives those nodes and what they drive, and ask again; not a repair
-    // attempt.
+    // `<look expand="#u #e"/>`, `<look connections="#n"/>` or
+    // `<look scope="#p"/>` with no edit: show those instances' derived
+    // insides (component-model.md §9), what drives those nodes and what they
+    // drive, or the pages and subtrees opened (`EN-19`), and ask again; not
+    // a repair attempt.
     const look = read.expand;
     const asked = read.connections;
-    if ((look.length || asked.length) && !editing && looks < MAX_LOOKS) {
+    const opened = read.scopes;
+    if ((look.length || asked.length || opened.length) && !editing && looks < MAX_LOOKS) {
       looks += 1;
-      trace.push({ attempt: attempts, kind: 'look', ids: [...look, ...asked] });
+      trace.push({ attempt: attempts, kind: 'look', ids: [...look, ...asked, ...opened.map((s) => s.id)] });
       attempts -= 1;
       messages.push({ role: 'assistant', content: text });
       emit({ kind: 'phase', phase: 'looking', attempt: attempts + 1 });
-      messages.push({ role: 'user', content: await lookView(api, look, asked) });
+      messages.push({ role: 'user', content: await lookView(api, look, asked, opened) });
       continue;
     }
     // `<topic name="tables"/>` with no edit: send that part of the prompt
@@ -305,7 +302,7 @@ async function runAsk(api: DocumentApi, transport: ModelTransport, instruction: 
         const shot = await pictureMessage(picture);
         const current = shot.node
           ? await api.view({ fidelity: 'full', scope: shot.node, omit_defaults: true })
-          : (await api.version()) === since ? '(unchanged since your edit)' : await api.view({ fidelity: 'full', omit_defaults: true });
+          : (await api.version()) === since ? '(unchanged since your edit)' : await firstRead(api, []);
         messages.push({ ...shot.message, content: `Edit applied successfully. ${shot.node ? `Current ${shot.node}` : 'Current document'}:\n${current}\n\n${shot.message.content}` });
         continue;
       }
@@ -393,15 +390,35 @@ const MAX_PICTURES = 6;
 /** Topic requests one request may make before it must answer. */
 const MAX_TOPIC_ASKS = 2;
 
+/** What the agent reads first (`EN-19`): the document's index, then each
+ *  page it should see in full (the shown ones and the selection's), then the
+ *  netlists of those that are schematic sheets (plans/specs/schematic.md §5).
+ *  Viewing a page brings that page alone up to date. */
+async function firstRead(api: DocumentApi, focus: string[]): Promise<string> {
+  const read = await api.index(focus);
+  if (!read.ok || read.index === undefined) throw new Error(read.error ?? 'the document index could not be read');
+  const pages = await Promise.all((read.pages ?? []).map((id) => api.view({ fidelity: 'full', scope: id, omit_defaults: true })));
+  const sheets = read.sheets ?? [];
+  const netlists = sheets.length ? ((await api.netlists(sheets)).netlists ?? []).map((n) => `<netlist>\n${n.netlist}\n</netlist>`) : [];
+  return [read.index, ...pages, ...netlists].join('\n');
+}
+
 /** The view a look asks for: each named instance's subtree with what it
  *  derives shown, marked `derived`; each node asked about with its
- *  `<connections>` after it. */
-async function lookView(api: DocumentApi, ids: string[], connections: string[] = []): Promise<string> {
+ *  `<connections>` after it; each page or subtree opened, to its depth. */
+async function lookView(api: DocumentApi, ids: string[], connections: string[] = [], scopes: { id: string; depth: number | null }[] = []): Promise<string> {
   const failed = (id: string, e: unknown) => `<look-failed id="${id}">${String(e).replace(/[<>&]/g, '')}</look-failed>`;
   const parts = await Promise.all([
     ...ids.map(async (id) => {
       try {
         return await api.view({ fidelity: 'full', scope: id, expand: [id], omit_defaults: true });
+      } catch (e) {
+        return failed(id, e);
+      }
+    }),
+    ...scopes.map(async ({ id, depth }) => {
+      try {
+        return await api.view({ fidelity: 'full', scope: id, omit_defaults: true, ...(depth === null ? {} : { depth }) });
       } catch (e) {
         return failed(id, e);
       }

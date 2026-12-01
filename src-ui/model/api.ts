@@ -35,6 +35,8 @@ export interface Reply {
   expand: string[];
   /** The nodes a `<look connections="…"/>` asks about, as `#id`s. */
   connections: string[];
+  /** The pages and subtrees a `<look scope="…" depth="…"/>` opens (`EN-19`). */
+  scopes: { id: string; depth: number | null }[];
   /** What `<topic name="…"/>` asks for. */
   topics: string[];
   /** `<continue/>`: more steps follow this edit. */
@@ -84,8 +86,12 @@ export interface DocumentApi {
   logSince?(since: number): MaybePromise<{ gap: boolean; ndjson: string; version: number }>;
   /** What the person has selected, in pick order (the session tier). */
   selection(): MaybePromise<{ node: string; type: string | null; name: string | null }[]>;
-  /** Every schematic sheet's netlist, SPICE-like, with each net's solved voltage. */
-  netlists(): MaybePromise<{ ok: boolean; netlists?: { sheet: string; netlist: string }[]; error?: string }>;
+  /** What the agent reads first (`EN-19`): the document's index, the pages to
+   *  show in full (the shown ones and the pages of `focus`, the selection), and
+   *  which of those are schematic sheets. Pulls nothing. */
+  index(focus: string[]): MaybePromise<{ ok: boolean; index?: string; pages?: string[]; sheets?: string[]; error?: string }>;
+  /** The netlists of `sheets`, SPICE-like, with each net's solved voltage. */
+  netlists(sheets: string[]): MaybePromise<{ ok: boolean; netlists?: { sheet: string; netlist: string }[]; error?: string }>;
   /** Read a model's reply (the engine's markup reader; plans/specs/markup.md). */
   reply(text: string): MaybePromise<Reply>;
   /** Read a reply as far as it has streamed. */
@@ -152,7 +158,8 @@ export function makeDocumentApi(call: DocumentCall): DocumentApi {
       return { gap: !!r.pending || !!r.gap, ndjson: r.ndjson ?? '', version: r.version ?? 0 };
     },
     selection: () => json({ op: 'selection' }),
-    netlists: () => json({ op: 'netlists' }),
+    index: focus => json({ op: 'index', focus }),
+    netlists: sheets => json({ op: 'netlists', sheets }),
     reply: text => json({ op: 'reply_read', text }),
     stream: text => json({ op: 'reply_stream', text }),
     revise: (rejected, patch) => json({ op: 'edit_revise', rejected, patch }),

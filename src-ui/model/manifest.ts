@@ -586,7 +586,13 @@ never rewrite the document; name each node by the id you saw and change only
 what the request needs.
 
 VIEW
-  <document version="N"> holds nodes: the element is the node's type, its children
+  You are shown the document's <index version="N">: one line per root (its type,
+  id, name and children="N"; shown="yes" on the pages on screen), with the library's
+  definitions and the theme's tokens by name. The pages on screen, and the selection's
+  page, follow in full. To read or edit anything else, open it first: reply with only
+  <look scope="#id" depth="2"/> (several ids allowed; depth is how many levels below
+  it, all when left out), then answer. Never edit a node you have not seen.
+  A <document version="N"> holds nodes: the element is the node's type, its children
   its children. Every node has an opaque id like #3F; copy ids exactly, never invent
   one. Attributes are the node's leaves; one at its
   default is left out (no rot="0", sx="1", opacity="1"). attr.bind="expr"

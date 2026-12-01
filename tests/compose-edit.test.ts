@@ -24,6 +24,7 @@ function fake(answer: (name: string, args: unknown[]) => unknown = () => ({ ok: 
     if (name === 'reply_stream') return JSON.stringify(reader.stream(String(args[0])));
     if (name === 'edit_revise') return JSON.stringify(reader.revise(String(args[0]), String(args[1])));
     if (name === 'netlists') return JSON.stringify(reader.netlists());
+    if (name === 'index') return JSON.stringify(reader.index());
     if (name === 'edit_plan') {
       // A test's own answer, or the fake planner's.
       const canned = answer(name, args) as object | undefined;

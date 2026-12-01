@@ -6275,6 +6275,23 @@ impl StoreCore {
     /// composition's), since a view of structure alone (`Skeleton`) reads
     /// no leaf for `current` to follow; then it reads through `current`
     /// (`EN-9`, council review: was `exact_all()`).
+    /// What an agent reads first (`EN-19`): the document's index
+    /// (`view::render_index`), and the pages to show it in full: the shown
+    /// compositions and the top-level roots of `focus` (the selection).
+    /// Pulls nothing; the caller views each page, which brings that page
+    /// alone up to date (`view_current`).
+    pub fn index_view(&self, focus: &[NodeId]) -> (String, Vec<NodeId>) {
+        let doc = Tree::of(&self.docs);
+        let shown: BTreeSet<NodeId> = self.shown_compositions().unwrap_or_default().into_iter().filter_map(|c| doc.top_root(c)).filter(|r| !r.is_session()).collect();
+        let mut pages: Vec<NodeId> = shown.iter().copied().collect();
+        for &n in focus {
+            if let Some(r) = doc.top_root(n).filter(|r| !r.is_session() && !pages.contains(r)) {
+                pages.push(r);
+            }
+        }
+        (view::render_index(doc, &shown), pages)
+    }
+
     pub fn view_current(&mut self, q: &ViewQuery) -> Result<String, ViewError> {
         let mut pages = match q.scope {
             Some(scope) => vec![scope],

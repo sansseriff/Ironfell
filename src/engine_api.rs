@@ -1040,15 +1040,35 @@ pub fn document_reply_stream(text: String) -> String {
     serde_json::to_string(&iron_document::reply::stream(&text)).expect("a stream serialises")
 }
 
-/// Every schematic sheet's netlist (`parts::netlist`), by name:
-/// `{"ok": true, "netlists": [{"sheet", "netlist"}]}`.
-pub fn document_netlists(app: &mut WorkerApp) -> String {
+/// What an agent reads first (`EN-19`): the document's index, the pages to
+/// show it in full (the shown compositions and the pages of `focus`, the
+/// selection's node ids), and which of those pages are schematic sheets.
+/// `{"ok": true, "index": xml, "pages": ["#…"], "sheets": ["#…"]}`. Pulls
+/// nothing: viewing each page brings it up to date (`view`).
+pub fn document_index(app: &mut WorkerApp, focus: Vec<String>) -> String {
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else {
+        return serde_json::json!({"ok": false, "error": "document bridge not installed"}).to_string();
+    };
+    let focus: Vec<iron_document::NodeId> = focus.iter().filter_map(|s| s.parse().ok()).collect();
+    let (index, pages) = store.0.index_view(&focus);
+    let doc = store.0.tree();
+    let sheets: Vec<String> = pages.iter().filter(|&&c| iron_document::composition::notation(doc, c).as_deref() == Some(iron_document::parts::NOTATION)).map(|c| c.to_string()).collect();
+    let pages: Vec<String> = pages.iter().map(|c| c.to_string()).collect();
+    serde_json::json!({"ok": true, "index": index, "pages": pages, "sheets": sheets}).to_string()
+}
+
+/// The netlists of `sheets` (`parts::netlist`), by name: what is wired to
+/// what, and the solved voltages. `{"ok": true, "netlists": [{"sheet",
+/// "netlist"}]}`. A sheet that is not a live schematic composition is
+/// skipped.
+pub fn document_netlists(app: &mut WorkerApp, sheets: Vec<String>) -> String {
     let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else {
         return serde_json::json!({"ok": false, "error": "document bridge not installed"}).to_string();
     };
     let doc = store.0.tree();
-    let netlists: Vec<serde_json::Value> = iron_document::composition::compositions(doc)
-        .into_iter()
+    let netlists: Vec<serde_json::Value> = sheets
+        .iter()
+        .filter_map(|s| s.parse::<iron_document::NodeId>().ok())
         .filter(|&c| iron_document::composition::notation(doc, c).as_deref() == Some(iron_document::parts::NOTATION))
         .map(|c| {
             let sheet = doc.get::<iron_document::facet::Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| c.to_string());

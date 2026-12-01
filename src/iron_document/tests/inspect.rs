@@ -111,3 +111,26 @@ fn the_agent_reads_connections_after_a_view() {
     let v = store.view(&q).unwrap();
     assert!(v.contains(&text), "{v}");
 }
+
+/// The agent's first read (`EN-19`): an index of the roots, with the
+/// library's definitions by name and which page is shown, and the pages to
+/// show in full: the shown one and the selection's.
+#[test]
+fn the_agent_first_reads_an_index_and_the_pages_it_needs() {
+    let mut store = Store::new();
+    let a = apply(&mut store, r#"<edit>
+        <composition id="$shown" name="front" dims="2d"><rect id="$r" name="box" x="1" y="1" w="10" h="10"/></composition>
+        <composition id="$hidden" name="back" dims="2d"><rect id="$h" name="far" x="1" y="1" w="10" h="10"/><rect x="2" y="2" w="1" h="1"/></composition>
+      </edit>"#);
+    let (shown, hidden, far) = (a["$shown"], a["$hidden"], a["$h"]);
+    store.set_observe_all(false);
+    store.observe(Interest::Region { composition: shown, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    let (index, pages) = store.index_view(&[]);
+    assert!(index.contains(&format!(r#"<composition id="{shown}" name="front" children="1" shown="yes"/>"#)), "{index}");
+    assert!(index.contains(&format!(r#"<composition id="{hidden}" name="back" children="2"/>"#)), "{index}");
+    assert!(!index.contains("far"), "a page's contents are opened with a look: {index}");
+    assert_eq!(pages, [shown]);
+    // The selection's page joins what is shown.
+    let (_, pages) = store.index_view(&[far]);
+    assert_eq!(pages, [shown, hidden]);
+}

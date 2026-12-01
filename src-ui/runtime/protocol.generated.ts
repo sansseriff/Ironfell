@@ -50,7 +50,8 @@ export type DocumentCommand =
   | { op: 'edit_math_sources'; xml: string }
   | { op: 'edit_plan_math'; xml: string; equations: unknown }
   | { op: 'netlist'; sheet: string }
-  | { op: 'netlists' }
+  | { op: 'netlists'; sheets: (string)[] }
+  | { op: 'index'; focus: (string)[] }
   | { op: 'edit_revise'; rejected: string; patch: string }
   | { op: 'reply_read'; text: string }
   | { op: 'reply_stream'; text: string }
@@ -141,7 +142,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'edit_math_sources': return { fn: command.op, args: [command.xml] };
     case 'edit_plan_math': return { fn: command.op, args: [command.xml, command.equations] };
     case 'netlist': return { fn: command.op, args: [command.sheet] };
-    case 'netlists': return { fn: command.op, args: [] };
+    case 'netlists': return { fn: command.op, args: [command.sheets] };
+    case 'index': return { fn: command.op, args: [command.focus] };
     case 'edit_revise': return { fn: command.op, args: [command.rejected, command.patch] };
     case 'reply_read': return { fn: command.op, args: [command.text] };
     case 'reply_stream': return { fn: command.op, args: [command.text] };

@@ -140,6 +140,50 @@ pub fn render_tree(
     Ok(out)
 }
 
+/// The document's index (`EN-19`): one line per root with its type, name
+/// and how many children it has, which roots are shown, and the shared
+/// roots' contents by name (the library's definitions, the theme's
+/// tokens). What an agent reads first; it opens anything else with a
+/// look. It reads the roots and those two child lists only, so it pulls
+/// no page and does not grow with what the pages hold.
+pub fn render_index(doc: Tree<'_>, shown: &std::collections::BTreeSet<NodeId>) -> String {
+    let name = |id: NodeId| doc.get::<crate::facet::Name>(id).and_then(|n| n.text.constant()).and_then(|v| v.as_str()).map(str::to_owned);
+    let mut out = String::new();
+    writeln!(out, "<index version=\"{}\">", doc.version().0).expect("string write");
+    for &root in doc.roots().iter().filter(|r| !r.is_session()) {
+        let Some(n) = doc.live(root) else { continue };
+        let ty = n.ty.name();
+        let children = doc.children(root);
+        let mut attrs = vec![("id".to_owned(), root.to_string())];
+        if let Some(nm) = name(root) {
+            attrs.push(("name".into(), nm));
+        }
+        attrs.push(("children".into(), children.len().to_string()));
+        if shown.contains(&root) {
+            attrs.push(("shown".into(), "yes".into()));
+        }
+        write_open(&mut out, "  ", ty, &attrs);
+        // The shared roots' contents are what an edit names from any page.
+        if matches!(ty, "library" | "palette") && !children.is_empty() {
+            out.push_str(">\n");
+            for &c in children.iter() {
+                let Some(cn) = doc.live(c) else { continue };
+                let mut a = vec![("id".to_owned(), c.to_string())];
+                if let Some(nm) = name(c) {
+                    a.push(("name".into(), nm));
+                }
+                write_open(&mut out, "    ", cn.ty.name(), &a);
+                out.push_str("/>\n");
+            }
+            writeln!(out, "  </{ty}>").expect("string write");
+        } else {
+            out.push_str("/>\n");
+        }
+    }
+    out.push_str("</index>\n");
+    out
+}
+
 fn node(
     doc: Tree<'_>,
     reactive: &crate::graph::Reactive,

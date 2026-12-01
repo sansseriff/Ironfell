@@ -18,7 +18,7 @@ const replies = new Map<string, Reply>();
 const plans = new Map<string, { ok: true; plan: Plan } | { ok: false; errors?: { op: number | null; kind: string; message: string; verb?: string }[]; failure?: string }>();
 const revisions = new Map<string, { ok: true; edit: string } | { ok: false; error: string }>();
 
-const prose = (text: string): Reply => ({ edit: null, revise: null, picture: null, expand: [], connections: [], topics: [], continue: false, note: text.trim(), bare: text.trim() });
+const prose = (text: string): Reply => ({ edit: null, revise: null, picture: null, expand: [], connections: [], scopes: [], topics: [], continue: false, note: text.trim(), bare: text.trim() });
 
 function markup(part: Part): string {
   if (typeof part === 'string') return part;
@@ -116,4 +116,6 @@ export const reader = {
     return revisions.get(`${rejected}\u0000${patch}`) ?? { ok: false, error: `revise not scripted: ${patch.slice(0, 80)}` };
   },
   netlists: () => ({ ok: true, netlists: [] }),
+  /** The index (`EN-19`): no pages to show in full unless a test scripts one. */
+  index: () => ({ ok: true, index: '<index version="3"/>', pages: [], sheets: [] }),
 };

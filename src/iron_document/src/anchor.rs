@@ -35,8 +35,22 @@ fn leaf(node: NodeId, facet: FacetKind, field: &str) -> Expr {
 fn t(node: NodeId, field: &str) -> Expr {
     leaf(node, FacetKind::Transform2d, field)
 }
+/// `a op b`, folding the literal 0s and 1s an anchor's own origin and +x
+/// bring in: `x·1`, `x+0`, `x−0`, `x/1` are `x`, and `x·0` is `0` (a
+/// transform field that is not finite makes the composed transform
+/// meaningless either way). Without this, each level of `outward` doubles
+/// the terms it was handed, and an anchor's three expressions are most of
+/// a meter's memory (EN-18b).
 fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
-    Expr::Bin(op, Box::new(a), Box::new(b))
+    let lit = |e: &Expr, v: f64| matches!(e, Expr::Lit(Value::Number(n)) if *n == v);
+    match op {
+        BinOp::Mul if lit(&a, 0.0) || lit(&b, 0.0) => num(0.0),
+        BinOp::Mul if lit(&a, 1.0) => b,
+        BinOp::Mul | BinOp::Div if lit(&b, 1.0) => a,
+        BinOp::Add if lit(&a, 0.0) => b,
+        BinOp::Add | BinOp::Sub if lit(&b, 0.0) => a,
+        _ => Expr::Bin(op, Box::new(a), Box::new(b)),
+    }
 }
 fn call(name: &str, a: Expr) -> Expr {
     Expr::Call(name.to_owned(), vec![a])
@@ -69,6 +83,19 @@ pub(crate) fn outward(doc: Tree<'_>, node: NodeId, with_self: bool, mut px: Expr
         py = bin(BinOp::Add, bin(BinOp::Add, bin(BinOp::Mul, s, ax), bin(BinOp::Mul, c, ay)), t(n, "y"));
     }
     (px, py)
+}
+
+/// The direction `(dx, dy)` of `node`'s own space carried out to
+/// composition space: `outward` without the translations, which cancel in
+/// a direction.
+fn outward_direction(doc: Tree<'_>, node: NodeId, mut dx: Expr, mut dy: Expr) -> (Expr, Expr) {
+    for n in transformed_chain(doc, node, true) {
+        let (c, s) = (call("cos", t(n, "rot")), call("sin", t(n, "rot")));
+        let (ax, ay) = (bin(BinOp::Mul, t(n, "sx"), dx), bin(BinOp::Mul, t(n, "sy"), dy));
+        dx = bin(BinOp::Sub, bin(BinOp::Mul, c.clone(), ax.clone()), bin(BinOp::Mul, s.clone(), ay.clone()));
+        dy = bin(BinOp::Add, bin(BinOp::Mul, s, ax), bin(BinOp::Mul, c, ay));
+    }
+    (dx, dy)
 }
 
 /// A composition-space point carried into `node`'s parent space.
@@ -143,8 +170,8 @@ pub fn position_leaves(anchor: NodeId) -> [Leaf; 3] {
 /// An anchor's position in its composition and the way it faces there.
 pub fn positions(doc: Tree<'_>, a: NodeId) -> [(Leaf, Expr); 3] {
     let (wx, wy) = outward(doc, a, true, num(0.0), num(0.0));
-    let (fx, fy) = outward(doc, a, true, num(1.0), num(0.0));
-    let facing = Expr::Call("atan2".to_owned(), vec![bin(BinOp::Sub, fy, wy.clone()), bin(BinOp::Sub, fx, wx.clone())]);
+    let (dx, dy) = outward_direction(doc, a, num(1.0), num(0.0));
+    let facing = Expr::Call("atan2".to_owned(), vec![dy, dx]);
     let [lx, ly, lr] = position_leaves(a);
     [(lx, wx), (ly, wy), (lr, facing)]
 }

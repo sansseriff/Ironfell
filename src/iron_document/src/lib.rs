@@ -294,7 +294,7 @@ struct PerRootMakers<T> {
     roots_dirty: bool,
     dirty: BTreeSet<NodeId>,
     keys_of: BTreeMap<NodeId, Vec<structure::Key>>,
-    readers: BTreeMap<structure::Key, BTreeSet<NodeId>>,
+    readers: BTreeMap<structure::Key, crate::small_set::SmallSet<NodeId>>,
     per_root: BTreeMap<NodeId, T>,
     runs_of: BTreeMap<NodeId, u64>,
 }

@@ -24,12 +24,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Each (operation, count) that still grows with the hidden document, and
 /// why: a canary, or a cost accepted at `EN-10` with its measured size.
 const SCALING: &[(&str, &str, &str)] = &[
-    ("edit plan", "allocations", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (2.8 ms at +0, 23 ms at +6 copies, 2026-11-29: document_scaling_time)"),
-    ("edit plan", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (2.8 ms at +0, 23 ms at +6 copies, 2026-11-29: document_scaling_time)"),
-    ("place instance", "allocations", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (2.8 ms at +0, 23 ms at +6 copies, 2026-11-29: document_scaling_time)"),
-    ("place instance", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (2.8 ms at +0, 23 ms at +6 copies, 2026-11-29: document_scaling_time)"),
-    ("let made", "allocations", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (2.8 ms at +0, 23 ms at +6 copies, 2026-11-29: document_scaling_time)"),
-    ("let made", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (2.8 ms at +0, 23 ms at +6 copies, 2026-11-29: document_scaling_time)"),
+    ("edit plan", "allocations", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
+    ("edit plan", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
+    ("place instance", "allocations", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
+    ("place instance", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
+    ("let made", "allocations", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
+    ("let made", "bytes", "accepted (EN-18b): an edit plan copies the store (scratch()); it computes only what it reads, so only the copy grows (1.5 ms at +0, 10.5 ms at +6 copies, 2026-11-30, after the cleanups: document_scaling_time)"),
     ("save (canary)", "allocations", "canary: must always grow"),
     ("save (canary)", "bytes", "canary: must always grow"),
     ("save (canary)", "relations", "canary: must always grow"),

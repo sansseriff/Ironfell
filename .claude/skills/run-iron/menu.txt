@@ -51,6 +51,20 @@ eval (async()=>{const v=await __iron.view({fidelity:'full', scope: window.__slid
 key Meta+z
 sleep 600
 eval (async()=>{const v=await __iron.view({fidelity:'full', scope: window.__slide}); return [await order(), /<empty /.test(v)]})()
+# Group (Cmd+G) a and b: one group in their place, selected; Ungroup
+# (Cmd+Shift+G) puts them back where they were, the two selected.
+pclick slide 120 110
+sleep 400
+keydown Shift
+pclick slide 260 200
+keyup Shift
+sleep 500
+key Meta+KeyG
+sleep 800
+eval (async()=>{const v=await __iron.view({fidelity:'full', scope: window.__slide}); return [__iron.selection().length, (v.match(/<group /g)||[]).length, await order()]})()
+key Meta+Shift+KeyG
+sleep 800
+eval (async()=>{const v=await __iron.view({fidelity:'full', scope: window.__slide}); return [__iron.selection().length, (v.match(/<group /g)||[]).length, await order()]})()
 # Paste here: copy a, right-click lower right, and the copy's top left
 # lands at the click in document px (pan 0, zoom 1), at any pixel ratio.
 pclick slide 120 110

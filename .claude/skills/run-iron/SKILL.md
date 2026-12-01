@@ -64,7 +64,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `layout.txt` | ~35 s |
 | `contexts.txt` | ~35 s |
 | `keys.txt` | ~30 s |
-| `menu.txt` (right-click menu, command keys) | ~15 s |
+| `menu.txt` (right-click menu, command keys, group/ungroup) | ~20 s |
 | `sequence.txt` | ~30 s |
 | `schematic.txt` | ~40 s |
 | `scopes.txt` | ~15 s |
@@ -2283,14 +2283,17 @@ its plan so a disabled one says why. After a build, with Vite up:
 cd .claude/skills/run-iron && SIZE=1680x1000@1 bun run drive.ts < menu.txt; cd -
 ```
 
-Right-click on `a` (under `b`) selects it and offers the ten items, Send to back
-disabled; Bring to front applies one "bring to front"; right-click on empty canvas
-clears the selection, leaving Paste here and Ask enabled; `[` sends `a` back,
-Cmd+Alt+G wraps it in an empty and Cmd+Z undoes that; Cmd+C on `a` then Paste here
+Right-click on `a` (under `b`) selects it and offers the thirteen items, labels with
+their chords right-aligned and no icons (Figma's menu), Send to back, Ungroup and
+Place pivot disabled; Bring to front applies one "bring to front"; right-click on
+empty canvas clears the selection, leaving Paste here, Show controls and Ask enabled;
+`[` sends `a` back, Cmd+Alt+G makes a control of it and Cmd+Z undoes that; Cmd+G on
+`a` and `b` makes one selected group, Cmd+Shift+G ungroups it, the two selected and
+in their order; Cmd+C on `a` then Paste here
 at (700, 520) puts the copy's top left there (the point arrives in CSS px and the
 engine scales it to window px, so run it at `@2` too). Inspect
 `screenshots/menu-on-a.png`. Expected, minus `nav`, `ready`, `screenshot` and
-`clicked` lines:
+`clicked` lines, and the `DEBUG …` prefix of `applied` lines (2026-11-30):
 
 ```
 {"enabled":false,"guides":[]}
@@ -2300,22 +2303,25 @@ true
 undefined
 undefined
 "a b"
-[1,"copy paste-here copy-svg ask draw-on front back(off: Already at the back) wrap layout make-component"]
+[1,"copy paste-here copy-svg front back(off: Already at the back) group ungroup(off: Select a group to ungroup) layout make-component create-control place-pivot(off: Select one control to place its pivot) show-controls ask draw-on"]
 "b a"
-applied "open demo scene" (282 ops, System) -> v1
+applied "open demo scene" (301 ops, System) -> v1
 applied "model edit" (1 ops, Model) -> v2
 applied "model edit" (2 ops, Model) -> v3
 applied "bring to front" (1 ops, Human) -> v4
-[0,"copy(off: Select something first) paste-here copy-svg(off: Select something first) ask draw-on(off: Select a shape first) front(off: Select something first) back(off: Select something first) wrap(off: Select something first) layout(off: Select something first) make-component(off: Select something first)"]
+[0,"copy(off: Select something first) paste-here copy-svg(off: Select something first) front(off: Select something first) back(off: Select something first) group(off: Select something first) ungroup(off: Select something first) layout(off: Select something first) make-component(off: Select something first) create-control(off: Select something first) place-pivot(off: Select something first) show-controls ask draw-on(off: Select a shape first)"]
 "a b"
-[1,true]
-["a b",false]
+[1,false]
+["b a",false]
+[1,1,"b a"]
+[2,0,"b a"]
 "100,100 700,520"
 (no page errors)
 ```
 
 Native: `--test suite contexts::` `commands_are_context_data` (the built-in menu and keys, a
-document's override, refusals) and `bring_to_front_and_send_to_back_restack_among_siblings`;
+document's override, refusals), `bring_to_front_and_send_to_back_restack_among_siblings`
+and `group_and_ungroup_keep_what_is_drawn` (a moved, turned group folds into its children);
 `commands.rs`'s unit tests (chords, merging keymaps); `bun test tests/chords.test.ts`.
 
 ## Keyboard navigation by context (2026-10-27)

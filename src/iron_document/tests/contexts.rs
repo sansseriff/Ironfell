@@ -584,11 +584,12 @@ fn commands_are_context_data() {
     let v = r.view_values(&Focus { world: Some(world), ..Default::default() });
     // A free 2D view's right-click menu, and the keys it adds to the
     // workspace's.
-    assert_eq!(v.get(Field::MENU), "copy paste-here copy-svg | ask draw-on | front back | create-control place-pivot show-controls layout make-component");
+    assert_eq!(v.get(Field::MENU), "copy paste-here copy-svg | front back | group ungroup | layout make-component | create-control place-pivot show-controls | ask draw-on");
     let global = r.workspace_values().get(Field::COMMAND_KEYS).to_owned();
     let keys = commands::keymap(&commands::merge_keymaps(&global, v.get(Field::COMMAND_KEYS)));
     let bound = |chord: &str| keys.iter().find(|(c, _)| c == chord).map(|(_, id)| *id);
     assert_eq!(bound("mod+alt+g"), Some("create-control"));
+    assert_eq!((bound("mod+g"), bound("mod+shift+g")), (Some("group"), Some("ungroup")));
     assert_eq!(bound("mod+z"), Some("undo"));
     assert_eq!(bound("]"), Some("front"));
     // Every menu item and bound command is registered.
@@ -636,4 +637,45 @@ fn bring_to_front_and_send_to_back_restack_among_siblings() {
     store.apply(tx(restack_ops(store.tree(), &[ids[1]], false).unwrap())).unwrap();
     assert_eq!(order(&store), vec![ids[1], ids[2], ids[3], ids[0]]);
     assert_eq!(restack_ops(store.tree(), &[ids[1]], false).unwrap_err(), "Already at the back");
+}
+
+#[test]
+fn group_and_ungroup_keep_what_is_drawn() {
+    use iron_document::commands::{group_ops, ungroup_ops};
+    use iron_document::facet::{FacetKind, LeafPath};
+    let mut store = Store::new();
+    let world = composition(&mut store, "slide", "free");
+    let mut ids = Vec::new();
+    let mut key = OrderKey::first();
+    let mut ops = Vec::new();
+    for i in 0..4 {
+        let id = store.authored().next_ids(ids.len() + 1)[ids.len()];
+        let mut t = facet::Transform2d::default();
+        t.x = value::Slot::Const(value::Value::Number(10.0 * i as f64));
+        ops.push(Op::Create { id, ty: TypeId::lookup("rect").unwrap(), parent: Some(world), order: key.clone(), facets: vec![t.wrap(), facet::Size::default().wrap()] });
+        ids.push(id);
+        key = OrderKey::after(&key);
+    }
+    store.apply(tx(ops)).unwrap();
+    let order = |s: &Store, p| s.tree().children(p).to_vec();
+    // The first and third into a group in the third's place.
+    let (ops, g) = group_ops(store.tree(), &[ids[2], ids[0]]).unwrap();
+    store.apply(tx(ops)).unwrap();
+    assert_eq!(order(&store, world), vec![ids[1], g, ids[3]]);
+    assert_eq!(order(&store, g), vec![ids[0], ids[2]]);
+    assert!(group_ops(store.tree(), &[ids[0], ids[1]]).unwrap_err().contains("different groups"));
+    // Move and turn the group, then ungroup: the children keep where they are drawn.
+    let field = |f: &str| LeafPath::new(FacetKind::Transform2d, f).unwrap();
+    let set = |id, f: &str, v: f64| Op::Set { id, path: field(f), slot: value::Slot::Const(value::Value::Number(v)) };
+    store.apply(tx(vec![set(g, "x", 100.0), set(g, "rot", std::f64::consts::FRAC_PI_2)])).unwrap();
+    let num = |s: &Store, id, f: &str| s.resolved(id, field(f)).and_then(|v| v.as_f64()).unwrap();
+    let (ops, freed) = ungroup_ops(store.tree(), &|l| store.resolved(l.node, l.path), &[g]).unwrap();
+    store.apply(tx(ops)).unwrap();
+    assert_eq!(freed, vec![ids[0], ids[2]]);
+    assert_eq!(order(&store, world), vec![ids[1], ids[0], ids[2], ids[3]]);
+    assert!(store.tree().live(g).is_none());
+    // The third sat at x 20 in the group: turned a quarter, then moved 100.
+    assert!((num(&store, ids[2], "x") - 100.0).abs() < 1e-9 && (num(&store, ids[2], "y") - 20.0).abs() < 1e-9);
+    assert!((num(&store, ids[2], "rot") - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    assert!(ungroup_ops(store.tree(), &|l| store.resolved(l.node, l.path), &[ids[0]]).unwrap_err().contains("Select a group"));
 }

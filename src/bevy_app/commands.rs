@@ -47,6 +47,10 @@ pub fn plan(id: &str, s: &Situation) -> Option<Result<Plan, String>> {
         // One linked instance of a new definition takes the selection's place
         // (component-model.md §5.5).
         "make-component" => needs(s.store.make_component(s.selected, "component", Actor::Human).map(|(made, input)| Plan { input, select: vec![made.picture] })),
+        "group" if !s.two_d => Err("Grouping is for 2D views".into()),
+        "group" => needs(commands::group_ops(doc, s.selected).map(|(ops, group)| Plan { input: transaction("group", ops), select: vec![group] })),
+        "ungroup" if !s.two_d => Err("Ungrouping is for 2D views".into()),
+        "ungroup" => needs(commands::ungroup_ops(doc, &|l| s.store.resolved(l.node, l.path), s.selected).map(|(ops, freed)| Plan { input: transaction("ungroup", ops), select: freed })),
         "front" => needs(commands::restack_ops(doc, s.selected, true).map(|ops| Plan { input: transaction("bring to front", ops), select: Vec::new() })),
         "back" => needs(commands::restack_ops(doc, s.selected, false).map(|ops| Plan { input: transaction("send to back", ops), select: Vec::new() })),
         "draw-on" => match s.selected {

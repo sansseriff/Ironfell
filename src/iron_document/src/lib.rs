@@ -6265,7 +6265,8 @@ impl StoreCore {
             }
             None => self.problem_notes(),
         };
-        let mut out = view::with_problems(notes, || view::render_tree(Tree::of(&self.docs), &self.reactive, &self.clusters.var_cluster, q))?;
+        let digest = view::problem_digest(&notes);
+        let mut out = digest + &view::with_problems(notes, || view::render_tree(Tree::of(&self.docs), &self.reactive, &self.clusters.var_cluster, q))?;
         // What `<look connections>` asks of each node (`EN-14`).
         for &id in &q.connections {
             out.push('\n');

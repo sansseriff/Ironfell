@@ -629,7 +629,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         })
         .unwrap();
     assert!(
-        full.contains("<group id=\"#2\" name=\"scene\" count=\"3\">"),
+        full.contains("<group id=\"#2\" name=\"scene\" children=\"3\">"),
         "{full}"
     );
     assert!(
@@ -650,7 +650,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         })
         .unwrap();
     assert!(
-        shallow.contains("<group id=\"#5\" count=\"1\" elided/>"),
+        shallow.contains("<group id=\"#5\" children=\"1\" elided/>"),
         "{shallow}"
     );
     assert!(!shallow.contains("<mesh"));
@@ -685,7 +685,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         depth: None,
     };
     let summary = store.view(&q).unwrap();
-    assert!(summary.contains("count=\"21\" elided>"), "{summary}");
+    assert!(summary.contains("children=\"21\" elided>"), "{summary}");
     // Two samples: the mesh that was already there, then the first rect.
     assert_eq!(summary.matches("<mesh").count(), 1, "{summary}");
     assert_eq!(summary.matches("<rect").count(), 1, "{summary}");

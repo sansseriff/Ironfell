@@ -462,7 +462,7 @@ eval [!!document.querySelector('[data-panel-id="pendulum"]'), !!document.querySe
 # Controls composition's nodes.
 tab Controls
 sleep 600
-eval window.controlsCount = async () => Number((await __iron.view({fidelity:'skeleton'})).match(/<composition [^>]*name="controls"[^>]*count="(\d+)"/)[1])
+eval window.controlsCount = async () => Number((await __iron.view({fidelity:'skeleton'})).match(/<composition [^>]*name="controls"[^>]*children="(\d+)"/)[1])
 eval __iron.exportSvg('controls')
 eval __iron.exportSvgCuts('controls')
 eval controlsCount()

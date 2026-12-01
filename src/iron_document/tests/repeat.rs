@@ -133,3 +133,18 @@ fn a_repeat_reading_a_chain_of_eight_settles() {
     assert_eq!(items(&store, sink).len(), 36, "1 + 2 + … + 8");
     assert!(store.problems().iter().all(|p| p.kind != "feedback"), "{:?}", store.problems());
 }
+
+/// A value computed once per item: a let in the template, read by its
+/// siblings, is each copy's own (the prompt's repeats topic shows this).
+#[test]
+fn a_let_in_the_template_is_each_items_own() {
+    let (store, named) = sheet(r#"<group id="$g" name="rings" repeat.count="3"><let id="$r" name="r" value="{= 10 + $g.repeat.index * 20}"/><ellipse name="crest" x="{= $r}" rx="{= $r}" ry="2"/><ellipse name="trough" x="{= -$r}" rx="{= $r}" ry="2"/></group>"#);
+    let g = named["g"];
+    let doc = store.tree();
+    let xs: Vec<(f64, f64)> = items(&store, g).iter().map(|&i| {
+        let kids = doc.children(i);
+        let x = |n: NodeId| store.resolved(n, path("transform2d.x")).unwrap().as_f64().unwrap();
+        (x(kids[1]), x(kids[2]))
+    }).collect();
+    assert_eq!(xs, vec![(10.0, -10.0), (30.0, -30.0), (50.0, -50.0)]);
+}

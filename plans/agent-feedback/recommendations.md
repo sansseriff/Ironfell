@@ -1,7 +1,8 @@
 # Agent feedback: recommendations (`AF`)
 
 Work drawn from the built-in agent's own feedback on the harness. Built so far:
-`AF-11` (a), (c), (d), by `EN-19`, and `AF-28` (2026-11-30). Sources are in this folder; read [`README.md`](README.md) first, which says
+`AF-11` (a), (c), (d), by `EN-19`, and `AF-28` (2026-11-30); on 2026-12-01 the straightforward
+half of the list (each row says what): `AF-3`, `-9`, `-10`, `-13`, `-19`, `-22`, `-26`, `-27`, `-35`, and parts of `-12`, `-14`, `-18`, `-24`, `-25`, `-29`, `-32`, `-34`. Sources are in this folder; read [`README.md`](README.md) first, which says
 why each item starts with a check in code rather than taking the agent's diagnosis as
 given.
 
@@ -33,39 +34,39 @@ markup and views are welcome, so prefer the clean form over a compatible one
 |---|---|---|---|
 | `AF-1` | A layout report: what the solver did, per parent and child | M | 6, 7 |
 | `AF-2` | Composition-space bounds in the model's view | S–M | 3, 4, 7 |
-| `AF-3` | No ambiguous bare fields: `w` on a group | S | 5, 7 |
+| `AF-3` | No ambiguous bare fields: `w` on a group. **Done 2026-12-01:** a shared bare name means one facet (color fill, w/h size, opacity appearance, count repeat, align font) or is refused naming the choices; the view prints names as an edit reads them; child count is `children=` | S | 5, 7 |
 | `AF-4` | Nested layout groups as grid items overlapped at the origin | S–M (investigate first) | 6, 7 |
 | `AF-5` | `.by` says which rule produced a value, not only who owns it | S | 7 |
 | `AF-6` | A worked nested-card example in the layout topic | S | 7 |
 | `AF-7` | A supported padded-card pattern: background follows size, content drives height | M (design) | 7 |
-| `AF-8` | Show where a leaf's value comes from (binding vs resolved token) | S | 3 |
-| `AF-9` | **Bug:** history cuts each message at 8,000 chars, mid-edit, with no marker | S | 11-25 |
-| `AF-10` | The stored turn records whether its edit applied | S | 11-25 |
+| `AF-8` | Show where a leaf's value comes from (binding vs resolved token). **Already so (checked 2026-12-01):** the view prints `attr.bind` beside the value and the prompt says the value is derived | S | 3 |
+| `AF-9` | **Bug:** history cuts each message at 8,000 chars, mid-edit, with no marker. **Done 2026-12-01:** long edits in history become `<edit elided="3 rect, 1 set" chars=…/>`; other cuts end at a line with `[… N characters omitted]` | S | 11-25 |
+| `AF-10` | The stored turn records whether its edit applied. **Done 2026-12-01:** history appends `[applied v9]` or `[edit not applied]` | S | 11-25 |
 | `AF-11` | Scope the view to the request; print the model once; collapse derived instance ports. **Mostly done (`EN-19`, 2026-11-30):** scoped, model printed once; derived instance ports open | L | 11-25 |
-| `AF-12` | Readable values: round shown floats, snap solver residuals to 0, simplify units | S–M | 11-25 |
-| `AF-13` | A problem digest at the top of the view | S | 11-25 |
-| `AF-14` | Path geometry the model can check without a screenshot | S | 11-25 |
+| `AF-12` | Readable values: round shown floats, snap solver residuals to 0, simplify units. **Rounding done 2026-12-01** (6 significant digits in views); residuals to 0 and unit simplification open | S–M | 11-25 |
+| `AF-13` | A problem digest at the top of the view. **Done 2026-12-01:** `<problems nodes causes>` first in a view, one line per cause with what fails with it | S | 11-25 |
+| `AF-14` | Path geometry the model can check without a screenshot. **Done 2026-12-01** in the path's space: `bounds=` and `ends=`; composition space waits on `AF-2` | S | 11-25 |
 | `AF-15` | Electrical primitives for real boards: net-ties, port repeats, multi-pin connectors | L (design) | 11-25 |
 | `AF-16` | A stable data→px contract for overlays on `std:plot` | S–M | 11-25 |
 | `AF-17` | The Claude CLI adapter sends account details the request does not need | S | 11-25 |
-| `AF-18` | Worked edits and a "which way to build it" guide in the core prompt | S | 11-06 |
-| `AF-19` | Tell the model to send its best attempt early | XS | 11-06 |
+| `AF-18` | Worked edits and a "which way to build it" guide in the core prompt. **Common mistakes list done 2026-12-01**; worked edits open | S | 11-06 |
+| `AF-19` | Tell the model to send its best attempt early. **Done 2026-12-01** (HOW TO WORK) | XS | 11-06 |
 | `AF-20` | Reasoning effort by request kind | S | 11-06 |
 | `AF-21` | **A gesture probe:** the agent sends a test drag and reads what fired and what it wrote | M | 12-01 |
-| `AF-22` | Prompt: prove a behaviour on one instance, then roll it out; "applied" is not "works" | XS | 12-01 |
+| `AF-22` | Prompt: prove a behaviour on one instance, then roll it out; "applied" is not "works". **Done 2026-12-01** (HOW TO WORK) | XS | 12-01 |
 | `AF-23` | Hit areas for thin strokes, and a way to see them | S–M (verify first) | 12-01 |
-| `AF-24` | Teach anchors for points shared across groups; add a reverse conversion if needed | S | 12-01 |
-| `AF-25` | Change many existing nodes at once: a `wrap` verb, and a keyed per-pair edit | M (design) | 12-01 |
-| `AF-26` | Direct-manipulation drags: a worked `on.x`/`on.y` example | XS | 12-01 |
-| `AF-27` | Errors that say what to do instead (`on` under a path) | XS | 12-01 |
+| `AF-24` | Teach anchors for points shared across groups; add a reverse conversion if needed. **(a) done 2026-12-01:** the prompt teaches an anchored empty (works with no port; tested); (b) a reverse conversion open | S | 12-01 |
+| `AF-25` | Change many existing nodes at once: a `wrap` verb, and a keyed per-pair edit. **Step 1 done 2026-12-01:** `<wrap ids id name/>` (the canvas's Group); step 2 open (design) | M (design) | 12-01 |
+| `AF-26` | Direct-manipulation drags: a worked `on.x`/`on.y` example. **Done 2026-12-01:** a pointer-following `atan2` example | XS | 12-01 |
+| `AF-27` | Errors that say what to do instead (`on` under a path). **Done 2026-12-01:** a refused child under a shape says to `<wrap>` it; a clip on a bound leaf says to animate a let | XS | 12-01 |
 | `AF-28` | **Bug:** the Claude transport hides why a call failed. **Done 2026-11-30 (`59f18c42`)** | XS | 12-01, 11-06 |
-| `AF-29` | Less noise in the view: bound values, live state, template `item="0"`, quantities in their unit | S–M | 12-01b |
+| `AF-29` | Less noise in the view: bound values, live state, template `item="0"`, quantities in their unit. **(c) done 2026-12-01:** a repeat's per-item fields are not printed; (a), (b), (d) open | S–M | 12-01b |
 | `AF-30` | Multi-stop gradients, or a fill by function, so a heat strip is one node | M | 12-01b |
 | `AF-31` | The interference page's sliders carry units (demo content) | XS | 12-01b |
-| `AF-32` | Per-item values in repeats: an example, and a lint for duplicated sibling bindings | S | 12-01b |
+| `AF-32` | Per-item values in repeats: an example, and a lint for duplicated sibling bindings. **Example done 2026-12-01** (a let in the template is per item; tested); lint open | S | 12-01b |
 | `AF-33` | Working notes between turns (or better, measurements and names so none are needed) | M (design) | 12-01b, 11-06 |
-| `AF-34` | A dry run for edits, and the applied summary says how names resolved | S–M | 12-01b |
-| `AF-35` | Big asks: propose stages and build the first | XS | 12-01b |
+| `AF-34` | A dry run for edits, and the applied summary says how names resolved. **(1) done 2026-12-01:** `<facet-added id facet by/>` in the applied summary; (2) the dry run open | S–M | 12-01b |
+| `AF-35` | Big asks: propose stages and build the first. **Done 2026-12-01** (HOW TO WORK) | XS | 12-01b |
 
 ---
 

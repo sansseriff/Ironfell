@@ -61,7 +61,7 @@ pub use math_edit::{MathPath, valid_key as valid_math_part_key};
 
 /// The verbs; any other top-level element is a node.
 pub const VERBS: &[&str] = &[
-    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite",
+    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap",
 ];
 
 /// The verbs that only write ops, which may be planned together.
@@ -790,6 +790,14 @@ impl Planner<'_, '_> {
                     }
                 }
                 drop(names);
+                // A set that added a facet says so in the applied summary
+                // (AF-34): a leaf meant for another facet shows here at once.
+                if el.name == "set" {
+                    for f in &added {
+                        let by: Vec<&str> = seen.iter().filter(|(k, ..)| *k == f.kind()).map(|(.., shown)| shown.as_str()).collect();
+                        self.summary.push(format!("  <facet-added id=\"{id}\" facet=\"{}\" by=\"{}\"/>", f.kind().name(), by.join(" ")));
+                    }
+                }
                 ops.extend(added.into_iter().map(|facet| Op::AddFacet { id, facet }));
                 self.hold(i, ops);
                 Ok(())
@@ -879,6 +887,7 @@ impl Planner<'_, '_> {
                 Ok(())
             }
             "table" => self.table(i, el).map_err(|e| fail(self, "table", e)),
+            "wrap" => self.wrap(i, el).map_err(|e| fail(self, "wrap", e)),
             "context" => {
                 // A context printed by a view carries its node's id; the name decides.
                 let attrs: String = el.attrs.iter().filter(|(k, _)| k != "id").map(|(k, v)| format!(" {k}=\"{}\"", escape(v).replace('"', "&quot;"))).collect();
@@ -985,6 +994,44 @@ impl Planner<'_, '_> {
         let (ops, made) = table::captioned_ops(doc, Some(parent), order, at, &spec, el.attr("caption"))?;
         self.push(i, ops).map_err(flatten)?;
         self.summary.push(format!("  <table id=\"{made}\"/>"));
+        Ok(())
+    }
+
+    /// `<wrap ids="#a #b" id="$g" name="…"/>` (AF-25): a group in the
+    /// nodes' parent, in the topmost one's place, holding them in their
+    /// order (the canvas's Group, `commands::group_ops`). Its transform
+    /// starts at the identity, so nothing moves; other leaves given here are
+    /// the group's. `id="$g"` names it for the verbs after this one.
+    fn wrap(&mut self, i: usize, el: &El) -> Result<(), String> {
+        let ids = el.need("ids")?.split_whitespace().map(|raw| self.node(raw)).collect::<Result<Vec<_>, _>>()?;
+        if ids.is_empty() {
+            return Err("ids=\"…\" names the nodes to wrap".into());
+        }
+        let (mut ops, g) = crate::commands::group_ops(self.scratch.tree(), &ids)?;
+        let group = TypeId::lookup("group").expect("registered");
+        let names = self.names();
+        let mut leaves = Vec::new();
+        for (k, raw) in markup::leaf_attrs(el, &["ids", "id"]) {
+            let (kind, field) = markup::leaf(group, &k)?;
+            leaves.push((kind, field.clone(), markup::slot(markup::kind_of(kind, &field), &raw, &names).map_err(|e| format!("{k}=\"{raw}\": {e}"))?));
+        }
+        drop(names);
+        let Some(Op::Create { facets, .. }) = ops.first_mut() else { unreachable!("group_ops creates the group first") };
+        for (kind, field, slot) in leaves {
+            if !facets.iter().any(|f| f.kind() == kind) {
+                facets.push(kind.default_facet());
+            }
+            facets.iter_mut().find(|f| f.kind() == kind).expect("added").set(&field, slot).map_err(|e| format!("{field}: {e}"))?;
+        }
+        if let Some(alias) = markup::local_name(el)?
+            && self.nodes.insert(alias.to_owned(), (g, group)).is_some()
+        {
+            return Err(format!("id=\"${alias}\" names two nodes"));
+        }
+        self.push(i, ops).map_err(|es| es.iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("; "))?;
+        if markup::local_name(el)?.is_none() {
+            self.summary.push(format!("  <wrapped id=\"{g}\"/>"));
+        }
         Ok(())
     }
 

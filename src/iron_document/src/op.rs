@@ -308,7 +308,16 @@ fn check_parent(
     if !pn.ty.spec().admits_child(child_ty) {
         return Err(cx.err(
             ErrorKind::ChildNotAdmitted,
-            format!("{} ({}) does not admit a {} child", p, pn.ty, child_ty),
+            {
+                // The usual fix where there is one (AF-27): a group takes it
+                // and fires or applies for anything inside it.
+                let group = TypeId::lookup("group").filter(|g| *g != pn.ty && g.spec().admits_child(child_ty) && g.spec().admits_child(pn.ty));
+                let hint = match group {
+                    Some(_) => format!("; wrap the {} in a group (<wrap ids=\"{p}\" id=\"$g\"/>) and put the {child_ty} in that, where it applies to everything inside", pn.ty),
+                    None => String::new(),
+                };
+                format!("{} ({}) does not admit a {} child{hint}", p, pn.ty, child_ty)
+            },
         ));
     }
     Ok(())

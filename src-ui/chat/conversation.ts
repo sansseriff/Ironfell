@@ -281,9 +281,18 @@ export function chatHistory(turns: ChatTurn[]): ConversationMessage[] {
   return boundedHistory(turns.filter(turn => (turn.status === 'completed' && turn.result?.ok) || appliedEdits(turn).length).flatMap(turn => [
     { role: 'user' as const, content: turn.instruction, ...(turn.images?.length ? { images: turn.images } : {}) },
     { role: 'assistant' as const, content: turn.status === 'completed' && turn.result?.ok
-      ? [turn.result?.note, turn.result?.edit].filter(Boolean).join('\n\n') || 'The requested document edit was applied.'
+      ? [turn.result?.note, turn.result?.edit, outcomeLine(turn)].filter(Boolean).join('\n\n') || '(no reply)'
       : interruptedSummary(turn) },
   ]));
+}
+
+/** What the harness saw happen to a completed turn's edits (AF-10): the model
+ *  writes its reply before the edit runs, so the stored reply cannot say. */
+function outcomeLine(turn: ChatTurn): string {
+  const edits = appliedEdits(turn) as { version?: number }[];
+  if (!edits.length) return turn.result?.edit ? '[edit not applied]' : '';
+  const v = edits.at(-1)?.version;
+  return `[applied${edits.length > 1 ? ` ${edits.length} edits` : ''}${v !== undefined ? ` v${v}` : ''}]`;
 }
 
 function interruptedSummary(turn: ChatTurn): string {

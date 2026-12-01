@@ -267,7 +267,7 @@ pub fn sample_clips(doc: Tree<'_>, t: f64, clips: impl IntoIterator<Item = NodeI
                     continue;
                 }
                 Some(slot) if slot.expr().is_some() => {
-                    out.errors.insert(clip_id, format!("{leaf} is bound; a clip cannot also drive it"));
+                    out.errors.insert(clip_id, format!("{leaf} is bound; a clip cannot also drive it (animate a let instead and bind the leaf to it: prop=\"let.value\" on the clip, {{= $the_let}} in the leaf)"));
                     continue;
                 }
                 Some(slot) => {

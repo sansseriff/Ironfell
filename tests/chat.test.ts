@@ -28,11 +28,23 @@ test('links/images reject executable, local, data, relative and credentialed add
 
 test('conversation history excludes failures, preserves edit context and is bounded', () => {
   const good: ChatTurn = { id: 'one', instruction: 'make a rectangle', target: 'document', status: 'completed', startedAt: 0, result: { ok: true, note: 'Created it.', edit: '<edit/>', attempts: 1, outcome: null, transport: 'fixture' } };
-  assert.deepEqual(chatHistory([good, { ...good, id: 'failed', status: 'failed' }, { ...good, id: 'pending', status: 'running' }]), [{ role: 'user', content: 'make a rectangle' }, { role: 'assistant', content: 'Created it.\n\n<edit/>' }]);
+  assert.deepEqual(chatHistory([good, { ...good, id: 'failed', status: 'failed' }, { ...good, id: 'pending', status: 'running' }]), [{ role: 'user', content: 'make a rectangle' }, { role: 'assistant', content: 'Created it.\n\n<edit/>\n\n[edit not applied]' }]);
+  const applied: ChatTurn = { ...good, result: { ...good.result!, trace: [{ attempt: 1, kind: 'edit', ok: true, version: 9 }] } };
+  assert.equal(chatHistory([applied])[1].content, 'Created it.\n\n<edit/>\n\n[applied v9]');
   const history = boundedHistory(Array.from({ length: 30 }, () => ({ role: 'user' as const, content: 'a'.repeat(20000) })));
   assert.ok(history.length <= 12);
   assert.ok(history.every(message => message.content.length <= 8000));
   assert.ok(history.reduce((sum, message) => sum + message.content.length, 0) <= 48000);
+});
+
+test('history never cuts inside an edit: a long one becomes a marker, then the prose is cut at a line', () => {
+  const edit = `<edit expect-version="3">${'<rect name="r" x="1" y="2" w="3" h="4"/>'.repeat(300)}<set id="#A" x="1"/></edit>`;
+  const [message] = boundedHistory([{ role: 'assistant', content: `Made 300 rects.\n\n${edit}\n\n[applied v4]` }]);
+  assert.equal(message.content, `Made 300 rects.\n\n<edit elided="300 rect, 1 set" chars="${edit.length}"/>\n\n[applied v4]`);
+  const prose = Array.from({ length: 400 }, (_, i) => `Line ${i} of a long answer.`).join('\n');
+  const [cut] = boundedHistory([{ role: 'assistant', content: prose }]);
+  assert.ok(cut.content.length <= 8000);
+  assert.match(cut.content, /\nLine \d+ of a long answer\.\n\[… \d+ characters omitted\]$/);
 });
 
 test('composer submits on Enter, IME safe, non-repeating, with newline modifiers preserved', () => {

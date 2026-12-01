@@ -146,13 +146,60 @@ pub(crate) fn leaf(ty: TypeId, attr: &str) -> Result<(FacetKind, String), String
         }
         return Ok((kind, field.to_owned()));
     }
-    if let Some(found) = spec.facets.iter().map(|(k, _)| *k).find(|k| k.fields().iter().any(|(n, _)| *n == attr)) {
-        return Ok((found, attr.to_owned()));
+    let mut found: Vec<FacetKind> = Vec::new();
+    for k in spec.facets.iter().map(|(k, _)| *k) {
+        if k.fields().iter().any(|(n, _)| *n == attr) && !found.contains(&k) {
+            found.push(k);
+        }
+    }
+    match found.as_slice() {
+        [] => {}
+        [one] => return Ok((*one, attr.to_owned())),
+        many => {
+            // A shared name means one facet's field where one meaning is the
+            // usual one (`color` is the fill's, `w` the size's, `opacity`
+            // the whole node's); any other is refused, naming the choices
+            // (AF-3): a guess here went silently to the wrong facet.
+            if let Some(&(_, k)) = BARE.iter().find(|(f, k)| *f == attr && many.contains(k)) {
+                return Ok((k, attr.to_owned()));
+            }
+            let choices: Vec<String> = many.iter().map(|k| format!("{}.{attr}", k.name())).collect();
+            return Err(format!("{attr:?} on a {} is ambiguous; write {}", spec.name, or_list(&choices)));
+        }
     }
     // A conditional by its facet's name: `when="{= … }"` is `when.is`.
     match FacetKind::from_name(attr).filter(|k| spec.allows(*k)) {
         Some(FacetKind::When) => Ok((FacetKind::When, "is".to_owned())),
         _ => Err(format!("{attr:?} is not a field of {}", spec.name)),
+    }
+}
+
+/// The facet a bare field name means where several of a type's facets have
+/// it. Names not listed here must be written with their facet.
+const BARE: &[(&str, FacetKind)] = &[
+    ("color", FacetKind::Fill),
+    ("w", FacetKind::Size),
+    ("h", FacetKind::Size),
+    ("opacity", FacetKind::Appearance),
+    ("count", FacetKind::Repeat),
+    ("align", FacetKind::Font),
+];
+
+/// `a`, `a or b`, `a, b or c`.
+fn or_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} or {last}", init.join(", ")),
+    }
+}
+
+/// The attribute name the view prints for `kind`'s `field` on a `ty`: the
+/// bare name when writing it back means that leaf, else `kind.field`.
+pub(crate) fn attr_name(ty: TypeId, kind: FacetKind, field: &str) -> String {
+    match leaf(ty, field) {
+        Ok((k, _)) if k == kind => field.to_owned(),
+        _ => format!("{}.{field}", kind.name()),
     }
 }
 

@@ -91,6 +91,57 @@ thread_local! {
 
 /// Render with `problems` shown on their nodes (reactivity.md §4.3), as
 /// `expr::TokenScope` scopes the tokens formulas read.
+/// A short `<problems>` block for the top of a view (AF-13): what failed,
+/// grouped by the leaf it failed from (a failure propagates, "depends on
+/// #a.let.value"), root causes first, so a reader mends one thing instead
+/// of reading `problem=` across the tree. Empty when nothing failed.
+pub fn problem_digest(problems: &std::collections::BTreeMap<NodeId, Vec<String>>) -> String {
+    // cause → (what it says, the other nodes failing with it)
+    let mut causes: Vec<(String, String, Vec<NodeId>)> = Vec::new();
+    for (&node, notes) in problems {
+        for note in notes.iter().filter(|n| !n.starts_with("and ")) {
+            let body = note.split_once(": ").filter(|(head, _)| head.starts_with('#') && !head.contains(' ')).map_or(note.as_str(), |(_, b)| b);
+            let (key, says) = match body.split_once("depends on ") {
+                Some((_, rest)) => {
+                    let leaf = rest.split([',', ' ', ';']).next().unwrap_or(rest).to_owned();
+                    let why = rest.split_once("which failed: ").map(|(_, w)| w.to_owned()).unwrap_or_default();
+                    (leaf, why)
+                }
+                None => (format!("{node}"), body.to_owned()),
+            };
+            match causes.iter_mut().find(|(k, ..)| *k == key || k.split('.').next() == Some(key.as_str()) || key.split('.').next() == Some(k.as_str())) {
+                Some((_, said, with)) => {
+                    if said.is_empty() {
+                        *said = says;
+                    }
+                    if !with.contains(&node) && key.split('.').next() != Some(&node.to_string()) {
+                        with.push(node);
+                    }
+                }
+                None => causes.push((key.clone(), says, if key.split('.').next() == Some(&node.to_string()) { Vec::new() } else { vec![node] })),
+            }
+        }
+    }
+    if causes.is_empty() {
+        return String::new();
+    }
+    let failing = problems.len();
+    let mut out = format!("<problems nodes=\"{failing}\" causes=\"{}\">\n", causes.len());
+    for (key, says, with) in causes.iter().take(8) {
+        let says = if says.is_empty() { "failed".to_owned() } else { escape(says) };
+        let with = match with.len() {
+            0 => String::new(),
+            n => format!(" (fails {n} more: {}{})", with.iter().take(6).map(|n| n.to_string()).collect::<Vec<_>>().join(" "), if n > 6 { " …" } else { "" }),
+        };
+        writeln!(out, "  {key}: {says}{with}").expect("string write");
+    }
+    if causes.len() > 8 {
+        writeln!(out, "  and {} more causes", causes.len() - 8).expect("string write");
+    }
+    out.push_str("</problems>\n");
+    out
+}
+
 pub fn with_problems<T>(problems: std::collections::BTreeMap<NodeId, Vec<String>>, f: impl FnOnce() -> T) -> T {
     let before = PROBLEMS.with(|p| std::mem::replace(&mut *p.borrow_mut(), problems));
     let out = f();
@@ -296,7 +347,7 @@ fn node(
     };
     let elided = shown.len() < kids.len();
     if !kids.is_empty() || matches!(n.ty.spec().children, crate::registry::ChildPolicy::Any) {
-        attrs.push(("count".into(), kids.len().to_string()));
+        attrs.push(("children".into(), kids.len().to_string()));
     }
     if elided {
         attrs.push(("elided".into(), String::new()));
@@ -399,7 +450,7 @@ fn render_model(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &V
             }
             pa.push(("kind".into(), kind.clone()));
             pa.push(("dir".into(), text(port.map(|c| &c.dir))));
-            let read = |f: &str| f.parse::<crate::facet::LeafPath>().ok().and_then(|path| reactive.read(doc, crate::expr::Leaf { node: p, path })).map(|v| v.to_string());
+            let read = |f: &str| f.parse::<crate::facet::LeafPath>().ok().and_then(|path| reactive.read(doc, crate::expr::Leaf { node: p, path })).map(|v| shown(&v));
             let pair = crate::port::kind(&kind).is_some_and(|k| k.flow == crate::port::Flow::Pair);
             for f in if pair { &["across", "through"][..] } else { &["signal"][..] } {
                 if let Some(v) = read(&format!("port.{f}")) {
@@ -445,6 +496,31 @@ fn render_model(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &V
     out
 }
 
+/// Significant digits a value read in a view keeps (AF-12): enough for a
+/// position to a hundredth of a pixel at 1000 px, without float noise
+/// (`91.23999999999998` is `91.24`). Views only: stored values are exact,
+/// and writing a shown value back is fine.
+const SHOWN_DIGITS: usize = 6;
+
+fn round_sig(n: f64) -> f64 {
+    if !n.is_finite() || n == 0.0 {
+        return n;
+    }
+    format!("{:.*e}", SHOWN_DIGITS - 1, n).parse().unwrap_or(n)
+}
+
+/// A value as a view shows it: numbers and quantities rounded.
+pub(crate) fn shown(v: &crate::value::Value) -> String {
+    use crate::value::Value;
+    match v {
+        Value::Number(n) => Value::Number(round_sig(*n)).to_string(),
+        Value::Vec2([x, y]) => Value::Vec2([round_sig(*x), round_sig(*y)]).to_string(),
+        Value::Vec3([x, y, z]) => Value::Vec3([round_sig(*x), round_sig(*y), round_sig(*z)]).to_string(),
+        Value::Quantity { si, dim } => Value::Quantity { si: round_sig(*si), dim: *dim }.to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// A node's id, name and (unless skeleton) leaves: each as its current
 /// value, plus `<attr>.bind` for a binding and `<attr>.by` for a solver
 /// variable.
@@ -453,6 +529,7 @@ fn leaf_attrs(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &Vie
     let mut attrs: Vec<(String, String)> = vec![("id".into(), id.to_string())];
 
     let comps: Vec<&Facet> = doc.facets_of(id).collect();
+    let ty = doc.live(id).map(|n| n.ty).expect("live");
     if let Some(name) = comps.iter().find(|c| c.kind() == FacetKind::Name) {
         if let Some(text) = name
             .get("text")
@@ -482,6 +559,12 @@ fn leaf_attrs(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &Vie
                 continue;
             }
             for f in c.field_names() {
+                // What a repeat or `when` publishes to each item (its element,
+                // index, presence) is the template's to read, not authored;
+                // on the group it reads as a value someone set (AF-29).
+                if matches!((c.kind(), f), (FacetKind::Repeat, "item" | "index" | "presence" | "leaving") | (FacetKind::When, "presence" | "leaving")) {
+                    continue;
+                }
                 let slot = c.get(f).expect("declared");
                 // An expanded path's `d` is empty: its outlines are its
                 // children. A packed one's shows as a summary (`Geometry`'s
@@ -506,14 +589,34 @@ fn leaf_attrs(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &Vie
                 }
                 let value = reactive
                     .read(doc, leaf)
-                    .map(|v| v.to_string())
+                    .map(|v| shown(&v))
                     .unwrap_or_else(|| "?".to_owned());
-                let key = if dup.contains(&f) {
-                    format!("{}.{f}", c.kind().name())
+                // What an edit reads it as (`markup::leaf`), so a name read
+                // back writes the same leaf: `size.w` beside a group's
+                // `group_clip.w`, never a bare `w` that means another.
+                let key = if c.kind().is_dynamic() {
+                    if dup.contains(&f) { format!("{}.{f}", c.kind().name()) } else { f.to_owned() }
                 } else {
-                    f.to_owned()
+                    crate::markup::attr_name(ty, c.kind(), f)
                 };
                 attrs.push((key.clone(), value));
+                // A path's shape, checkable without a picture (AF-14): its
+                // bounds and where each open contour starts and ends, in the
+                // path's own space. Read only.
+                if (c.kind(), f) == (FacetKind::PathShape, "d")
+                    && let Some(g) = reactive.read(doc, leaf).as_ref().and_then(crate::value::Value::as_geometry).filter(|g| !g.is_empty())
+                {
+                    let b = g.bounds();
+                    let n = |v: f64| shown(&crate::value::Value::Number(v));
+                    attrs.push(("bounds".into(), format!("{} {} {} {}", n(b.x0), n(b.y0), n(b.x1), n(b.y1))));
+                    let open: Vec<String> = g.contours().iter().filter(|c| !c.draws_closed() && c.anchors.len() > 1).take(4).map(|c| {
+                        let (a, z) = (c.anchors[0].at, c.anchors[c.anchors.len() - 1].at);
+                        format!("{},{} {},{}", n(a.x), n(a.y), n(z.x), n(z.y))
+                    }).collect();
+                    if !open.is_empty() {
+                        attrs.push(("ends".into(), open.join("; ")));
+                    }
+                }
                 if let Some(e) = slot.expr() {
                     attrs.push((format!("{key}.bind"), e.to_string()));
                 }

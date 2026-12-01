@@ -600,3 +600,66 @@ fn a_verbs_missing_target_is_an_unknown_node() {
         assert_eq!(es[0].kind, "unknown_node", "{xml}: {es:?}");
     }
 }
+
+#[test]
+fn a_shared_field_name_means_one_facet_or_is_refused_naming_the_choices() {
+    let (mut store, c, _) = desk();
+    // `w` on a group is its size, never its clip frame; `opacity` the whole node's.
+    apply(&mut store, &format!(r#"<edit><group in="{c}" name="panel" w="340"/><path in="{c}" name="crest" d="M 0 0 L 10 0" opacity="0.5" stroke.width="2"/></edit>"#));
+    let (panel, crest) = (named(&store, "panel"), named(&store, "crest"));
+    assert_eq!(number(&store, panel, "size.w"), 340.0);
+    assert!(store.tree().get::<facet::GroupClip>(panel).is_none());
+    assert_eq!(number(&store, crest, "appearance.opacity"), 0.5);
+    assert!(store.tree().get::<facet::Fill>(crest).is_none());
+    // `start` on a path could be a gradient's or a trim's.
+    let es = errors(&store, &format!(r#"<edit><set id="{crest}" start="0.2"/></edit>"#));
+    assert!(es[0].message.contains(r#""start" on a path is ambiguous; write gradient.start or trim.start"#), "{}", es[0].message);
+    // The view prints a name the way an edit reads it: the fill's opacity qualified.
+    let p = apply(&mut store, &format!(r#"<edit><set id="{crest}" fill.opacity="0.8"/></edit>"#));
+    assert_eq!(p.summary, vec![format!(r#"  <facet-added id="{crest}" facet="fill" by="fill.opacity"/>"#)]);
+    let v = store.view(&ViewQuery { connections: Vec::new(), omit_defaults: true, expand: Vec::new(), relation: Default::default(), scope: Some(crest), fidelity: Fidelity::Full, depth: None }).unwrap();
+    assert!(v.contains(r#"fill.opacity="0.8""#) && v.contains(r#" opacity="0.5""#), "{v}");
+}
+
+#[test]
+fn wrap_puts_existing_nodes_in_a_new_group_where_they_are_drawn() {
+    let (mut store, c, s) = desk();
+    apply(&mut store, &format!(r#"<edit><rect in="{c}" name="a" x="5"/><rect in="{c}" name="b" x="50"/></edit>"#));
+    let (a, b) = (named(&store, "a"), named(&store, "b"));
+    let p = apply(&mut store, &format!(r#"<edit><wrap ids="{b} {a}" id="$v" name="via"/><set id="$v" rot="0.5"/></edit>"#));
+    let g = p.aliases["$v"];
+    let doc = store.tree();
+    assert_eq!(doc.children(c).to_vec(), vec![s, g]);
+    assert_eq!(doc.children(g).to_vec(), vec![a, b]);
+    assert_eq!(doc.get::<Name>(g).and_then(|n| n.text.constant()).and_then(|v| v.as_str()), Some("via"));
+    assert_eq!((number(&store, a, "transform2d.x"), number(&store, g, "transform2d.rot")), (5.0, 0.5));
+    // Nodes in different parents are refused, saying why.
+    let es = errors(&store, &format!(r#"<edit><wrap ids="{a} {s}"/></edit>"#));
+    assert!(es[0].message.contains("group siblings"), "{}", es[0].message);
+}
+
+/// A point shared across groups (AF-24): an empty with an anchor inside a
+/// turning group publishes where it is on the page, for a node in another
+/// group to read, with no port.
+#[test]
+fn an_anchor_without_a_port_publishes_its_page_position() {
+    let (mut store, c, _) = desk();
+    let p = apply(&mut store, &format!(r#"<edit>
+      <group in="{c}" id="$pivot" name="pivot" x="100" y="50" rot="{{= pi / 2}}"><empty id="$via" name="via" x="37" anchor.follow="false"/></group>
+      <group in="{c}" name="rims"><ellipse id="$rim" name="rim" x="{{= $via.anchor.wx}}" y="{{= $via.anchor.wy}}" rx="3" ry="3"/></group>
+    </edit>"#));
+    let rim = p.aliases["$rim"];
+    assert!((number(&store, rim, "transform2d.x") - 100.0).abs() < 1e-9, "{}", number(&store, rim, "transform2d.x"));
+    assert!((number(&store, rim, "transform2d.y") - 87.0).abs() < 1e-9);
+}
+
+/// A path's view says where it goes (AF-14): bounds, and each open
+/// contour's ends, beside the contour summary.
+#[test]
+fn a_paths_view_gives_its_bounds_and_open_ends() {
+    let (mut store, c, _) = desk();
+    let p = apply(&mut store, &format!(r#"<edit><path in="{c}" id="$t" name="trace" d="M 47 9 L 47 155 L 80 315" stroke.width="1.6"/></edit>"#));
+    let t = p.aliases["$t"];
+    let v = store.view(&ViewQuery { connections: Vec::new(), omit_defaults: true, expand: Vec::new(), relation: Default::default(), scope: Some(t), fidelity: Fidelity::Full, depth: None }).unwrap();
+    assert!(v.contains(r#"d="1 contour, 3 anchors" bounds="47 9 80 315" ends="47,9 80,315""#), "{v}");
+}

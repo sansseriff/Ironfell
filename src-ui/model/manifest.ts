@@ -398,6 +398,13 @@ ${p.contextFields}`,
   {= $aw / 2} in the same edit ($aw alone is its value; #id.let.value once you saw its id).
   Name what a formula repeats: a let for n₁·sin θ₁/n₂ read ten times is clearer than
   ten copies, and so is with(r = expr, …) inside one formula (EXPRESSIONS).
+  A let in a repeat's template is each item's own: compute a per-item value once and
+  read it from each child, rather than writing its formula in every child:
+    <group in="#C" id="$g" repeat.count="6">
+      <let id="$r" name="r" value="{= 10 + $g.repeat.index * 20}"/>
+      <ellipse x="{= $r}" rx="{= $r}" ry="2"/>
+      <ellipse x="{= -$r}" rx="{= $r}" ry="2"/>
+    </group>
   In a definition's template each picture has its own copy,
   so it may read the picture's box; in a definition's body each instance has one.
   ENTER AND EXIT: repeat.enter_ms and repeat.exit_ms (when.enter_ms, when.exit_ms on a
@@ -412,7 +419,7 @@ ${p.contextFields}`,
   state: {
     summary: 'state and actions: a let that clicks change (toggle, counter, current tab), on click/enter/leave, session state, reading the selected node',
     doc: /<on |keep="session"|deref\(|selection\.|<trace |<accumulate |<query |provide="/,
-    request: /\b(?:click\w*|toggl\w*|buttons?|accordions?|tabs?|expand\w*|collaps\w*|hover\w*|state|counters?|interactive|press\w*|selected node|inspector|delay\w*|pulses?|travel\w*|accumulat\w*|integrat\w*|running|smooth\w*|context|provide\w*|quer\w*|fetch\w*|api|server|simulat\w*|slow|loading|spinner)\b/i,
+    request: /\b(?:click\w*|toggl\w*|buttons?|accordions?|tabs?|expand\w*|collaps\w*|hover\w*|state|counters?|interactive|press\w*|selected node|inspector|delay\w*|pulses?|travel\w*|accumulat\w*|integrat\w*|running|smooth\w*|context|provide\w*|quer\w*|fetch\w*|api|server|simulat\w*|slow|loading|spinner|drag\w*|swing\w*|pivot\w*|follow\w*|link the|anchor\w*)\b/i,
     text: () => `STATE AND ACTIONS
   State is a let holding a constant: <let in="#C" id="$open" name="open"
   value="false"/>. Where it is declared says whose it is: in a
@@ -447,6 +454,21 @@ ${p.contextFields}`,
   the last one wrote, and the whole drag (or burst of wheel) is one undo step:
     <on in="#pad" id="$o" name="pan view" event="drag"
       write.target="#pan" write.to="{= #pan.let.value - $o.on.dx}"/>
+  To make a part follow the pointer, use where it is, not how far it moved: set the
+  angle from the pivot to the pointer, so the part stays under it (dx-based
+  scrubbing lags and curves). Listen in a group that does not itself move, beside
+  the pivot, so on.x/on.y and the pivot's x/y share one space:
+    <on in="#handle" id="$o" name="swing" event="drag" write.target="#pivot"
+      write.prop="transform2d.rot" write.to="{= clamp(atan2($o.on.y - #pivot.transform2d.y, $o.on.x - #pivot.transform2d.x), -0.4, 0.4)}"/>
+  A shape is no place for an on (it is refused): <wrap ids="#path" id="$g"/> puts the
+  path in a group, then <on in="$g" …/> fires for presses on anything inside.
+  A POINT SHARED ACROSS GROUPS: an empty with an anchor publishes where it is on the
+  page as anchor.wx, anchor.wy (and anchor.wrot, its facing), through every group
+  that holds it. Put it inside the moving group and bind other layers to it, instead
+  of repeating the group's trigonometry:
+    <empty in="#pivot" id="$via" name="via" x="37" anchor.follow="false"/>
+    <ellipse in="#rims" x="{= $via.anchor.wx}" y="{= $via.anchor.wy}" rx="3" ry="3"/>
+  They are page coordinates: the reader's own groups should not move or turn.
   std:plot does this itself: drag its plot area to pan, wheel to zoom about the
   pointer (state lets zoom, centre x, centre y on the instance; its margins still
   move it).
@@ -585,6 +607,20 @@ the change, and at most one short sentence before it. `;
 never rewrite the document; name each node by the id you saw and change only
 what the request needs.
 
+HOW TO WORK
+  Send your best attempt early: a rejected edit changes nothing and says what to fix.
+  For behaviour (an action, a drag, a binding that moves things), build it on one
+  node, check it (a picture with the value moved off its rest), then apply it to the
+  rest; say "applied" for what applied and "works" only for what you checked.
+  A request with several independent features: build the first one or two, say what
+  is next, and ask before the rest.
+COMMON MISTAKES
+  A bare field shared by facets means one of them (EDITS): opacity is the whole
+  node's (appearance.opacity); write fill.opacity or stroke.color to mean those.
+  Check an <applied> reply: <facet-added> means a set added a facet you may not
+  have meant. Never write one subexpression twice: with(…) or a let names it. Draw
+  arcs with arc(…), not sampled cos/sin points.
+
 VIEW
   You are shown the document's <index version="N">: one line per root (its type,
   id, name and children="N"; shown="yes" on the pages on screen), with the library's
@@ -600,12 +636,16 @@ VIEW
   default is left out (no rot="0", sx="1", opacity="1"). attr.bind="expr"
   means the attr is bound to an expression and its shown value is derived; write
   a binding as attr="{= expr}" (attr.bind="expr" is accepted too).
+  Numbers show to 6 significant digits; the stored value is exact. A path shows
+  bounds="left top right bottom" and ends="x,y x,y" (each open contour's start and
+  end), in its own space; both are read only.
   <driven-by ref="#clip" prop="…"/> means a clip animates that leaf. A node with
-  elided has children you were not shown; count="N" is the real count.
+  elided has children you were not shown; children="N" is the real count.
   problem="…" on a node says what is wrong with it or with what it derives: a binding
   that failed (whatever reads it fails too, "depends on #x…": mend the one named), a
   repeat cut at its max or with two items of one key, nesting deeper than 16. A failed
-  leaf shows its last good value.
+  leaf shows its last good value. A view with any opens with <problems>: each cause
+  once, with the nodes that fail with it; mend the cause.
   To ask why a node looks or moves as it does, reply with only
   <look connections="#id"/> (several ids allowed): each comes back as
   <connections> with its parent path, what it derives from (<derives>), for each
@@ -641,13 +681,18 @@ EDITS, inside <edit expect-version="N">  (N = the version you read)
   Verbs change what exists. New nodes and component verbs are made first, then the
   verbs in the order written, each seeing what came before it:
   <set id="#P" x="12" size.h="{= #O.slider.value * 200}"/>
-      attributes are leaves: facet.field, or a bare field name, which means the
-      first of the node's facets (in the order listed above) that has that field:
-      on a rect, color is fill.color, so a stroke colour is written stroke.color.
+      attributes are leaves: facet.field, or a bare field name when only one facet
+      has it. Shared names mean one thing: color is fill.color, w/h are size.w/h,
+      opacity is appearance.opacity (the whole node), count is repeat.count, align
+      on text is font.align. Any other shared name (start, end, mode on shapes) is
+      refused until written with its facet: stroke.color, fill.opacity, trim.end.
+      The view prints names the same way, so a name read back writes the same leaf.
       {= expr} binds the leaf to an expression instead of a value.
   <add id="#N" stroke.width="2"/>            add an optional facet with fields
   <delete id="#3"/>                          deletes the subtree
   <reparent id="#4" in="#1" after="#2"/>
+  <wrap ids="#4 #5" id="$g" name="pair"/>     a new group in their place, holding them
+                                             (siblings; nothing moves); $g for verbs after it
   <link from="$clip" to="#node" rel="animates" offset="0.5"/>   a relation; inside a new node too
   <unlink id="r1"/>
   <link-figures a="#box" b="#torus"/>          make two pictures pictures of one entity.
@@ -687,7 +732,6 @@ VALUES
   the distance to the second as radius. Remove gradient to reveal the solid fill.
   group_clip is an optional local group frame: enabled, shape rect|ellipse, w/h and
   radius (rounded rect). It clips all descendants and their shadows, including embeds.
-  Use explicit appearance.opacity versus fill.opacity when setting opacity.
   Document 2D space is y-down with the origin at the viewer's top-left, one unit per
   pixel; rect origin is its top-left corner; an ellipse is centred on its origin
   with radii rx, ry (a circle is an ellipse with rx = ry). A path holds contours, each an

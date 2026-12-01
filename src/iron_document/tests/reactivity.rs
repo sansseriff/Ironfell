@@ -74,6 +74,10 @@ fn a_failed_binding_fails_its_readers_and_recovers() {
     assert_eq!(x_of(&store, r), 12.0);
     let view = store.view(&ViewQuery { connections: Vec::new(), omit_defaults: true, relation: Default::default(), scope: None, fidelity: Fidelity::Full, depth: None, expand: vec![] }).unwrap();
     assert!(view.contains("problem=") && view.contains("depends on"), "{view}");
+    // And a digest first, one cause with what fails with it (AF-13).
+    let digest = view.split("</problems>").next().unwrap();
+    assert!(view.starts_with("<problems nodes=\"3\" causes=\"1\">"), "{view}");
+    assert!(digest.contains(&format!("  {a}: let.value: cannot combine W + a plain number (fails 2 more: {b} {r})")), "{digest}");
     // Mending it to the same value clears every error.
     store.apply(tx("mend", vec![Op::Set { id: a, path: path("let.value"), slot: bind("3 mW * 2") }])).unwrap();
     assert!(store.reactive().errors.is_empty(), "{:?}", store.reactive().errors);

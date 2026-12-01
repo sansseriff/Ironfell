@@ -22,6 +22,7 @@
 //! evaluated again; a tracked read that reaches its own binding is an
 //! error on that leaf, since the applier cannot refuse it ahead of time.
 
+use crate::small_set::SmallSet;
 use crate::{NodeId, Tree};
 use crate::expr::{Expr, Leaf};
 use crate::facet::FacetKind;
@@ -511,7 +512,7 @@ impl Glide {
 /// The readers of a cell: of one leaf, or of each of a native's outputs (a
 /// reader of two outputs comes twice).
 enum Readers<'a> {
-    One(Option<std::collections::btree_set::Iter<'a, CellId>>),
+    One(Option<crate::small_set::Iter<'a, CellId>>),
     Many(Box<dyn Iterator<Item = CellId> + 'a>),
 }
 
@@ -542,13 +543,13 @@ fn beneath(doc: Tree<'_>, leaf: Leaf) -> Option<Value> {
 struct BoundNode {
     /// Shared, so an evaluation borrows it for the price of a count.
     expr: std::sync::Arc<Expr>,
-    deps: BTreeSet<Leaf>,
+    deps: SmallSet<Leaf>,
     /// What each `@name` it reads resolved to when the graph was built.
     ctx: BTreeMap<String, Leaf>,
     /// Whether the expression holds a tracked read (`deref`).
     tracks: bool,
     /// What its tracked reads read at the last evaluation, beyond `deps`.
-    tracked: BTreeSet<Leaf>,
+    tracked: SmallSet<Leaf>,
     /// Epoch at which this binding was last confirmed current (`EN-8a`).
     verified_at: u64,
     /// Explicitly queued to run (newly created, rechecked, or unblocked).
@@ -559,7 +560,7 @@ struct BoundNode {
 pub struct Reactive {
     nodes: Counted<BTreeMap<Leaf, BoundNode>, GRAPH_NODES>,
     /// Any leaf -> the cells that read it.
-    dependents: Counted<BTreeMap<Leaf, BTreeSet<CellId>>, GRAPH_DEPENDENTS>,
+    dependents: Counted<BTreeMap<Leaf, SmallSet<CellId>>, GRAPH_DEPENDENTS>,
     resolved: Counted<BTreeMap<Leaf, Value>, GRAPH_RESOLVED>,
     /// Ephemeral previews owned strictly by an active user gesture (`EN-12`).
     gesture_preview: BTreeMap<Leaf, Value>,
@@ -629,8 +630,8 @@ pub struct Reactive {
     /// Recorded structural keys read while resolving a binding cell's `@name`
     /// providers (`palette::provided`) and boundary type (`types::declared`),
     /// with reverse index `cells_by_key` (EN-7; replaces `regraph`/`Rescope`).
-    cell_keys: std::collections::HashMap<Leaf, std::collections::HashSet<crate::structure::Key>>,
-    cells_by_key: std::collections::HashMap<crate::structure::Key, BTreeSet<Leaf>>,
+    cell_keys: std::collections::HashMap<Leaf, SmallSet<crate::structure::Key>>,
+    cells_by_key: std::collections::HashMap<crate::structure::Key, SmallSet<Leaf>>,
     /// Bindings that failed on a tracked-read cycle or did not settle,
     /// retried when an edge is removed (`self.edge_gone`).
     blocked: BTreeSet<CellId>,
@@ -1583,10 +1584,10 @@ impl Reactive {
                 leaf,
                 BoundNode {
                     expr: shared,
-                    deps,
+                    deps: deps.into_iter().collect(),
                     ctx,
                     tracks,
-                    tracked: BTreeSet::new(),
+                    tracked: SmallSet::new(),
                     verified_at: 0,
                     must_run: true,
                 },
@@ -1847,7 +1848,7 @@ impl Reactive {
             self.unindex_cell_keys(leaf);
             return;
         }
-        let next: std::collections::HashSet<crate::structure::Key> = raw.into_iter().collect();
+        let next: SmallSet<crate::structure::Key> = raw.into_iter().collect();
         if let Some(old) = self.cell_keys.get(&leaf) {
             if *old == next {
                 return;
@@ -1929,10 +1930,10 @@ impl Reactive {
             leaf,
             BoundNode {
                 expr,
-                deps,
+                deps: deps.into_iter().collect(),
                 ctx,
                 tracks,
-                tracked: BTreeSet::new(),
+                tracked: SmallSet::new(),
                 verified_at: 0,
                 must_run: true,
             },
@@ -2535,7 +2536,7 @@ impl Reactive {
                 let mut result = result;
                 if tracks {
                     let node = &self.nodes[&leaf];
-                    let tracked: BTreeSet<Leaf> = reads.into_inner().into_iter().filter(|l| !node.deps.contains(l)).collect();
+                    let tracked: SmallSet<Leaf> = reads.into_inner().into_iter().filter(|l| !node.deps.contains(l)).collect();
                     if tracked != node.tracked {
                         let old = node.tracked.clone();
                         if let Some(own) = tracked.iter().find(|t| **t == leaf || self.cell_of(**t).is_some_and(|tc| self.reaches(tc, cell))) {

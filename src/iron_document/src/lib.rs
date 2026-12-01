@@ -19,6 +19,7 @@
 pub mod facet;
 #[doc(hidden)]
 pub mod work;
+pub mod small_set;
 mod structure;
 #[cfg(any(test, feature = "structure-oracle"))]
 pub use structure::silence_for_canary;

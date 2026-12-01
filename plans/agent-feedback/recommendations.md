@@ -1,7 +1,7 @@
 # Agent feedback: recommendations (`AF`)
 
 Work drawn from the built-in agent's own feedback on the harness. Built so far:
-`AF-11` (a), (c), (d), by `EN-19` (2026-11-30). Sources are in this folder; read [`README.md`](README.md) first, which says
+`AF-11` (a), (c), (d), by `EN-19`, and `AF-28` (2026-11-30). Sources are in this folder; read [`README.md`](README.md) first, which says
 why each item starts with a check in code rather than taking the agent's diagnosis as
 given.
 
@@ -52,7 +52,7 @@ markup and views are welcome, so prefer the clean form over a compatible one
 | `AF-25` | Change many existing nodes at once: a `wrap` verb, and a keyed per-pair edit | M (design) | 12-01 |
 | `AF-26` | Direct-manipulation drags: a worked `on.x`/`on.y` example | XS | 12-01 |
 | `AF-27` | Errors that say what to do instead (`on` under a path) | XS | 12-01 |
-| `AF-28` | **Bug:** the Claude transport hides why a call failed | XS | 12-01, 11-06 |
+| `AF-28` | **Bug:** the Claude transport hides why a call failed. **Done 2026-11-30 (`59f18c42`)** | XS | 12-01, 11-06 |
 
 ---
 
@@ -530,3 +530,10 @@ Codex. The same message ended two turns on 2026-11-06.
 `result` text and stderr. **Build:** put those in the error (and the agent log) so
 the chat says why (sign-in, rate limit, a bad flag such as the `high` effort, an
 oversized prompt). Then find this session's cause from the log.
+
+**Done 2026-11-30 (`59f18c42`).** A `result` line that is not a reply fails with its own
+text, else its subtype, terminal reason and API status, and adds "run `claude login`"
+when the sign-in is the cause (`claudeFailure`); an exit carries the end of stderr.
+Test: `tests/agent-runtime.test.ts`, the fixture's `auth-failure-test`. **This session's
+cause, found from the CLI directly:** "Failed to authenticate: OAuth session expired and
+could not be refreshed" (the bridge's Claude Code login had expired).

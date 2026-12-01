@@ -1,6 +1,19 @@
 # Edit plans on the live store, rolled back (proposal, 2026-11-30)
 
-Status: **proposal for council review.** Nothing here is built. The user asked for
+Status: **dropped (the user, 2026-11-30, after council: Opus 5.5, Sol 6.2, Neon 4, each 3/10).**
+Nothing here was built. Apply-then-undo is not an identity: undoing a create leaves a
+saved tombstone, so the id counter can be neither restored nor left (`op.rs:354–391`,
+`serial.rs:52`); the speculation's transactions enter `history.log`, the durable
+log's feed; touched constraint clusters re-solve on the next edit (`committed`); and
+deletes forget clocks, traces, accumulators, query answers, session state and paused
+clips' held values for good (`apply_owner_diff`, `lib.rs:4205`). That trips §8's kill
+criteria on reading alone, and EN-20, EN-15 and EN-16 rewrite the state it would
+save. **Kept as the option, after `EN-11` and only if measured:** an edit of plain
+verbs validated in the document's own journal (`run` then `docs.rollback()` +
+`owners.rollback_tx()`, before settling), exact by construction, about 50–150 lines;
+compound verbs keep the copy.
+
+Originally: proposal for council review. The user asked for
 it after `EN-18b` (2026-11-30): an agent making many small edits to an already large
 document pays for a copy of the whole store on every edit.
 

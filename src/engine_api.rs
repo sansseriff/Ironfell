@@ -1667,7 +1667,39 @@ fn inspect_component(store: &iron_document::Store, id: iron_document::NodeId) ->
             serde_json::json!({"name": name, "from": from, "provider": provider.map(|p| p.to_string()), "text": value.map(|v| v.to_string())})
         })
         .collect();
-    serde_json::json!({"entity": entity.to_string(), "name": name_of(entity), "def": name_of(def), "linked": linked, "inputs": fields, "context": context})
+    // Its ports (`EN-21`): each with its direction, live value and what it
+    // is wired to (the port at the other end, by entity and port name).
+    let port_of = |p: iron_document::NodeId| doc.live(p).and_then(|n| n.parent).filter(|&e| doc.live(e).is_some_and(|n| n.ty.name() == "entity"));
+    let ports: Vec<serde_json::Value> = doc
+        .children(entity)
+        .iter()
+        .copied()
+        .filter(|&p| doc.live(p).is_some_and(|n| n.ty.name() == "port"))
+        .map(|p| {
+            let dir = doc.get::<iron_document::facet::Port>(p).and_then(|f| f.dir.constant().and_then(|v| v.as_str().map(str::to_owned)));
+            let signal = iron_document::Leaf { node: p, path: "port.signal".parse().expect("declared leaf") };
+            let wires: Vec<serde_json::Value> = doc
+                .relations_to(p)
+                .filter(|r| r.rel == iron_document::RelKind::Connects && doc.is_live(r.from))
+                .filter_map(|r| iron_document::port::ends(doc, r.from))
+                .map(|(x, y)| if x == p { y } else { x })
+                .map(|other| {
+                    let owner = port_of(other);
+                    serde_json::json!({"port": other.to_string(), "name": name_of(other), "entity": owner.map(|e| e.to_string()), "entity_name": owner.and_then(name_of)})
+                })
+                .collect();
+            serde_json::json!({"node": p.to_string(), "name": name_of(p), "dir": dir, "text": store.resolved(p, signal.path).map(|v| v.to_string()), "wires": wires})
+        })
+        .collect();
+    // The pages that picture it, each once, with its first picture there.
+    let mut pictures: Vec<(iron_document::NodeId, iron_document::NodeId)> = Vec::new();
+    for f in iron_document::composition::figures_of(doc, entity) {
+        if let Some(c) = iron_document::composition::composition_of(doc, f).filter(|c| !pictures.iter().any(|(p, _)| p == c)) {
+            pictures.push((c, f));
+        }
+    }
+    let pictures: Vec<serde_json::Value> = pictures.into_iter().map(|(c, f)| serde_json::json!({"page": c.to_string(), "name": name_of(c), "figure": f.to_string()})).collect();
+    serde_json::json!({"entity": entity.to_string(), "name": name_of(entity), "def": name_of(def), "linked": linked, "inputs": fields, "context": context, "ports": ports, "pictures": pictures})
 }
 
 pub fn document_component(app: &mut WorkerApp, node: String, kind: String, add: bool) -> String {

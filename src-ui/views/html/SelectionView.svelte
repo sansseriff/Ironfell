@@ -77,6 +77,8 @@
   // The attachment task: started from the title's Attach points, it stays
   // mounted (and open) when the selection empties.
   let attach: ReturnType<typeof AttachmentTask> | undefined = $state();
+  /** The ports a port's wires reach, as "laser.power, meter.in". */
+  const wireNames = (p: EntityPort) => p.wires.map((w) => `${w.entity_name ?? w.entity ?? "?"}.${w.name ?? w.port}`).join(", ");
   const showIn = $derived(doc.counterparts.figures.filter((f) => f.node !== doc.selection[0] && f.composition !== null));
 
   // The inspector (a first, HTML version; plans/specs/panels-and-session.md):
@@ -86,7 +88,10 @@
   type PortInfo = { spec: string; name: string | null; kind: string | null; dir: string | null; connector: string | null; gender: string | null; follow: boolean | null; signal: string | null; bind: string | null; kinds: string[]; editable?: boolean; datatype?: string | null; show?: string | null; group?: string | null; suggest?: string[] };
   type MainInfo = { def: string; name: string | null; instances: number; ports: { spec: string; name: string; dir: string; placed: boolean; port: PortInfo }[]; resizable?: boolean; machines?: MachineInfo[] };
   type MachineInfo = { id: string; port: string; pinned: string | null; states: { id: string; name: string | null }[]; transitions: { id: string; name: string | null; from: string | null; to: string | null; ms: string | null; ease: string | null }[] };
-  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[] } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections?: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null };
+  /** An entity's port as the Inspector shows it (`EN-21`): its live value and
+   *  the ports at the other end of its wires. */
+  type EntityPort = { node: string; name: string | null; dir: string | null; text: string | null; wires: { port: string; name: string | null; entity: string | null; entity_name: string | null }[] };
+  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[] } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections?: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null };
   // Every section, in the built-in order: what an older engine's inspection
   // (without `sections`) shows.
   const SECTIONS = ["main", "port", "component", "table", "position", "text", "layout", "appearance", "fill", "stroke", "effects", "other", "add"];
@@ -501,6 +506,40 @@
                 {/each}
               </div>
             {/if}
+            <!-- What it gives (its outputs, live) and what it is wired to (EN-21). -->
+            {@const outs = (inspected.component.ports ?? []).filter((p) => p.dir === "out")}
+            {@const wiredIns = (inspected.component.ports ?? []).filter((p) => p.dir !== "out" && p.wires.length)}
+            {#if outs.length}
+              <div class="ui-subheading input-group">Outputs</div>
+              <div class="context-reads" data-section="outputs">
+                {#each outs as p (p.node)}
+                  <div class="context-read" title={p.wires.length ? `Feeds ${wireNames(p)}` : "Not wired"}>
+                    <span>{p.name ?? p.node}</span><span class="context-value">{p.text ?? "—"}</span><span class="door-label">{p.wires.length ? `→ ${wireNames(p)}` : "not wired"}</span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+            {#if wiredIns.length}
+              <div class="ui-subheading input-group">Wires in</div>
+              <div class="context-reads" data-section="wires">
+                {#each wiredIns as p (p.node)}
+                  <div class="context-read" title="{p.name ?? p.node} is fed by {wireNames(p)}">
+                    <span>{p.name ?? p.node}</span><span class="context-value">{p.text ?? "—"}</span><span class="door-label">← {wireNames(p)}</span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+            <!-- The entity itself selected (the Entities panel): where it is pictured. A picture selected has Show in above instead. -->
+            {#if inspected.type === "entity" && inspected.component.pictures?.length}
+              <div class="ui-subheading input-group">Pictured in</div>
+              <div class="picture-chips" data-section="pictures">
+                {#each inspected.component.pictures as pic (pic.page)}
+                  <button class="ui-badge is-pill picture-chip" title="Show in {pic.name ?? pic.page}" onclick={() => void showPicture({ node: pic.figure, composition: pic.page })}>{pic.name ?? pic.page}</button>
+                {/each}
+              </div>
+            {:else if inspected.type === "entity" && inspected.component.pictures}
+              <div class="hint">Pictured on no page.</div>
+            {/if}
           </Section>
         {:else if section === "table" && inspected.table && fields("transform2d").length}
             <Section title="Table" class="property-section" headerClass="component" data-section="table">
@@ -783,4 +822,6 @@
   .port-row:hover, .port-row.open { background: var(--hover); }
   .port-row .dir { width: 28px; font-size: var(--text-xs); color: var(--port); font-weight: 600; text-transform: uppercase; }
   .port-row .setting { margin-left: auto; font-size: var(--text-xs); color: var(--fg-faint); }
+  .picture-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .picture-chip { cursor: pointer; }
 </style>

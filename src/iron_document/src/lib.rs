@@ -6289,7 +6289,7 @@ impl StoreCore {
                 pages.push(r);
             }
         }
-        (view::render_index(doc, &shown), pages)
+        (view::render_index(doc, &shown, self.time), pages)
     }
 
     pub fn view_current(&mut self, q: &ViewQuery) -> Result<String, ViewError> {

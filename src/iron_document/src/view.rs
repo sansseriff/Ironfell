@@ -146,10 +146,11 @@ pub fn render_tree(
 /// tokens). What an agent reads first; it opens anything else with a
 /// look. It reads the roots and those two child lists only, so it pulls
 /// no page and does not grow with what the pages hold.
-pub fn render_index(doc: Tree<'_>, shown: &std::collections::BTreeSet<NodeId>) -> String {
+pub fn render_index(doc: Tree<'_>, shown: &std::collections::BTreeSet<NodeId>, time: f64) -> String {
     let name = |id: NodeId| doc.get::<crate::facet::Name>(id).and_then(|n| n.text.constant()).and_then(|v| v.as_str()).map(str::to_owned);
     let mut out = String::new();
-    writeln!(out, "<index version=\"{}\">", doc.version().0).expect("string write");
+    // The playhead, so "now" and "here" in a request resolve (vision 04 §9.8).
+    writeln!(out, "<index version=\"{}\" time=\"{}s\">", doc.version().0, crate::value::fmt_num(time)).expect("string write");
     for &root in doc.roots().iter().filter(|r| !r.is_session()) {
         let Some(n) = doc.live(root) else { continue };
         let ty = n.ty.name();

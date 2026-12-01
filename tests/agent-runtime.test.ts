@@ -46,6 +46,8 @@ test('the chosen effort reaches Codex (turn/start, with Fast as serviceTier) and
   try {
     assert.equal((await claudeRuntime(fixture)({ ...request, provider: 'claude', effort: 'max' }, AbortSignal.timeout(3000))).text, 'effort=max');
     assert.equal((await claudeRuntime(fixture)({ ...request, provider: 'claude' }, AbortSignal.timeout(3000))).text, 'effort=none');
+    // A failed call says why, and what to do about a sign-in (AF-28).
+    await assert.rejects(() => claudeRuntime(fixture)({ ...request, provider: 'claude', messages: [{ role: 'user', content: 'auth-failure-test' }] }, AbortSignal.timeout(3000)), /OAuth session expired.*claude login/);
   } finally { if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved; }
 });
 

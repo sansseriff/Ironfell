@@ -284,6 +284,17 @@ export function claudeEnv(auth: ClaudeAuth, base: NodeJS.ProcessEnv = process.en
   return env;
 }
 
+/** Why a Claude Code `result` line is not a reply, in its own words (`AF-28`):
+ *  its `result` text ("Failed to authenticate: OAuth session expired…"), else
+ *  its `subtype`, `terminal_reason` and API status; with what to do when the
+ *  sign-in is the cause. */
+export function claudeFailure(message: { result?: unknown; subtype?: unknown; terminal_reason?: unknown; api_error_status?: unknown }): string {
+  const said = typeof message.result === 'string' && message.result.trim() ? message.result.trim() : null;
+  const why = said ?? ([message.subtype, message.terminal_reason, message.api_error_status].filter((v) => v !== null && v !== undefined && v !== '').join(', ') || 'no reason given');
+  const signIn = /authenticat|oauth|log ?in|credential|unauthori[sz]ed|401/i.test(why) ? ' Run `claude login` in a terminal, then try again.' : '';
+  return `Claude failed: ${why}.${signIn}`;
+}
+
 /** Claude Code, headless, with no tools, MCP servers or settings. On a
  *  subscription `--safe-mode` turns off every customization (CLAUDE.md,
  *  skills, plugins, hooks, agents) and keeps the login; with an API key
@@ -304,16 +315,21 @@ export function claudeSession(command = process.env.IRON_CLAUDE_BIN ?? 'claude',
       '--no-session-persistence', '--system-prompt', request.system,
       ...(request.model ? ['--model', request.model] : []),
       ...(request.effort ? ['--effort', request.effort] : [])], { cwd, stdio: 'pipe', env: claudeEnv(auth, baseEnv) });
-    child.stderr.resume();
+    // The end of what it printed to stderr, for an exit's error (`AF-28`).
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-1000); });
     // The send in flight, if any: what the output lines feed.
     let current: { settle: (r: RuntimeResult) => void; fail: (e: Error) => void; onEvent: OnEvent; bytes: number; thinkingBlocks: number; shownBlock: number } | null = null;
     let dead: Error | null = null;
     const fail = (error: Error) => { dead ??= error; current?.fail(error); };
     child.stdin.on('error', fail);
     child.on('error', fail);
-    child.on('close', code => fail(new Error(auth === 'api-key'
-      ? `Claude exited (${code}); check ANTHROPIC_API_KEY`
-      : `Claude exited (${code}); check that Claude Code is signed in (\`claude auth status\`, \`claude login\`)`)));
+    child.on('close', code => {
+      const said = stderr.trim() ? `: ${stderr.trim()}` : '';
+      fail(new Error(auth === 'api-key'
+        ? `Claude exited (${code})${said}; check ANTHROPIC_API_KEY`
+        : `Claude exited (${code})${said}; check that Claude Code is signed in (\`claude auth status\`, \`claude login\`)`));
+    });
     child.stdout.on('data', chunk => {
       if (!current) return;
       current.bytes += chunk.length;
@@ -327,7 +343,7 @@ export function claudeSession(command = process.env.IRON_CLAUDE_BIN ?? 'claude',
       let message: any;
       try { message = JSON.parse(line); } catch { return; }
       if (message.type === 'result') {
-        if (message.is_error || typeof message.result !== 'string') return call.fail(new Error('Claude did not return a successful text result'));
+        if (message.is_error || typeof message.result !== 'string') return call.fail(new Error(claudeFailure(message)));
         const usage = message.usage;
         if (typeof usage?.output_tokens === 'number') {
           const cached = typeof usage.cache_read_input_tokens === 'number' ? usage.cache_read_input_tokens : undefined;

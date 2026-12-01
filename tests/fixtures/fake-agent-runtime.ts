@@ -126,6 +126,11 @@ if (process.argv.includes('app-server')) {
       continue;
     }
     reply({ type: 'system', subtype: 'init' });
+    // A failed call as Claude Code reports one: an expired sign-in.
+    if (input.includes('auth-failure-test')) {
+      reply({ type: 'result', subtype: 'success', is_error: true, terminal_reason: 'api_error', api_error_status: null, result: 'Failed to authenticate: OAuth session expired and could not be refreshed' });
+      continue;
+    }
     if (input.includes('effort-test')) {
       const effort = process.argv.includes('--effort') ? process.argv[process.argv.indexOf('--effort') + 1] : 'none';
       reply({ type: 'result', subtype: 'success', result: `effort=${effort}`, is_error: false, usage: { output_tokens: 1 } });

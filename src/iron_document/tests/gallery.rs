@@ -6,7 +6,7 @@
 use iron_document::facet::Name;
 use iron_document::*;
 
-const PAGES: [(&str, &str); 10] = [
+const PAGES: [(&str, &str); 11] = [
     ("oscillator", include_str!("../../document_bridge/gallery/oscillator.xml")),
     ("refraction", include_str!("../../document_bridge/gallery/refraction.xml")),
     ("interference", include_str!("../../document_bridge/gallery/interference.xml")),
@@ -17,6 +17,7 @@ const PAGES: [(&str, &str); 10] = [
     ("blackbody", include_str!("../../document_bridge/gallery/blackbody.xml")),
     ("enzyme", include_str!("../../document_bridge/gallery/enzyme.xml")),
     ("RC charging", include_str!("../../document_bridge/gallery/rc.xml")),
+    ("pulses", include_str!("../../document_bridge/gallery/pulses.xml")),
 ];
 
 fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {
@@ -56,7 +57,8 @@ fn desk() -> (Store, NodeId) {
 
 /// Plan page `src` and apply it.
 fn page(store: &mut Store, name: &str, src: &str, timeline: NodeId) {
-    let src = src.replace("#TIMELINE", &timeline.to_string());
+    let model = store.tree().roots().iter().copied().find(|&r| store.tree().live(r).is_some_and(|n| n.ty.name() == "model")).expect("a model root");
+    let src = src.replace("#TIMELINE", &timeline.to_string()).replace("#MODEL", &model.to_string());
     let (t, _) = edit::transaction(store, &src, name, Actor::System).unwrap_or_else(|e| panic!("{name}: {e}"));
     store.apply(t).unwrap_or_else(|e| panic!("{name}: {e:?}"));
 }
@@ -146,4 +148,61 @@ fn a_page_writes_its_relations_and_its_circuit() {
     let embed = find(&store, "circuit view");
     let rc = doc.get::<facet::Embed>(embed).and_then(|e| e.source.constant().cloned());
     assert!(matches!(rc, Some(Value::Ref(_))), "the page embeds the circuit");
+}
+
+/// The pulses page (`EN-21`): its placed parts are wired by port name
+/// (`$fiber.out`), the fiber delays the laser's pulses, and the energy
+/// meter adds up what arrives, an accumulator Reset starts over.
+#[test]
+fn the_pulses_page_wires_by_port_name_and_integrates() {
+    let (mut store, timeline) = desk();
+    page(&mut store, "pulses", PAGES[10].1, timeline);
+    let meter = find(&store, "energy meter");
+    let laser = find(&store, "pulsed laser");
+    assert_eq!(store.state_nodes(laser).len(), 1);
+    assert_eq!(store.state_nodes(find(&store, "slow fiber")).len(), 1);
+    let (energy, _) = store.state_nodes(meter)[0];
+    let joules = |s: &Store| match s.resolved(energy, "accumulate.value".parse().unwrap()) { Some(Value::Quantity { si, .. }) => si, other => panic!("{other:?}") };
+    // Two seconds: the delayed light arrives, the meter counts it.
+    for i in 0..=80 {
+        store.advance_steps(i as f64 * 0.025);
+    }
+    assert!(joules(&store) > 0.0, "{}", joules(&store));
+    assert_eq!(store.reset_state(meter), 1);
+    assert_eq!(joules(&store), 0.0);
+}
+
+/// The Inspector's entity edits (`EN-21`) on the pulses page: the ports a
+/// port could connect to, another picture on a page, and deleting an entity
+/// with its pictures and wires in one transaction.
+#[test]
+fn entity_edits_picture_connect_and_delete_whole() {
+    let (mut store, timeline) = desk();
+    page(&mut store, "pulses", PAGES[10].1, timeline);
+    let port = |s: &Store, e: NodeId, name: &str| s.tree().children(e).iter().copied().find(|&p| s.tree().get::<Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
+    let (laser, fiber, dial) = (find(&store, "pulsed laser"), find(&store, "slow fiber"), find(&store, "dial"));
+    let (laser_out, fiber_out) = (port(&store, laser, "out"), port(&store, fiber, "out"));
+    let doc = store.tree();
+    let read = |l: Leaf| store.resolved(l.node, l.path);
+    // The laser's out may feed nothing more: every optical in is fed.
+    assert!(author::port_candidates(doc, &read, laser_out).is_empty());
+    // The fiber's out feeds the dial and the meter; it could feed nothing else here.
+    assert!(author::port_candidates(doc, &read, fiber_out).is_empty());
+    // A second picture of the dial on the same page.
+    let page_id = composition::composition_of(doc, composition::figures_of(doc, dial)[0]).unwrap();
+    let (ops, picture) = compose::picture_ops(doc, dial, page_id, [700.0, 400.0]).unwrap();
+    store.apply(tx("picture", ops)).unwrap();
+    assert_eq!(composition::figures_of(store.tree(), dial).len(), 2);
+    assert_eq!(store.resolved(picture, "transform2d.x".parse().unwrap()), Some(Value::Number(700.0)));
+    // Deleting the fiber takes its picture and both of its wires' connections.
+    let connections = |s: &Store| s.tree().nodes_of_type(ty("connection")).filter(|&c| s.tree().is_live(c)).count();
+    let before = connections(&store);
+    let ops = author::delete_entity_ops(store.tree(), fiber).unwrap();
+    store.apply(tx("delete", ops)).unwrap();
+    assert_eq!(connections(&store), before - 3);
+    assert!(!store.tree().is_live(fiber));
+    // Now the laser's out has the dial and the meter to feed.
+    let doc = store.tree();
+    let read = |l: Leaf| store.resolved(l.node, l.path);
+    assert_eq!(author::port_candidates(doc, &read, laser_out).len(), 2);
 }

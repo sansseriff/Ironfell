@@ -26,6 +26,11 @@
   import Diamond from "@lucide/svelte/icons/diamond";
   import SquareDashed from "@lucide/svelte/icons/square-dashed";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Trash from "@lucide/svelte/icons/trash";
+  import Cable from "@lucide/svelte/icons/cable";
+  import ImagePlus from "@lucide/svelte/icons/image-plus";
+  import { activeView } from "../active_view.svelte";
   import { Popover, DropdownMenu } from "bits-ui";
   import PaintRow from "../../lib/ui/PaintRow.svelte";
   import TextSection from "../../lib/ui/TextSection.svelte";
@@ -91,7 +96,11 @@
   /** An entity's port as the Inspector shows it (`EN-21`): its live value and
    *  the ports at the other end of its wires. */
   type EntityPort = { node: string; name: string | null; dir: string | null; text: string | null; wires: { port: string; name: string | null; entity: string | null; entity_name: string | null }[] };
-  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[] } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections?: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null };
+  /** An accumulator, trace or query in an entity (`EN-21`): its live value
+   *  and a line saying what it is (where it starts, how far behind, a
+   *  query's status). */
+  type EntityState = { node: string; name: string | null; kind: "accumulate" | "trace" | "query"; text: string | null; detail: string | null };
+  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[]; state?: EntityState[]; awake?: boolean; def_id?: string } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections?: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null };
   // Every section, in the built-in order: what an older engine's inspection
   // (without `sections`) shows.
   const SECTIONS = ["main", "port", "component", "table", "position", "text", "layout", "appearance", "fill", "stroke", "effects", "other", "add"];
@@ -222,6 +231,46 @@
       if (!r.ok) setError = r.error;
       await refresh();
     } catch (e) { setError = String(e); }
+  }
+  const STATE_KIND = { accumulate: "Accumulator", trace: "Trace", query: "Query" } as const;
+  // The entity's edits (EN-21): delete it whole, add an input to its
+  // definition, connect a port, picture it on the page last used.
+  async function deleteEntity(entity: string) {
+    const r = await author("delete_entity", { entity });
+    if (r?.ok) void doc.command({ op: "select", items_json: "[]", mode: "replace" });
+  }
+  let addingInput = $state(false);
+  let inputName = $state("");
+  let inputDefault = $state("");
+  async function addInput(def: string) {
+    const r = await author("add_input", { def, name: inputName.trim(), ...(inputDefault.trim() ? { default: inputDefault.trim() } : {}) });
+    if (r?.ok) addingInput = false;
+  }
+  type Candidate = { from: string; fromName: string; dir: string | null; port: string; name: string | null; entity: string; entity_name: string | null };
+  let candidates = $state<Candidate[] | null>(null);
+  async function loadCandidates(ports: EntityPort[]) {
+    candidates = null;
+    const all: Candidate[] = [];
+    for (const p of ports) {
+      const r = await doc.command<{ ok: boolean; ports?: { port: string; name: string | null; entity: string; entity_name: string | null }[] }>({ op: "port_candidates", port: p.node });
+      for (const q of r.ok ? r.ports ?? [] : []) all.push({ from: p.node, fromName: p.name ?? p.node, dir: p.dir, ...q });
+    }
+    // Its outputs first: what it feeds is the usual question.
+    candidates = [...all.filter((c) => c.dir === "out"), ...all.filter((c) => c.dir !== "out")];
+  }
+  function connectPorts(from: string, to: string, dir: string | null) {
+    return dir === "out" ? author("connect", { a: from, b: to }) : author("connect", { a: to, b: from });
+  }
+  const currentPage = $derived(activeView.source ? doc.compositions.find((c) => !c.session && (c.id === activeView.source || c.name === activeView.source)) ?? null : null);
+  async function pictureHere(entity: string, page: string) {
+    const r = await author("picture_here", { entity, page, x: 40, y: 40 });
+    const made = (r as { made?: string } | undefined)?.made;
+    if (r?.ok && made) void showPicture({ node: made, composition: page });
+  }
+  async function resetState(entity: string) {
+    setError = "";
+    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "reset_state", entity });
+    if (!r.ok) setError = r.error ?? "reset failed";
   }
   // A component input edits the instance's argument (component-model.md §4).
   function setInput(f: Field, text: string) { return inspected?.component ? patch({ [f.leaf]: text }, [], `set ${f.field}`, inspected.component.entity) : undefined; }
@@ -469,7 +518,7 @@
           </Section>
         {:else if section === "component" && (inspected.component)}
           <Section title="Instance of {inspected.component.def ?? 'a component'}" aria-label="Component" class="property-section" headerClass="component" data-section="component" meta={inspected.component.linked ? undefined : "detached"}>
-            {#snippet actions()}{#if inspected?.component?.linked}<IconButton icon={Unlink} label="Detach instance" title="Detach: make this instance's picture and ports plain shapes that no longer follow the definition" onclick={detach} />{/if}{/snippet}
+            {#snippet actions()}{#if inspected?.component?.linked}<IconButton icon={Unlink} label="Detach instance" title="Detach: make this instance's picture and ports plain shapes that no longer follow the definition" onclick={detach} />{/if}<IconButton icon={Trash} label="Delete entity" title="Delete {inspected?.component?.name ?? 'this entity'} with its pictures and the wires to its ports, as one undo step" onclick={() => deleteEntity(inspected!.component!.entity)} />{/snippet}
             {@const hasStates = machines.view?.entity === inspected.component.entity && !!machines.view?.machines.length}
             {#if inspected.component.inputs.some((f: Field) => f.kind === "series")}
               <div class="inline-row"><Button small variant="outline" onclick={pasteData} title="Paste columns copied from a spreadsheet or CSV: the first into the first series input (xs), the next into ys, … A header like “λ (nm)” sets the unit and the axis label. Replaces their formulas."><ClipboardPaste size={14} strokeWidth={1.75} />Paste data</Button><span class="hint">columns from a spreadsheet or CSV</span></div>
@@ -495,6 +544,19 @@
                 {#if sf?.key}<div class="key-row" data-key={sf.key}><Button small variant="outline" class="key-state {sf.key}" onclick={() => keyState(inspected!.component!.entity, sf.leaf)} title={sf.key === "on" ? "Remove this key" : anim ? "Add a key for this state at the playhead" : "Animate the state: a key at the playhead"}><Diamond size={12} strokeWidth={1.75} />{sf.key === "on" ? `Key at ${clockLabel}` : anim ? `Add key at ${clockLabel}` : "Key state"}</Button>{#if anim}<span class="ui-badge animated" title="Choosing a state adds a key at the playhead"><Diamond size={10} strokeWidth={1.75} />Auto-key</span>{/if}</div>{/if}
               {/if}
             {/each}
+            <!-- A new input on the definition (EN-21): every instance of it gets one. -->
+            {#if inspected.component.linked && inspected.component.def_id}
+              {#if addingInput}
+                <form class="add-input" onsubmit={(e) => { e.preventDefault(); void addInput(inspected!.component!.def_id!); }}>
+                  <TextInput aria-label="Input name" placeholder="name" bind:value={inputName} />
+                  <TextInput aria-label="Default value" placeholder="default (2, 5 mW)" bind:value={inputDefault} />
+                  <Button small variant="primary" type="submit" disabled={!inputName.trim()}>Add</Button>
+                  <Button small variant="outline" type="button" onclick={() => (addingInput = false)}>Cancel</Button>
+                </form>
+              {:else}
+                <div class="inline-row"><Button small variant="outline" onclick={() => { addingInput = true; inputName = ""; inputDefault = ""; }} title="Add an input to {inspected.component.def ?? 'the definition'}: every instance of it gets it, at the default"><Plus size={14} strokeWidth={1.75} />Input</Button></div>
+              {/if}
+            {/if}
             <!-- What this picture reads from where it is placed (reactivity.md §6). -->
             {#if inspected.component.context.length}
               <div class="ui-subheading input-group" title="Values this picture takes from the group it is placed in, not from its inputs">From context</div>
@@ -529,6 +591,38 @@
                 {/each}
               </div>
             {/if}
+            <!-- Connect a port to another entity's (EN-21): the menu asks the engine which would be accepted when it opens. -->
+            {#if inspected.component.ports?.length}
+              <DropdownMenu.Root onOpenChange={(open) => { if (open) void loadCandidates(inspected!.component!.ports ?? []); }}>
+                <DropdownMenu.Trigger class="ui-button is-outline is-small connect-trigger" title="Connect one of its ports to another entity's port"><Cable size={14} strokeWidth={1.75} />Connect…</DropdownMenu.Trigger>
+                <DropdownMenu.Portal><DropdownMenu.Content class="ui-menu" side="left" align="start" sideOffset={10}>
+                  {#if candidates === null}
+                    <div class="ui-menu-item" aria-disabled="true">Looking…</div>
+                  {:else if !candidates.length}
+                    <div class="ui-menu-item" aria-disabled="true">No port it could connect to</div>
+                  {:else}
+                    {#each candidates as c (c.from + c.port)}
+                      <DropdownMenu.Item class="ui-menu-item" onSelect={() => void connectPorts(c.from, c.port, c.dir)}>{c.fromName} {c.dir === "out" ? "→" : "←"} {c.entity_name ?? c.entity}.{c.name ?? c.port}</DropdownMenu.Item>
+                    {/each}
+                  {/if}
+                </DropdownMenu.Content></DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            {/if}
+            <!-- Its state over time (EN-21): accumulators, traces and queries in its body, live; Reset starts the first two over (session state: no undo step). -->
+            {#if inspected.component.state?.length}
+              {@const resettable = inspected.component.state.some((x) => x.kind !== "query")}
+              <div class="ui-subheading input-group state-heading">
+                <span title="Values that depend on their own past or on a model: they run on the entity's clock{inspected.component.awake === false ? ', which is paused while nothing shown reads it' : ''}">Over time{inspected.component.awake === false ? " (paused)" : ""}</span>
+                {#if resettable}<Button small variant="outline" onclick={() => resetState(inspected!.component!.entity)} title="Start its accumulators and traces over: each accumulator back at its initial value, each trace forgetting its past"><RotateCcw size={13} strokeWidth={1.75} />Reset</Button>{/if}
+              </div>
+              <div class="context-reads" data-section="state">
+                {#each inspected.component.state as x (x.node)}
+                  <div class="context-read" title="{STATE_KIND[x.kind]}{x.detail ? `: ${x.detail}` : ''}">
+                    <span>{x.name ?? x.node}</span><span class="context-value">{x.text ?? "—"}</span><span class="door-label">{x.detail ?? STATE_KIND[x.kind]}</span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
             <!-- The entity itself selected (the Entities panel): where it is pictured. A picture selected has Show in above instead. -->
             {#if inspected.type === "entity" && inspected.component.pictures?.length}
               <div class="ui-subheading input-group">Pictured in</div>
@@ -539,6 +633,10 @@
               </div>
             {:else if inspected.type === "entity" && inspected.component.pictures}
               <div class="hint">Pictured on no page.</div>
+            {/if}
+            <!-- Another picture on the page last used (EN-21): an entity may be drawn on many pages, or twice on one. -->
+            {#if inspected.type === "entity" && inspected.component.linked && currentPage}
+              <div class="inline-row"><Button small variant="outline" onclick={() => void pictureHere(inspected!.component!.entity, currentPage!.id)} title="Draw another picture of it on {currentPage.name ?? currentPage.id}, the page last used; it is the same entity, so both pictures show the same values"><ImagePlus size={14} strokeWidth={1.75} />Picture on {currentPage.name ?? currentPage.id}</Button></div>
             {/if}
           </Section>
         {:else if section === "table" && inspected.table && fields("transform2d").length}
@@ -779,6 +877,10 @@
   .door-label { color: var(--fg-muted); font-size: var(--text-sm); }
   .door-names { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .input-group { margin-top: 4px; }
+  .add-input { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  .add-input :global(.ui-input) { min-width: 0; flex: 1; }
+  :global(.connect-trigger) { margin-top: 8px; }
+  .state-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .constraints-head { margin-top: 4px; }
   .constraints { display: flex; gap: 10px; align-items: center; }
   .constraints-box { position: relative; flex: 0 0 64px; height: 64px; border-radius: var(--radius); background: var(--bg-sunken); }

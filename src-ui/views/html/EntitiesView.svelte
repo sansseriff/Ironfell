@@ -3,11 +3,13 @@
   // the model, beside Layers and Library. A row is an entity with its
   // definition, the pages that picture it (each a chip that shows it there),
   // a mark when nothing pictures it, and whether its clock is asleep.
-  // Choosing a row selects the entity, so the Inspector shows it. Read only
-  // while the panel is in view (the engine's `entities` call).
+  // Choosing a row selects the entity, so the Inspector shows it; a
+  // double-click or F2 renames it, as Layers. Read only while the panel is
+  // in view (the engine's `entities` call).
   import { getContext } from "svelte";
   import { controllerManager } from "../../controller-manager.svelte";
   import EmptyState from "../../lib/ui/EmptyState.svelte";
+  import TextInput from "../../lib/ui/TextInput.svelte";
   import Box from "@lucide/svelte/icons/box";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import Moon from "@lucide/svelte/icons/moon";
@@ -46,6 +48,26 @@
   }
 
   const label = (e: Entity) => e.name ?? e.definition?.name ?? e.id;
+
+  // Rename: double-click or F2 on a row, Enter keeps, Escape drops.
+  let renaming = $state<string | null>(null);
+  let draft = $state("");
+  function startRename(e: Entity) {
+    renaming = e.id;
+    draft = e.name ?? "";
+  }
+  function focusField(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
+  async function finishRename(e: Entity, keep: boolean) {
+    if (renaming !== e.id) return;
+    renaming = null;
+    const name = draft.trim();
+    if (!keep || !name || name === e.name) return;
+    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "author", verb: "rename", args: JSON.stringify({ node: e.id, name }) });
+    if (!r.ok) error = r.error ?? "rename failed";
+  }
 </script>
 
 <div class="html-view entities">
@@ -60,7 +82,15 @@
     <ul class="list" aria-label="Entities">
       {#each entities as e (e.id)}
         <li>
-          <button class="row" class:selected={selected.has(e.id)} aria-pressed={selected.has(e.id)} title="Select {label(e)}" onclick={() => choose(e)}>
+          {#if renaming === e.id}
+            <div class="row selected">
+              <span class="icon"><Box size={14} strokeWidth={1.5} /></span>
+              <TextInput class="rename" bind:value={draft} aria-label="Name" {@attach focusField}
+                onkeydown={(k: KeyboardEvent) => { k.stopPropagation(); if (k.key === "Enter") void finishRename(e, true); else if (k.key === "Escape") void finishRename(e, false); }}
+                onblur={() => void finishRename(e, true)} />
+            </div>
+          {:else}
+          <button class="row" class:selected={selected.has(e.id)} aria-pressed={selected.has(e.id)} title="Select {label(e)}; double-click or F2 to rename" onclick={() => choose(e)} ondblclick={() => startRename(e)} onkeydown={(k) => { if (k.key === "F2") { k.preventDefault(); startRename(e); } }}>
             <span class="icon"><Box size={14} strokeWidth={1.5} /></span>
             <span class="name">{label(e)}</span>
             {#if e.definition && e.name && e.definition.name !== e.name}<span class="def">{e.definition.name ?? e.definition.id}</span>{/if}
@@ -68,6 +98,7 @@
             {#if !e.awake}<span class="mark" role="img" title="Asleep: nothing shown reads it, so its clock is paused" aria-label="Asleep"><Moon size={13} strokeWidth={1.75} /></span>{/if}
             {#if !e.pages.length}<span class="mark" role="img" title="Pictured on no page" aria-label="Pictured on no page"><EyeOff size={13} strokeWidth={1.75} /></span>{/if}
           </button>
+          {/if}
           {#if e.pages.length}
             <div class="chips">
               {#each e.pages.slice(0, 3) as p (p.figure)}
@@ -97,6 +128,7 @@
   .list { list-style: none; margin: 0; padding: 4px 8px; overflow-y: auto; flex: 1; min-height: 0; }
   .row { width: 100%; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: default; }
   .row:hover { background: var(--hover); }
+  .entities :global(.rename) { flex: 1 1 auto; min-width: 0; height: 24px; margin-left: -5px; padding: 0 4px; }
   .row.selected { background: var(--accent-soft); }
   .row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
   .icon { flex: none; display: inline-flex; color: var(--fg-muted); }

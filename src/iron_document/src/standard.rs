@@ -28,6 +28,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { key: "laser", name: "Laser" },
     Entry { key: "fiber", name: "Fiber" },
     Entry { key: "meter", name: "Dial meter" },
+    Entry { key: "energy", name: "Energy meter" },
     Entry { key: "plot", name: "Plot" },
 ];
 
@@ -84,6 +85,7 @@ fn source(key: &str) -> Option<&'static str> {
         "laser" => include_str!("std/laser.xml"),
         "fiber" => include_str!("std/fiber.xml"),
         "meter" => include_str!("std/meter.xml"),
+        "energy" => include_str!("std/energy.xml"),
         "plot" => include_str!("std/plot.xml"),
         _ => return None,
     })
@@ -462,6 +464,9 @@ fn bake(key: &str) -> Baked {
         return empty;
     }
     let Ok(u) = store.place_standard(key, ids[1], [0.0, 0.0], crate::Actor::System) else { return empty };
+    // Accumulators hold a value once stepped: their initial one, for what
+    // reads them (the energy meter's reading).
+    store.advance_steps(0.0);
     let _ = store.refresh_text();
     let doc = store.tree();
     let mut nodes = Vec::new();

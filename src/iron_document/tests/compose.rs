@@ -159,3 +159,26 @@ fn place_ops(store: &iron_document::Store, markup: &str) -> Result<(Vec<iron_doc
     let plan = iron_document::edit::plan(store, &format!("<edit>{markup}</edit>"), None).map_err(|f| f.message())?;
     Ok((plan.ops, plan.summary.join("\n")))
 }
+
+/// An entity's state over time (`EN-21`): a laser's pulse phase is part of
+/// it, through its linked body, and Reset puts it back at its initial value
+/// without a transaction.
+#[test]
+fn an_entitys_accumulators_are_listed_and_reset() {
+    let (mut store, [bench, ..]) = desk();
+    let summary = run(&mut store, &format!(r#"<place def="std:laser" in="{bench}" pulse_hz="2"/>"#)).unwrap();
+    let laser = field(&summary, "placed", 0, "entity");
+    let state = store.state_nodes(laser);
+    assert_eq!(state.len(), 1, "{state:?}");
+    let (phase, kind) = state[0];
+    assert_eq!(kind, facet::FacetKind::Accumulate);
+    let value = |s: &Store| s.resolved(phase, "accumulate.value".parse().unwrap()).and_then(|v| v.as_f64()).unwrap();
+    for i in 0..6 {
+        store.advance_steps(i as f64 * 0.05);
+    }
+    assert!(value(&store) > 0.0, "the phase runs: {}", value(&store));
+    let version = store.tree().version();
+    assert_eq!(store.reset_state(laser), 1);
+    assert_eq!(value(&store), 0.0);
+    assert_eq!(store.tree().version(), version, "session state: no transaction");
+}

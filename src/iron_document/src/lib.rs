@@ -3428,6 +3428,42 @@ impl StoreCore {
         active
     }
 
+    /// The accumulators, traces and queries that are part of `entity` (its
+    /// expanded body included), in document order (`EN-21`): what the
+    /// Inspector lists as its state over time.
+    pub fn state_nodes(&self, entity: NodeId) -> Vec<(NodeId, FacetKind)> {
+        let doc = Tree::of(&self.docs);
+        doc.descendants(entity)
+            .into_iter()
+            .filter_map(|n| [FacetKind::Accumulate, FacetKind::Trace, FacetKind::Query].into_iter().find(|&k| doc.has(n, k)).map(|k| (n, k)))
+            .collect()
+    }
+
+    /// Start the accumulators and traces of `entity` over (`EN-21`): each
+    /// accumulator back at its `initial`, each trace forgetting its past.
+    /// Session state: never saved or undone, so this is no transaction.
+    /// Answers how many it reset.
+    pub fn reset_state(&mut self, entity: NodeId) -> usize {
+        let nodes = self.state_nodes(entity);
+        let mut set = BTreeMap::new();
+        let mut count = 0;
+        for (n, kind) in nodes {
+            let read = |f: &'static str, k: FacetKind| self.reactive.read(Tree::of(&self.docs), Leaf { node: n, path: LeafPath { facet: k, field: f } });
+            let (initial, of) = match kind {
+                FacetKind::Accumulate => (Some(read("initial", kind).unwrap_or(Value::Number(0.0))), None),
+                FacetKind::Trace => (None, read("of", kind)),
+                _ => continue,
+            };
+            count += 1;
+            set.extend(self.steps.reset(n, initial, of));
+        }
+        if !set.is_empty() {
+            self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::STEPS, set, &[]);
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        count
+    }
+
     /// Watch what `interest` shows (§8.2). Counts once `observe_all` is off.
     pub fn observe(&mut self, interest: Interest) -> ObserverId {
         let id = ObserverId(self.next_observer);

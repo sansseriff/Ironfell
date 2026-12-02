@@ -510,7 +510,7 @@ fn round_sig(n: f64) -> f64 {
 }
 
 /// A value as a view shows it: numbers and quantities rounded.
-pub(crate) fn shown(v: &crate::value::Value) -> String {
+pub fn shown(v: &crate::value::Value) -> String {
     use crate::value::Value;
     match v {
         Value::Number(n) => Value::Number(round_sig(*n)).to_string(),

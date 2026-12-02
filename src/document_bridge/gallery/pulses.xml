@@ -1,0 +1,23 @@
+<edit>
+  <!-- Values over time on entities (EN-21): a pulsing laser (its phase is an
+       accumulator), a fiber that delays what goes in (a trace), a dial and
+       an energy meter (an accumulator integrating power). Each shows its
+       state in the Inspector's Over time list, live, with Reset. -->
+  <composition name="pulses">
+    <text name="title" transform2d.x="40" transform2d.y="30" text.content="Light pulses down a slow fiber" font.size="26" font.weight="600" fill.color="@ink"/>
+    <text name="caption" transform2d.x="40" transform2d.y="72" text.content="The laser pulses; the fiber delays what goes in, so the pulses are seen travelling; the energy meter adds up the light that arrives.&#10;Select one in the Entities panel: the Inspector lists its accumulators and traces under Over time, live, and Reset starts them over." font.size="14" fill.color="@muted"/>
+    <place def="std:laser" id="$laser" name="pulsed laser" x="40" y="180" power="12 mW" pulse_hz="1" duty="0.4"/>
+    <place def="std:fiber" id="$fiber" name="slow fiber" x="230" y="215" delay_s="1.5" loss_db_per_km="0.5" length_km="2"/>
+    <place def="std:meter" id="$dial" name="dial" x="560" y="160"/>
+    <place def="std:energy" id="$energy" name="energy meter" x="560" y="330"/>
+  </composition>
+  <connection in="#MODEL" id="$w1"/>
+  <link from="$w1" to="$laser.out" rel="connects" end="a"/>
+  <link from="$w1" to="$fiber.in" rel="connects" end="b"/>
+  <connection in="#MODEL" id="$w2"/>
+  <link from="$w2" to="$fiber.out" rel="connects" end="a"/>
+  <link from="$w2" to="$dial.in" rel="connects" end="b"/>
+  <connection in="#MODEL" id="$w3"/>
+  <link from="$w3" to="$fiber.out" rel="connects" end="a"/>
+  <link from="$w3" to="$energy.in" rel="connects" end="b"/>
+</edit>

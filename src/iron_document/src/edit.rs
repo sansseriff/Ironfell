@@ -323,6 +323,18 @@ impl Planner<'_, '_> {
     fn node(&self, raw: &str) -> Result<NodeId, String> {
         let raw = raw.trim();
         if let Some(name) = raw.strip_prefix('$') {
+            // `$laser.out`: the port `out` of the entity `$laser` placed, so
+            // an edit wires what it places without knowing port ids.
+            if let Some((placed, port)) = name.split_once('.')
+                && let Some(entity) = self.places.get(placed).and_then(|p| p.entity)
+            {
+                let doc = self.scratch.tree();
+                let named = |c: NodeId| doc.get::<crate::facet::Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str()).is_some_and(|n| n == port);
+                return doc.children(entity).iter().copied().find(|&c| doc.live(c).is_some_and(|n| n.ty.name() == "port") && named(c)).ok_or_else(|| {
+                    let ports: Vec<String> = doc.children(entity).iter().filter_map(|&c| doc.get::<crate::facet::Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str().map(str::to_owned))).collect();
+                    format!("{raw}: ${placed} has no port {port:?} ({})", ports.join(", "))
+                });
+            }
             return self.nodes.get(name).map(|(id, _)| *id).or_else(|| self.places.get(name).map(|p| p.picture)).ok_or_else(|| format!("{raw} names no node made in this edit"));
         }
         let id: NodeId = raw.parse().map_err(|_| format!("{raw:?} is not a node id (#…) or a $name"))?;

@@ -123,6 +123,34 @@ fn notations(doc: Tree<'_>, def: NodeId) -> Vec<String> {
 }
 
 /// The last authored child's order key under `parent`.
+/// Another picture of `entity` on `page` at `at` (`EN-21`, the Inspector's
+/// "Show on this page"): `<place entity=… in=…>` for a person. The page's
+/// notation picks the template. Answers the ops and the new picture.
+pub fn picture_ops(doc: Tree<'_>, entity: NodeId, page: NodeId, at: [f64; 2]) -> Result<(Vec<Op>, NodeId), String> {
+    let comp = composition::composition_of(doc, page).filter(|&c| c == page).ok_or_else(|| format!("{page} is not a page"))?;
+    if composition::dims(doc, comp) == Some(Dims::Three) {
+        return Err("A component's picture cannot be placed in a 3D page yet".into());
+    }
+    crate::expand::linked_definition(doc, entity).ok_or("Only an instance of a definition can be pictured again; this entity has no definition")?;
+    let notation = doc.get::<Composition>(comp).and_then(|c| c.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free").to_owned();
+    let mut ops = definition::place_figures(doc, entity, &notation, Some(page), last(doc, page)).map_err(|e| format!("{e}: this page's notation is {notation}"))?;
+    let mut picture = None;
+    for op in ops.iter_mut() {
+        if let Op::Create { id, ty: t, facets, .. } = op
+            && t.name() == "use"
+        {
+            picture.get_or_insert(*id);
+            for f in facets.iter_mut() {
+                if let Facet::Transform2d(tr) = f {
+                    tr.x = Slot::Const(Value::Number(at[0]));
+                    tr.y = Slot::Const(Value::Number(at[1]));
+                }
+            }
+        }
+    }
+    Ok((ops, picture.ok_or("the definition's template made no picture")?))
+}
+
 fn last(doc: Tree<'_>, parent: NodeId) -> Option<crate::order::OrderKey> {
     doc.children(parent).iter().filter(|c| !c.is_expanded()).filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).max()
 }

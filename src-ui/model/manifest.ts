@@ -263,6 +263,8 @@ ${p.standard}
       <link from="$c" to="#laser_out" rel="connects" end="a"/>
       <link from="$c" to="#fiber_in" rel="connects" end="b"/>
     </connection>
+  A component this edit places with id="$l" has its ports as $l.out, $l.in (by port
+  name), so an edit can place and wire in one go: to="$l.out".
   A connection joins two ports of one kind, an out to an in, and an in port takes
   one connection; anything else is rejected as bad_connection. Readers bind to a
   port's signal ({= #port.port.signal / 1 mW}). The model view lists every port with

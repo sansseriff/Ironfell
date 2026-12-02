@@ -1365,8 +1365,8 @@ fn components(base: &iron_document::Store, before: &[Op], model: NodeId) -> Vec<
 /// sections. `dials`: controls made only of inline `affords` facets.
 /// The gallery's pages (plans/specs/demo.md), in tab order, each an edit
 /// (plans/specs/markup.md); `#TIMELINE` stands for the timeline its clips
-/// go in. The RC page comes after them.
-const GALLERY: [&str; 9] = [
+/// go in, `#MODEL` for the model root its connections go in. The RC page comes after them.
+const GALLERY: [&str; 10] = [
     include_str!("gallery/oscillator.xml"),
     include_str!("gallery/refraction.xml"),
     include_str!("gallery/interference.xml"),
@@ -1376,6 +1376,7 @@ const GALLERY: [&str; 9] = [
     include_str!("gallery/lorenz.xml"),
     include_str!("gallery/blackbody.xml"),
     include_str!("gallery/enzyme.xml"),
+    include_str!("gallery/pulses.xml"),
 ];
 /// The RC charging page, with the circuit it embeds.
 const RC_PAGE: &str = include_str!("gallery/rc.xml");
@@ -1559,8 +1560,12 @@ pub fn showcase(store: &iron_document::Store) -> Result<iron_document::Transacti
         let doc = scratch.tree();
         doc.nodes_of_type(ty("timeline")).find(|&n| doc.is_live(n)).ok_or("no timeline for the gallery's clips")?
     };
+    let model = {
+        let doc = scratch.tree();
+        doc.nodes_of_type(ty("model")).find(|&n| doc.is_live(n)).ok_or("no model root for the gallery's connections")?
+    };
     let page = |scratch: &iron_document::Store, src: &str, key: Option<OrderKey>| -> Result<Vec<Op>, String> {
-        let src = src.replace("#TIMELINE", &timeline.to_string());
+        let src = src.replace("#TIMELINE", &timeline.to_string()).replace("#MODEL", &model.to_string());
         let (tx, _) = iron_document::edit::transaction(scratch, &src, "gallery", Actor::System)?;
         let mut ops = tx.ops;
         // Its page among the gallery's tabs.
@@ -2011,7 +2016,11 @@ mod tests {
                     continue;
                 }
                 for src in super::GALLERY {
-                    let (more, _) = iron_document::edit::transaction(&store, &src.replace("#TIMELINE", &timeline.to_string()), "gallery", Actor::System).unwrap();
+                    let model = {
+                        let doc = store.tree();
+                        doc.nodes_of_type(iron_document::TypeId::lookup("model").unwrap()).find(|&t| doc.is_live(t)).unwrap()
+                    };
+                    let (more, _) = iron_document::edit::transaction(&store, &src.replace("#TIMELINE", &timeline.to_string()).replace("#MODEL", &model.to_string()), "gallery", Actor::System).unwrap();
                     store.apply(more).unwrap();
                 }
             }

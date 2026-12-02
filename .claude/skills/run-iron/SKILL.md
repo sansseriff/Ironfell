@@ -65,6 +65,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `contexts.txt` | ~35 s |
 | `keys.txt` | ~30 s |
 | `menu.txt` (right-click menu, command keys, group/ungroup) | ~20 s |
+| `entities.txt` (Entities, Inspector entity edits; showcase URL) | ~25 s |
 | `sequence.txt` | ~30 s |
 | `schematic.txt` | ~40 s |
 | `scopes.txt` | ~15 s |
@@ -2323,6 +2324,39 @@ Native: `--test suite contexts::` `commands_are_context_data` (the built-in menu
 document's override, refusals), `bring_to_front_and_send_to_back_restack_among_siblings`
 and `group_and_ungroup_keep_what_is_drawn` (a moved, turned group folds into its children);
 `commands.rs`'s unit tests (chords, merging keymaps); `bun test tests/chords.test.ts`.
+
+## Entities and the Inspector's entity edits (2026-12-02, `EN-21`)
+
+The gallery's **Pulses** page (`src/document_bridge/gallery/pulses.xml`): a pulsed
+`std:laser`, a delaying `std:fiber`, a dial and a `std:energy` meter, wired by port
+name (`$laser.out`). Selecting one in the Entities panel shows, in the Inspector, its
+Over time list (accumulators, traces, queries, live; Reset starts them over with no
+undo step), Connect… (ports of entities on the same pages, outputs first), "+ Input",
+"Picture on <page>" and Delete (with its pictures and wires). The page is in the
+showcase, so run with it:
+
+```sh
+cd .claude/skills/run-iron && URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo&bevy=debuglog' SIZE=1680x1000@1 bun run drive.ts < entities.txt; cd -
+```
+
+Expected, minus `nav`, `ready`, `screenshot`, `clicked` and the showcase's `applied`
+lines; the laser's output (`out12 mW` or `out0 W`) depends on the pulse's phase:
+
+```
+"phase / starts at 0"
+"out → dial.in | out → energy meter.in | pulse_hz ← energy meter.energy | duty ← energy meter.energy"
+"out12 mW→ dial.in"
+1
+"typed"
+"pulse source, dial, energy meter"
+applied "delete entity" (5 ops, Human) -> v3
+applied "connect" (3 ops, Human) -> v4
+applied "rename" (1 ops, Human) -> v5
+(no page errors)
+```
+
+Native: `--test suite gallery::` (the page builds, wires by port name, integrates and
+resets; picture, connect candidates, delete whole), `compose::an_entitys_accumulators_are_listed_and_reset`.
 
 ## Keyboard navigation by context (2026-10-27)
 

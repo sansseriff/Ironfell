@@ -812,6 +812,11 @@ pub fn document_author(app: &mut WorkerApp, verb: String, args: String) -> Strin
                 let name = a.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|n| !n.is_empty()).ok_or("a name is needed")?;
                 ("rename".into(), vec![iron_document::Op::Set { id: node, path: "name.text".parse().expect("declared leaf"), slot: iron_document::Slot::Const(iron_document::Value::Str(name.to_owned())) }], None)
             }
+            "picture_here" => {
+                let (ops, picture) = iron_document::compose::picture_ops(doc, id("entity")?, id("page")?, [num("x"), num("y")])?;
+                ("picture here".into(), ops, Some(picture))
+            }
+            "delete_entity" => ("delete entity".into(), author::delete_entity_ops(doc, id("entity")?)?, None),
             "connect" => {
                 let read = |l: iron_document::Leaf| store.0.resolved(l.node, l.path);
                 ("connect".into(), author::connect(store.0.tree(), &read, id("a")?, id("b")?)?, None)
@@ -1621,8 +1626,18 @@ fn inspect_component(store: &iron_document::Store, id: iron_document::NodeId) ->
         .filter_map(|input| {
             let path = LeafPath::new(FacetKind::Args, input.name).ok()?;
             let slot = doc.leaf(entity, path)?;
-            let value = store.resolved(entity, path);
             let from = wired(input.name);
+            // A wired input shows what arrives (its port's signal), not the
+            // argument the wire overrides.
+            let value = match &from {
+                Some(_) => doc
+                    .children(entity)
+                    .iter()
+                    .copied()
+                    .find(|&p| doc.live(p).is_some_and(|n| n.ty.name() == "port") && name_of(p).as_deref() == Some(input.name))
+                    .and_then(|p| store.resolved(p, "port.signal".parse().expect("declared leaf"))),
+                None => store.resolved(entity, path),
+            };
             let (edit, via, why) = match (&from, store.handle(entity, path)) {
                 (Some(src), _) => ("locked", None, Some(format!("driven by its connection ({src})"))),
                 (None, Handle::Direct) => ("direct", None, None),
@@ -1688,7 +1703,7 @@ fn inspect_component(store: &iron_document::Store, id: iron_document::NodeId) ->
                     serde_json::json!({"port": other.to_string(), "name": name_of(other), "entity": owner.map(|e| e.to_string()), "entity_name": owner.and_then(name_of)})
                 })
                 .collect();
-            serde_json::json!({"node": p.to_string(), "name": name_of(p), "dir": dir, "text": store.resolved(p, signal.path).map(|v| v.to_string()), "wires": wires})
+            serde_json::json!({"node": p.to_string(), "name": name_of(p), "dir": dir, "text": store.resolved(p, signal.path).map(|v| iron_document::view::shown(&v)), "wires": wires})
         })
         .collect();
     // The pages that picture it, each once, with its first picture there.
@@ -1699,7 +1714,35 @@ fn inspect_component(store: &iron_document::Store, id: iron_document::NodeId) ->
         }
     }
     let pictures: Vec<serde_json::Value> = pictures.into_iter().map(|(c, f)| serde_json::json!({"page": c.to_string(), "name": name_of(c), "figure": f.to_string()})).collect();
-    serde_json::json!({"entity": entity.to_string(), "name": name_of(entity), "def": name_of(def), "linked": linked, "inputs": fields, "context": context, "ports": ports, "pictures": pictures})
+    // Its state over time (`EN-21`): the accumulators, traces and queries in
+    // it (its definition's body, expanded), each with its live value.
+    let state: Vec<serde_json::Value> = store
+        .state_nodes(entity)
+        .into_iter()
+        .map(|(n, kind)| {
+            let read = |f: &str| f.parse::<iron_document::LeafPath>().ok().and_then(|path| store.resolved(n, path));
+            let text = |f: &str| read(f).map(|v| iron_document::view::shown(&v));
+            let (kind, value, detail) = match kind {
+                FacetKind::Accumulate => ("accumulate", text("accumulate.value"), text("accumulate.initial").map(|i| format!("starts at {i}"))),
+                FacetKind::Trace => {
+                    // What it follows, by name when it reads one node (a port, a let).
+                    let of = doc.leaf(n, "trace.of".parse().expect("declared leaf")).and_then(|s| s.expr()).and_then(|e| match e {
+                        iron_document::Expr::Ref(l) => name_of(l.node),
+                        _ => None,
+                    });
+                    ("trace", text("trace.out"), text("trace.delay").map(|d| format!("{d} s behind {}", of.unwrap_or_else(|| "its input".into()))))
+                }
+                _ => {
+                    let status = read("query.status").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+                    let error = read("query.error").and_then(|v| v.as_str().map(str::to_owned)).filter(|e| !e.is_empty());
+                    let stale = read("query.stale").and_then(|v| v.as_bool()).unwrap_or(false);
+                    ("query", text("query.value"), Some(format!("{}{status}{}", text("query.model").map(|m| format!("{m}: ")).unwrap_or_default(), error.map(|e| format!(", {e}")).or(stale.then(|| ", stale".to_owned())).unwrap_or_default())))
+                }
+            };
+            serde_json::json!({"node": n.to_string(), "name": name_of(n), "kind": kind, "text": value, "detail": detail})
+        })
+        .collect();
+    serde_json::json!({"entity": entity.to_string(), "name": name_of(entity), "def": name_of(def), "def_id": def.to_string(), "linked": linked, "inputs": fields, "context": context, "ports": ports, "pictures": pictures, "state": state, "awake": store.entity_awake(entity)})
 }
 
 pub fn document_component(app: &mut WorkerApp, node: String, kind: String, add: bool) -> String {
@@ -3191,6 +3234,50 @@ pub fn state_key(app: &mut WorkerApp, key: String) -> String {
 /// "definition": {"id", "name"} | null, "pages": [{"id", "name", "figure",
 /// "figures"}] (each page once, with its first figure and how many),
 /// "awake"}]}`. Reads the model root and each entity's figures only.
+/// Start an entity's accumulators and traces over (`EN-21`, the
+/// Inspector's Reset): each accumulator back at its initial value, each
+/// trace forgetting its past. Session state, so no transaction and no undo.
+/// `{"ok", "reset": n}`.
+pub fn document_reset_state(app: &mut WorkerApp, entity: String) -> String {
+    let Ok(entity) = entity.parse::<iron_document::NodeId>() else {
+        return serde_json::json!({"ok": false, "error": format!("{entity:?} is not a node id")}).to_string();
+    };
+    let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else {
+        return serde_json::json!({"ok": false, "error": "document bridge not installed"}).to_string();
+    };
+    if !store.0.tree().is_live(entity) {
+        return serde_json::json!({"ok": false, "error": format!("{entity} is not in the document")}).to_string();
+    }
+    let n = store.0.reset_state(entity);
+    serde_json::json!({"ok": true, "reset": n}).to_string()
+}
+
+/// The ports of other entities `port` could be connected to now (`EN-21`,
+/// the Inspector's Connect menu), asked when it opens:
+/// `{"ok", "ports": [{"port", "name", "entity", "entity_name"}]}`.
+pub fn document_port_candidates(app: &mut WorkerApp, port: String) -> String {
+    let Ok(port) = port.parse::<iron_document::NodeId>() else {
+        return serde_json::json!({"ok": false, "error": format!("{port:?} is not a node id")}).to_string();
+    };
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else {
+        return serde_json::json!({"ok": false, "error": "document bridge not installed"}).to_string();
+    };
+    let doc = store.0.tree();
+    let name_of = |n: iron_document::NodeId| doc.get::<iron_document::facet::Name>(n).and_then(|n| n.text.constant().and_then(|v| v.as_str().map(str::to_owned)));
+    let read = |l: iron_document::Leaf| store.0.resolved(l.node, l.path);
+    // Entities drawn on a page this one is drawn on (all of them when it is
+    // drawn nowhere): a wire to a page out of sight is the agent's or the
+    // model view's to make, not a menu's of every plot in the document.
+    let pages = |e: iron_document::NodeId| -> Vec<iron_document::NodeId> { iron_document::composition::figures_of(doc, e).into_iter().filter_map(|f| iron_document::composition::composition_of(doc, f)).collect() };
+    let here = doc.live(port).and_then(|n| n.parent).map(pages).unwrap_or_default();
+    let ports: Vec<serde_json::Value> = iron_document::author::port_candidates(doc, &read, port)
+        .into_iter()
+        .filter(|(_, e)| here.is_empty() || pages(*e).iter().any(|p| here.contains(p)))
+        .map(|(q, e)| serde_json::json!({"port": q.to_string(), "name": name_of(q), "entity": e.to_string(), "entity_name": name_of(e)}))
+        .collect();
+    serde_json::json!({"ok": true, "ports": ports}).to_string()
+}
+
 pub fn document_entities(app: &mut WorkerApp) -> String {
     let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else {
         return serde_json::json!({"ok": false, "error": "document bridge not installed"}).to_string();

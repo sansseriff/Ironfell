@@ -52,6 +52,8 @@ export type DocumentCommand =
   | { op: 'netlist'; sheet: string }
   | { op: 'netlists'; sheets: (string)[] }
   | { op: 'entities' }
+  | { op: 'port_candidates'; port: string }
+  | { op: 'reset_state'; entity: string }
   | { op: 'index'; focus: (string)[] }
   | { op: 'edit_revise'; rejected: string; patch: string }
   | { op: 'reply_read'; text: string }
@@ -145,6 +147,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'netlist': return { fn: command.op, args: [command.sheet] };
     case 'netlists': return { fn: command.op, args: [command.sheets] };
     case 'entities': return { fn: command.op, args: [] };
+    case 'port_candidates': return { fn: command.op, args: [command.port] };
+    case 'reset_state': return { fn: command.op, args: [command.entity] };
     case 'index': return { fn: command.op, args: [command.focus] };
     case 'edit_revise': return { fn: command.op, args: [command.rejected, command.patch] };
     case 'reply_read': return { fn: command.op, args: [command.text] };

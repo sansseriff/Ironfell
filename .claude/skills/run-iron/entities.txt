@@ -1,0 +1,34 @@
+# Entities and the Inspector's entity edits (EN-21), on the gallery's Pulses
+# page, so run with the showcase: URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo&bevy=debuglog'.
+# Delete the fiber (its picture and three wires go with it), connect the
+# laser to the dial from Connect… (only ports on the same page, outputs
+# first), rename the laser by double-click, and read Over time.
+nav
+ready
+tab Pulses
+sleep 1500
+tab Entities
+sleep 800
+clickel [title^="Select slow fiber;"]
+sleep 1000
+clickel [data-section="component"] button[aria-label="Delete entity"]
+sleep 1200
+clickel [title^="Select pulsed laser;"]
+sleep 1000
+eval [...document.querySelectorAll('[data-section="state"] .context-read')].map(e=>e.children[0].textContent+' / '+e.children[2].textContent).join(' | ')
+clickel .connect-trigger
+sleep 1200
+eval [...document.querySelectorAll('.ui-menu .ui-menu-item')].map(e=>e.textContent.trim()).join(' | ')
+shot connect-menu
+clickel .ui-menu .ui-menu-item
+sleep 1500
+eval [...document.querySelectorAll('[data-section="outputs"] .context-read')].map(e=>e.textContent.trim().replace(/\s+/g,' ')).join(' | ')
+eval (()=>{document.querySelector('[title^="Select pulsed laser;"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true})); return 1})()
+sleep 500
+eval (()=>{const i=document.querySelector('.entities input.rename'); if(!i) return 'no field'; i.value='pulse source'; i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); return 'typed'})()
+sleep 1000
+eval [...document.querySelectorAll('.entities .row .name')].map(e=>e.textContent).filter(t=>/pulse|dial|energy/.test(t)).join(', ')
+shot inspector-laser
+logs applied
+errors
+quit

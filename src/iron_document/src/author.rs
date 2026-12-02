@@ -385,6 +385,11 @@ pub fn connect(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, a: NodeId, b
     if ka != kb {
         return Err(format!("{a} carries {ka}, {b} carries {kb}"));
     }
+    // A one-way pair runs out to in: two outs (or two ins) are refused.
+    let (da, db) = (text(pa, "dir"), text(pb, "dir"));
+    if da == db && matches!(da.as_str(), "in" | "out") {
+        return Err(format!("{a} and {b} are both {da}puts; connect an output to an input"));
+    }
     // A plain-number input (a readout's) takes any unit; one with a unit,
     // only that unit.
     let signal = |p: NodeId| read(Leaf { node: p, path: LeafPath::new(FacetKind::Port, "signal").expect("declared") }).and_then(|v| v.as_quantity()).map(|(_, d)| d);
@@ -403,6 +408,48 @@ pub fn connect(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, a: NodeId, b
     let id = doc.next_id();
     let rels = doc.next_relation_ids(2);
     crate::plug::plug_ops(doc, a, b, None, id, [rels[0], rels[1]])
+}
+
+/// Delete an entity with its pictures and the wires to its ports, as one
+/// transaction (`EN-21`): what deleting the entity alone would leave
+/// pointing at nothing.
+pub fn delete_entity_ops(doc: Tree<'_>, entity: NodeId) -> Result<Vec<Op>, String> {
+    if doc.live(entity).is_none_or(|n| n.ty.name() != "entity") {
+        return Err(format!("{entity} is not an entity"));
+    }
+    if entity.is_expanded() {
+        return Err("A part of an instance is its definition's; delete the instance".into());
+    }
+    let mut ops = Vec::new();
+    let mut wires: Vec<NodeId> = Vec::new();
+    for p in doc.children(entity).iter().copied().filter(|&p| doc.live(p).is_some_and(|n| n.ty.name() == "port")) {
+        for r in doc.relations_to(p).filter(|r| r.rel == crate::document::RelKind::Connects && doc.is_live(r.from)) {
+            if !wires.contains(&r.from) && !r.from.is_expanded() {
+                wires.push(r.from);
+            }
+        }
+    }
+    ops.extend(wires.into_iter().map(|id| Op::Delete { id }));
+    ops.extend(crate::composition::figures_of(doc, entity).into_iter().filter(|f| !f.is_expanded()).map(|id| Op::Delete { id }));
+    ops.push(Op::Delete { id: entity });
+    Ok(ops)
+}
+
+/// The ports of other entities `port` could be connected to now (`EN-21`,
+/// the Inspector's Connect): each one [`connect`] would accept, with its
+/// entity. Asked when the menu opens.
+pub fn port_candidates(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, port: NodeId) -> Vec<(NodeId, NodeId)> {
+    let owner = doc.live(port).and_then(|n| n.parent);
+    let Some(model) = owner.and_then(|e| doc.live(e)).and_then(|n| n.parent) else { return Vec::new() };
+    let mut out = Vec::new();
+    for e in doc.children(model).iter().copied().filter(|&e| Some(e) != owner && doc.live(e).is_some_and(|n| n.ty.name() == "entity")) {
+        for q in doc.children(e).iter().copied().filter(|&q| doc.live(q).is_some_and(|n| n.ty.name() == "port")) {
+            if connect(doc, read, port, q).is_ok() {
+                out.push((q, e));
+            }
+        }
+    }
+    out
 }
 
 /// The port_specs of `def`, for an inspector: name, direction and whether

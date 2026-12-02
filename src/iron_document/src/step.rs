@@ -141,6 +141,24 @@ impl Steps {
         gone
     }
 
+    /// Start `n` over (`EN-21`, the Inspector's Reset): an accumulator back
+    /// at `initial`, a trace remembering only `now_of`, its input as it is.
+    /// Answers what to publish. Session state, so no op and no undo.
+    pub(crate) fn reset(&mut self, n: NodeId, initial: Option<Value>, now_of: Option<Value>) -> BTreeMap<Leaf, Value> {
+        let mut out = BTreeMap::new();
+        if let Some(v) = initial {
+            self.values.insert(n, v.clone());
+            self.shown.insert(leaf(n, FacetKind::Accumulate, "value"), v.clone());
+            out.insert(leaf(n, FacetKind::Accumulate, "value"), v);
+        }
+        if let Some(v) = now_of {
+            self.traces.insert(n, VecDeque::from([(f64::NEG_INFINITY, v.clone())]));
+            self.shown.insert(leaf(n, FacetKind::Trace, "out"), v.clone());
+            out.insert(leaf(n, FacetKind::Trace, "out"), v);
+        }
+        out
+    }
+
     /// Step the traces and accumulators given to `now` (presentation time),
     /// each on its own clock (clocks.rs): the running ones (`traces`,
     /// `accs`) and the held traces whose input changed (`woken`), which

@@ -51,9 +51,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Most cost one chunk holds, in commands (an anchor-heavy path counts
-/// its segments in eighths): about 8 ms of encode at the measured 4 µs a
-/// command (render-cache.md §2).
-pub const CHUNK_MAX: usize = 2_000;
+/// its segments in eighths). A chunk is the unit of change: one changed
+/// node re-records its chunk and, while it is hot, makes the squares its
+/// change touched draw live (`vector::raster`). At 2,000 a medium document
+/// was one chunk, so its first changed frames drew everything live, and the
+/// heat cut that followed regrouped the whole view (the vias chat, run-iron
+/// SKILL.md). At 256 a change touches a few dozen shapes' worth.
+pub const CHUNK_MAX: usize = 256;
 
 /// A node is hot once it has changed on this many frames in a row, each
 /// within [`HOT_GAP`] seconds of the one before.
@@ -236,7 +240,12 @@ impl Chunks {
             }
             h.frames = if now - h.last <= HOT_GAP { h.frames + 1 } else { 1 };
             h.last = now;
-            if h.frames >= HOT_FRAMES && self.hot.insert(n) {
+            // Cutting a hot node apart regroups its view's raster tiles, a
+            // rebake of everything visible. Worth it only for a chunk too
+            // large to draw live where it changes (a big clipped group,
+            // drawn whole); a chunk within CHUNK_MAX stays as it is.
+            if h.frames >= HOT_FRAMES && !self.hot.contains(&n) && self.chunk_cost(doc, n) > CHUNK_MAX {
+                self.hot.insert(n);
                 homes.insert(nest::home(doc, n));
             }
         }
@@ -274,6 +283,23 @@ impl Chunks {
             }
         }
         self.homes.insert(home, out);
+    }
+
+    /// What the chunk `n` is drawn in costs; 0 when it is in none (a split
+    /// group, whose move changes only its chunks' frames).
+    fn chunk_cost(&self, doc: Tree<'_>, n: NodeId) -> usize {
+        let Some(part) = self.homes.get(&nest::home(doc, n)) else { return 0 };
+        match part.of_node.get(&n) {
+            Some(&i) if i != SPLIT => part.chunks.get(i).map_or(0, |c| c.cost),
+            _ => 0,
+        }
+    }
+
+    /// The nodes that are hot now, for the render inspector.
+    pub fn hot_nodes(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.hot.iter().map(|n| n.to_string()).collect();
+        v.sort();
+        v
     }
 
     /// Forget how nodes have been changing: a new document's ids are not

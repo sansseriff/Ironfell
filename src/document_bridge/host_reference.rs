@@ -389,6 +389,34 @@ fn host_reference_follows_derived_structure() {
     assert!(host.steps > 30, "{} steps", host.steps);
 }
 
+/// A node changing every frame in a chunk within `CHUNK_MAX` is not cut
+/// apart: the cut would regroup its view's tiles, a rebake of everything
+/// visible, where drawing the chunk live where it changed costs little.
+#[test]
+fn a_node_changing_every_frame_in_a_small_chunk_is_left_in_it() {
+    use super::chunks::Chunks;
+    use super::nest::Home;
+    let mut host = Host::new();
+    host.apply("sheet", r#"<model name="model"/><composition id="$c" name="sheet" dims="2d"/>"#);
+    let c = host.doc_named("sheet");
+    host.apply("pieces", &format!(r#"<rect in="{c}" name="back" w="200" h="100"/><rect in="{c}" name="cursor" x="10" w="2" h="100"/><rect in="{c}" name="note" y="200" w="20" h="10"/>"#));
+    let cursor = host.doc_named("cursor");
+    let home = Home::Composition(c);
+    let mut chunks = Chunks::default();
+    chunks.partition(&host.world.resource::<DocumentStore>().0, host.world.resource::<Drawables>(), home);
+    let only = BTreeSet::from([cursor]);
+    host.store().0.begin_gesture(&[cursor]);
+    for k in 1..=8 {
+        host.store().0.preview(cursor, path("transform2d.x"), Value::Number(10.0 + 5.0 * k as f64));
+        host.frame("move the cursor");
+        let doc = host.world.resource::<DocumentStore>().0.tree();
+        let warmed = chunks.heat(doc, host.world.resource::<Drawables>(), k as f64 * 0.016, &only, &|_| None);
+        assert!(warmed.is_empty(), "frame {k}: nothing to cut again");
+    }
+    assert!(chunks.hot.is_empty(), "the cursor stays in its small chunk");
+    assert_eq!(chunks.homes[&home].chunks.len(), 1);
+}
+
 /// A node that changes frame after frame (`Chunks::heat`) is cut into a
 /// chunk of its own, even inside a clipped group, the still nodes around it
 /// keep their recordings across the cut, and once it has been still a while
@@ -410,6 +438,7 @@ fn a_node_changing_every_frame_is_cut_apart_from_still_ones() {
               <rect name="back" w="200" h="100"/>
               <path name="curve" d="M0 0 L50 50 L100 0"/>
               <rect name="cursor" x="10" w="2" h="100"/>
+              <group name="dots" repeat.count="300"><rect w="1" h="1"/></group>
             </group>
             <rect in="{c}" name="note" x="0" y="200" w="20" h="10"/>
             <place def="std:meter" in="$a" x="120" y="10"/>
@@ -421,7 +450,9 @@ fn a_node_changing_every_frame_is_cut_apart_from_still_ones() {
     let mut chunks = Chunks::default();
     let cut = |host: &Host, chunks: &mut Chunks| chunks.partition(&host.world.resource::<DocumentStore>().0, host.world.resource::<Drawables>(), home);
     cut(&host, &mut chunks);
-    assert!(matches!(chunks.chunk_of(home, area), Some(Place::Chunk(_))), "cold, the small clipped group is one chunk");
+    // Clipped, the group is drawn whole however large: one chunk, over
+    // CHUNK_MAX with its dots, so a hot child is worth cutting apart.
+    assert!(matches!(chunks.chunk_of(home, area), Some(Place::Chunk(_))), "cold, the clipped group is one chunk");
     let only = BTreeSet::from([cursor]);
     let mut warmed = BTreeSet::new();
     host.store().0.begin_gesture(&[cursor]);

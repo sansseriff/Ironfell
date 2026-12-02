@@ -1651,25 +1651,28 @@ replay; `SAVE=out.json` keeps it; `PRE_EDIT='<edit>…</edit>'` tries a change f
 `RASTER_REPORT=1` prints the raster cache and the render inspector's chunks mid-drag;
 `PHASES=1` every phase; `LOGS=<regex>` matching console lines (add `&bevy=debuglog`).
 
-**Findings (2026-12-02).** The drawing is 1,469 draw commands in 13 chunks, the largest
-841 commands. Idle frames cost ~0.5 ms.
+`PIXELS=1` checks tiles against live drawing, mid-drag and after it, then
+`PREFIX=vc- python3 raster-pixels.py screenshots 680 72 2080 1428` (the viewer at
+`SIZE=1680x1000@2`, in device px) must print `pass` for `vc-mid-drag` and `vc-after-drag`.
 
-| build, backend, size | drag a signal via | pan |
+**Findings and fixes (2026-12-02, render-cache.md §10 phase 4).** The drawing is
+1,469 draw commands. At `CHUNK_MAX` 2,000 it was one chunk, so a drag drew everything
+live until the via was cut apart, and that cut regrouped the view's tiles; command
+counts kept it under `LIVE_OK` though it encoded for 29 ms at `dev-opt`; 84 invisible
+dashed strokes cost half the encode; and a pointer moving every other frame never
+counted as animation. All fixed: 13 chunks of at most 256, thresholds in measured
+milliseconds, hot chunks live only where they changed, tiles baked while idle.
+
+| build, webgpu, 1680×1000@2 | drag a signal via: fps, frame p95 / max | pan |
 |---|---|---|
-| `wasm-bench`, webgpu, 1680×1000@2, moves every 33 ms | 60 fps, frame p50 9.8 ms (encode 6.7) | 60 fps, p95 12 ms |
-| `dev-opt`, webgpu, 1680×1000@2, moves every 8 ms | ~51 fps, p50 3.9, p95 38–44, max 55–69 ms | ~40 fps, encode p50 34–37 ms |
+| `dev-opt` before | ~51, 38–44 / 55–69 ms | ~40 fps, encode 33–37 ms |
+| `dev-opt` after | 60, 5–7 / 8–17 ms | 60 fps, p95 3.5–5.4 ms |
+| `wasm-bench` before (moves every 33 ms) | 60, 12.2 / 26 ms (encode 6.7) | p95 12.3 ms |
+| `wasm-bench` after | 60, 3.5–4.0 / 5.5–6.3 ms | p95 2.4 ms |
 
-`dev-opt` (what `bun run dev:agent` serves unless `wasm-bench` was built) encodes
-about 6× slower than `wasm-bench`. Two costs show:
-- **Pan re-encodes the whole view every frame.** At 1,469 commands the view is under
-  `LIVE_OK` (2,000, `vector/raster.rs`), and a pan is not "animated", so nothing is
-  drawn from raster tiles. These commands cost ~4.5 µs each in `wasm-bench` (thick
-  strokes and ellipses), not the 2 µs `LIVE_OK`'s comment assumes.
-- **A drag hitches about one frame in ten.** With moves every frame, the chunk holding
-  the dragged copy turns animated and the rest bakes, so most frames take ~3–4 ms. But
-  ~10% re-encode the whole view live (~40 ms) or bake tiles (25–48 ms), as the grouping
-  changes. With moves every 33 ms (every other frame), the streak never reaches
-  `ANIMATED_FRAMES` and every changed frame encodes everything.
+`MOVE_MS=33` (a move every other frame) gives the same after the fixes. Editing the
+variant's stripline pitch still takes ~83 ms an edit: the agent's clearance-search
+formula (`#6e`), not drawing (the formula engine's cost, investigated 2026-12-02).
 
 ## Instance cache (plans/specs/instance-cache.md)
 

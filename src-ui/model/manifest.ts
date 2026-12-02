@@ -140,9 +140,10 @@ ${p.standard}
     doc: /std:plot|series\(/,
     request: /\b(?:plot|graph|chart|curve|data|series|scatter|bar chart|histogram|spectrum|sample|function of|along|signal fiber|offset)/i,
     text: () => `EXPRESSIONS FOR DATA\n  Series (never type out sample values; generate them): range(a, b, n) n values a..b,
-  step(a, b, d), series(a, b, …). Arithmetic and every function above apply per
+  step(a, b, d), fill(val, n), series(a, b, …). Arithmetic and every function above apply per
   element (NumPy-style), a number meeting every element: pow(cos(pi * xs / d), 2).
-  len at(s, i) first last sum mean, min(s) max(s), interp(xs, ys, x), where(cond, a, b)
+  len at(s, i) first last sum mean, min(s) max(s) argmin(s) argmax(s), slice(s, a[, b])
+  reverse(s) cumsum(s) diff(s) dot(a, b) integrate(xs, ys), interp(xs, ys, x), where(cond, a, b)
   (comparisons give 1/0 per element), ticks(lo, hi, n) about n round values,
   ease(curve, t) shapes progress t (0–1) by an easing curve: linear ease_in ease_out
   ease_in_out ease easy_ease hold, or "cubic-bezier(x1, y1, x2, y2)"; window(t, a, b)
@@ -151,10 +152,11 @@ ${p.standard}
   names in easing.
   nice_lo/nice_hi(lo, hi, n), log10 ln exp, sinc(x) = sin(x)/x, sig(x, n) n significant
   figures, isnan(x), kind(v), concat(s1, s2, …), unit_of(x), in_unit(x, 'nm').
-  Functions: x => body or (x, y) => body is a function value; map(s, f), sample(f, a, b,
-  n), and f(x) calls one. Its references are read when it is made, so a function bound
-  to a slider is remade when the slider moves.
-  Paths from numbers (plain-number coordinates, pixels) for a bound path.d:
+  Functions & 1D solvers: x => body or (x, y) => body is a function value; map(s, f),
+  sample(f, a, b, n), minimize(f, lo, hi) and maximize(f, lo, hi) (return record(x, value)),
+  solve_root(f, lo, hi) (returns root or NaN), and f(x) calls one. Its references are read
+  when it is made, so a function bound to a slider is remade when the slider moves.
+  Paths & geometry (plain-number coordinates, pixels) for a bound path.d:
   points(xs, ys) a polyline, polygon(xs, ys) the same closed, smooth(xs, ys) a curve
   through the points, circles(xs, ys, r) scatter dots, segments(x0, y0, x1, y1) ticks
   or grid lines, bars(xs, ys, base, w), area(xs, ys, base), bezier(x0, y0, c1x, c1y,
@@ -162,7 +164,9 @@ ${p.standard}
   path, curved too): along(route, hs) a line each height (px) off the route along its
   normal (the side up for a route running right), evenly spaced from its start;
   along_band(route, lo, hi) the region between two such lines, for a fill.
-  blur(xs, r) smooths a series over about r samples (square pulses become bells). Each gives a path, not text: join paths with +, and '' is the empty path. Map data to pixels with scale(xs,
+  blur(xs, r) smooths a series over about r samples (square pulses become bells). Each gives a path, not text: join paths with +, and '' is the empty path.
+  Geometry queries: dist_seg(px, py, x0, y0, x1, y1), path_len(geo), path_at(geo, t) (record(x, y)),
+  path_tangent(geo, t) (radians). Map data to pixels with scale(xs,
   lo, hi, 0, w). Colours: rgb(r, g, b[, a]) 0–255, hsl(h, s, l[, a]) degrees and 0–100,
   mix(c1, c2, t), spectrum(λ) visible light's colour for a wavelength.`,
   },
@@ -390,10 +394,14 @@ ${p.contextFields}`,
   (the reactive if; one derived copy, #group/~on/…). Unlike opacity 0, a false one has
   no nodes: nothing to hit, nothing drawn. A group may have both repeat and when.
   Lists hold any values: list('a', 'b'), list(#3, #4) (node references),
-  list(record(id: 1, label: 'a'), …). r.label or get(r, 'label', fallback) reads a
-  record's field. len at first last map(xs, x => …) filter(xs, x => …)
-  sort_by(xs, x => …) zip(a, b) enumerate(xs) unique(xs) concat(a, b) take lists
-  and series alike.
+  list(record(id: 1, label: 'a'), …), grid(cols, rows, dx, dy[, stagger]). r.label,
+  get(r, 'label', fallback) and merge(r, record(…)) read and update records.
+  len at first last slice(xs, a[, b]) reverse(xs) min max min_by(xs, f) max_by(xs, f)
+  argmin(xs[, f]) argmax(xs[, f]) map(xs, f) filter(xs, f) flat_map(xs, f) flatten(xs)
+  fold(xs, init, (acc, x) => …) any(xs, f) all(xs, f) find(xs, f[, fallback])
+  sort_by(xs, f) zip(a, b) enumerate(xs) unique(xs) concat(a, b) take lists and series
+  alike. Prefer min_by/max_by/maximize/minimize over brute-force sort_by sweeps, and
+  slice/cumsum/dot over per-element index maps; a formula reruns whole when its inputs change.
   The template may hold a component: an entity bound to the item
   (args.in="{= $g.repeat.item * 1 mW}") and a use with a figures link to it give every
   item its own instance. A path drawn by a path function (segments, circles, bars) is

@@ -71,3 +71,4 @@ mod templates;
 mod tokens;
 mod types;
 mod values;
+mod vm;

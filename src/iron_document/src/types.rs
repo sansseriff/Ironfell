@@ -234,8 +234,8 @@ impl Type {
                 _ => Err(want()),
             },
             Base::Fn(n) => match v {
-                Value::Fn(c) if c.params.len() == *n => Ok(v.clone()),
-                Value::Fn(c) => Err(format!("expects a function of {n}, got one of {}", c.params.len())),
+                Value::Fn(c) if c.arity() == *n => Ok(v.clone()),
+                Value::Fn(c) => Err(format!("expects a function of {n}, got one of {}", c.arity())),
                 _ => Err(want()),
             },
         }
@@ -270,7 +270,7 @@ impl Type {
             Value::Str(_) => Base::Text,
             Value::Bool(_) => Base::Bool,
             Value::Color(_) => Base::Color,
-            Value::Fn(c) => Base::Fn(c.params.len()),
+            Value::Fn(c) => Base::Fn(c.arity()),
             _ => Base::Any,
         };
         Type { base, auto: false }

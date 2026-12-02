@@ -13,9 +13,19 @@
 //! Coordinates are plain numbers (document pixels); a non-finite sample
 //! breaks the line, as plotting libraries do with NaN.
 
-use crate::expr::{charge, BinOp, Closure, EvalError, MAX_SAMPLES};
+use crate::expr::{BinOp, Closure, EvalError, MAX_SAMPLES, MAX_WORK};
 use crate::units::Dim;
-use crate::value::Value;
+use crate::value::{RecordShape, Value};
+use crate::vm::{FuncId, Vm};
+use std::sync::{Arc, OnceLock};
+
+fn check_work(work_so_far: u64, add: usize) -> Result<usize, EvalError> {
+    if work_so_far.saturating_add(add as u64) > MAX_WORK {
+        Err(EvalError::Type(format!("too much work: more than {MAX_WORK} elements or calls in one binding")))
+    } else {
+        Ok(add)
+    }
+}
 
 fn err<T>(m: impl Into<String>) -> Result<T, EvalError> {
     Err(EvalError::Type(m.into()))
@@ -96,7 +106,7 @@ fn plain_number(func: &str, v: &Value) -> Result<f64, EvalError> {
     }
 }
 
-fn count(func: &str, v: &Value) -> Result<usize, EvalError> {
+fn count(func: &str, v: &Value, work_so_far: u64) -> Result<usize, EvalError> {
     let n = plain_number(func, v)?;
     if !n.is_finite() || n < 0.0 {
         return err(format!("{func}: a count must be a non-negative number, got {n}"));
@@ -105,14 +115,14 @@ fn count(func: &str, v: &Value) -> Result<usize, EvalError> {
     if n > MAX_SAMPLES {
         return err(format!("{func}: at most {MAX_SAMPLES} samples, asked for {n}"));
     }
-    charge(n)?;
+    check_work(work_so_far, n)?;
     Ok(n)
 }
 
 fn function<'a>(func: &str, v: &'a Value, params: usize) -> Result<&'a Closure, EvalError> {
     match v {
-        Value::Fn(c) if c.params.len() == params => Ok(c),
-        Value::Fn(c) => err(format!("{func}: the function takes {} arguments; {func} gives it {params}", c.params.len())),
+        Value::Fn(c) if c.arity() == params => Ok(c),
+        Value::Fn(c) => err(format!("{func}: the function takes {} arguments; {func} gives it {params}", c.arity())),
         v => err(format!("{func}: expected a function (x => …), got {}", v.kind().name())),
     }
 }
@@ -135,15 +145,15 @@ fn collect(func: &str, results: impl Iterator<Item = Result<Value, EvalError>>) 
 
 /// `a op b` when either is a series. `None` for operators that do not
 /// broadcast (`==`, `!=`, `&&`, `||`), which then compare or refuse whole
-/// values as before.
-pub fn binary(op: BinOp, a: &Value, b: &Value) -> Option<Result<Value, EvalError>> {
+/// values as before. Returns `(value, work_units)`.
+pub(crate) fn binary_counted(op: BinOp, a: &Value, b: &Value, work_so_far: u64) -> Option<Result<(Value, usize), EvalError>> {
     if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::And | BinOp::Or) {
         return None;
     }
     Some((|| {
         let (x, y) = (numeric("an operator", a)?, numeric("an operator", b)?);
         let n = common_len("an operator", &[x, y])?;
-        charge(n)?;
+        check_work(work_so_far, n)?;
         let (dx, dy) = (x.dim(), y.dim());
         let same = || if dx == dy { Ok(()) } else { err(format!("cannot combine {} and {} element by element", describe(dx), describe(dy))) };
         let (dim, f): (Dim, fn(f64, f64) -> f64) = match op {
@@ -159,46 +169,58 @@ pub fn binary(op: BinOp, a: &Value, b: &Value) -> Option<Result<Value, EvalError
             BinOp::Ge => (same().map(|_| Dim::NONE)?, |p, q| f64::from(p >= q)),
             BinOp::Eq | BinOp::Ne | BinOp::And | BinOp::Or => unreachable!("not broadcast"),
         };
-        Ok(Value::series((0..n).map(|i| f(x.at(i), y.at(i))).collect::<Vec<_>>(), dim))
+        Ok((Value::series((0..n).map(|i| f(x.at(i), y.at(i))).collect::<Vec<_>>(), dim), n))
     })())
 }
 
-/// The scalar floor functions that apply per element to a series.
-const ELEMENTWISE: &[&str] = &[
-    "abs", "floor", "ceil", "round", "min", "max", "clamp", "lerp", "scale", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "pow", "hypot", "log10", "ln", "exp", "sinc", "sig",
-];
+fn is_elementwise(id: FuncId) -> bool {
+    use FuncId::*;
+    matches!(
+        id,
+        Abs | Floor | Ceil | Round | Min | Max | Clamp | Lerp | Scale | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sqrt | Pow | Hypot | Log10 | Ln | Exp | Sinc | Sig
+    )
+}
 
-/// The floor functions this module answers; `None` passes `func` on to
-/// the scalar floor.
-pub fn call(func: &str, args: &[Value]) -> Option<Result<Value, EvalError>> {
+/// Pure series/colour/path floor dispatch by [`FuncId`], returning `(value, work_units)`.
+pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<Result<(Value, usize), EvalError>> {
+    use FuncId::*;
+    let func = id.name();
     let any_series = args.iter().any(|a| matches!(a, Value::Series { .. }));
-    Some(match func {
-        "series" => make(args),
-        "range" => range(args),
-        "step" => step(args),
-        "len" | "first" | "last" | "sum" | "mean" => reduce(func, args),
-        "min" | "max" if args.len() == 1 => reduce(func, args),
-        "at" => at(args),
-        "interp" => interp(args),
-        "ticks" | "nice_lo" | "nice_hi" => ticks(func, args),
-        "where" => select(args),
-        "map" => map(args),
-        "sample" => sample(args),
-        "rgb" | "hsl" | "mix" | "spectrum" => colour(func, args),
-        "points" | "polygon" | "smooth" | "circles" | "segments" | "line" | "arc" | "bars" | "area" | "bezier" => path_data(func, args),
-        "along" | "along_band" => along(func, args),
-        "blur" => blur(args),
-        "ease" => ease(args),
-        "window" => window(args),
-        "isnan" => isnan(args),
-        "kind" => match args {
-            [v] => Ok(Value::Str(v.kind().name().to_owned())),
+    Some(match id {
+        Series => make(args).map(|v| (v, 0)),
+        Range => range(args, work_so_far),
+        Step => step(args, work_so_far),
+        Len | First | Last | Sum | Mean => reduce(func, args).map(|v| (v, 0)),
+        Min | Max if args.len() == 1 => reduce(func, args).map(|v| (v, 0)),
+        At => at(args).map(|v| (v, 0)),
+        Interp => interp(args).map(|v| (v, 0)),
+        Ticks | NiceLo | NiceHi => ticks(func, args, work_so_far),
+        Where => select(args).map(|v| (v, 0)),
+        Rgb | Hsl | Mix | Spectrum => colour(func, args).map(|v| (v, 0)),
+        Points | Polygon | Smooth | Circles | Segments | Line | Arc | Bars | Area | Bezier => path_data(func, args).map(|v| (v, 0)),
+        Along | AlongBand => along(func, args, work_so_far),
+        Blur => blur(args, work_so_far),
+        Ease => ease(args).map(|v| (v, 0)),
+        Window => window(args).map(|v| (v, 0)),
+        IsNan => isnan(args).map(|v| (v, 0)),
+        Kind => match args {
+            [v] => Ok((Value::Str(v.kind().name().to_owned()), 0)),
             _ => arity(func, 1, args.len()),
         },
-        "concat" => concat(args),
-        "unit_of" => unit_of(args),
-        "in_unit" => in_unit(args),
-        _ if any_series && ELEMENTWISE.contains(&func) => broadcast(func, args),
+        Concat => concat(args, work_so_far),
+        Fill => fill(args, work_so_far),
+        CumSum => cumsum(args, work_so_far),
+        Diff => diff(args, work_so_far),
+        Dot => dot(args, work_so_far),
+        Integrate => integrate(args, work_so_far),
+        Grid => grid(args, work_so_far),
+        DistSeg => dist_seg(args, work_so_far),
+        PathLen => path_len(args).map(|v| (v, 0)),
+        PathAt => path_at(args).map(|v| (v, 0)),
+        PathTangent => path_tangent(args).map(|v| (v, 0)),
+        UnitOf => unit_of(args).map(|v| (v, 0)),
+        InUnit => in_unit(args).map(|v| (v, 0)),
+        _ if any_series && is_elementwise(id) => broadcast_counted(func, args, work_so_far),
         _ => return None,
     })
 }
@@ -259,7 +281,7 @@ fn stations(route: &kurbo::BezPath, n: usize) -> Vec<(kurbo::Point, kurbo::Vec2)
 /// offset from it along its normal, the first at the route's start, evenly
 /// spaced by arc length; `along_band(route, lo, hi)`: the region between
 /// two such lines, closed, for a fill. A signal drawn on a curved fiber.
-fn along(func: &str, args: &[Value]) -> Result<Value, EvalError> {
+fn along(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     use kurbo::Point as P;
     let need = if func == "along" { 2 } else { 3 };
     if args.len() != need {
@@ -281,7 +303,7 @@ fn along(func: &str, args: &[Value]) -> Result<Value, EvalError> {
     if heights.iter().any(|h| h.len() != n && h.len() != 2) {
         return err(format!("{func}: the heights are series of one length"));
     }
-    charge(n)?;
+    check_work(work_so_far, n)?;
     let at = |h: &Vec<f64>, k: usize| if h.len() == n { h[k] } else { h[0] };
     // Four stations a sample, heights straight between samples: the route
     // stays a curve, and the heights are drawn as they are, never past a
@@ -315,17 +337,17 @@ fn along(func: &str, args: &[Value]) -> Result<Value, EvalError> {
             path.close_path();
         }
     }
-    Ok(Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_bez(&path))))
+    Ok((Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_bez(&path))), n))
 }
 
 /// `blur(xs, r)`: a series smoothed over about `r` samples either side
 /// (three box passes, near a Gaussian), its ends held: square pulses become
 /// bells. Keeps the series' unit.
-fn blur(args: &[Value]) -> Result<Value, EvalError> {
+fn blur(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let [xs, r] = args else { return arity("blur", 2, args.len()) };
     let (data, dim) = series_of("blur", xs)?;
     let r = plain_number("blur", r)?.max(0.0);
-    charge(data.len())?;
+    check_work(work_so_far, data.len())?;
     let n = data.len();
     let w = ((r / 3f64.sqrt()).round() as usize).max(if r > 0.0 { 1 } else { 0 });
     let mut cur = data.to_vec();
@@ -343,7 +365,7 @@ fn blur(args: &[Value]) -> Result<Value, EvalError> {
         }
         cur = next;
     }
-    Ok(Value::series(cur, dim))
+    Ok((Value::series(cur, dim), n))
 }
 
 /// `ease(curve, t)`: progress t (clamped to 0..1) shaped by an easing curve,
@@ -381,9 +403,10 @@ fn isnan(args: &[Value]) -> Result<Value, EvalError> {
 
 /// `concat(a, b, …)`: series joined end to end; empty ones are skipped
 /// whatever their unit.
-fn concat(args: &[Value]) -> Result<Value, EvalError> {
+fn concat(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let mut data = Vec::new();
     let mut dim = None;
+    let mut cost = 0usize;
     for a in args {
         let (d, u) = series_of("concat", a)?;
         if d.is_empty() {
@@ -393,10 +416,11 @@ fn concat(args: &[Value]) -> Result<Value, EvalError> {
             Some(e) if e != u => return err(format!("concat: series in different units, {} and {}", describe(e), describe(u))),
             _ => dim = Some(u),
         }
-        charge(d.len())?;
+        cost = cost.saturating_add(d.len());
+        check_work(work_so_far, cost)?;
         data.extend_from_slice(d);
     }
-    Ok(Value::series(data, dim.unwrap_or(Dim::NONE)))
+    Ok((Value::series(data, dim.unwrap_or(Dim::NONE)), cost))
 }
 
 /// `unit_of(x)`: the unit a value shows in (a series: the one its largest
@@ -431,14 +455,191 @@ fn in_unit(args: &[Value]) -> Result<Value, EvalError> {
     })
 }
 
-fn broadcast(func: &str, args: &[Value]) -> Result<Value, EvalError> {
+fn same_dim(func: &str, a: &[Arg], which: &[usize]) -> Result<Dim, EvalError> {
+    let d = a[which[0]].dim();
+    for &i in which {
+        if a[i].dim() != d {
+            return err(format!("{func}: arguments must share a dimension, got {} and {}", describe(d), describe(a[i].dim())));
+        }
+    }
+    Ok(d)
+}
+
+fn plain_arg(func: &str, a: &[Arg], which: &[usize]) -> Result<(), EvalError> {
+    for &i in which {
+        if !a[i].dim().is_none() {
+            return err(format!("{func}: argument {} must be a plain number, got {}", i + 1, describe(a[i].dim())));
+        }
+    }
+    Ok(())
+}
+
+/// Direct f64-slice broadcasting for all scalar math functions: 1 allocation
+/// per call instead of 2 Vec allocations per element.
+pub(crate) fn broadcast_counted(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let parts: Vec<Arg> = args.iter().map(|a| numeric(func, a)).collect::<Result<_, _>>()?;
     let n = common_len(func, &parts)?;
-    charge(n)?;
-    collect(func, (0..n).map(|i| {
-        let one: Vec<Value> = parts.iter().map(|p| Value::quantity(p.at(i), p.dim())).collect();
-        crate::expr::floor::scalar(func, &one)
-    }))
+    if n == 0 {
+        return Ok((Value::series(Vec::new(), Dim::NONE), 0));
+    }
+    check_work(work_so_far, n)?;
+    let expect = |k: usize| {
+        if parts.len() != k {
+            Err(EvalError::Arity { func: func.to_owned(), expected: k, got: parts.len() })
+        } else {
+            Ok(())
+        }
+    };
+    let mut out = Vec::with_capacity(n);
+    let dim = match func {
+        "abs" | "floor" | "ceil" | "round" => {
+            expect(1)?;
+            let a = parts[0];
+            let f: fn(f64) -> f64 = match func {
+                "abs" => f64::abs,
+                "floor" => f64::floor,
+                "ceil" => f64::ceil,
+                _ => f64::round,
+            };
+            for i in 0..n {
+                out.push(f(a.at(i)));
+            }
+            a.dim()
+        }
+        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "log10" | "ln" | "exp" | "sinc" => {
+            expect(1)?;
+            plain_arg(func, &parts, &[0])?;
+            let a = parts[0];
+            let f: fn(f64) -> f64 = match func {
+                "sin" => f64::sin,
+                "cos" => f64::cos,
+                "tan" => f64::tan,
+                "asin" => f64::asin,
+                "acos" => f64::acos,
+                "atan" => f64::atan,
+                "log10" => f64::log10,
+                "ln" => f64::ln,
+                "exp" => f64::exp,
+                _ => |x| if x == 0.0 { 1.0 } else { x.sin() / x },
+            };
+            for i in 0..n {
+                out.push(f(a.at(i)));
+            }
+            Dim::NONE
+        }
+        "sqrt" => {
+            expect(1)?;
+            let d = parts[0].dim().sqrt().ok_or_else(|| EvalError::Type(format!("sqrt of {} has no unit", describe(parts[0].dim()))))?;
+            for i in 0..n {
+                out.push(parts[0].at(i).sqrt());
+            }
+            d
+        }
+        "min" | "max" | "hypot" => {
+            expect(2)?;
+            let d = same_dim(func, &parts, &[0, 1])?;
+            let (a, b) = (parts[0], parts[1]);
+            let f: fn(f64, f64) -> f64 = match func {
+                "min" => f64::min,
+                "max" => f64::max,
+                _ => f64::hypot,
+            };
+            for i in 0..n {
+                out.push(f(a.at(i), b.at(i)));
+            }
+            d
+        }
+        "atan2" => {
+            expect(2)?;
+            same_dim(func, &parts, &[0, 1])?;
+            let (a, b) = (parts[0], parts[1]);
+            for i in 0..n {
+                out.push(a.at(i).atan2(b.at(i)));
+            }
+            Dim::NONE
+        }
+        "pow" => {
+            expect(2)?;
+            plain_arg(func, &parts, &[1])?;
+            let (a, b) = (parts[0], parts[1]);
+            let d = if a.dim().is_none() {
+                Dim::NONE
+            } else {
+                // Non-dimensionless base requires one uniform integer exponent.
+                let mut e0 = None;
+                for i in 0..n {
+                    let e = b.at(i);
+                    if e.fract() != 0.0 || e.abs() > 127.0 {
+                        return err(format!("pow of {} needs an integer exponent, got {e}", describe(a.dim())));
+                    }
+                    let ei = e as i8;
+                    if let Some(prev) = e0
+                        && prev != ei
+                    {
+                        return err(format!("pow: results in different units, {} and {}", describe(a.dim().pow(prev)), describe(a.dim().pow(ei))));
+                    }
+                    e0 = Some(ei);
+                }
+                e0.map_or(Dim::NONE, |ei| a.dim().pow(ei))
+            };
+            for i in 0..n {
+                out.push(a.at(i).powf(b.at(i)));
+            }
+            d
+        }
+        "sig" => {
+            expect(2)?;
+            plain_arg(func, &parts, &[1])?;
+            let (a, b) = (parts[0], parts[1]);
+            for i in 0..n {
+                let (x, digits) = (a.at(i), b.at(i).clamp(1.0, 15.0).round() as i32);
+                let r = if x == 0.0 || !x.is_finite() {
+                    x
+                } else {
+                    let k = 10f64.powi(digits - 1 - x.abs().log10().floor() as i32);
+                    crate::units::round12((x * k).round() / k)
+                };
+                out.push(r);
+            }
+            a.dim()
+        }
+        "clamp" => {
+            expect(3)?;
+            let d = same_dim(func, &parts, &[0, 1, 2])?;
+            let (a, b, c) = (parts[0], parts[1], parts[2]);
+            for i in 0..n {
+                let (lo, hi) = (b.at(i), c.at(i));
+                out.push(a.at(i).clamp(lo.min(hi), hi.max(lo)));
+            }
+            d
+        }
+        "lerp" => {
+            expect(3)?;
+            let d = same_dim(func, &parts, &[0, 1])?;
+            plain_arg(func, &parts, &[2])?;
+            let (a, b, t) = (parts[0], parts[1], parts[2]);
+            for i in 0..n {
+                let p = a.at(i);
+                out.push(p + (b.at(i) - p) * t.at(i));
+            }
+            d
+        }
+        "scale" => {
+            expect(5)?;
+            same_dim(func, &parts, &[0, 1, 2])?;
+            let d = same_dim(func, &parts, &[3, 4])?;
+            let (x, d0, d1, r0, r1) = (parts[0], parts[1], parts[2], parts[3], parts[4]);
+            for i in 0..n {
+                let (a0, a1) = (d0.at(i), d1.at(i));
+                let t = if a1 == a0 { 0.0 } else { (x.at(i) - a0) / (a1 - a0) };
+                let p0 = r0.at(i);
+                out.push(p0 + (r1.at(i) - p0) * t);
+            }
+            d
+        }
+        _ => return Err(EvalError::UnknownFunction(func.to_owned())),
+    };
+    Ok((Value::series(out, dim), n))
 }
 
 /// `series(a, b, …)`: numbers or quantities of one dimension.
@@ -459,20 +660,20 @@ fn two_same(func: &str, a: &Value, b: &Value) -> Result<(f64, f64, Dim), EvalErr
 }
 
 /// `range(a, b, n)`: n evenly spaced values from a to b, both included.
-fn range(args: &[Value]) -> Result<Value, EvalError> {
+fn range(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let [a, b, n] = args else { return arity("range", 3, args.len()) };
     let (a, b, dim) = two_same("range", a, b)?;
-    let n = count("range", n)?;
+    let n = count("range", n, work_so_far)?;
     let data: Vec<f64> = match n {
         0 => Vec::new(),
         1 => vec![a],
         n => (0..n).map(|i| a + (b - a) * i as f64 / (n - 1) as f64).collect(),
     };
-    Ok(Value::series(data, dim))
+    Ok((Value::series(data, dim), n))
 }
 
 /// `step(a, b, d)`: a, a + d, … up to b.
-fn step(args: &[Value]) -> Result<Value, EvalError> {
+fn step(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let [a, b, d] = args else { return arity("step", 3, args.len()) };
     let (a, b, dim) = two_same("step", a, b)?;
     let (d, dd) = d.as_quantity().ok_or_else(|| EvalError::Type("step: the step must be a number".into()))?;
@@ -484,13 +685,14 @@ fn step(args: &[Value]) -> Result<Value, EvalError> {
     }
     let n = ((b - a) / d + 1e-9).floor() + 1.0;
     if !(n >= 0.0) {
-        return Ok(Value::series(Vec::new(), dim));
+        return Ok((Value::series(Vec::new(), dim), 0));
     }
     if n > MAX_SAMPLES as f64 {
         return err(format!("step: at most {MAX_SAMPLES} samples, asked for {n}"));
     }
-    charge(n as usize)?;
-    Ok(Value::series((0..n as usize).map(|i| a + d * i as f64).collect::<Vec<_>>(), dim))
+    let n = n as usize;
+    check_work(work_so_far, n)?;
+    Ok((Value::series((0..n).map(|i| a + d * i as f64).collect::<Vec<_>>(), dim), n))
 }
 
 fn reduce(func: &str, args: &[Value]) -> Result<Value, EvalError> {
@@ -576,31 +778,37 @@ pub fn nice_step(raw: f64) -> Option<f64> {
 
 /// `ticks(lo, hi, n)`: about n nice values covering [lo, hi];
 /// `nice_lo`/`nice_hi`: the nice values at or just past each end.
-fn ticks(func: &str, args: &[Value]) -> Result<Value, EvalError> {
+fn ticks(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let [lo, hi, n] = args else { return arity(func, 3, args.len()) };
     let (lo, hi, dim) = two_same(func, lo, hi)?;
-    let n = count(func, n)?.max(1);
+    let n = count(func, n, work_so_far)?.max(1);
     let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
     let Some(step) = nice_step((hi - lo) / n as f64) else {
-        return Ok(match func {
-            "ticks" => Value::series(vec![lo], dim),
-            "nice_lo" => Value::quantity(lo, dim),
-            _ => Value::quantity(hi, dim),
-        });
+        return Ok((
+            match func {
+                "ticks" => Value::series(vec![lo], dim),
+                "nice_lo" => Value::quantity(lo, dim),
+                _ => Value::quantity(hi, dim),
+            },
+            n,
+        ));
     };
     let first = (lo / step - 1e-9).ceil();
     let last = (hi / step + 1e-9).floor();
-    Ok(match func {
-        "nice_lo" => Value::quantity(crate::units::round12((lo / step + 1e-9).floor() * step), dim),
-        "nice_hi" => Value::quantity(crate::units::round12((hi / step - 1e-9).ceil() * step), dim),
-        _ => {
-            let k = (last - first).max(-1.0) as i64 + 1;
-            if k > 1000 {
-                return err("ticks: more than 1000 ticks");
+    Ok((
+        match func {
+            "nice_lo" => Value::quantity(crate::units::round12((lo / step + 1e-9).floor() * step), dim),
+            "nice_hi" => Value::quantity(crate::units::round12((hi / step - 1e-9).ceil() * step), dim),
+            _ => {
+                let k = (last - first).max(-1.0) as i64 + 1;
+                if k > 1000 {
+                    return err("ticks: more than 1000 ticks");
+                }
+                Value::series((0..k).map(|i| crate::units::round12((first + i as f64) * step)).collect::<Vec<_>>(), dim)
             }
-            Value::series((0..k).map(|i| crate::units::round12((first + i as f64) * step)).collect::<Vec<_>>(), dim)
-        }
-    })
+        },
+        n,
+    ))
 }
 
 /// `where(cond, a, b)`: per element, a where cond is non-zero (or true),
@@ -618,21 +826,430 @@ fn select(args: &[Value]) -> Result<Value, EvalError> {
     Ok(Value::series((0..n).map(|i| if c.at(i) != 0.0 { a.at(i) } else { b.at(i) }).collect::<Vec<_>>(), a.dim()))
 }
 
-/// `map(s, f)`: f applied to each element.
-fn map(args: &[Value]) -> Result<Value, EvalError> {
-    let [s, f] = args else { return arity("map", 2, args.len()) };
-    let (data, dim) = series_of("map", s)?;
-    let f = function("map", f, 1)?;
-    collect("map", data.iter().map(|&x| f.apply(&[Value::quantity(x, dim)])))
+/// `sample(f, a, b, n)`: f at n evenly spaced points from a to b (direct VM re-entry).
+pub(crate) fn sample_vm(f: &Value, a: &Value, b: &Value, n: &Value, vm: &mut Vm<'_>) -> Result<Value, EvalError> {
+    let f = function("sample", f, 1)?;
+    let (xs, cost) = range(&[a.clone(), b.clone(), n.clone()], vm.work())?;
+    vm.charge(cost)?;
+    let (data, dim) = xs.as_series().expect("range answers a series");
+    collect("sample", data.iter().map(|&x| vm.call_closure_1(f, Value::quantity(x, dim))))
 }
 
-/// `sample(f, a, b, n)`: f at n evenly spaced points from a to b.
-fn sample(args: &[Value]) -> Result<Value, EvalError> {
-    let [f, a, b, n] = args else { return arity("sample", 4, args.len()) };
-    let f = function("sample", f, 1)?;
-    let xs = range(&[a.clone(), b.clone(), n.clone()])?;
-    let (data, dim) = xs.as_series().expect("range answers a series");
-    collect("sample", data.iter().map(|&x| f.apply(&[Value::quantity(x, dim)])))
+fn opt_shape() -> &'static Arc<RecordShape> {
+    static SHAPE: OnceLock<Arc<RecordShape>> = OnceLock::new();
+    SHAPE.get_or_init(|| RecordShape::sorted("record", &["value", "x"]))
+}
+
+fn grid_shape() -> &'static Arc<RecordShape> {
+    static SHAPE: OnceLock<Arc<RecordShape>> = OnceLock::new();
+    SHAPE.get_or_init(|| RecordShape::sorted("record", &["col", "id", "row", "x", "y"]))
+}
+
+fn pt_shape() -> &'static Arc<RecordShape> {
+    static SHAPE: OnceLock<Arc<RecordShape>> = OnceLock::new();
+    SHAPE.get_or_init(|| RecordShape::sorted("record", &["x", "y"]))
+}
+
+/// `minimize(f, lo, hi)` / `maximize(f, lo, hi)`: coarse 17-point scan plus
+/// golden-section refinement on the best bracket, returning `record(x, value)`.
+pub(crate) fn optimize_vm(maximize: bool, f: &Value, lo: &Value, hi: &Value, vm: &mut Vm<'_>) -> Result<Value, EvalError> {
+    let func = if maximize { "maximize" } else { "minimize" };
+    let f = function(func, f, 1)?;
+    let (a0, b0, dx) = two_same(func, lo, hi)?;
+    let (lo, hi) = if a0 <= b0 { (a0, b0) } else { (b0, a0) };
+    let eval_at = |x: f64, vm: &mut Vm<'_>| -> Result<(f64, Dim), EvalError> {
+        let v = vm.call_closure_1(f, Value::quantity(x, dx))?;
+        v.as_quantity().ok_or_else(|| EvalError::Type(format!("{func}: function must return a number, got {}", v.kind().name())))
+    };
+    let sign = if maximize { -1.0 } else { 1.0 };
+    if lo == hi {
+        let (y, dy) = eval_at(lo, vm)?;
+        return Ok(Value::record_with_shape(opt_shape().clone(), [Value::quantity(y, dy), Value::quantity(lo, dx)]));
+    }
+    // Step 1: 17-point coarse bracket to avoid trapping in a poor local optimum.
+    const COARSE: usize = 17;
+    let mut xs = [0.0f64; COARSE];
+    let mut best_i = 0usize;
+    let mut best_obj = f64::INFINITY;
+    let mut best_y = f64::NAN;
+    let mut dy = Dim::NONE;
+    for i in 0..COARSE {
+        let x = lo + (hi - lo) * i as f64 / (COARSE - 1) as f64;
+        xs[i] = x;
+        let (y, d) = eval_at(x, vm)?;
+        if i == 0 {
+            dy = d;
+        }
+        let obj = sign * y;
+        if obj < best_obj {
+            best_obj = obj;
+            best_y = y;
+            best_i = i;
+        }
+    }
+    let mut a = if best_i == 0 { lo } else { xs[best_i - 1] };
+    let mut b = if best_i == COARSE - 1 { hi } else { xs[best_i + 1] };
+    // Step 2: golden-section refinement inside `[a, b]`.
+    const INV_PHI: f64 = 0.618_033_988_749_894_9;
+    let mut c = b - INV_PHI * (b - a);
+    let mut d = a + INV_PHI * (b - a);
+    let (mut yc, _) = eval_at(c, vm)?;
+    let (mut yd, _) = eval_at(d, vm)?;
+    let mut best_x = xs[best_i];
+    if sign * yc < best_obj {
+        best_obj = sign * yc;
+        best_y = yc;
+        best_x = c;
+    }
+    if sign * yd < best_obj {
+        best_obj = sign * yd;
+        best_y = yd;
+        best_x = d;
+    }
+    for _ in 0..40 {
+        let tol = 1e-9 * (1.0 + a.abs() + b.abs());
+        if b - a <= tol {
+            break;
+        }
+        if sign * yc <= sign * yd {
+            b = d;
+            d = c;
+            yd = yc;
+            c = b - INV_PHI * (b - a);
+            yc = eval_at(c, vm)?.0;
+            if sign * yc < best_obj {
+                best_obj = sign * yc;
+                best_y = yc;
+                best_x = c;
+            }
+        } else {
+            a = c;
+            c = d;
+            yc = yd;
+            d = a + INV_PHI * (b - a);
+            yd = eval_at(d, vm)?.0;
+            if sign * yd < best_obj {
+                best_obj = sign * yd;
+                best_y = yd;
+                best_x = d;
+            }
+        }
+    }
+    Ok(Value::record_with_shape(opt_shape().clone(), [Value::quantity(best_y, dy), Value::quantity(best_x, dx)]))
+}
+
+/// `solve_root(f, lo, hi)`: find a root of `f(x) == 0` in `[lo, hi]` via coarse
+/// sign-change bracketing + Brent's method; returns `NaN` if no bracket exists.
+pub(crate) fn solve_root_vm(f: &Value, lo: &Value, hi: &Value, vm: &mut Vm<'_>) -> Result<Value, EvalError> {
+    let f = function("solve_root", f, 1)?;
+    let (a0, b0, dx) = two_same("solve_root", lo, hi)?;
+    let (lo, hi) = if a0 <= b0 { (a0, b0) } else { (b0, a0) };
+    let eval_at = |x: f64, vm: &mut Vm<'_>| -> Result<f64, EvalError> {
+        let v = vm.call_closure_1(f, Value::quantity(x, dx))?;
+        v.as_quantity()
+            .map(|(y, _)| y)
+            .ok_or_else(|| EvalError::Type(format!("solve_root: function must return a number, got {}", v.kind().name())))
+    };
+    let mut a = lo;
+    let mut b = hi;
+    let mut fa = eval_at(a, vm)?;
+    if fa == 0.0 {
+        return Ok(Value::quantity(a, dx));
+    }
+    let mut fb = eval_at(b, vm)?;
+    if fb == 0.0 {
+        return Ok(Value::quantity(b, dx));
+    }
+    // If endpoints share sign, scan 16 subintervals for a bracket.
+    if fa * fb > 0.0 {
+        const N: usize = 16;
+        let mut prev_x = lo;
+        let mut prev_f = fa;
+        let mut found = false;
+        for i in 1..N {
+            let x = lo + (hi - lo) * i as f64 / N as f64;
+            let fx = eval_at(x, vm)?;
+            if fx == 0.0 {
+                return Ok(Value::quantity(x, dx));
+            }
+            if prev_f * fx < 0.0 {
+                a = prev_x;
+                fa = prev_f;
+                b = x;
+                fb = fx;
+                found = true;
+                break;
+            }
+            prev_x = x;
+            prev_f = fx;
+        }
+        if !found {
+            if prev_f * fb < 0.0 {
+                a = prev_x;
+                fa = prev_f;
+            } else {
+                return Ok(Value::quantity(f64::NAN, dx));
+            }
+        }
+    }
+    // Brent's method.
+    let (mut c, mut fc) = (a, fa);
+    let (mut d, mut e) = (b - a, b - a);
+    for _ in 0..64 {
+        if fb * fc > 0.0 {
+            c = a;
+            fc = fa;
+            d = b - a;
+            e = d;
+        }
+        if fc.abs() < fb.abs() {
+            a = b;
+            b = c;
+            c = a;
+            fa = fb;
+            fb = fc;
+            fc = fa;
+        }
+        let tol = 1e-10 * (1.0 + b.abs());
+        let xm = 0.5 * (c - b);
+        if xm.abs() <= tol || fb == 0.0 {
+            return Ok(Value::quantity(b, dx));
+        }
+        if e.abs() >= tol && fa.abs() > fb.abs() {
+            let s = fb / fa;
+            let (p, q) = if a == c {
+                (2.0 * xm * s, 1.0 - s)
+            } else {
+                let q0 = fa / fc;
+                let r = fb / fc;
+                (s * (2.0 * xm * q0 * (q0 - r) - (b - a) * (r - 1.0)), (q0 - 1.0) * (r - 1.0) * (s - 1.0))
+            };
+            let (p, q) = if p > 0.0 { (p, -q) } else { (-p, q) };
+            if 2.0 * p < (3.0 * xm * q - (tol * q).abs()).min((e * q).abs()) {
+                e = d;
+                d = p / q;
+            } else {
+                d = xm;
+                e = d;
+            }
+        } else {
+            d = xm;
+            e = d;
+        }
+        a = b;
+        fa = fb;
+        b += if d.abs() > tol { d } else { tol.copysign(xm) };
+        fb = eval_at(b, vm)?;
+    }
+    Ok(Value::quantity(b, dx))
+}
+
+/// `fill(val, n)`: `n` copies of `val` (a `Series` when numeric, else a `List`).
+fn fill(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    let [v, n] = args else { return arity("fill", 2, args.len()) };
+    let n = count("fill", n, work_so_far)?;
+    let out = match v.as_quantity() {
+        Some((x, dim)) => Value::series(vec![x; n], dim),
+        None => Value::list(vec![v.clone(); n]),
+    };
+    Ok((out, n))
+}
+
+/// `cumsum(s)`: prefix sums of a series, preserving its dimension.
+fn cumsum(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    let [s] = args else { return arity("cumsum", 1, args.len()) };
+    let (data, dim) = series_of("cumsum", s)?;
+    check_work(work_so_far, data.len())?;
+    let mut out = Vec::with_capacity(data.len());
+    let mut acc = 0.0;
+    for &x in data {
+        acc += x;
+        out.push(acc);
+    }
+    Ok((Value::series(out, dim), data.len()))
+}
+
+/// `diff(s)`: adjacent differences `s[i+1] - s[i]`, preserving dimension.
+fn diff(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    let [s] = args else { return arity("diff", 1, args.len()) };
+    let (data, dim) = series_of("diff", s)?;
+    let n = data.len().saturating_sub(1);
+    check_work(work_so_far, n)?;
+    let out: Vec<f64> = data.windows(2).map(|w| w[1] - w[0]).collect();
+    Ok((Value::series(out, dim), n))
+}
+
+/// `dot(a, b)`: inner product of two equal-length series, multiplying dimensions.
+fn dot(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    let [a, b] = args else { return arity("dot", 2, args.len()) };
+    let (da, ua) = series_of("dot", a)?;
+    let (db, ub) = series_of("dot", b)?;
+    if da.len() != db.len() {
+        return err(format!("dot: series of different lengths, {} and {}", da.len(), db.len()));
+    }
+    check_work(work_so_far, da.len())?;
+    let sum: f64 = da.iter().zip(db.iter()).map(|(&x, &y)| x * y).sum();
+    Ok((Value::quantity(sum, ua.mul(ub)), da.len()))
+}
+
+/// `integrate(xs, ys)`: trapezoidal integral of `ys` over `xs`, multiplying dimensions.
+fn integrate(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    let [xs, ys] = args else { return arity("integrate", 2, args.len()) };
+    let (dx, ux) = series_of("integrate", xs)?;
+    let (dy, uy) = series_of("integrate", ys)?;
+    if dx.len() != dy.len() {
+        return err(format!("integrate: series of different lengths, {} and {}", dx.len(), dy.len()));
+    }
+    check_work(work_so_far, dx.len())?;
+    let mut sum = 0.0;
+    for i in 0..dx.len().saturating_sub(1) {
+        sum += 0.5 * (dy[i] + dy[i + 1]) * (dx[i + 1] - dx[i]);
+    }
+    Ok((Value::quantity(sum, ux.mul(uy)), dx.len()))
+}
+
+/// `grid(cols, rows, dx, dy)` or `grid(cols, rows, dx, dy, stagger)`:
+/// a list of `record(id, col, row, x, y)` sharing one `RecordShape`.
+fn grid(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    let (cols, rows, dx, dy, stagger) = match args {
+        [c, r, dx, dy] => (c, r, dx, dy, 0.0),
+        [c, r, dx, dy, s] => (c, r, dx, dy, plain_number("grid", s)?),
+        _ => return arity("grid", 4, args.len()),
+    };
+    let cols = count("grid", cols, work_so_far)?;
+    let rows = count("grid", rows, work_so_far)?;
+    let total = cols.saturating_mul(rows);
+    if total > MAX_SAMPLES {
+        return err(format!("grid: at most {MAX_SAMPLES} points, asked for {total}"));
+    }
+    check_work(work_so_far, total)?;
+    let (dx, dy, dim) = two_same("grid", dx, dy)?;
+    let shape = grid_shape();
+    let mut out = Vec::with_capacity(total);
+    let mut id = 0usize;
+    for r in 0..rows {
+        let shift = if r % 2 == 1 { stagger } else { 0.0 };
+        let y = Value::quantity(r as f64 * dy, dim);
+        for c in 0..cols {
+            let x = Value::quantity((c as f64 + shift) * dx, dim);
+            // Sorted keys: col, id, row, x, y
+            out.push(Value::record_with_shape(
+                shape.clone(),
+                [Value::Number(c as f64), Value::Number(id as f64), Value::Number(r as f64), x, y.clone()],
+            ));
+            id += 1;
+        }
+    }
+    Ok((Value::list(out), total))
+}
+
+/// `dist_seg(px, py, x0, y0, x1, y1)`: shortest distance from `(px, py)` to
+/// segment `(x0, y0)–(x1, y1)`. Supports units and series broadcasting.
+fn dist_seg(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    if args.len() != 6 {
+        return arity("dist_seg", 6, args.len());
+    }
+    let any_series = args.iter().any(|a| matches!(a, Value::Series { .. }));
+    let parts: Vec<Arg> = args.iter().map(|a| numeric("dist_seg", a)).collect::<Result<_, _>>()?;
+    let n = common_len("dist_seg", &parts)?;
+    if any_series && n == 0 {
+        return Ok((Value::series(Vec::new(), Dim::NONE), 0));
+    }
+    let dim = same_dim("dist_seg", &parts, &[0, 1, 2, 3, 4, 5])?;
+    let seg_dist = |px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64| -> f64 {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len2 = dx * dx + dy * dy;
+        if len2 == 0.0 {
+            return (px - x0).hypot(py - y0);
+        }
+        let t = (((px - x0) * dx + (py - y0) * dy) / len2).clamp(0.0, 1.0);
+        (px - (x0 + t * dx)).hypot(py - (y0 + t * dy))
+    };
+    if !any_series {
+        let d = seg_dist(parts[0].at(0), parts[1].at(0), parts[2].at(0), parts[3].at(0), parts[4].at(0), parts[5].at(0));
+        return Ok((Value::quantity(d, dim), 0));
+    }
+    check_work(work_so_far, n)?;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(seg_dist(parts[0].at(i), parts[1].at(i), parts[2].at(i), parts[3].at(i), parts[4].at(i), parts[5].at(i)));
+    }
+    Ok((Value::series(out, dim), n))
+}
+
+fn as_geometry(func: &str, v: &Value) -> Result<Arc<crate::geometry::Geometry>, EvalError> {
+    match v {
+        Value::Geometry(g) => Ok(g.clone()),
+        Value::Str(t) | Value::Enum(t) => crate::geometry::Geometry::from_svg_path(t).map(Arc::new).map_err(EvalError::Type),
+        other => err(format!("{func} takes a path geometry, got {}", other.kind().name())),
+    }
+}
+
+/// `path_len(geo)`: total arc length of a path's outline in document pixels.
+fn path_len(args: &[Value]) -> Result<Value, EvalError> {
+    use kurbo::ParamCurveArclen as _;
+    let [g] = args else { return arity("path_len", 1, args.len()) };
+    let geo = as_geometry("path_len", g)?;
+    let len: f64 = geo.outline().segments().map(|s| s.arclen(1e-3)).sum();
+    Ok(Value::Number(len))
+}
+
+fn seg_deriv(seg: kurbo::PathSeg, u: f64) -> kurbo::Vec2 {
+    use kurbo::{ParamCurve as _, ParamCurveDeriv as _, PathSeg};
+    match seg {
+        PathSeg::Line(l) => l.deriv().eval(u).to_vec2(),
+        PathSeg::Quad(q) => q.deriv().eval(u).to_vec2(),
+        PathSeg::Cubic(c) => c.deriv().eval(u).to_vec2(),
+    }
+}
+
+fn sample_path(geo: &crate::geometry::Geometry, t: f64) -> Option<(kurbo::Point, kurbo::Vec2)> {
+    use kurbo::{ParamCurve as _, ParamCurveArclen as _};
+    let segs: Vec<kurbo::PathSeg> = geo.outline().segments().collect();
+    if segs.is_empty() {
+        return None;
+    }
+    let lens: Vec<f64> = segs.iter().map(|s| s.arclen(1e-3)).collect();
+    let total: f64 = lens.iter().sum();
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+    if total <= 0.0 {
+        let s = segs[0];
+        return Some((s.eval(0.0), seg_deriv(s, 0.0)));
+    }
+    let mut target = t * total;
+    for (&seg, &len) in segs.iter().zip(lens.iter()) {
+        if target <= len || len == 0.0 {
+            let u = if len > 0.0 { seg.inv_arclen(target.clamp(0.0, len), 1e-4) } else { 0.0 };
+            return Some((seg.eval(u), seg_deriv(seg, u)));
+        }
+        target -= len;
+    }
+    let last = *segs.last().expect("non-empty");
+    Some((last.eval(1.0), seg_deriv(last, 1.0)))
+}
+
+/// `path_at(geo, t)`: `record(x, y)` at arc-length fraction `t` (`0..=1`) along `geo`.
+fn path_at(args: &[Value]) -> Result<Value, EvalError> {
+    let [g, t] = args else { return arity("path_at", 2, args.len()) };
+    let geo = as_geometry("path_at", g)?;
+    let t = plain_number("path_at", t)?;
+    let (x, y) = match sample_path(&geo, t) {
+        Some((p, _)) => (p.x, p.y),
+        None => (f64::NAN, f64::NAN),
+    };
+    Ok(Value::record_with_shape(pt_shape().clone(), [Value::Number(x), Value::Number(y)]))
+}
+
+/// `path_tangent(geo, t)`: tangent angle in radians at arc-length fraction `t` along `geo`.
+fn path_tangent(args: &[Value]) -> Result<Value, EvalError> {
+    let [g, t] = args else { return arity("path_tangent", 2, args.len()) };
+    let geo = as_geometry("path_tangent", g)?;
+    let t = plain_number("path_tangent", t)?;
+    let ang = match sample_path(&geo, t) {
+        Some((_, v)) if v.hypot() > 0.0 => v.y.atan2(v.x),
+        _ => f64::NAN,
+    };
+    Ok(Value::Number(ang))
 }
 
 // ---------------------------------------------------------------------------

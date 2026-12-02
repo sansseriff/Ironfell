@@ -90,7 +90,7 @@ thread_local! {
 }
 
 /// Render with `problems` shown on their nodes (reactivity.md §4.3), as
-/// `expr::TokenScope` scopes the tokens formulas read.
+/// `vm::eval_program` passes the node's `@name` token bindings directly.
 /// A short `<problems>` block for the top of a view (AF-13): what failed,
 /// grouped by the leaf it failed from (a failure propagates, "depends on
 /// #a.let.value"), root causes first, so a reader mends one thing instead

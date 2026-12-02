@@ -1,0 +1,1093 @@
+//! Register bytecode VM for expressions (`plans/specs/formula-vm.md`).
+//!
+//! `Expr` remains the canonical AST for printing, static dependencies,
+//! template rewriting (`map_refs`), and linear handle inversion. On first
+//! evaluation, an expression compiles to a flat [`Program`] of register
+//! instructions executed by [`Vm`] with zero per-node heap allocations,
+//! zero `Arc` refcount churn on record field reads, inline `f64` fast paths,
+//! pre-resolved built-in dispatch (`FuncId`), and pre-interned record shapes.
+
+use crate::expr::{BinOp, EvalError, Expr, Leaf, MAX_DEPTH, MAX_WORK};
+use crate::value::{RecordShape, Value};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+macro_rules! named_enum {
+    ($vis:vis enum $name:ident { $($var:ident => $lit:literal),* $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $name { $($var),* }
+        impl $name {
+            pub(crate) fn name(self) -> &'static str {
+                match self { $(Self::$var => $lit),* }
+            }
+            pub(crate) fn from_name(s: &str) -> Option<Self> {
+                match s { $($lit => Some(Self::$var),)* _ => None }
+            }
+        }
+    };
+}
+
+named_enum!(pub(crate) enum Math1 {
+    Abs => "abs", Floor => "floor", Ceil => "ceil", Round => "round",
+    Sin => "sin", Cos => "cos", Tan => "tan", Asin => "asin", Acos => "acos", Atan => "atan",
+    Sqrt => "sqrt", Log10 => "log10", Ln => "ln", Exp => "exp", Sinc => "sinc",
+});
+
+named_enum!(pub(crate) enum Math2 {
+    Min => "min", Max => "max", Atan2 => "atan2", Pow => "pow", Hypot => "hypot",
+});
+
+named_enum!(pub(crate) enum FuncId {
+    Abs => "abs", Floor => "floor", Ceil => "ceil", Round => "round",
+    Min => "min", Max => "max", Clamp => "clamp", Lerp => "lerp", Scale => "scale",
+    Sin => "sin", Cos => "cos", Tan => "tan", Asin => "asin", Acos => "acos", Atan => "atan", Atan2 => "atan2",
+    Sqrt => "sqrt", Pow => "pow", Hypot => "hypot", Log10 => "log10", Ln => "ln", Exp => "exp", Sinc => "sinc", Sig => "sig",
+    Fmt => "fmt", Sci => "sci", Str => "str",
+    Series => "series", Range => "range", Step => "step", Len => "len", At => "at", First => "first", Last => "last",
+    Sum => "sum", Mean => "mean", Interp => "interp", Ticks => "ticks", NiceLo => "nice_lo", NiceHi => "nice_hi",
+    Where => "where", Sample => "sample", IsNan => "isnan", Kind => "kind", Concat => "concat",
+    UnitOf => "unit_of", InUnit => "in_unit", Ease => "ease", Window => "window",
+    Rgb => "rgb", Hsl => "hsl", Mix => "mix", Spectrum => "spectrum",
+    Points => "points", Polygon => "polygon", Smooth => "smooth", Circles => "circles",
+    Segments => "segments", Line => "line", Arc => "arc", Bars => "bars", Area => "area",
+    Bezier => "bezier", Along => "along", AlongBand => "along_band", Blur => "blur",
+    List => "list", Record => "record", Get => "get", Merge => "merge",
+    Map => "map", Filter => "filter", FlatMap => "flat_map", Flatten => "flatten", Fold => "fold",
+    MinBy => "min_by", MaxBy => "max_by", ArgMin => "argmin", ArgMax => "argmax",
+    Any => "any", All => "all", Find => "find", Slice => "slice", Reverse => "reverse",
+    SortBy => "sort_by", Zip => "zip", Enumerate => "enumerate", Unique => "unique",
+    Fill => "fill", CumSum => "cumsum", Diff => "diff", Dot => "dot", Integrate => "integrate",
+    Minimize => "minimize", Maximize => "maximize", SolveRoot => "solve_root",
+    Grid => "grid", DistSeg => "dist_seg", PathLen => "path_len", PathAt => "path_at", PathTangent => "path_tangent",
+    Deref => "deref",
+});
+
+#[derive(Clone, Debug)]
+enum Op {
+    LoadConst { dst: u16, idx: u16 },
+    LoadLeaf { dst: u16, idx: u16 },
+    LoadToken { dst: u16, idx: u16 },
+    LoadCap { dst: u16, idx: u16 },
+    Move { dst: u16, src: u16 },
+    Neg { dst: u16, src: u16 },
+    Not { dst: u16, src: u16 },
+    Bin { op: BinOp, dst: u16, a: u16, b: u16 },
+    GetField { dst: u16, src: u16, field: &'static str },
+    GetCapField { dst: u16, cap: u16, field: &'static str },
+    MakeRecord { dst: u16, shape: u16, base: u16 },
+    MakeClosure { dst: u16, func: u16 },
+    Jump { target: u32 },
+    JumpIfFalse { cond: u16, target: u32 },
+    CallMath1 { func: Math1, dst: u16, a: u16 },
+    CallMath2 { func: Math2, dst: u16, a: u16, b: u16 },
+    CallBuiltin { func: FuncId, dst: u16, base: u16, argc: u16 },
+    CallCap { dst: u16, cap: u16, base: u16, argc: u16 },
+    Apply { dst: u16, callee: u16, base: u16, argc: u16 },
+    UnknownFunc { idx: u16 },
+    Return { src: u16 },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CaptureFrom {
+    Local(u16),
+    Capture(u16),
+    Leaf(u16),
+    Token(u16),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CaptureKey {
+    Var(&'static str),
+    Leaf(Leaf),
+    Token(u16),
+}
+
+#[derive(Clone, Debug)]
+struct CaptureSpec {
+    from: CaptureFrom,
+    key: CaptureKey,
+}
+
+#[derive(Clone, Debug)]
+struct FuncProto {
+    code: Box<[Op]>,
+    arity: u16,
+    num_regs: u16,
+    params: Box<[&'static str]>,
+    captures: Box<[CaptureSpec]>,
+}
+
+/// A compiled expression ready for repeated zero-overhead VM execution.
+#[derive(Clone, Debug)]
+pub struct Program {
+    funcs: Box<[FuncProto]>,
+    consts: Box<[Value]>,
+    leaves: Box<[Leaf]>,
+    tokens: Box<[Box<str>]>,
+    shapes: Box<[(Arc<RecordShape>, Box<[u16]>)]>,
+    unknowns: Box<[Box<str>]>,
+    lambda_sources: Box<[Expr]>,
+}
+
+/// A closed function value (`x => body`): compiled code reference + captured
+/// values. Evaluating a lambda copies only its captured values, never its AST.
+#[derive(Clone, Debug)]
+pub struct Closure {
+    program: Arc<Program>,
+    func: u16,
+    captures: Arc<[Value]>,
+}
+
+impl Closure {
+    #[inline]
+    pub fn arity(&self) -> usize {
+        self.program.funcs[self.func as usize].arity as usize
+    }
+
+    #[inline]
+    pub fn params(&self) -> &[&'static str] {
+        &self.program.funcs[self.func as usize].params
+    }
+
+    /// Apply this closed function outside an active VM (e.g. `machine.rs`, `repeat.key`).
+    pub fn apply(&self, args: &[Value]) -> Result<Value, EvalError> {
+        let mut vm = Vm::new(&|_| None, None);
+        vm.call_closure(self, args)
+    }
+
+    /// Cold path for `Display`: reconstruct closed AST substituting captured values.
+    fn closed_body(&self, e: &Expr, bound: &[&'static str]) -> Expr {
+        let proto = &self.program.funcs[self.func as usize];
+        let cap = |key: &CaptureKey| proto.captures.iter().position(|c| c.key == *key).map(|i| self.captures[i].clone());
+        match e {
+            Expr::Ref(l) => cap(&CaptureKey::Leaf(*l)).map_or_else(|| e.clone(), Expr::Lit),
+            Expr::Token(t) => self
+                .program
+                .tokens
+                .iter()
+                .position(|x| x.as_ref() == t.as_str())
+                .and_then(|ti| cap(&CaptureKey::Token(ti as u16)))
+                .map_or_else(|| e.clone(), Expr::Lit),
+            Expr::Var(n) if !bound.contains(n) => cap(&CaptureKey::Var(*n)).map_or_else(|| e.clone(), Expr::Lit),
+            Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) => e.clone(),
+            Expr::Neg(x) => Expr::Neg(Box::new(self.closed_body(x, bound))),
+            Expr::Not(x) => Expr::Not(Box::new(self.closed_body(x, bound))),
+            Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(self.closed_body(a, bound)), Box::new(self.closed_body(b, bound))),
+            Expr::If(c, a, b) => Expr::If(Box::new(self.closed_body(c, bound)), Box::new(self.closed_body(a, bound)), Box::new(self.closed_body(b, bound))),
+            Expr::Call(n, args) => Expr::Call(n.clone(), args.iter().map(|a| self.closed_body(a, bound)).collect()),
+            Expr::Get(x, field) => Expr::Get(Box::new(self.closed_body(x, bound)), field),
+            Expr::Lambda(ps, body) => {
+                let all: Vec<&'static str> = bound.iter().chain(ps.iter()).copied().collect();
+                Expr::Lambda(ps.clone(), Box::new(self.closed_body(body, &all)))
+            }
+            Expr::Apply(g, args) => Expr::Apply(Box::new(self.closed_body(g, bound)), args.iter().map(|a| self.closed_body(a, bound)).collect()),
+            Expr::With(binds, body) => {
+                let mut all = bound.to_vec();
+                let mut out = Vec::with_capacity(binds.len());
+                for (n, x) in binds {
+                    out.push((*n, self.closed_body(x, &all)));
+                    all.push(*n);
+                }
+                Expr::With(out, Box::new(self.closed_body(body, &all)))
+            }
+        }
+    }
+}
+
+impl PartialEq for Closure {
+    fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.program, &other.program) {
+            self.func == other.func && self.captures == other.captures
+        } else {
+            self.params() == other.params() && self.to_string() == other.to_string()
+        }
+    }
+}
+
+impl fmt::Display for Closure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let proto = &self.program.funcs[self.func as usize];
+        crate::expr::write_params(&proto.params, f)?;
+        f.write_str(" => ")?;
+        let src = &self.program.lambda_sources[(self.func - 1) as usize];
+        self.closed_body(src, &proto.params).write(f, 0)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compiler: Expr -> Program
+// ---------------------------------------------------------------------------
+
+struct Scope {
+    code: Vec<Op>,
+    locals: Vec<(&'static str, u16)>,
+    next_reg: u16,
+    max_regs: u16,
+    captures: Vec<CaptureSpec>,
+}
+
+impl Scope {
+    fn new(params: &[&'static str]) -> Scope {
+        let locals = params.iter().enumerate().map(|(i, &p)| (p, i as u16)).collect();
+        let n = params.len() as u16;
+        Scope { code: Vec::new(), locals, next_reg: n, max_regs: n, captures: Vec::new() }
+    }
+
+    fn alloc_reg(&mut self) -> u16 {
+        self.reserve(1)
+    }
+
+    fn reserve(&mut self, n: u16) -> u16 {
+        let base = self.next_reg;
+        self.next_reg += n;
+        self.max_regs = self.max_regs.max(self.next_reg);
+        base
+    }
+
+    fn add_capture(&mut self, from: CaptureFrom, key: CaptureKey) -> u16 {
+        if let Some(i) = self.captures.iter().position(|c| c.key == key) {
+            return i as u16;
+        }
+        let i = self.captures.len() as u16;
+        self.captures.push(CaptureSpec { from, key });
+        i
+    }
+}
+
+struct Compiler {
+    funcs: Vec<FuncProto>,
+    consts: Vec<Value>,
+    leaves: Vec<Leaf>,
+    tokens: Vec<Box<str>>,
+    shapes: Vec<(Arc<RecordShape>, Box<[u16]>)>,
+    unknowns: Vec<Box<str>>,
+    lambda_sources: Vec<Expr>,
+    scopes: Vec<Scope>,
+}
+
+#[derive(Clone, Copy)]
+enum VarLoc {
+    Local(u16),
+    Cap(u16),
+}
+
+impl Compiler {
+    fn new() -> Compiler {
+        Compiler {
+            funcs: vec![FuncProto { code: Box::new([]), arity: 0, num_regs: 0, params: Box::new([]), captures: Box::new([]) }],
+            consts: Vec::new(),
+            leaves: Vec::new(),
+            tokens: Vec::new(),
+            shapes: Vec::new(),
+            unknowns: Vec::new(),
+            lambda_sources: Vec::new(),
+            scopes: vec![Scope::new(&[])],
+        }
+    }
+
+    fn cur(&mut self) -> &mut Scope {
+        self.scopes.last_mut().expect("at least one scope")
+    }
+
+    fn intern_const(&mut self, v: Value) -> u16 {
+        if let Some(i) = self.consts.iter().position(|c| c == &v && c.kind() == v.kind()) {
+            return i as u16;
+        }
+        let i = self.consts.len() as u16;
+        self.consts.push(v);
+        i
+    }
+
+    fn intern_leaf(&mut self, leaf: Leaf) -> u16 {
+        if let Some(i) = self.leaves.iter().position(|&l| l == leaf) {
+            return i as u16;
+        }
+        let i = self.leaves.len() as u16;
+        self.leaves.push(leaf);
+        i
+    }
+
+    fn intern_token(&mut self, name: &str) -> u16 {
+        if let Some(i) = self.tokens.iter().position(|t| t.as_ref() == name) {
+            return i as u16;
+        }
+        let i = self.tokens.len() as u16;
+        self.tokens.push(name.into());
+        i
+    }
+
+    fn intern_unknown(&mut self, name: &str) -> u16 {
+        let i = self.unknowns.len() as u16;
+        self.unknowns.push(name.into());
+        i
+    }
+
+    fn resolve_var(&mut self, depth: usize, name: &'static str) -> Option<VarLoc> {
+        if let Some(&(_, r)) = self.scopes[depth].locals.iter().rev().find(|&&(n, _)| n == name) {
+            return Some(VarLoc::Local(r));
+        }
+        if depth == 0 {
+            return None;
+        }
+        let from = match self.resolve_var(depth - 1, name)? {
+            VarLoc::Local(r) => CaptureFrom::Local(r),
+            VarLoc::Cap(c) => CaptureFrom::Capture(c),
+        };
+        Some(VarLoc::Cap(self.scopes[depth].add_capture(from, CaptureKey::Var(name))))
+    }
+
+    fn capture_leaf(&mut self, depth: usize, leaf: Leaf) -> u16 {
+        let leaf_idx = self.intern_leaf(leaf);
+        let from = if depth == 1 { CaptureFrom::Leaf(leaf_idx) } else { CaptureFrom::Capture(self.capture_leaf(depth - 1, leaf)) };
+        self.scopes[depth].add_capture(from, CaptureKey::Leaf(leaf))
+    }
+
+    fn capture_token(&mut self, depth: usize, name: &str) -> u16 {
+        let tok_idx = self.intern_token(name);
+        let from = if depth == 1 { CaptureFrom::Token(tok_idx) } else { CaptureFrom::Capture(self.capture_token(depth - 1, name)) };
+        self.scopes[depth].add_capture(from, CaptureKey::Token(tok_idx))
+    }
+
+    fn compile_operand(&mut self, e: &Expr) -> u16 {
+        if let Expr::Var(name) = e {
+            let depth = self.scopes.len() - 1;
+            if let Some(VarLoc::Local(r)) = self.resolve_var(depth, name) {
+                return r;
+            }
+        }
+        let dst = self.cur().alloc_reg();
+        self.compile_into(e, dst);
+        dst
+    }
+
+    fn compile_args(&mut self, args: &[Expr]) -> u16 {
+        let base = self.cur().reserve(args.len() as u16);
+        let after = self.cur().next_reg;
+        for (i, a) in args.iter().enumerate() {
+            self.compile_into(a, base + i as u16);
+            self.cur().next_reg = after;
+        }
+        base
+    }
+
+    fn compile_into(&mut self, e: &Expr, dst: u16) {
+        let depth = self.scopes.len() - 1;
+        match e {
+            Expr::Lit(v) => {
+                let idx = self.intern_const(v.clone());
+                self.cur().code.push(Op::LoadConst { dst, idx });
+            }
+            Expr::Const(c) => {
+                let idx = self.intern_const(Value::Number(c.value()));
+                self.cur().code.push(Op::LoadConst { dst, idx });
+            }
+            Expr::Ref(l) => {
+                let op = if depth == 0 { Op::LoadLeaf { dst, idx: self.intern_leaf(*l) } } else { Op::LoadCap { dst, idx: self.capture_leaf(depth, *l) } };
+                self.cur().code.push(op);
+            }
+            Expr::Token(name) => {
+                let op = if depth == 0 { Op::LoadToken { dst, idx: self.intern_token(name) } } else { Op::LoadCap { dst, idx: self.capture_token(depth, name) } };
+                self.cur().code.push(op);
+            }
+            Expr::Var(name) => match self.resolve_var(depth, name) {
+                Some(VarLoc::Local(src)) if src != dst => self.cur().code.push(Op::Move { dst, src }),
+                Some(VarLoc::Local(_)) => {}
+                Some(VarLoc::Cap(idx)) => self.cur().code.push(Op::LoadCap { dst, idx }),
+                None => {
+                    let idx = self.intern_unknown(name);
+                    self.cur().code.push(Op::UnknownFunc { idx });
+                }
+            },
+            Expr::Neg(inner) => {
+                let saved = self.cur().next_reg;
+                let src = self.compile_operand(inner);
+                self.cur().code.push(Op::Neg { dst, src });
+                self.cur().next_reg = saved;
+            }
+            Expr::Not(inner) => {
+                let saved = self.cur().next_reg;
+                let src = self.compile_operand(inner);
+                self.cur().code.push(Op::Not { dst, src });
+                self.cur().next_reg = saved;
+            }
+            Expr::Bin(op, a, b) => {
+                let saved = self.cur().next_reg;
+                let ra = self.compile_operand(a);
+                let rb = self.compile_operand(b);
+                self.cur().code.push(Op::Bin { op: *op, dst, a: ra, b: rb });
+                self.cur().next_reg = saved;
+            }
+            Expr::Get(inner, field) => {
+                let field = crate::sym::intern(field);
+                if let Expr::Var(name) = inner.as_ref()
+                    && let Some(VarLoc::Cap(cap)) = self.resolve_var(depth, name)
+                {
+                    self.cur().code.push(Op::GetCapField { dst, cap, field });
+                    return;
+                }
+                let saved = self.cur().next_reg;
+                let src = self.compile_operand(inner);
+                self.cur().code.push(Op::GetField { dst, src, field });
+                self.cur().next_reg = saved;
+            }
+            Expr::If(c, a, b) => {
+                let saved = self.cur().next_reg;
+                let cond = self.compile_operand(c);
+                let jfalse = self.cur().code.len();
+                self.cur().code.push(Op::JumpIfFalse { cond, target: 0 });
+                self.cur().next_reg = saved;
+                self.compile_into(a, dst);
+                self.cur().next_reg = saved;
+                let jend = self.cur().code.len();
+                self.cur().code.push(Op::Jump { target: 0 });
+                let else_pc = self.cur().code.len() as u32;
+                self.compile_into(b, dst);
+                self.cur().next_reg = saved;
+                let end_pc = self.cur().code.len() as u32;
+                self.cur().code[jfalse] = Op::JumpIfFalse { cond, target: else_pc };
+                self.cur().code[jend] = Op::Jump { target: end_pc };
+            }
+            Expr::With(binds, body) => {
+                let saved_reg = self.cur().next_reg;
+                let saved_locals = self.cur().locals.len();
+                for (name, expr) in binds {
+                    let r = self.cur().alloc_reg();
+                    self.compile_into(expr, r);
+                    self.cur().locals.push((*name, r));
+                }
+                self.compile_into(body, dst);
+                self.cur().locals.truncate(saved_locals);
+                self.cur().next_reg = saved_reg;
+            }
+            Expr::Lambda(params, body) => {
+                let func_idx = self.funcs.len() as u16;
+                self.funcs.push(FuncProto {
+                    code: Box::new([]),
+                    arity: params.len() as u16,
+                    num_regs: 0,
+                    params: params.clone().into_boxed_slice(),
+                    captures: Box::new([]),
+                });
+                self.lambda_sources.push((**body).clone());
+                self.scopes.push(Scope::new(params));
+                let res_reg = self.compile_operand(body);
+                self.cur().code.push(Op::Return { src: res_reg });
+                let scope = self.scopes.pop().expect("pushed");
+                self.funcs[func_idx as usize] = FuncProto {
+                    code: scope.code.into_boxed_slice(),
+                    arity: params.len() as u16,
+                    num_regs: scope.max_regs.max(params.len() as u16),
+                    params: params.clone().into_boxed_slice(),
+                    captures: scope.captures.into_boxed_slice(),
+                };
+                self.cur().code.push(Op::MakeClosure { dst, func: func_idx });
+            }
+            Expr::Apply(g, args) => {
+                let saved = self.cur().next_reg;
+                if let Expr::Var(name) = g.as_ref()
+                    && let Some(VarLoc::Cap(cap)) = self.resolve_var(depth, name)
+                {
+                    let base = self.compile_args(args);
+                    self.cur().code.push(Op::CallCap { dst, cap, base, argc: args.len() as u16 });
+                    self.cur().next_reg = saved;
+                    return;
+                }
+                let callee = self.compile_operand(g);
+                let base = self.compile_args(args);
+                self.cur().code.push(Op::Apply { dst, callee, base, argc: args.len() as u16 });
+                self.cur().next_reg = saved;
+            }
+            Expr::Call(name, args) => self.compile_call(name, args, dst),
+        }
+    }
+
+    fn compile_call(&mut self, name: &str, args: &[Expr], dst: u16) {
+        if name == "record"
+            && args.len() % 2 == 0
+            && args.chunks(2).all(|p| matches!(&p[0], Expr::Lit(Value::Str(_) | Value::Enum(_))))
+        {
+            let names: Vec<&str> = args
+                .chunks(2)
+                .map(|p| match &p[0] {
+                    Expr::Lit(Value::Str(s) | Value::Enum(s)) => s.as_str(),
+                    _ => unreachable!(),
+                })
+                .collect();
+            let shape = self.shapes.len() as u16;
+            self.shapes.push(RecordShape::from_names("record", &names));
+            let saved = self.cur().next_reg;
+            let base = self.cur().reserve(names.len() as u16);
+            let after = self.cur().next_reg;
+            for (i, pair) in args.chunks(2).enumerate() {
+                self.compile_into(&pair[1], base + i as u16);
+                self.cur().next_reg = after;
+            }
+            self.cur().code.push(Op::MakeRecord { dst, shape, base });
+            self.cur().next_reg = saved;
+            return;
+        }
+        if args.len() == 1
+            && let Some(func) = Math1::from_name(name)
+        {
+            let saved = self.cur().next_reg;
+            let a = self.compile_operand(&args[0]);
+            self.cur().code.push(Op::CallMath1 { func, dst, a });
+            self.cur().next_reg = saved;
+            return;
+        }
+        if args.len() == 2
+            && let Some(func) = Math2::from_name(name)
+        {
+            let saved = self.cur().next_reg;
+            let a = self.compile_operand(&args[0]);
+            let b = self.compile_operand(&args[1]);
+            self.cur().code.push(Op::CallMath2 { func, dst, a, b });
+            self.cur().next_reg = saved;
+            return;
+        }
+        let Some(func) = FuncId::from_name(name) else {
+            let saved = self.cur().next_reg;
+            for a in args {
+                let r = self.cur().alloc_reg();
+                self.compile_into(a, r);
+                self.cur().next_reg = saved;
+            }
+            let idx = self.intern_unknown(name);
+            self.cur().code.push(Op::UnknownFunc { idx });
+            return;
+        };
+        let saved = self.cur().next_reg;
+        let base = self.compile_args(args);
+        self.cur().code.push(Op::CallBuiltin { func, dst, base, argc: args.len() as u16 });
+        self.cur().next_reg = saved;
+    }
+}
+
+/// Compile an `Expr` into a flat register bytecode [`Program`].
+pub fn compile(expr: &Expr) -> Program {
+    let mut c = Compiler::new();
+    let res = c.compile_operand(expr);
+    c.cur().code.push(Op::Return { src: res });
+    let top = c.scopes.pop().expect("top scope");
+    c.funcs[0] = FuncProto {
+        code: top.code.into_boxed_slice(),
+        arity: 0,
+        num_regs: top.max_regs.max(1),
+        params: Box::new([]),
+        captures: Box::new([]),
+    };
+    Program {
+        funcs: c.funcs.into_boxed_slice(),
+        consts: c.consts.into_boxed_slice(),
+        leaves: c.leaves.into_boxed_slice(),
+        tokens: c.tokens.into_boxed_slice(),
+        shapes: c.shapes.into_boxed_slice(),
+        unknowns: c.unknowns.into_boxed_slice(),
+        lambda_sources: c.lambda_sources.into_boxed_slice(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Virtual machine
+// ---------------------------------------------------------------------------
+
+pub(crate) struct Vm<'a> {
+    regs: Vec<Value>,
+    work: u64,
+    depth: u32,
+    read: &'a dyn Fn(Leaf) -> Option<Value>,
+    tokens: Option<&'a BTreeMap<String, Leaf>>,
+}
+
+impl<'a> Vm<'a> {
+    pub(crate) fn new(read: &'a dyn Fn(Leaf) -> Option<Value>, tokens: Option<&'a BTreeMap<String, Leaf>>) -> Vm<'a> {
+        Vm { regs: Vec::with_capacity(32), work: 0, depth: 0, read, tokens }
+    }
+
+    #[inline]
+    pub(crate) fn work(&self) -> u64 {
+        self.work
+    }
+
+    #[inline]
+    pub(crate) fn charge(&mut self, n: usize) -> Result<(), EvalError> {
+        self.work = self.work.saturating_add(n as u64);
+        if self.work > MAX_WORK {
+            Err(EvalError::Type(format!("too much work: more than {MAX_WORK} elements or calls in one binding")))
+        } else {
+            Ok(())
+        }
+    }
+
+    #[inline]
+    fn enter_closure(&mut self, c: &Closure, argc: usize) -> Result<usize, EvalError> {
+        let proto = &c.program.funcs[c.func as usize];
+        if argc != proto.arity as usize {
+            return Err(EvalError::Arity { func: c.to_string(), expected: proto.arity as usize, got: argc });
+        }
+        self.charge(1)?;
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            self.depth -= 1;
+            return Err(EvalError::Type(format!("functions nested more than {MAX_DEPTH} deep (does one call itself?)")));
+        }
+        let base = self.regs.len();
+        self.regs.resize(base + proto.num_regs as usize, Value::Bool(false));
+        Ok(base)
+    }
+
+    #[inline]
+    fn finish_closure(&mut self, c: &Closure, base: usize) -> Result<Value, EvalError> {
+        let res = self.exec_frame(&c.program, c.func as usize, &c.captures, base);
+        self.regs.truncate(base);
+        self.depth -= 1;
+        res
+    }
+
+    pub(crate) fn call_closure(&mut self, c: &Closure, args: &[Value]) -> Result<Value, EvalError> {
+        let base = self.enter_closure(c, args.len())?;
+        for (i, a) in args.iter().enumerate() {
+            self.regs[base + i] = a.clone();
+        }
+        self.finish_closure(c, base)
+    }
+
+    #[inline]
+    pub(crate) fn call_closure_1(&mut self, c: &Closure, a0: Value) -> Result<Value, EvalError> {
+        let base = self.enter_closure(c, 1)?;
+        self.regs[base] = a0;
+        self.finish_closure(c, base)
+    }
+
+    #[inline]
+    pub(crate) fn call_closure_2(&mut self, c: &Closure, a0: Value, a1: Value) -> Result<Value, EvalError> {
+        let base = self.enter_closure(c, 2)?;
+        self.regs[base] = a0;
+        self.regs[base + 1] = a1;
+        self.finish_closure(c, base)
+    }
+
+    fn call_closure_from_regs(&mut self, c: &Closure, arg_base: usize, argc: usize) -> Result<Value, EvalError> {
+        let base = self.enter_closure(c, argc)?;
+        for i in 0..argc {
+            self.regs[base + i] = std::mem::replace(&mut self.regs[arg_base + i], Value::Bool(false));
+        }
+        self.finish_closure(c, base)
+    }
+
+    fn resolve_token(&self, name: &str) -> Result<Value, EvalError> {
+        let leaf = self
+            .tokens
+            .and_then(|t| t.get(name).copied())
+            .ok_or_else(|| EvalError::Type(format!("nothing provides @{name}")))?;
+        (self.read)(leaf).ok_or(EvalError::Unresolved(leaf))
+    }
+
+    fn exec_frame(&mut self, program: &Arc<Program>, func_idx: usize, captures: &[Value], base: usize) -> Result<Value, EvalError> {
+        let code = &program.funcs[func_idx].code;
+        let mut pc: usize = 0;
+        loop {
+            match code[pc] {
+                Op::LoadConst { dst, idx } => self.regs[base + dst as usize] = program.consts[idx as usize].clone(),
+                Op::LoadLeaf { dst, idx } => {
+                    let l = program.leaves[idx as usize];
+                    self.regs[base + dst as usize] = (self.read)(l).ok_or(EvalError::Unresolved(l))?;
+                }
+                Op::LoadToken { dst, idx } => self.regs[base + dst as usize] = self.resolve_token(&program.tokens[idx as usize])?,
+                Op::LoadCap { dst, idx } => self.regs[base + dst as usize] = captures[idx as usize].clone(),
+                Op::Move { dst, src } => self.regs[base + dst as usize] = self.regs[base + src as usize].clone(),
+                Op::Neg { dst, src } => {
+                    let out = match &self.regs[base + src as usize] {
+                        Value::Number(n) => Value::Number(-n),
+                        Value::Quantity { si, dim } => Value::Quantity { si: -si, dim: *dim },
+                        Value::Series { data, dim } => Value::series(data.iter().map(|x| -x).collect::<Vec<_>>(), *dim),
+                        v => return Err(EvalError::Type(format!("cannot negate {}", v.kind().name()))),
+                    };
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::Not { dst, src } => {
+                    let out = match &self.regs[base + src as usize] {
+                        Value::Bool(b) => Value::Bool(!b),
+                        v => return Err(EvalError::Type(format!("cannot negate {}", v.kind().name()))),
+                    };
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::Bin { op, dst, a, b } => {
+                    let (ra, rb) = (base + a as usize, base + b as usize);
+                    let out = match (&self.regs[ra], &self.regs[rb]) {
+                        (Value::Number(x), Value::Number(y)) => match op {
+                            BinOp::Add => Value::Number(x + y),
+                            BinOp::Sub => Value::Number(x - y),
+                            BinOp::Mul => Value::Number(x * y),
+                            BinOp::Div => Value::Number(x / y),
+                            BinOp::Mod => Value::Number(x % y),
+                            BinOp::Lt => Value::Bool(x < y),
+                            BinOp::Le => Value::Bool(x <= y),
+                            BinOp::Gt => Value::Bool(x > y),
+                            BinOp::Ge => Value::Bool(x >= y),
+                            BinOp::Eq => Value::Bool(x == y),
+                            BinOp::Ne => Value::Bool(x != y),
+                            BinOp::And | BinOp::Or => return Err(EvalError::Type(format!("number {} number", op.symbol()))),
+                        },
+                        (Value::Bool(x), Value::Bool(y)) if matches!(op, BinOp::And | BinOp::Or) => {
+                            Value::Bool(if op == BinOp::And { *x && *y } else { *x || *y })
+                        }
+                        _ => {
+                            let (va, vb) = (self.regs[ra].clone(), self.regs[rb].clone());
+                            crate::expr::binary_slow(op, &va, &vb, self)?
+                        }
+                    };
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::GetField { dst, src, field } => {
+                    let out = read_field(&self.regs[base + src as usize], field)?;
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::GetCapField { dst, cap, field } => {
+                    let out = read_field(&captures[cap as usize], field)?;
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::MakeRecord { dst, shape, base: arg_base } => {
+                    let (ref rec_shape, ref order) = program.shapes[shape as usize];
+                    let ab = base + arg_base as usize;
+                    let mut vals = Vec::with_capacity(order.len());
+                    for &src_i in order.iter() {
+                        vals.push(std::mem::replace(&mut self.regs[ab + src_i as usize], Value::Bool(false)));
+                    }
+                    self.regs[base + dst as usize] = Value::record_with_shape(rec_shape.clone(), vals);
+                }
+                Op::MakeClosure { dst, func } => {
+                    let proto = &program.funcs[func as usize];
+                    let mut cap_vals = Vec::with_capacity(proto.captures.len());
+                    for c in proto.captures.iter() {
+                        let v = match c.from {
+                            CaptureFrom::Local(r) => self.regs[base + r as usize].clone(),
+                            CaptureFrom::Capture(ci) => captures[ci as usize].clone(),
+                            CaptureFrom::Leaf(li) => {
+                                let l = program.leaves[li as usize];
+                                (self.read)(l).ok_or(EvalError::Unresolved(l))?
+                            }
+                            CaptureFrom::Token(ti) => self.resolve_token(&program.tokens[ti as usize])?,
+                        };
+                        cap_vals.push(v);
+                    }
+                    self.regs[base + dst as usize] = Value::Fn(Arc::new(Closure { program: program.clone(), func, captures: cap_vals.into() }));
+                }
+                Op::Jump { target } => {
+                    pc = target as usize;
+                    continue;
+                }
+                Op::JumpIfFalse { cond, target } => match &self.regs[base + cond as usize] {
+                    Value::Bool(true) => {}
+                    Value::Bool(false) => {
+                        pc = target as usize;
+                        continue;
+                    }
+                    Value::Series { .. } => return Err(EvalError::Type("a condition over a series is not one bool; use where(cond, a, b) for each element".into())),
+                    v => return Err(EvalError::Type(format!("condition is {}, not bool", v.kind().name()))),
+                },
+                Op::CallMath1 { func, dst, a } => {
+                    let ra = base + a as usize;
+                    let out = match &self.regs[ra] {
+                        Value::Number(x) => Value::Number(apply_math1_f64(func, *x)),
+                        _ => {
+                            let va = self.regs[ra].clone();
+                            call_math1_slow(func, &va, self)?
+                        }
+                    };
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::CallMath2 { func, dst, a, b } => {
+                    let (ra, rb) = (base + a as usize, base + b as usize);
+                    let out = match (&self.regs[ra], &self.regs[rb]) {
+                        (Value::Number(x), Value::Number(y)) => Value::Number(apply_math2_f64(func, *x, *y)),
+                        _ => {
+                            let (va, vb) = (self.regs[ra].clone(), self.regs[rb].clone());
+                            call_math2_slow(func, &va, &vb, self)?
+                        }
+                    };
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::CallBuiltin { func, dst, base: arg_base, argc } => {
+                    let out = self.call_builtin(func, base + arg_base as usize, argc as usize)?;
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::CallCap { dst, cap, base: arg_base, argc } => {
+                    let out = match &captures[cap as usize] {
+                        Value::Fn(c) => self.call_closure_from_regs(c, base + arg_base as usize, argc as usize)?,
+                        v => return Err(err_not_callable(v)),
+                    };
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::Apply { dst, callee, base: arg_base, argc } => {
+                    let f = self.regs[base + callee as usize].clone();
+                    let out = match f {
+                        Value::Fn(c) => self.call_closure_from_regs(&c, base + arg_base as usize, argc as usize)?,
+                        v => return Err(err_not_callable(&v)),
+                    };
+                    self.regs[base + dst as usize] = out;
+                }
+                Op::UnknownFunc { idx } => return Err(EvalError::UnknownFunction(program.unknowns[idx as usize].to_string())),
+                Op::Return { src } => return Ok(std::mem::replace(&mut self.regs[base + src as usize], Value::Bool(false))),
+            }
+            pc += 1;
+        }
+    }
+
+    fn call_builtin(&mut self, func: FuncId, ab: usize, argc: usize) -> Result<Value, EvalError> {
+        use FuncId::*;
+        match func {
+            Map | Filter | FlatMap | SortBy | MinBy | MaxBy | Any | All => {
+                if argc != 2 {
+                    return Err(EvalError::Arity { func: func.name().to_owned(), expected: 2, got: argc });
+                }
+                let (xs, f) = (self.regs[ab].clone(), self.regs[ab + 1].clone());
+                return crate::list::call_hof(func, &xs, &f, self);
+            }
+            ArgMin | ArgMax if argc == 2 => {
+                let (xs, f) = (self.regs[ab].clone(), self.regs[ab + 1].clone());
+                return crate::list::call_hof(func, &xs, &f, self);
+            }
+            Find => {
+                if !(2..=3).contains(&argc) {
+                    return Err(EvalError::Arity { func: "find".to_owned(), expected: 2, got: argc });
+                }
+                let (xs, f) = (self.regs[ab].clone(), self.regs[ab + 1].clone());
+                let fallback = (argc == 3).then(|| self.regs[ab + 2].clone());
+                return crate::list::find_vm(&xs, &f, fallback.as_ref(), self);
+            }
+            Fold => {
+                if argc != 3 {
+                    return Err(EvalError::Arity { func: "fold".to_owned(), expected: 3, got: argc });
+                }
+                let (xs, init, f) = (self.regs[ab].clone(), self.regs[ab + 1].clone(), self.regs[ab + 2].clone());
+                return crate::list::fold_vm(&xs, init, &f, self);
+            }
+            Sample => {
+                if argc != 4 {
+                    return Err(EvalError::Arity { func: "sample".to_owned(), expected: 4, got: argc });
+                }
+                let (f, a, b, n) = (self.regs[ab].clone(), self.regs[ab + 1].clone(), self.regs[ab + 2].clone(), self.regs[ab + 3].clone());
+                return crate::series::sample_vm(&f, &a, &b, &n, self);
+            }
+            Minimize | Maximize => {
+                if argc != 3 {
+                    return Err(EvalError::Arity { func: func.name().to_owned(), expected: 3, got: argc });
+                }
+                let (f, lo, hi) = (self.regs[ab].clone(), self.regs[ab + 1].clone(), self.regs[ab + 2].clone());
+                return crate::series::optimize_vm(func == Maximize, &f, &lo, &hi, self);
+            }
+            SolveRoot => {
+                if argc != 3 {
+                    return Err(EvalError::Arity { func: "solve_root".to_owned(), expected: 3, got: argc });
+                }
+                let (f, lo, hi) = (self.regs[ab].clone(), self.regs[ab + 1].clone(), self.regs[ab + 2].clone());
+                return crate::series::solve_root_vm(&f, &lo, &hi, self);
+            }
+            Deref => return crate::expr::deref_vm(&self.regs[ab..ab + argc], self.read),
+            _ => {}
+        }
+        let (res, work_cost) = dispatch_pure(func, &self.regs[ab..ab + argc], self.work)?;
+        if work_cost > 0 {
+            self.charge(work_cost)?;
+        }
+        Ok(res)
+    }
+}
+
+#[inline]
+fn read_field(v: &Value, field: &'static str) -> Result<Value, EvalError> {
+    match v {
+        Value::Record { shape, vals } => match shape.index_interned(field) {
+            Some(i) => Ok(vals[i].clone()),
+            None => Err(err_missing_field(shape, field)),
+        },
+        other => Err(err_not_record(other, field)),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn err_missing_field(shape: &RecordShape, field: &'static str) -> EvalError {
+    EvalError::Type(format!("{} has no field {field:?}; fields: {}", shape.kind, shape.keys.join(", ")))
+}
+
+#[cold]
+#[inline(never)]
+fn err_not_record(v: &Value, field: &'static str) -> EvalError {
+    EvalError::Type(format!("cannot read field {field:?} of {}", v.kind().name()))
+}
+
+#[cold]
+#[inline(never)]
+fn err_not_callable(v: &Value) -> EvalError {
+    EvalError::Type(format!("cannot call {}; only a function (x => …) can be called", v.kind().name()))
+}
+
+#[inline]
+fn apply_math1_f64(func: Math1, x: f64) -> f64 {
+    match func {
+        Math1::Abs => x.abs(),
+        Math1::Floor => x.floor(),
+        Math1::Ceil => x.ceil(),
+        Math1::Round => x.round(),
+        Math1::Sin => x.sin(),
+        Math1::Cos => x.cos(),
+        Math1::Tan => x.tan(),
+        Math1::Asin => x.asin(),
+        Math1::Acos => x.acos(),
+        Math1::Atan => x.atan(),
+        Math1::Sqrt => x.sqrt(),
+        Math1::Log10 => x.log10(),
+        Math1::Ln => x.ln(),
+        Math1::Exp => x.exp(),
+        Math1::Sinc => if x == 0.0 { 1.0 } else { x.sin() / x },
+    }
+}
+
+#[inline]
+fn apply_math2_f64(func: Math2, x: f64, y: f64) -> f64 {
+    match func {
+        Math2::Min => x.min(y),
+        Math2::Max => x.max(y),
+        Math2::Atan2 => x.atan2(y),
+        Math2::Pow => x.powf(y),
+        Math2::Hypot => x.hypot(y),
+    }
+}
+
+fn call_math1_slow(func: Math1, a: &Value, vm: &mut Vm<'_>) -> Result<Value, EvalError> {
+    if matches!(a, Value::Series { .. }) {
+        let (v, cost) = crate::series::broadcast_counted(func.name(), std::slice::from_ref(a), vm.work)?;
+        if cost > 0 {
+            vm.charge(cost)?;
+        }
+        return Ok(v);
+    }
+    crate::expr::floor_scalar_1(func, a)
+}
+
+fn call_math2_slow(func: Math2, a: &Value, b: &Value, vm: &mut Vm<'_>) -> Result<Value, EvalError> {
+    if matches!(a, Value::Series { .. }) || matches!(b, Value::Series { .. }) {
+        let args = [a.clone(), b.clone()];
+        let (v, cost) = crate::series::broadcast_counted(func.name(), &args, vm.work)?;
+        if cost > 0 {
+            vm.charge(cost)?;
+        }
+        return Ok(v);
+    }
+    crate::expr::floor_scalar_2(func, a, b)
+}
+
+fn dispatch_pure(func: FuncId, args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    if let Some(r) = crate::list::call_pure(func, args, work_so_far) {
+        return r;
+    }
+    if let Some(r) = crate::series::call_pure(func, args, work_so_far) {
+        return r;
+    }
+    Ok((crate::expr::call_scalar_or_text(func, args)?, 0))
+}
+
+/// Evaluate a pre-compiled `Program` with optional `@token` bindings.
+pub fn eval_program(
+    program: &Arc<Program>,
+    read: &dyn Fn(Leaf) -> Option<Value>,
+    tokens: Option<&BTreeMap<String, Leaf>>,
+) -> Result<Value, EvalError> {
+    eval_program_counted(program, read, tokens).map(|(v, _)| v)
+}
+
+/// Evaluate a pre-compiled `Program`, also returning the work units consumed.
+pub fn eval_program_counted(
+    program: &Arc<Program>,
+    read: &dyn Fn(Leaf) -> Option<Value>,
+    tokens: Option<&BTreeMap<String, Leaf>>,
+) -> Result<(Value, u64), EvalError> {
+    let mut vm = Vm::new(read, tokens);
+    let num_regs = program.funcs[0].num_regs as usize;
+    vm.regs.resize(num_regs, Value::Bool(false));
+    let res = vm.exec_frame(program, 0, &[], 0)?;
+    Ok((res, vm.work()))
+}
+
+/// Compile and evaluate an expression once (for tests and one-off callers).
+pub fn eval_expr(expr: &Expr, read: &dyn Fn(Leaf) -> Option<Value>) -> Result<Value, EvalError> {
+    if let Some(r) = eval_trivial(expr, read, None) {
+        return r;
+    }
+    let prog = Arc::new(compile(expr));
+    eval_program(&prog, read, None)
+}
+
+#[inline]
+fn eval_trivial(
+    expr: &Expr,
+    read: &dyn Fn(Leaf) -> Option<Value>,
+    tokens: Option<&BTreeMap<String, Leaf>>,
+) -> Option<Result<Value, EvalError>> {
+    Some(match expr {
+        Expr::Lit(v) => Ok(v.clone()),
+        Expr::Const(c) => Ok(Value::Number(c.value())),
+        Expr::Ref(l) => read(*l).ok_or(EvalError::Unresolved(*l)),
+        Expr::Token(name) => match tokens.and_then(|t| t.get(name.as_str()).copied()) {
+            Some(l) => read(l).ok_or(EvalError::Unresolved(l)),
+            None => Err(EvalError::Type(format!("nothing provides @{name}"))),
+        },
+        _ => return None,
+    })
+}
+
+fn has_lambda(expr: &Expr) -> bool {
+    let mut found = false;
+    expr.walk(&mut |e| found |= matches!(e, Expr::Lambda(..)));
+    found
+}
+
+/// Per-cell lazy bytecode cache: trivial leaves/literals evaluate directly
+/// with zero heap allocation, and non-trivial formulas cache their compiled
+/// [`Program`] on their second evaluation (or immediately if they contain a
+/// lambda), keeping one-shot instance bindings at zero retained memory.
+#[derive(Debug, Default)]
+pub(crate) struct EvalCache {
+    compiled: OnceLock<Arc<Program>>,
+    seen: AtomicBool,
+}
+
+impl Clone for EvalCache {
+    fn clone(&self) -> Self {
+        let compiled = OnceLock::new();
+        if let Some(p) = self.compiled.get() {
+            let _ = compiled.set(p.clone());
+        }
+        EvalCache { compiled, seen: AtomicBool::new(self.seen.load(Ordering::Relaxed)) }
+    }
+}
+
+impl EvalCache {
+    pub(crate) fn new() -> EvalCache {
+        EvalCache::default()
+    }
+
+    pub(crate) fn eval(
+        &self,
+        expr: &Expr,
+        read: &dyn Fn(Leaf) -> Option<Value>,
+        tokens: Option<&BTreeMap<String, Leaf>>,
+    ) -> Result<Value, EvalError> {
+        if let Some(r) = eval_trivial(expr, read, tokens) {
+            return r;
+        }
+        if let Some(prog) = self.compiled.get() {
+            return eval_program(prog, read, tokens);
+        }
+        if self.seen.swap(true, Ordering::Relaxed) || has_lambda(expr) {
+            let prog = self.compiled.get_or_init(|| Arc::new(compile(expr)));
+            return eval_program(prog, read, tokens);
+        }
+        let prog = Arc::new(compile(expr));
+        eval_program(&prog, read, tokens)
+    }
+}

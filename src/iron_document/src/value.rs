@@ -17,6 +17,63 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
+/// Canonical sorted field names of a record schema, shared across every
+/// record built from the same `record(x: …, y: …)` site (`formula-vm.md` §2.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordShape {
+    pub kind: &'static str,
+    /// Sorted canonically by field name; every name is `sym::intern`'d.
+    pub keys: Box<[&'static str]>,
+}
+
+impl RecordShape {
+    /// Build a canonical shape from field names (interning kind and keys) and
+    /// return the permutation `order[dst] = src` mapping input slots to sorted
+    /// field slots (last duplicate wins, matching `BTreeMap::insert`).
+    pub fn from_names(kind: &str, names: &[&str]) -> (Arc<RecordShape>, Box<[u16]>) {
+        let mut pairs: Vec<(&'static str, u16)> = names.iter().enumerate().map(|(i, n)| (intern(n), i as u16)).collect();
+        pairs.sort_by_key(|&(k, _)| k);
+        let mut keys = Vec::with_capacity(pairs.len());
+        let mut order = Vec::with_capacity(pairs.len());
+        for (k, idx) in pairs {
+            if keys.last() == Some(&k) {
+                *order.last_mut().expect("non-empty") = idx;
+            } else {
+                keys.push(k);
+                order.push(idx);
+            }
+        }
+        (Arc::new(RecordShape { kind: intern(kind), keys: keys.into_boxed_slice() }), order.into_boxed_slice())
+    }
+
+    /// Build a shape whose keys are already sorted and unique (e.g. static builtins).
+    pub fn sorted(kind: &str, names: &[&str]) -> Arc<RecordShape> {
+        let keys: Box<[&'static str]> = names.iter().map(|n| intern(n)).collect();
+        debug_assert!(keys.windows(2).all(|w| w[0] < w[1]), "RecordShape::sorted keys must be strictly sorted");
+        Arc::new(RecordShape { kind: intern(kind), keys })
+    }
+
+    /// Look up an already-interned `&'static str` field name by pointer equality.
+    #[inline]
+    pub fn index_interned(&self, field: &'static str) -> Option<usize> {
+        if self.keys.len() <= 16 {
+            self.keys.iter().position(|&k| std::ptr::eq(k, field))
+        } else {
+            self.keys.binary_search(&field).ok()
+        }
+    }
+
+    /// Look up any field name by string equality.
+    #[inline]
+    pub fn index(&self, name: &str) -> Option<usize> {
+        if self.keys.len() <= 8 {
+            self.keys.iter().position(|&k| k == name)
+        } else {
+            self.keys.binary_search(&name).ok()
+        }
+    }
+}
+
 /// Equality is sameness of data, as a file would hold it: NaN equals NaN
 /// (an `auto` input, an empty reading) and `PartialEq` is otherwise the
 /// fields'. Diffs and change detection rely on it: with IEEE equality a NaN
@@ -40,11 +97,11 @@ pub enum Value {
     /// (entity-composition-model.md §3.1). The display unit is presentation.
     /// Never dimensionless: that is a plain `Number`; see [`Value::quantity`].
     Quantity { si: f64, dim: Dim },
-    /// A small structured value (a beam, a pulse shape), ECM §3.2. `kind`
-    /// names its schema; fields are read with `Expr::Get` (`beam.waist`).
-    /// Field order is canonical (sorted), so files and views are stable.
-    /// Shared, so a value stays small and copies are free (`EN-18b`).
-    Record { kind: &'static str, fields: Arc<BTreeMap<&'static str, Value>> },
+    /// A small structured value (a beam, a pulse shape), ECM §3.2. `shape`
+    /// names its schema and canonical sorted interned field names; `vals` are
+    /// aligned 1:1 with `shape.keys`. Both are shared so copies are free and
+    /// `Value` stays 32 bytes (`EN-18b`, `formula-vm.md` §2.1).
+    Record { shape: Arc<RecordShape>, vals: Arc<[Value]> },
     /// A path's outlines, packed (plans/specs/packed-paths.md). Shared, so
     /// copies of a document or an op never copy the anchors. An expression
     /// produces one only as SVG path data (a string) on a `path.d`, which
@@ -85,7 +142,9 @@ impl PartialEq for Value {
             (Vec3(a), Vec3(b)) => same_floats(a, b),
             (Ref(a), Ref(b)) => a == b,
             (Quantity { si: a, dim: da }, Quantity { si: b, dim: db }) => da == db && same_f64(*a, *b),
-            (Record { kind: ka, fields: fa }, Record { kind: kb, fields: fb }) => ka == kb && fa == fb,
+            (Record { shape: sa, vals: va }, Record { shape: sb, vals: vb }) => {
+                (Arc::ptr_eq(sa, sb) || sa == sb) && (Arc::ptr_eq(va, vb) || va == vb)
+            }
             (Value::Geometry(a), Value::Geometry(b)) => Arc::ptr_eq(a, b) || a == b,
             (Series { data: a, dim: da }, Series { data: b, dim: db }) => da == db && (Arc::ptr_eq(a, b) || same_floats(a, b)),
             (Value::Fn(a), Value::Fn(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -242,17 +301,44 @@ impl Value {
         Some(Ok(Value::series(nums.iter().map(|w| w.parse::<f64>().expect("checked") * factor).collect::<Vec<_>>(), dim)))
     }
 
-    /// A record of `kind` with the given fields (names interned).
+    /// A record built from a pre-compiled shape and values in canonical key order (1 alloc, no mutex).
+    #[inline]
+    pub fn record_with_shape(shape: Arc<RecordShape>, vals: impl Into<Arc<[Value]>>) -> Value {
+        let vals: Arc<[Value]> = vals.into();
+        debug_assert_eq!(shape.keys.len(), vals.len());
+        Value::Record { shape, vals }
+    }
+
+    /// A record of `kind` with the given fields (names interned, sorted canonically).
     pub fn record(kind: &str, fields: impl IntoIterator<Item = (impl AsRef<str>, Value)>) -> Value {
+        let mut map: BTreeMap<&'static str, Value> = BTreeMap::new();
+        for (k, v) in fields {
+            map.insert(intern(k.as_ref()), v);
+        }
+        let mut keys = Vec::with_capacity(map.len());
+        let mut vals = Vec::with_capacity(map.len());
+        for (k, v) in map {
+            keys.push(k);
+            vals.push(v);
+        }
         Value::Record {
-            kind: intern(kind),
-            fields: Arc::new(fields.into_iter().map(|(k, v)| (intern(k.as_ref()), v)).collect()),
+            shape: Arc::new(RecordShape { kind: intern(kind), keys: keys.into_boxed_slice() }),
+            vals: vals.into(),
         }
     }
 
+    #[inline]
     pub fn field(&self, name: &str) -> Option<&Value> {
         match self {
-            Value::Record { fields, .. } => fields.get(name),
+            Value::Record { shape, vals } => shape.index(name).map(|i| &vals[i]),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn field_interned(&self, field: &'static str) -> Option<&Value> {
+        match self {
+            Value::Record { shape, vals } => shape.index_interned(field).map(|i| &vals[i]),
             _ => None,
         }
     }
@@ -408,7 +494,16 @@ impl Value {
                             for (k, v) in fields {
                                 out.insert(intern(k), Value::from_json(v).map_err(|e| format!("{kind}.{k}: {e}"))?);
                             }
-                            Ok(Value::Record { kind: intern(kind), fields: Arc::new(out) })
+                            let mut keys = Vec::with_capacity(out.len());
+                            let mut vals = Vec::with_capacity(out.len());
+                            for (k, v) in out {
+                                keys.push(k);
+                                vals.push(v);
+                            }
+                            Ok(Value::Record {
+                                shape: Arc::new(RecordShape { kind: intern(kind), keys: keys.into_boxed_slice() }),
+                                vals: vals.into(),
+                            })
                         }
                         _ => Err("rec must be [\"kind\", {fields}]".to_owned()),
                     },
@@ -482,9 +577,9 @@ impl fmt::Display for Value {
             Value::Vec3([x, y, z]) => write!(f, "{},{},{}", fmt_num(*x), fmt_num(*y), fmt_num(*z)),
             Value::Ref(id) => write!(f, "{id}"),
             Value::Quantity { si, dim } => f.write_str(&units::format(*si, *dim)),
-            Value::Record { kind, fields } => {
-                write!(f, "{kind}{{")?;
-                for (i, (k, v)) in fields.iter().enumerate() {
+            Value::Record { shape, vals } => {
+                write!(f, "{}{{", shape.kind)?;
+                for (i, (k, v)) in shape.keys.iter().zip(vals.iter()).enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
                     }
@@ -630,10 +725,10 @@ impl Serialize for Value {
                 m.serialize_entry("q", &(json_f64(*si), dim.canonical_unit()))?;
                 m.end()
             }
-            Value::Record { kind, fields } => {
-                let fields: BTreeMap<&str, &Value> = fields.iter().map(|(k, v)| (*k, v)).collect();
+            Value::Record { shape, vals } => {
+                let fields: BTreeMap<&str, &Value> = shape.keys.iter().copied().zip(vals.iter()).collect();
                 let mut m = s.serialize_map(Some(1))?;
-                m.serialize_entry("rec", &(kind, fields))?;
+                m.serialize_entry("rec", &(shape.kind, fields))?;
                 m.end()
             }
             Value::Geometry(g) => {

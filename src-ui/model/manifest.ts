@@ -138,7 +138,7 @@ ${p.standard}
   data: {
     summary: 'series and data functions, drawing curves from numbers, std:plot for any chart',
     doc: /std:plot|series\(/,
-    request: /\b(?:plot|graph|chart|curve|data|series|scatter|bar chart|histogram|spectrum|sample|function of)/i,
+    request: /\b(?:plot|graph|chart|curve|data|series|scatter|bar chart|histogram|spectrum|sample|function of|along|signal fiber|offset)/i,
     text: () => `EXPRESSIONS FOR DATA\n  Series (never type out sample values; generate them): range(a, b, n) n values a..b,
   step(a, b, d), series(a, b, …). Arithmetic and every function above apply per
   element (NumPy-style), a number meeting every element: pow(cos(pi * xs / d), 2).
@@ -157,8 +157,12 @@ ${p.standard}
   Paths from numbers (plain-number coordinates, pixels) for a bound path.d:
   points(xs, ys) a polyline, polygon(xs, ys) the same closed, smooth(xs, ys) a curve
   through the points, circles(xs, ys, r) scatter dots, segments(x0, y0, x1, y1) ticks
-  or grid lines, bars(xs, ys, base, w), area(xs, ys, base); a non-finite sample breaks
-  the line. Each gives a path, not text: join paths with +, and '' is the empty path. Map data to pixels with scale(xs,
+  or grid lines, bars(xs, ys, base, w), area(xs, ys, base), bezier(x0, y0, c1x, c1y,
+  c2x, c2y, x1, y1) one cubic; a non-finite sample breaks the line. Along a route (any
+  path, curved too): along(route, hs) a line each height (px) off the route along its
+  normal (the side up for a route running right), evenly spaced from its start;
+  along_band(route, lo, hi) the region between two such lines, for a fill.
+  blur(xs, r) smooths a series over about r samples (square pulses become bells). Each gives a path, not text: join paths with +, and '' is the empty path. Map data to pixels with scale(xs,
   lo, hi, 0, w). Colours: rgb(r, g, b[, a]) 0–255, hsl(h, s, l[, a]) degrees and 0–100,
   mix(c1, c2, t), spectrum(λ) visible light's colour for a wavelength.`,
   },
@@ -492,6 +496,9 @@ ${p.contextFields}`,
   was 2 seconds ago, and $tr.trace.dash, where it was on along a path of length 1: put
   stroke.path_length="1" stroke.cap="butt" stroke.dash="{= $tr.trace.dash}" on a path
   and a pulse travels it, start to end. std:fiber's delay_s input does this.
+  $tr.trace.profile is that history as a series (96 samples, newest first): draw it
+  along a route with along(route, blur($tr.trace.profile / 10 mW, 5) * 60).
+  std:signal_fiber does so: the light inside it drawn as it travels, on any curve.
   an accumulate steps a formula of its own value once a frame:
   <accumulate in="#C" id="$q" name="q" accumulate.initial="0"
   accumulate.next="{= $q.accumulate.value + #rate.let.value * $q.accumulate.dt}"/>

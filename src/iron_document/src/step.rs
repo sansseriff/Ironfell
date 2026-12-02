@@ -60,6 +60,30 @@ pub fn on(v: &Value) -> bool {
 /// The lit runs of `ring` at `now`, as a dash pattern over a path of
 /// length 1 whose start is now and whose end is `delay` seconds ago.
 /// Empty when lit throughout (a solid stroke); `0 1` when dark throughout.
+/// Samples in a trace's `profile`.
+pub const PROFILE_SAMPLES: usize = 96;
+
+/// The value along a path of length 1 at evenly spaced points, newest at
+/// the start: at `s`, the value as it was `s · delay` ago. A number or
+/// quantity gives its magnitude (SI), anything else 1 when on, 0 when off;
+/// the dimension is the input's, so a fiber's profile is in watts.
+fn profile(ring: &VecDeque<(f64, Value)>, now: f64, delay: f64) -> Value {
+    let dim = ring.back().and_then(|(_, v)| v.as_quantity()).map_or(crate::units::Dim::NONE, |(_, d)| d);
+    let magnitude = |v: &Value| v.as_quantity().map_or(if on(v) { 1.0 } else { 0.0 }, |(x, _)| x);
+    let n = PROFILE_SAMPLES;
+    let mut out = Vec::with_capacity(n);
+    // The ring is oldest first; walk it from the newest as `s` grows.
+    let mut i = ring.len();
+    for k in 0..n {
+        let when = now - delay * k as f64 / (n - 1) as f64;
+        while i > 1 && ring[i - 1].0 > when {
+            i -= 1;
+        }
+        out.push(ring.get(i.saturating_sub(1)).map_or(0.0, |(_, v)| magnitude(v)));
+    }
+    Value::series(out, dim)
+}
+
 fn dash(ring: &VecDeque<(f64, Value)>, now: f64, delay: f64) -> String {
     // Runs from the start of the path (the newest value) to its end.
     let mut runs: Vec<(bool, f64)> = Vec::new();
@@ -132,7 +156,7 @@ impl Steps {
     pub(crate) fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
         let mut gone = Vec::new();
         if self.traces.remove(&n).is_some() {
-            gone.extend(["out", "dash", "ages", "values"].map(|f| leaf(n, FacetKind::Trace, f)));
+            gone.extend(["out", "dash", "ages", "values", "profile"].map(|f| leaf(n, FacetKind::Trace, f)));
         }
         if self.values.remove(&n).is_some() {
             gone.extend(["value", "dt"].map(|f| leaf(n, FacetKind::Accumulate, f)));
@@ -208,6 +232,7 @@ impl Steps {
             let busy = ring.len() > 1;
             put(&mut self.shown, f("out"), oldest);
             put(&mut self.shown, f("dash"), dash);
+            put(&mut self.shown, f("profile"), profile(ring, now, delay));
             put(&mut self.shown, f("ages"), ages);
             put(&mut self.shown, f("values"), values);
             if busy && !clocks.held(doc, owners, n) {

@@ -18,7 +18,8 @@ use std::fmt;
 
 /// The format's version. Only this one loads: there are no saved files
 /// from earlier versions to keep (decided 2026-11-02), so a format change
-/// bumps it and drops the old reader rather than migrating. Schema 18
+/// bumps it and drops the old reader rather than migrating. Schema 19
+/// added `trace.profile` (the signal fiber); 18
 /// refused shapes outside a page (`EN-18`); 17
 /// dropped `on.node` (an action listens on its parent, `EN-18`); 16 added
 /// flat persisted solver poses (`solved`, `Op::Solve`, EN-12); 15 added
@@ -29,7 +30,7 @@ use std::fmt;
 /// (background, grid); 9 named
 /// the scope in the header (scopes.md §3); 8 packed paths' outlines into
 /// `path.d`; history before that is in git.
-pub const SCHEMA: u64 = 18;
+pub const SCHEMA: u64 = 19;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError(pub String);

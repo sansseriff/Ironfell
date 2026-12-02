@@ -2328,7 +2328,9 @@ and `group_and_ungroup_keep_what_is_drawn` (a moved, turned group folds into its
 ## Entities and the Inspector's entity edits (2026-12-02, `EN-21`)
 
 The gallery's **Pulses** page (`src/document_bridge/gallery/pulses.xml`): a pulsed
-`std:laser`, a delaying `std:fiber`, a dial and a `std:energy` meter, wired by port
+`std:laser`, a `std:signal_fiber` (draws the light inside it along its curve: its
+trace's `profile`, blurred, offset along the route's normal by `along`, over twelve
+stacked `along_band` fills), a dial and a `std:energy` meter, wired by port
 name (`$laser.out`). Selecting one in the Entities panel shows, in the Inspector, its
 Over time list (accumulators, traces, queries, live; Reset starts them over with no
 undo step), Connect… (ports of entities on the same pages, outputs first), "+ Input",
@@ -2356,7 +2358,8 @@ applied "rename" (1 ops, Human) -> v5
 ```
 
 Native: `--test suite gallery::` (the page builds, wires by port name, integrates and
-resets; picture, connect candidates, delete whole), `compose::an_entitys_accumulators_are_listed_and_reset`.
+resets; picture, connect candidates, delete whole; the signal fiber's profile, its
+crest off a straight route, `along` on a quarter circle landing on radius + offset), `compose::an_entitys_accumulators_are_listed_and_reset`.
 
 ## Keyboard navigation by context (2026-10-27)
 

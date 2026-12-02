@@ -602,6 +602,12 @@ pub fn instance_runs(store: &Store, id: NodeId) -> Option<Vec<InstanceRun>> {
     if a.parts.iter().any(|p| !p.draws && composites(p.copy)) {
         return None;
     }
+    // A repeat's or a condition's items are not template parts, so no run
+    // would draw them: such a picture chunks as before (the signal fiber's
+    // fill bands were dropped).
+    if a.parts.iter().any(|p| doc.facet(p.copy, FacetKind::Repeat).is_some() || doc.facet(p.copy, FacetKind::When).is_some()) {
+        return None;
+    }
     let mut out = Vec::new();
     for (i, run) in analysis::runs(&a).into_iter().enumerate() {
         let parts: Vec<&analysis::PartClass> = run.parts.iter().filter_map(|n| a.parts.iter().find(|p| p.node == *n)).collect();

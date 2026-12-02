@@ -906,7 +906,7 @@ pub mod floor {
         "abs", "floor", "ceil", "round", "min", "max", "clamp", "lerp", "scale", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt",
         "pow", "hypot", "log10", "ln", "exp", "sinc", "fmt", "sci", "str", "series", "range", "step", "len", "at", "first",
         "last", "sum", "mean", "interp", "ticks", "nice_lo", "nice_hi", "where", "map", "sample", "rgb", "hsl", "mix",
-        "spectrum", "points", "polygon", "smooth", "circles", "segments", "line", "arc", "bars", "area", "isnan", "kind", "concat", "unit_of", "in_unit", "sig",
+        "spectrum", "points", "polygon", "smooth", "circles", "segments", "line", "arc", "bars", "area", "bezier", "along", "along_band", "blur", "isnan", "kind", "concat", "unit_of", "in_unit", "sig",
         "ease", "window", "list", "record", "get", "filter", "sort_by", "zip", "enumerate", "unique", "deref",
     ];
 

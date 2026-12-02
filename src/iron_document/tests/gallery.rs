@@ -160,7 +160,7 @@ fn the_pulses_page_wires_by_port_name_and_integrates() {
     let meter = find(&store, "energy meter");
     let laser = find(&store, "pulsed laser");
     assert_eq!(store.state_nodes(laser).len(), 1);
-    assert_eq!(store.state_nodes(find(&store, "slow fiber")).len(), 1);
+    assert_eq!(store.state_nodes(find(&store, "signal fiber")).len(), 1);
     let (energy, _) = store.state_nodes(meter)[0];
     let joules = |s: &Store| match s.resolved(energy, "accumulate.value".parse().unwrap()) { Some(Value::Quantity { si, .. }) => si, other => panic!("{other:?}") };
     // Two seconds: the delayed light arrives, the meter counts it.
@@ -180,7 +180,7 @@ fn entity_edits_picture_connect_and_delete_whole() {
     let (mut store, timeline) = desk();
     page(&mut store, "pulses", PAGES[10].1, timeline);
     let port = |s: &Store, e: NodeId, name: &str| s.tree().children(e).iter().copied().find(|&p| s.tree().get::<Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
-    let (laser, fiber, dial) = (find(&store, "pulsed laser"), find(&store, "slow fiber"), find(&store, "dial"));
+    let (laser, fiber, dial) = (find(&store, "pulsed laser"), find(&store, "signal fiber"), find(&store, "dial"));
     let (laser_out, fiber_out) = (port(&store, laser, "out"), port(&store, fiber, "out"));
     let doc = store.tree();
     let read = |l: Leaf| store.resolved(l.node, l.path);
@@ -205,4 +205,58 @@ fn entity_edits_picture_connect_and_delete_whole() {
     let doc = store.tree();
     let read = |l: Leaf| store.resolved(l.node, l.path);
     assert_eq!(author::port_candidates(doc, &read, laser_out).len(), 2);
+}
+
+/// The signal fiber (2026-12-02): what enters it travels along it, drawn on
+/// the fiber's outer side whatever its curve, newest at the input end.
+#[test]
+fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
+    let (mut store, timeline) = desk();
+    let src = r##"<edit><composition name="sf" dims="2d">
+      <place def="std:laser" id="$l" name="L" x="0" y="0" power="10 mW" pulse_hz="1" duty="0.3"/>
+      <place def="std:signal_fiber" id="$f" name="F" x="200" y="35" delay_s="2"/>
+      <place def="std:meter" id="$m" name="M" x="600" y="-20"/>
+      <let name="ring" value="{= along(arc(0, 0, 100, 0, pi / 2), 10)}"/>
+      <let name="band" value="{= along_band(line(0, 0, 100, 0), 2, 12)}"/>
+    </composition>
+    <connection in="#MODEL" id="$w1"/><link from="$w1" to="$l.out" rel="connects" end="a"/><link from="$w1" to="$f.in" rel="connects" end="b"/>
+    <connection in="#MODEL" id="$w2"/><link from="$w2" to="$f.out" rel="connects" end="a"/><link from="$w2" to="$m.in" rel="connects" end="b"/></edit>"##;
+    page(&mut store, "sf", src, timeline);
+    let fiber = find(&store, "F");
+    for i in 0..=100 {
+        store.advance_steps(i as f64 * 0.03);
+    }
+    let (travel, _) = store.state_nodes(fiber)[0];
+    let profile = store.resolved(travel, "trace.profile".parse().unwrap()).unwrap();
+    let Value::Series { data, .. } = &profile else { panic!("{profile:?}") };
+    assert_eq!(data.len(), step::PROFILE_SAMPLES);
+    assert!(data.iter().any(|&x| x > 0.009) && data.iter().any(|&x| x == 0.0), "pulses and gaps along it: {data:?}");
+    // The picture's signal line follows the curve: its bounds reach past
+    // the fiber's, outward, and nothing failed.
+    let doc = store.tree();
+    let picture = composition::figures_of(doc, fiber)[0];
+    let named = |n: &str| doc.descendants(picture).into_iter().find(|&c| doc.get::<Name>(c).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(n)).unwrap();
+    let bounds = |n: NodeId| store.resolved(n, "path.d".parse().unwrap()).and_then(|v| v.as_geometry().map(|g| g.bounds())).unwrap();
+    let (route, signal) = (bounds(named("fiber")), bounds(named("signal")));
+    // A straight route (the laser's out and the meter's in at one height):
+    // a crest stands up to 65 px above it (5 off the fiber, 60 at full
+    // scale; the blur rounds a pulse's top a little below that).
+    assert!((route.y1 - route.y0).abs() < 1e-6, "{route:?}");
+    assert!(signal.y0 < route.y0 - 55.0 && signal.y0 > route.y0 - 65.5, "{signal:?} vs {route:?}");
+    assert!((signal.y1 - (route.y0 - 5.0)).abs() < 1.0, "{signal:?}");
+    // On a curve, every point stands off along the normal: a quarter
+    // circle of radius 100 offset by 10 is the circle of radius 110.
+    let let_geo = |name: &str| store.resolved(find(&store, name), "let.value".parse().unwrap()).and_then(|v| v.as_geometry().cloned()).unwrap();
+    let ring = let_geo("ring");
+    for c in ring.contours() {
+        for a in &c.anchors {
+            assert!((a.at.to_vec2().hypot() - 110.0).abs() < 0.05, "{:?} at radius {}", a.at, a.at.to_vec2().hypot());
+        }
+    }
+    // A band is closed, between its two offsets (up, for a route running right).
+    let band = let_geo("band");
+    assert!(band.contours()[0].closed);
+    let b = band.bounds();
+    assert!((b.y0 + 12.0).abs() < 1e-6 && (b.y1 + 2.0).abs() < 1e-6, "{b:?}");
+    assert!(store.reactive().errors.is_empty(), "{:?}", store.reactive().errors);
 }

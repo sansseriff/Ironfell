@@ -535,7 +535,9 @@ facets! {
     /// as it was `delay` seconds ago; `dash`, where the value was on along
     /// a path of length 1 (a `stroke.dash` for `stroke.path_length="1"`),
     /// newest at the path's start; `ages` and `values`, the changes still
-    /// remembered, newest first. Session state on presentation time.
+    /// remembered, newest first; `profile`, the value along that path at
+    /// evenly spaced points (`step::PROFILE_SAMPLES`), newest first, for a
+    /// shape drawn along it (`along`). Session state on presentation time.
     Trace / "trace" => Trace {
         of: Any = Value::Number(0.0),
         delay: Number = Value::Number(1.0),
@@ -543,6 +545,7 @@ facets! {
         dash: Str = Value::Str("0 1".to_owned()),
         ages: Any = Value::Number(f64::NAN),
         values: Any = Value::Number(f64::NAN),
+        profile: Any = Value::Number(f64::NAN),
     }
 
     /// A question to a Model (query.rs): `model` names it (to the host, a

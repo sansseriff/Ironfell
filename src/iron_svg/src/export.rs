@@ -306,6 +306,10 @@ impl Writer<'_> {
 
     fn node(&mut self, id: NodeId, parent: Affine, depth: usize, embeds: u32) {
         let Some(n) = self.doc.live(id) else { return };
+        // A repeat's template is not drawn; its items are.
+        if iron_document::expand::in_repeat_template(self.doc, id) {
+            return;
+        }
         let ty = n.ty.name();
         self.note_losses(id);
         match ty {

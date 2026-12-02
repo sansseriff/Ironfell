@@ -185,7 +185,9 @@ pub fn call(func: &str, args: &[Value]) -> Option<Result<Value, EvalError>> {
         "map" => map(args),
         "sample" => sample(args),
         "rgb" | "hsl" | "mix" | "spectrum" => colour(func, args),
-        "points" | "polygon" | "smooth" | "circles" | "segments" | "line" | "arc" | "bars" | "area" => path_data(func, args),
+        "points" | "polygon" | "smooth" | "circles" | "segments" | "line" | "arc" | "bars" | "area" | "bezier" => path_data(func, args),
+        "along" | "along_band" => along(func, args),
+        "blur" => blur(args),
         "ease" => ease(args),
         "window" => window(args),
         "isnan" => isnan(args),
@@ -199,6 +201,147 @@ pub fn call(func: &str, args: &[Value]) -> Option<Result<Value, EvalError>> {
         _ if any_series && ELEMENTWISE.contains(&func) => broadcast(func, args),
         _ => return None,
     })
+}
+
+/// A route's first contour as points evenly spaced by arc length, each
+/// with its unit normal: the tangent turned a quarter towards −y on screen
+/// (so a route running right has its normal pointing up). `n` points, the
+/// first at the route's start, the last at its end.
+fn stations(route: &kurbo::BezPath, n: usize) -> Vec<(kurbo::Point, kurbo::Vec2)> {
+    use kurbo::{PathEl, Point};
+    // The first contour, flattened finely enough for a smooth offset.
+    let mut pts: Vec<Point> = Vec::new();
+    let mut started = false;
+    let first: Vec<PathEl> = route.elements().iter().copied().take_while(|e| {
+        let more = !(started && matches!(e, PathEl::MoveTo(_)));
+        started = true;
+        more
+    }).collect();
+    kurbo::flatten(first, 0.02, |e| match e {
+        PathEl::MoveTo(p) | PathEl::LineTo(p) => {
+            if pts.last() != Some(&p) {
+                pts.push(p);
+            }
+        }
+        _ => {}
+    });
+    if pts.len() < 2 || n == 0 {
+        return Vec::new();
+    }
+    let mut at = vec![0.0];
+    for w in pts.windows(2) {
+        at.push(at.last().unwrap() + (w[1] - w[0]).hypot());
+    }
+    let total = *at.last().unwrap();
+    // The point at arc length `d`, clamped to the route.
+    let point = |d: f64| -> Point {
+        let d = d.clamp(0.0, total);
+        let i = at.partition_point(|&x| x <= d).clamp(1, pts.len() - 1);
+        let span = at[i] - at[i - 1];
+        let t = if span > 0.0 { (d - at[i - 1]) / span } else { 0.0 };
+        pts[i - 1].lerp(pts[i], t)
+    };
+    // The tangent from a short chord around each station: smooth across
+    // the flattening's corners.
+    let h = (total / (4.0 * n as f64)).max(1e-6);
+    (0..n)
+        .map(|k| {
+            let d = if n == 1 { 0.0 } else { total * k as f64 / (n - 1) as f64 };
+            let tan = point(d + h) - point(d - h);
+            let len = tan.hypot();
+            let normal = if len > 0.0 { kurbo::Vec2::new(tan.y / len, -tan.x / len) } else { kurbo::Vec2::new(0.0, -1.0) };
+            (point(d), normal)
+        })
+        .collect()
+}
+
+/// `along(route, heights)`: a line drawn along a route, each height (px)
+/// offset from it along its normal, the first at the route's start, evenly
+/// spaced by arc length; `along_band(route, lo, hi)`: the region between
+/// two such lines, closed, for a fill. A signal drawn on a curved fiber.
+fn along(func: &str, args: &[Value]) -> Result<Value, EvalError> {
+    use kurbo::Point as P;
+    let need = if func == "along" { 2 } else { 3 };
+    if args.len() != need {
+        return arity(func, need, args.len());
+    }
+    let route = args[0].as_geometry().ok_or_else(|| EvalError::Type(format!("{func}: the route is a path (a path function such as bezier(…), or a path's d), got {}", args[0].kind().name())))?;
+    let heights: Vec<Vec<f64>> = args[1..]
+        .iter()
+        .map(|a| match numeric(func, a)? {
+            Arg::Many(xs, d) if d.is_none() => Ok(xs.to_vec()),
+            Arg::One(x, d) if d.is_none() => Ok(vec![x; 2]),
+            a => err(format!("{func}: heights are plain numbers (pixels), got {}; divide by a unit first", describe(a.dim()))),
+        })
+        .collect::<Result<_, _>>()?;
+    let many = args[1..].iter().any(|a| matches!(a, Value::Series { .. }));
+    // Constant heights: enough stations to follow a curve.
+    let n = if many { heights.iter().map(Vec::len).max().unwrap_or(0) } else { 64 };
+    let heights: Vec<Vec<f64>> = heights.into_iter().map(|h| if many || h.is_empty() { h } else { vec![h[0]; 2] }).collect();
+    if heights.iter().any(|h| h.len() != n && h.len() != 2) {
+        return err(format!("{func}: the heights are series of one length"));
+    }
+    charge(n)?;
+    let at = |h: &Vec<f64>, k: usize| if h.len() == n { h[k] } else { h[0] };
+    let st = stations(route.outline(), n);
+    let line = |h: &Vec<f64>| -> Vec<(f64, f64)> { st.iter().enumerate().map(|(k, (p, nv))| { let v = at(h, k); (p.x + nv.x * v, p.y + nv.y * v) }).collect() };
+    // Catmull-Rom through the offset points, as `smooth` draws.
+    let smooth = |path: &mut kurbo::BezPath, run: &[(f64, f64)], start: bool| {
+        if run.is_empty() {
+            return;
+        }
+        if start {
+            path.move_to(P::new(run[0].0, run[0].1));
+        } else {
+            path.line_to(P::new(run[0].0, run[0].1));
+        }
+        for i in 0..run.len() - 1 {
+            let q = |k: isize| run[k.clamp(0, run.len() as isize - 1) as usize];
+            let (p0, p1, p2, p3) = (q(i as isize - 1), q(i as isize), q(i as isize + 1), q(i as isize + 2));
+            path.curve_to(P::new(p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0), P::new(p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0), P::new(p2.0, p2.1));
+        }
+    };
+    let mut path = kurbo::BezPath::new();
+    if !st.is_empty() {
+        if func == "along" {
+            smooth(&mut path, &line(&heights[0]), true);
+        } else {
+            let (lo, hi) = (line(&heights[0]), line(&heights[1]));
+            smooth(&mut path, &hi, true);
+            let back: Vec<(f64, f64)> = lo.into_iter().rev().collect();
+            smooth(&mut path, &back, false);
+            path.close_path();
+        }
+    }
+    Ok(Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_bez(&path))))
+}
+
+/// `blur(xs, r)`: a series smoothed over about `r` samples either side
+/// (three box passes, near a Gaussian), its ends held: square pulses become
+/// bells. Keeps the series' unit.
+fn blur(args: &[Value]) -> Result<Value, EvalError> {
+    let [xs, r] = args else { return arity("blur", 2, args.len()) };
+    let (data, dim) = series_of("blur", xs)?;
+    let r = plain_number("blur", r)?.max(0.0);
+    charge(data.len())?;
+    let n = data.len();
+    let w = ((r / 3f64.sqrt()).round() as usize).max(if r > 0.0 { 1 } else { 0 });
+    let mut cur = data.to_vec();
+    for _ in 0..3 {
+        if w == 0 || n == 0 {
+            break;
+        }
+        let mut next = vec![0.0; n];
+        for (i, out) in next.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for k in -(w as isize)..=(w as isize) {
+                sum += cur[(i as isize + k).clamp(0, n as isize - 1) as usize];
+            }
+            *out = sum / (2 * w + 1) as f64;
+        }
+        cur = next;
+    }
+    Ok(Value::series(cur, dim))
 }
 
 /// `ease(curve, t)`: progress t (clamped to 0..1) shaped by an easing curve,
@@ -615,6 +758,7 @@ fn path_data(func: &str, args: &[Value]) -> Result<Value, EvalError> {
         "points" | "polygon" | "smooth" => 2,
         "circles" | "area" => 3,
         "arc" => 5,
+        "bezier" => 8,
         _ => 4,
     };
     if args.len() != need {
@@ -692,6 +836,17 @@ fn path_data(func: &str, args: &[Value]) -> Result<Value, EvalError> {
                     svg_arc(&mut path, at(mid), at(a0), r, false, sweep);
                 } else {
                     svg_arc(&mut path, at(a0), at(a1), r, span > std::f64::consts::PI, sweep);
+                }
+            }
+        }
+        // bezier(x0, y0, c1x, c1y, c2x, c2y, x1, y1): one cubic per element,
+        // a fiber's or a wire's route.
+        "bezier" => {
+            for i in 0..n {
+                let v: Vec<f64> = (0..8).map(|k| p[k].at(i)).collect();
+                if v.iter().all(|x| x.is_finite()) {
+                    path.move_to(P::new(v[0], v[1]));
+                    path.curve_to(P::new(v[2], v[3]), P::new(v[4], v[5]), P::new(v[6], v[7]));
                 }
             }
         }

@@ -1,0 +1,28 @@
+<!-- std:signal_fiber: a fiber that draws what travels in it. Its trace
+     remembers the input for `delay_s`; the profile (step.rs) is that
+     history laid along the fiber, newest at the input end, so a pulse
+     enters at `in` and moves to `out`. The signal is drawn on the fiber's
+     outer side along its normal (`along`), whatever the curve: a line, and
+     under it a fill of twelve stacked bands, each from a little further out,
+     so the fill is clearest at a crest and fades to the fiber. -->
+<definition name="signal fiber">
+  <port_spec id="$loss" name="loss_db_per_km" kind="value" dir="in" signal="0.5"/>
+  <port_spec id="$length" name="length_km" kind="value" dir="in" signal="2"/>
+  <port_spec id="$in" name="in" kind="optical_power" dir="in" signal="0 W"/>
+  <port_spec id="$delay" name="delay_s" kind="value" dir="in" signal="2"/>
+  <port_spec id="$scale" name="full_scale" kind="value" dir="in" signal="10 mW"/>
+  <port_spec id="$height" name="height" kind="value" dir="in" signal="60"/>
+  <trace id="$travel" name="travel" of="{= $in}" delay="{= $delay}" out="0 W"/>
+  <port_spec id="$out" name="out" kind="optical_power" dir="out" signal="{= ($delay > 0 ? $travel : $in) * pow(10, -$loss * $length / 10)}"/>
+  <template notation="free">
+    <empty id="$a" name="in" x="0" y="0" anchor.port="$in" anchor.follow="true"/>
+    <empty id="$b" name="out" x="300" y="0" anchor.port="$out" anchor.follow="true"/>
+    <let id="$route" name="route" value="{= with(ax = $a.transform2d.x, ay = $a.transform2d.y, bx = $b.transform2d.x, by = $b.transform2d.y, bezier(ax, ay, ax + (bx - ax) / 2, ay, bx - (bx - ax) / 2, by, bx, by))}"/>
+    <let id="$h" name="heights" value="{= kind($travel.trace.profile) == 'series' ? 5 + blur($travel.trace.profile / $scale, 5) * $height : 5}"/>
+    <path name="fiber" d="{= $route}" stroke.color="#d4ac5c" stroke.width="6" stroke.cap="butt"/>
+    <group id="$fill" name="signal fill" repeat.count="12">
+      <path name="band" d="{= along_band($route, min(5 + $fill.repeat.index * $height / 12, $h), $h)}" fill.color="#f2261a" fill.opacity="0.05"/>
+    </group>
+    <path name="signal" d="{= along($route, $h)}" stroke.color="#e8333a" stroke.width="2.5"/>
+  </template>
+</definition>

@@ -162,6 +162,7 @@ async function timeInteractions(page: Page) {
   let t = performance.now();
   await page.waitForTimeout(2000);
   report(`at rest, fit (zoom ${s.toFixed(3)})`, await timings(true), performance.now() - t);
+  if (process.env.RASTER_REPORT) console.log(`  chunks at rest: ${JSON.stringify(await page.evaluate(() => (window as any).__iron.call('render_inspector', ['viewer']))).slice(0, 1500)}`);
 
   // A drag the user's way: press, then the pointer moving every 16 ms for
   // `ms`, along `path(f)` (f from 0 to 1), in document coordinates.
@@ -199,6 +200,33 @@ async function timeInteractions(page: Page) {
     return { x: px + r * Math.cos(a), y: py + r * Math.sin(a) };
   };
   const V = 1650; // the 7-row variant's x offset
+  // PIXELS=1: tiles against live drawing, mid-drag and after it, as pairs
+  // screenshots/vc-<name>-raster.png and -live.png for raster-pixels.py.
+  if (process.env.PIXELS) {
+    const pair = async (name: string) => {
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${here}screenshots/vc-${name}-raster.png` });
+      await page.evaluate(() => (window as any).__iron.raster(false));
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${here}screenshots/vc-${name}-live.png` });
+      await page.evaluate(() => (window as any).__iron.raster(true));
+      await page.waitForTimeout(400);
+    };
+    const a = screen(V + 138.2858, 391.5);
+    await page.mouse.move(a.x, a.y);
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    for (let i = 1; i <= 20; i++) {
+      const p = screen(V + 80 + 100 * Math.cos(-0.9 - i * 0.05), 436 + 100 * Math.sin(-0.9 - i * 0.05));
+      await page.mouse.move(p.x, p.y);
+      await page.waitForTimeout(16);
+    }
+    await pair('mid-drag');
+    await page.mouse.up();
+    await pair('after-drag');
+    await page.keyboard.press('Meta+z');
+    console.log(`pixel pairs: screenshots/vc-*-{raster,live}.png; viewer at ${viewer.x},${viewer.y} ${viewer.width}x${viewer.height} css px`);
+  }
   // 7-row variant, pad 41 (column 1, row -1): via at its optimised (138.29, 391.5).
   await drag('variant: rotate and stretch a signal via', { x: V + 138.2858, y: 391.5 }, arc(V + 80, 436, 100, Math.atan2(391.5 - 436, 138.2858 - 80), -2.6), '#2w');
   // 7-row variant, the ground via beside pad 41 at (148, 475.41).

@@ -8,9 +8,11 @@
 //! - **Layerization.** A chunk is hot for [`HOT`] after its recording last
 //!   changes, and always when it cannot be baked (it draws a texture, a
 //!   filter, or a blend that reads the backdrop). A run of cold chunks is a
-//!   *group*, drawn from tiles; hot chunks draw live between groups. A view
-//!   whose cold content is cheap to encode ([`LIVE_OK`]) draws everything
-//!   live, as before.
+//!   *group*, drawn from tiles; a hot chunk stays in its group and draws
+//!   live only in the squares its changes touched. A view whose cold content
+//!   is cheap to encode ([`LIVE_OK_MS`], measured) draws everything live, as
+//!   before, but bakes its tiles while idle, so the first frame of a drag
+//!   or an animation draws from them.
 //! - **Tiles.** A group's pixels at one scale and sub-pixel phase ([`At`]),
 //!   cut into [`TILE`]-px squares of *bucket px* (list units × scale, plus
 //!   the phase) and kept on shared atlas pages. At rest the scale is the
@@ -73,22 +75,29 @@ const HOT: f64 = 0.5;
 /// Seconds after the view's scale last changed that it still counts as
 /// zooming: tiles are stretched, not rebaked.
 const ZOOM_SETTLE: f64 = 0.15;
-/// A view rasters once its cold visible content has more commands than
-/// this, about 4 ms of encode, and stops below [`LIVE_OFF`].
-const LIVE_OK: usize = 2000;
-const LIVE_OFF: usize = 1000;
+/// A view rasters once its cold visible content would take longer than
+/// this to encode, and stops below [`LIVE_OFF_MS`]. Measured, at the view's
+/// own rate per command ([`ViewState::us_per_cmd`]): a command costs from
+/// ~2 µs (a small shape, `wasm-bench`) to ~40 µs (a dashed circle) and ~6×
+/// that in a `dev-opt` build, so a count of commands said little.
+const LIVE_OK_MS: f64 = 2.0;
+const LIVE_OFF_MS: f64 = 1.0;
+/// Commands a build must have drawn live to measure its view's rate.
+const RATE_MIN_CMDS: u32 = 100;
 /// A group whose visible content costs less (in [`cost`] units) is cheaper
 /// drawn live.
 const MIN_GROUP: usize = 64;
 /// A view whose content keeps changing (a visible chunk that changed on
-/// [`ANIMATED_FRAMES`] rendered frames in a row: a clip playing, a producer)
-/// re-encodes its still content every frame, so it rasters once that
-/// content costs more than this, about 1 ms of encode a frame, and stops
-/// below [`ANIMATED_OFF`] (render-cache.md §10, phase 3). One edit is not
-/// that: its bakes would be dropped half a second later.
-const ANIMATED_OK: usize = 256;
-const ANIMATED_OFF: usize = 128;
-const ANIMATED_FRAMES: u32 = 4;
+/// [`ANIMATED_FRAMES`] rendered frames, each within [`ANIMATED_GAP`] of the
+/// last: a drag, a clip playing, a producer) re-encodes its still content
+/// every frame, so it rasters once that content costs more than this to
+/// encode, and stops below [`ANIMATED_OFF_MS`] (render-cache.md §10, phase
+/// 3). One edit is not that. Counted in time, not consecutive frames: a
+/// pointer that moves every other frame is still a drag.
+const ANIMATED_OK_MS: f64 = 0.5;
+const ANIMATED_OFF_MS: f64 = 0.25;
+const ANIMATED_FRAMES: u32 = 3;
+const ANIMATED_GAP: f64 = 0.25;
 /// Milliseconds of baking a frame may spend on work nothing waits for:
 /// prefetch, a grouping change, a stretched square's sharper tile. A tile
 /// whose estimate alone is over it bakes only in a frame where its view is
@@ -226,6 +235,8 @@ pub(super) struct Built {
     pub culled: u32,
     /// Of the build's time, what went into baking tiles.
     pub bake_ms: f32,
+    /// Commands it encoded live into the view's scene, not into tiles.
+    pub live_cmds: u32,
 }
 
 type ViewKey = Option<Entity>;
@@ -415,14 +426,22 @@ struct ChunkState {
     bakeable: bool,
     /// What encoding it costs, roughly in commands ([`cost`]).
     cost: usize,
-    /// On how many rendered frames in a row it has changed, and the last.
+    /// On how many rendered frames it has changed, each within
+    /// [`ANIMATED_GAP`] of the one before.
     streak: u32,
-    changed_frame: u64,
+    /// What its changes have touched since it last turned hot, in its own
+    /// space: where its group draws it live (`draw_group`).
+    region: Rect,
 }
 
 #[derive(Default)]
 struct ViewState {
     rastering: bool,
+    /// Its live encode's measured cost, µs a command; `None` before a
+    /// build drew enough live to tell.
+    us_per_cmd: Option<f64>,
+    /// Groups baked while idle for when it rasters (`draw_view`).
+    prebaked: Vec<u64>,
     /// The groups this view drew last, by id.
     groups: Vec<u64>,
     /// Groups it wants but does not draw yet: baking until they cover it.
@@ -453,8 +472,6 @@ pub(super) struct Raster {
     /// Bake time left this frame, and whether anything baked yet.
     bake_left: f32,
     baked_frame: u32,
-    /// Rendered frames so far ([`ChunkState::streak`]).
-    frame: u64,
     /// The view being built changed nothing but its raster work.
     idle: bool,
     /// Measured bake cost per command emitted, in µs: how a tile's cost is
@@ -489,7 +506,6 @@ impl Raster {
             views: HashMap::default(),
             bake_left: BAKE_MS,
             baked_frame: 0,
-            frame: 0,
             idle: false,
             us_per_cmd: 2.0,
             last_bake_cmds: 0,
@@ -509,7 +525,6 @@ impl Raster {
         self.now = self.origin.elapsed().as_secs_f64();
         self.bake_left = BAKE_MS;
         self.baked_frame = 0;
-        self.frame += 1;
         // A lower budget gives up the pages over it, and their tiles.
         self.max_pages = (BUDGET.load(Ordering::Relaxed) / PAGE_BYTES).max(1) as usize;
         if self.pages.len() > self.max_pages {
@@ -540,18 +555,22 @@ impl Raster {
             match self.chunks.get_mut(&key) {
                 Some(c) if Arc::ptr_eq(&c.list, list) => {}
                 Some(c) => {
-                    if let Some(d) = changed_bounds(&c.list, list) {
+                    let d = changed_bounds(&c.list, list);
+                    if let Some(d) = d {
                         damaged.push((key, d));
                     }
+                    let d = d.unwrap_or_else(|| list.bounds().unwrap_or(Rect::ZERO));
+                    let running = self.now - c.changed_at <= ANIMATED_GAP;
+                    c.streak = if running { c.streak + 1 } else { 1 };
+                    c.region = if self.now - c.changed_at < HOT { c.region.union(d) } else { d };
                     c.list = list.clone();
-                    c.streak = if c.changed_frame + 1 == self.frame { c.streak + 1 } else { 1 };
-                    c.changed_frame = self.frame;
                     c.changed_at = self.now;
                     c.bakeable = bakeable(list);
                     c.cost = cost(list);
                 }
                 None => {
-                    self.chunks.insert(key, ChunkState { list: list.clone(), changed_at: self.now, bakeable: bakeable(list), cost: cost(list), streak: 1, changed_frame: self.frame });
+                    let region = list.bounds().unwrap_or(Rect::ZERO);
+                    self.chunks.insert(key, ChunkState { list: list.clone(), changed_at: self.now, bakeable: bakeable(list), cost: cost(list), streak: 1, region });
                 }
             }
         }
@@ -599,12 +618,14 @@ impl Raster {
     #[allow(clippy::too_many_arguments)]
     pub fn draw_view(&mut self, key: ViewKey, items: &[Item<'_>], viewport: Rect, idle: bool, device: &wgpu::Device, scene: &mut Scene, pages: &mut Vec<u16>, emit: &mut Emit<'_>) -> Built {
         let now = self.now;
+        let started = Instant::now();
         self.idle = idle;
         let mut built = Built::default();
         let mut vs = self.views.remove(&key).unwrap_or_default();
         vs.pending = false;
         vs.picture.clear();
         vs.parts.clear();
+        vs.prebaked.clear();
 
         // Runs of cacheable layers that share one pan-and-zoom placement.
         let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
@@ -655,7 +676,6 @@ impl Raster {
         let visible = |it: &Item<'_>| it.list.bounds().map(|b| !it.base.transform_rect_bbox(b).intersect(viewport).is_zero_area()).unwrap_or(false);
         let mut desired: Vec<std::ops::Range<usize>> = Vec::new();
         let mut cold_cmds = 0_usize;
-        let mut cold_cost = 0_usize;
         let mut hot_soon = false;
         let mut animated = false;
         // How often each chunk appears: an instance run equal instances share
@@ -684,27 +704,60 @@ impl Raster {
                     if weight * shared >= MIN_GROUP {
                         desired.push(s..i);
                         cold_cmds += cmds;
-                        cold_cost += weight;
                     }
                     (cmds, weight) = (0, 0);
                 }
             }
         }
+        // What the still content would cost to encode, at this view's
+        // measured rate (the bakes' until it has one).
+        let cold_ms = cold_cmds as f64 * vs.us_per_cmd.unwrap_or(self.us_per_cmd) / 1000.0;
+        // Groups baked ahead have every visible tile: a change can draw
+        // from them on its first frame.
+        let motionless = desired.iter().all(|r| !motion_at(r.start).any());
+        let worth = self.enabled && motionless && !desired.is_empty() && cold_ms > ANIMATED_OK_MS;
+        let ready = worth && desired.iter().all(|r| {
+            let id = self.group_id(&items[r.clone()]);
+            self.missing(id, &items[r.clone()], viewport, Motion::default()) == 0
+        });
         // A view whose content keeps changing pays for its still content
         // every frame, so it rasters at a much smaller size.
         if vs.rastering {
-            vs.rastering = cold_cmds >= LIVE_OFF || (animated && cold_cost >= ANIMATED_OFF);
+            vs.rastering = cold_ms >= LIVE_OFF_MS || (animated && cold_ms >= ANIMATED_OFF_MS) || (hot_soon && ready);
         } else {
-            vs.rastering = cold_cmds > LIVE_OK || (animated && cold_cost > ANIMATED_OK);
+            vs.rastering = cold_ms > LIVE_OK_MS || (animated && cold_ms > ANIMATED_OK_MS) || (hot_soon && ready);
         }
         if !self.enabled {
             vs.rastering = false;
             vs.groups.clear();
         }
+        // Drawn live but worth tiles once it animates: bake them while idle,
+        // so the first frame of a drag draws from them instead of encoding
+        // everything and then baking at once.
+        if !vs.rastering && worth && !ready {
+            let before = self.totals.baked;
+            for r in &desired {
+                let members = &items[r.clone()];
+                let id = self.group_id(members);
+                vs.prebaked.push(id);
+                if idle {
+                    let base = members[0].base;
+                    let at = exact(base);
+                    self.groups.get_mut(&id).expect("made above").tilings.entry(at.key()).or_insert_with(|| Tiling { at, tiles: HashMap::default() });
+                    self.bake_within_budget(id, at, squares(members, base, at, viewport), members, device, emit, &mut built);
+                }
+            }
+            // Again next frame while it gets somewhere: a full atlas stops it.
+            vs.pending |= !idle || self.totals.baked > before;
+        } else if !vs.rastering && ready {
+            for r in &desired {
+                vs.prebaked.push(self.group_id(&items[r.clone()]));
+            }
+        }
         if !vs.rastering {
             desired.clear();
         }
-        vs.pending |= hot_soon && (vs.rastering || cold_cmds > LIVE_OFF);
+        vs.pending |= hot_soon && (vs.rastering || cold_ms > LIVE_OFF_MS);
 
         // The plan: desired groups that are ready, or that replace nothing;
         // otherwise the groups drawn last time, while they still fit.
@@ -751,7 +804,9 @@ impl Raster {
             }
             let it = &items[i];
             if visible(it) {
-                built.emitted += emit(scene, it.list, it.base, viewport);
+                let n = emit(scene, it.list, it.base, viewport);
+                built.emitted += n;
+                built.live_cmds += n;
             } else if it.list.bounds().is_some() {
                 built.culled += 1;
             }
@@ -773,6 +828,12 @@ impl Raster {
             self.bake_within_budget(*id, at, squares(members, base, at, viewport), members, device, emit, &mut built);
         }
 
+        // This build's live encode, for the view's rate: its time less the
+        // bakes', over the commands it drew live.
+        if built.live_cmds >= RATE_MIN_CMDS {
+            let us = (started.elapsed().as_secs_f64() * 1000.0 - built.bake_ms as f64).max(0.0) * 1000.0 / built.live_cmds as f64;
+            vs.us_per_cmd = Some(vs.us_per_cmd.map_or(us, |r| r * 0.7 + us * 0.3));
+        }
         // Groups no view draws or wants any more give their tiles back.
         self.views.insert(key, vs);
         self.collect();
@@ -841,12 +902,15 @@ impl Raster {
         id
     }
 
-    /// Draw one group. Squares no hot member touches draw from the group's
-    /// own tiles. Squares a hot member touches are split: the cold runs
-    /// between hot members draw from tiles of their own (baked only for
-    /// those squares), with each hot member live in between, in order. So
-    /// a dragged shape costs its own encode and the bakes under it, not a
-    /// rebake of everything above and below it.
+    /// Draw one group. Squares no hot member's changes touched draw from
+    /// the group's own tiles: what a hot member draws there is as it was
+    /// when they were baked (a change drops the tiles under it, `damage`).
+    /// Squares its changes touched are split: the cold runs between hot
+    /// members draw from tiles of their own (baked only for those squares),
+    /// with each hot member live in between, in order, clipped to them. So
+    /// a dragged shape costs its own encode where it moved and the bakes
+    /// under it, not its whole chunk's nor a rebake of everything above and
+    /// below it.
     #[allow(clippy::too_many_arguments)]
     fn draw_group(&mut self, id: u64, members: &[Item<'_>], viewport: Rect, motion: Motion, wanted: bool, device: &wgpu::Device, scene: &mut Scene, pages: &mut Vec<u16>, emit: &mut Emit<'_>, vs: &mut ViewState, built: &mut Built) -> u32 {
         let now = self.now;
@@ -858,15 +922,28 @@ impl Raster {
         let todo = squares(members, base, at, viewport);
         let hot: Vec<usize> = (0..members.len()).filter(|&i| members[i].cache.and_then(|k| self.chunks.get(&k)).is_some_and(|c| now - c.changed_at < HOT)).collect();
         let pad = (GUTTER as f64 + 2.0) / at.scale();
-        let hot_bounds: Vec<Rect> = hot.iter().filter_map(|&i| members[i].list.bounds()).collect();
+        let hot_bounds: Vec<Rect> = hot.iter().filter_map(|&i| members[i].cache.and_then(|k| self.chunks.get(&k)).map(|c| c.region)).collect();
+        // Closed overlap: a changed vertical line's region has no width.
+        let meets = |a: &Rect, b: &Rect| a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
         let (split, whole): (Vec<(i32, i32)>, Vec<(i32, i32)>) = todo.iter().partition(|&&t| {
             let r = at.tile_rect(t).inflate(pad, pad);
-            hot_bounds.iter().any(|b| !b.intersect(r).is_zero_area())
+            hot_bounds.iter().any(|b| meets(b, &r))
         });
         let mut picture: Vec<(Rect, SquareKind)> = Vec::new();
         let mut drawn = self.draw_squares(id, members, at, &whole, viewport, wanted, motion.any(), device, scene, pages, emit, vs, built, &mut picture);
         if !split.is_empty() {
             vs.pending = true;
+            let to_scene = at.to_scene(base);
+            // Hot members draw live only here: elsewhere the tiles hold them.
+            let mut clip = BezPath::new();
+            let mut cull = Rect::ZERO;
+            for &t in &split {
+                let r = device_rect(to_scene, t).intersect(viewport);
+                if !r.is_zero_area() {
+                    clip.extend(r.path_elements(0.1));
+                    cull = if cull.is_zero_area() { r } else { cull.union(r) };
+                }
+            }
             let mut from = 0;
             for &h in hot.iter().chain(std::iter::once(&members.len())) {
                 if from < h {
@@ -875,15 +952,19 @@ impl Raster {
                     vs.parts.push(pid);
                     drawn += self.draw_squares(pid, part, at, &split, viewport, wanted, motion.any(), device, scene, pages, emit, vs, built, &mut Vec::new());
                 }
-                if h < members.len() {
+                if h < members.len() && !cull.is_zero_area() {
                     let m = &members[h];
-                    if m.list.bounds().is_some_and(|b| !m.base.transform_rect_bbox(b).intersect(viewport).is_zero_area()) {
-                        drawn += emit(scene, m.list, m.base, viewport);
+                    if m.list.bounds().is_some_and(|b| !m.base.transform_rect_bbox(b).intersect(cull).is_zero_area()) {
+                        scene.reset_transform();
+                        scene.push_clip_path(&clip);
+                        let n = emit(scene, m.list, m.base, cull);
+                        scene.pop_clip();
+                        drawn += n;
+                        built.live_cmds += n;
                     }
                 }
                 from = h + 1;
             }
-            let to_scene = at.to_scene(base);
             picture.extend(split.iter().map(|&t| (device_rect(to_scene, t), SquareKind::Split)));
         }
         // Spare budget prefetches a ring of one tile just outside the view.
@@ -983,7 +1064,9 @@ impl Raster {
             scene.push_clip_path(&clip);
             for m in members {
                 if m.list.bounds().is_some_and(|b| !m.base.transform_rect_bbox(b).intersect(cull).is_zero_area()) {
-                    drawn += emit(scene, m.list, m.base, cull);
+                    let n = emit(scene, m.list, m.base, cull);
+                    drawn += n;
+                    built.live_cmds += n;
                 }
             }
             scene.pop_clip();
@@ -1150,7 +1233,7 @@ impl Raster {
     fn collect(&mut self) {
         let mut keep: HashSet<u64> = HashSet::default();
         for v in self.views.values() {
-            keep.extend(v.groups.iter().chain(&v.wanted).chain(&v.parts).copied());
+            keep.extend(v.groups.iter().chain(&v.wanted).chain(&v.parts).chain(&v.prebaked).copied());
         }
         let gone: Vec<u64> = self.groups.keys().copied().filter(|id| !keep.contains(id)).collect();
         for id in gone {

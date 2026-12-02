@@ -612,7 +612,11 @@ impl Reader<'_> {
                 c[3] *= r.num("fill.opacity", 1.0);
                 c
             });
-            let stroke = r.color("stroke.color").map(|c| (c, stroke_style(store, id)));
+            // A stroke with no width or no alpha draws nothing, but would
+            // still cost its outline (a dash pattern's dashes, each one
+            // stroked): ~40 µs a dashed circle (the vias chat's pad halos,
+            // run-iron SKILL.md).
+            let stroke = r.color("stroke.color").filter(|c| c[3] > 0.0).map(|c| (c, stroke_style(store, id))).filter(|(_, s)| s.width > 0.0 && s.width.is_finite());
             let shadow = r.color("shadow.color").map(|color| Shadow2d { color, dx: r.num("shadow.dx", 0.0), dy: r.num("shadow.dy", 4.0), std_dev: r.num("shadow.blur", 4.0).max(0.0) * 0.5 });
             Doc2d { shape, fill, stroke, shadow }
         }

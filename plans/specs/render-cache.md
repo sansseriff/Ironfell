@@ -588,3 +588,41 @@ later edit to the new target can then miss that home.
 §6's exit is met: two live chunks that change on their own each re-record only
 themselves. The view still encodes every live chunk each frame, with the still
 content drawn from tiles.
+
+**Phase 4 (2026-12-02): medium documents.** The vias chat (run-iron SKILL.md, "The vias
+chat"): 1,469 commands, two figures of repeats driven by formulas, a via dragged at a
+time. At `dev-opt`, WebGPU, 1680×1000@2, a drag ran at ~51 fps with p95 frames of
+38–44 ms and a pan at ~40 fps. Five causes, each fixed:
+
+1. **One chunk.** At `CHUNK_MAX` = 2,000 the whole drawing (1,970) was one chunk: the
+   first changed frames drew everything live, and once the via was hot the cut that
+   gave it a chunk of its own regrouped the view, a rebake of everything visible.
+   `CHUNK_MAX` is now 256, and a hot node is cut apart only from a chunk over it (a
+   big clipped group, drawn whole); within it the chunk stays and draws live where it
+   changed (point 3). The host test for the cut now uses a group over 256, and a new
+   one checks a small chunk is left whole.
+2. **Thresholds counted commands.** A command cost 2–40 µs (a zero-width dashed
+   circle the most; such strokes are now skipped in `materialize`), and ~6× that at
+   `dev-opt`, so 1,469 commands were under `LIVE_OK` while encoding for 29 ms. Each
+   view now measures its live encode, µs a command, and the thresholds are times:
+   `LIVE_OK_MS` 2 (off below 1), `ANIMATED_OK_MS` 0.5 (off below 0.25). A slow build or
+   machine rasters sooner.
+3. **A hot chunk drew live over its whole bounds.** It now draws live, clipped, only
+   in the squares its changes touched since it turned hot (`ChunkState::region`); the
+   group's tiles hold it elsewhere, since a change drops the tiles under it.
+4. **Animation was consecutive rendered frames.** A pointer moving every other frame
+   reset the streak, so the view never counted as animated and encoded everything on
+   every changed frame. Now 3 changes, each within 0.25 s of the last.
+5. **Nothing was baked while idle.** A view under `LIVE_OK_MS` but over
+   `ANIMATED_OK_MS` now bakes its groups' visible tiles in idle frames (`prebaked`,
+   within `BAKE_MS`), and draws from them on a change's first frame.
+
+| `dev-opt`, webgpu, 2× | drag a via: fps, frame p95 / max | pan |
+|---|---|---|
+| Before | 51, 38–44 / 55–69 ms | 40 fps, encode 33–37 ms |
+| After | 60, 5–7 / 8–17 ms | 60 fps, frame p95 3.5–5.4 ms |
+
+At `wasm-bench` the drag's frame p95 went from 12.2 to 3.7–4.0 ms. Tiles against
+live drawing, mid-drag and after (`vias-chat.ts PIXELS=1`, `raster-pixels.py`):
+worst 1 and 2 levels.
+

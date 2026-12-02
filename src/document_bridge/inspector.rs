@@ -160,10 +160,13 @@ pub fn info(world: &World, panel: &str) -> serde_json::Value {
     let now = world.get_resource::<Time>().map_or(0.0, |t| t.elapsed_secs_f64());
     let seen = watched.map(|w| w.affine().inverse().transform_rect_bbox(w.rect.to_kurbo()));
     let (mut count, mut nodes, mut visible, mut recent, mut largest) = (0, 0, 0, 0, 0);
+    // Each chunk in painter order: its first root, how many roots, its cost.
+    let mut list: Vec<String> = Vec::new();
     for home in panel_homes(view) {
         let Some(part) = chunks.homes.get(&home) else { continue };
         for chunk in &part.chunks {
             count += 1;
+            list.push(format!("{}{} {}", chunk.roots.first().map(|r| r.to_string()).unwrap_or_default(), if chunk.roots.len() > 1 { format!("+{}", chunk.roots.len() - 1) } else { String::new() }, chunk.cost));
             nodes += chunk.nodes;
             largest = largest.max(chunk.cost);
             let bounds = chunk.bounds();
@@ -217,6 +220,8 @@ pub fn info(world: &World, panel: &str) -> serde_json::Value {
         "visible": visible,
         "nodes": nodes,
         "largest": largest,
+        "list": list,
+        "hot": chunks.hot_nodes(),
         "recent": recent,
         "commands": perf.get("commands"),
         "culled": perf.get("culled"),

@@ -1,0 +1,344 @@
+[
+ {
+  "kind": "agent",
+  "label": "turn 1: draw the pad array",
+  "pad": "#4",
+  "xml": "<edit>\n  <rect in=\"#1\" name=\"cable background\" x=\"0\" y=\"0\" w=\"1340\" h=\"1130\" fill.color=\"#e9e6e1\"/>\n  <let in=\"#1\" id=\"$cells\" name=\"lattice cells\" value=\"{= filter(map(range(0, 160, 1), i => record(id: i, c: i % 20 - 1, r: floor(i / 20) - 2)), p => (p.c + p.r + 10) % 2 == 0)}\"/>\n  <let in=\"#1\" id=\"$gnd\" name=\"ground pads\" value=\"{= map(filter($cells, p => !(with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3))), p => record(id: p.id, x: 80 + 68 * p.c, y: 436 + 118 * p.r))}\"/>\n  <let in=\"#1\" id=\"$sig\" name=\"signal pads\" value=\"{= map(filter($cells, p => with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => with(k = floor(p.c / 3), rr = p.r - k % 2, x = 80 + 68 * p.c, y = 436 + 118 * p.r, isnew = 0 > rr, record(id: p.id, x: x, y: y, isnew: isnew, label: isnew ? '' : fmt(24 + 3 * k + (rr == 4 ? 0 : (rr == 0 ? 1 : 2)), 0), vx: isnew ? x : (rr == 2 ? x + 68 : (rr == 4 ? x - 68 : x)), vy: isnew ? y : (rr == 0 ? y - 78 : y - 37))))}\"/>\n  <let in=\"#1\" id=\"$wired\" name=\"wired signals\" value=\"{= filter($sig, s => !s.isnew)}\"/>\n  <group in=\"#1\" id=\"$g\" name=\"ground pads\" repeat.each=\"{= $gnd}\">\n    <ellipse x=\"{= $g.repeat.item.x}\" y=\"{= $g.repeat.item.y}\" rx=\"36\" ry=\"36\" fill.color=\"#3f3f3f\"/>\n  </group>\n  <group in=\"#1\" id=\"$y\" name=\"ground vias\" repeat.each=\"{= $sig}\">\n    <ellipse x=\"{= $y.repeat.item.x}\" y=\"{= $y.repeat.item.y + 79}\" rx=\"28\" ry=\"28\" fill.color=\"#f2b531\" stroke.color=\"#1a1a1a\" stroke.width=\"2.5\"/>\n    <ellipse x=\"{= $y.repeat.item.x}\" y=\"{= $y.repeat.item.y + 79}\" rx=\"7\" ry=\"7\" fill.color=\"#ffffff\"/>\n  </group>\n  <group in=\"#1\" id=\"$s\" name=\"signal pads\" repeat.each=\"{= $sig}\">\n    <path name=\"neck halo\" d=\"{= line($s.repeat.item.x, $s.repeat.item.y, $s.repeat.item.vx, $s.repeat.item.vy)}\" stroke.color=\"#ffffff\" stroke.width=\"30\" stroke.cap=\"round\"/>\n    <ellipse name=\"pad halo\" x=\"{= $s.repeat.item.x}\" y=\"{= $s.repeat.item.y}\" rx=\"45\" ry=\"45\" fill.color=\"#ffffff\" stroke.color=\"#cc3449\" stroke.width=\"{= $s.repeat.item.isnew ? 2 : 0}\" stroke.dash=\"5 4\"/>\n    <ellipse name=\"via halo\" x=\"{= $s.repeat.item.vx}\" y=\"{= $s.repeat.item.vy}\" rx=\"21\" ry=\"21\" fill.color=\"#ffffff\"/>\n    <path name=\"neck\" d=\"{= line($s.repeat.item.x, $s.repeat.item.y, $s.repeat.item.vx, $s.repeat.item.vy)}\" stroke.color=\"#cc3449\" stroke.width=\"9\" stroke.cap=\"round\"/>\n    <ellipse name=\"pad\" x=\"{= $s.repeat.item.x}\" y=\"{= $s.repeat.item.y}\" rx=\"35\" ry=\"35\" fill.color=\"#cc3449\"/>\n    <text name=\"label\" x=\"{= $s.repeat.item.x - 30}\" y=\"{= $s.repeat.item.y - 14}\" w=\"60\" h=\"28\" sizing=\"fixed\" content=\"{= $s.repeat.item.label}\" font.size=\"22\" font.align=\"center\" font.valign=\"middle\" fill.color=\"#ffffff\"/>\n  </group>\n  <group in=\"#1\" id=\"$t\" name=\"striplines\" repeat.each=\"{= $wired}\">\n    <path d=\"{= with(s = $t.repeat.item, tx = 624 + (s.vx - 624) * 0.97, line(s.vx, s.vy, s.vx, 120) + line(s.vx, 120, tx, 20))}\" stroke.color=\"#3b6fc4\" stroke.width=\"2\"/>\n  </group>\n  <group in=\"#1\" id=\"$v\" name=\"signal vias\" repeat.each=\"{= $wired}\">\n    <ellipse x=\"{= $v.repeat.item.vx}\" y=\"{= $v.repeat.item.vy}\" rx=\"13\" ry=\"13\" fill.color=\"#f2b531\" stroke.color=\"#cc3449\" stroke.width=\"3\"/>\n    <ellipse x=\"{= $v.repeat.item.vx}\" y=\"{= $v.repeat.item.vy}\" rx=\"4\" ry=\"4\" fill.color=\"#ffffff\"/>\n  </group>\n  <text in=\"#1\" name=\"legend\" x=\"20\" y=\"1090\" content=\"Top two rows (dashed halos): new signal/ground positions, not yet connected\" font.size=\"18\" fill.color=\"@ink-2\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 1: fix the lattice",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#5\" value=\"{= filter(map(range(0, 159, 160), i => with(j = round(i), record(id: j, c: j % 20 - 1, r: floor(j / 20) - 2))), p => (p.c + p.r + 10) % 2 == 0)}\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 1: enlarge the background",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#4\" w=\"1400\" h=\"1200\"/>\n  <set id=\"#Q\" y=\"1160\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 2: two more rows",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#5\" value=\"{= filter(map(range(0, 199, 200), i => with(j = round(i), record(id: j, c: j % 20 - 1, r: floor(j / 20) - 4))), p => (p.c + p.r + 10) % 2 == 0)}\"/>\n  <set id=\"#6\" value=\"{= map(filter(#5.let.value, p => !with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => record(id: p.id, x: 80 + 68 * p.c, y: 672 + 118 * p.r))}\"/>\n  <set id=\"#7\" value=\"{= map(filter(#5.let.value, p => with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => with(k = floor(p.c / 3), rr = p.r - k % 2, x = 80 + 68 * p.c, y = 672 + 118 * p.r, isnew = 0 > rr, record(id: p.id, x: x, y: y, isnew: isnew, label: isnew ? '' : fmt(24 + 3 * k + (rr == 4 ? 0 : rr == 0 ? 1 : 2), 0), vx: isnew ? x : rr == 2 ? x + 68 : rr == 4 ? x - 68 : x, vy: isnew ? y : rr == 0 ? y - 78 : y - 37)))}\"/>\n  <set id=\"#4\" h=\"1440\"/>\n  <set id=\"#Q\" y=\"1400\" content=\"Top four rows (dashed halos): new signal/ground positions, not yet connected\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 3: draggable ground vias",
+  "pad": "#k",
+  "xml": "<edit>\n  <group in=\"#B\" id=\"$g\" name=\"draggable via\">\n    <let id=\"$dx\" name=\"dx\" value=\"0\"/>\n    <let id=\"$dy\" name=\"dy\" value=\"0\"/>\n    <on id=\"$o\" name=\"move ground via\" event=\"drag\">\n      <set write.target=\"$dx\" write.to=\"{= $dx + $o.on.dx}\"/>\n      <set write.target=\"$dy\" write.to=\"{= $dy + $o.on.dy}\"/>\n    </on>\n  </group>\n  <reparent id=\"#C\" in=\"$g\"/>\n  <reparent id=\"#D\" in=\"$g\"/>\n  <set id=\"#C\" x=\"{= #B.repeat.item.x + $dx}\" y=\"{= #B.repeat.item.y + 79 + $dy}\"/>\n  <set id=\"#D\" x=\"{= #B.repeat.item.x + $dx}\" y=\"{= #B.repeat.item.y + 79 + $dy}\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#u",
+  "xml": "<edit>\n<set id=\"#B/~121/l\" value=\"73.2461\"/>\n<set id=\"#B/~121/m\" value=\"111.475\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: red line",
+  "pad": "#y",
+  "xml": "<edit>\n<path in=\"#1\" name=\"path\" x=\"-54.1617\" y=\"95.1986\" d=\"M 0 0 C 90.8255 -33.4432 146.134 -67.8652 231.455 -27.2913 C 316.776 13.2826 266.125 79.3112 390.42 18.203 C 514.715 -42.9052 516.494 -73.0172 611.229 -45.8101 C 705.965 -18.603 682.346 53.9196 795.932 0 C 909.518 -53.9196 904.676 -96.409 970.231 -65.5339 C 1035.79 -34.6588 1050.83 -3.93635 1117.42 0 C 1184.01 3.93635 1144.37 26.2967 1269.56 -27.2913 C 1394.75 -80.8793 1318.21 -124.758 1449.68 -53.0776\" stroke.color=\"#ff0000ff\" stroke.width=\"23.66\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 4: straight traces, rotatable vias",
+  "pad": "#19",
+  "xml": "<edit>\n  <let in=\"#E\" id=\"$base\" name=\"via base angle\" first=\"true\" value=\"{= with(s = #E.repeat.item, atan2(s.vy - s.y, s.vx - s.x))}\"/>\n  <let in=\"#E\" id=\"$rot\" name=\"via rotation\" after=\"$base\" value=\"0\"/>\n  <let in=\"#E\" id=\"$px\" name=\"via x\" after=\"$rot\" value=\"{= with(s = #E.repeat.item, s.x + hypot(s.vx - s.x, s.vy - s.y) * cos($base + $rot))}\"/>\n  <let in=\"#E\" id=\"$py\" name=\"via y\" after=\"$px\" value=\"{= with(s = #E.repeat.item, s.y + hypot(s.vx - s.x, s.vy - s.y) * sin($base + $rot))}\"/>\n  <group in=\"#E\" id=\"$w\" name=\"wired\" when.is=\"{= !#E.repeat.item.isnew}\">\n    <path name=\"stripline\" d=\"{= line($px, $py, $px, 120)}\" stroke.color=\"#3b6fc4\" stroke.width=\"2\"/>\n    <group id=\"$vg\" name=\"rotatable via\">\n      <ellipse name=\"signal via\" x=\"{= $px}\" y=\"{= $py}\" rx=\"13\" ry=\"13\" fill.color=\"#f2b531\" stroke.color=\"#cc3449\" stroke.width=\"3\"/>\n      <ellipse name=\"via dot\" x=\"{= $px}\" y=\"{= $py}\" rx=\"4\" ry=\"4\" fill.color=\"#ffffff\"/>\n      <on id=\"$o\" name=\"rotate signal via\" event=\"drag\" write.target=\"$rot\" write.to=\"{= atan2($o.on.y - #E.repeat.item.y, $o.on.x - #E.repeat.item.x) - $base}\"/>\n    </group>\n  </group>\n  <set id=\"#F\" d=\"{= line(#E.repeat.item.x, #E.repeat.item.y, $px, $py)}\"/>\n  <set id=\"#H\" x=\"{= $px}\" y=\"{= $py}\"/>\n  <set id=\"#I\" d=\"{= line(#E.repeat.item.x, #E.repeat.item.y, $px, $py)}\"/>\n  <delete id=\"#L\"/>\n  <delete id=\"#N\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#1O",
+  "xml": "<edit>\n<set id=\"#E/~161/1D\" x=\"-123.843\"/>\n<set id=\"#E/~161/1D\" y=\"-2.27055\"/>\n<set id=\"#E/~161/1D\" rot=\"0\"/>\n<set id=\"#E/~161/1D\" sx=\"1\"/>\n<set id=\"#E/~161/1D\" sy=\"1\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 5: drop the stray move, test rotation",
+  "pad": "#1T",
+  "xml": "<edit>\n  <delete id=\"#1O\"/>\n  <delete id=\"#1P\"/>\n  <delete id=\"#1Q\"/>\n  <delete id=\"#1R\"/>\n  <delete id=\"#1S\"/>\n  <reparent id=\"#1I\" in=\"#1D\"/>\n  <set id=\"#E/~161/1A\" value=\"0.5\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 5: drop the test rotation",
+  "pad": null,
+  "xml": "<edit>\n  <delete id=\"#1T\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#1U",
+  "xml": "<edit>\n<set id=\"#E/~161/1A\" value=\"-0.483914\"/>\n<set id=\"#E/~121/1A\" value=\"-1.87271\"/>\n<set id=\"#E/~81/1A\" value=\"-0.424893\"/>\n<set id=\"#B/~41/l\" value=\"69.9127\"/>\n<set id=\"#B/~41/m\" value=\"-36.4543\"/>\n<set id=\"#B/~1/l\" value=\"67.486\"/>\n<set id=\"#B/~1/m\" value=\"-36.8193\"/>\n<set id=\"#E/~184/1A\" value=\"-0.288653\"/>\n<set id=\"#E/~104/1A\" value=\"-0.792956\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: widen the background",
+  "pad": null,
+  "xml": "<edit>\n<set id=\"#4\" x=\"-76.4289\" w=\"1567.29\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 6: wire the new pads",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#7\" value=\"{= map(filter(#5.let.value, p => with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => with(k = floor(p.c / 3), rr = p.r - k % 2, x = 80 + 68 * p.c, y = 672 + 118 * p.r, isnew = 0 > rr, record(id: p.id, x: x, y: y, isnew: isnew, label: isnew ? '' : fmt(24 + 3 * k + (rr == 4 ? 0 : rr == 0 ? 1 : 2), 0), vx: (isnew || rr == 2) ? x + 68 : rr == 4 ? x - 68 : x, vy: rr == 0 ? y - 78 : y - 37)))}\"/>\n  <set id=\"#1D\" is=\"true\"/>\n  <set id=\"#Q\" content=\"Top four rows (dashed halos): new signal pads, vias rotatable by drag\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drags",
+  "pad": null,
+  "xml": "<edit>\n<set id=\"#E/~161/1A\" value=\"-0.0817643\"/>\n<set id=\"#E/~121/1A\" value=\"-1.72562\"/>\n<set id=\"#E/~81/1A\" value=\"-0.244753\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#1d",
+  "xml": "<edit>\n<set id=\"#E/~41/1A\" value=\"-0.943535\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#1n",
+  "xml": "<edit>\n<set id=\"#E/~1/1A\" value=\"-0.3979\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: delete the red line",
+  "pad": null,
+  "xml": "<edit>\n<delete id=\"#y\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 7: adjustable neck length",
+  "pad": "#1p",
+  "xml": "<edit>\n  <let in=\"#E\" id=\"$bl\" name=\"via base length\" after=\"#1A\" value=\"{= with(s = #E.repeat.item, hypot(s.vx - s.x, s.vy - s.y))}\"/>\n  <let in=\"#E\" id=\"$lo\" name=\"via length offset\" after=\"$bl\" value=\"0\"/>\n  <let in=\"#E\" id=\"$len\" name=\"via length\" after=\"$lo\" value=\"{= clamp($bl + $lo, 50, 240)}\"/>\n  <set id=\"#1B\" value=\"{= #E.repeat.item.x + $len * cos(#19.let.value + #1A.let.value)}\"/>\n  <set id=\"#1C\" value=\"{= #E.repeat.item.y + $len * sin(#19.let.value + #1A.let.value)}\"/>\n  <delete id=\"#1I\"/>\n  <on in=\"#1D\" id=\"$o\" name=\"rotate and stretch signal via\" event=\"drag\">\n    <set write.target=\"#1A\" write.to=\"{= atan2($o.on.y - #E.repeat.item.y, $o.on.x - #E.repeat.item.x) - #19.let.value}\"/>\n    <set write.target=\"$lo\" write.to=\"{= with(d = hypot($o.on.x - #E.repeat.item.x, $o.on.y - #E.repeat.item.y), d > 250 ? $lo : clamp(d, 50, 240) - $bl)}\"/>\n  </on>\n  <set id=\"#1E\" d=\"{= line(#1B.let.value, #1C.let.value, #1B.let.value, -80)}\"/>\n  <set id=\"#4\" y=\"-160\" h=\"1600\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drags",
+  "pad": null,
+  "xml": "<edit>\n<set id=\"#E/~161/1A\" value=\"0.0654165\"/>\n<set id=\"#E/~121/1A\" value=\"-1.82666\"/>\n<set id=\"#E/~184/1A\" value=\"0.0391183\"/>\n<set id=\"#E/~104/1A\" value=\"-0.422662\"/>\n<set id=\"#E/~1/1A\" value=\"-0.512549\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#1w",
+  "xml": "<edit>\n<set id=\"#E/~184/1q\" value=\"22.8953\"/>\n<set id=\"#E/~161/1q\" value=\"13.5024\"/>\n<set id=\"#E/~1/1q\" value=\"-2.28936\"/>\n<set id=\"#E/~144/1A\" value=\"-1.95387\"/>\n<set id=\"#E/~144/1q\" value=\"-2.59339\"/>\n<set id=\"#E/~104/1q\" value=\"-1.17378\"/>\n<set id=\"#E/~121/1q\" value=\"-1.39258\"/>\n<set id=\"#E/~64/1A\" value=\"-0.971322\"/>\n<set id=\"#E/~64/1q\" value=\"6.3975\"/>\n<set id=\"#E/~24/1A\" value=\"-0.473397\"/>\n<set id=\"#E/~24/1q\" value=\"-2.02784\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 8: distance callouts",
+  "pad": "#27",
+  "xml": "<edit>\n  <let in=\"#1\" id=\"$mm\" name=\"mm per px\" value=\"{= 1.3 mm / 136}\"/>\n  <let in=\"#1\" id=\"$adj\" name=\"via adjustments\" value=\"{= list(record(id: 161, rot: 0.0654165, lo: 13.5024), record(id: 121, rot: -1.82666, lo: -1.39258), record(id: 81, rot: -0.244753, lo: 0), record(id: 184, rot: 0.0391183, lo: 22.8953), record(id: 104, rot: -0.422662, lo: -1.17378), record(id: 41, rot: -0.943535, lo: 0), record(id: 1, rot: -0.512549, lo: -2.28936), record(id: 144, rot: -1.95387, lo: -2.59339), record(id: 64, rot: -0.971322, lo: 6.3975), record(id: 24, rot: -0.473397, lo: -2.02784))}\"/>\n  <let in=\"#1\" id=\"$vp\" name=\"via positions\" value=\"{= map(#7.let.value, s => with(m = filter($adj, r => r.id == s.id), rot = len(m) > 0 ? first(m).rot : 0, lo = len(m) > 0 ? first(m).lo : 0, ba = atan2(s.vy - s.y, s.vx - s.x), L = clamp(hypot(s.vx - s.x, s.vy - s.y) + lo, 50, 240), record(id: s.id, x: s.x + L * cos(ba + rot), y: s.y + L * sin(ba + rot))))}\"/>\n  <let in=\"#1\" id=\"$xs\" name=\"stripline xs\" value=\"{= sort_by(map($vp, v => v.x), v => v)}\"/>\n  <set id=\"#1A\" value=\"{= with(m = filter($adj, r => r.id == #E.repeat.item.id), len(m) > 0 ? first(m).rot : 0)}\"/>\n  <set id=\"#1q\" value=\"{= with(m = filter($adj, r => r.id == #E.repeat.item.id), len(m) > 0 ? first(m).lo : 0)}\"/>\n  <set id=\"#1B\" value=\"{= first(filter($vp, v => v.id == #E.repeat.item.id)).x}\"/>\n  <set id=\"#1C\" value=\"{= first(filter($vp, v => v.id == #E.repeat.item.id)).y}\"/>\n  <set id=\"#1t\" write.target=\"$adj\" write.to=\"{= with(id = #E.repeat.item.id, d = hypot(#1s.on.x - #E.repeat.item.x, #1s.on.y - #E.repeat.item.y), nr = record(id: id, rot: atan2(#1s.on.y - #E.repeat.item.y, #1s.on.x - #E.repeat.item.x) - #19.let.value, lo: d > 250 ? #1q.let.value : clamp(d, 50, 240) - #1p.let.value), len(filter($adj, r => r.id == id)) > 0 ? map($adj, r => r.id == id ? nr : r) : concat($adj, list(nr)))}\"/>\n  <delete id=\"#1u\"/>\n  <delete id=\"#1U\"/><delete id=\"#1V\"/><delete id=\"#1W\"/><delete id=\"#1b\"/><delete id=\"#1c\"/><delete id=\"#1d\"/><delete id=\"#1n\"/><delete id=\"#1w\"/><delete id=\"#1x\"/><delete id=\"#1y\"/><delete id=\"#1z\"/><delete id=\"#20\"/><delete id=\"#21\"/><delete id=\"#22\"/><delete id=\"#23\"/><delete id=\"#24\"/><delete id=\"#25\"/><delete id=\"#26\"/>\n  <group in=\"#1\" id=\"$g\" name=\"stripline gap dimensions\" repeat.count=\"{= len($xs) - 1}\">\n    <let id=\"$a\" name=\"left x\" value=\"{= at($xs, $g.repeat.index)}\"/>\n    <let id=\"$b\" name=\"right x\" value=\"{= at($xs, $g.repeat.index + 1)}\"/>\n    <let id=\"$yl\" name=\"dim y\" value=\"{= -100 - 26 * ($g.repeat.index % 2)}\"/>\n    <group name=\"shown gap\" when.is=\"{= $b - $a > 0.5}\">\n      <path name=\"dimension\" d=\"{= line($a, -84, $a, $yl - 5) + line($b, -84, $b, $yl - 5) + line($a, $yl, $b, $yl) + line($a, $yl, $a + 6, $yl - 4) + line($a, $yl, $a + 6, $yl + 4) + line($b, $yl, $b - 6, $yl - 4) + line($b, $yl, $b - 6, $yl + 4)}\" stroke.color=\"@ink-2\" stroke.width=\"1\"/>\n      <text name=\"gap label\" x=\"{= ($a + $b) / 2 - 30}\" y=\"{= $yl - 18}\" w=\"60\" h=\"16\" sizing=\"fixed\" font.size=\"12\" font.align=\"center\" font.valign=\"middle\" fill.color=\"@ink\" content=\"{= fmt(($b - $a) * $mm, 'mm', 2)}\"/>\n    </group>\n  </group>\n  <group in=\"#1\" name=\"pitch callout\">\n    <path name=\"pitch dimension\" d=\"{= line(12, 1306, 12, 1330) + line(148, 1306, 148, 1330) + line(12, 1324, 148, 1324) + line(12, 1324, 20, 1319) + line(12, 1324, 20, 1329) + line(148, 1324, 140, 1319) + line(148, 1324, 140, 1329)}\" stroke.color=\"@ink\" stroke.width=\"1.5\"/>\n    <text name=\"pitch label\" x=\"20\" y=\"1330\" w=\"120\" h=\"20\" sizing=\"fixed\" font.size=\"14\" font.align=\"center\" fill.color=\"@ink\" content=\"{= 'pitch ' + fmt(136 * $mm, 'mm', 2)}\"/>\n  </group>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 9: via adjustments as stored state",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#28\" value=\"[record{id=161, lo=13.5024, rot=0.0654165}, record{id=121, lo=-1.39258, rot=-1.82666}, record{id=81, lo=0, rot=-0.244753}, record{id=184, lo=22.8953, rot=0.0391183}, record{id=104, lo=-1.17378, rot=-0.422662}, record{id=41, lo=0, rot=-0.943535}, record{id=1, lo=-2.28936, rot=-0.512549}, record{id=144, lo=-2.59339, rot=-1.95387}, record{id=64, lo=6.3975, rot=-0.971322}, record{id=24, lo=-2.02784, rot=-0.473397}]\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 10: per-pad drags again",
+  "pad": "#2O",
+  "xml": "<edit>\n<set id=\"#1A\" value=\"0\"/>\n<set id=\"#1q\" value=\"0\"/>\n<set id=\"#1B\" value=\"{= #E.repeat.item.x + #1r.let.value * cos(#19.let.value + #1A.let.value)}\"/>\n<set id=\"#1C\" value=\"{= #E.repeat.item.y + #1r.let.value * sin(#19.let.value + #1A.let.value)}\"/>\n<delete id=\"#1s\"/>\n<on in=\"#1D\" id=\"$o\" name=\"rotate and stretch signal via\" event=\"drag\">\n      <set name=\"rotate\" write.target=\"#1A\" write.to=\"{= atan2($o.on.y - #E.repeat.item.y, $o.on.x - #E.repeat.item.x) - #19.let.value}\"/>\n      <set name=\"stretch\" write.target=\"#1q\" write.to=\"{= with(d = hypot($o.on.x - #E.repeat.item.x, $o.on.y - #E.repeat.item.y), d > 250 ? #1q.let.value : clamp(d, 50, 240) - #1p.let.value)}\"/>\n    </on>\n<delete id=\"#2B\"/>\n<delete id=\"#2A\"/>\n<delete id=\"#29\"/>\n<delete id=\"#28\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 10: restore angles and lengths",
+  "pad": "#2R",
+  "xml": "<edit>\n  <set id=\"#E/~161/1A\" value=\"0.0654165\"/>\n  <set id=\"#E/~161/1q\" value=\"13.5024\"/>\n  <set id=\"#E/~121/1A\" value=\"-1.82666\"/>\n  <set id=\"#E/~121/1q\" value=\"-1.39258\"/>\n  <set id=\"#E/~81/1A\" value=\"-0.244753\"/>\n  <set id=\"#E/~184/1A\" value=\"0.0391183\"/>\n  <set id=\"#E/~184/1q\" value=\"22.8953\"/>\n  <set id=\"#E/~104/1A\" value=\"-0.422662\"/>\n  <set id=\"#E/~104/1q\" value=\"-1.17378\"/>\n  <set id=\"#E/~41/1A\" value=\"-0.943535\"/>\n  <set id=\"#E/~1/1A\" value=\"-0.512549\"/>\n  <set id=\"#E/~1/1q\" value=\"-2.28936\"/>\n  <set id=\"#E/~144/1A\" value=\"-1.95387\"/>\n  <set id=\"#E/~144/1q\" value=\"-2.59339\"/>\n  <set id=\"#E/~64/1A\" value=\"-0.971322\"/>\n  <set id=\"#E/~64/1q\" value=\"6.3975\"/>\n  <set id=\"#E/~24/1A\" value=\"-0.473397\"/>\n  <set id=\"#E/~24/1q\" value=\"-2.02784\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drags",
+  "pad": null,
+  "xml": "<edit>\n<set id=\"#E/~161/1A\" value=\"0.0737079\"/>\n<set id=\"#E/~161/1q\" value=\"7.30303\"/>\n<set id=\"#E/~121/1A\" value=\"-1.69791\"/>\n<set id=\"#E/~121/1q\" value=\"-10.6647\"/>\n<set id=\"#E/~81/1A\" value=\"-0.0130131\"/>\n<set id=\"#E/~104/1A\" value=\"0.0177326\"/>\n<set id=\"#E/~104/1q\" value=\"-2.76438\"/>\n<set id=\"#E/~41/1A\" value=\"-0.484316\"/>\n<set id=\"#E/~1/1A\" value=\"-0.153928\"/>\n<set id=\"#E/~1/1q\" value=\"19.4088\"/>\n<set id=\"#E/~144/1A\" value=\"-1.85377\"/>\n<set id=\"#E/~144/1q\" value=\"-12.6427\"/>\n<set id=\"#E/~64/1A\" value=\"-0.44911\"/>\n<set id=\"#E/~64/1q\" value=\"-6.89225\"/>\n<set id=\"#E/~24/1A\" value=\"-0.00991991\"/>\n<set id=\"#E/~24/1q\" value=\"27.134\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#2j",
+  "xml": "<edit>\n<set id=\"#E/~41/1q\" value=\"-8.78721\"/>\n<set id=\"#E/~81/1q\" value=\"-3.25418\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 11: regular pattern across the design",
+  "pad": "#2l",
+  "xml": "<edit>\n  <let in=\"#1\" id=\"$lane\" name=\"stripline pitch\" after=\"#6\" value=\"40.8\"/>\n  <set id=\"#7\" value=\"{= map(filter(#5.let.value, p => with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => with(k = floor(p.c / 3), rr = p.r - k % 2, n = -rr / 2, x = 80 + 68 * p.c, y = 672 + 118 * p.r, isnew = 0 > rr, record(id: p.id, x: x, y: y, isnew: isnew, label: isnew ? '' : fmt(24 + 3 * k + (rr == 4 ? 0 : rr == 0 ? 1 : 2), 0), vx: x + $lane * n, vy: y - (n == 0 ? 2 * $lane : $lane * abs(n) / tan(abs(n) * pi / 6)), gx: isnew ? x + 2 * $lane : x, gy: isnew ? y + 39.3 : y + 79)))}\"/>\n  <set id=\"#C\" x=\"{= #B.repeat.item.gx + #l.let.value}\" y=\"{= #B.repeat.item.gy + #m.let.value}\"/>\n  <set id=\"#D\" x=\"{= #B.repeat.item.gx + #l.let.value}\" y=\"{= #B.repeat.item.gy + #m.let.value}\"/>\n  <delete id=\"#u\"/><delete id=\"#v\"/><delete id=\"#1X\"/><delete id=\"#1Y\"/><delete id=\"#1Z\"/><delete id=\"#1a\"/>\n  <delete id=\"#2R\"/><delete id=\"#2S\"/><delete id=\"#2T\"/><delete id=\"#2U\"/><delete id=\"#2V\"/><delete id=\"#2W\"/><delete id=\"#2X\"/><delete id=\"#2Y\"/><delete id=\"#2Z\"/><delete id=\"#2a\"/>\n  <delete id=\"#2b\"/><delete id=\"#2c\"/><delete id=\"#2d\"/><delete id=\"#2e\"/><delete id=\"#2f\"/><delete id=\"#2g\"/><delete id=\"#2h\"/><delete id=\"#2i\"/><delete id=\"#2j\"/><delete id=\"#2k\"/>\n  <set id=\"#Q\" content=\"Dashed halos: new signal pads. Vias fan at 30° steps; striplines on a uniform 0.39 mm lane pitch. Drag a via to adjust.\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#2m",
+  "xml": "<edit>\n<set id=\"#B/~1/l\" value=\"-4.95444\"/>\n<set id=\"#B/~1/m\" value=\"5.95457\"/>\n<set id=\"#B/~41/l\" value=\"-9.13086\"/>\n<set id=\"#B/~41/m\" value=\"3.70403\"/>\n<set id=\"#E/~41/1A\" value=\"0.100041\"/>\n<set id=\"#E/~41/1q\" value=\"-13.3268\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: drag",
+  "pad": "#2u",
+  "xml": "<edit>\n<set id=\"#E/~121/1A\" value=\"-0.23181\"/>\n<set id=\"#E/~121/1q\" value=\"-20.9323\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 13: the 7-row variant",
+  "pad": "#2w",
+  "xml": "<edit>\n  <group in=\"#1\" id=\"$v2\" name=\"7-row variant\" x=\"1650\">\n    <rect name=\"cable background\" x=\"-76.4289\" y=\"-160\" w=\"1567.29\" h=\"2100\" color=\"#e9e6e1ff\"/>\n    <let id=\"$pitch\" name=\"stripline pitch\" value=\"29.1429\"/>\n    <let id=\"$step\" name=\"fan angle step\" value=\"0.392699\"/>\n    <let id=\"$cells\" name=\"lattice cells\" value=\"{= filter(map(range(0, 279, 280), i => with(j = round(i), record(id: j, c: j % 20 - 1, r: floor(j / 20) - 6))), p => (p.c + p.r + 20) % 2 == 0)}\"/>\n    <let id=\"$gl\" name=\"ground pads\" value=\"{= map(filter($cells, p => !with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => record(id: p.id, x: 80 + 68 * p.c, y: 908 + 118 * p.r))}\"/>\n    <let id=\"$sl\" name=\"signal pads\" value=\"{= map(filter($cells, p => with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => with(k = floor(p.c / 3), rr = p.r - k % 2, n = -rr / 2, x = 80 + 68 * p.c, y = 908 + 118 * p.r, isnew = 0 > rr || rr > 4, record(id: p.id, x: x, y: y, isnew: isnew, label: isnew ? '' : fmt(24 + 3 * k + (rr == 4 ? 0 : rr == 0 ? 1 : 2), 0), vx: x + $pitch * n, vy: y - (n == 0 ? 3 * $pitch : $pitch * abs(n) / tan(abs(n) * $step)), gx: isnew ? x + 2.8 * $pitch : x, gy: isnew ? y + 39.3 : y + 79)))}\"/>\n    <group id=\"$gp\" name=\"ground pads\" repeat.each=\"{= $gl}\">\n      <ellipse x=\"{= $gp.repeat.item.x}\" y=\"{= $gp.repeat.item.y}\" rx=\"36\" ry=\"36\" color=\"#3f3f3fff\"/>\n    </group>\n    <group id=\"$gv\" name=\"ground vias\" repeat.each=\"{= $sl}\">\n      <group name=\"draggable via\">\n        <let id=\"$dx\" name=\"dx\" value=\"0\"/>\n        <let id=\"$dy\" name=\"dy\" value=\"0\"/>\n        <on id=\"$go\" name=\"move ground via\" event=\"drag\">\n          <set write.target=\"$dx\" write.to=\"{= $dx + $go.on.dx}\"/>\n          <set write.target=\"$dy\" write.to=\"{= $dy + $go.on.dy}\"/>\n        </on>\n        <ellipse x=\"{= $gv.repeat.item.gx + $dx}\" y=\"{= $gv.repeat.item.gy + $dy}\" rx=\"28\" ry=\"28\" color=\"#f2b531ff\" stroke.color=\"#1a1a1aff\" stroke.width=\"2.5\"/>\n        <ellipse x=\"{= $gv.repeat.item.gx + $dx}\" y=\"{= $gv.repeat.item.gy + $dy}\" rx=\"7\" ry=\"7\" color=\"#ffffffff\"/>\n      </group>\n    </group>\n    <group id=\"$sp\" name=\"signal pads\" repeat.each=\"{= $sl}\">\n      <let id=\"$ba\" name=\"via base angle\" value=\"{= with(s = $sp.repeat.item, atan2(s.vy - s.y, s.vx - s.x))}\"/>\n      <let id=\"$rot\" name=\"via rotation\" value=\"0\"/>\n      <let id=\"$bl\" name=\"via base length\" value=\"{= with(s = $sp.repeat.item, hypot(s.vx - s.x, s.vy - s.y))}\"/>\n      <let id=\"$lo\" name=\"via length offset\" value=\"0\"/>\n      <let id=\"$len\" name=\"via length\" value=\"{= clamp($bl + $lo, 50, 240)}\"/>\n      <let id=\"$vx\" name=\"via x\" value=\"{= $sp.repeat.item.x + $len * cos($ba + $rot)}\"/>\n      <let id=\"$vy\" name=\"via y\" value=\"{= $sp.repeat.item.y + $len * sin($ba + $rot)}\"/>\n      <path name=\"neck halo\" d=\"{= line($sp.repeat.item.x, $sp.repeat.item.y, $vx, $vy)}\" stroke.color=\"#ffffffff\" stroke.width=\"30\"/>\n      <ellipse name=\"pad halo\" x=\"{= $sp.repeat.item.x}\" y=\"{= $sp.repeat.item.y}\" rx=\"45\" ry=\"45\" color=\"#ffffffff\" stroke.color=\"#cc3449ff\" stroke.width=\"{= $sp.repeat.item.isnew ? 2 : 0}\" stroke.dash=\"5 4\"/>\n      <ellipse name=\"via halo\" x=\"{= $vx}\" y=\"{= $vy}\" rx=\"21\" ry=\"21\" color=\"#ffffffff\"/>\n      <path name=\"neck\" d=\"{= line($sp.repeat.item.x, $sp.repeat.item.y, $vx, $vy)}\" stroke.color=\"#cc3449ff\" stroke.width=\"9\"/>\n      <ellipse name=\"pad\" x=\"{= $sp.repeat.item.x}\" y=\"{= $sp.repeat.item.y}\" rx=\"35\" ry=\"35\" color=\"#cc3449ff\"/>\n      <text name=\"label\" x=\"{= $sp.repeat.item.x - 30}\" y=\"{= $sp.repeat.item.y - 14}\" w=\"60\" h=\"28\" sizing=\"fixed\" font.size=\"22\" font.align=\"center\" font.valign=\"middle\" color=\"#ffffffff\" content=\"{= $sp.repeat.item.label}\"/>\n      <group name=\"wired\">\n        <path name=\"stripline\" d=\"{= line($vx, $vy, $vx, -80)}\" stroke.color=\"#3b6fc4ff\" stroke.width=\"2\"/>\n        <group name=\"rotatable via\">\n          <ellipse name=\"signal via\" x=\"{= $vx}\" y=\"{= $vy}\" rx=\"13\" ry=\"13\" color=\"#f2b531ff\" stroke.color=\"#cc3449ff\" stroke.width=\"3\"/>\n          <ellipse name=\"via dot\" x=\"{= $vx}\" y=\"{= $vy}\" rx=\"4\" ry=\"4\" color=\"#ffffffff\"/>\n        </group>\n        <on id=\"$so\" name=\"rotate and stretch signal via\" event=\"drag\">\n          <set name=\"rotate\" write.target=\"$rot\" write.to=\"{= atan2($so.on.y - $sp.repeat.item.y, $so.on.x - $sp.repeat.item.x) - $ba}\"/>\n          <set name=\"stretch\" write.target=\"$lo\" write.to=\"{= with(d = hypot($so.on.x - $sp.repeat.item.x, $so.on.y - $sp.repeat.item.y), d > 250 ? $lo : clamp(d, 50, 240) - $bl)}\"/>\n        </on>\n      </group>\n    </group>\n    <group name=\"pitch callout\">\n      <path name=\"pitch dimension\" d=\"{= line(12, 1786, 12, 1810) + line(148, 1786, 148, 1810) + line(12, 1804, 148, 1804) + line(12, 1804, 20, 1799) + line(12, 1804, 20, 1809) + line(148, 1804, 140, 1799) + line(148, 1804, 140, 1809)}\" stroke.color=\"@ink\" stroke.width=\"1.5\"/>\n      <text name=\"pitch label\" x=\"20\" y=\"1810\" w=\"120\" h=\"20\" sizing=\"fixed\" font.size=\"14\" font.align=\"center\" fill.color=\"@ink\" content=\"{= 'pitch ' + fmt(136 * #27.let.value, 'mm', 2)}\"/>\n    </group>\n    <text name=\"legend\" x=\"20\" y=\"1880\" font.size=\"18\" fill.color=\"@ink-2\" content=\"{= 'Variant: 7 signal rows per column (2 lattice rows added top and bottom). Lane pitch ' + fmt($pitch * #27.let.value, 'mm', 3) + ', fan step 22.5°. Drag a via to adjust.'}\"/>\n  </group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X stroke",
+  "pad": "#3f",
+  "xml": "<edit>\n<path in=\"#1\" name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X stroke",
+  "pad": "#3j",
+  "xml": "<edit>\n<path in=\"#1\" name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: group the X",
+  "pad": "#3n",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1627.96\" y=\"-0.543497\"/>\n<reparent id=\"#3f\" in=\"$x\"/>\n<reparent id=\"#3j\" in=\"$x\"/>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#3o",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1222.85\" y=\"-0.543497\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#3x",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-809.686\" y=\"-0.543497\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#46",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-392.883\" y=\"-0.543497\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#4F",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1638.44\" y=\"81.2618\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#4O",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1232.79\" y=\"66.6875\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#5F",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-809.686\" y=\"81.2618\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#5O",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1567.45\" y=\"-1463.73\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#5X",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1619.54\" y=\"-1416.43\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#5g",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1158.85\" y=\"-1463.73\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#5p",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-1210.94\" y=\"-1416.43\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#5y",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-753.382\" y=\"-1463.73\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#67",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-805.475\" y=\"-1416.43\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "user",
+  "label": "user: X mark",
+  "pad": "#6P",
+  "xml": "<edit>\n<group in=\"#1\" id=\"$x\" name=\"Group\" x=\"-392.883\" y=\"-1416.43\">\n<path name=\"path\" x=\"3404.19\" y=\"1631.99\" d=\"M 0 -0.782719 L 60.5145 59.4896\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n<path name=\"path\" x=\"3481.99\" y=\"1629.64\" rot=\"1.59872\" d=\"M 0.167295 19.023 L 65.8818 74.2623\" stroke.color=\"#ff4a4aff\" stroke.width=\"24.609\"/>\n</group>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 14: delete the marked items, 67 µm traces",
+  "pad": "#6Y",
+  "xml": "<edit>\n  <let in=\"#2w\" id=\"$rp\" name=\"removed ground pads\" after=\"#31\" value=\"{= list(3, 9, 15, 262, 268, 274)}\"/>\n  <let in=\"#2w\" id=\"$rv\" name=\"removed ground vias\" after=\"#32\" value=\"{= list(1, 7, 13, 19, 241, 247, 253, 259)}\"/>\n  <set id=\"#31\" value=\"{= filter(map(filter(#30.let.value, p => !with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => record(id: p.id, x: 80 + 68 * p.c, y: 908 + 118 * p.r)), g => len(filter($rp, r => r == g.id)) == 0)}\"/>\n  <set id=\"#35\" each=\"{= filter(#32.let.value, s => len(filter($rv, r => r == s.id)) == 0)}\"/>\n  <set id=\"#1E\" stroke.width=\"{= 67 µm / #27.let.value}\"/>\n  <set id=\"#3T\" stroke.width=\"{= 67 µm / #27.let.value}\"/>\n  <delete id=\"#3n\"/><delete id=\"#3o\"/><delete id=\"#3x\"/><delete id=\"#46\"/><delete id=\"#4F\"/><delete id=\"#4O\"/><delete id=\"#5F\"/>\n  <delete id=\"#5O\"/><delete id=\"#5g\"/><delete id=\"#5y\"/><delete id=\"#5X\"/><delete id=\"#5p\"/><delete id=\"#67\"/><delete id=\"#6P\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 15: half-opacity striplines",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#1E\" opacity=\"0.5\"/>\n  <set id=\"#3T\" opacity=\"0.5\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 18: optimised via placement",
+  "pad": "#6c",
+  "xml": "<edit>\n  <let in=\"#2w\" id=\"$gvs\" name=\"placed ground vias\" after=\"#6Z\" value=\"{= filter(#32.let.value, s => len(filter(#6Z.let.value, r => r == s.id)) == 0)}\"/>\n  <let in=\"#2w\" id=\"$obs\" name=\"copper obstacles\" after=\"$gvs\" value=\"{= concat(map(#31.let.value, g => record(x: g.x, y: g.y, r: 36)), map($gvs, v => record(x: v.gx, y: v.gy, r: 28)), map(#32.let.value, s => record(x: s.x, y: s.y, r: 35)))}\"/>\n  <let in=\"#2w\" id=\"$opt\" name=\"optimized signals\" after=\"$obs\" value=\"{= map(#32.let.value, s => with(near = filter($obs, o => abs(o.x - s.vx) &lt; 170 &amp;&amp; o.y > s.y - 300 &amp;&amp; o.y &lt; s.y + 80), pts = map(range(s.y - 120, s.y - 30, 181), y => record(y: y, c: min(map(near, o => hypot(s.vx - o.x, y - o.y) - o.r)))), best = max(map(pts, p => p.c)), record(id: s.id, x: s.x, y: s.y, isnew: s.isnew, label: s.label, vx: s.vx, vy: first(filter(pts, p => p.c >= best)).y, gx: s.gx, gy: s.gy, clear: best - 13)))}\"/>\n  <set id=\"#35\" each=\"{= $gvs}\"/>\n  <set id=\"#3E\" each=\"{= $opt}\"/>\n  <set id=\"#3d\" content=\"{= 'Variant: 7 signal rows per column. Lane pitch ' + fmt(#2y.let.value * #27.let.value, 'mm', 3) + '. Vias at max-min clearance along their lane; worst via-to-copper clearance ' + fmt(min(map($opt, s => s.clear)) * #27.let.value, 'mm', 3) + '. Drag a via to adjust.'}\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 18: sort_by instead of min",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#6e\" value=\"{= map(#32.let.value, s => with(near = filter(#6d.let.value, o => abs(o.x - s.vx) &lt; 170 &amp;&amp; o.y > s.y - 300 &amp;&amp; o.y &lt; s.y + 80), gap = (o, y) => hypot(s.vx - o.x, y - o.y) - o.r, pts = map(range(s.y - 120, s.y - 30, 181), y => record(y: y, c: gap(first(sort_by(near, o => gap(o, y))), y))), top = first(sort_by(pts, p => -p.c)), record(id: s.id, x: s.x, y: s.y, isnew: s.isnew, label: s.label, vx: s.vx, vy: top.y, gx: s.gx, gy: s.gy, clear: top.c - 13)))}\"/>\n  <set id=\"#3d\" content=\"{= 'Variant: 7 signal rows per column. Lane pitch ' + fmt(#2y.let.value * #27.let.value, 'mm', 3) + '. Vias at max-min clearance along their lane; worst via-to-copper clearance ' + fmt(first(sort_by(#6e.let.value, s => s.clear)).clear * #27.let.value, 'mm', 3) + '. Drag a via to adjust.'}\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 19: flat top row",
+  "pad": "#6f",
+  "xml": "<edit>\n  <let in=\"#2w\" id=\"$ty\" name=\"top row y\" after=\"#6d\" value=\"{= min(map(#32.let.value, t => t.y))}\"/>\n  <set id=\"#6e\" value=\"{= map(#32.let.value, s => with(near = filter(#6d.let.value, o => abs(o.x - s.vx) &lt; 170 &amp;&amp; o.y > s.y - 300 &amp;&amp; o.y &lt; s.y + 80), gap = (o, y) => hypot(s.vx - o.x, y - o.y) - o.r, flat = s.y == $ty, pts = map(range(s.y - 120, s.y - 30, 181), y => record(y: y, c: gap(first(sort_by(near, o => gap(o, y))), y))), top = first(sort_by(pts, p => -p.c)), vy = flat ? s.y : top.y, c = flat ? gap(first(sort_by(near, o => gap(o, s.y))), s.y) : top.c, record(id: s.id, x: s.x, y: s.y, isnew: s.isnew, label: s.label, vx: s.vx, vy: vy, gx: s.gx, gy: s.gy, clear: c - 13)))}\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 20: fix top row y",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#6f\" value=\"{= first(sort_by(#32.let.value, t => t.y)).y}\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 21: mirror the bottom row",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#6e\" value=\"{= map(#32.let.value, s => with(flat = s.y == #6f.let.value, near = concat(filter(#6d.let.value, o => abs(o.x - s.vx) &lt; 170 &amp;&amp; o.y > s.y - 300 &amp;&amp; o.y &lt; s.y + 80), filter(list(record(x: s.x + 136, y: s.y, r: 36), record(x: s.x + 68, y: s.y - 118, r: 36)), o => flat)), gap = (o, y) => hypot(s.vx - o.x, y - o.y) - o.r, pts = map(range(s.y - 120, s.y - 30, 181), y => record(y: y, c: gap(first(sort_by(near, o => gap(o, y))), y))), top = first(sort_by(pts, p => -p.c)), record(id: s.id, x: s.x, y: s.y, isnew: s.isnew, label: s.label, vx: s.vx, vy: top.y, gx: s.gx, gy: s.gy, clear: top.c - 13)))}\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 22: ground vias at triangle centres",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#32\" value=\"{= map(filter(#30.let.value, p => with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => with(k = floor(p.c / 3), rr = p.r - k % 2, n = -rr / 2, x = 80 + 68 * p.c, y = 908 + 118 * p.r, isnew = 0 &gt; rr || rr &gt; 4, record(id: p.id, x: x, y: y, isnew: isnew, label: isnew ? '' : fmt(24 + 3 * k + (rr == 4 ? 0 : rr == 0 ? 1 : 2), 0), vx: x + #2y.let.value * n, vy: y - (n == 0 ? 3 * #2y.let.value : #2y.let.value * abs(n) / tan(abs(n) * #2z.let.value)), gx: isnew ? x + 68 : x, gy: isnew ? y + (118 * 118 - 68 * 68) / 236 : y + (118 * 118 + 68 * 68) / 236)))}\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 24: no pad numbers or dashed rings",
+  "pad": null,
+  "xml": "<edit>\n  <delete id=\"#K\"/>\n  <delete id=\"#3R\"/>\n  <set id=\"#G\" stroke.width=\"0\"/>\n  <set id=\"#3N\" stroke.width=\"0\"/>\n</edit>"
+ },
+ {
+  "kind": "agent",
+  "label": "turn 25: same ground vias in the 5-row figure",
+  "pad": null,
+  "xml": "<edit>\n  <set id=\"#7\" value=\"{= map(filter(#5.let.value, p => with(cm = (p.c + 6) % 6, (p.r + 10) % 2 == 0 ? cm == 0 : cm == 3)), p => with(k = floor(p.c / 3), rr = p.r - k % 2, n = -rr / 2, x = 80 + 68 * p.c, y = 672 + 118 * p.r, isnew = 0 &gt; rr, record(id: p.id, x: x, y: y, isnew: isnew, label: isnew ? '' : fmt(24 + 3 * k + (rr == 4 ? 0 : rr == 0 ? 1 : 2), 0), vx: x + #2l.let.value * n, vy: y - (n == 0 ? 2 * #2l.let.value : #2l.let.value * abs(n) / tan(abs(n) * pi / 6)), gx: isnew ? x + 68 : x, gy: isnew ? y + (118 * 118 - 68 * 68) / 236 : y + (118 * 118 + 68 * 68) / 236)))}\"/>\n  <delete id=\"#2m\"/>\n  <delete id=\"#2n\"/>\n  <delete id=\"#2o\"/>\n  <delete id=\"#2p\"/>\n</edit>"
+ }
+]

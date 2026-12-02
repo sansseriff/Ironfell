@@ -6,6 +6,113 @@ half of the list (each row says what): `AF-3`, `-9`, `-10`, `-13`, `-19`, `-22`,
 why each item starts with a check in code rather than taking the agent's diagnosis as
 given.
 
+## Status (2026-12-01, `af88750b`): what is fixed, what is left, and why
+
+A pass over the whole list took every item that was clear in scope and could be
+checked by a test the same day. Everything else is left with a reason below. Come
+back here first; the table and each item's section say the same per item.
+
+**Fixed** (tests named in each section; full Rust suite, `bun test`, smoke and
+`menu.txt` passed):
+
+- `AF-3` ambiguous bare fields: a name several facets share means one of them
+  (`color` fill, `w`/`h` size, `opacity` appearance, `count` repeat, `align` font,
+  the `BARE` table in `markup.rs`) or is refused naming the choices; the view prints
+  each name as an edit would read it (`markup::attr_name`), so a name read back
+  writes the same leaf; the child count prints as `children=`. Breaking: bare
+  `opacity` was the fill's, bare `w` on a group was its clip frame.
+- `AF-9`, `AF-10` history: a long `<edit>`/`<revise>` becomes
+  `<edit elided="3 rect, 1 set" chars="…"/>`, other cuts end at a line with
+  `[… N characters omitted]` (`fitMessage`, `src-ui/model/conversation.ts`); each
+  stored turn ends `[applied v9]` or `[edit not applied]` (`chat/conversation.ts`).
+- `AF-13` a `<problems nodes causes>` digest opens a view with problems, one line
+  per root cause with what fails with it (`view::problem_digest`).
+- `AF-27` refusals name the fix: a child a shape can't hold says to `<wrap>` it; a
+  clip on a bound leaf says to animate a let and bind the leaf to it.
+- Prompt (`manifest.ts`): HOW TO WORK (`AF-19` best attempt early, `AF-22` prove one
+  then roll out, "applied" vs "works", `AF-35` stage big asks), COMMON MISTAKES
+  (`AF-18`'s first half), `AF-26` a drag that follows the pointer, `AF-24` (a) an
+  anchored empty as a point shared across groups, `AF-32` a per-item let in a repeat.
+  The two patterns were checked by tests before the prompt taught them
+  (`edit::an_anchor_without_a_port_publishes_its_page_position`,
+  `repeat::a_let_in_the_template_is_each_items_own`).
+
+**Partly fixed** (the cheap half; the rest is listed as outstanding):
+
+- `AF-12` views round to 6 significant digits (`view::shown`; a side effect: the
+  pendulum golden no longer differs between platforms' libm). Open: solver residuals
+  shown as 0, compound units simplified.
+- `AF-14` a path shows `bounds=` and each open contour's `ends=` in its own space.
+  Open: composition space, which is `AF-2`.
+- `AF-25` step 1, `<wrap ids id name/>` (the canvas's Group, `commands::group_ops`).
+  Open: step 2.
+- `AF-29` (c) a repeat's per-item fields are no longer printed. Open: (a), (b), (d).
+- `AF-34` (1) the applied summary has `<facet-added id facet by/>`. Open: (2) dry run.
+- `AF-18` common mistakes done. Open: worked `<edit>` examples as test fixtures.
+- `AF-32` example done. Open: the duplicate-binding lint (with `AF-13`'s digest).
+- `AF-24` (a) done. Open: (b) a conversion into a reader's own space.
+- `AF-8` needed no code: the view already prints `attr.bind` beside the value and
+  the prompt says the shown value is derived.
+
+**Outstanding, and why:**
+
+| Item | Why it was left | What to do first next time |
+|---|---|---|
+| `AF-4` nested layout groups overlap | A possible solver bug; needs a repro and a decision on whether nested layout groups must be `contain="both"`. It also decides `AF-1`, `AF-6`, `AF-7` | Reproduce the session's turn 5 edit in `tests/layout.rs` |
+| `AF-1` layout report | Waits on `AF-4`: what the report must explain depends on that answer. Medium-sized | After `AF-4` |
+| `AF-2` composition-space bounds | Straightforward but touches every shape's printing; wants the existing bounds code (`iron_spatial`/select tool) reused, not a second one, which needs reading first | Find the existing bounds query |
+| `AF-5` `.by` gives the rule | Small, but layout's `.by` source is in the solver adapter; better done with `AF-1` | With `AF-1` |
+| `AF-6` nested-card example | Must show behaviour that works, so after `AF-4`/`AF-7` | After `AF-4` |
+| `AF-7` padded-card pattern | Design question for the user (three options in its section) | Ask |
+| `AF-11` (b) linked instances printed in full | Needs care: which args count as "differs from default" through bindings and overrides; measurable but not a quick change | Measure the demo view's instance share |
+| `AF-12` residuals and units | Snapping residuals needs the solver's tolerance per cluster; unit simplification needs a derived-unit table in `units.rs` | Small, separate |
+| `AF-15` electrical primitives | Large design, belongs to `specs/ports-3d.md` | Ask |
+| `AF-16` plot overlays | Demo audit plus an interface choice on `std:plot` | Grep the demos for margin arithmetic |
+| `AF-17` account details in Claude CLI calls | Needs a live call captured to see what the CLI adds; may be outside our control | Capture one call |
+| `AF-20` effort by request kind | Telling a question from an edit before the call is a judgement call; risks under-thinking real edits | Decide with the user |
+| `AF-21` gesture probe | The most valuable remaining item, but medium-sized: an engine read that hit-tests like the select tool, runs `pointer_action` as previews, then cancels | Build next; it also answers `AF-23` |
+| `AF-23` hit areas for thin strokes | Verify first with `AF-21` whether the stroke is hit at all | After `AF-21` |
+| `AF-25` step 2 keyed per-pair edit | Design; see "Scripting or generators" below for the preferred direction | Decide with the user |
+| `AF-29` (a) bound values, (b) live state, (d) quantity units | (a), (b) hide information the agent sometimes needs; a policy choice. (d) needs literals to keep their written unit, a value-model change | Decide (a), (b); check (d) against types-and-units.md |
+| `AF-30` multi-stop gradients | Renderer, SVG export and a facet change (stops replace start/end); medium | When a page needs it |
+| `AF-31` interference sliders with units | Demo content: moving to `std:slider` reworks the page's formulas and plot args with units; low value for the effort today | With `AF-16`'s demo pass |
+| `AF-33` notes between turns | Design; the section argues for measurements and readable references instead | After `AF-2`, `AF-21` |
+| `AF-34` (2) dry run | A new edit form and reply; worth it, but the cheap half (facet-added, refused ambiguous names) already catches the bug that prompted it | When the agent still misfires |
+
+**Where to start next time:** `AF-21` (gesture probe), then `AF-4` (then `AF-1`,
+`AF-5`, `AF-6`), then `AF-2`. The design questions (`AF-7`, `AF-15`, `AF-20`,
+`AF-25` step 2, `AF-29` a/b) go to the user together.
+
+### Scripting or generators (asked 2026-12-01, for `AF-25`)
+
+The user asked whether drawing repeated, computed patterns (the stripline's 21 pads,
+vias and traces) needs a scripting layer, such as JavaScript that emits the edit's
+XML, and whether that would widen the gap between what the agent and the person see.
+Recommendation given, not yet decided: **no general scripting language; keep the
+rule in the document.** The session's cost was not typing 84 reparents but that the
+pattern's rule (pad n at this column and row, its via at this angle, its trace to the
+via) lived only in the agent's head while the document held 21 hand-made copies. A
+generator script would make the typing cheap but still discard the rule: the person
+sees 84 nodes, and the next change means running the script again or editing copies.
+What exists already covers most of it: one repeat over a list of records (n, column,
+row, angle), a template holding the pad, label, pivot group, via and an anchored
+empty, a trace bound to the anchor, per-item overrides for the exceptions (pads 24
+and 44). Layers shows one repeat; both see the same rule. What would help, in order:
+
+1. Pattern helpers in the expression language (for example
+   `grid(cols, rows, dx, dy, stagger)` giving records for staggered or hex lattices).
+2. A selector-driven verb over existing nodes, as contexts already match
+   (`<set select="…">`), with the matches previewed: `AF-25` step 2 without a
+   keyed-template design.
+3. "Make a repeat from these": turn similar existing nodes into one template and a
+   table of their differences, keeping identity, to repair documents drawn by hand.
+4. A data table the person edits for a repeat's records.
+
+A sandboxed generator could still serve one-off imports (a netlist), but its output
+should land as a repeat and a table, never as flat nodes.
+
+## Suggested order (written before the 2026-12-01 pass)
+
 Suggested order: the two confirmed bugs first, `AF-9` (history silently cut
 mid-edit) and `AF-4` (nested layout groups overlap; it also decides what `AF-1` must
 explain); then `AF-3` (ambiguous bare fields, raised in two sessions), `AF-10`,
@@ -116,6 +223,8 @@ with `x`/`y` on the node that owns its position. Only for nodes the view prints.
 a test covers a nested, transformed case.
 
 ## `AF-3` No ambiguous bare fields
+
+**Done 2026-12-01 (`af88750b`).** One meaning or refused (`markup.rs` `BARE`, `attr_name`); `children=` for the child count. Tests: `edit::a_shared_field_name_means_one_facet_or_is_refused_naming_the_choices`. Not built: warnings for leaves with no effect (`fill.*` on an unfilled path); the `facet-added` line covers most of it.
 
 **What happened.** On a group, bare `w`/`h` resolve to the first facet with that field
 in registry order (`markup.rs` module doc), which is `group_clip`, not `size`. The
@@ -236,6 +345,8 @@ first which of these already works, using the session's card as the test case.
 
 ## `AF-8` Show where a leaf's value comes from
 
+**Needed no code (checked 2026-12-01).** The view prints `attr.bind` beside the value, and the prompt says the shown value is derived.
+
 **What the agent said** (turn 3). "A border's resolved color is visible in the view,
 but the binding is what keeps it theme-aware", and asked to "make each leaf's effective
 source easy to spot".
@@ -251,6 +362,8 @@ Items from the 2026-11-25 session ([source](2026-11-25-circuit-boards-session.md
 The view has changed since (EN-18 and others), so re-measure before building `AF-11`.
 
 ## `AF-9` History cuts messages mid-edit, silently (confirmed bug)
+
+**Done 2026-12-01 (`af88750b`).** `fitMessage` in `src-ui/model/conversation.ts`. Test: `tests/chat.test.ts`, "history never cuts inside an edit".
 
 **Evidence.** The call for turn `00331cd7` carried the previous assistant message cut
 at exactly 8,000 characters, inside an `<equation … rhs="0`, with the next user
@@ -271,6 +384,8 @@ around it. A message still too long after that is cut at a paragraph boundary wi
 `[… N characters omitted]`. Test `boundedHistory` with an edit longer than the limit.
 
 ## `AF-10` The stored turn says whether its edit applied
+
+**Done 2026-12-01 (`af88750b`).** `outcomeLine` in `src-ui/chat/conversation.ts`: `[applied v9]`, `[applied 2 edits v9]` or `[edit not applied]`.
 
 **What the agent said.** The protocol has the model write its summary before the
 edit runs; the board turn said "Both boards are now in main" without knowing.
@@ -323,6 +438,8 @@ copies, about N tokens per view") so the agent reaches for a path function inste
 
 ## `AF-12` Readable values
 
+**Partly done 2026-12-01.** Views round to 6 significant digits (`view::shown`). Open: residuals as 0, unit simplification (see Status).
+
 **What the agent said.** Float noise printed verbatim (`spectrum(0.00000039500000000000003 m)`,
 `x="331.9292514938022"`); solver residuals shown as values (ground `-107 yV`, probe
 `71 zA`); compound units unsimplified (`s3*K/m2*kg` for `K/W`).
@@ -337,6 +454,8 @@ rounded number is fine; the stored value is what the user set.
 
 ## `AF-13` A problem digest at the top of the view
 
+**Done 2026-12-01 (`af88750b`).** `view::problem_digest`, prepended by `Store::view`. Test: `reactivity::a_failed_binding_fails_its_readers_and_recovers`. Not built: the lint lines (`AF-32`).
+
 **What the agent said.** The Lorenz accumulators failed (`at takes a series, got
 number`) and both plots with them, shown only as `problem=` attributes deep in the
 tree. Suggests "3 failing nodes: #Cx, #Cy, #Cz (same cause)" at the top.
@@ -348,6 +467,8 @@ long. Could also carry lint the agent noticed: a binding reading a definition's
 phases 1–5), so this is a read, not new tracking.
 
 ## `AF-14` Path geometry the model can check
+
+**Partly done 2026-12-01.** `bounds=` and `ends=` in the path's own space. Test: `edit::a_paths_view_gives_its_bounds_and_open_ends`. Composition space waits on `AF-2`.
 
 **What the agent said.** `d="16 contours, 48 anchors"` says nothing about whether
 traces go where intended; the only check is a screenshot.
@@ -399,6 +520,8 @@ oldest. Its "load reference sections only when needed" was built as prompt topic
 
 ## `AF-18` Worked edits and a "which way to build it" guide
 
+**Partly done 2026-12-01.** COMMON MISTAKES at the top of the core prompt. Open: worked `<edit>` examples as test fixtures.
+
 **What the agent said.** A visual can be raw shapes, `make-component`, a definition
 with a template, or `place def=`; the prompt says what each does but not when to
 prefer which. Building a component combined rules from four sections. Two or three
@@ -416,6 +539,8 @@ most are buried mid-paragraph. Evidence: `arc()` is already in the core prompt
 (`manifest.ts`, beside `line()`) and the agent still sampled arcs by hand.
 
 ## `AF-19` Tell the model to send its best attempt early
+
+**Done 2026-12-01.** HOW TO WORK in the core prompt.
 
 **What the agent said.** With no preview, it checks ids, syntax and binding rules in
 advance; the `<edit-failed>`/`<revise>` loop already makes failure cheap, so say "send
@@ -466,6 +591,8 @@ the real drag becomes its own fix.
 
 ## `AF-22` Prove one instance, then roll out
 
+**Done 2026-12-01.** HOW TO WORK in the core prompt.
+
 **What the agent said.** It rolled an untested gesture out to all 21 traces, and its
 reply said the link was made when only the edit had applied. "I should have done this
 as a one-trace prototype."
@@ -496,6 +623,8 @@ or chrome when asked. Behaviour belongs in contexts (`specs/contexts.md`,
 
 ## `AF-24` Points shared across groups: anchors
 
+**(a) done 2026-12-01.** The state topic teaches an anchored empty read across groups; an anchor needs no port (test `edit::an_anchor_without_a_port_publishes_its_page_position`). Open: (b).
+
 **What the agent said.** The via moved by being nested in a rotating group, but the
 landing rim lived in another layer, so it re-derived the same point with
 `37*sin(rot)` and `37*(1-cos(rot))`. "A point reference that can be read in another
@@ -514,6 +643,8 @@ If not, add one formula function rather than a new facet (e.g. `local(#reader, w
 wy)`), so a binding can read a point in its parent's space.
 
 ## `AF-25` One change to many existing nodes
+
+**Step 1 done 2026-12-01 (`af88750b`).** `<wrap ids id name/>` in `edit.rs` over `commands::group_ops`. Test: `edit::wrap_puts_existing_nodes_in_a_new_group_where_they_are_drawn`. Step 2: see "Scripting or generators" under Status for the preferred direction.
 
 **What the agent said.** "Apply this behaviour to every numbered route" became 21
 pivots, **84 reparents**, and 21 each of rim, path and handler edits on opaque ids;
@@ -538,6 +669,8 @@ behaviour to existing nodes and making derived copies "are two distinct capabili
 
 ## `AF-26` Direct-manipulation drags
 
+**Done 2026-12-01.** A follow-the-pointer `atan2` example in the state topic (whose request words now include drag, swing, pivot, follow, anchor).
+
 **What the agent said.** Its handler (`rot + dx / 55`) is an angle scrubber: the via
 end moves about two-thirds as far as the pointer and non-linearly. It wanted the
 segment to follow the pointer within a swing range.
@@ -548,6 +681,8 @@ follow the pointer today. The prompt's drag example (`manifest.ts` ~442) shows o
 `dx`. **Build:** add a follow-the-pointer example (rotate about a pivot) next to it.
 
 ## `AF-27` Errors that say what to do instead
+
+**Done 2026-12-01 (`af88750b`).** `op.rs` (`child_not_admitted` names `<wrap>` when a group would hold both) and `time.rs` (a clip on a bound leaf).
 
 **What happened.** 21 × "#B (path) does not admit a on child"; the agent worked out
 the wrapper group itself. **Build:** where an `on` (or other non-drawing child) is
@@ -587,6 +722,8 @@ a small edit with a silent bare-field bug. It ran after `EN-19`, on the scoped v
 
 ## `AF-29` Less noise in the view
 
+**(c) done 2026-12-01.** Repeat and `when` per-item fields are not printed. Open: (a), (b), (d) (see Status).
+
 **What the agent said.** (a) A bound leaf prints value and binding
 (`color="#0b0b0bff" color.bind="@ink"`); for tokens and long formulas the value rarely
 helps: print the binding, and the value on request or when surprising (NaN, out of
@@ -622,6 +759,8 @@ mixes µm, mm and nm and only cancels numerically. `std:slider` has a `unit` por
 page is seeded (`specs/demo.md`). Demo content, not harness.
 
 ## `AF-32` Per-item values in repeats
+
+**Example done 2026-12-01** (repeats topic; test `repeat::a_let_in_the_template_is_each_items_own`). Open: the lint.
 
 **What happened.** Four crest/trough paths in one repeat item each recompute the same
 `r`, `h` and `th` with one sign flipped. A per-item `let` in the template is possible
@@ -667,6 +806,8 @@ never in the document or its undo.
 
 ## `AF-34` A dry run for edits, and resolution echoed
 
+**(1) done 2026-12-01.** `<facet-added id facet by/>` in the applied summary. Open: (2) the dry run.
+
 **What the agent said.** A `<dry-run>` returning name resolution, facets that would be
 added and binding errors, without applying, "would have caught the opacity bug for
 almost nothing"; and the applied summary should say how bare names resolved
@@ -679,6 +820,8 @@ of `<edit>` returning that report plus errors, with no transaction. If `AF-3` re
 ambiguous bare names, (1) shrinks to "facets added", still worth saying.
 
 ## `AF-35` Big asks: propose stages and build the first
+
+**Done 2026-12-01.** HOW TO WORK in the core prompt.
 
 **What happened.** Asked to "do all of these" (ten ideas), the agent thought for
 268 s until the user stopped it; scaled down to one idea, it took 26 s.

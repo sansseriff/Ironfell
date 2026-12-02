@@ -1,6 +1,6 @@
 # Entities and the Inspector's entity edits (EN-21), on the gallery's Pulses
 # page, so run with the showcase: URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo&bevy=debuglog'.
-# Delete the fiber (its picture and three wires go with it), connect the
+# Delete the signal fiber (its picture and three wires go with it), connect the
 # laser to the dial from Connect… (only ports on the same page, outputs
 # first), rename the laser by double-click, and read Over time.
 nav
@@ -9,7 +9,7 @@ tab Pulses
 sleep 1500
 tab Entities
 sleep 800
-clickel [title^="Select slow fiber;"]
+clickel [title^="Select signal fiber;"]
 sleep 1000
 clickel [data-section="component"] button[aria-label="Delete entity"]
 sleep 1200

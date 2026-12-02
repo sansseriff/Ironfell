@@ -64,23 +64,39 @@ pub fn on(v: &Value) -> bool {
 pub const PROFILE_SAMPLES: usize = 96;
 
 /// The value along a path of length 1 at evenly spaced points, newest at
-/// the start: at `s`, the value as it was `s · delay` ago. A number or
-/// quantity gives its magnitude (SI), anything else 1 when on, 0 when off;
-/// the dimension is the input's, so a fiber's profile is in watts.
+/// the start: sample `k` is the value's average over its slice of the past,
+/// centred `k/(n−1) · delay` ago and one sample wide, so an edge between two
+/// samples gives each its share and moves smoothly from frame to frame
+/// (read at an instant instead, an edge jumped a whole sample at a time and
+/// a pulse shuddered). A number or quantity gives its magnitude (SI),
+/// anything else 1 when on, 0 when off; the dimension is the input's, so a
+/// fiber's profile is in watts.
 fn profile(ring: &VecDeque<(f64, Value)>, now: f64, delay: f64) -> Value {
     let dim = ring.back().and_then(|(_, v)| v.as_quantity()).map_or(crate::units::Dim::NONE, |(_, d)| d);
     let magnitude = |v: &Value| v.as_quantity().map_or(if on(v) { 1.0 } else { 0.0 }, |(x, _)| x);
     let n = PROFILE_SAMPLES;
-    let mut out = Vec::with_capacity(n);
-    // The ring is oldest first; walk it from the newest as `s` grows.
-    let mut i = ring.len();
-    for k in 0..n {
-        let when = now - delay * k as f64 / (n - 1) as f64;
-        while i > 1 && ring[i - 1].0 > when {
-            i -= 1;
-        }
-        out.push(ring.get(i.saturating_sub(1)).map_or(0.0, |(_, v)| magnitude(v)));
-    }
+    let width = delay / (n - 1) as f64;
+    // Each change holds from its time until the next change (the newest,
+    // until now), oldest first.
+    let spans: Vec<(f64, f64, f64)> = ring
+        .iter()
+        .enumerate()
+        .map(|(i, (t, v))| (*t, ring.get(i + 1).map_or(now, |(u, _)| *u), magnitude(v)))
+        .collect();
+    let at = |when: f64| spans.iter().rev().find(|(t, ..)| *t <= when).map_or(0.0, |s| s.2);
+    let out: Vec<f64> = (0..n)
+        .map(|k| {
+            // The slice, in time, clipped at now: the first sample is half a
+            // slice wide.
+            let centre = now - width * k as f64;
+            let (lo, hi) = (centre - width / 2.0, (centre + width / 2.0).min(now));
+            if !(width > 0.0) || hi <= lo {
+                return at(centre);
+            }
+            let covered: f64 = spans.iter().map(|&(a, b, v)| (b.min(hi) - a.max(lo)).max(0.0) * v).sum();
+            covered / (hi - lo)
+        })
+        .collect();
     Value::series(out, dim)
 }
 

@@ -260,3 +260,40 @@ fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
     assert!((b.y0 + 12.0).abs() < 1e-6 && (b.y1 + 2.0).abs() < 1e-6, "{b:?}");
     assert!(store.reactive().errors.is_empty(), "{:?}", store.reactive().errors);
 }
+
+/// A pulse moves along a signal fiber smoothly at 60 frames a second: each
+/// sample of the profile averages its slice of time, so the pulse's
+/// centre advances every frame by about the same step (not a sample's
+/// worth on four frames of five and none on the fifth).
+#[test]
+fn a_signal_fibers_pulse_moves_every_frame_by_an_even_step() {
+    let (mut store, timeline) = desk();
+    let src = r##"<edit><composition name="sf" dims="2d">
+      <place def="std:laser" id="$l" name="L" x="0" y="0" power="10 mW" pulse_hz="0.25" duty="0.1"/>
+      <place def="std:signal_fiber" id="$f" name="F" x="200" y="35" delay_s="2"/>
+    </composition>
+    <connection in="#MODEL" id="$w1"/><link from="$w1" to="$l.out" rel="connects" end="a"/><link from="$w1" to="$f.in" rel="connects" end="b"/></edit>"##;
+    page(&mut store, "sf", src, timeline);
+    let (travel, _) = store.state_nodes(find(&store, "F"))[0];
+    // The laser was on before the trace began, so the fiber starts lit and
+    // the pulse's tail is what moves: its place is the dark behind it, in
+    // samples (fractional, since a sample averages its slice).
+    let centre = |s: &Store| {
+        let Some(Value::Series { data, .. }) = s.resolved(travel, "trace.profile".parse().unwrap()) else { panic!() };
+        Some(data.iter().map(|&x| 1.0 - x / 0.01).sum::<f64>())
+    };
+    // Frames at 60 Hz; the laser goes off at 0.4 s.
+    let mut steps = Vec::new();
+    let mut last = None;
+    for i in 0..=90 {
+        store.advance_steps(i as f64 / 60.0);
+        let c = centre(&store);
+        if i >= 40 && let (Some(a), Some(b)) = (last, c) {
+            steps.push(b - a);
+        }
+        last = c;
+    }
+    // 96 samples over 2 s: 0.792 samples a frame.
+    let expect = 95.0 / 2.0 / 60.0;
+    assert!(steps.iter().all(|d| (d - expect).abs() < 0.05 * expect), "steps per frame: {steps:?}");
+}

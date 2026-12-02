@@ -24,7 +24,7 @@ use crate::facet::LeafPath;
 use crate::id::NodeId;
 use crate::value::Value;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// A leaf address: the unit of dependency.
@@ -69,35 +69,7 @@ pub enum Expr {
     Token(String),
 }
 
-thread_local! {
-    /// The tokens `@name` reads, by name, while the graph evaluates.
-    static TOKENS: std::cell::RefCell<BTreeMap<String, Leaf>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-}
-
-/// The tokens formulas resolve while this lives (the graph's evaluation).
-pub struct TokenScope(BTreeMap<String, Leaf>);
-
-impl TokenScope {
-    pub fn new(tokens: BTreeMap<String, Leaf>) -> TokenScope {
-        TokenScope(TOKENS.with(|t| std::mem::replace(&mut *t.borrow_mut(), tokens)))
-    }
-}
-
-impl Drop for TokenScope {
-    fn drop(&mut self) {
-        let previous = std::mem::take(&mut self.0);
-        TOKENS.with(|t| *t.borrow_mut() = previous);
-    }
-}
-
-/// A function value: parameters and a body with no references left in it
-/// (each was replaced by its value when the lambda was evaluated), so
-/// applying it reads nothing from the document.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Closure {
-    pub params: Vec<&'static str>,
-    pub body: Expr,
-}
+pub use crate::vm::Closure;
 
 /// Most samples one function call may produce.
 pub const MAX_SAMPLES: usize = 100_000;
@@ -111,57 +83,7 @@ pub const MAX_WORK: u64 = 5_000_000;
 /// forever; the stack would overflow first).
 pub const MAX_DEPTH: u32 = 64;
 
-thread_local! {
-    /// (evaluations in progress, apply depth, work done) for the outermost
-    /// evaluation on this thread.
-    static BUDGET: std::cell::Cell<(u32, u32, u64)> = const { std::cell::Cell::new((0, 0, 0)) };
-}
-
-/// Count `n` units of work against the current evaluation's budget.
-pub(crate) fn charge(n: usize) -> Result<(), EvalError> {
-    BUDGET.with(|b| {
-        let (nest, depth, work) = b.get();
-        let work = work.saturating_add(n as u64);
-        b.set((nest, depth, work));
-        if work > MAX_WORK { Err(EvalError::Type(format!("too much work: more than {MAX_WORK} elements or calls in one binding"))) } else { Ok(()) }
-    })
-}
-
-impl Closure {
-    pub fn apply(&self, args: &[Value]) -> Result<Value, EvalError> {
-        if args.len() != self.params.len() {
-            return Err(EvalError::Arity { func: self.to_string(), expected: self.params.len(), got: args.len() });
-        }
-        charge(1)?;
-        let depth = BUDGET.with(|b| {
-            let (nest, depth, work) = b.get();
-            b.set((nest, depth + 1, work));
-            depth + 1
-        });
-        let out = if depth > MAX_DEPTH {
-            Err(EvalError::Type(format!("functions nested more than {MAX_DEPTH} deep (does one call itself?)")))
-        } else {
-            let env: Vec<(&'static str, Value)> = self.params.iter().copied().zip(args.iter().cloned()).collect();
-            // Closed: the body reads no leaf.
-            self.body.eval_in(&|_| None, &env)
-        };
-        BUDGET.with(|b| {
-            let (nest, depth, work) = b.get();
-            b.set((nest, depth.saturating_sub(1), work));
-        });
-        out
-    }
-}
-
-impl fmt::Display for Closure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_params(&self.params, f)?;
-        f.write_str(" => ")?;
-        self.body.write(f, PREC_TERNARY)
-    }
-}
-
-fn write_params(params: &[&'static str], f: &mut fmt::Formatter<'_>) -> fmt::Result {
+pub(crate) fn write_params(params: &[&'static str], f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match params {
         [one] => f.write_str(one),
         many => write!(f, "({})", many.join(", ")),
@@ -212,7 +134,7 @@ pub enum BinOp {
 }
 
 impl BinOp {
-    fn symbol(self) -> &'static str {
+    pub(crate) fn symbol(self) -> &'static str {
         match self {
             BinOp::Add => "+",
             BinOp::Sub => "-",
@@ -231,7 +153,7 @@ impl BinOp {
     }
 
     /// Binding power; higher binds tighter. All left-associative.
-    fn precedence(self) -> u8 {
+    pub(crate) fn precedence(self) -> u8 {
         match self {
             BinOp::Or => 1,
             BinOp::And => 2,
@@ -376,121 +298,10 @@ impl Expr {
         }
     }
 
-    /// This lambda body closed: every reference replaced by its value, and
-    /// every outer local (not one of `params`) by its value in `env`.
-    fn close(&self, read: &dyn Fn(Leaf) -> Option<Value>, env: &[(&'static str, Value)], params: &[&'static str]) -> Result<Expr, EvalError> {
-        Ok(match self {
-            Expr::Lit(_) | Expr::Const(_) => self.clone(),
-            Expr::Ref(l) => Expr::Lit(read(*l).ok_or(EvalError::Unresolved(*l))?),
-            Expr::Var(name) if params.contains(name) => self.clone(),
-            Expr::Var(name) => Expr::Lit(lookup(env, name)?),
-            Expr::Token(_) => Expr::Lit(self.eval_in(read, env)?),
-            Expr::Neg(e) => Expr::Neg(Box::new(e.close(read, env, params)?)),
-            Expr::Not(e) => Expr::Not(Box::new(e.close(read, env, params)?)),
-            Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(a.close(read, env, params)?), Box::new(b.close(read, env, params)?)),
-            Expr::If(c, a, b) => Expr::If(Box::new(c.close(read, env, params)?), Box::new(a.close(read, env, params)?), Box::new(b.close(read, env, params)?)),
-            Expr::Call(name, args) => Expr::Call(name.clone(), args.iter().map(|a| a.close(read, env, params)).collect::<Result<_, _>>()?),
-            Expr::Get(e, field) => Expr::Get(Box::new(e.close(read, env, params)?), field),
-            Expr::Lambda(inner, body) => {
-                let all: Vec<&'static str> = params.iter().chain(inner.iter()).copied().collect();
-                Expr::Lambda(inner.clone(), Box::new(body.close(read, env, &all)?))
-            }
-            Expr::Apply(g, args) => Expr::Apply(Box::new(g.close(read, env, params)?), args.iter().map(|a| a.close(read, env, params)).collect::<Result<_, _>>()?),
-            // Its names are locals of the closed body, like a lambda's.
-            Expr::With(binds, body) => {
-                let mut all = params.to_vec();
-                let mut closed = Vec::new();
-                for (n, e) in binds {
-                    closed.push((*n, e.close(read, env, &all)?));
-                    all.push(n);
-                }
-                Expr::With(closed, Box::new(body.close(read, env, &all)?))
-            }
-        })
-    }
-
-    /// Evaluate against a resolver for leaf values. Reads go through the
-    /// resolver and nowhere else, which is the hook a tracking evaluator
-    /// would use later.
+    /// Evaluate against a resolver for leaf values via the register bytecode VM.
+    /// Reads go through the resolver and nowhere else.
     pub fn eval(&self, read: &dyn Fn(Leaf) -> Option<Value>) -> Result<Value, EvalError> {
-        // The outermost evaluation starts a fresh budget.
-        BUDGET.with(|b| {
-            let (nest, depth, work) = b.get();
-            b.set(if nest == 0 { (1, 0, 0) } else { (nest + 1, depth, work) });
-        });
-        let out = self.eval_in(read, &[]);
-        BUDGET.with(|b| {
-            let (nest, depth, work) = b.get();
-            b.set((nest.saturating_sub(1), depth, work));
-        });
-        out
-    }
-
-    /// Evaluate with the locals `env` in scope (innermost last).
-    fn eval_in(&self, read: &dyn Fn(Leaf) -> Option<Value>, env: &[(&'static str, Value)]) -> Result<Value, EvalError> {
-        match self {
-            Expr::Lit(v) => Ok(v.clone()),
-            Expr::Const(c) => Ok(Value::Number(c.value())),
-            Expr::Ref(l) => read(*l).ok_or(EvalError::Unresolved(*l)),
-            Expr::Var(name) => lookup(env, name),
-            Expr::Token(name) => {
-                let leaf = TOKENS.with(|t| t.borrow().get(name).copied()).ok_or_else(|| EvalError::Type(format!("nothing provides @{name}")))?;
-                read(leaf).ok_or(EvalError::Unresolved(leaf))
-            }
-            Expr::Lambda(params, body) => Ok(Value::Fn(std::sync::Arc::new(Closure { params: params.clone(), body: body.close(read, env, params)? }))),
-            Expr::With(binds, body) => {
-                let mut env = env.to_vec();
-                for (n, e) in binds {
-                    let v = e.eval_in(read, &env)?;
-                    env.push((n, v));
-                }
-                body.eval_in(read, &env)
-            }
-            Expr::Apply(f, args) => {
-                let f = f.eval_in(read, env)?;
-                let vals: Vec<Value> = args.iter().map(|a| a.eval_in(read, env)).collect::<Result<_, _>>()?;
-                match f {
-                    Value::Fn(c) => c.apply(&vals),
-                    v => Err(EvalError::Type(format!("cannot call {}; only a function (x => …) can be called", v.kind().name()))),
-                }
-            }
-            Expr::Neg(e) => match e.eval_in(read, env)? {
-                Value::Number(n) => Ok(Value::Number(-n)),
-                Value::Quantity { si, dim } => Ok(Value::Quantity { si: -si, dim }),
-                Value::Series { data, dim } => Ok(Value::series(data.iter().map(|x| -x).collect::<Vec<_>>(), dim)),
-                v => Err(EvalError::Type(format!("cannot negate {}", v.kind().name()))),
-            },
-            Expr::Not(e) => match e.eval_in(read, env)? {
-                Value::Bool(b) => Ok(Value::Bool(!b)),
-                v => Err(EvalError::Type(format!("cannot negate {}", v.kind().name()))),
-            },
-            Expr::Bin(op, a, b) => {
-                let a = a.eval_in(read, env)?;
-                let b = b.eval_in(read, env)?;
-                binary(*op, a, b)
-            }
-            Expr::If(c, a, b) => match c.eval_in(read, env)? {
-                Value::Bool(true) => a.eval_in(read, env),
-                Value::Bool(false) => b.eval_in(read, env),
-                Value::Series { .. } => Err(EvalError::Type("a condition over a series is not one bool; use where(cond, a, b) for each element".into())),
-                v => Err(EvalError::Type(format!("condition is {}, not bool", v.kind().name()))),
-            },
-            Expr::Call(name, args) => {
-                let vals: Result<Vec<Value>, EvalError> = args.iter().map(|a| a.eval_in(read, env)).collect();
-                let vals = vals?;
-                if name == "deref" {
-                    return deref(&vals, read);
-                }
-                floor::call(name, &vals)
-            }
-            Expr::Get(e, field) => match e.eval_in(read, env)? {
-                Value::Record { kind, fields } => fields.get(field).cloned().ok_or_else(|| {
-                    let names: Vec<&str> = fields.keys().copied().collect();
-                    EvalError::Type(format!("{kind} has no field {field:?}; fields: {}", names.join(", ")))
-                }),
-                v => Err(EvalError::Type(format!("cannot read field {field:?} of {}", v.kind().name()))),
-            },
-        }
+        crate::vm::eval_expr(self, read)
     }
 
     pub fn parse(text: &str) -> Result<Expr, ParseError> {
@@ -503,7 +314,7 @@ impl Expr {
         Ok(e)
     }
 
-    fn write(&self, f: &mut fmt::Formatter<'_>, parent: u8) -> fmt::Result {
+    pub(crate) fn write(&self, f: &mut fmt::Formatter<'_>, parent: u8) -> fmt::Result {
         match self {
             Expr::Lit(v) => write_lit(v, f),
             Expr::Const(c) => f.write_str(c.name()),
@@ -611,7 +422,7 @@ impl Expr {
 /// (`graph.rs`), so the binding follows both the reference and the leaf.
 /// `deref(node, 'facet.field', fallback)` gives the fallback when there is
 /// no such node or leaf.
-fn deref(args: &[Value], read: &dyn Fn(Leaf) -> Option<Value>) -> Result<Value, EvalError> {
+pub(crate) fn deref_vm(args: &[Value], read: &dyn Fn(Leaf) -> Option<Value>) -> Result<Value, EvalError> {
     let (target, path, fallback) = match args {
         [t, p] => (t, p, None),
         [t, p, f] => (t, p, Some(f)),
@@ -632,16 +443,12 @@ fn deref(args: &[Value], read: &dyn Fn(Leaf) -> Option<Value>) -> Result<Value, 
     }
 }
 
-fn lookup(env: &[(&'static str, Value)], name: &str) -> Result<Value, EvalError> {
-    env.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| v.clone()).ok_or_else(|| EvalError::Type(format!("{name} is not defined here")))
-}
-
 /// Whether `s` can be written as a bare field name.
-fn is_name(s: &str) -> bool {
+pub(crate) fn is_name(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn write_lit(v: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+pub(crate) fn write_lit(v: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match v {
         Value::List(items) => {
             f.write_str("list(")?;
@@ -653,9 +460,9 @@ fn write_lit(v: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             }
             f.write_str(")")
         }
-        Value::Record { kind, fields } if *kind == "record" && fields.keys().all(|k| is_name(k)) => {
+        Value::Record { shape, vals } if shape.kind == "record" && shape.keys.iter().all(|k| is_name(k)) => {
             f.write_str("record(")?;
-            for (i, (k, v)) in fields.iter().enumerate() {
+            for (i, (k, v)) in shape.keys.iter().zip(vals.iter()).enumerate() {
                 if i > 0 {
                     f.write_str(", ")?;
                 }
@@ -758,15 +565,19 @@ fn quantity_op(op: BinOp, a: &Value, b: &Value) -> Option<Result<Value, EvalErro
     })
 }
 
-fn binary(op: BinOp, a: Value, b: Value) -> Result<Value, EvalError> {
+pub(crate) fn binary_slow(op: BinOp, a: &Value, b: &Value, vm: &mut crate::vm::Vm<'_>) -> Result<Value, EvalError> {
     use Value::*;
     let num = |x: &Value| x.as_f64();
     if matches!(a, Series { .. }) || matches!(b, Series { .. }) {
-        if let Some(r) = crate::series::binary(op, &a, &b) {
-            return r;
+        if let Some(r) = crate::series::binary_counted(op, a, b, vm.work()) {
+            let (v, cost) = r?;
+            if cost > 0 {
+                vm.charge(cost)?;
+            }
+            return Ok(v);
         }
     }
-    if let Some(r) = quantity_op(op, &a, &b) {
+    if let Some(r) = quantity_op(op, a, b) {
         return r;
     }
     // Paths join (plot.md §2.1): text beside a path is SVG path data.
@@ -778,7 +589,7 @@ fn binary(op: BinOp, a: Value, b: Value) -> Result<Value, EvalError> {
                 other => Err(EvalError::Type(format!("geometry + {}: a path joins only a path or SVG path data", other.kind().name()))),
             }
         };
-        let (x, y) = (path(&a)?, path(&b)?);
+        let (x, y) = (path(a)?, path(b)?);
         return Ok(match (x.is_empty(), y.is_empty()) {
             (_, true) => Geometry(x),
             (true, false) => Geometry(y),
@@ -787,13 +598,13 @@ fn binary(op: BinOp, a: Value, b: Value) -> Result<Value, EvalError> {
     }
     // Text joins: a choice's value joins like text (`'mode: ' + $self.style`).
     if op == BinOp::Add
-        && let (Str(_) | Enum(_), Str(_) | Enum(_)) = (&a, &b)
+        && let (Str(_) | Enum(_), Str(_) | Enum(_)) = (a, b)
         && (matches!(a, Str(_)) || matches!(b, Str(_)))
     {
         return Ok(Str(format!("{}{}", a.as_str().expect("text"), b.as_str().expect("text"))));
     }
     Ok(match op {
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => match (&a, &b) {
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => match (a, b) {
             (Vec2(x), Vec2(y)) if matches!(op, BinOp::Add | BinOp::Sub) => {
                 let s = if op == BinOp::Add { 1.0 } else { -1.0 };
                 Vec2([x[0] + s * y[0], x[1] + s * y[1]])
@@ -807,7 +618,7 @@ fn binary(op: BinOp, a: Value, b: Value) -> Result<Value, EvalError> {
             (Str(x), Str(y)) if op == BinOp::Add => Str(format!("{x}{y}")),
             _ => return Err(EvalError::Type(format!("{} {} {}", a.kind().name(), op.symbol(), b.kind().name()))),
         },
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => match (num(&a), num(&b)) {
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => match (num(a), num(b)) {
             (Some(x), Some(y)) => Bool(match op {
                 BinOp::Lt => x < y,
                 BinOp::Le => x <= y,
@@ -817,9 +628,9 @@ fn binary(op: BinOp, a: Value, b: Value) -> Result<Value, EvalError> {
             _ => return Err(EvalError::Type(format!("{} {} {}", a.kind().name(), op.symbol(), b.kind().name()))),
         },
         // A choice equals text naming it (`$self.style == 'line'`).
-        BinOp::Eq => Bool(same(&a, &b)),
-        BinOp::Ne => Bool(!same(&a, &b)),
-        BinOp::And | BinOp::Or => match (&a, &b) {
+        BinOp::Eq => Bool(same(a, b)),
+        BinOp::Ne => Bool(!same(a, b)),
+        BinOp::And | BinOp::Or => match (a, b) {
             (Bool(x), Bool(y)) => Bool(if op == BinOp::And { *x && *y } else { *x || *y }),
             _ => return Err(EvalError::Type(format!("{} {} {}", a.kind().name(), op.symbol(), b.kind().name()))),
         },
@@ -896,36 +707,118 @@ fn fmt(args: &[Value]) -> Result<String, EvalError> {
     }
 }
 
+/// Slow path for `Op::CallMath1` (quantities and type errors; plain numbers
+/// are handled inline in `vm.rs` and series in `series::broadcast_counted`).
+pub(crate) fn floor_scalar_1(func: crate::vm::Math1, a: &Value) -> Result<Value, EvalError> {
+    let name = func.name();
+    let (x, d) = a.as_quantity().ok_or_else(|| EvalError::Type(format!("{name} takes numbers, got {}", a.kind().name())))?;
+    let desc = |dim: crate::units::Dim| if dim.is_none() { "a plain number".to_owned() } else { dim.canonical_unit() };
+    let plain = || {
+        if d.is_none() {
+            Ok(())
+        } else {
+            Err(EvalError::Type(format!("{name}: argument 1 must be a plain number, got {}", desc(d))))
+        }
+    };
+    use crate::vm::Math1;
+    Ok(match func {
+        Math1::Abs => Value::quantity(x.abs(), d),
+        Math1::Floor => Value::quantity(x.floor(), d),
+        Math1::Ceil => Value::quantity(x.ceil(), d),
+        Math1::Round => Value::quantity(x.round(), d),
+        Math1::Sqrt => {
+            let rd = d.sqrt().ok_or_else(|| EvalError::Type(format!("sqrt of {} has no unit", desc(d))))?;
+            Value::quantity(x.sqrt(), rd)
+        }
+        Math1::Sin => { plain()?; Value::Number(x.sin()) }
+        Math1::Cos => { plain()?; Value::Number(x.cos()) }
+        Math1::Tan => { plain()?; Value::Number(x.tan()) }
+        Math1::Asin => { plain()?; Value::Number(x.asin()) }
+        Math1::Acos => { plain()?; Value::Number(x.acos()) }
+        Math1::Atan => { plain()?; Value::Number(x.atan()) }
+        Math1::Log10 => { plain()?; Value::Number(x.log10()) }
+        Math1::Ln => { plain()?; Value::Number(x.ln()) }
+        Math1::Exp => { plain()?; Value::Number(x.exp()) }
+        Math1::Sinc => { plain()?; Value::Number(if x == 0.0 { 1.0 } else { x.sin() / x }) }
+    })
+}
+
+/// Slow path for `Op::CallMath2` (quantities and type errors).
+pub(crate) fn floor_scalar_2(func: crate::vm::Math2, a: &Value, b: &Value) -> Result<Value, EvalError> {
+    let name = func.name();
+    let (x, dx) = a.as_quantity().ok_or_else(|| EvalError::Type(format!("{name} takes numbers, got {}", a.kind().name())))?;
+    let (y, dy) = b.as_quantity().ok_or_else(|| EvalError::Type(format!("{name} takes numbers, got {}", b.kind().name())))?;
+    let desc = |dim: crate::units::Dim| if dim.is_none() { "a plain number".to_owned() } else { dim.canonical_unit() };
+    let same_d = || {
+        if dx == dy {
+            Ok(dx)
+        } else {
+            Err(EvalError::Type(format!("{name}: arguments must share a dimension, got {} and {}", desc(dx), desc(dy))))
+        }
+    };
+    use crate::vm::Math2;
+    Ok(match func {
+        Math2::Min => Value::quantity(x.min(y), same_d()?),
+        Math2::Max => Value::quantity(x.max(y), same_d()?),
+        Math2::Hypot => Value::quantity(x.hypot(y), same_d()?),
+        Math2::Atan2 => {
+            same_d()?;
+            Value::Number(x.atan2(y))
+        }
+        Math2::Pow => {
+            if !dy.is_none() {
+                return Err(EvalError::Type(format!("pow: argument 2 must be a plain number, got {}", desc(dy))));
+            }
+            if dx.is_none() {
+                Value::Number(x.powf(y))
+            } else if y.fract() == 0.0 && y.abs() <= 127.0 {
+                Value::quantity(x.powf(y), dx.pow(y as i8))
+            } else {
+                return Err(EvalError::Type(format!("pow of {} needs an integer exponent, got {y}", desc(dx))));
+            }
+        }
+    })
+}
+
+/// Pure scalar/text floor dispatch by pre-resolved [`crate::vm::FuncId`].
+pub(crate) fn call_scalar_or_text(func: crate::vm::FuncId, args: &[Value]) -> Result<Value, EvalError> {
+    floor::call_id(func, args)
+}
+
 /// The floor: pure, total, bounded functions available to expressions
 /// (doc 02 §6). Each is one arm; adding one is a Rust change by design.
 pub mod floor {
     use super::{EvalError, Value};
     use crate::units::Dim;
+    use crate::vm::FuncId;
 
     pub const NAMES: &[&str] = &[
         "abs", "floor", "ceil", "round", "min", "max", "clamp", "lerp", "scale", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt",
         "pow", "hypot", "log10", "ln", "exp", "sinc", "fmt", "sci", "str", "series", "range", "step", "len", "at", "first",
         "last", "sum", "mean", "interp", "ticks", "nice_lo", "nice_hi", "where", "map", "sample", "rgb", "hsl", "mix",
         "spectrum", "points", "polygon", "smooth", "circles", "segments", "line", "arc", "bars", "area", "bezier", "along", "along_band", "blur", "isnan", "kind", "concat", "unit_of", "in_unit", "sig",
-        "ease", "window", "list", "record", "get", "filter", "sort_by", "zip", "enumerate", "unique", "deref",
+        "ease", "window", "list", "record", "get", "merge", "filter", "flat_map", "flatten", "fold", "min_by", "max_by", "argmin", "argmax", "any", "all", "find",
+        "slice", "reverse", "sort_by", "zip", "enumerate", "unique", "fill", "cumsum", "diff", "dot", "integrate", "minimize", "maximize", "solve_root",
+        "grid", "dist_seg", "path_len", "path_at", "path_tangent", "deref",
     ];
 
-    /// The scalar arms of [`call`], for the series module to apply per element.
-    pub fn scalar(func: &str, args: &[Value]) -> Result<Value, EvalError> {
-        call_scalar(func, args)
+    #[inline]
+    fn arg_q(func: &str, v: &Value) -> Result<(f64, Dim), EvalError> {
+        v.as_quantity().ok_or_else(|| EvalError::Type(format!("{func} takes numbers, got {}", v.kind().name())))
     }
 
-    /// Magnitudes and dimensions of `n` number-or-quantity arguments.
-    fn args_of(func: &str, args: &[Value], n: usize) -> Result<Vec<(f64, Dim)>, EvalError> {
-        if args.len() != n {
-            return Err(EvalError::Arity { func: func.to_owned(), expected: n, got: args.len() });
+    #[inline]
+    fn args_n<const N: usize>(func: &str, args: &[Value]) -> Result<[(f64, Dim); N], EvalError> {
+        if args.len() != N {
+            return Err(EvalError::Arity { func: func.to_owned(), expected: N, got: args.len() });
         }
-        args.iter()
-            .map(|v| v.as_quantity().ok_or_else(|| EvalError::Type(format!("{func} takes numbers, got {}", v.kind().name()))))
-            .collect()
+        let mut out = [(0.0, Dim::NONE); N];
+        for i in 0..N {
+            out[i] = arg_q(func, &args[i])?;
+        }
+        Ok(out)
     }
 
-    /// Every listed argument must share one dimension; returns it.
     fn same(func: &str, a: &[(f64, Dim)], which: &[usize]) -> Result<Dim, EvalError> {
         let d = a[which[0]].1;
         for &i in which {
@@ -953,43 +846,23 @@ pub mod floor {
         if d.is_none() { "a plain number".to_owned() } else { d.canonical_unit() }
     }
 
-    pub fn call(func: &str, args: &[Value]) -> Result<Value, EvalError> {
-        // Series, functions, colours and path data (plot.md §1–§2), and
-        // broadcasting the scalar functions below over series.
-        if let Some(r) = crate::list::call(func, args) {
-            return r;
-        }
-        if let Some(r) = crate::series::call(func, args) {
-            return r;
-        }
-        // Text from values (plans/specs/text.md §6): readouts bind a text
-        // node's content to these, so formatting is visible in the binding.
-        match func {
-            "str" => {
+    pub(crate) fn call_id(id: FuncId, args: &[Value]) -> Result<Value, EvalError> {
+        let func = id.name();
+        let q = Value::quantity;
+        Ok(match id {
+            FuncId::Str => {
                 let [v] = args else { return Err(EvalError::Arity { func: func.to_owned(), expected: 1, got: args.len() }) };
-                return Ok(Value::Str(crate::text::display(v)));
+                Value::Str(crate::text::display(v))
             }
-            // fmt(x), fmt(x, digits), fmt(q, "unit"), fmt(q, "unit", digits)
-            "fmt" => return super::fmt(args).map(Value::Str),
-            // sci(x, digits): scientific notation, `digits` after the point.
-            "sci" => {
-                let a = args_of(func, args, 2)?;
+            FuncId::Fmt => Value::Str(super::fmt(args)?),
+            FuncId::Sci => {
+                let a = args_n::<2>(func, args)?;
                 let digits = a[1].0.clamp(0.0, 15.0) as usize;
                 let unit = if a[0].1.is_none() { String::new() } else { format!(" {}", a[0].1.canonical_unit()) };
-                return Ok(Value::Str(format!("{:.*e}{unit}", digits, a[0].0)));
+                Value::Str(format!("{:.*e}{unit}", digits, a[0].0))
             }
-            _ => {}
-        }
-        call_scalar(func, args)
-    }
-
-    fn call_scalar(func: &str, args: &[Value]) -> Result<Value, EvalError> {
-        let n = |k| args_of(func, args, k);
-        let q = Value::quantity;
-        Ok(match func {
-            // sig(x, n): x rounded to n significant figures, unit kept.
-            "sig" => {
-                let a = n(2)?;
+            FuncId::Sig => {
+                let a = args_n::<2>(func, args)?;
                 plain(func, &a, &[1])?;
                 let (x, digits) = (a[0].0, a[1].0.clamp(1.0, 15.0).round() as i32);
                 let r = if x == 0.0 || !x.is_finite() {
@@ -1000,99 +873,27 @@ pub mod floor {
                 };
                 q(r, a[0].1)
             }
-            "log10" | "ln" | "exp" | "sinc" => {
-                let a = n(1)?;
-                plain(func, &a, &[0])?;
-                let x = a[0].0;
-                Value::Number(match func {
-                    "log10" => x.log10(),
-                    "ln" => x.ln(),
-                    "exp" => x.exp(),
-                    _ => if x == 0.0 { 1.0 } else { x.sin() / x },
-                })
-            }
-            "abs" => {
-                let a = n(1)?;
-                q(a[0].0.abs(), a[0].1)
-            }
-            "floor" => {
-                let a = n(1)?;
-                q(a[0].0.floor(), a[0].1)
-            }
-            "ceil" => {
-                let a = n(1)?;
-                q(a[0].0.ceil(), a[0].1)
-            }
-            "round" => {
-                let a = n(1)?;
-                q(a[0].0.round(), a[0].1)
-            }
-            "min" => {
-                let a = n(2)?;
-                q(a[0].0.min(a[1].0), same(func, &a, &[0, 1])?)
-            }
-            "max" => {
-                let a = n(2)?;
-                q(a[0].0.max(a[1].0), same(func, &a, &[0, 1])?)
-            }
-            "clamp" => {
-                let a = n(3)?;
+            FuncId::Clamp => {
+                let a = args_n::<3>(func, args)?;
                 q(a[0].0.clamp(a[1].0.min(a[2].0), a[2].0.max(a[1].0)), same(func, &a, &[0, 1, 2])?)
             }
-            "lerp" => {
-                let a = n(3)?;
+            FuncId::Lerp => {
+                let a = args_n::<3>(func, args)?;
                 plain(func, &a, &[2])?;
                 q(a[0].0 + (a[1].0 - a[0].0) * a[2].0, same(func, &a, &[0, 1])?)
             }
-            // scale(x, d0, d1, r0, r1): linear map of x from [d0, d1] to [r0, r1].
-            "scale" => {
-                let a = n(5)?;
+            FuncId::Scale => {
+                let a = args_n::<5>(func, args)?;
                 same(func, &a, &[0, 1, 2])?;
                 let t = if a[2].0 == a[1].0 { 0.0 } else { (a[0].0 - a[1].0) / (a[2].0 - a[1].0) };
                 q(a[3].0 + (a[4].0 - a[3].0) * t, same(func, &a, &[3, 4])?)
             }
-            // Trigonometry in radians, matching `transform2d.rot`.
-            "sin" | "cos" | "tan" | "asin" | "acos" | "atan" => {
-                let a = n(1)?;
-                plain(func, &a, &[0])?;
-                let x = a[0].0;
-                // asin and acos of a value past ±1 are NaN: a curve stops there.
-                Value::Number(match func {
-                    "sin" => x.sin(),
-                    "cos" => x.cos(),
-                    "tan" => x.tan(),
-                    "asin" => x.asin(),
-                    "acos" => x.acos(),
-                    _ => x.atan(),
-                })
+            // Wrong-arity calls to Math1/Math2 functions fall through here to report arity cleanly.
+            FuncId::Abs | FuncId::Floor | FuncId::Ceil | FuncId::Round | FuncId::Sin | FuncId::Cos | FuncId::Tan | FuncId::Asin | FuncId::Acos | FuncId::Atan | FuncId::Sqrt | FuncId::Log10 | FuncId::Ln | FuncId::Exp | FuncId::Sinc => {
+                return Err(EvalError::Arity { func: func.to_owned(), expected: 1, got: args.len() });
             }
-            // atan2(y, x), the usual argument order; any shared dimension.
-            "atan2" => {
-                let a = n(2)?;
-                same(func, &a, &[0, 1])?;
-                Value::Number(a[0].0.atan2(a[1].0))
-            }
-            "sqrt" => {
-                let a = n(1)?;
-                let d = a[0].1.sqrt().ok_or_else(|| EvalError::Type(format!("sqrt of {} has no unit", describe(a[0].1))))?;
-                q(a[0].0.sqrt(), d)
-            }
-            "pow" => {
-                let a = n(2)?;
-                plain(func, &a, &[1])?;
-                let (x, dx) = a[0];
-                let e = a[1].0;
-                if dx.is_none() {
-                    Value::Number(x.powf(e))
-                } else if e.fract() == 0.0 && e.abs() <= 127.0 {
-                    q(x.powf(e), dx.pow(e as i8))
-                } else {
-                    return Err(EvalError::Type(format!("pow of {} needs an integer exponent, got {e}", describe(dx))));
-                }
-            }
-            "hypot" => {
-                let a = n(2)?;
-                q(a[0].0.hypot(a[1].0), same(func, &a, &[0, 1])?)
+            FuncId::Min | FuncId::Max | FuncId::Atan2 | FuncId::Pow | FuncId::Hypot => {
+                return Err(EvalError::Arity { func: func.to_owned(), expected: 2, got: args.len() });
             }
             _ => return Err(EvalError::UnknownFunction(func.to_owned())),
         })

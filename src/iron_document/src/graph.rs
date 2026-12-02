@@ -543,6 +543,8 @@ fn beneath(doc: Tree<'_>, leaf: Leaf) -> Option<Value> {
 struct BoundNode {
     /// Shared, so an evaluation borrows it for the price of a count.
     expr: std::sync::Arc<Expr>,
+    /// Lazily compiled register bytecode (`plans/specs/formula-vm.md`).
+    compiled: crate::vm::EvalCache,
     deps: SmallSet<Leaf>,
     /// What each `@name` it reads resolved to when the graph was built.
     ctx: BTreeMap<String, Leaf>,
@@ -1584,6 +1586,7 @@ impl Reactive {
                 leaf,
                 BoundNode {
                     expr: shared,
+                    compiled: crate::vm::EvalCache::new(),
                     deps: deps.into_iter().collect(),
                     ctx,
                     tracks,
@@ -1930,6 +1933,7 @@ impl Reactive {
             leaf,
             BoundNode {
                 expr,
+                compiled: crate::vm::EvalCache::new(),
                 deps: deps.into_iter().collect(),
                 ctx,
                 tracks,
@@ -2429,9 +2433,8 @@ impl Reactive {
                 }
                 budget -= 1;
                 self.evaluations += 1;
-                let expr = self.nodes[&leaf].expr.clone();
-                let tracks = self.nodes[&leaf].tracks;
-                let _ctx = crate::expr::TokenScope::new(self.nodes[&leaf].ctx.clone());
+                let node = &self.nodes[&leaf];
+                let tracks = node.tracks;
                 let reads: std::cell::RefCell<BTreeSet<Leaf>> = Default::default();
                 // Unneeded cells a tracked read reached: needed from now on.
                 let reached: std::cell::RefCell<BTreeSet<CellId>> = Default::default();
@@ -2466,8 +2469,10 @@ impl Reactive {
                         }
                         read_with(gesture_preview, live_solve_preview, runtime, resolved, nodes, doc, l)
                     };
-                    let out = expr
-                        .eval(&read)
+                    let n = &nodes[&leaf];
+                    let out = n
+                        .compiled
+                        .eval(&n.expr, &read, Some(&n.ctx))
                         .and_then(|v| as_leaf_kind(leaf, v))
                         .and_then(|v| {
                             if leaf.path.is_structural() {

@@ -350,13 +350,15 @@ pub(crate) fn solve_island(unknowns: &[(Leaf, crate::units::Dim)], equations: &[
                     continue;
                 }
                 let index = &index;
+                let lhs_prog = std::sync::Arc::new(crate::vm::compile(lhs));
+                let rhs_prog = std::sync::Arc::new(crate::vm::compile(rhs));
                 problem.term(iron_solve::Term::new(iron_solve::Tier::Required, vars.clone(), 1, move |v, out| {
                     let at = |l: Leaf| match index.get(&l).and_then(|i| vars.iter().position(|j| j == i)) {
                         Some(pos) => Some(Value::quantity(v[pos], unknowns[vars[pos]].1)),
                         None => read(l),
                     };
-                    let side = |e: &Expr| e.eval(&at).ok().as_ref().and_then(magnitude);
-                    out[0] = match (side(lhs), side(rhs)) {
+                    let side = |p: &std::sync::Arc<crate::vm::Program>| crate::vm::eval_program(p, &at, None).ok().as_ref().and_then(magnitude);
+                    out[0] = match (side(&lhs_prog), side(&rhs_prog)) {
                         (Some(a), Some(b)) => a - b,
                         _ => 1e6,
                     };

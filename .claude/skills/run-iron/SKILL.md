@@ -141,6 +141,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `instance-pixels.txt` | ~1 min |
 | ⏱ `instance_cost` (native, release) | ~1.5 min |
 | `bench-large-svg.txt` | ~1 min |
+| `vias-chat.ts` (replay of the 2026-12-01 vias chat, then drag and pan timings) | ~30 s (31 s, 2026-12-02) |
 | a short ad-hoc driver script (a few commands) | 20–40 s |
 | ⏱ `cargo test -p iron_document`, after a dependency change | a few minutes (not yet timed) |
 
@@ -1619,6 +1620,56 @@ own, so about 2–3% of pixels differ by 1–2 levels where antialiased edges ov
 than 2, up to 23 by more than 8; `rp-meters` 353, worst 1; 2026-11-19). The `eval` after the deep zoom reports
 `evicted` > 0 (it runs in a 64 MB atlas; about 1,700 evictions). `RASTER=0 bench-render.sh …` runs the
 stress benchmark with tiles off.
+
+## The vias chat: a real session replayed and timed (2026-12-02)
+
+`vias-chat.ts` rebuilds the drawing from the 2026-12-01 chat about vias and striplines on
+a polyimide cable (a fuzz-button pad array, then a 7-row variant beside it), then times
+what the user did at the end of it. `vias-chat/steps.json` holds the agent's 25 applied
+edits in order, plus the user's own work between turns as edits: via drags (recovered
+from the overrides they left), the red line and the 14 X marks. `vias-chat/build-steps.py`
+builds it from the agent log (`.agents/agent-logs/2026-12-01.jsonl` in the main checkout,
+which `bun run dev:agent` writes; every model call carries the document it was sent).
+Ids are a per-client counter, so a step that must mint a known id first pads the counter
+with throwaway nodes (loading a document recounts from live nodes, so save/load cannot);
+every `#id` in the agent's later edits then names the node it named in the chat. The run
+checks the result against the last document the agent was sent (`vias-chat/final-v200.xml`):
+all 97 elements, by id, type and name.
+
+```bash
+bunx vite --port 5185 --strictPort --force &   # a worktree's own Vite
+cd .claude/skills/run-iron
+URL='http://localhost:5185/Ironfell/?gfx=webgpu&showcase=0' SIZE=1680x1000@2 bun vias-chat.ts
+```
+
+It then zooms to fit (Shift+1, both figures, zoom 0.294 at this size), and drags for
+3 s each, one pointer move every `MOVE_MS` (8) ms: a signal via in the variant rotated
+and stretched along an arc (its `on drag` writes the copy's rotation and length), a
+ground via in the variant, a signal via in the 5-row figure, then 6 s of wheel panning.
+Each prints the engine's frames, fps and phase timings. `LOAD=doc.json` skips the
+replay; `SAVE=out.json` keeps it; `PRE_EDIT='<edit>…</edit>'` tries a change first;
+`RASTER_REPORT=1` prints the raster cache and the render inspector's chunks mid-drag;
+`PHASES=1` every phase; `LOGS=<regex>` matching console lines (add `&bevy=debuglog`).
+
+**Findings (2026-12-02).** The drawing is 1,469 draw commands in 13 chunks, the largest
+841 commands. Idle frames cost ~0.5 ms.
+
+| build, backend, size | drag a signal via | pan |
+|---|---|---|
+| `wasm-bench`, webgpu, 1680×1000@2, moves every 33 ms | 60 fps, frame p50 9.8 ms (encode 6.7) | 60 fps, p95 12 ms |
+| `dev-opt`, webgpu, 1680×1000@2, moves every 8 ms | ~51 fps, p50 3.9, p95 38–44, max 55–69 ms | ~40 fps, encode p50 34–37 ms |
+
+`dev-opt` (what `bun run dev:agent` serves unless `wasm-bench` was built) encodes
+about 6× slower than `wasm-bench`. Two costs show:
+- **Pan re-encodes the whole view every frame.** At 1,469 commands the view is under
+  `LIVE_OK` (2,000, `vector/raster.rs`), and a pan is not "animated", so nothing is
+  drawn from raster tiles. These commands cost ~4.5 µs each in `wasm-bench` (thick
+  strokes and ellipses), not the 2 µs `LIVE_OK`'s comment assumes.
+- **A drag hitches about one frame in ten.** With moves every frame, the chunk holding
+  the dragged copy turns animated and the rest bakes, so most frames take ~3–4 ms. But
+  ~10% re-encode the whole view live (~40 ms) or bake tiles (25–48 ms), as the grouping
+  changes. With moves every 33 ms (every other frame), the streak never reaches
+  `ANIMATED_FRAMES` and every changed frame encodes everything.
 
 ## Instance cache (plans/specs/instance-cache.md)
 

@@ -6,8 +6,8 @@
   <composition name="pulses">
     <text name="title" transform2d.x="40" transform2d.y="30" text.content="Light pulses down a signal fiber" font.size="26" font.weight="600" fill.color="@ink"/>
     <text name="caption" transform2d.x="40" transform2d.y="72" text.content="The laser pulses; the signal fiber draws the light inside it as it travels, two seconds end to end.&#10;The energy meter adds up what arrives. Select one in Entities: the Inspector lists its accumulators and traces, live, with Reset." font.size="14" fill.color="@muted"/>
-    <place def="std:laser" id="$laser" name="pulsed laser" x="40" y="200" power="12 mW" pulse_hz="1" duty="0.25"/>
-    <place def="std:signal_fiber" id="$fiber" name="signal fiber" x="230" y="215" delay_s="2" loss_db_per_km="0.5" length_km="2" full_scale="12 mW" height="70"/>
+    <place def="std:laser" id="$laser" name="pulsed laser" x="40" y="200" power="12 mW" pulse_hz="0.8" duty="0.4" rise_s="0.25" fall_s="0.25"/>
+    <place def="std:signal_fiber" id="$fiber" name="signal fiber" x="230" y="215" delay_s="2" loss_db_per_km="0.5" length_km="2" full_scale="12 mW" height="55"/>
     <place def="std:meter" id="$dial" name="dial" x="760" y="400"/>
     <place def="std:energy" id="$energy" name="energy meter" x="900" y="560"/>
   </composition>

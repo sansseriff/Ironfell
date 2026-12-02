@@ -496,9 +496,11 @@ ${p.contextFields}`,
   was 2 seconds ago, and $tr.trace.dash, where it was on along a path of length 1: put
   stroke.path_length="1" stroke.cap="butt" stroke.dash="{= $tr.trace.dash}" on a path
   and a pulse travels it, start to end. std:fiber's delay_s input does this.
-  $tr.trace.profile is that history as a series (96 samples, newest first): draw it
-  along a route with along(route, blur($tr.trace.profile / 10 mW, 5) * 60).
-  std:signal_fiber does so: the light inside it drawn as it travels, on any curve.
+  $tr.trace.profile is that history as a series (96 samples, newest first, each the
+  average over its slice of time): draw it along a route with
+  along(route, $tr.trace.profile / 10 mW * 60). std:signal_fiber does so, as it is,
+  on any curve. Shape a signal at its source, not in the drawing: std:laser's rise_s
+  and fall_s ease each pulse's edges, and every reader sees that shape.
   an accumulate steps a formula of its own value once a frame:
   <accumulate in="#C" id="$q" name="q" accumulate.initial="0"
   accumulate.next="{= $q.accumulate.value + #rate.let.value * $q.accumulate.dt}"/>

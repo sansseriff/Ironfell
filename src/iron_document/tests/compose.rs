@@ -119,7 +119,7 @@ fn refusals_say_what_to_do_instead() {
     let (mut store, [_, overview, scene, ..]) = desk();
     let err = |store: &mut Store, m: &str| run(store, m).unwrap_err();
     assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{scene}"/>"#)).contains("<link-figures>"));
-    assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{overview}" wattage="3"/>"#)).contains("no input \"wattage\" (power, pulse_hz, duty)"));
+    assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{overview}" wattage="3"/>"#)).contains("no input \"wattage\" (power, pulse_hz, duty, rise_s, fall_s)"));
     assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{overview}" notation="schematic"/>"#)).contains("it has free"));
     assert!(err(&mut store, &format!(r#"<place def="std:lamp" in="{overview}"/>"#)).contains("std:laser"));
     assert!(err(&mut store, r#"<place entity="$nope" in="overview"/>"#).contains("not named by an earlier component verb"));
@@ -134,7 +134,7 @@ fn the_schema_lists_each_standard_component_s_ports() {
     let schema = registry::schema_json();
     let laser = schema["standard"].as_array().unwrap().iter().find(|e| e["key"] == "laser").unwrap();
     let ports: Vec<String> = laser["ports"].as_array().unwrap().iter().map(|p| format!("{} {} {} {}", p["name"].as_str().unwrap(), p["dir"].as_str().unwrap(), p["kind"].as_str().unwrap(), p["default"])).collect();
-    assert_eq!(ports, ["power in value \"10 mW\"", "pulse_hz in value \"0\"", "duty in value \"0.5\"", "out out optical_power null"]);
+    assert_eq!(ports, ["power in value \"10 mW\"", "pulse_hz in value \"0\"", "duty in value \"0.5\"", "rise_s in value \"0\"", "fall_s in value \"0\"", "out out optical_power null"]);
 }
 
 /// One edit that makes nodes and components: the verbs see what the nodes
@@ -181,4 +181,26 @@ fn an_entitys_accumulators_are_listed_and_reset() {
     assert_eq!(store.reset_state(laser), 1);
     assert_eq!(value(&store), 0.0);
     assert_eq!(store.tree().version(), version, "session state: no transaction");
+}
+
+/// A laser's pulses have shaped edges (`rise_s`, `fall_s`): the signal
+/// itself eases up from the start of each period and down from `duty`, so
+/// what reads it (a fiber, a meter) sees the shape, not a switch.
+#[test]
+fn a_lasers_pulse_rises_and_falls_over_its_edge_times() {
+    let (mut store, [bench, ..]) = desk();
+    let summary = run(&mut store, &format!(r#"<place def="std:laser" in="{bench}" power="10 mW" pulse_hz="1" duty="0.5" rise_s="0.2" fall_s="0.2"/>"#)).unwrap();
+    let laser = field(&summary, "placed", 0, "entity");
+    let out = store.tree().children(laser).iter().copied().find(|&p| store.tree().get::<Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some("out")).unwrap();
+    let mw = |s: &Store| match s.resolved(out, "port.signal".parse().unwrap()) { Some(Value::Quantity { si, .. }) => si * 1000.0, other => panic!("{other:?}") };
+    let mut at = Vec::new();
+    for i in 0..=60 {
+        store.advance_steps(i as f64 / 60.0);
+        if [6, 18, 36, 48].contains(&i) {
+            at.push(mw(&store));
+        }
+    }
+    // Halfway up the rise, held, halfway down the fall, off.
+    let [up, held, down, off] = at[..] else { unreachable!() };
+    assert!((up - 5.0).abs() < 0.3 && (held - 10.0).abs() < 1e-9 && (down - 5.0).abs() < 0.3 && off.abs() < 1e-9, "{at:?}");
 }

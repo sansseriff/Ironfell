@@ -283,22 +283,24 @@ fn along(func: &str, args: &[Value]) -> Result<Value, EvalError> {
     }
     charge(n)?;
     let at = |h: &Vec<f64>, k: usize| if h.len() == n { h[k] } else { h[0] };
-    let st = stations(route.outline(), n);
-    let line = |h: &Vec<f64>| -> Vec<(f64, f64)> { st.iter().enumerate().map(|(k, (p, nv))| { let v = at(h, k); (p.x + nv.x * v, p.y + nv.y * v) }).collect() };
-    // Catmull-Rom through the offset points, as `smooth` draws.
+    // Four stations a sample, heights straight between samples: the route
+    // stays a curve, and the heights are drawn as they are, never past a
+    // sample (a smooth curve through them overshot a square step).
+    const PER: usize = 4;
+    let m = if n > 1 { (n - 1) * PER + 1 } else { n };
+    let st = stations(route.outline(), m);
+    let height = |h: &Vec<f64>, j: usize| -> f64 {
+        let (k, f) = (j / PER, (j % PER) as f64 / PER as f64);
+        if k + 1 >= n { at(h, n - 1) } else { at(h, k) + (at(h, k + 1) - at(h, k)) * f }
+    };
+    let line = |h: &Vec<f64>| -> Vec<(f64, f64)> { st.iter().enumerate().map(|(j, (p, nv))| { let v = height(h, j); (p.x + nv.x * v, p.y + nv.y * v) }).collect() };
     let smooth = |path: &mut kurbo::BezPath, run: &[(f64, f64)], start: bool| {
-        if run.is_empty() {
-            return;
-        }
-        if start {
-            path.move_to(P::new(run[0].0, run[0].1));
-        } else {
-            path.line_to(P::new(run[0].0, run[0].1));
-        }
-        for i in 0..run.len() - 1 {
-            let q = |k: isize| run[k.clamp(0, run.len() as isize - 1) as usize];
-            let (p0, p1, p2, p3) = (q(i as isize - 1), q(i as isize), q(i as isize + 1), q(i as isize + 2));
-            path.curve_to(P::new(p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0), P::new(p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0), P::new(p2.0, p2.1));
+        for (i, &(x, y)) in run.iter().enumerate() {
+            if i == 0 && start {
+                path.move_to(P::new(x, y));
+            } else {
+                path.line_to(P::new(x, y));
+            }
         }
     };
     let mut path = kurbo::BezPath::new();

@@ -163,8 +163,9 @@ fn the_pulses_page_wires_by_port_name_and_integrates() {
     assert_eq!(store.state_nodes(find(&store, "signal fiber")).len(), 1);
     let (energy, _) = store.state_nodes(meter)[0];
     let joules = |s: &Store| match s.resolved(energy, "accumulate.value".parse().unwrap()) { Some(Value::Quantity { si, .. }) => si, other => panic!("{other:?}") };
-    // Two seconds: the delayed light arrives, the meter counts it.
-    for i in 0..=80 {
+    // Three seconds: the first pulse, two seconds down the fiber, arrives
+    // and the meter counts it.
+    for i in 0..=120 {
         store.advance_steps(i as f64 * 0.025);
     }
     assert!(joules(&store) > 0.0, "{}", joules(&store));
@@ -239,10 +240,10 @@ fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
     let bounds = |n: NodeId| store.resolved(n, "path.d".parse().unwrap()).and_then(|v| v.as_geometry().map(|g| g.bounds())).unwrap();
     let (route, signal) = (bounds(named("fiber")), bounds(named("signal")));
     // A straight route (the laser's out and the meter's in at one height):
-    // a crest stands up to 65 px above it (5 off the fiber, 60 at full
-    // scale; the blur rounds a pulse's top a little below that).
+    // a crest stands 65 px above it (5 off the fiber, 60 at full scale),
+    // and the line never goes past a sample: no overshoot at a square edge.
     assert!((route.y1 - route.y0).abs() < 1e-6, "{route:?}");
-    assert!(signal.y0 < route.y0 - 55.0 && signal.y0 > route.y0 - 65.5, "{signal:?} vs {route:?}");
+    assert!((signal.y0 - (route.y0 - 65.0)).abs() < 1e-6, "{signal:?} vs {route:?}");
     assert!((signal.y1 - (route.y0 - 5.0)).abs() < 1.0, "{signal:?}");
     // On a curve, every point stands off along the normal: a quarter
     // circle of radius 100 offset by 10 is the circle of radius 110.

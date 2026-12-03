@@ -24,6 +24,11 @@ fn close(a: f64, b: f64, eps: f64) {
 #[test]
 fn value_size_stays_compact() {
     assert!(std::mem::size_of::<Value>() <= 32, "Value grew to {} bytes", std::mem::size_of::<Value>());
+    assert!(
+        std::mem::size_of::<iron_document::geometry::Geometry>() <= 48,
+        "Geometry grew to {} bytes",
+        std::mem::size_of::<iron_document::geometry::Geometry>()
+    );
 }
 
 #[test]
@@ -307,6 +312,19 @@ fn solver_edge_cases_nan_scales_and_units() {
     assert!(ev("minimize(x => x, 0 / 0, 1)").unwrap().field("x").unwrap().as_f64().unwrap().is_nan());
     assert!(ev("minimize(x => 0 / 0, 0, 1)").unwrap().field("value").unwrap().as_f64().unwrap().is_nan());
     assert_eq!(ev("minimize(x => 1 / 0, 0, 1)").unwrap().field("value").unwrap().as_f64().unwrap(), f64::INFINITY);
+
+    // Wide bracket precision (`[0, 1e6]` keeps relative precision near root),
+    // high-dynamic-range Shockley diode bracket, and extreme overflow-safe bounds.
+    close(num("solve_root(x => x * x - 2, 0, pow(10, 6))"), 2.0f64.sqrt(), 1e-9);
+    let vd = num("solve_root(v => pow(10, -12) * (exp(v / 0.026) - 1) - 0.01, 0, 1.5)");
+    assert!(vd.is_finite());
+    close(1e-12 * ((vd / 0.026).exp() - 1.0) - 0.01, 0.0, 1e-9);
+    close(num("solve_root(x => x, -pow(10, 308), pow(10, 308))"), 0.0, 1e-10);
+    let min_wide = ev("minimize(x => abs(x), -pow(10, 308), pow(10, 308))").unwrap();
+    assert!(min_wide.field("x").unwrap().as_f64().unwrap().is_finite());
+    // Dimension exponent overflow returns Err instead of panicking.
+    assert!(ev("pow(1 m * 1 m, 100)").is_err());
+    assert!(ev("pow(series(1 m * 1 m), 100)").is_err());
 }
 
 #[test]
@@ -319,19 +337,34 @@ fn geometry_list_and_work_edge_cases() {
     assert!(ev("path_at('M 0 0 L 100 0', 0 / 0)").unwrap().field("x").unwrap().as_f64().unwrap().is_nan());
     close(ev("path_at('M 0 0 L 100 0', 1 / 0)").unwrap().field("x").unwrap().as_f64().unwrap(), 100.0, 1e-4);
 
-    // dist_seg handles extreme magnitudes without dx*dx overflow/underflow.
+    // dist_seg handles extreme magnitudes without dx*dx overflow/underflow and NaN endpoints without panicking.
     close(num("dist_seg(0, 3 * pow(10, 200), 0, 0, 4 * pow(10, 200), 0)"), 3e200, 1e188);
     close(num("dist_seg(0, 3 * pow(10, -200), 0, 0, 4 * pow(10, -200), 0)"), 3e-200, 1e-212);
+    assert!(num("dist_seg(0, 0, 0, 0, 0 / 0, 1)").is_nan());
+    let Value::Series { data: nan_ds, .. } = ev("dist_seg(series(0, 1), 0, 0, 0, series(0 / 0, 1), 0)").unwrap() else { panic!("series") };
+    assert!(nan_ds[0].is_nan());
+    close(nan_ds[1], 0.0, 1e-12);
 
-    // Leading NaN never wins in list/series extrema; mixed units error; sort_by with NaN doesn't panic.
+    // Cubic with collapsed endpoint handle still yields a finite limiting tangent.
+    close(num("path_tangent('M 0 0 C 0 0 10 0 10 10', 0)"), 0.0, 1e-6);
+    close(num("path_tangent('M 0 0 C 0 10 10 10 10 10', 1)"), 0.0, 1e-6);
+
+    // Leading NaN never wins in list/series extrema; all-NaN series returns NaN; mixed units error; mixed-type sort_by is transitive.
     assert_eq!(num("min(list(0 / 0, 5, 2))"), 2.0);
     assert_eq!(num("max(list(0 / 0, 5, 2))"), 5.0);
+    assert!(num("min(series(0 / 0, 0 / 0))").is_nan());
+    assert!(num("max(series(0 / 0, 0 / 0))").is_nan());
     assert_eq!(num("argmin(series(0 / 0, 5, 2))"), 2.0);
     assert_eq!(num("argmax(series(0 / 0, 5, 2))"), 1.0);
     assert_eq!(num("min_by(list(record(v: 0 / 0), record(v: 5), record(v: 2)), r => r.v).v"), 2.0);
     assert!(ev("min(list(5 m, 1 s))").is_err());
     assert!(ev("min_by(list(1 m, 2 s), x => x)").is_err());
     assert_eq!(ev("len(sort_by(list(3, 0 / 0, 1, 2), x => x))").unwrap(), Value::Number(4.0));
+    assert_eq!(ev("sort_by(list('15', 10, 2, '2'), x => x)").unwrap(), Value::list(vec![Value::Number(2.0), Value::Number(10.0), Value::Str("15".into()), Value::Str("2".into())]));
+
+    // O(n) unique on large Series handles 10k items cleanly; mixed List charges comparison work.
+    assert_eq!(ev("len(unique(range(0, 1, 10000)))").unwrap(), Value::Number(10000.0));
+    assert!(ev("unique(map(range(0, 1, 3500), x => record(v: x)))").unwrap_err().contains("too much work"));
 
     // slice bounds with ±inf and empty-series arity/unit validation.
     assert_eq!(ev("slice(series(1, 2, 3), 0, 1 / 0)").unwrap(), Value::series(vec![1.0, 2.0, 3.0], Dim::NONE));
@@ -357,9 +390,10 @@ fn geometry_list_and_work_edge_cases() {
     let sampled = ev("with(p = points(range(0, 100, 5000), range(0, 100, 5000)), path_at(p, range(0, 1, 2000)))").unwrap();
     assert_eq!(sampled.len(), Some(2000));
 
-    // Work charging on uncached path_at rebuilds, flatten(empty), Op::Neg on series, and unique (MAX_WORK = 5_000_000).
+    // Work charging on uncached path_at rebuilds, series reducers, flatten(empty), Op::Neg on series (MAX_WORK = 5_000_000).
     assert!(ev("map(range(0, 1, 3000), t => path_at(points(range(0, 1, 2000), range(0, 1, 2000)), t))").unwrap_err().contains("too much work"));
+    assert!(ev("with(s = range(0, 1, 100000), map(range(0, 1, 60), i => max(s)))").unwrap_err().contains("too much work"));
+    assert!(ev("with(s = range(0, 1, 100000), map(range(0, 1, 60), i => sum(s)))").unwrap_err().contains("too much work"));
     assert!(ev("with(e = fill(list(), 20000), map(range(0, 1, 300), i => flatten(e)))").unwrap_err().contains("too much work"));
     assert!(ev("with(s = range(0, 1, 20000), map(range(0, 1, 300), i => -s))").unwrap_err().contains("too much work"));
-    assert!(ev("unique(range(0, 1, 3500))").unwrap_err().contains("too much work"));
 }

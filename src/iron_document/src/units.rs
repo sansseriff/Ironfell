@@ -55,12 +55,28 @@ impl Dim {
         Dim(d)
     }
 
+    pub fn checked_div(self, o: Dim) -> Option<Dim> {
+        let mut d = [0i8; 7];
+        for i in 0..7 {
+            d[i] = self.0[i].checked_sub(o.0[i])?;
+        }
+        Some(Dim(d))
+    }
+
     pub fn pow(self, n: i8) -> Dim {
         let mut d = [0i8; 7];
         for i in 0..7 {
             d[i] = self.0[i] * n;
         }
         Dim(d)
+    }
+
+    pub fn checked_pow(self, n: i8) -> Option<Dim> {
+        let mut d = [0i8; 7];
+        for i in 0..7 {
+            d[i] = self.0[i].checked_mul(n)?;
+        }
+        Some(Dim(d))
     }
 
     /// The dimension of a square root, if every exponent is even.

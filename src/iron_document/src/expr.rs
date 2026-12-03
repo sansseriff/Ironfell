@@ -555,8 +555,8 @@ fn quantity_op(op: BinOp, a: &Value, b: &Value) -> Option<Result<Value, EvalErro
         BinOp::Add => same().map(|_| Value::quantity(x + y, dx)),
         BinOp::Sub => same().map(|_| Value::quantity(x - y, dx)),
         BinOp::Mod => same().map(|_| Value::quantity(x % y, dx)),
-        BinOp::Mul => Ok(Value::quantity(x * y, dx.mul(dy))),
-        BinOp::Div => Ok(Value::quantity(x / y, dx.div(dy))),
+        BinOp::Mul => dx.checked_mul(dy).map(|d| Value::quantity(x * y, d)).ok_or_else(|| EvalError::Type("unit exponent out of range".into())),
+        BinOp::Div => dx.checked_div(dy).map(|d| Value::quantity(x / y, d)).ok_or_else(|| EvalError::Type("unit exponent out of range".into())),
         BinOp::Lt => same().map(|_| Value::Bool(x < y)),
         BinOp::Le => same().map(|_| Value::Bool(x <= y)),
         BinOp::Gt => same().map(|_| Value::Bool(x > y)),
@@ -764,7 +764,8 @@ pub(crate) fn floor_scalar_2(func: crate::vm::Math2, a: &Value, b: &Value) -> Re
             if dx.is_none() {
                 Value::Number(x.powf(y))
             } else if y.fract() == 0.0 && y.abs() <= 127.0 {
-                Value::quantity(x.powf(y), dx.pow(y as i8))
+                let dim = dx.checked_pow(y as i8).ok_or_else(|| EvalError::Type("pow: unit exponent out of range".into()))?;
+                Value::quantity(x.powf(y), dim)
             } else {
                 return Err(EvalError::Type(format!("pow of {} needs an integer exponent, got {y}", desc(dx))));
             }

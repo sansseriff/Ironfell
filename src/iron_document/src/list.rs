@@ -94,16 +94,19 @@ pub(crate) fn gather(items: Vec<Value>, packed: bool) -> Value {
     Value::list(items)
 }
 
-/// An order for sorting: numbers by `total_cmp` (strict weak ordering even
-/// with NaN), text by its characters, anything else by how it prints.
+/// Strict weak order for sorting: ranked by kind (numbers < text < other),
+/// numbers by `total_cmp`, text by characters, anything else by how it prints.
 pub(crate) fn compare(a: &Value, b: &Value) -> Ordering {
-    match (a.as_quantity(), b.as_quantity()) {
+    let rank = |v: &Value| -> u8 {
+        if v.as_quantity().is_some() { 0 } else if v.as_str().is_some() { 1 } else { 2 }
+    };
+    rank(a).cmp(&rank(b)).then_with(|| match (a.as_quantity(), b.as_quantity()) {
         (Some((x, _)), Some((y, _))) => x.total_cmp(&y),
         _ => match (a.as_str(), b.as_str()) {
             (Some(x), Some(y)) => x.cmp(y),
             _ => a.to_string().cmp(&b.to_string()),
         },
-    }
+    })
 }
 
 /// Compare candidate key against current best for `min`/`max`/`min_by`/`max_by`/`argmin`/`argmax`:
@@ -526,17 +529,38 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
         FuncId::Unique => match args {
             [xs] => (|| {
                 let view = ListView::of(func, xs)?;
-                let mut out: Vec<Value> = Vec::new();
-                let mut cost = 0usize;
-                for i in 0..view.len() {
-                    cost = cost.saturating_add(out.len().max(1));
-                    check_work(work_so_far, cost)?;
-                    let v = view.get(i);
-                    if !out.contains(&v) {
-                        out.push(v);
+                match view {
+                    ListView::Series(data, dim) => {
+                        let cost = check_work(work_so_far, data.len())?;
+                        let mut seen = std::collections::HashSet::with_capacity(data.len().min(1024));
+                        let mut out = Vec::new();
+                        for &x in data {
+                            let bits = if x.is_nan() {
+                                f64::NAN.to_bits()
+                            } else if x == 0.0 {
+                                0.0f64.to_bits()
+                            } else {
+                                x.to_bits()
+                            };
+                            if seen.insert(bits) {
+                                out.push(x);
+                            }
+                        }
+                        Ok((Value::series(out, dim), cost))
+                    }
+                    ListView::List(items) => {
+                        let mut out: Vec<Value> = Vec::new();
+                        let mut cost = 0usize;
+                        for v in items {
+                            cost = cost.saturating_add(out.len().max(1));
+                            check_work(work_so_far, cost)?;
+                            if !out.contains(v) {
+                                out.push(v.clone());
+                            }
+                        }
+                        Ok((Value::list(out), cost))
                     }
                 }
-                Ok((gather(out, !view.is_list()), cost))
             })(),
             _ => arity(func, 1, args.len()),
         },

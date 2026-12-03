@@ -334,9 +334,7 @@ impl Compiler {
     }
 
     fn intern_const(&mut self, v: Value) -> Result<u16, EvalError> {
-        if self.consts.len() < 64
-            && let Some(i) = self.consts.iter().position(|c| const_eq(c, &v))
-        {
+        if let Some(i) = self.consts.iter().take(64).position(|c| const_eq(c, &v)) {
             return Ok(i as u16);
         }
         let i = as_u16(self.consts.len(), "constants")?;

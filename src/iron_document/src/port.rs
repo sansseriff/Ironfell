@@ -349,16 +349,34 @@ pub(crate) fn solve_island(unknowns: &[(Leaf, crate::units::Dim)], equations: &[
                 if vars.is_empty() {
                     continue;
                 }
+                enum Side {
+                    Ref(Leaf),
+                    Lit(f64),
+                    Prog(std::sync::Arc<crate::vm::Program>),
+                    Invalid,
+                }
+                let compile_side = |e: &Expr| match e {
+                    Expr::Ref(l) => Side::Ref(*l),
+                    Expr::Lit(v) => magnitude(v).map_or(Side::Invalid, Side::Lit),
+                    Expr::Const(c) => Side::Lit(c.value()),
+                    _ => crate::vm::compile(e).map_or(Side::Invalid, |p| Side::Prog(std::sync::Arc::new(p))),
+                };
                 let index = &index;
-                let lhs_prog = std::sync::Arc::new(crate::vm::compile(lhs));
-                let rhs_prog = std::sync::Arc::new(crate::vm::compile(rhs));
+                let lhs_side = compile_side(lhs);
+                let rhs_side = compile_side(rhs);
                 problem.term(iron_solve::Term::new(iron_solve::Tier::Required, vars.clone(), 1, move |v, out| {
                     let at = |l: Leaf| match index.get(&l).and_then(|i| vars.iter().position(|j| j == i)) {
                         Some(pos) => Some(Value::quantity(v[pos], unknowns[vars[pos]].1)),
                         None => read(l),
                     };
-                    let side = |p: &std::sync::Arc<crate::vm::Program>| crate::vm::eval_program(p, &at, None).ok().as_ref().and_then(magnitude);
-                    out[0] = match (side(&lhs_prog), side(&rhs_prog)) {
+                    // Port equations bind resolved leaves, never `@token` scopes (`tokens = None`).
+                    let eval_side = |s: &Side| match s {
+                        Side::Ref(l) => at(*l).as_ref().and_then(magnitude),
+                        Side::Lit(x) => Some(*x),
+                        Side::Prog(p) => crate::vm::eval_program(p, &at, None).ok().as_ref().and_then(magnitude),
+                        Side::Invalid => None,
+                    };
+                    out[0] = match (eval_side(&lhs_side), eval_side(&rhs_side)) {
                         (Some(a), Some(b)) => a - b,
                         _ => 1e6,
                     };

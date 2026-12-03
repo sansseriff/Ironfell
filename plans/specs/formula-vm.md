@@ -14,7 +14,7 @@
   - Iron's formula syntax is dynamically typed (`s.vx`, `o.x`, `y`, `#id.let.value` have no static types at parse time), so static unboxed-`f64` closures cannot fire on hot lambdas over records.
   - On `wasm32-unknown-unknown`, closure trees incur `call_indirect` + heap fragmentation per AST node, grow the WASM bundle, and consume native/WASM call stack depth (risking stack overflow in `dev-opt` before `MAX_DEPTH = 64`).
   - `Value::Fn(Arc<Closure>)` requires `PartialEq` (reactive equality cutoff), `Debug`, `Display`, and `params.len()`.
-  - A flat register VM (`Box<[Op]>`) runs in a single `br_table` loop, uses O(1) Rust stack depth, borrows `Value` registers in place (zero `Arc` refcount churn on `o.x` / `s.vx`), passes `&regs[base..base+argc]` slices directly to builtins with zero `Vec` allocation, and caches lazily per `BoundNode` via `OnceLock<Arc<Program>>` (resting pages under `EN-8c` pay 0 bytes and 0 compile time; `scratch()` under `EN-18b` bumps one `Arc`).
+  - A flat register VM (`Box<[Op]>`) runs in a single `br_table` loop, uses bounded Rust stack depth (capped by `MAX_DEPTH = 64`), borrows `Value` registers in place (zero `Arc` refcount churn on `o.x` / `s.vx`), passes `&regs[base..base+argc]` slices directly to builtins with zero `Vec` allocation, and caches lazily per `BoundNode` via `EvalCache` (`OnceLock<Arc<Program>>`; resting pages under `EN-8c` pay 0 compile time and `scratch()` under `EN-18b` bumps one `Arc`).
 - **Why no embedded JS runtime:**
   - `model-interop.md` §3 explicitly avoids embedding JS in native Rust and loading-time code execution; `query.rs` already owns genuinely heavy (> ~10 ms), stateful, or library-backed async computation.
   - Sub-5 ms parametric searches (`#6e`) belong inside the synchronous DAG so drags stay glitch-free, units stay checked, and headless Rust tests / SVG export work without a JS host.
@@ -33,8 +33,8 @@ Replace `Record { kind: &'static str, fields: Arc<BTreeMap<&'static str, Value>>
 
 ```rust
 pub struct RecordShape {
-    pub kind: &'static str,
-    pub keys: Box<[&'static str]>, // sorted canonical order, all sym::intern'd
+    kind: &'static str,           // accessed via kind()
+    keys: Box<[&'static str]>,    // sorted canonical order, all sym::intern'd, accessed via keys()
 }
 
 // Inside Value (payload = 24 bytes: 8 + 16, keeping size_of::<Value>() == 32):
@@ -64,7 +64,7 @@ Record { shape: Arc<RecordShape>, vals: Arc<[Value]> }
 |---|---|---|
 | **List & record combinators** | `min(xs)` / `max(xs)` over lists, `min_by`, `max_by`, `argmin`, `argmax`, `any`, `all`, `find`, `fold`, `flat_map`, `flatten`, `slice`, `reverse`, `merge` | Eliminates `first(sort_by(...))` and 9-field manual record copies in `vias-chat` `#6e`; replaces 1,200/frame shift lambdas in `lorenz.xml`. |
 | **Series / numeric kernels** | `fill`, `cumsum`, `diff`, `dot`, `integrate`, direct-`f64` `series::broadcast` | Eliminates O(N²) masked phasor sums in `fourier.xml`, `range(0, 0, 400)` in `lorenz.xml`, and 1,600+ per-element `Vec` allocations in `wavepacket.xml`. |
-| **1D numerical solvers** | `minimize(f, lo, hi)`, `maximize(f, lo, hi)`, `solve_root(f, lo, hi)` | Replaces 181-point brute-force search in `#6e` with ~20 VM evaluations and solves implicit physics equations (Kepler, Snell, equilibria) synchronously. |
+| **1D numerical solvers** | `minimize(f, lo, hi[, n])`, `maximize(f, lo, hi[, n])`, `solve_root(f, lo, hi)` | Replaces 181-point brute-force search in `#6e` with ~20–59 VM evaluations (`n`-point coarse scan, default 17, plus normalized golden-section refinement) and solves implicit physics equations (Kepler, Snell, equilibria) synchronously. |
 | **Geometry & patterns** | `grid(cols, rows, dx, dy, stagger?)`, `dist_seg(px, py, x0, y0, x1, y1)`, `path_len(geo)`, `path_at(geo, t)`, `path_tangent(geo, t)` | Replaces hex-lattice modulo filter in `vias-chat` `#5` (`AF-25`) and leverages `kurbo` already in `iron_document`. |
 
 ---
@@ -95,8 +95,8 @@ All four phases landed in `src/iron_document/src/` (`vm.rs`, `value.rs`, `expr.r
 
 - **Compact records & borrowed lists:** `Value::Record { shape: Arc<RecordShape>, vals: Arc<[Value]> }` keeps `size_of::<Value>() <= 32`, constructs records from compile-time pre-interned shapes with zero mutex locks and one allocation, and reads fields by interned pointer equality. `list.rs` borrows via `ListView<'a>` instead of cloning whole lists.
 - **Direct `f64` kernels:** `floor::call_id` unpacks fixed-arity arguments on the stack (deleting `args_of`'s per-call `Vec`), and `series::broadcast_counted` runs tight `f64` loops (1 allocation instead of 2 per element).
-- **Register bytecode VM:** `vm.rs` compiles `Expr` to flat `Program` bytecode with `GetField`/`GetCapField`, `MakeRecord`, `MakeClosure` (value-only captures, no AST cloning), `CallCap`, `CallMath1`/`CallMath2` inline `f64` fast paths, and pre-resolved `FuncId` dispatch. `Expr::eval_in`, `Expr::close`, `TokenScope`, `TOKENS`, and `BUDGET` are deleted. `BoundNode` uses `EvalCache` (direct fast path for trivial `Ref`/`Lit`/`Const`/`Token` bindings; caches bytecode on second evaluation or lambda-bearing formulas).
-- **VM-integrated Rust floor additions:** `min`/`max` over lists, `min_by`, `max_by`, `argmin`, `argmax`, `any`, `all`, `find`, `fold`, `flat_map`, `flatten`, `slice`, `reverse`, `merge`; `fill`, `cumsum`, `diff`, `dot`, `integrate`; 1D solvers `minimize`, `maximize`, `solve_root`; geometry/patterns `grid`, `dist_seg`, `path_len`, `path_at`, `path_tangent`.
+- **Register bytecode VM:** `vm.rs` compiles `Expr` to flat `Program` bytecode (with checked `u16`/`u32` limits) featuring `GetField`/`GetCapField`, `MakeRecord`, `MakeClosure` (value-only captures, strictly closed `deref`, exact structural `Closure::eq`), `CallCap`, `CallMath1`/`CallMath2` inline `f64` fast paths, and pre-resolved `FuncId` dispatch. `Expr::eval_in`, `Expr::close`, `TokenScope`, `TOKENS`, and `BUDGET` are deleted. `BoundNode` uses `EvalCache` (direct fast path for trivial `Ref`/`Lit`/`Const`/`Token` bindings; caches bytecode on third evaluation or lambda-bearing formulas).
+- **VM-integrated Rust floor additions:** `min`/`max` over lists, `min_by`, `max_by`, `argmin`, `argmax`, `any`, `all`, `find`, `fold`, `flat_map`, `flatten`, `slice`, `reverse`, `merge`; `fill`, `cumsum`, `diff`, `dot`, `integrate`; 1D solvers `minimize`, `maximize`, `solve_root`; geometry/patterns `grid`, `dist_seg`, `path_len`, `path_at` (scalar or vectorized over a series), `path_tangent` (scalar or vectorized over a series), backed by a lazy `OnceLock<ArcLenTable>` inside `Geometry`'s `Outlines` cache (O(1) `path_len`, O(log S) `path_at`/`path_tangent`, zero heap cost on unused paths).
 
 ### Measured results (Apple Silicon)
 
@@ -105,7 +105,7 @@ All four phases landed in `src/iron_document/src/` (`vm.rs`, `value.rs`, `expr.r
   - `min_by` + `merge` (181 samples, exact parity): **6.21 ms**
   - `maximize` + `min_by` + `merge`: **2.00 ms** (~1.3 ms at `vias-chat`'s scale, >20× faster than baseline)
 - **`plot_perf` (`--release`):** pan values-only 0.047 ms p50, zoom values-only 0.160 ms p50.
-- **`memory_per_meter` (`--release`):** 43.0 KiB/meter (down from 47.1 KiB before `EvalCache`).
+- **`memory_per_meter` (`--release`):** 43.0 KiB/meter total (down from 47.1 KiB before `EvalCache`); `memory_by_part` shows **38.4 KiB/meter** in the store (`graph: bound nodes` = 2.8 KiB/meter vs. 2.5 KiB/meter in `EN-18b`, i.e., **+0.3 KiB/meter** from `EvalCache`), with the remaining ~4.6 KiB in `id.rs`'s interned paths.
 - **Browser (`dev-opt`, WebGPU, 1680×1000@2, `vias-chat.ts`):** all 57 steps replay in 2.8 s (97/97 elements, 0 missing/extra), signal via drag 60.0 fps (p95 6.51 ms), pan 60.1 fps (p95 5.23 ms).
-- **Suites:** `iron_document` 99/99 lib + 587/587 integration (incl. 8 new `vm::` tests), `ironfell --lib --features native` 21/21, `bun test` 117/117, browser `smoke.txt` 6/6 assertions (no page errors).
+- **Suites:** `iron_document` 99/99 lib + 591/591 integration (incl. 12 `vm::` tests), `ironfell --lib --features native` 21/21, `bun test` 117/117, browser `smoke.txt` 6/6 assertions (no page errors).
 

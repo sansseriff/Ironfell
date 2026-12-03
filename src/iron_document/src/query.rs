@@ -205,7 +205,7 @@ pub fn to_plain(v: &Value) -> serde_json::Value {
         Value::Vec3(a) => J::Array(a.iter().map(|x| num(*x)).collect()),
         Value::Series { data, .. } => J::Array(data.iter().map(|x| num(*x)).collect()),
         Value::List(items) => J::Array(items.iter().map(to_plain).collect()),
-        Value::Record { shape, vals } => J::Object(shape.keys.iter().zip(vals.iter()).map(|(k, v)| ((*k).to_owned(), to_plain(v))).collect()),
+        Value::Record { shape, vals } => J::Object(shape.keys().iter().zip(vals.iter()).map(|(k, v)| ((*k).to_owned(), to_plain(v))).collect()),
         Value::Geometry(_) | Value::Fn(_) => J::Null,
     }
 }

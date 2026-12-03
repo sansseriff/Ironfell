@@ -11,7 +11,7 @@ use crate::expr::{BinOp, EvalError, Expr, Leaf, MAX_DEPTH, MAX_WORK};
 use crate::value::{RecordShape, Value};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 
 macro_rules! named_enum {
@@ -86,6 +86,7 @@ enum Op {
     CallCap { dst: u16, cap: u16, base: u16, argc: u16 },
     Apply { dst: u16, callee: u16, base: u16, argc: u16 },
     UnknownFunc { idx: u16 },
+    UnboundVar { idx: u16 },
     Return { src: u16 },
 }
 
@@ -133,11 +134,17 @@ pub struct Program {
 
 /// A closed function value (`x => body`): compiled code reference + captured
 /// values. Evaluating a lambda copies only its captured values, never its AST.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Closure {
     program: Arc<Program>,
     func: u16,
     captures: Arc<[Value]>,
+}
+
+impl fmt::Debug for Closure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Closure({self})")
+    }
 }
 
 impl Closure {
@@ -151,10 +158,20 @@ impl Closure {
         &self.program.funcs[self.func as usize].params
     }
 
-    /// Apply this closed function outside an active VM (e.g. `machine.rs`, `repeat.key`).
+    /// Apply this closed function outside an active VM (e.g. `machine.rs`).
     pub fn apply(&self, args: &[Value]) -> Result<Value, EvalError> {
         let mut vm = Vm::new(&|_| None, None);
         vm.call_closure(self, args)
+    }
+
+    /// Apply a 1-arg closure across a slice of items sharing one `MAX_WORK` budget.
+    pub fn apply_all(&self, items: &[Value]) -> Result<Vec<Value>, EvalError> {
+        let mut vm = Vm::new(&|_| None, None);
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            out.push(vm.call_closure_1(self, item.clone())?);
+        }
+        Ok(out)
     }
 
     /// Cold path for `Display`: reconstruct closed AST substituting captured values.
@@ -198,11 +215,15 @@ impl Closure {
 
 impl PartialEq for Closure {
     fn eq(&self, other: &Self) -> bool {
-        if Arc::ptr_eq(&self.program, &other.program) {
-            self.func == other.func && self.captures == other.captures
-        } else {
-            self.params() == other.params() && self.to_string() == other.to_string()
+        if Arc::ptr_eq(&self.program, &other.program) && self.func == other.func {
+            return self.captures == other.captures;
         }
+        if self.params() != other.params() {
+            return false;
+        }
+        let src_a = &self.program.lambda_sources[(self.func - 1) as usize];
+        let src_b = &other.program.lambda_sources[(other.func - 1) as usize];
+        self.closed_body(src_a, self.params()) == other.closed_body(src_b, other.params())
     }
 }
 
@@ -220,6 +241,26 @@ impl fmt::Display for Closure {
 // Compiler: Expr -> Program
 // ---------------------------------------------------------------------------
 
+fn too_large(what: &str) -> EvalError {
+    EvalError::Type(format!("formula too large: too many {what}"))
+}
+
+fn as_u16(n: usize, what: &str) -> Result<u16, EvalError> {
+    u16::try_from(n).map_err(|_| too_large(what))
+}
+
+fn as_u32(n: usize, what: &str) -> Result<u32, EvalError> {
+    u32::try_from(n).map_err(|_| too_large(what))
+}
+
+fn const_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
+        (Value::Quantity { si: x, dim: dx }, Value::Quantity { si: y, dim: dy }) => dx == dy && x.to_bits() == y.to_bits(),
+        _ => a == b,
+    }
+}
+
 struct Scope {
     code: Vec<Op>,
     locals: Vec<(&'static str, u16)>,
@@ -229,30 +270,31 @@ struct Scope {
 }
 
 impl Scope {
-    fn new(params: &[&'static str]) -> Scope {
+    fn new(params: &[&'static str]) -> Result<Scope, EvalError> {
+        let n = as_u16(params.len(), "parameters")?;
         let locals = params.iter().enumerate().map(|(i, &p)| (p, i as u16)).collect();
-        let n = params.len() as u16;
-        Scope { code: Vec::new(), locals, next_reg: n, max_regs: n, captures: Vec::new() }
+        Ok(Scope { code: Vec::new(), locals, next_reg: n, max_regs: n, captures: Vec::new() })
     }
 
-    fn alloc_reg(&mut self) -> u16 {
+    fn alloc_reg(&mut self) -> Result<u16, EvalError> {
         self.reserve(1)
     }
 
-    fn reserve(&mut self, n: u16) -> u16 {
+    fn reserve(&mut self, n: u16) -> Result<u16, EvalError> {
         let base = self.next_reg;
-        self.next_reg += n;
-        self.max_regs = self.max_regs.max(self.next_reg);
-        base
+        let next = self.next_reg.checked_add(n).ok_or_else(|| too_large("registers"))?;
+        self.next_reg = next;
+        self.max_regs = self.max_regs.max(next);
+        Ok(base)
     }
 
-    fn add_capture(&mut self, from: CaptureFrom, key: CaptureKey) -> u16 {
+    fn add_capture(&mut self, from: CaptureFrom, key: CaptureKey) -> Result<u16, EvalError> {
         if let Some(i) = self.captures.iter().position(|c| c.key == key) {
-            return i as u16;
+            return Ok(i as u16);
         }
-        let i = self.captures.len() as u16;
+        let i = as_u16(self.captures.len(), "captures")?;
         self.captures.push(CaptureSpec { from, key });
-        i
+        Ok(i)
     }
 }
 
@@ -283,7 +325,7 @@ impl Compiler {
             shapes: Vec::new(),
             unknowns: Vec::new(),
             lambda_sources: Vec::new(),
-            scopes: vec![Scope::new(&[])],
+            scopes: vec![Scope::new(&[]).expect("empty scope")],
         }
     }
 
@@ -291,161 +333,167 @@ impl Compiler {
         self.scopes.last_mut().expect("at least one scope")
     }
 
-    fn intern_const(&mut self, v: Value) -> u16 {
-        if let Some(i) = self.consts.iter().position(|c| c == &v && c.kind() == v.kind()) {
-            return i as u16;
+    fn intern_const(&mut self, v: Value) -> Result<u16, EvalError> {
+        if self.consts.len() < 64
+            && let Some(i) = self.consts.iter().position(|c| const_eq(c, &v))
+        {
+            return Ok(i as u16);
         }
-        let i = self.consts.len() as u16;
+        let i = as_u16(self.consts.len(), "constants")?;
         self.consts.push(v);
-        i
+        Ok(i)
     }
 
-    fn intern_leaf(&mut self, leaf: Leaf) -> u16 {
+    fn intern_leaf(&mut self, leaf: Leaf) -> Result<u16, EvalError> {
         if let Some(i) = self.leaves.iter().position(|&l| l == leaf) {
-            return i as u16;
+            return Ok(i as u16);
         }
-        let i = self.leaves.len() as u16;
+        let i = as_u16(self.leaves.len(), "references")?;
         self.leaves.push(leaf);
-        i
+        Ok(i)
     }
 
-    fn intern_token(&mut self, name: &str) -> u16 {
+    fn intern_token(&mut self, name: &str) -> Result<u16, EvalError> {
         if let Some(i) = self.tokens.iter().position(|t| t.as_ref() == name) {
-            return i as u16;
+            return Ok(i as u16);
         }
-        let i = self.tokens.len() as u16;
+        let i = as_u16(self.tokens.len(), "tokens")?;
         self.tokens.push(name.into());
-        i
+        Ok(i)
     }
 
-    fn intern_unknown(&mut self, name: &str) -> u16 {
-        let i = self.unknowns.len() as u16;
+    fn intern_unknown(&mut self, name: &str) -> Result<u16, EvalError> {
+        let i = as_u16(self.unknowns.len(), "names")?;
         self.unknowns.push(name.into());
-        i
+        Ok(i)
     }
 
-    fn resolve_var(&mut self, depth: usize, name: &'static str) -> Option<VarLoc> {
+    fn resolve_var(&mut self, depth: usize, name: &'static str) -> Result<Option<VarLoc>, EvalError> {
         if let Some(&(_, r)) = self.scopes[depth].locals.iter().rev().find(|&&(n, _)| n == name) {
-            return Some(VarLoc::Local(r));
+            return Ok(Some(VarLoc::Local(r)));
         }
         if depth == 0 {
-            return None;
+            return Ok(None);
         }
-        let from = match self.resolve_var(depth - 1, name)? {
+        let Some(outer) = self.resolve_var(depth - 1, name)? else {
+            return Ok(None);
+        };
+        let from = match outer {
             VarLoc::Local(r) => CaptureFrom::Local(r),
             VarLoc::Cap(c) => CaptureFrom::Capture(c),
         };
-        Some(VarLoc::Cap(self.scopes[depth].add_capture(from, CaptureKey::Var(name))))
+        Ok(Some(VarLoc::Cap(self.scopes[depth].add_capture(from, CaptureKey::Var(name))?)))
     }
 
-    fn capture_leaf(&mut self, depth: usize, leaf: Leaf) -> u16 {
-        let leaf_idx = self.intern_leaf(leaf);
-        let from = if depth == 1 { CaptureFrom::Leaf(leaf_idx) } else { CaptureFrom::Capture(self.capture_leaf(depth - 1, leaf)) };
+    fn capture_leaf(&mut self, depth: usize, leaf: Leaf) -> Result<u16, EvalError> {
+        let leaf_idx = self.intern_leaf(leaf)?;
+        let from = if depth == 1 { CaptureFrom::Leaf(leaf_idx) } else { CaptureFrom::Capture(self.capture_leaf(depth - 1, leaf)?) };
         self.scopes[depth].add_capture(from, CaptureKey::Leaf(leaf))
     }
 
-    fn capture_token(&mut self, depth: usize, name: &str) -> u16 {
-        let tok_idx = self.intern_token(name);
-        let from = if depth == 1 { CaptureFrom::Token(tok_idx) } else { CaptureFrom::Capture(self.capture_token(depth - 1, name)) };
+    fn capture_token(&mut self, depth: usize, name: &str) -> Result<u16, EvalError> {
+        let tok_idx = self.intern_token(name)?;
+        let from = if depth == 1 { CaptureFrom::Token(tok_idx) } else { CaptureFrom::Capture(self.capture_token(depth - 1, name)?) };
         self.scopes[depth].add_capture(from, CaptureKey::Token(tok_idx))
     }
 
-    fn compile_operand(&mut self, e: &Expr) -> u16 {
+    fn compile_operand(&mut self, e: &Expr) -> Result<u16, EvalError> {
         if let Expr::Var(name) = e {
             let depth = self.scopes.len() - 1;
-            if let Some(VarLoc::Local(r)) = self.resolve_var(depth, name) {
-                return r;
+            if let Some(VarLoc::Local(r)) = self.resolve_var(depth, name)? {
+                return Ok(r);
             }
         }
-        let dst = self.cur().alloc_reg();
-        self.compile_into(e, dst);
-        dst
+        let dst = self.cur().alloc_reg()?;
+        self.compile_into(e, dst)?;
+        Ok(dst)
     }
 
-    fn compile_args(&mut self, args: &[Expr]) -> u16 {
-        let base = self.cur().reserve(args.len() as u16);
+    fn compile_args(&mut self, args: &[Expr]) -> Result<(u16, u16), EvalError> {
+        let argc = as_u16(args.len(), "arguments")?;
+        let base = self.cur().reserve(argc)?;
         let after = self.cur().next_reg;
         for (i, a) in args.iter().enumerate() {
-            self.compile_into(a, base + i as u16);
+            self.compile_into(a, base + i as u16)?;
             self.cur().next_reg = after;
         }
-        base
+        Ok((base, argc))
     }
 
-    fn compile_into(&mut self, e: &Expr, dst: u16) {
+    fn compile_into(&mut self, e: &Expr, dst: u16) -> Result<(), EvalError> {
         let depth = self.scopes.len() - 1;
         match e {
             Expr::Lit(v) => {
-                let idx = self.intern_const(v.clone());
+                let idx = self.intern_const(v.clone())?;
                 self.cur().code.push(Op::LoadConst { dst, idx });
             }
             Expr::Const(c) => {
-                let idx = self.intern_const(Value::Number(c.value()));
+                let idx = self.intern_const(Value::Number(c.value()))?;
                 self.cur().code.push(Op::LoadConst { dst, idx });
             }
             Expr::Ref(l) => {
-                let op = if depth == 0 { Op::LoadLeaf { dst, idx: self.intern_leaf(*l) } } else { Op::LoadCap { dst, idx: self.capture_leaf(depth, *l) } };
+                let op = if depth == 0 { Op::LoadLeaf { dst, idx: self.intern_leaf(*l)? } } else { Op::LoadCap { dst, idx: self.capture_leaf(depth, *l)? } };
                 self.cur().code.push(op);
             }
             Expr::Token(name) => {
-                let op = if depth == 0 { Op::LoadToken { dst, idx: self.intern_token(name) } } else { Op::LoadCap { dst, idx: self.capture_token(depth, name) } };
+                let op = if depth == 0 { Op::LoadToken { dst, idx: self.intern_token(name)? } } else { Op::LoadCap { dst, idx: self.capture_token(depth, name)? } };
                 self.cur().code.push(op);
             }
-            Expr::Var(name) => match self.resolve_var(depth, name) {
+            Expr::Var(name) => match self.resolve_var(depth, name)? {
                 Some(VarLoc::Local(src)) if src != dst => self.cur().code.push(Op::Move { dst, src }),
                 Some(VarLoc::Local(_)) => {}
                 Some(VarLoc::Cap(idx)) => self.cur().code.push(Op::LoadCap { dst, idx }),
                 None => {
-                    let idx = self.intern_unknown(name);
-                    self.cur().code.push(Op::UnknownFunc { idx });
+                    let idx = self.intern_unknown(name)?;
+                    self.cur().code.push(Op::UnboundVar { idx });
                 }
             },
             Expr::Neg(inner) => {
                 let saved = self.cur().next_reg;
-                let src = self.compile_operand(inner);
+                let src = self.compile_operand(inner)?;
                 self.cur().code.push(Op::Neg { dst, src });
                 self.cur().next_reg = saved;
             }
             Expr::Not(inner) => {
                 let saved = self.cur().next_reg;
-                let src = self.compile_operand(inner);
+                let src = self.compile_operand(inner)?;
                 self.cur().code.push(Op::Not { dst, src });
                 self.cur().next_reg = saved;
             }
             Expr::Bin(op, a, b) => {
                 let saved = self.cur().next_reg;
-                let ra = self.compile_operand(a);
-                let rb = self.compile_operand(b);
+                let ra = self.compile_operand(a)?;
+                let rb = self.compile_operand(b)?;
                 self.cur().code.push(Op::Bin { op: *op, dst, a: ra, b: rb });
                 self.cur().next_reg = saved;
             }
             Expr::Get(inner, field) => {
                 let field = crate::sym::intern(field);
                 if let Expr::Var(name) = inner.as_ref()
-                    && let Some(VarLoc::Cap(cap)) = self.resolve_var(depth, name)
+                    && let Some(VarLoc::Cap(cap)) = self.resolve_var(depth, name)?
                 {
                     self.cur().code.push(Op::GetCapField { dst, cap, field });
-                    return;
+                    return Ok(());
                 }
                 let saved = self.cur().next_reg;
-                let src = self.compile_operand(inner);
+                let src = self.compile_operand(inner)?;
                 self.cur().code.push(Op::GetField { dst, src, field });
                 self.cur().next_reg = saved;
             }
             Expr::If(c, a, b) => {
                 let saved = self.cur().next_reg;
-                let cond = self.compile_operand(c);
+                let cond = self.compile_operand(c)?;
                 let jfalse = self.cur().code.len();
                 self.cur().code.push(Op::JumpIfFalse { cond, target: 0 });
                 self.cur().next_reg = saved;
-                self.compile_into(a, dst);
+                self.compile_into(a, dst)?;
                 self.cur().next_reg = saved;
                 let jend = self.cur().code.len();
                 self.cur().code.push(Op::Jump { target: 0 });
-                let else_pc = self.cur().code.len() as u32;
-                self.compile_into(b, dst);
+                let else_pc = as_u32(self.cur().code.len(), "instructions")?;
+                self.compile_into(b, dst)?;
                 self.cur().next_reg = saved;
-                let end_pc = self.cur().code.len() as u32;
+                let end_pc = as_u32(self.cur().code.len(), "instructions")?;
                 self.cur().code[jfalse] = Op::JumpIfFalse { cond, target: else_pc };
                 self.cur().code[jend] = Op::Jump { target: end_pc };
             }
@@ -453,32 +501,33 @@ impl Compiler {
                 let saved_reg = self.cur().next_reg;
                 let saved_locals = self.cur().locals.len();
                 for (name, expr) in binds {
-                    let r = self.cur().alloc_reg();
-                    self.compile_into(expr, r);
+                    let r = self.cur().alloc_reg()?;
+                    self.compile_into(expr, r)?;
                     self.cur().locals.push((*name, r));
                 }
-                self.compile_into(body, dst);
+                self.compile_into(body, dst)?;
                 self.cur().locals.truncate(saved_locals);
                 self.cur().next_reg = saved_reg;
             }
             Expr::Lambda(params, body) => {
-                let func_idx = self.funcs.len() as u16;
+                let func_idx = as_u16(self.funcs.len(), "functions")?;
+                let arity = as_u16(params.len(), "parameters")?;
                 self.funcs.push(FuncProto {
                     code: Box::new([]),
-                    arity: params.len() as u16,
+                    arity,
                     num_regs: 0,
                     params: params.clone().into_boxed_slice(),
                     captures: Box::new([]),
                 });
                 self.lambda_sources.push((**body).clone());
-                self.scopes.push(Scope::new(params));
-                let res_reg = self.compile_operand(body);
+                self.scopes.push(Scope::new(params)?);
+                let res_reg = self.compile_operand(body)?;
                 self.cur().code.push(Op::Return { src: res_reg });
                 let scope = self.scopes.pop().expect("pushed");
                 self.funcs[func_idx as usize] = FuncProto {
                     code: scope.code.into_boxed_slice(),
-                    arity: params.len() as u16,
-                    num_regs: scope.max_regs.max(params.len() as u16),
+                    arity,
+                    num_regs: scope.max_regs.max(arity),
                     params: params.clone().into_boxed_slice(),
                     captures: scope.captures.into_boxed_slice(),
                 };
@@ -487,23 +536,24 @@ impl Compiler {
             Expr::Apply(g, args) => {
                 let saved = self.cur().next_reg;
                 if let Expr::Var(name) = g.as_ref()
-                    && let Some(VarLoc::Cap(cap)) = self.resolve_var(depth, name)
+                    && let Some(VarLoc::Cap(cap)) = self.resolve_var(depth, name)?
                 {
-                    let base = self.compile_args(args);
-                    self.cur().code.push(Op::CallCap { dst, cap, base, argc: args.len() as u16 });
+                    let (base, argc) = self.compile_args(args)?;
+                    self.cur().code.push(Op::CallCap { dst, cap, base, argc });
                     self.cur().next_reg = saved;
-                    return;
+                    return Ok(());
                 }
-                let callee = self.compile_operand(g);
-                let base = self.compile_args(args);
-                self.cur().code.push(Op::Apply { dst, callee, base, argc: args.len() as u16 });
+                let callee = self.compile_operand(g)?;
+                let (base, argc) = self.compile_args(args)?;
+                self.cur().code.push(Op::Apply { dst, callee, base, argc });
                 self.cur().next_reg = saved;
             }
-            Expr::Call(name, args) => self.compile_call(name, args, dst),
+            Expr::Call(name, args) => self.compile_call(name, args, dst)?,
         }
+        Ok(())
     }
 
-    fn compile_call(&mut self, name: &str, args: &[Expr], dst: u16) {
+    fn compile_call(&mut self, name: &str, args: &[Expr], dst: u16) -> Result<(), EvalError> {
         if name == "record"
             && args.len() % 2 == 0
             && args.chunks(2).all(|p| matches!(&p[0], Expr::Lit(Value::Str(_) | Value::Enum(_))))
@@ -515,60 +565,62 @@ impl Compiler {
                     _ => unreachable!(),
                 })
                 .collect();
-            let shape = self.shapes.len() as u16;
+            let field_count = as_u16(names.len(), "record fields")?;
+            let shape = as_u16(self.shapes.len(), "record shapes")?;
             self.shapes.push(RecordShape::from_names("record", &names));
             let saved = self.cur().next_reg;
-            let base = self.cur().reserve(names.len() as u16);
+            let base = self.cur().reserve(field_count)?;
             let after = self.cur().next_reg;
             for (i, pair) in args.chunks(2).enumerate() {
-                self.compile_into(&pair[1], base + i as u16);
+                self.compile_into(&pair[1], base + i as u16)?;
                 self.cur().next_reg = after;
             }
             self.cur().code.push(Op::MakeRecord { dst, shape, base });
             self.cur().next_reg = saved;
-            return;
+            return Ok(());
         }
         if args.len() == 1
             && let Some(func) = Math1::from_name(name)
         {
             let saved = self.cur().next_reg;
-            let a = self.compile_operand(&args[0]);
+            let a = self.compile_operand(&args[0])?;
             self.cur().code.push(Op::CallMath1 { func, dst, a });
             self.cur().next_reg = saved;
-            return;
+            return Ok(());
         }
         if args.len() == 2
             && let Some(func) = Math2::from_name(name)
         {
             let saved = self.cur().next_reg;
-            let a = self.compile_operand(&args[0]);
-            let b = self.compile_operand(&args[1]);
+            let a = self.compile_operand(&args[0])?;
+            let b = self.compile_operand(&args[1])?;
             self.cur().code.push(Op::CallMath2 { func, dst, a, b });
             self.cur().next_reg = saved;
-            return;
+            return Ok(());
         }
         let Some(func) = FuncId::from_name(name) else {
             let saved = self.cur().next_reg;
             for a in args {
-                let r = self.cur().alloc_reg();
-                self.compile_into(a, r);
+                let r = self.cur().alloc_reg()?;
+                self.compile_into(a, r)?;
                 self.cur().next_reg = saved;
             }
-            let idx = self.intern_unknown(name);
+            let idx = self.intern_unknown(name)?;
             self.cur().code.push(Op::UnknownFunc { idx });
-            return;
+            return Ok(());
         };
         let saved = self.cur().next_reg;
-        let base = self.compile_args(args);
-        self.cur().code.push(Op::CallBuiltin { func, dst, base, argc: args.len() as u16 });
+        let (base, argc) = self.compile_args(args)?;
+        self.cur().code.push(Op::CallBuiltin { func, dst, base, argc });
         self.cur().next_reg = saved;
+        Ok(())
     }
 }
 
 /// Compile an `Expr` into a flat register bytecode [`Program`].
-pub fn compile(expr: &Expr) -> Program {
+pub fn compile(expr: &Expr) -> Result<Program, EvalError> {
     let mut c = Compiler::new();
-    let res = c.compile_operand(expr);
+    let res = c.compile_operand(expr)?;
     c.cur().code.push(Op::Return { src: res });
     let top = c.scopes.pop().expect("top scope");
     c.funcs[0] = FuncProto {
@@ -578,7 +630,7 @@ pub fn compile(expr: &Expr) -> Program {
         params: Box::new([]),
         captures: Box::new([]),
     };
-    Program {
+    Ok(Program {
         funcs: c.funcs.into_boxed_slice(),
         consts: c.consts.into_boxed_slice(),
         leaves: c.leaves.into_boxed_slice(),
@@ -586,7 +638,7 @@ pub fn compile(expr: &Expr) -> Program {
         shapes: c.shapes.into_boxed_slice(),
         unknowns: c.unknowns.into_boxed_slice(),
         lambda_sources: c.lambda_sources.into_boxed_slice(),
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -702,7 +754,12 @@ impl<'a> Vm<'a> {
                     let out = match &self.regs[base + src as usize] {
                         Value::Number(n) => Value::Number(-n),
                         Value::Quantity { si, dim } => Value::Quantity { si: -si, dim: *dim },
-                        Value::Series { data, dim } => Value::series(data.iter().map(|x| -x).collect::<Vec<_>>(), *dim),
+                        Value::Series { data, dim } => {
+                            let data = data.clone();
+                            let dim = *dim;
+                            self.charge(data.len())?;
+                            Value::series(data.iter().map(|x| -x).collect::<Vec<_>>(), dim)
+                        }
                         v => return Err(EvalError::Type(format!("cannot negate {}", v.kind().name()))),
                     };
                     self.regs[base + dst as usize] = out;
@@ -830,6 +887,7 @@ impl<'a> Vm<'a> {
                     self.regs[base + dst as usize] = out;
                 }
                 Op::UnknownFunc { idx } => return Err(EvalError::UnknownFunction(program.unknowns[idx as usize].to_string())),
+                Op::UnboundVar { idx } => return Err(EvalError::Type(format!("{} is not defined here", program.unknowns[idx as usize]))),
                 Op::Return { src } => return Ok(std::mem::replace(&mut self.regs[base + src as usize], Value::Bool(false))),
             }
             pc += 1;
@@ -873,11 +931,12 @@ impl<'a> Vm<'a> {
                 return crate::series::sample_vm(&f, &a, &b, &n, self);
             }
             Minimize | Maximize => {
-                if argc != 3 {
+                if !(3..=4).contains(&argc) {
                     return Err(EvalError::Arity { func: func.name().to_owned(), expected: 3, got: argc });
                 }
                 let (f, lo, hi) = (self.regs[ab].clone(), self.regs[ab + 1].clone(), self.regs[ab + 2].clone());
-                return crate::series::optimize_vm(func == Maximize, &f, &lo, &hi, self);
+                let samples = (argc == 4).then(|| self.regs[ab + 3].clone());
+                return crate::series::optimize_vm(func == Maximize, &f, &lo, &hi, samples.as_ref(), self);
             }
             SolveRoot => {
                 if argc != 3 {
@@ -886,7 +945,14 @@ impl<'a> Vm<'a> {
                 let (f, lo, hi) = (self.regs[ab].clone(), self.regs[ab + 1].clone(), self.regs[ab + 2].clone());
                 return crate::series::solve_root_vm(&f, &lo, &hi, self);
             }
-            Deref => return crate::expr::deref_vm(&self.regs[ab..ab + argc], self.read),
+            Deref => {
+                // Closures are strictly closed: never forward the caller's resolver
+                // inside a closure frame, so cross-binding calls cannot bypass
+                // reactive tracked-read registration (`graph.rs`).
+                let closed = |_: Leaf| None;
+                let read: &dyn Fn(Leaf) -> Option<Value> = if self.depth > 0 { &closed } else { self.read };
+                return crate::expr::deref_vm(&self.regs[ab..ab + argc], read);
+            }
             _ => {}
         }
         let (res, work_cost) = dispatch_pure(func, &self.regs[ab..ab + argc], self.work)?;
@@ -911,7 +977,7 @@ fn read_field(v: &Value, field: &'static str) -> Result<Value, EvalError> {
 #[cold]
 #[inline(never)]
 fn err_missing_field(shape: &RecordShape, field: &'static str) -> EvalError {
-    EvalError::Type(format!("{} has no field {field:?}; fields: {}", shape.kind, shape.keys.join(", ")))
+    EvalError::Type(format!("{} has no field {field:?}; fields: {}", shape.kind(), shape.keys().join(", ")))
 }
 
 #[cold]
@@ -1018,7 +1084,7 @@ pub fn eval_expr(expr: &Expr, read: &dyn Fn(Leaf) -> Option<Value>) -> Result<Va
     if let Some(r) = eval_trivial(expr, read, None) {
         return r;
     }
-    let prog = Arc::new(compile(expr));
+    let prog = Arc::new(compile(expr)?);
     eval_program(&prog, read, None)
 }
 
@@ -1048,12 +1114,12 @@ fn has_lambda(expr: &Expr) -> bool {
 
 /// Per-cell lazy bytecode cache: trivial leaves/literals evaluate directly
 /// with zero heap allocation, and non-trivial formulas cache their compiled
-/// [`Program`] on their second evaluation (or immediately if they contain a
-/// lambda), keeping one-shot instance bindings at zero retained memory.
+/// [`Program`] on their third evaluation (or immediately if they contain a
+/// lambda), keeping one-shot and two-pass placement bindings at zero retained memory.
 #[derive(Debug, Default)]
 pub(crate) struct EvalCache {
     compiled: OnceLock<Arc<Program>>,
-    seen: AtomicBool,
+    hits: AtomicU8,
 }
 
 impl Clone for EvalCache {
@@ -1062,7 +1128,7 @@ impl Clone for EvalCache {
         if let Some(p) = self.compiled.get() {
             let _ = compiled.set(p.clone());
         }
-        EvalCache { compiled, seen: AtomicBool::new(self.seen.load(Ordering::Relaxed)) }
+        EvalCache { compiled, hits: AtomicU8::new(self.hits.load(Ordering::Relaxed)) }
     }
 }
 
@@ -1083,11 +1149,13 @@ impl EvalCache {
         if let Some(prog) = self.compiled.get() {
             return eval_program(prog, read, tokens);
         }
-        if self.seen.swap(true, Ordering::Relaxed) || has_lambda(expr) {
-            let prog = self.compiled.get_or_init(|| Arc::new(compile(expr)));
-            return eval_program(prog, read, tokens);
+        let prog = Arc::new(compile(expr)?);
+        let h = self.hits.load(Ordering::Relaxed);
+        if h >= 2 || has_lambda(expr) {
+            let _ = self.compiled.set(prog.clone());
+        } else {
+            self.hits.store(h + 1, Ordering::Relaxed);
         }
-        let prog = Arc::new(compile(expr));
         eval_program(&prog, read, tokens)
     }
 }

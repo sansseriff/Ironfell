@@ -16,9 +16,9 @@
 //!
 //! Shared by both stores, and necessarily so: the id registries (`id.rs`),
 //! so one path gets one id in both, and the text engine. Register fonts
-//! before building a store, not between steps. `expr.rs`'s thread-locals
-//! (`TOKENS`, `BUDGET`) are scoped to one evaluation and put back after it,
-//! so the two stores, run one after the other, do not see each other's.
+//! before building a store, not between steps. Expression evaluation
+//! (`vm.rs`) keeps its work budget and `@token` map per-`Vm` instance on
+//! the stack, so the two stores run completely isolated from each other.
 //!
 //! **Atomicity** (a failed call leaves its store as it was) is measured:
 //! set `IRON_ATOMICITY=1` and each failure of it is printed to stderr with the method and the

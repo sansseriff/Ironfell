@@ -44,6 +44,84 @@ struct Outlines {
     outline: Arc<BezPath>,
     fill: Arc<BezPath>,
     bounds: Rect,
+    arclen: OnceLock<ArcLenTable>,
+}
+
+/// Lazy cumulative arc-length table for O(1) `path_len` and O(log S) `path_at` / `path_tangent`.
+pub struct ArcLenTable {
+    segs: Box<[kurbo::PathSeg]>,
+    cum_len: Box<[f64]>,
+    fallback: Option<kurbo::PathSeg>,
+    total: f64,
+}
+
+fn seg_deriv(seg: kurbo::PathSeg, u: f64) -> Vec2 {
+    use kurbo::{ParamCurve as _, ParamCurveDeriv as _, PathSeg};
+    match seg {
+        PathSeg::Line(l) => l.deriv().eval(u).to_vec2(),
+        PathSeg::Quad(q) => q.deriv().eval(u).to_vec2(),
+        PathSeg::Cubic(c) => c.deriv().eval(u).to_vec2(),
+    }
+}
+
+impl ArcLenTable {
+    fn build(outline: &BezPath) -> ArcLenTable {
+        use kurbo::ParamCurveArclen as _;
+        let mut segs = Vec::new();
+        let mut cum_len = Vec::new();
+        let mut fallback = None;
+        let mut total = 0.0f64;
+        for seg in outline.segments() {
+            if fallback.is_none() {
+                fallback = Some(seg);
+            }
+            let len = seg.arclen(1e-3);
+            if len > 0.0 && len.is_finite() {
+                total += len;
+                segs.push(seg);
+                cum_len.push(total);
+            }
+        }
+        ArcLenTable {
+            segs: segs.into_boxed_slice(),
+            cum_len: cum_len.into_boxed_slice(),
+            fallback,
+            total,
+        }
+    }
+
+    #[inline]
+    pub fn total_len(&self) -> f64 {
+        self.total
+    }
+
+    /// Sample point and tangent derivative at arc-length fraction `t` (`0..=1`) in O(log S).
+    pub fn sample(&self, t: f64) -> Option<(Point, Vec2)> {
+        use kurbo::{ParamCurve as _, ParamCurveArclen as _};
+        if t.is_nan() {
+            return None;
+        }
+        if self.segs.is_empty() {
+            let s = self.fallback?;
+            return Some((s.eval(0.0), seg_deriv(s, 0.0)));
+        }
+        let t = t.clamp(0.0, 1.0);
+        if t == 0.0 {
+            let s = self.segs[0];
+            return Some((s.eval(0.0), seg_deriv(s, 0.0)));
+        }
+        if t == 1.0 {
+            let s = self.segs[self.segs.len() - 1];
+            return Some((s.eval(1.0), seg_deriv(s, 1.0)));
+        }
+        let target = t * self.total;
+        let idx = self.cum_len.partition_point(|&c| c < target).min(self.segs.len() - 1);
+        let prev = if idx == 0 { 0.0 } else { self.cum_len[idx - 1] };
+        let seg = self.segs[idx];
+        let seg_len = self.cum_len[idx] - prev;
+        let u = seg.inv_arclen((target - prev).clamp(0.0, seg_len), 1e-4);
+        Some((seg.eval(u), seg_deriv(seg, u)))
+    }
 }
 
 impl Geometry {
@@ -179,8 +257,19 @@ impl Geometry {
                 }
             }
             let bounds = outline.bounding_box();
-            Outlines { outline: Arc::new(outline), fill: Arc::new(fill), bounds }
+            Outlines { outline: Arc::new(outline), fill: Arc::new(fill), bounds, arclen: OnceLock::new() }
         })
+    }
+
+    /// Whether the lazy arc-length table is already built on this geometry.
+    pub fn has_arclen_table(&self) -> bool {
+        self.cache.get().is_some_and(|o| o.arclen.get().is_some())
+    }
+
+    /// Cumulative arc-length table, built once on first query and cached with `self`.
+    pub fn arclen_table(&self) -> &ArcLenTable {
+        let o = self.outlines();
+        o.arclen.get_or_init(|| ArcLenTable::build(&o.outline))
     }
 
     /// Every contour's outline: what is stroked.

@@ -59,7 +59,7 @@ impl Channel {
         use FacetKind as K;
         match kind {
             K::Transform2d | K::Transform3d => Some(Channel::Placement),
-            K::Appearance | K::Shadow => Some(Channel::Effects),
+            K::Appearance | K::Shadow | K::Blur | K::Mask => Some(Channel::Effects),
             K::Name | K::Host | K::Anchor | K::Instance | K::Override | K::Use | K::Template | K::Import | K::Port | K::Equation | K::Connection | K::Composition | K::Constraint | K::Timing | K::Clip | K::Camera | K::EmbedCamera => None,
             _ if kind.is_dynamic() => None,
             _ => Some(Channel::Shape),

@@ -1305,7 +1305,7 @@ fn cost(list: &Recorded) -> usize {
 /// every frame), no filter (a drop shadow reads beyond a tile), and no blend
 /// that reads what is under it.
 fn bakeable(list: &Recorded) -> bool {
-    !list.cmds().iter().any(|c| matches!(c, DrawCmd::Texture { .. } | DrawCmd::PushShadow { .. } | DrawCmd::PushBlend { .. }))
+    !list.cmds().iter().any(|c| matches!(c, DrawCmd::Texture { .. } | DrawCmd::PushShadow { .. } | DrawCmd::PushBlur { .. } | DrawCmd::PushBlend { .. }))
 }
 
 /// What a recording change could have repainted, in composition space: the

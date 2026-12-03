@@ -208,6 +208,20 @@ facets! {
         blur: Number = Value::Number(4.0),
     }
 
+    /// A layer blur (Figma's): the node, and what it holds, drawn blurred
+    /// by a Gaussian whose standard deviation is `radius`, in the node's
+    /// own space. Drawn through a filter layer.
+    Blur / "blur" => Blur {
+        radius: Number = Value::Number(4.0),
+    }
+
+    /// Use as mask (Figma's): the node is not drawn; the siblings after it
+    /// in its parent are drawn only where it is opaque, by its alpha (its
+    /// fill, stroke, opacity and blur). A blurred mask fades what it masks.
+    Mask / "mask" => Mask {
+        enabled: Bool = Value::Bool(true),
+    }
+
     /// A path (roadmap stage E; plans/specs/svg-import-export.md phase 3):
     /// its outlines, filled together. Packed (plans/specs/packed-paths.md),
     /// they are `d`; expanded, they are `contour` children, and `d` is

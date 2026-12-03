@@ -412,7 +412,7 @@ impl Cut<'_> {
         !doc.children(id).is_empty()
             && !nest::is_embed(doc, id)
             && !self.drawables.0.contains_key(&id)
-            && doc.facet(id, FacetKind::Appearance).is_none()
+            && !composites_alone(doc, id)
             && iron_document::appearance::ClipFrame::read(self.store, id).is_some()
             && !self.has_embed(id)
     }
@@ -424,7 +424,7 @@ impl Cut<'_> {
         doc.children(id).is_empty()
             || nest::is_embed(doc, id)
             || self.drawables.0.contains_key(&id)
-            || doc.facet(id, FacetKind::Appearance).is_some()
+            || composites_alone(doc, id)
             || iron_document::appearance::ClipFrame::read(self.store, id).is_some()
     }
 
@@ -571,6 +571,15 @@ impl Chunk {
     }
 }
 
+/// Whether `id` composites its subtree as one: an opacity, a layer blur,
+/// or a mask among its children (which masks the siblings after it), so
+/// its subtree is never split across chunks.
+fn composites_alone(doc: Tree<'_>, id: NodeId) -> bool {
+    doc.facet(id, FacetKind::Appearance).is_some()
+        || doc.facet(id, FacetKind::Blur).is_some()
+        || doc.children(id).iter().any(|&k| doc.facet(k, FacetKind::Mask).is_some())
+}
+
 /// The runs a linked instance's picture is drawn in, when `id` is one that
 /// can be: a `use` of a linked instance whose picture composites nothing as
 /// a whole (no opacity or clip on it or on a container inside it). `None`
@@ -594,7 +603,7 @@ pub fn instance_runs(store: &Store, id: NodeId) -> Option<Vec<InstanceRun>> {
         return None;
     }
     iron_document::expand::linked_definition(doc, iron_document::expand::use_entity(doc, id)?)?;
-    let composites = |n: NodeId| doc.facet(n, FacetKind::Appearance).is_some() || iron_document::appearance::ClipFrame::read(store, n).is_some();
+    let composites = |n: NodeId| composites_alone(doc, n) || iron_document::appearance::ClipFrame::read(store, n).is_some();
     if composites(id) {
         return None;
     }
@@ -605,7 +614,7 @@ pub fn instance_runs(store: &Store, id: NodeId) -> Option<Vec<InstanceRun>> {
     // A repeat's or a condition's items are not template parts, so no run
     // would draw them: such a picture chunks as before (the signal fiber's
     // fill bands were dropped).
-    if a.parts.iter().any(|p| doc.facet(p.copy, FacetKind::Repeat).is_some() || doc.facet(p.copy, FacetKind::When).is_some()) {
+    if a.parts.iter().any(|p| doc.facet(p.copy, FacetKind::Repeat).is_some() || doc.facet(p.copy, FacetKind::When).is_some() || composites_alone(doc, p.copy)) {
         return None;
     }
     let mut out = Vec::new();

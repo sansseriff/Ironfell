@@ -185,6 +185,11 @@ pub enum DrawCmd {
         shape: Shape,
     },
     PushOpacity { opacity: f32, bounds: Rect },
+    /// Begin a layer drawn blurred by a Gaussian of `std_dev`, in the space
+    /// of `transform` (a layer blur, the `blur` facet). `bounds`, already in
+    /// the list's space, covers what it draws and the blur's spread. Always
+    /// balanced by [`DrawCmd::PopLayer`].
+    PushBlur { transform: Affine, std_dev: f64, bounds: Rect },
     /// Begin a group composited with `mode` onto what is under it within
     /// the enclosing layer (a colour glyph's COLR composite). Always
     /// balanced by [`DrawCmd::PopLayer`].
@@ -299,6 +304,7 @@ fn cmd_bounds(cmd: &DrawCmd) -> Option<Rect> {
             transform.transform_rect_bbox(rect.inflate(pad, pad))
         }
         DrawCmd::PushShadow { transform, bounds, .. } => transform.transform_rect_bbox(*bounds),
+        DrawCmd::PushBlur { bounds, .. } => *bounds,
         DrawCmd::PushOpacity { .. } | DrawCmd::PushBlend { .. } | DrawCmd::PopLayer => return None,
     })
 }
@@ -404,6 +410,33 @@ impl DisplayListBuilder<'_> {
         self.out.push(DrawCmd::PopLayer);
     }
 
+    /// Run `f` with what it draws blurred; see [`DrawCmd::PushBlur`]. The
+    /// layer's bounds are what `f` drew, spread by 3σ (σ mapped through
+    /// `transform`). Scoped, as [`Self::clipped`] is.
+    pub fn blurred(&mut self, transform: Affine, std_dev: f64, f: impl FnOnce(&mut Self)) {
+        if std_dev <= 0.0 {
+            f(self);
+            return;
+        }
+        let at = self.out.len();
+        self.out.push(DrawCmd::PushBlur { transform, std_dev, bounds: Rect::ZERO });
+        self.depth += 1;
+        f(self);
+        self.depth -= 1;
+        self.out.push(DrawCmd::PopLayer);
+        let drawn = self.out[at + 1..].iter().filter_map(cmd_bounds).reduce(|a, b| a.union(b));
+        let Some(drawn) = drawn else {
+            self.out.truncate(at);
+            return;
+        };
+        let [a, b, c, d, ..] = transform.as_coeffs();
+        let scale = (a * a + b * b).sqrt().max((c * c + d * d).sqrt());
+        let pad = 3.0 * std_dev * scale;
+        if let DrawCmd::PushBlur { bounds, .. } = &mut self.out[at] {
+            *bounds = drawn.inflate(pad, pad);
+        }
+    }
+
     /// Composite the scope once, so overlapping children share one opacity.
     pub fn opacity(&mut self, opacity: f32, bounds: Rect, f: impl FnOnce(&mut Self)) {
         if opacity >= 1.0 { f(self); return; }
@@ -497,5 +530,24 @@ impl DisplayListRebuild for Mut<'_, DisplayList> {
         }
         self.recorded = recorded;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blur_layer_covers_what_it_drew_and_its_spread() {
+        let rec = Recorded::record(|b| {
+            b.blurred(Affine::scale(2.0), 4.0, |b| b.fill(Affine::IDENTITY, Color::BLACK, Rect::new(10.0, 10.0, 20.0, 20.0)));
+            // Nothing drawn: no layer at all.
+            b.blurred(Affine::IDENTITY, 4.0, |_| {});
+        });
+        let cmds = rec.cmds();
+        assert_eq!(cmds.len(), 3, "{cmds:?}");
+        let DrawCmd::PushBlur { bounds, .. } = &cmds[0] else { panic!("{cmds:?}") };
+        // σ 4 in a 2× space spreads 3σ = 24 list px.
+        assert_eq!(*bounds, Rect::new(-14.0, -14.0, 44.0, 44.0));
     }
 }

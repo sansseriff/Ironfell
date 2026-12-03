@@ -672,11 +672,37 @@ impl Draw<'_> {
     /// Draw `roots` with their subtrees in painter order: every node, or
     /// only those in `allowed` (a view's culled set).
     fn branches(&mut self, b: &mut crate::vector::DisplayListBuilder<'_>, roots: &[NodeId], base: kurbo::Affine, clip: kurbo::Rect, key: &str, depth: u32, allowed: Option<&BTreeSet<NodeId>>) {
-        for &id in roots {
+        for (i, &id) in roots.iter().enumerate() {
             if allowed.is_some_and(|a| !a.contains(&id)) { continue; }
-            let opacity = self.number(id, "appearance.opacity", 1.0).clamp(0.0, 1.0) as f32;
-            let frame = iron_document::appearance::ClipFrame::read(self.store, id);
-            b.opacity(opacity, clip, |b| {
+            if self.is_mask(id) {
+                // Use as mask: the siblings after it, drawn in a layer of
+                // their own, then the mask composited onto them by its alpha
+                // (DestIn), so they show only where it is opaque.
+                let rest = &roots[i + 1..];
+                b.blended(peniko::BlendMode::default(), |b| {
+                    self.branches(b, rest, base, clip, key, depth, allowed);
+                    b.blended(peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestIn), |b| self.branch(b, id, base, clip, key, depth, allowed));
+                });
+                return;
+            }
+            self.branch(b, id, base, clip, key, depth, allowed);
+        }
+    }
+
+    /// Whether `id` is used as a mask (the `mask` facet).
+    fn is_mask(&self, id: NodeId) -> bool {
+        self.doc.facet(id, iron_document::FacetKind::Mask).is_some()
+            && self.store.resolved(id, "mask.enabled".parse().expect("declared leaf")).and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    /// One node with its subtree, under its opacity, clip frame and blur.
+    fn branch(&mut self, b: &mut crate::vector::DisplayListBuilder<'_>, id: NodeId, base: kurbo::Affine, clip: kurbo::Rect, key: &str, depth: u32, allowed: Option<&BTreeSet<NodeId>>) {
+        let opacity = self.number(id, "appearance.opacity", 1.0).clamp(0.0, 1.0) as f32;
+        let frame = iron_document::appearance::ClipFrame::read(self.store, id);
+        let blur = if self.doc.facet(id, iron_document::FacetKind::Blur).is_some() { self.number(id, "blur.radius", 0.0).max(0.0) } else { 0.0 };
+        b.opacity(opacity, clip, |b| {
+            let blur_space = if blur > 0.0 { base * self.world(id) } else { base };
+            b.blurred(blur_space, blur, |b| {
                 if let Some(frame) = frame {
                     let rect = kurbo::Rect::new(0.0, 0.0, frame.w, frame.h);
                     let placement = self.world(id);
@@ -687,7 +713,7 @@ impl Draw<'_> {
                     self.content(b, id, base, clip, key, depth, allowed);
                 }
             });
-        }
+        });
     }
 
     fn content(&mut self, b: &mut crate::vector::DisplayListBuilder<'_>, id: NodeId, base: kurbo::Affine, clip: kurbo::Rect, key: &str, depth: u32, allowed: Option<&BTreeSet<NodeId>>) {

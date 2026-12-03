@@ -743,6 +743,13 @@ VALUES
   the distance to the second as radius. Remove gradient to reveal the solid fill.
   group_clip is an optional local group frame: enabled, shape rect|ellipse, w/h and
   radius (rounded rect). It clips all descendants and their shadows, including embeds.
+  blur is an optional layer blur: blur.radius (the Gaussian's standard deviation, in
+  the node's space) blurs the node and everything inside it, drawn as one layer. Put
+  it on a group to melt stacked translucent bands into one gradient.
+  mask is "use as mask": a node with mask.enabled="true" is not drawn, and the
+  siblings after it in its group show only where it is opaque (by its alpha, opacity
+  and blur). A blurred mask fades what it masks, e.g. a stroke that fades out where
+  the mask is thin. Keep the mask and what it masks together in one group.
   Document 2D space is y-down with the origin at the viewer's top-left, one unit per
   pixel; rect origin is its top-left corner; an ellipse is centred on its origin
   with radii rx, ry (a circle is an ellipse with rx = ry). A path holds contours, each an

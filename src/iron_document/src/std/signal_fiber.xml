@@ -6,7 +6,11 @@
      to `out`. The signal is drawn on the fiber's
      outer side along its normal (`along`), whatever the curve: a line, and
      under it a fill of twelve stacked bands, each from a little further out,
-     so the fill is clearest at a crest and fades to the fiber. -->
+     so the fill is clearest at a crest and fades to the fiber; a layer blur
+     melts the bands into one gradient. The line is masked by a blurred band
+     reaching past the crest by as much again as the crest stands: where
+     the signal is low the band is thin and the line fades out, at a crest
+     it is wide and the line is whole. -->
 <definition name="signal fiber">
   <port_spec id="$loss" name="loss_db_per_km" kind="value" dir="in" signal="0.5"/>
   <port_spec id="$length" name="length_km" kind="value" dir="in" signal="2"/>
@@ -22,9 +26,14 @@
     <let id="$route" name="route" value="{= with(ax = $a.transform2d.x, ay = $a.transform2d.y, bx = $b.transform2d.x, by = $b.transform2d.y, bezier(ax, ay, ax + (bx - ax) / 2, ay, bx - (bx - ax) / 2, by, bx, by))}"/>
     <let id="$h" name="heights" value="{= kind($travel.trace.profile) == 'series' ? 5 + $travel.trace.profile / $scale * $height : 5}"/>
     <path name="fiber" d="{= $route}" stroke.color="#d4ac5c" stroke.width="6" stroke.cap="butt"/>
-    <group id="$fill" name="signal fill" repeat.count="12">
-      <path name="band" d="{= along_band($route, min(5 + $fill.repeat.index * $height / 12, $h), $h)}" fill.color="#f2261a" fill.opacity="0.05"/>
+    <group name="signal fill" blur.radius="4">
+      <group id="$fill" name="bands" repeat.count="12">
+        <path name="band" d="{= along_band($route, min(5 + $fill.repeat.index * $height / 12, $h), $h)}" fill.color="#f2261a" fill.opacity="0.05"/>
+      </group>
     </group>
-    <path name="signal" d="{= along($route, $h)}" stroke.color="#e8333a" stroke.width="2.5"/>
+    <group name="signal line">
+      <path name="fade" d="{= along_band($route, 5, 5 + ($h - 5) * 2)}" fill.color="#000000" blur.radius="6" mask.enabled="true"/>
+      <path name="signal" d="{= along($route, $h)}" stroke.color="#e8333a" stroke.width="2.5"/>
+    </group>
   </template>
 </definition>

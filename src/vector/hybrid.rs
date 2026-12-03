@@ -836,6 +836,11 @@ fn emit_list(scene: &mut Scene, textures: &mut Vec<(TextureId, Handle<Image>, UV
                     edge_mode: EdgeMode::None,
                 }));
             }
+            DrawCmd::PushBlur { transform, std_dev, .. } => {
+                use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+                scene.set_transform(base * *transform);
+                scene.push_filter_layer(Filter::from_primitive(FilterPrimitive::GaussianBlur { std_deviation: *std_dev as f32, edge_mode: EdgeMode::None }));
+            }
             DrawCmd::PushClip { transform, shape } => {
                 scene.set_transform(base * *transform);
                 fill_scratch(scratch, shape);

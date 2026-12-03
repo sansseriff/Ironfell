@@ -161,7 +161,7 @@
   const TIMED = ["key", "clip"];
   // A facet with no title of its own, in the inspector's sentence case.
   const sentence = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1).replaceAll("_", " ");
-  const titles: Record<string, string> = { key: "Key", clip: "Clip", transform2d: "Position", size: "Layout", radius: "Dimensions", appearance: "Appearance", fill: "Fill", gradient: "Gradient", stroke: "Stroke", corners: "Corner radius", arc: "Arc", shadow: "Drop shadow", group_clip: "Clip content", layout: "Auto layout", layout_item: "In layout", table: "Table style", rules: "Lines" };
+  const titles: Record<string, string> = { key: "Key", clip: "Clip", transform2d: "Position", size: "Layout", radius: "Dimensions", appearance: "Appearance", fill: "Fill", gradient: "Gradient", stroke: "Stroke", corners: "Corner radius", arc: "Arc", shadow: "Drop shadow", blur: "Layer blur", mask: "Use as mask", group_clip: "Clip content", layout: "Auto layout", layout_item: "In layout", table: "Table style", rules: "Lines" };
   const order = ["transform2d", "size", "radius", "layout", "layout_item", "appearance", "corners", "arc", "group_clip", "fill", "gradient", "stroke", "shadow"];
   const components = $derived.by(() => {
     const current = inspected as Inspected | null;
@@ -188,17 +188,17 @@
   // (Main component, the component's): the `instance` facet's definition id
   // and the `use`'s notation are plumbing there, not properties to set.
   const plumbing = $derived.by(() => { const i = inspected as Inspected | null; return i?.component || i?.main ? ["instance", "use"] : []; });
-  const otherComponents = $derived(components.filter(c => !["transform2d", "size", "radius", "appearance", "corners", "fill", "gradient", "stroke", "trim", "constraints", "shadow", "text", "font", "args", ...plumbing].includes(c.kind)));
+  const otherComponents = $derived(components.filter(c => !["transform2d", "size", "radius", "appearance", "corners", "fill", "gradient", "stroke", "trim", "constraints", "shadow", "blur", "mask", "text", "font", "args", ...plumbing].includes(c.kind)));
   // A text node's box is its words' unless it is fixed (or wraps): only
   // then are W and H its own (plans/specs/text.md §2).
   const textSizing = $derived(fields("text").length ? (field("text", "sizing", "auto_width", "enum").text ?? "auto_width") : null);
-  // Effects have their own list/presenter. Drop shadow is the currently
-  // supported effect; future renderable effect components get entries here.
+  // Effects have their own list/presenter: a drop shadow, a layer blur,
+  // and use as mask (the node hides and masks the siblings after it).
   const mixedFill = $derived(inspections.length > 1 && [...fields("fill"), ...fields("gradient")].some(f => f.mixed));
   function replaceFill() {
     return patch({ "fill.color": "#808080ff", "fill.opacity": "1" }, ["gradient"], "replace mixed fill", undefined, true);
   }
-  const effectTypes = [{ kind: "shadow", label: "Drop shadow" }];
+  const effectTypes = $derived([{ kind: "shadow", label: "Drop shadow" }, { kind: "blur", label: "Layer blur" }, { kind: "mask", label: "Use as mask" }].filter(e => supports(e.kind)));
   const effects = $derived(effectTypes.filter(e => fields(e.kind).length));
   async function patch(values: Record<string, string>, remove: string[] = [], label = "edit appearance", target?: string, replace = false, nodes?: string[]) {
     if (!inspected) return;
@@ -776,7 +776,7 @@
               </div>
             {:else}<EmptyState inline>No stroke</EmptyState>{/if}
           </Section>
-        {:else if section === "effects" && (supports("shadow"))}
+        {:else if section === "effects" && effectTypes.length}
           <Section title="Effects" class="property-section" headerClass="component" data-section="effects">
             {#snippet actions()}
               <DropdownMenu.Root>
@@ -788,18 +788,22 @@
             {/snippet}
             {#each effects as effect (effect.kind)}
               <div class="effect-row">
+                {#if effect.kind === "mask"}
+                <div class="ui-field effect-trigger" title="Hidden; the layers after it in its group show only where it is opaque"><Square size={14} strokeWidth={1.75} /><span>{effect.label}</span></div>
+                {:else}
                 <Popover.Root>
                   <Popover.Trigger class="ui-field effect-trigger" aria-label="{effect.label} settings"><Square size={14} strokeWidth={1.75} /><span>{effect.label}</span><SlidersHorizontal size={14} strokeWidth={1.75} /></Popover.Trigger>
                   <Popover.Portal><Popover.Content class="ui-popover" side="left" align="start" sideOffset={12} aria-label="{effect.label} settings">
                     <header><strong>{effect.label}</strong><Popover.Close class="ui-icon-button" aria-label="Close effect settings"><X size={14} strokeWidth={1.75} /></Popover.Close></header>
                     <div class="ui-popover-body">
-                      <PaintRow node={inspected.node} label="Shadow" color={field(effect.kind, "color", "#00000040", "color")} onSet={set} onRefresh={refresh} onError={(e) => setError = e} />
+                      {#if effect.kind === "shadow"}<PaintRow node={inspected.node} label="Shadow" color={field(effect.kind, "color", "#00000040", "color")} onSet={set} onRefresh={refresh} onError={(e) => setError = e} />{/if}
                       <div class="property-grid">
-                        {#each fields(effect.kind).filter(f => f.kind === "number") as f (f.leaf)}<PropertyField field={f} node={inspected.node} label={{ dx: "X", dy: "Y", blur: "Blur" }[f.field]} onSet={set} onRefresh={refresh} onError={(e) => setError = e} />{/each}
+                        {#each fields(effect.kind).filter(f => f.kind === "number") as f (f.leaf)}<PropertyField field={f} node={inspected.node} label={{ dx: "X", dy: "Y", blur: "Blur", radius: "Blur" }[f.field]} onSet={set} onRefresh={refresh} onError={(e) => setError = e} />{/each}
                       </div>
                     </div>
                   </Popover.Content></Popover.Portal>
                 </Popover.Root>
+                {/if}
                 <IconButton icon={Minus} label="Remove {effect.kind}" title="Remove {effect.label.toLowerCase()}" onclick={() => component(effect.kind, false)} />
               </div>
             {:else}<EmptyState inline>No effects</EmptyState>{/each}

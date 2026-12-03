@@ -302,6 +302,9 @@ impl Writer<'_> {
         if composition::figured_by(self.doc, id).is_some() {
             self.cuts.add("a figure of a model entity is exported as a plain shape");
         }
+        if self.doc.facet(id, FacetKind::Blur).is_some() {
+            self.cuts.add("a layer blur is not exported; the layer is exported sharp");
+        }
     }
 
     fn node(&mut self, id: NodeId, parent: Affine, depth: usize, embeds: u32) {
@@ -311,6 +314,11 @@ impl Writer<'_> {
             return;
         }
         let ty = n.ty.name();
+        // A mask is not drawn; what it masks is exported unmasked.
+        if self.doc.facet(id, FacetKind::Mask).is_some() {
+            self.cuts.add("a mask is not exported; what it masks is exported unmasked");
+            return;
+        }
         self.note_losses(id);
         match ty {
             "group" | "use" | "empty" => {

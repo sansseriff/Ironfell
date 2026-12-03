@@ -2416,7 +2416,7 @@ pub fn solve_bench(iterations: u32, repeats: u32) -> String {
     .to_string()
 }
 
-const INSPECTOR_OPTIONAL: &[&str] = &["fill", "stroke", "corners", "arc", "shadow", "appearance", "gradient", "group_clip", "layout", "layout_item", "rules", "trim", "constraints"];
+const INSPECTOR_OPTIONAL: &[&str] = &["fill", "stroke", "corners", "arc", "shadow", "blur", "mask", "appearance", "gradient", "group_clip", "layout", "layout_item", "rules", "trim", "constraints"];
 
 /// A host's answer to an `EngineEvent::Queries` request (iron_document
 /// `query.rs`): the Model's plain JSON when `ok`, else what went wrong.

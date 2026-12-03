@@ -1114,10 +1114,11 @@ pub(crate) fn solve_root_vm(f: &Value, lo: &Value, hi: &Value, vm: &mut Vm<'_>) 
     let (mut c, mut fc) = (a, fa);
     let (mut d, mut e) = (b - a, b - a);
     let tol_for = |u: f64| -> f64 {
+        let floor = 4.0 * f64::EPSILON * u.abs().max(f64::MIN_POSITIVE);
         if span.is_finite() && span > 0.0 {
-            ((2.0 * f64::EPSILON * x_of(u).abs() + 1e-12 * span.min(1.0)) / span).max(4.0 * f64::EPSILON)
+            ((2.0 * f64::EPSILON * x_of(u).abs() + 1e-12 * span.min(1.0)) / span).clamp(floor, 1e-12)
         } else {
-            4.0 * f64::EPSILON
+            floor.min(1e-12)
         }
     };
     for _ in 0..128 {

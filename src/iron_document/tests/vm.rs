@@ -313,18 +313,22 @@ fn solver_edge_cases_nan_scales_and_units() {
     assert!(ev("minimize(x => 0 / 0, 0, 1)").unwrap().field("value").unwrap().as_f64().unwrap().is_nan());
     assert_eq!(ev("minimize(x => 1 / 0, 0, 1)").unwrap().field("value").unwrap().as_f64().unwrap(), f64::INFINITY);
 
-    // Wide bracket precision (`[0, 1e6]` keeps relative precision near root),
+    // Wide bracket precision (`[0, 1e6]` and shifted `[1e16, 1e16+4]` exact midpoint),
     // high-dynamic-range Shockley diode bracket, and extreme overflow-safe bounds.
-    close(num("solve_root(x => x * x - 2, 0, pow(10, 6))"), 2.0f64.sqrt(), 1e-9);
+    close(num("solve_root(x => x * x - 2, 0, pow(10, 6))"), 2.0f64.sqrt(), 1e-11);
+    assert_eq!(num("solve_root(x => x - 10000000000000002, 10000000000000000, 10000000000000004)"), 10000000000000002.0);
     let vd = num("solve_root(v => pow(10, -12) * (exp(v / 0.026) - 1) - 0.01, 0, 1.5)");
     assert!(vd.is_finite());
     close(1e-12 * ((vd / 0.026).exp() - 1.0) - 0.01, 0.0, 1e-9);
     close(num("solve_root(x => x, -pow(10, 308), pow(10, 308))"), 0.0, 1e-10);
     let min_wide = ev("minimize(x => abs(x), -pow(10, 308), pow(10, 308))").unwrap();
     assert!(min_wide.field("x").unwrap().as_f64().unwrap().is_finite());
-    // Dimension exponent overflow returns Err instead of panicking.
+    // Dimension exponent overflow (including -128i8 negation and unit parsing) returns Err, never panics.
     assert!(ev("pow(1 m * 1 m, 100)").is_err());
     assert!(ev("pow(series(1 m * 1 m), 100)").is_err());
+    assert!(ev("unit_of(pow(1 m * 1 m, -64))").is_err());
+    assert!(ev("in_unit(1, 'm127*m')").is_err());
+    assert!(ev("in_unit(1, 'J^64')").is_err());
 }
 
 #[test]
@@ -345,9 +349,11 @@ fn geometry_list_and_work_edge_cases() {
     assert!(nan_ds[0].is_nan());
     close(nan_ds[1], 0.0, 1e-12);
 
-    // Cubic with collapsed endpoint handle still yields a finite limiting tangent.
+    // Cubic with collapsed endpoint handle still yields a finite limiting tangent;
+    // tiny trailing segment after a huge segment still reaches the true endpoint at t = 1.
     close(num("path_tangent('M 0 0 C 0 0 10 0 10 10', 0)"), 0.0, 1e-6);
     close(num("path_tangent('M 0 0 C 0 10 10 10 10 10', 1)"), 0.0, 1e-6);
+    close(ev("path_at('M0 0 H1e17 V1', 1)").unwrap().field("y").unwrap().as_f64().unwrap(), 1.0, 1e-6);
 
     // Leading NaN never wins in list/series extrema; all-NaN series returns NaN; mixed units error; mixed-type sort_by is transitive.
     assert_eq!(num("min(list(0 / 0, 5, 2))"), 2.0);

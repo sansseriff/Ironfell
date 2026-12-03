@@ -42,7 +42,11 @@ impl Dim {
     pub fn checked_mul(self, o: Dim) -> Option<Dim> {
         let mut d = [0i8; 7];
         for i in 0..7 {
-            d[i] = self.0[i].checked_add(o.0[i])?;
+            let v = self.0[i].checked_add(o.0[i])?;
+            if v == i8::MIN {
+                return None;
+            }
+            d[i] = v;
         }
         Some(Dim(d))
     }
@@ -58,7 +62,11 @@ impl Dim {
     pub fn checked_div(self, o: Dim) -> Option<Dim> {
         let mut d = [0i8; 7];
         for i in 0..7 {
-            d[i] = self.0[i].checked_sub(o.0[i])?;
+            let v = self.0[i].checked_sub(o.0[i])?;
+            if v == i8::MIN {
+                return None;
+            }
+            d[i] = v;
         }
         Some(Dim(d))
     }
@@ -74,7 +82,11 @@ impl Dim {
     pub fn checked_pow(self, n: i8) -> Option<Dim> {
         let mut d = [0i8; 7];
         for i in 0..7 {
-            d[i] = self.0[i].checked_mul(n)?;
+            let v = self.0[i].checked_mul(n)?;
+            if v == i8::MIN {
+                return None;
+            }
+            d[i] = v;
         }
         Some(Dim(d))
     }
@@ -229,8 +241,11 @@ fn power(text: &str) -> Option<Unit> {
     let split = text.find(|c: char| c == '^' || c.is_ascii_digit() || c == '-').filter(|&i| i > 0)?;
     let (name, exp) = text.split_at(split);
     let exp: i32 = exp.trim_start_matches('^').parse().ok()?;
+    let exp_i8 = i8::try_from(exp).ok()?;
     let u = atom(name)?;
-    Some(Unit { dim: u.dim.pow(exp as i8), factor: u.factor.powi(exp) })
+    let dim = u.dim.checked_pow(exp_i8)?;
+    let factor = u.factor.powi(exp);
+    factor.is_finite().then_some(Unit { dim, factor })
 }
 
 /// Parse a unit string: atoms with exponents joined by `*` or `·`, with at
@@ -253,7 +268,8 @@ pub fn parse_unit(text: &str) -> Result<Unit, UnitError> {
                 continue;
             }
             let u = power(a).ok_or_else(|| UnitError(text.to_owned()))?;
-            unit.dim = if sign > 0 { unit.dim.mul(u.dim) } else { unit.dim.div(u.dim) };
+            unit.dim = (if sign > 0 { unit.dim.checked_mul(u.dim) } else { unit.dim.checked_div(u.dim) })
+                .ok_or_else(|| UnitError(text.to_owned()))?;
             unit.factor = if sign > 0 { unit.factor * u.factor } else { unit.factor / u.factor };
         }
         Ok(())

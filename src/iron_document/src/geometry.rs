@@ -52,6 +52,7 @@ pub struct ArcLenTable {
     segs: Box<[kurbo::PathSeg]>,
     cum_len: Box<[f64]>,
     fallback: Option<kurbo::PathSeg>,
+    last: Option<kurbo::PathSeg>,
     total: f64,
 }
 
@@ -85,6 +86,7 @@ impl ArcLenTable {
         let mut segs = Vec::new();
         let mut cum_len = Vec::new();
         let mut fallback = None;
+        let mut last = None;
         let mut total = 0.0f64;
         for seg in outline.segments() {
             if fallback.is_none() {
@@ -92,6 +94,7 @@ impl ArcLenTable {
             }
             let len = seg.arclen(1e-3);
             if len > 0.0 && len.is_finite() {
+                last = Some(seg);
                 let next = total + len;
                 if next.is_finite() && next > total {
                     total = next;
@@ -104,6 +107,7 @@ impl ArcLenTable {
             segs: segs.into_boxed_slice(),
             cum_len: cum_len.into_boxed_slice(),
             fallback,
+            last,
             total,
         }
     }
@@ -129,7 +133,7 @@ impl ArcLenTable {
             return Some((s.eval(0.0), seg_deriv(s, 0.0)));
         }
         if t == 1.0 {
-            let s = self.segs[self.segs.len() - 1];
+            let s = self.last.unwrap_or(self.segs[self.segs.len() - 1]);
             return Some((s.eval(1.0), seg_deriv(s, 1.0)));
         }
         let target = t * self.total;

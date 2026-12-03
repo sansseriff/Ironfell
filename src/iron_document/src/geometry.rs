@@ -33,18 +33,18 @@ impl PackedContour {
 }
 
 /// A path's outlines. The drawn outlines and bounds are built on first read
-/// and kept with the value.
+/// and kept behind a boxed `OnceLock` so `Geometry` stays compact (40 bytes).
 #[derive(Default)]
 pub struct Geometry {
     contours: Vec<PackedContour>,
-    cache: OnceLock<Outlines>,
+    cache: OnceLock<Box<Outlines>>,
 }
 
 struct Outlines {
     outline: Arc<BezPath>,
     fill: Arc<BezPath>,
     bounds: Rect,
-    arclen: OnceLock<ArcLenTable>,
+    arclen: OnceLock<Box<ArcLenTable>>,
 }
 
 /// Lazy cumulative arc-length table for O(1) `path_len` and O(log S) `path_at` / `path_tangent`.
@@ -60,7 +60,22 @@ fn seg_deriv(seg: kurbo::PathSeg, u: f64) -> Vec2 {
     match seg {
         PathSeg::Line(l) => l.deriv().eval(u).to_vec2(),
         PathSeg::Quad(q) => q.deriv().eval(u).to_vec2(),
-        PathSeg::Cubic(c) => c.deriv().eval(u).to_vec2(),
+        PathSeg::Cubic(c) => {
+            let v = c.deriv().eval(u).to_vec2();
+            if v.hypot() > 0.0 {
+                return v;
+            }
+            // Limiting tangent when an endpoint handle collapses onto its anchor.
+            if u == 0.0 {
+                let d = c.p2 - c.p0;
+                if d.hypot() > 0.0 { d } else { c.p3 - c.p0 }
+            } else if u == 1.0 {
+                let d = c.p3 - c.p1;
+                if d.hypot() > 0.0 { d } else { c.p3 - c.p0 }
+            } else {
+                v
+            }
+        }
     }
 }
 
@@ -77,9 +92,12 @@ impl ArcLenTable {
             }
             let len = seg.arclen(1e-3);
             if len > 0.0 && len.is_finite() {
-                total += len;
-                segs.push(seg);
-                cum_len.push(total);
+                let next = total + len;
+                if next.is_finite() && next > total {
+                    total = next;
+                    segs.push(seg);
+                    cum_len.push(total);
+                }
             }
         }
         ArcLenTable {
@@ -257,7 +275,7 @@ impl Geometry {
                 }
             }
             let bounds = outline.bounding_box();
-            Outlines { outline: Arc::new(outline), fill: Arc::new(fill), bounds, arclen: OnceLock::new() }
+            Box::new(Outlines { outline: Arc::new(outline), fill: Arc::new(fill), bounds, arclen: OnceLock::new() })
         })
     }
 
@@ -269,7 +287,7 @@ impl Geometry {
     /// Cumulative arc-length table, built once on first query and cached with `self`.
     pub fn arclen_table(&self) -> &ArcLenTable {
         let o = self.outlines();
-        o.arclen.get_or_init(|| ArcLenTable::build(&o.outline))
+        o.arclen.get_or_init(|| Box::new(ArcLenTable::build(&o.outline)))
     }
 
     /// Every contour's outline: what is stroked.

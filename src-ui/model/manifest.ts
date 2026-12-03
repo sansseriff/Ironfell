@@ -155,8 +155,9 @@ ${p.standard}
   Functions & 1D solvers: x => body or (x, y) => body is a function value; map(s, f),
   sample(f, a, b, n), minimize(f, lo, hi[, n]) and maximize(f, lo, hi[, n]) (n-point coarse
   scan, default 17, then local golden-section refinement; return record(x, value)),
-  solve_root(f, lo, hi) (returns root or NaN), and f(x) calls one. Its references are read
-  when it is made, so a function bound to a slider is remade when the slider moves.
+  solve_root(f, lo, hi) (continuous f; returns root or NaN), and f(x) calls one. Its
+  references are read when it is made (so a function bound to a slider is remade when the
+  slider moves); deref is top-level only, never inside a lambda.
   Paths & geometry (plain-number coordinates, pixels) for a bound path.d:
   points(xs, ys) a polyline, polygon(xs, ys) the same closed, smooth(xs, ys) a curve
   through the points, circles(xs, ys, r) scatter dots, segments(x0, y0, x1, y1) ticks

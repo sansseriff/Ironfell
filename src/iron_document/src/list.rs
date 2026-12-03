@@ -94,15 +94,38 @@ pub(crate) fn gather(items: Vec<Value>, packed: bool) -> Value {
     Value::list(items)
 }
 
-/// An order for sorting and a test for `unique`: numbers by magnitude,
-/// text by its characters, anything else by how it prints.
+/// An order for sorting: numbers by `total_cmp` (strict weak ordering even
+/// with NaN), text by its characters, anything else by how it prints.
 pub(crate) fn compare(a: &Value, b: &Value) -> Ordering {
     match (a.as_quantity(), b.as_quantity()) {
-        (Some((x, _)), Some((y, _))) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+        (Some((x, _)), Some((y, _))) => x.total_cmp(&y),
         _ => match (a.as_str(), b.as_str()) {
             (Some(x), Some(y)) => x.cmp(y),
             _ => a.to_string().cmp(&b.to_string()),
         },
+    }
+}
+
+/// Compare candidate key against current best for `min`/`max`/`min_by`/`max_by`/`argmin`/`argmax`:
+/// rejects mixed numeric dimensions and treats `NaN` as worse than any non-NaN number.
+fn is_better_key(cand: &Value, best: &Value, want_max: bool, func: &str) -> Result<bool, EvalError> {
+    match (cand.as_quantity(), best.as_quantity()) {
+        (Some((x, dx)), Some((y, dy))) => {
+            if dx != dy {
+                return err(format!("{func}: cannot compare {} and {}", cand.describe(), best.describe()));
+            }
+            if x.is_nan() {
+                return Ok(false);
+            }
+            if y.is_nan() {
+                return Ok(true);
+            }
+            Ok(if want_max { x > y } else { x < y })
+        }
+        _ => {
+            let ord = compare(cand, best);
+            Ok(if want_max { ord == Ordering::Greater } else { ord == Ordering::Less })
+        }
     }
 }
 
@@ -204,11 +227,7 @@ pub(crate) fn call_hof(id: FuncId, xs: &Value, f: &Value, vm: &mut Vm<'_>) -> Re
             let mut best_key = vm.call_closure_1(f, view.get(0))?;
             for i in 1..view.len() {
                 let k = vm.call_closure_1(f, view.get(i))?;
-                let better = match (&k, &best_key) {
-                    (Value::Number(a), Value::Number(b)) => if want_max { a > b } else { a < b },
-                    _ => if want_max { compare(&k, &best_key) == Ordering::Greater } else { compare(&k, &best_key) == Ordering::Less },
-                };
-                if better {
+                if is_better_key(&k, &best_key, want_max, func)? {
                     best_idx = i;
                     best_key = k;
                 }
@@ -265,8 +284,11 @@ fn slice_bound(v: &Value, len: usize, func: &str) -> Result<usize, EvalError> {
     let Some(x) = v.as_f64() else {
         return err(format!("{func}: index must be a plain number, got {}", v.kind().name()));
     };
-    if !x.is_finite() {
+    if x.is_nan() || x == f64::NEG_INFINITY {
         return Ok(0);
+    }
+    if x == f64::INFINITY {
+        return Ok(len);
     }
     let idx = x.round() as isize;
     let n = len as isize;
@@ -274,47 +296,49 @@ fn slice_bound(v: &Value, len: usize, func: &str) -> Result<usize, EvalError> {
     Ok(clamped as usize)
 }
 
-fn merge_records(a: &Value, b: &Value) -> Result<Value, EvalError> {
+fn merge_records(a: &Value, b: &Value, work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let (Value::Record { shape: sa, vals: va }, Value::Record { shape: sb, vals: vb }) = (a, b) else {
         return err(format!("merge takes two records, got {} and {}", a.kind().name(), b.kind().name()));
     };
+    let (ka, kb) = (sa.keys(), sb.keys());
+    let cost = check_work(work_so_far, ka.len() + kb.len())?;
     // Both shapes are canonically sorted and interned: merge in O(|a| + |b|) with zero mutex locks.
-    let mut keys = Vec::with_capacity(sa.keys.len() + sb.keys.len());
-    let mut vals = Vec::with_capacity(sa.keys.len() + sb.keys.len());
+    let mut keys = Vec::with_capacity(ka.len() + kb.len());
+    let mut vals = Vec::with_capacity(ka.len() + kb.len());
     let (mut i, mut j) = (0usize, 0usize);
-    while i < sa.keys.len() && j < sb.keys.len() {
-        match sa.keys[i].cmp(sb.keys[j]) {
+    while i < ka.len() && j < kb.len() {
+        match ka[i].cmp(kb[j]) {
             Ordering::Less => {
-                keys.push(sa.keys[i]);
+                keys.push(ka[i]);
                 vals.push(va[i].clone());
                 i += 1;
             }
             Ordering::Greater => {
-                keys.push(sb.keys[j]);
+                keys.push(kb[j]);
                 vals.push(vb[j].clone());
                 j += 1;
             }
             Ordering::Equal => {
-                keys.push(sb.keys[j]);
+                keys.push(kb[j]);
                 vals.push(vb[j].clone());
                 i += 1;
                 j += 1;
             }
         }
     }
-    while i < sa.keys.len() {
-        keys.push(sa.keys[i]);
+    while i < ka.len() {
+        keys.push(ka[i]);
         vals.push(va[i].clone());
         i += 1;
     }
-    while j < sb.keys.len() {
-        keys.push(sb.keys[j]);
+    while j < kb.len() {
+        keys.push(kb[j]);
         vals.push(vb[j].clone());
         j += 1;
     }
-    Ok(Value::record_with_shape(
-        Arc::new(RecordShape { kind: sa.kind, keys: keys.into_boxed_slice() }),
-        vals,
+    Ok((
+        Value::record_with_shape(RecordShape::from_sorted_interned(sa.kind(), keys.into_boxed_slice()), vals),
+        cost,
     ))
 }
 
@@ -340,7 +364,7 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
                 (Value::Record { shape, vals }, Some(name)) => match (shape.index(name), args.get(2)) {
                     (Some(i), _) => Ok((vals[i].clone(), 0)),
                     (None, Some(fallback)) => Ok((fallback.clone(), 0)),
-                    (None, None) => err(format!("{} has no field {name:?}; fields: {}", shape.kind, shape.keys.join(", "))),
+                    (None, None) => err(format!("{} has no field {name:?}; fields: {}", shape.kind(), shape.keys().join(", "))),
                 },
                 (Value::Record { .. }, None) => err("get: the field name must be text"),
                 (v, _) => err(format!("get takes a record, got {}", v.kind().name())),
@@ -348,24 +372,24 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
             _ => arity(func, 2, args.len()),
         },
         FuncId::Merge => match args {
-            [a, b] => merge_records(a, b).map(|v| (v, 0)),
+            [a, b] => merge_records(a, b, work_so_far),
             _ => arity(func, 2, args.len()),
         },
         FuncId::Min | FuncId::Max if first_is_list && args.len() == 1 => match args {
-            [Value::List(items)] => {
+            [Value::List(items)] => (|| {
                 if items.is_empty() {
-                    return Some(err(format!("{func}: the list is empty")));
+                    return err(format!("{func}: the list is empty"));
                 }
+                let cost = check_work(work_so_far, items.len())?;
                 let want_max = id == FuncId::Max;
                 let mut best = &items[0];
                 for x in &items[1..] {
-                    let better = if want_max { compare(x, best) == Ordering::Greater } else { compare(x, best) == Ordering::Less };
-                    if better {
+                    if is_better_key(x, best, want_max, func)? {
                         best = x;
                     }
                 }
-                Ok((best.clone(), 0))
-            }
+                Ok((best.clone(), cost))
+            })(),
             _ => arity(func, 1, args.len()),
         },
         FuncId::ArgMin | FuncId::ArgMax => match args {
@@ -374,13 +398,14 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
                 if view.len() == 0 {
                     return err(format!("{func}: the collection is empty"));
                 }
+                let cost = check_work(work_so_far, view.len())?;
                 let want_max = id == FuncId::ArgMax;
                 let best_idx = match view {
                     ListView::Series(data, _) => {
                         let mut bi = 0usize;
                         let mut bv = data[0];
                         for (i, &x) in data.iter().enumerate().skip(1) {
-                            if (want_max && x > bv) || (!want_max && x < bv) {
+                            if !x.is_nan() && (bv.is_nan() || (want_max && x > bv) || (!want_max && x < bv)) {
                                 bi = i;
                                 bv = x;
                             }
@@ -391,8 +416,7 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
                         let mut bi = 0usize;
                         let mut bv = &items[0];
                         for (i, x) in items.iter().enumerate().skip(1) {
-                            let better = if want_max { compare(x, bv) == Ordering::Greater } else { compare(x, bv) == Ordering::Less };
-                            if better {
+                            if is_better_key(x, bv, want_max, func)? {
                                 bi = i;
                                 bv = x;
                             }
@@ -400,7 +424,7 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
                         bi
                     }
                 };
-                Ok((Value::Number(best_idx as f64), 0))
+                Ok((Value::Number(best_idx as f64), cost))
             })(),
             _ => arity(func, 1, args.len()),
         },
@@ -439,7 +463,7 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
             [xs] => (|| {
                 let view = ListView::of("flatten", xs)?;
                 let mut out = Vec::new();
-                let mut cost = 0usize;
+                let mut cost = check_work(work_so_far, view.len())?;
                 for i in 0..view.len() {
                     let elem = view.get(i);
                     let pv = ListView::of("flatten", &elem)?;
@@ -502,9 +526,11 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
         FuncId::Unique => match args {
             [xs] => (|| {
                 let view = ListView::of(func, xs)?;
-                let cost = check_work(work_so_far, view.len())?;
                 let mut out: Vec<Value> = Vec::new();
+                let mut cost = 0usize;
                 for i in 0..view.len() {
+                    cost = cost.saturating_add(out.len().max(1));
+                    check_work(work_so_far, cost)?;
                     let v = view.get(i);
                     if !out.contains(&v) {
                         out.push(v);

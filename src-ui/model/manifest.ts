@@ -153,7 +153,8 @@ ${p.standard}
   nice_lo/nice_hi(lo, hi, n), log10 ln exp, sinc(x) = sin(x)/x, sig(x, n) n significant
   figures, isnan(x), kind(v), concat(s1, s2, …), unit_of(x), in_unit(x, 'nm').
   Functions & 1D solvers: x => body or (x, y) => body is a function value; map(s, f),
-  sample(f, a, b, n), minimize(f, lo, hi) and maximize(f, lo, hi) (return record(x, value)),
+  sample(f, a, b, n), minimize(f, lo, hi[, n]) and maximize(f, lo, hi[, n]) (n-point coarse
+  scan, default 17, then local golden-section refinement; return record(x, value)),
   solve_root(f, lo, hi) (returns root or NaN), and f(x) calls one. Its references are read
   when it is made, so a function bound to a slider is remade when the slider moves.
   Paths & geometry (plain-number coordinates, pixels) for a bound path.d:
@@ -165,8 +166,9 @@ ${p.standard}
   normal (the side up for a route running right), evenly spaced from its start;
   along_band(route, lo, hi) the region between two such lines, for a fill.
   blur(xs, r) smooths a series over about r samples (square pulses become bells). Each gives a path, not text: join paths with +, and '' is the empty path.
-  Geometry queries: dist_seg(px, py, x0, y0, x1, y1), path_len(geo), path_at(geo, t) (record(x, y)),
-  path_tangent(geo, t) (radians). Map data to pixels with scale(xs,
+  Geometry queries: dist_seg(px, py, x0, y0, x1, y1) (shortest distance to a segment;
+  supports units and series), path_len(geo), path_at(geo, t) (record(x, y), or a list
+  when t is a series), path_tangent(geo, t) (radians, or a series when t is a series). Map data to pixels with scale(xs,
   lo, hi, 0, w). Colours: rgb(r, g, b[, a]) 0–255, hsl(h, s, l[, a]) degrees and 0–100,
   mix(c1, c2, t), spectrum(λ) visible light's colour for a wavelength.`,
   },
@@ -394,7 +396,8 @@ ${p.contextFields}`,
   (the reactive if; one derived copy, #group/~on/…). Unlike opacity 0, a false one has
   no nodes: nothing to hit, nothing drawn. A group may have both repeat and when.
   Lists hold any values: list('a', 'b'), list(#3, #4) (node references),
-  list(record(id: 1, label: 'a'), …), grid(cols, rows, dx, dy[, stagger]). r.label,
+  list(record(id: 1, label: 'a'), …), grid(cols, rows, dx, dy[, stagger]) (list of
+  record(id, col, row, x, y); stagger shifts odd rows by stagger*dx). r.label,
   get(r, 'label', fallback) and merge(r, record(…)) read and update records.
   len at first last slice(xs, a[, b]) reverse(xs) min max min_by(xs, f) max_by(xs, f)
   argmin(xs[, f]) argmax(xs[, f]) map(xs, f) filter(xs, f) flat_map(xs, f) flatten(xs)

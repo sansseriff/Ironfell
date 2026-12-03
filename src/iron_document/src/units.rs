@@ -39,6 +39,14 @@ impl Dim {
         Dim(d)
     }
 
+    pub fn checked_mul(self, o: Dim) -> Option<Dim> {
+        let mut d = [0i8; 7];
+        for i in 0..7 {
+            d[i] = self.0[i].checked_add(o.0[i])?;
+        }
+        Some(Dim(d))
+    }
+
     pub fn div(self, o: Dim) -> Dim {
         let mut d = [0i8; 7];
         for i in 0..7 {

@@ -6644,11 +6644,11 @@ fn item_keys(elements: &[Value], listed: bool, key: Option<&Value>) -> Result<Ve
     let by_index = || (0..elements.len()).map(|k| k.to_string()).collect::<Vec<_>>();
     let keys: Vec<String> = match key {
         Some(Value::Fn(f)) if f.arity() == 1 => {
-            let mut out = Vec::with_capacity(elements.len());
-            for e in elements {
-                out.push(key_text(&f.apply(std::slice::from_ref(e)).map_err(|err| format!("repeat.key failed: {err}"))?));
-            }
-            out
+            f.apply_all(elements)
+                .map_err(|err| format!("repeat.key failed: {err}"))?
+                .iter()
+                .map(key_text)
+                .collect()
         }
         Some(Value::Fn(f)) => return Err(format!("repeat.key takes one item; this function takes {}", f.arity())),
         _ if !listed || elements.is_empty() => return Ok(by_index()),

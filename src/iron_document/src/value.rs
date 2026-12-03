@@ -21,16 +21,27 @@ use std::fmt;
 /// record built from the same `record(x: …, y: …)` site (`formula-vm.md` §2.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordShape {
-    pub kind: &'static str,
+    kind: &'static str,
     /// Sorted canonically by field name; every name is `sym::intern`'d.
-    pub keys: Box<[&'static str]>,
+    keys: Box<[&'static str]>,
 }
 
 impl RecordShape {
+    #[inline]
+    pub fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    #[inline]
+    pub fn keys(&self) -> &[&'static str] {
+        &self.keys
+    }
+
     /// Build a canonical shape from field names (interning kind and keys) and
     /// return the permutation `order[dst] = src` mapping input slots to sorted
     /// field slots (last duplicate wins, matching `BTreeMap::insert`).
-    pub fn from_names(kind: &str, names: &[&str]) -> (Arc<RecordShape>, Box<[u16]>) {
+    pub(crate) fn from_names(kind: &str, names: &[&str]) -> (Arc<RecordShape>, Box<[u16]>) {
+        debug_assert!(names.len() <= u16::MAX as usize);
         let mut pairs: Vec<(&'static str, u16)> = names.iter().enumerate().map(|(i, n)| (intern(n), i as u16)).collect();
         pairs.sort_by_key(|&(k, _)| k);
         let mut keys = Vec::with_capacity(pairs.len());
@@ -47,15 +58,21 @@ impl RecordShape {
     }
 
     /// Build a shape whose keys are already sorted and unique (e.g. static builtins).
-    pub fn sorted(kind: &str, names: &[&str]) -> Arc<RecordShape> {
+    pub(crate) fn sorted(kind: &str, names: &[&str]) -> Arc<RecordShape> {
         let keys: Box<[&'static str]> = names.iter().map(|n| intern(n)).collect();
         debug_assert!(keys.windows(2).all(|w| w[0] < w[1]), "RecordShape::sorted keys must be strictly sorted");
         Arc::new(RecordShape { kind: intern(kind), keys })
     }
 
+    /// Wrap already-interned, strictly sorted keys (e.g. `merge`).
+    pub(crate) fn from_sorted_interned(kind: &'static str, keys: Box<[&'static str]>) -> Arc<RecordShape> {
+        debug_assert!(keys.windows(2).all(|w| w[0] < w[1]), "RecordShape keys must be strictly sorted");
+        Arc::new(RecordShape { kind, keys })
+    }
+
     /// Look up an already-interned `&'static str` field name by pointer equality.
     #[inline]
-    pub fn index_interned(&self, field: &'static str) -> Option<usize> {
+    pub(crate) fn index_interned(&self, field: &'static str) -> Option<usize> {
         if self.keys.len() <= 16 {
             self.keys.iter().position(|&k| std::ptr::eq(k, field))
         } else {
@@ -303,9 +320,9 @@ impl Value {
 
     /// A record built from a pre-compiled shape and values in canonical key order (1 alloc, no mutex).
     #[inline]
-    pub fn record_with_shape(shape: Arc<RecordShape>, vals: impl Into<Arc<[Value]>>) -> Value {
+    pub(crate) fn record_with_shape(shape: Arc<RecordShape>, vals: impl Into<Arc<[Value]>>) -> Value {
         let vals: Arc<[Value]> = vals.into();
-        debug_assert_eq!(shape.keys.len(), vals.len());
+        assert_eq!(shape.keys.len(), vals.len());
         Value::Record { shape, vals }
     }
 
@@ -331,14 +348,6 @@ impl Value {
     pub fn field(&self, name: &str) -> Option<&Value> {
         match self {
             Value::Record { shape, vals } => shape.index(name).map(|i| &vals[i]),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub fn field_interned(&self, field: &'static str) -> Option<&Value> {
-        match self {
-            Value::Record { shape, vals } => shape.index_interned(field).map(|i| &vals[i]),
             _ => None,
         }
     }

@@ -1,6 +1,6 @@
 //! Expressions: the language of bound slots (vision doc 02 §4).
 //!
-//! An expression is data walked by a fixed interpreter. Its dependency set is
+//! An expression is data compiled lazily to register bytecode (`vm.rs`). Its dependency set is
 //! syntactic, which is what lets the reactive graph be built statically
 //! (`graph.rs`). The surface syntax exists so a bound slot has a readable
 //! form in files and views; parser and printer are inverses and tested so.
@@ -460,9 +460,9 @@ pub(crate) fn write_lit(v: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             }
             f.write_str(")")
         }
-        Value::Record { shape, vals } if shape.kind == "record" && shape.keys.iter().all(|k| is_name(k)) => {
+        Value::Record { shape, vals } if shape.kind() == "record" && shape.keys().iter().all(|k| is_name(k)) => {
             f.write_str("record(")?;
-            for (i, (k, v)) in shape.keys.iter().zip(vals.iter()).enumerate() {
+            for (i, (k, v)) in shape.keys().iter().zip(vals.iter()).enumerate() {
                 if i > 0 {
                     f.write_str(", ")?;
                 }
@@ -567,7 +567,6 @@ fn quantity_op(op: BinOp, a: &Value, b: &Value) -> Option<Result<Value, EvalErro
 
 pub(crate) fn binary_slow(op: BinOp, a: &Value, b: &Value, vm: &mut crate::vm::Vm<'_>) -> Result<Value, EvalError> {
     use Value::*;
-    let num = |x: &Value| x.as_f64();
     if matches!(a, Series { .. }) || matches!(b, Series { .. }) {
         if let Some(r) = crate::series::binary_counted(op, a, b, vm.work()) {
             let (v, cost) = r?;
@@ -615,18 +614,11 @@ pub(crate) fn binary_slow(op: BinOp, a: &Value, b: &Value, vm: &mut crate::vm::V
             }
             (Vec2(x), Number(k)) | (Number(k), Vec2(x)) if op == BinOp::Mul => Vec2([x[0] * k, x[1] * k]),
             (Vec3(x), Number(k)) | (Number(k), Vec3(x)) if op == BinOp::Mul => Vec3([x[0] * k, x[1] * k, x[2] * k]),
-            (Str(x), Str(y)) if op == BinOp::Add => Str(format!("{x}{y}")),
             _ => return Err(EvalError::Type(format!("{} {} {}", a.kind().name(), op.symbol(), b.kind().name()))),
         },
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => match (num(a), num(b)) {
-            (Some(x), Some(y)) => Bool(match op {
-                BinOp::Lt => x < y,
-                BinOp::Le => x <= y,
-                BinOp::Gt => x > y,
-                _ => x >= y,
-            }),
-            _ => return Err(EvalError::Type(format!("{} {} {}", a.kind().name(), op.symbol(), b.kind().name()))),
-        },
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            return Err(EvalError::Type(format!("{} {} {}", a.kind().name(), op.symbol(), b.kind().name())));
+        }
         // A choice equals text naming it (`$self.style == 'line'`).
         BinOp::Eq => Bool(same(a, b)),
         BinOp::Ne => Bool(!same(a, b)),

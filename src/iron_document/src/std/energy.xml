@@ -6,9 +6,9 @@
   <accumulate id="$energy" name="energy" initial="0 J" next="{= $energy + $in * $energy.accumulate.dt * 1 s}"/>
   <port_spec id="$out" name="energy" kind="value" dir="out" signal="{= $energy}"/>
   <template notation="free">
-    <rect name="body" x="0" y="0" w="140" h="56" corners.tl="8" corners.tr="8" corners.br="8" corners.bl="8" fill.color="#f2f5fa" stroke.color="#4d5261" stroke.width="2"/>
+    <rect name="body" x="0" y="0" w="140" h="56" corners.tl="8" corners.tr="8" corners.br="8" corners.bl="8" fill.color="@surface" stroke.color="@axis" stroke.width="1.5"/>
     <empty name="in" x="0" y="28" rot="3.141592653589793" anchor.port="$in" anchor.follow="false"/>
-    <text name="label" x="12" y="8" content="energy received" font.size="11" fill.color="#4d5261"/>
-    <text name="readout" x="12" y="24" content="{= fmt($energy, 'mJ', 1)}" font.size="18" font.weight="600" font.tabular="true" fill.color="#1a1a1f"/>
+    <text name="label" x="12" y="8" content="energy received" font.size="11" fill.color="@ink-2"/>
+    <text name="readout" x="12" y="24" content="{= fmt($energy, 'mJ', 1)}" font.size="18" font.weight="600" font.tabular="true" fill.color="@ink"/>
   </template>
 </definition>

@@ -2400,7 +2400,7 @@ lines; the laser's output (`out12 mW` or `out0 W`) depends on the pulse's phase:
 
 ```
 "phase / starts at 0"
-"out → dial.in | out → energy meter.in | pulse_hz ← energy meter.energy | duty ← energy meter.energy"
+"out → dial.in | out → energy meter.in | pulse_hz ← energy meter.energy | duty ← energy meter.energy | rise_s ← energy meter.energy | fall_s ← energy meter.energy"
 "out12 mW→ dial.in"
 1
 "typed"

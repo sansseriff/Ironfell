@@ -300,19 +300,16 @@ pub fn library_colours(light: bool) -> ([f32; 4], [f32; 4], [f32; 4]) {
 
 /// The previews are baked in the light theme's colours; in the dark one each
 /// colour here (light, dark) becomes its partner, and back. They are the
-/// colours the baked previews hold: the Readout's and Dial meter's ink, the
-/// Laser's body, the dial's face and rim, and the Plot's theme tokens as
-/// baked (palette.rs `BUILT_IN`: surface, grid, ink, axis). Accents (the
-/// beam, needle, fiber, series) and `muted` read on both and stay. Every
+/// colours the baked previews hold: the Laser's body and the theme
+/// tokens as baked (palette.rs `BUILT_IN`: surface, grid, ink, ink-2, axis). Accents (the
+/// beam, the dial's level, fiber, series) and `muted` read on both and stay. Every
 /// value is distinct, so the mapping runs either way.
 const PREVIEW_DARK: &[(u32, u32)] = &[
-    (0x1a1a1f, 0xe8e8ea), // text ink
     (0x2e3342, 0x8a93a8), // laser body
-    (0xf2f5fa, 0x1c1d1f), // dial face
-    (0x4d5261, 0x8a90a0), // dial rim
     (0xfcfcfb, 0x1a1a19), // @surface
     (0xe1e0d9, 0x2c2c2a), // @grid
     (0x0b0b0b, 0xf0efec), // @ink
+    (0x52514e, 0xb4b3a8), // @ink-2 (its own dark value is @axis's light one)
     (0xc3c2b7, 0x383835), // @axis
     (0xae743e, 0xd5a06a), // @slider-accent
     (0xd5d2cc, 0x5b5853), // @slider-track

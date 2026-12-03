@@ -630,6 +630,8 @@ pub fn instance_runs(store: &Store, id: NodeId) -> Option<Vec<InstanceRun>> {
     }
     iron_document::expand::linked_definition(doc, iron_document::expand::use_entity(doc, id)?)?;
     let composites = |n: NodeId| composites_alone(doc, n) || iron_document::appearance::ClipFrame::read(store, n).is_some();
+    // A run draws each part's own opacity, but not a layer blur or a mask.
+    let layered = |n: NodeId| doc.facet(n, FacetKind::Blur).is_some() || doc.facet(n, FacetKind::Mask).is_some() || doc.children(n).iter().any(|&k| doc.facet(k, FacetKind::Mask).is_some());
     if composites(id) {
         return None;
     }
@@ -638,9 +640,9 @@ pub fn instance_runs(store: &Store, id: NodeId) -> Option<Vec<InstanceRun>> {
         return None;
     }
     // A repeat's or a condition's items are not template parts, so no run
-    // would draw them: such a picture chunks as before (the signal fiber's
-    // fill bands were dropped).
-    if a.parts.iter().any(|p| doc.facet(p.copy, FacetKind::Repeat).is_some() || doc.facet(p.copy, FacetKind::When).is_some() || composites_alone(doc, p.copy)) {
+    // would draw them, and a run draws no blur or mask layer: such a
+    // picture chunks as before (the signal fiber's fill bands were dropped).
+    if a.parts.iter().any(|p| doc.facet(p.copy, FacetKind::Repeat).is_some() || doc.facet(p.copy, FacetKind::When).is_some() || layered(p.copy)) {
         return None;
     }
     let mut out = Vec::new();

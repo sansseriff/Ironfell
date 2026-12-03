@@ -216,7 +216,7 @@ fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
     let src = r##"<edit><composition name="sf" dims="2d">
       <place def="std:laser" id="$l" name="L" x="0" y="0" power="10 mW" pulse_hz="1" duty="0.3"/>
       <place def="std:signal_fiber" id="$f" name="F" x="200" y="35" delay_s="2"/>
-      <place def="std:meter" id="$m" name="M" x="600" y="-20"/>
+      <place def="std:meter" id="$m" name="M" x="600" y="-35"/>
       <let name="ring" value="{= along(arc(0, 0, 100, 0, pi / 2), 10)}"/>
       <let name="band" value="{= along_band(line(0, 0, 100, 0), 2, 12)}"/>
     </composition>
@@ -294,7 +294,7 @@ fn a_signal_fibers_pulse_moves_every_frame_by_an_even_step() {
         }
         last = c;
     }
-    // 96 samples over 2 s: 0.792 samples a frame.
-    let expect = 95.0 / 2.0 / 60.0;
+    // PROFILE_SAMPLES over 2 s, so (n − 1) / 120 samples a frame.
+    let expect = (step::PROFILE_SAMPLES - 1) as f64 / 2.0 / 60.0;
     assert!(steps.iter().all(|d| (d - expect).abs() < 0.05 * expect), "steps per frame: {steps:?}");
 }

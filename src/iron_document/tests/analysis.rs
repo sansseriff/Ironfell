@@ -58,9 +58,11 @@ fn a_dial_meters_face_is_static_and_its_needle_depends_on_in() {
     assert_eq!(n.key.keys().cloned().collect::<Vec<_>>(), ["in", "range"]);
     assert!(n.reasons.iter().any(|r| r == "placement depends on `in`, `range`"), "{:?}", n.reasons);
     assert!(matches!(a.inputs["in"], Input::Constant(_)));
-    // The face runs alone; the needle and readout share a keyed run.
+    // The face, track, ticks and zero run alone; the level, needle, hub,
+    // readout and full-scale label share a keyed run.
     let runs: Vec<(Class, Vec<String>)> = analysis::runs(&a).into_iter().map(|r| (r.class, r.parts.iter().map(|&p| name(doc, p)).collect())).collect();
-    assert_eq!(runs, [(Class::Static, vec!["dial".to_owned()]), (Class::Keyed, vec!["needle".to_owned(), "readout".to_owned()])]);
+    let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(runs, [(Class::Static, names(&["dial", "track", "ticks", "zero"])), (Class::Keyed, names(&["level", "needle", "hub", "readout", "full scale"]))]);
 }
 
 #[test]

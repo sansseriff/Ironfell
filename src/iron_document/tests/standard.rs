@@ -81,10 +81,11 @@ fn the_library_recolours_its_cards_for_the_theme() {
     let dark = standard::library_theme_ops(store.tree(), false);
     // Each card's fill and edge, each label's ink, and the previews' dark
     // ink and light surfaces: the Readout's figure, the Laser's body, the
-    // dial's face, rim and reading, and eleven of the Plot's baked tokens
-    // (its reference lines and marks among them), and the energy meter's
-    // face, rim, label and reading.
-    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 3 + 11 + 2 + 4);
+    // dial's face, rim, track, needle, hub, reading and two scale labels
+    // (its ticks are @muted, the same in both), eleven of the Plot's baked
+    // tokens (its reference lines and marks among them), and the energy
+    // meter's face, rim, label and reading.
+    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 11 + 2 + 4);
     store.apply_session(dark).unwrap();
     assert!(standard::library_theme_ops(store.tree(), false).is_empty());
 }
@@ -156,7 +157,7 @@ fn the_library_previews_read_in_both_themes() {
                 }
             }
         }
-        assert_eq!(texts, 2, "the Readout's figure and the Dial meter's reading");
+        assert_eq!(texts, 4, "the Readout's figure and the Dial meter's reading and scale");
         if light {
             assert_eq!(colours(doc), built, "the light theme is the Library as built");
         }

@@ -30,16 +30,17 @@ async function unusedPort() {
 test('launcher resolves explicit, PATH and bundled Codex without silently replacing an invalid override', async () => {
   const home = await mkdtemp(join(tmpdir(), 'iron-launcher-'));
   try {
-    const bundled = join(home, '.codex/plugins/.plugin-appserver/codex-cli/bin/codex');
+    const apps = [join(home, 'Applications')];
+    const bundled = join(home, 'Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex');
     await mkdir(join(bundled, '..'), { recursive: true });
     await writeFile(bundled, '#!/bin/sh\nexit 0\n');
     await chmod(bundled, 0o700);
-    assert.equal(await resolveCodex('', '', home), bundled);
-    assert.equal(await resolveCodex(fixture, '', home), fixture);
-    assert.equal(await resolveCodex('fake-agent-runtime.ts', join(fixture, '..'), home), fixture);
-    await assert.rejects(resolveCodex(join(home, 'missing'), '', home), /IRON_CODEX_BIN/);
+    assert.equal(await resolveCodex('', '', home, apps), bundled);
+    assert.equal(await resolveCodex(fixture, '', home, apps), fixture);
+    assert.equal(await resolveCodex('fake-agent-runtime.ts', join(fixture, '..'), home, apps), fixture);
+    await assert.rejects(resolveCodex(join(home, 'missing'), '', home, apps), /IRON_CODEX_BIN/);
     await chmod(bundled, 0o600);
-    await assert.rejects(resolveCodex('', '', home), /Codex CLI not found/);
+    await assert.rejects(resolveCodex('', '', home, apps), /Codex CLI not found/);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 

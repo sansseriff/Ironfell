@@ -37,7 +37,7 @@ These start Iron on **127.0.0.1:5175** and the local agent bridge on
 Lesson composer; the bridge token fills automatically. Keep the terminal open; **Ctrl+C stops both**.
 Demo changes are temporary, so export anything you want to keep.
 
-The launcher finds `codex` on PATH or the local Codex app's bundled CLI, and
+The launcher finds `codex` on PATH or the ChatGPT app's bundled Codex CLI (`/Applications` or `~/Applications`), and
 `claude` (Claude Code) on PATH or `~/.local/bin`. `IRON_CODEX_BIN` and
 `IRON_CLAUDE_BIN` take precedence. Each uses its CLI's existing login, so Codex
 runs on your ChatGPT plan and Claude on your Claude subscription; if sign-in is

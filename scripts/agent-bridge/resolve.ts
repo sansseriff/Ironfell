@@ -28,9 +28,12 @@ async function find(name: string, variable: string, label: string, installed: st
     : `${label} not found. Install it or set ${variable} to its executable, then run this command again.`);
 }
 
-/** The Codex CLI: `IRON_CODEX_BIN`, PATH, or the Codex app's bundled copy. */
-export function resolveCodex(explicit = process.env.IRON_CODEX_BIN, searchPath = process.env.PATH ?? '', home = homedir()): Promise<string> {
-  return find('codex', 'IRON_CODEX_BIN', 'Codex CLI', [join(home, '.codex/plugins/.plugin-appserver/codex-cli/bin/codex')], explicit, searchPath);
+/** Where the ChatGPT app (which includes Codex) keeps its bundled CLI. */
+const CHATGPT_CODEX = 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+
+/** The Codex CLI: `IRON_CODEX_BIN`, PATH, or the ChatGPT app's bundled copy. */
+export function resolveCodex(explicit = process.env.IRON_CODEX_BIN, searchPath = process.env.PATH ?? '', home = homedir(), applications = ['/Applications', join(home, 'Applications')]): Promise<string> {
+  return find('codex', 'IRON_CODEX_BIN', 'Codex CLI', applications.map(directory => join(directory, CHATGPT_CODEX)), explicit, searchPath);
 }
 
 /** Claude Code: `IRON_CLAUDE_BIN`, PATH, or its native installer's places. */

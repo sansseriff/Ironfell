@@ -32,7 +32,7 @@ neither owns nor mutates the document.
   runtime offers (token-checked, cached five minutes, outside the one-at-a-time
   completion lock).
 - `scripts/agent-bridge/resolve.ts`: finds each CLI (`IRON_CODEX_BIN` /
-  `IRON_CLAUDE_BIN`, PATH, then its installer's place: the Codex app's bundled CLI,
+  `IRON_CLAUDE_BIN`, PATH, then its installer's place: the ChatGPT app's bundled Codex CLI,
   `~/.local/bin/claude`). `dev:agent` and the bridge alone (`bun scripts/agent-bridge/server.ts`) both use it; Claude is
   optional (a missing one fails only when asked).
 - `scripts/agent-bridge/runtimes.ts`: independent provider adapters.
@@ -238,7 +238,7 @@ bun run dev:agent:demo --open
 `bun run dev:agent --open` instead opens the last saved scope. Both commands
 start Vite on 127.0.0.1:5175 and the bridge on 127.0.0.1:4318, derive the exact
 allowed app origins, generate an in-memory pairing token, and discover Codex
-from `IRON_CODEX_BIN`, PATH, or the local Codex app's bundled CLI. No token or
+from `IRON_CODEX_BIN`, PATH, or the ChatGPT app's bundled Codex CLI. No token or
 provider key needs pasting. The terminal prints the app URL, executable, login
 help and Ctrl+C instruction. `--open` is optional. Ctrl+C stops both services and
 active bridge requests; a startup failure closes services started by this
@@ -256,7 +256,7 @@ bun run dev -- --host 127.0.0.1 --port 5175 --strictPort
 
 ```sh
 cd /Users/andrew/Documents/PROGRAM_LOCAL/iron
-export IRON_CODEX_BIN="$HOME/.codex/plugins/.plugin-appserver/codex-cli/bin/codex"
+export IRON_CODEX_BIN="/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
 IRON_AGENT_ORIGINS=http://127.0.0.1:5175,http://localhost:5175 bun scripts/agent-bridge/server.ts
 ```
 
@@ -304,7 +304,7 @@ With the worktree Vite server on 5175:
 ```sh
 bun .claude/skills/run-iron/agent-runtime.ts
 RUNTIME=main bun .claude/skills/run-iron/agent-runtime.ts
-LIVE_AGENT=1 IRON_CODEX_BIN="$HOME/.codex/plugins/.plugin-appserver/codex-cli/bin/codex" \
+LIVE_AGENT=1 IRON_CODEX_BIN="/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex" \
   bun .claude/skills/run-iron/agent-runtime.ts
 ```
 

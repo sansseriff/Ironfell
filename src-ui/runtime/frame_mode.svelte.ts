@@ -21,12 +21,18 @@ class FrameMode {
   since = $state(0);
   /** Early-mode numbers for the tooltip: learned limit, tick p90, page's later work p90 (ms). */
   numbers: { limit: number; tick: number; after: number } | null = $state(null);
+  /**
+   * Why the mode was last late, and when (wall clock), kept after it changes:
+   * hovering the readout ends the interaction, which switches it to ahead.
+   */
+  lastLate: { reason: string; at: number } | null = $state(null);
 
   set(mode: FrameModeName, reason: string): void {
     if (mode === this.mode && reason === this.reason) return;
     this.mode = mode;
     this.reason = reason;
     this.since = performance.now();
+    if (mode === 'late' && reason) this.lastLate = { reason, at: Date.now() };
   }
 }
 

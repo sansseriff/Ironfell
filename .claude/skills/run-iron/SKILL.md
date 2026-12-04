@@ -279,8 +279,8 @@ python3 frame-trace.py screenshots/sq-playing.trace.json
 
 Expected at 144 Hz (2026-12-03): `square-playing` frame p50 ≈ 1.7 ms, p99 ≈ 3.4 ms,
 `fps` 144, and `frame-trace.py` reporting 0 rAF intervals over 1.5 × the median; the
-demo file plays at 135–140 fps until its standing binding errors stop being logged
-every sync (§11), and at 144 with `&bevy=nolog`.
+demo file plays at 120–140 fps until its standing binding errors stop being logged
+every sync (§11; headed, 66 of them), and at 144 with `&bevy=nolog`.
 
 `idle.txt` places a laser that is not pulsing, a fiber, a meter and a plot, and counts
 what is drawn over 1.5 s of rest. `context.txt` defines a component whose template

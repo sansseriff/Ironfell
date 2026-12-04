@@ -66,7 +66,7 @@ One count takes ~2.5 min; four counts ~10–12 min, so run it in the background.
 | 6 | ~10 ms of a 10k `spin` frame is outside every timed phase, probably Bevy transform propagation over one entity per shape (not timed directly). | `changed_frame` minus phases | one entity per 2D node (`materialize.rs`) |
 | 7 | At device scale 2, document px appear to map to device px, not CSS px: panel coordinates in the script miss, shapes look half size. Unverified; check before trusting any 5K number. | 5K rows in `render-benchmark.md` §5 | `PanelView::affine`, panel rect plumbing (`set_panel_viewport`) |
 | 8 | **A paused, unchanged frame costs ~1.2 ms on the worker, nearly all of it Bevy's default plugins** (2026-11-17, wasm-bench webgl2, demo, `9f4ac59`). Tick p50: the app 1.29 ms, `?bevy=nolog` 1.28, `?bevy=empty` (default plugins, no Iron systems) 1.17. Per schedule in the app: PostUpdate 0.61 ms (136 systems), PreUpdate 0.26 (69), First 0.08, the rest under 0.06 each; about 265 systems run a frame, ~4.5 µs each. Iron's own per-frame work, the store's polling included, is ~0.1 ms. This is the reactive-engine handoff's "fixed ~2 ms" (fix 2), which it routes here. | Iron's 2D views use little of what the defaults schedule: 3D lighting clusters (`bevy_light`'s `assign_objects_to_clusters` shows in the worker every frame), PBR, gizmos, visibility and camera systems. Trimming plugins, or running those schedules only when a 3D view is shown, is the candidate. Measure with `drive.ts`'s `trace` (the worker's task durations); a V8 CPU profile misses most wasm time | `bevy_app/mod.rs` (`default_plugins`); `?bevy=empty` is the floor to compare against |
-| 9 | **One animated square holds 144 fps; a document with a standing binding error does not** (2026-12-03, §11). On a real 144 Hz display the minimal scene's worker frame is 1.7 ms p50, 3.4 ms p99, with no late frames; ~73% of it is Bevy's ~600 systems, ~0.5 ms is Iron's. In the demo document the same square plays at 135–140 fps (rAF p99 14–21 ms): `sync_document` re-logs two standing binding errors (the Pulses page's energy meter) on every pass, twice a frame, 2.7 ms a pass. | `perf-square.txt`, `perf-square-demo.txt`; `timings().schedules`; `frame-trace.py` | `sync_document`'s `for (leaf, err) in &store.0.reactive().errors { warn!(…) }` (`document_bridge/mod.rs`); `gallery/pulses.xml`'s `std:energy` |
+| 9 | **One animated square holds 144 fps; a document with standing binding errors does not** (2026-12-03, §11). On a real 144 Hz display the minimal scene's worker frame is 1.7 ms p50, 3.4 ms p99, with no late frames; ~73% of it is Bevy's ~600 systems, ~0.5 ms is Iron's. In the demo document the same square plays at 120–140 fps (rAF p99 14–21 ms): `sync_document` re-logs every standing binding error on every pass, twice a frame; 66 of them (the Pulses meter's 2, and 64 from a hidden Lorenz plot stuck in error since startup) at ~45 µs each, 2.7–2.9 ms a pass. | `perf-square.txt`, `perf-square-demo.txt`; `timings().schedules`; `frame-trace.py` | `sync_document`'s `for (leaf, err) in &store.0.reactive().errors { warn!(…) }` (`document_bridge/mod.rs`); `gallery/pulses.xml`'s `std:energy` |
 
 ## 4. What to do, in order
 
@@ -464,20 +464,31 @@ with the other tabs closed and the clock looping 0–2 s:
 | `&bevy=nolog`, 1280 × 900 | 1.66 / 2.67 / 3.34 | 144 | 7.84 / 8.33 | 1.85 (0 of 437 late) |
 
 As shipped, `gesture_reconcile` (`sync_document`'s pass when only live values moved)
-takes 2.7 ms, and it runs twice a frame (`PreUpdate` 2.9 ms, `PostUpdate` 3.0 ms).
-Sub-timers placed through the function put all of it in the block that ends with
-`for (leaf, err) in &store.0.reactive().errors { warn!("binding {leaf}: {err}") }`.
-The demo has two standing binding errors, both on the Pulses page's energy meter
-(`binding #GM.text.content: fmt: a plain number is not in mJ`, `binding
-#GG.accumulate.next: cannot combine a plain number + J`), and the sync logs both on
-every pass whenever anything is live: ~180 warnings a second each, counted in a
-60 Hz run.
-Logging off, the pass is 0.04 ms and the demo plays at 144 like the empty scope. The
-driven browser listens to the console over CDP, which makes each `console.warn` dear;
-a browser without DevTools pays less for the call but still formats the message in Rust
-and in tracing-wasm. A headed run of this demo with logging also closed the page when a
-trace started, twice. Any document with a standing binding error pays this while
-anything animates, and the demo template has one, so every new demo scope does.
+takes 2.7–2.9 ms, and it runs twice a frame (`PreUpdate` 2.9 ms, `PostUpdate` 3.0 ms).
+A timer around `for (leaf, err) in &store.0.reactive().errors { warn!(…) }` alone
+reads 2.88 ms a pass: the sync logs every standing binding error on every pass whenever
+anything is live. There were **66** of them in this run:
+
+- 2 on the Pulses page's energy meter (added 2026-12-02): `#GM.text.content: fmt: a
+  plain number is not in mJ`, `#GG.accumulate.next: cannot combine a plain number + J`;
+- 64 from the Lorenz page's "x vs time" plot (`#DH`, a `std:plot` whose `xs` is bound
+  to `#Cz.accumulate.value`): `xs: expects series, got number 0` on its args, and
+  "depends on #DH.args.xs, which failed" on every expanded part that reads them. The
+  accumulator read as the number 0 before it held a series; the page is hidden, so
+  the gate pauses it and the error never clears. A headless run (slower to start) did
+  not hit it and had only the Pulses pair, so it is a race at startup.
+
+Each `warn!` costs ~43–55 µs in the engine (formatting, tracing's filter, tracing-wasm,
+wasm-bindgen's string crossings). The browser side is a small part: in a bare worker,
+tracing-wasm's calls (`console.log` with four `%c` arguments, then `performance.mark`
+and `performance.measure`) cost ~7 µs a warning with no debugger and ~17 µs under
+Playwright, with no change past Chrome's 1,000-message console cap. So the cost is the
+count: 66 errors × 2 passes a frame × ~45 µs. tracing-wasm's default
+`report_logs_in_timings` also adds two performance-timeline entries per log line that
+nothing ever clears (~38,000 a second at 144 Hz here); a headed run closed the page
+when a trace started, twice. Logging off, the pass is 0.04 ms and the demo plays at 144
+like the empty scope. Any document with a standing binding error pays this while
+anything animates, in proportion to how many leaves the failure reaches.
 
 ### Work done every frame that need not be
 
@@ -501,10 +512,13 @@ anything animates, and the demo template has one, so every new demo scope does.
 
 ### Candidate fixes, by size
 
-1. **Log a binding error when it appears, not on every sync** (a few lines in
-   `sync_document`: keep the last set and warn on the difference), and fix the energy
-   meter's units in `gallery/pulses.xml` / `std:energy`. Saves ~5.4 ms a frame in
-   the driven browser in any document with a standing error; restores 144 fps in the
+1. **Treat binding errors as state, not events.** Report a change of the set
+   (appeared, cleared) instead of the set on every sync, with a cascade folded into
+   its root ("#DH.args.xs failed: … (64 readers)"); fix the two root causes (the
+   energy meter's units, and the accumulator's value before its first step, or a
+   paused page's errored leaves re-evaluated when shown); add a gallery test that
+   every demo page, shown and hidden, settles with no binding errors; and turn off
+   tracing-wasm's timeline marks. Saves ~5.4 ms a frame here; restores 144 fps in the
    demo. Small.
 2. **Stop the always-on rAF loop in `TimelinePanel.svelte`** (start it on pointer
    enter, stop on leave). ~0.2 ms of the page's main thread a frame, at rest too. Small.

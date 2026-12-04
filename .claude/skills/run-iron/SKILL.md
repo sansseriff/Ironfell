@@ -3776,7 +3776,9 @@ DPR=2 bun .claude/skills/run-iron/frontend-refresh.ts
 ```
 
 `URL` overrides the demo URL. Expected per DPR:
-`PASS frontend refresh DPR <n>: global settings, theme, sectioned modal, keyboard dismissal, default headers and grab recovery; no page errors`.
+`PASS frontend refresh DPR <n>: global settings, theme, sectioned modal, problems and log, keyboard dismissal, default headers and grab recovery; no page errors`
+(updated 2026-12-04: the gear's theme choices are a hover menu since 2026-11-16, and the
+dialog has Problems and Log sections, which the demo leaves empty).
 Light/dark screenshots are under `.agents/frontend-refresh/dpr<n>/`. Fresh layouts
 hide Inspector and Timeline headers; use their grab menus or `__dock` to focus a
 view instead of clicking a hidden tab. App Settings now opens from the one lower-left

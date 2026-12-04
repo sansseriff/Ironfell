@@ -54,6 +54,10 @@ pub enum EngineEvent {
     /// timeline names its pieces: `band <key> …`), `stands_for` what it
     /// projects, if anything.
     Open { panel: String, node: String, name: String, stands_for: Option<String> },
+    /// The document's problems moved (`document_bridge::problems`): how many
+    /// causes stand, and the compositions holding one, for a mark on their
+    /// tabs. The list itself is read on request (`problems`).
+    Problems { causes: u32, compositions: Vec<String> },
 }
 
 /// A right-click menu's item: a command as the view offers it now.

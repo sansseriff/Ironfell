@@ -27,6 +27,9 @@ export type DocumentCommand =
   | { op: 'apply'; transaction_json: string; expect_version: number }
   | { op: 'build_info' }
   | { op: 'frame_stats' }
+  | { op: 'problems' }
+  | { op: 'engine_log'; since: number }
+  | { op: 'engine_log_clear' }
   | { op: 'stress'; shapes: number }
   | { op: 'meters'; n: number }
   | { op: 'snapping'; enabled: boolean }
@@ -122,6 +125,9 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'apply': return { fn: command.op, args: [command.transaction_json, command.expect_version] };
     case 'build_info': return { fn: command.op, args: [] };
     case 'frame_stats': return { fn: command.op, args: [] };
+    case 'problems': return { fn: command.op, args: [] };
+    case 'engine_log': return { fn: command.op, args: [command.since] };
+    case 'engine_log_clear': return { fn: command.op, args: [] };
     case 'stress': return { fn: command.op, args: [command.shapes] };
     case 'meters': return { fn: command.op, args: [command.n] };
     case 'snapping': return { fn: command.op, args: [command.enabled] };
@@ -243,4 +249,5 @@ export type EngineEvent =
   | { ty: 'commandFailed'; id: string; reason: string }
   | { ty: 'renderLost'; kind: string; error: string }
   | { ty: 'open'; panel: string; node: string; name: string; stands_for: string | null }
+  | { ty: 'problems'; causes: number; compositions: (string)[] }
 ;

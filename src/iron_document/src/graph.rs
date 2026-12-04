@@ -558,6 +558,60 @@ struct BoundNode {
     must_run: bool,
 }
 
+/// The failed bindings, by leaf, with why ([`Reactive::errors`]). Reads go
+/// to the map; every write that changes it takes a new `revision` from one
+/// counter for the whole process, so two stores never share a revision and a
+/// host that compares revisions notices a reload as well as an edit.
+#[derive(Clone, Debug, Default)]
+pub struct Errors {
+    map: BTreeMap<Leaf, String>,
+    revision: u64,
+}
+
+static ERRORS_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl Errors {
+    /// Changes whenever the set or a message changes; 0 for a set never written.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn touch(&mut self) {
+        self.revision = ERRORS_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn insert(&mut self, leaf: Leaf, message: String) -> Option<String> {
+        let old = self.map.insert(leaf, message);
+        if old.as_ref() != self.map.get(&leaf) {
+            self.touch();
+        }
+        old
+    }
+
+    pub fn remove(&mut self, leaf: &Leaf) -> Option<String> {
+        let old = self.map.remove(leaf);
+        if old.is_some() {
+            self.touch();
+        }
+        old
+    }
+}
+
+impl std::ops::Deref for Errors {
+    type Target = BTreeMap<Leaf, String>;
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl<'a> IntoIterator for &'a Errors {
+    type Item = (&'a Leaf, &'a String);
+    type IntoIter = std::collections::btree_map::Iter<'a, Leaf, String>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Reactive {
     nodes: Counted<BTreeMap<Leaf, BoundNode>, GRAPH_NODES>,
@@ -608,7 +662,9 @@ pub struct Reactive {
     /// last good value for whoever draws it (`read`), but a binding that
     /// reads it fails too, "depends on …, which failed" (reactivity.md
     /// §4.1): nothing is computed from a failed input as if it were good.
-    pub errors: BTreeMap<Leaf, String>,
+    /// A change to the set bumps its `revision`, so a host notices one
+    /// without walking it every frame.
+    pub errors: Errors,
     /// Expressions evaluated since construction. Tests use it to check that
     /// the schedule is glitch-free and the cutoff works.
     pub evaluations: u64,

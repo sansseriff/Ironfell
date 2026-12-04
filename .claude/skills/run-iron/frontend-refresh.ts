@@ -27,16 +27,27 @@ try {
   assert(rail === 'rgb(255, 255, 255)', `light rail: ${rail}`);
   assert(await page.locator('[data-timeline-column]').evaluate(el => getComputedStyle(el).backgroundColor) === 'rgb(250, 250, 250)', 'light timeline column');
   await page.screenshot({ path: resolve(out, 'light.png') });
-  await settings.click();
-  await page.getByRole('menuitem', { name: 'Dark', exact: true }).click();
-  await page.waitForTimeout(500);
+  // Hovering the gear shows the theme choices (2026-11-16, `2307fdc9`);
+  // clicking it opens the settings dialog.
+  const theme = async (name: string) => {
+    await settings.hover();
+    const choice = page.locator('.appearance-menu').getByRole('button', { name, exact: true });
+    await choice.waitFor();
+    await choice.click();
+    // It closes when the pointer leaves it (a move in steps, so the leave
+    // is seen) or on Escape.
+    await page.mouse.move(800, 400, { steps: 8 });
+    await page.locator('.appearance-menu').waitFor({ state: 'detached', timeout: 1500 }).catch(() => page.keyboard.press('Escape'));
+    await page.locator('.appearance-menu').waitFor({ state: 'detached' });
+  };
+  await theme('Dark');
+  await page.waitForTimeout(300);
   assert(await page.locator('html').getAttribute('data-theme') === 'dark', 'global theme choice');
   await page.screenshot({ path: resolve(out, 'dark.png') });
-  await settings.click();
-  await page.getByRole('menuitem', { name: 'Light', exact: true }).click();
+  await theme('Light');
+  assert(await page.locator('html').getAttribute('data-theme') !== 'dark', 'back to light');
   await page.getByTitle('Select square', { exact: true }).click();
   await settings.click();
-  await page.getByRole('menuitem', { name: 'App settings…', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
   await dialog.waitFor();
   const documentBefore = await page.evaluate(() => (window as any).__iron.save());
@@ -60,6 +71,14 @@ try {
   assert(await page.getByLabel('Developer mode', { exact: true }).getAttribute('data-state') === 'checked', 'developer toggle works');
   await page.getByLabel('Developer mode', { exact: true }).click();
   await page.screenshot({ path: resolve(out, 'settings-developer.png') });
+  // The document's problems and the engine's log (handoff-render.md §11):
+  // the demo has neither.
+  await page.getByRole('tab', { name: 'Problems', exact: true }).click();
+  await page.getByText('No problems', { exact: true }).waitFor();
+  await page.screenshot({ path: resolve(out, 'settings-problems.png') });
+  await page.getByRole('tab', { name: 'Log', exact: true }).click();
+  await page.getByRole('heading', { name: 'Log', exact: true }).waitFor();
+  await page.screenshot({ path: resolve(out, 'settings-log.png') });
   await page.keyboard.press('Shift+K');
   await page.keyboard.press('Backspace');
   assert(await page.evaluate(() => (window as any).__iron.save()) === documentBefore, 'modal keys must not edit the document');
@@ -74,7 +93,7 @@ try {
   assert(await settings.evaluate(el => el === document.activeElement), 'Escape returns focus to settings');
   assert(await page.evaluate(() => JSON.stringify((window as any).__dock.toJSON())) === dockBefore, 'settings must not change the dock');
   await settings.click();
-  await page.getByRole('menuitem', { name: 'App settings…', exact: true }).click();
+  await dialog.waitFor();
   assert(await dialog.count() === 1, 'one settings modal');
   await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
   await page.setViewportSize({ width: 540, height: 640 });
@@ -89,5 +108,5 @@ try {
   await page.getByRole('menuitem', { name: 'Show tab bar', exact: true }).click();
   assert(!(await hidden())[2], 'grab menu restores timeline header');
   assert(errors.length === 0, errors.join('\n'));
-  console.log(`PASS frontend refresh DPR ${dpr}: global settings, theme, sectioned modal, keyboard dismissal, default headers and grab recovery; no page errors`);
+  console.log(`PASS frontend refresh DPR ${dpr}: global settings, theme, sectioned modal, problems and log, keyboard dismissal, default headers and grab recovery; no page errors`);
 } catch (e) { await page.screenshot({ path: resolve(out, 'failure.png') }); console.log(errors); throw e; } finally { await browser.close(); }

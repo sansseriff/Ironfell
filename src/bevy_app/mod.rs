@@ -85,6 +85,11 @@ pub const VARIANT_SYNC_RENDER: u32 = 1 << 7;
 /// default: several lines per frame while dragging. Native: set
 /// RUST_LOG=info,iron_debug=debug.
 pub const VARIANT_DEBUG_LOG: u32 = 1 << 8;
+/// Write the engine's log lines to the browser's console too: the shell
+/// sets it in development (Vite's dev server) and `?bevy=debuglog` implies
+/// it. Without it the lines go only to the engine log (`engine_log`), read
+/// in Settings → Developer → Log. Native always writes to stderr.
+pub const VARIANT_CONSOLE_LOG: u32 = 1 << 9;
 
 /// Build the app around an already-created canvas.
 ///
@@ -153,15 +158,30 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
             .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
     }
 
-    // Perf-grid cell B2 (`?bevy=nolog`): LogPlugin installs tracing-wasm on the web,
-    // which emits performance.mark/measure for every system span every frame.
-    if no_log {
+    // Logging (src/engine_log.rs): warnings and errors kept for the app's
+    // Log. On the web Iron's own subscriber replaces Bevy's `LogPlugin`
+    // (tracing-wasm: styled console lines plus performance-timeline entries
+    // never cleared); natively `LogPlugin` stays, with the capture layer.
+    // `?bevy=nolog` (perf-grid cell B2) installs no logging at all.
+    let filter = if variant_flags & VARIANT_DEBUG_LOG != 0 {
+        format!("{},iron_debug=debug", bevy::log::DEFAULT_FILTER)
+    } else {
+        bevy::log::DEFAULT_FILTER.to_owned()
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
         default_plugins = default_plugins.disable::<bevy::log::LogPlugin>();
-    } else if variant_flags & VARIANT_DEBUG_LOG != 0 {
-        default_plugins = default_plugins.set(bevy::log::LogPlugin {
-            filter: format!("{},iron_debug=debug", bevy::log::DEFAULT_FILTER),
-            ..default()
-        });
+        if !no_log {
+            crate::engine_log::install_web(&format!("info,{filter}"), variant_flags & (VARIANT_CONSOLE_LOG | VARIANT_DEBUG_LOG) != 0);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        default_plugins = if no_log {
+            default_plugins.disable::<bevy::log::LogPlugin>()
+        } else {
+            default_plugins.set(bevy::log::LogPlugin { filter, custom_layer: crate::engine_log::capture_layer, ..default() })
+        };
     }
 
     if empty {
@@ -186,12 +206,16 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
         // The authored store and its projection into entities. Scene content
         // (the rects, the circle, the torus) comes from here as document nodes.
         DocumentPlugin,
+        crate::perf::PerfPlugin,
     ));
 
     // A command that fails (one on an entity despawned earlier in the frame,
     // say) is logged, not fatal: a dead canvas loses the user's session, a
     // warning does not. Bevy's default is to panic.
     app.set_error_handler(bevy::ecs::error::warn);
+    // After the plugins: Bevy's panic handler (the console's, on the web)
+    // is installed by then, and still runs after the log keeps the panic.
+    crate::engine_log::capture_panics();
     init_shared_resources(&mut app);
     announce_window(&mut app, window_entity);
     // Every view renders into its own texture and the window only composites

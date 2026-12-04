@@ -189,6 +189,36 @@ pub fn end_frame(start: Instant) {
     }
 }
 
+/// Per-schedule samples: each main-world schedule (`First`, `PreUpdate`,
+/// …) and the render sub-app's extract and update, every frame they run.
+/// Keyed by name; a handful of entries, so a linear scan.
+static SCHEDULES: Mutex<Vec<(String, Vec<f32>)>> = Mutex::new(Vec::new());
+
+/// Record a main-world schedule's run that began at `start`.
+pub fn schedule(label: bevy::ecs::schedule::InternedScheduleLabel, start: Instant) {
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    record_schedule(|| format!("{label:?}"), ms);
+}
+
+/// Record a named step of the frame that began at `start`.
+pub fn schedule_named(name: &'static str, start: Instant) {
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    record_schedule(|| name.to_string(), ms);
+}
+
+fn record_schedule(name: impl Fn() -> String, ms: f32) {
+    let Ok(mut s) = SCHEDULES.lock() else { return };
+    let key = name();
+    match s.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, v)) => {
+            if v.len() < CAP {
+                v.push(ms)
+            }
+        }
+        None => s.push((key, vec![ms])),
+    }
+}
+
 pub fn set_encode_counts(commands: u32, culled: u32) {
     if let Ok(mut t) = TABLE.lock() {
         t.encoded = true;
@@ -224,6 +254,7 @@ pub fn report(reset: bool) -> serde_json::Value {
                 "total": round(sorted.iter().sum()),
                 "p50": round(pct(0.5)),
                 "p95": round(pct(0.95)),
+                "p99": round(pct(0.99)),
                 "max": round(sorted.last().copied().unwrap_or(0.0)),
             }),
         );
@@ -231,7 +262,22 @@ pub fn report(reset: bool) -> serde_json::Value {
             v.clear();
         }
     }
-    let out = serde_json::json!({ "phases": phases, "commands": t.commands, "culled": t.culled, "drawn": t.drawn, "bounds_updated": t.bounds_updated, "pick_candidates": t.pick_candidates });
+    let mut schedules = serde_json::Map::new();
+    if let Ok(mut s) = SCHEDULES.lock() {
+        for (k, v) in s.iter_mut() {
+            let mut sorted = v.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let pct = |q: f32| sorted.get(((sorted.len() as f32 * q) as usize).min(sorted.len().saturating_sub(1))).copied().unwrap_or(0.0);
+            let round = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
+            let n = sorted.len().max(1) as f32;
+            schedules.insert(k.clone(), serde_json::json!({"n": sorted.len(), "mean": round(sorted.iter().sum::<f32>() / n), "p50": round(pct(0.5)), "p95": round(pct(0.95)), "p99": round(pct(0.99)), "max": round(sorted.last().copied().unwrap_or(0.0))}));
+            if reset {
+                v.clear();
+            }
+        }
+    }
+    let systems: serde_json::Map<String, serde_json::Value> = SYSTEMS.lock().map(|s| s.iter().map(|(k, n)| (k.clone(), (*n).into())).collect()).unwrap_or_default();
+    let out = serde_json::json!({ "phases": phases, "schedules": schedules, "systems": systems, "commands": t.commands, "culled": t.culled, "drawn": t.drawn, "bounds_updated": t.bounds_updated, "pick_candidates": t.pick_candidates });
     if reset {
         t.commands = 0;
         t.culled = 0;
@@ -239,4 +285,72 @@ pub fn report(reset: bool) -> serde_json::Value {
         t.pick_candidates = 0;
     }
     out
+}
+
+/// Times the render schedule's system sets (`RenderSystems`, in the order
+/// Bevy chains them) with marker systems between them, into the same table
+/// as the schedules (`render/<set>`), and counts each schedule's systems once
+/// (`systems`). Systems in no set run wherever the executor puts them, so a
+/// set's time can include a few of those. Single-threaded on the web, where
+/// the markers' order is the order things ran.
+pub struct PerfPlugin;
+
+#[derive(bevy::prelude::Resource)]
+struct SetClock(Instant);
+
+static SYSTEMS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+impl bevy::prelude::Plugin for PerfPlugin {
+    fn build(&self, app: &mut bevy::prelude::App) {
+        use bevy::prelude::IntoScheduleConfigs;
+        use bevy::render::{Render, RenderApp, RenderSystems as S};
+        let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
+        render.insert_resource(SetClock(Instant::now()));
+        let sets = [
+            ("ExtractCommands", S::ExtractCommands),
+            ("PrepareMeshes", S::PrepareMeshes),
+            ("CreateViews", S::CreateViews),
+            ("Specialize", S::Specialize),
+            ("PrepareViews", S::PrepareViews),
+            ("Queue", S::Queue),
+            ("PhaseSort", S::PhaseSort),
+            ("Prepare", S::Prepare),
+            ("Render", S::Render),
+            ("Cleanup", S::Cleanup),
+            ("PostCleanup", S::PostCleanup),
+        ];
+        render.add_systems(Render, (|mut c: bevy::prelude::ResMut<SetClock>| c.0 = Instant::now()).before(S::ExtractCommands));
+        for (i, (name, set)) in sets.iter().enumerate() {
+            let name: &'static str = name;
+            let mark = move |mut c: bevy::prelude::ResMut<SetClock>| {
+                let now = Instant::now();
+                record_schedule(|| format!("render/{name}"), (now - c.0).as_secs_f32() * 1000.0);
+                c.0 = now;
+            };
+            match sets.get(i + 1) {
+                Some((_, next)) => render.add_systems(Render, mark.after(set.clone()).before(next.clone())),
+                None => render.add_systems(Render, mark.after(set.clone())),
+            };
+        }
+    }
+}
+
+/// Count every schedule's systems, main world and render world, once they
+/// have been initialised (after the first frames).
+pub fn count_systems(app: &mut bevy::prelude::App) {
+    let mut out = Vec::new();
+    let mut count = |world: &bevy::prelude::World, prefix: &str| {
+        if let Some(s) = world.get_resource::<bevy::ecs::schedule::Schedules>() {
+            for (label, schedule) in s.iter() {
+                out.push((format!("{prefix}{label:?}"), schedule.systems_len()));
+            }
+        }
+    };
+    count(app.world(), "");
+    if let Some(render) = app.get_sub_app(bevy::render::RenderApp) {
+        count(render.world(), "render/");
+    }
+    if let Ok(mut s) = SYSTEMS.lock() {
+        *s = out;
+    }
 }

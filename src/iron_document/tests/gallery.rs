@@ -298,3 +298,63 @@ fn a_signal_fibers_pulse_moves_every_frame_by_an_even_step() {
     let expect = (step::PROFILE_SAMPLES - 1) as f64 / 2.0 / 60.0;
     assert!(steps.iter().all(|d| (d - expect).abs() < 0.05 * expect), "steps per frame: {steps:?}");
 }
+
+/// The binding errors standing in a store, as `leaf: why` lines.
+fn binding_errors(store: &Store) -> Vec<String> {
+    store.problems().into_iter().filter(|p| p.kind == "binding").map(|p| format!("{}: {}", p.node, p.message)).collect()
+}
+
+/// Every page settles with no binding error, whether it is shown or not:
+/// a hidden page is paused, so an error it holds is never re-evaluated and
+/// stands for good (handoff-render.md §11). Each page is built on a fresh
+/// desk and checked unshown, after a few frames, then shown.
+#[test]
+fn every_page_settles_with_no_binding_errors_shown_or_hidden() {
+    let mut failures = Vec::new();
+    for (name, src) in PAGES {
+        let (mut store, timeline) = desk();
+        store.set_observe_all(false);
+        page(&mut store, name, src, timeline);
+        for i in 0..=8 {
+            store.advance(i as f64 / 60.0);
+        }
+        let hidden = binding_errors(&store);
+        let comp = composition::compositions(store.tree()).into_iter().find(|&c| store.tree().get::<Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name)).expect("its composition");
+        store.observe(Interest::Region { composition: comp, rect: [-1e6, -1e6, 1e6, 1e6], zoom: 1.0 });
+        for i in 9..=20 {
+            store.advance(i as f64 / 60.0);
+        }
+        let shown = binding_errors(&store);
+        if !hidden.is_empty() || !shown.is_empty() {
+            failures.push(format!("{name}: hidden {hidden:?}; shown {shown:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A failure that propagates is one cause in `problem_causes`, with what
+/// fails because of it as its readers, and `problems_revision` moves when it
+/// appears and when it clears.
+#[test]
+fn a_propagated_failure_is_one_cause_with_its_readers() {
+    let (mut store, timeline) = desk();
+    page(&mut store, "lorenz", PAGES[6].1, timeline);
+    store.advance(0.0);
+    assert!(store.problem_causes().is_empty(), "{:?}", store.problem_causes());
+    let before = store.problems_revision();
+    let plot = find(&store, "x vs time");
+    let (t, _) = edit::transaction(&store, &format!("<edit><set id=\"{plot}\" xs=\"{{= 1 + 2}}\"/></edit>"), "break", Actor::System).unwrap();
+    store.apply(t).unwrap();
+    let broken = store.problems_revision();
+    assert_ne!(before, broken);
+    let causes = store.problem_causes();
+    let cause = causes.iter().find(|c| c.node == plot).unwrap_or_else(|| panic!("{causes:?}"));
+    assert_eq!(cause.leaf.as_deref(), Some("args.xs"), "{cause:?}");
+    assert!(cause.message.contains("expects series"), "{cause:?}");
+    assert!(cause.readers.len() > 5, "{cause:?}");
+    assert!(causes.iter().all(|c| !c.message.starts_with("depends on")), "{causes:?}");
+    assert!(store.undo(0).is_some());
+    store.advance(1.0 / 60.0);
+    assert_ne!(store.problems_revision(), broken);
+    assert!(store.problem_causes().is_empty(), "{:?}", store.problem_causes());
+}

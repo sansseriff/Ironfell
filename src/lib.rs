@@ -72,6 +72,8 @@ mod camera_controller;
 
 // Per-phase CPU timings for the render benchmark (`__iron.timings`).
 pub mod perf;
+// Warnings and errors kept for Settings → Developer → Log.
+pub mod engine_log;
 
 // How often each view renders, for the FPS readout (`frame_stats`).
 mod view_rates;

@@ -220,6 +220,23 @@ impl Steps {
         gone
     }
 
+    /// Whether accumulator `n` has stepped (or been reset) and so holds a value.
+    pub(crate) fn has_value(&self, n: NodeId) -> bool {
+        self.values.contains_key(&n)
+    }
+
+    /// Accumulator `n`'s `value` before its first step: `initial`, published
+    /// once (`Store::seed_accumulators`). Not a step: its first step still
+    /// starts from `initial`. Answers what to publish.
+    pub(crate) fn seed(&mut self, n: NodeId, initial: Value) -> Option<(Leaf, Value)> {
+        let l = leaf(n, FacetKind::Accumulate, "value");
+        if self.values.contains_key(&n) || self.shown.get(&l) == Some(&initial) {
+            return None;
+        }
+        self.shown.insert(l, initial.clone());
+        Some((l, initial))
+    }
+
     /// Start `n` over (`EN-21`, the Inspector's Reset): an accumulator back
     /// at `initial`, a trace remembering only `now_of`, its input as it is.
     /// Answers what to publish. Session state, so no op and no undo.

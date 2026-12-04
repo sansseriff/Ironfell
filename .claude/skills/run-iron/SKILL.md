@@ -250,10 +250,11 @@ whose scrolling axis adds and drops a tick label every second or two (the worst 
 cd .claude/skills/run-iron && GPU=1 bun run drive.ts < single-tab.txt; cd -
 ```
 
-Expected (2026-11-21): `"open: Perf"`, `"drag: advance p50 0.49 ms, frame p50 2.67 ms"`,
-`"playing: advance p50 3.21 ms over 90 frames, frame p50 4.71 ms"`, `"open: Lorenz"`,
-`"lorenz at rest: advance p50 1.77 max 6.11 ms, frame p50 4.61 max 10.53 ms"` (times
-vary), three `assertion passed` lines, `(no page errors)`.
+Expected (2026-12-03, `wasm-bench`): `"open: Perf"`, `"drag: advance p50 0.04 ms,
+frame p50 2.45 ms"`, `"playing: advance p50 0.13 ms over 90 frames, frame p50 1.6 ms"`,
+`"open: Lorenz"`, `"lorenz at rest: advance p50 1.02 max 1.54 ms, frame p50 4.91 max
+8.94 ms"` (times vary; 2026-11-21 on dev-opt: 0.49, 3.21 and 1.77 ms), three `assertion
+passed` lines, `(no page errors)`.
 
 **The simplest animation's frame cost (2026-12-03, `plans/handoff-render.md` §11).**
 `perf-square.txt` makes one 80 × 80 square in an empty scope (`new=empty`) with a
@@ -278,9 +279,10 @@ python3 frame-trace.py screenshots/sq-playing.trace.json
 ```
 
 Expected at 144 Hz (2026-12-03): `square-playing` frame p50 ≈ 1.7 ms, p99 ≈ 3.4 ms,
-`fps` 144, and `frame-trace.py` reporting 0 rAF intervals over 1.5 × the median; the
-demo file plays at 120–140 fps until its standing binding errors stop being logged
-every sync (§11; headed, 66 of them), and at 144 with `&bevy=nolog`.
+`fps` 144, and `frame-trace.py` reporting 0 rAF intervals over 1.5 × the median. The
+demo file played at 120–140 fps while the sync logged its 66 standing binding errors
+every pass; with problems reported as state (§11) it plays at 144, `gesture_reconcile`
+p50 ≈ 0.04 ms.
 
 `idle.txt` places a laser that is not pulsing, a fiber, a meter and a plot, and counts
 what is drawn over 1.5 s of rest. `context.txt` defines a component whose template
@@ -678,6 +680,28 @@ link alone does not identify the build. Do not publish development timings as
 renderer ceilings. The 2026-10-13 sanity investigation intentionally leaves the
 optimized artifacts served for the owner; a normal build replaces them.
 
+## Problems and the engine log (2026-12-03)
+
+A document's broken bindings are state, not log lines (`plans/handoff-render.md` §11):
+`__iron.call('problems', [])` lists them by cause (`{causes: [{node, shown, select,
+name, composition, composition_name, leaf, message, readers, line}]}`), and the
+engine's `problems` event (`{causes, compositions}`) marks those compositions' tabs and
+the Settings gear. Settings → Problems shows the list (Show selects the node in its
+composition); the inspector shows the selected node's causes. The engine logs a cause
+once, when it appears (`WARN … iron::problems …`), never again while it stands.
+
+The engine's warnings and errors go to an in-memory log (`src/engine_log.rs`, 500 lines,
+back-to-back repeats folded into a count): `__iron.call('engine_log', [0])` reads it
+(`{entries: [{seq, at, level, target, message, count}], last, errors, warnings, now}`),
+`engine_log_clear` empties it, and Settings → Log shows it. On the web Iron installs its
+own logger in place of Bevy's `LogPlugin` (no tracing-wasm, so no performance-timeline
+entries per line). Console output is on in development (Vite's dev server, so every
+driver run) and with `?bevy=console` or `?bevy=debuglog`; a production build keeps the
+lines in the engine log only. `?bevy=nolog` installs no logger at all.
+
+The demo has no problems: `cargo test -p iron_document --target aarch64-apple-darwin
+--test suite gallery::every_page_settles` checks every gallery page, shown and hidden.
+
 ## Engine event log (DEBUG)
 
 Since 2026-10-27 the engine's per-action and per-frame log lines are DEBUG on
@@ -687,7 +711,8 @@ the `iron_debug` tracing target, off by default, so normal runs stay quiet:
 lines, and `locked for this drag` / `dragged through cluster`. Turn them on:
 
 - **Web:** add `debuglog` to the `bevy=` URL parameter (`?bevy=debuglog`, or
-  `?bevy=views,debuglog` alongside other variants). `drive.ts`'s default URL
+  `?bevy=views,debuglog` alongside other variants); it also turns on console output
+  in a production build (see "Problems and the engine log"). `drive.ts`'s default URL
   includes it, so `smoke.txt` and the other scripts see these lines; keep it
   when overriding `URL=`. Without it, `logs applied|…` checks print nothing.
 - **Native:** `RUST_LOG=info,iron_debug=debug bun run native:run` (any

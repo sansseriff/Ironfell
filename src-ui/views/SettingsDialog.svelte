@@ -20,14 +20,22 @@
   import Gauge from "@lucide/svelte/icons/gauge";
   import PanelsTopLeft from "@lucide/svelte/icons/panels-top-left";
   import Code from "@lucide/svelte/icons/code";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import ScrollText from "@lucide/svelte/icons/scroll-text";
+  import ProblemsSection from "./settings/ProblemsSection.svelte";
+  import LogSection from "./settings/LogSection.svelte";
+  import { settingsDialog } from "../runtime/settings_dialog.svelte";
+  import { problems } from "../runtime/problems.svelte";
 
-  let { open = $bindable(false) }: { open?: boolean } = $props();
-  let section = $state("appearance");
+  // Open and section are shared (runtime/settings_dialog.svelte.ts): a
+  // composition tab's problem mark opens Problems.
   const sections = [
     { id: "appearance", label: "Appearance", icon: Palette },
     { id: "performance", label: "Performance", icon: Gauge },
     { id: "workspace", label: "Workspace", icon: PanelsTopLeft },
     { id: "developer", label: "Developer", icon: Code },
+    { id: "problems", label: "Problems", icon: TriangleAlert },
+    { id: "log", label: "Log", icon: ScrollText },
   ];
 
   type BuildInfo = { profile: string; opt: string; simd: boolean; fast: boolean; classic: boolean; gfx: string };
@@ -73,7 +81,7 @@
   const busy = $derived(controllerManager.loadingInProgress);
 </script>
 
-<Dialog.Root bind:open>
+<Dialog.Root bind:open={settingsDialog.open}>
   <Dialog.Portal>
     <Dialog.Overlay class="ui-dialog-overlay" />
     <Dialog.Content class="ui-dialog settings-dialog" aria-describedby={undefined}>
@@ -81,10 +89,10 @@
         <Dialog.Title class="settings-title">Settings</Dialog.Title>
         <Dialog.Close class="ui-icon-button" aria-label="Close settings" title="Close settings"><X size={18} strokeWidth={1.75} /></Dialog.Close>
       </header>
-      <Tabs.Root class="settings-layout" orientation="vertical" bind:value={section}>
+      <Tabs.Root class="settings-layout" orientation="vertical" bind:value={settingsDialog.section}>
         <Tabs.List class="settings-sidebar" aria-label="Settings sections">
           {#each sections as item (item.id)}
-            <Tabs.Trigger class="settings-tab" value={item.id}><item.icon size={16} strokeWidth={1.75} /><span>{item.label}</span></Tabs.Trigger>
+            <Tabs.Trigger class="settings-tab" value={item.id}><item.icon size={16} strokeWidth={1.75} /><span>{item.label}</span>{#if item.id === "problems" && problems.causes}<span class="ui-badge is-danger tab-count" aria-label="{problems.causes} problems">{problems.causes}</span>{/if}</Tabs.Trigger>
           {/each}
         </Tabs.List>
         <div class="settings-body">
@@ -147,6 +155,12 @@
               </section>
             {/if}
           </Tabs.Content>
+          <Tabs.Content class="settings-content" value="problems">
+            <ProblemsSection onShow={() => (settingsDialog.open = false)} />
+          </Tabs.Content>
+          <Tabs.Content class="settings-content" value="log">
+            <LogSection />
+          </Tabs.Content>
         </div>
       </Tabs.Root>
     </Dialog.Content>
@@ -162,6 +176,7 @@
   :global(.settings-sidebar) { display: flex; flex-direction: column; flex: 0 0 180px; gap: 4px; padding: 16px; background: color-mix(in srgb, var(--bg-sunken) 65%, var(--bg)); border-right: 1px solid var(--border); overflow-y: auto; }
   :global(.settings-tab) { display: flex; align-items: center; gap: 9px; flex: none; min-height: 36px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--text-lg); line-height: 20px; text-align: left; cursor: pointer; }
   :global(.settings-tab svg) { flex: none; }
+  :global(.settings-tab .tab-count) { margin-left: auto; }
   :global(.settings-tab:hover) { background: var(--hover); color: var(--fg); }
   :global(.settings-tab[data-state="active"]) { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 10%, transparent), 0 0 0 1px var(--border); }
   :global(.settings-tab:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }

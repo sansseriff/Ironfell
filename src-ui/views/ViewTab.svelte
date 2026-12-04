@@ -23,6 +23,9 @@
   import type { Notation, ViewSpec } from "./views";
   import { controllerManager } from "../controller-manager.svelte";
   import IconButton from "../lib/ui/IconButton.svelte";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import { problems } from "../runtime/problems.svelte";
+  import { openSettings } from "../runtime/settings_dialog.svelte";
 
   let { api, notation, spec }: { api: DockviewPanelApi; notation: Notation | undefined; spec?: ViewSpec } = $props();
 
@@ -31,6 +34,14 @@
   const composition = $derived(
     spec?.notation === "composition" && spec.source.startsWith("#") ? doc.compositions.find((c) => c.id === spec.source && !c.session) : undefined,
   );
+
+  /** Whether the composition this tab shows (by id or by name, as the Main
+   *  view names `main`) holds a problem (the engine's `problems` event). */
+  const troubled = $derived.by(() => {
+    if (spec?.notation !== "composition" || !problems.compositions.length) return false;
+    const id = spec.source.startsWith("#") ? spec.source : doc.compositions.find((c) => c.name === spec.source)?.id;
+    return !!id && problems.compositions.includes(id);
+  });
 
   let editing = $state(false);
   let draft = $state("");
@@ -116,6 +127,19 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <span class="title" ondblclick={() => void beginRename()} title={composition ? "Double-click to rename" : undefined}>{title}</span>
         {/if}
+        {#if troubled}
+          <button
+            type="button"
+            class="problem-mark"
+            aria-label="Problems in {title}"
+            title="Something here is broken: see Settings → Problems"
+            onpointerdown={(e) => e.stopPropagation()}
+            onclick={(e) => {
+              e.stopPropagation();
+              openSettings("problems");
+            }}
+          ><TriangleAlert size={12} strokeWidth={2} /></button>
+        {/if}
         <IconButton
           icon={X}
           class="close"
@@ -161,6 +185,23 @@
     flex-shrink: 0;
     opacity: 0.85;
   }
+  /* The composition holds a problem: opens Settings → Problems. */
+  .problem-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--danger);
+    cursor: pointer;
+  }
+  .problem-mark:hover { background: var(--hover); }
+  .problem-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .title {
     overflow: hidden;
     text-overflow: ellipsis;

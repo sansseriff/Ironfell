@@ -10,6 +10,7 @@ import { copied, setSelectionCount } from './runtime/clipboard';
 import { applyCursor } from './cursors';
 import { TextInputMirror } from './runtime/text_input';
 import { setViewKeys } from './runtime/tool_keys';
+import { problems } from './runtime/problems.svelte';
 import { controlState, commandFailure, setRegistry, setViewCommands, type CommandSpec } from './runtime/commands.svelte';
 
 interface PanelEntry {
@@ -279,6 +280,11 @@ export class PanelManager {
         break;
       case 'menu':
         this.docClient.menuArrived(data.panel, data.items);
+        break;
+      case 'problems':
+        problems.causes = data.causes;
+        problems.compositions = data.compositions;
+        problems.revision++;
         break;
       case 'controlState':
         commandFailure.current = null;

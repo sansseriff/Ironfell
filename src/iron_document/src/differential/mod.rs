@@ -78,7 +78,7 @@ impl<T, E> Outcome for Option<Result<T, E>> {
 macro_rules! never_fails {
     ($($t:ty),* $(,)?) => { $(impl Outcome for $t {})* };
 }
-never_fails!((), bool, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, crate::Advanced, crate::ObserverId);
+never_fails!((), bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, crate::Advanced, crate::ObserverId);
 
 fn atomicity_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -429,6 +429,10 @@ impl Store {
 
     pub fn advance_steps(&mut self, now: f64) -> Vec<NodeId> {
         self.call("advance_steps", |s| s.advance_steps(now))
+    }
+
+    pub fn reset_state(&mut self, entity: NodeId) -> usize {
+        self.call("reset_state", |s| s.reset_state(entity))
     }
 
     pub fn advance_motion(&mut self, now: f64) -> Vec<NodeId> {

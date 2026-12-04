@@ -512,7 +512,7 @@ anything animates, in proportion to how many leaves the failure reaches.
 
 ### Candidate fixes, by size
 
-1. **Treat binding errors as state, not events.** Report a change of the set
+1. **Done 2026-12-03 (below).** **Treat binding errors as state, not events.** Report a change of the set
    (appeared, cleared) instead of the set on every sync, with a cascade folded into
    its root ("#DH.args.xs failed: … (64 readers)"); fix the two root causes (the
    energy meter's units, and the accumulator's value before its first step, or a
@@ -535,3 +535,40 @@ anything animates, in proportion to how many leaves the failure reaches.
 
 Not measured here: dragging (not playback), Safari and Firefox (frame modes are off
 there), the built-in display at 120 Hz (it reported a 60 Hz maximum during these runs).
+
+### Fix 1 done (2026-12-03): problems as state, an engine log, the root causes
+
+- **Problems are state** (`reactivity.md` §4.3). `sync_document` no longer logs the
+  error set. `Store::problems_revision()` (O(1): the binding errors' revision, bumped
+  only when the set changes, `graph::Errors`, plus the other kinds' lengths) is
+  compared each frame by `document_bridge::problems::report_problems`; when it moves,
+  `Store::problem_causes()` groups the problems by cause, the engine logs each new
+  cause once, and the shell gets a `problems` event (count, compositions). The shell
+  shows them where they are: a mark on the composition's tab (opens Settings →
+  Problems), a dot on the Settings gear, the inspector's causes for the selected node,
+  the layers row (already there), and Settings → Problems (`problems` call, read on
+  request; Show selects the node in its composition).
+- **The engine log** (`src/engine_log.rs`). Warnings, errors and panics in a 500-line
+  ring, back-to-back repeats folded into a count; Settings → Log. On the web Iron's own
+  subscriber replaces Bevy's `LogPlugin`: Bevy's filter, the ring, and a plain console
+  line only in development (`VARIANT_CONSOLE_LOG`, set by Vite's dev server,
+  `?bevy=console` or `?bevy=debuglog`), with no tracing-wasm timeline entries.
+  Natively `LogPlugin` stays, with the capture layer added.
+- **The root causes.** An accumulator read the facet's default, a plain 0, until its
+  first step, and a paused page's never comes: `Store::seed_accumulators` publishes
+  each accumulator's `initial` once when the store learns of it, then pulls the
+  failed leaves once so errors computed from the 0 clear. A library definition is a
+  blueprint never run (`clocks::root_runtime`), so its own bindings' failures (the
+  energy meter's `0 + J`) are not reported; its instances' are.
+- **Guard:** `gallery::every_page_settles_with_no_binding_errors_shown_or_hidden`
+  builds every page on a fresh desk, unshown then shown, and fails on any binding
+  error (it caught both of these); `a_propagated_failure_is_one_cause_with_its_readers`
+  checks the grouping and the revision.
+- **Measured:** the demo with its 66 errors re-logged had `gesture_reconcile` 2.7 ms
+  ×2 a frame; now it has no problems, 0 log lines while playing, and
+  `gesture_reconcile` p50 0.04 ms. `single-tab.txt` (`wasm-bench`): playing `advance`
+  p50 0.13 ms, frame p50 1.6 ms. A broken plot placed by the edit API shows one cause
+  ("xs: expects series, got number 3", 16 readers) in Problems and the inspector, the
+  tab mark, and one Log line.
+- Also fixed: the differential facade lacked `reset_state`, so `--features
+  differential` had not compiled since `EN-21`.

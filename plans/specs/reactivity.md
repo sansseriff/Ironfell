@@ -176,6 +176,16 @@ node budget reached, duplicate keys, a truncated repeat, a failed binding. The l
 panel and the inspector show them; the agent's view prints them. This is where "depth
 beyond 16 should introduce an error in the UI" lands.
 
+*2026-12-03 (`plans/handoff-render.md` §11):* problems are never logged while they
+stand. `Store::problem_causes` groups them by cause (a failed binding, with the leaves
+failing because they read it folded in as its readers); `problems_revision` is an O(1)
+check of whether they moved. The host reports a cause once, when it appears
+(`document_bridge::problems`), and the shell shows them where they are: the layers row,
+the inspector (by cause, a picture showing its entity's), a mark on the composition's
+tab, and a document-wide list in Settings → Problems. A library definition is a
+blueprint, never run, so its own bindings' failures are not reported; its instances'
+are. An accumulator reads its `initial` until it steps (`Store::seed_accumulators`).
+
 ## 5. State and actions
 
 ### 5.1 State is a `let`

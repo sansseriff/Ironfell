@@ -39,6 +39,7 @@
   import Minus from "@lucide/svelte/icons/minus";
   import Square from "@lucide/svelte/icons/square";
   import X from "@lucide/svelte/icons/x";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Button from "../../lib/ui/Button.svelte";
   import IconButton from "../../lib/ui/IconButton.svelte";
@@ -100,7 +101,7 @@
    *  and a line saying what it is (where it starts, how far behind, a
    *  query's status). */
   type EntityState = { node: string; name: string | null; kind: "accumulate" | "trace" | "query"; text: string | null; detail: string | null };
-  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[]; state?: EntityState[]; awake?: boolean; def_id?: string } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections?: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null };
+  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[]; state?: EntityState[]; awake?: boolean; def_id?: string } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections?: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null; problems?: string[] };
   // Every section, in the built-in order: what an older engine's inspection
   // (without `sections`) shows.
   const SECTIONS = ["main", "port", "component", "table", "position", "text", "layout", "appearance", "fill", "stroke", "effects", "other", "add"];
@@ -454,6 +455,16 @@
         </div>
       {/if}
       {#if setError}<p class="error">{setError}</p>{/if}
+      <!-- What fails on this node or in its expansion (a component's broken
+           parts show on the instance), folded as the layers row's tooltip:
+           a broken binding is shown where it is, not logged
+           (src/document_bridge/problems.rs). -->
+      {#if doc.selection.length === 1 && inspected.problems?.length}
+        <div class="problems" data-section="problems" role="status">
+          <TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
+          <ul>{#each inspected.problems as note, i (i)}<li>{note}</li>{/each}</ul>
+        </div>
+      {/if}
       {#if doc.selection.length > 1}<p class="selection-note">Edits apply to all selected objects. Differing values show Mixed.</p>{/if}
       {#snippet portEditor(p: PortInfo, editable: boolean)}
         <div class="property-grid port-grid" data-section="port-editor">
@@ -858,6 +869,9 @@
   .mono { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-faint); }
   .hint { font-size: var(--text-sm); color: var(--fg-muted); }
   .error { padding: 8px var(--panel-pad) 0; overflow-wrap: anywhere; }
+  .problems { display: flex; gap: 6px; margin: 8px var(--panel-pad) 0; padding: 6px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--danger) 9%, transparent); color: var(--danger); font-size: var(--text-sm); line-height: 1.45; }
+  .problems :global(svg) { flex: none; margin-top: 2px; }
+  .problems ul { margin: 0; padding: 0; list-style: none; min-width: 0; overflow-wrap: anywhere; }
   .selection-note { padding: 8px var(--panel-pad) 0; color: var(--fg-muted); font-size: var(--text-sm); }
   .state-key { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px var(--panel-pad) 0; }
   .question { display: flex; flex-direction: column; gap: 8px; margin: 8px var(--panel-pad); padding: 12px; border: 1px solid var(--danger); border-radius: var(--radius-lg); }

@@ -14,6 +14,8 @@ import { settings } from './settings.svelte';
  *                      pacing and latency on a real display
  *   ?bevy=alpha        add the alpha-blending stress fixture; combine as
  *                      ?bevy=alpha,classic to run that variant with classic
+ *   ?bevy=console      write the engine's log lines to the console too (on
+ *                      by default in development; implied by debuglog)
  *   ?bevy=debuglog     show the engine's event log (DEBUG `iron_debug` lines:
  *                      applied transactions, redraws, solves, drag locks),
  *                      which the run-iron scripts read; off by default
@@ -33,6 +35,10 @@ export function variantFlagsFromUrl(): number {
     if (classic) flags |= 32; // VARIANT_CLASSIC_BACKEND
     if (parts.includes('always')) flags |= 64; // VARIANT_ALWAYS_RENDER
     if (parts.includes('debuglog')) flags |= 256; // VARIANT_DEBUG_LOG
+    // The engine's log lines reach the console too in development (Vite's
+    // dev server), or with ?bevy=console; otherwise they stay in the engine
+    // log, read in Settings → Log (src/engine_log.rs).
+    if (import.meta.env.DEV || parts.includes('console')) flags |= 512; // VARIANT_CONSOLE_LOG
     return flags;
 }
 

@@ -442,6 +442,22 @@ pub enum Interest {
     Nodes(Vec<NodeId>),
 }
 
+/// A problem and what fails because of it (`Store::problem_causes`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProblemCause {
+    /// `binding`, or another problem kind (`expand::Problem::kind`).
+    pub kind: &'static str,
+    /// The node it is on, and the authored node that stands for it (an
+    /// instance's, for a part of its expansion).
+    pub node: NodeId,
+    pub shown: NodeId,
+    /// For a binding, the leaf that failed (`args.xs`).
+    pub leaf: Option<String>,
+    pub message: String,
+    /// Nodes whose bindings fail because they read it.
+    pub readers: Vec<NodeId>,
+}
+
 /// An observer, as `observe` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ObserverId(pub u64);
@@ -553,6 +569,9 @@ pub struct StoreCore {
     /// The traces and accumulators on running clocks, maintained incrementally
     /// by `sync_owners` / `sync_gate` (`EN-8b`).
     running_steps: (BTreeSet<NodeId>, BTreeSet<NodeId>),
+    /// Accumulators the store has learned of and not yet given a value:
+    /// until one steps, its `value` reads `initial` (`seed_accumulators`).
+    unseeded_accs: BTreeSet<NodeId>,
     /// The machine player visits every instance at its next advance (only on
     /// load or when a definition/machine/state/transition/tween/channel changes).
     machines_full: bool,
@@ -772,6 +791,7 @@ impl StoreCore {
             machines: self.machines.clone(),
             steps: self.steps.clone(),
             running_steps: self.running_steps.clone(),
+            unseeded_accs: self.unseeded_accs.clone(),
             machines_full: true,
             machines_dirty: self.machines_dirty.clone(),
             // What runs, as the gate decided (it is copied): a plan that
@@ -950,6 +970,7 @@ impl StoreCore {
             machines: machine::Player::default(),
             steps: step::Steps::default(),
             running_steps: Default::default(),
+            unseeded_accs: BTreeSet::new(),
             machines_full: true,
             machines_dirty: BTreeSet::new(),
             running_clips: BTreeSet::new(),
@@ -2900,10 +2921,93 @@ impl StoreCore {
         out.extend(self.embed_topology.virtual_problems().iter().filter(kept).cloned());
         out.extend(self.truncated.iter().filter(kept).cloned());
         out.extend(self.feedback.iter().filter(kept).cloned());
-        out.extend(self.reactive.errors.iter().filter(|(leaf, _)| keep(leaf.node)).map(|(leaf, message)| expand::Problem { node: leaf.node, kind: "binding", message: format!("{}: {message}", leaf.path) }));
+        // A library definition is a blueprint, evaluated with its defaults
+        // and never run (`clocks::root_runtime`): what fails there fails in
+        // its instances, which are reported, or nowhere anyone sees.
+        let doc = Tree::of(&self.docs);
+        let library = TypeId::lookup("library").expect("registered");
+        let blueprint = |n: NodeId| doc.root_of(n).and_then(|r| doc.live(r)).is_some_and(|r| r.ty == library);
+        out.extend(self.reactive.errors.iter().filter(|(leaf, _)| keep(leaf.node) && !blueprint(leaf.node)).map(|(leaf, message)| expand::Problem { node: leaf.node, kind: "binding", message: format!("{}: {message}", leaf.path) }));
         out.extend(self.machines_unsettled.iter().filter(kept).cloned());
         out.extend(self.cluster_problems_where(&keep));
         out
+    }
+
+    /// Changes whenever `problems` may have: a binding error appeared,
+    /// changed or cleared (`graph::Errors::revision`), a transaction applied,
+    /// or one of the other kinds' lists changed length. O(1), so a host can
+    /// compare it every frame and read the problems only when it moves.
+    pub fn problems_revision(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (
+            self.reactive.errors.revision(),
+            self.authored().version().0,
+            self.expansion_problems.len(),
+            self.truncated.len(),
+            self.feedback.len(),
+            self.machines_unsettled.is_some(),
+            self.clusters.problems.len(),
+        )
+            .hash(&mut h);
+        h.finish()
+    }
+
+    /// The problems grouped by what caused them, most consequential first: a
+    /// binding that failed on its own, with every leaf failing because it
+    /// reads that one ("depends on #a.args.xs, which failed: …") folded in as
+    /// its readers, and each problem of another kind on its own. What a
+    /// problems list shows, and computed only when asked (`problems_revision`
+    /// says when to ask again). Skips what `problem_notes` skips.
+    pub fn problem_causes(&self) -> Vec<ProblemCause> {
+        let doc = Tree::of(&self.docs);
+        let shown_on = |n: NodeId| n.expanded_root().unwrap_or(n);
+        let mut causes: Vec<ProblemCause> = Vec::new();
+        let mut by_root: BTreeMap<String, usize> = BTreeMap::new();
+        let mut dependents: Vec<(String, NodeId)> = Vec::new();
+        for p in self.problems() {
+            if p.kind == "binding" && (expand::in_repeat_template(doc, p.node) || !doc.is_live(p.node)) {
+                continue;
+            }
+            if p.kind != "binding" {
+                causes.push(ProblemCause { kind: p.kind, node: p.node, shown: shown_on(p.node), leaf: None, message: p.message, readers: Vec::new() });
+                continue;
+            }
+            // `path: message`, the message naming its root input first when
+            // the failure came from upstream (graph.rs).
+            let (path, message) = p.message.split_once(": ").map_or((String::new(), p.message.clone()), |(a, b)| (a.to_owned(), b.to_owned()));
+            match message.strip_prefix("depends on ") {
+                Some(rest) => {
+                    let root = rest.split([',', ' ']).next().unwrap_or(rest).to_owned();
+                    dependents.push((root, p.node));
+                }
+                None => {
+                    let key = format!("{}.{path}", p.node);
+                    by_root.insert(key, causes.len());
+                    causes.push(ProblemCause { kind: "binding", node: p.node, shown: shown_on(p.node), leaf: Some(path), message, readers: Vec::new() });
+                }
+            }
+        }
+        for (root, node) in dependents {
+            match by_root.get(&root) {
+                Some(&i) => {
+                    let c = &mut causes[i];
+                    if node != c.node && !c.readers.contains(&node) {
+                        c.readers.push(node);
+                    }
+                }
+                // The root is not listed (a blueprint's, or a template's):
+                // the first reader stands for it.
+                None => {
+                    let message = self.reactive.errors.iter().find(|(l, _)| l.node == node).map_or_else(String::new, |(_, m)| m.clone());
+                    let why = message.split_once("which failed: ").map_or(message.as_str(), |(_, w)| w).to_owned();
+                    by_root.insert(root.clone(), causes.len());
+                    causes.push(ProblemCause { kind: "binding", node, shown: shown_on(node), leaf: Some(root), message: why, readers: Vec::new() });
+                }
+            }
+        }
+        causes.sort_by(|a, b| b.readers.len().cmp(&a.readers.len()).then(a.node.cmp(&b.node)));
+        causes
     }
 
     /// The nodes `cluster_problems_where` names, without writing its
@@ -3426,7 +3530,46 @@ impl StoreCore {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::STEPS, values, &[]);
             self.settle(SettleMode::Live { clusters: true });
         }
+        self.seed_accumulators();
         active
+    }
+
+    /// Give every accumulator learned of since the last step and not stepped
+    /// since its `initial` as its `value`, as a query has its placeholder
+    /// (query.rs): before, it read the facet's default, a plain 0, so a
+    /// reader expecting a series or a quantity failed, and on a paused page
+    /// (or in a definition, which never steps) the failure stood for good.
+    /// Once per accumulator; a paused one still does not step. Then the
+    /// failed leaves are pulled once, so an error computed from the 0 clears
+    /// even where nothing shows it (bounded by the errors standing).
+    fn seed_accumulators(&mut self) {
+        if self.unseeded_accs.is_empty() {
+            return;
+        }
+        let doc = Tree::of(&self.docs);
+        let pending: Vec<NodeId> = std::mem::take(&mut self.unseeded_accs).into_iter().filter(|&n| doc.is_live(n) && doc.has(n, FacetKind::Accumulate) && !self.steps.has_value(n)).collect();
+        if pending.is_empty() {
+            return;
+        }
+        let initial = |n: NodeId| Leaf { node: n, path: LeafPath { facet: FacetKind::Accumulate, field: "initial" } };
+        let inputs: BTreeSet<Leaf> = pending.iter().map(|&n| initial(n)).collect();
+        if self.reactive.need(Tree::of(&self.docs), &inputs) {
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        let mut set = BTreeMap::new();
+        for &n in &pending {
+            let v = self.reactive.read(Tree::of(&self.docs), initial(n)).unwrap_or(Value::Number(0.0));
+            set.extend(self.steps.seed(n, v));
+        }
+        if set.is_empty() {
+            return;
+        }
+        self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::STEPS, set, &[]);
+        self.settle(SettleMode::Live { clusters: true });
+        let failed: BTreeSet<Leaf> = self.reactive.errors.keys().copied().collect();
+        if !failed.is_empty() && self.reactive.need(Tree::of(&self.docs), &failed) {
+            self.settle(SettleMode::Live { clusters: true });
+        }
     }
 
     /// The accumulators, traces and queries that are part of `entity` (its
@@ -4040,6 +4183,7 @@ impl StoreCore {
             self.owner_index.trace_owner.keys().copied().collect(),
             self.owner_index.acc_owner.keys().copied().collect(),
         );
+        self.unseeded_accs.extend(self.owner_index.acc_owner.keys().copied());
         self.running_clips = self.owner_index.clip_targets.keys().copied().collect();
         self.recompute_animated();
         self.queries.touch(self.owner_index.live_queries.iter().copied());
@@ -4287,6 +4431,9 @@ impl StoreCore {
             }
         }
         for (n, o) in d.accs {
+            if o.is_some() {
+                self.unseeded_accs.insert(n);
+            }
             match o {
                 Some(o) if self.is_owner_active(o) => {
                     self.running_steps.1.insert(n);

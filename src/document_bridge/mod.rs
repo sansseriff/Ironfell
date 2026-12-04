@@ -39,6 +39,7 @@ pub use materialize::EMPTY_HALF;
 pub mod nest;
 mod panel_views;
 pub mod planes;
+pub mod problems;
 pub(crate) mod render;
 mod spatial;
 pub mod stats;
@@ -389,7 +390,7 @@ impl Plugin for DocumentPlugin {
                     liveness::compute_liveness.after(nest::collect_embed_views),
                 ),
             )
-            .add_systems(Last, (report_late_work, ui::publish));
+            .add_systems(Last, (report_late_work, problems::report_problems, ui::publish));
     }
 }
 
@@ -615,9 +616,6 @@ pub(crate) fn sync_document(
     }
     shaped.extend(moved.structure.iter().flatten().copied());
     structure |= moved.structural();
-    for (leaf, err) in &store.0.reactive().errors {
-        warn!("binding {leaf}: {err}");
-    }
     // A read reached more than four resting pages it could not predict
     // (`Store::catch_up_overruns`): what it read may be behind until shown.
     let overruns = store.0.catch_up_overruns();

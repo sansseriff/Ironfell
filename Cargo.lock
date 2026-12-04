@@ -4416,6 +4416,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "tracing-log",
  "transform-gizmo",
  "vello_common 0.3.0",
  "vello_gpu",

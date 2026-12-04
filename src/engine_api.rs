@@ -387,6 +387,54 @@ pub fn document_build_info(_app: &mut WorkerApp) -> String {
     .to_string()
 }
 
+/// Settings → Developer → Problems: what is wrong in the document, by cause
+/// (`Store::problem_causes`), each with the node to select, its name, the
+/// composition it is in, and the nodes failing because of it. Computed now,
+/// on request; the `problems` event says when to ask again.
+pub fn document_problems(app: &mut WorkerApp) -> String {
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else {
+        return serde_json::json!({"ok": false, "causes": []}).to_string();
+    };
+    let doc = store.0.tree();
+    let name = |n: iron_document::NodeId| doc.get::<iron_document::facet::Name>(n).and_then(|x| x.text.constant().and_then(|v| v.as_str().map(str::to_owned)));
+    let causes: Vec<serde_json::Value> = store
+        .0
+        .problem_causes()
+        .iter()
+        .map(|c| {
+            let (comp, select) = crate::document_bridge::problems::seen_at(doc, c.shown);
+            serde_json::json!({
+                "kind": c.kind,
+                "node": c.node.to_string(),
+                "shown": c.shown.to_string(),
+                "select": select.to_string(),
+                "name": name(c.shown),
+                "type": doc.live(c.shown).map(|n| n.ty.name()),
+                "composition": comp.map(|c| c.to_string()),
+                "composition_name": comp.and_then(name),
+                "leaf": c.leaf,
+                "message": c.message,
+                "readers": c.readers.len(),
+                "reader_nodes": c.readers.iter().take(50).map(|r| r.to_string()).collect::<Vec<_>>(),
+                "line": crate::document_bridge::problems::describe(c),
+            })
+        })
+        .collect();
+    serde_json::json!({"ok": true, "causes": causes}).to_string()
+}
+
+/// Settings → Developer → Log: the engine's warnings and errors after `since`
+/// (a line's `seq`; 0 for every line kept), `engine_log::read`.
+pub fn engine_log(_app: &mut WorkerApp, since: u64) -> String {
+    crate::engine_log::read(since).to_string()
+}
+
+/// Forget the engine log's lines (the Log's Clear).
+pub fn engine_log_clear(_app: &mut WorkerApp) -> String {
+    crate::engine_log::clear();
+    serde_json::json!({"ok": true}).to_string()
+}
+
 /// The FPS readout's data (a composition view's settings menu, "Show FPS"):
 /// every panel's render count so far (`view_rates`; the shell divides two
 /// readings' difference by their `t`s), the app's tick rate, and what draws.
@@ -1503,7 +1551,28 @@ pub fn document_inspect(app: &mut WorkerApp, node: String) -> String {
         .and_then(|r| app.world().get_resource::<crate::bevy_app::view_focus::ViewFocus>()?.views.iter().find(|(p, ..)| *p == r.panel).map(|(_, f, _)| f.clone()))
         .unwrap_or_else(|| iron_document::contexts::Focus { world: iron_document::composition::composition_of(doc, id), ..Default::default() });
     let sections = iron_document::contexts::Resolver::new(doc, store.0.contexts()).view_values(&focus).get(iron_document::contexts::Field::SECTIONS).to_owned();
-    serde_json::json!({"node": id.to_string(), "type": n.ty.name(), "name": name, "components": components, "addable": addable, "removable": removable, "component": component, "main": main, "port": port, "table": table, "constraints": constraints, "sections": sections.split_whitespace().collect::<Vec<_>>()}).to_string()
+    // What fails on this node or in its expansion, folded as the layers
+    // row's tooltip has it (`problem_notes`): a component instance's broken
+    // parts show on the instance.
+    // What fails on this node or because of it, by cause (as Settings →
+    // Problems lists them): a component instance's broken parts fold into
+    // the argument they read. A picture of an entity shows the entity's: a
+    // placed component's arguments, and so its failures, are on the entity.
+    let entity = iron_document::composition::figured_by(doc, id);
+    let problems: Vec<String> = store
+        .0
+        .problem_causes()
+        .into_iter()
+        .filter(|c| c.shown == id || Some(c.shown) == entity)
+        .map(|c| {
+            let at = c.leaf.clone().unwrap_or_else(|| c.kind.to_owned());
+            match c.readers.len() {
+                0 => format!("{at}: {}", c.message),
+                n => format!("{at}: {} ({n} more fail because they read it)", c.message),
+            }
+        })
+        .collect();
+    serde_json::json!({"node": id.to_string(), "type": n.ty.name(), "name": name, "components": components, "addable": addable, "removable": removable, "component": component, "main": main, "port": port, "table": table, "constraints": constraints, "problems": problems, "sections": sections.split_whitespace().collect::<Vec<_>>()}).to_string()
 }
 
 /// A part of a resizable component's picture, selected on its main

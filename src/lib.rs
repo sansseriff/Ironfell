@@ -81,6 +81,9 @@ pub struct WorkerApp {
     /// 手动包装事件需要
     pub window: Entity,
     pub scale_factor: f32,
+    /// Frames run so far: the first runs `Main` whole (its startup
+    /// schedules), later ones run its schedules one by one, timed.
+    frames: u64,
 }
 
 impl Deref for WorkerApp {
@@ -108,6 +111,7 @@ impl WorkerApp {
             app,
             window,
             scale_factor: 1.0,
+            frames: 0,
         }
     }
 
@@ -123,13 +127,35 @@ impl WorkerApp {
             crate::perf::end_frame(start);
             return;
         }
+        let first = self.frames == 0;
+        self.frames += 1;
+        if self.frames == 30 {
+            crate::perf::count_systems(&mut self.app);
+        }
         let subs = self.app.sub_apps_mut();
-        subs.main.run_default_schedule();
+        if first {
+            subs.main.run_default_schedule();
+        } else {
+            // What `Main::run_main` does after its first run, with each
+            // schedule timed (`perf::schedule`): the frame's fixed cost by
+            // schedule (handoff-render.md §3, finding 8).
+            subs.main.world_mut().resource_scope(|world, order: bevy::ecs::world::Mut<bevy::app::MainScheduleOrder>| {
+                for &label in &order.labels {
+                    let t = bevy::platform::time::Instant::now();
+                    let _ = world.try_run_schedule(label);
+                    crate::perf::schedule(label, t);
+                }
+            });
+        }
         let redraw = subs.main.world().get_resource::<RedrawNeeded>().is_none_or(|r| r.now);
         if redraw {
             for (_, sub) in subs.sub_apps.iter_mut() {
+                let t = bevy::platform::time::Instant::now();
                 sub.extract(subs.main.world_mut());
+                crate::perf::schedule_named("render: extract", t);
+                let t = bevy::platform::time::Instant::now();
                 sub.update();
+                crate::perf::schedule_named("render: update", t);
             }
         }
         subs.main.world_mut().clear_trackers();

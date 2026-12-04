@@ -143,6 +143,9 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bench-large-svg.txt` | ~1 min |
 | `vias-chat.ts` (replay of the 2026-12-01 vias chat, then drag and pan timings) | ~30 s (31 s, 2026-12-02) |
 | a short ad-hoc driver script (a few commands) | 20–40 s |
+| `perf-square.txt` (headless or `HEADED=1` on a monitor) | ~50 s (2026-12-03) |
+| `perf-square-demo.txt` | ~45 s (2026-12-03) |
+| ⏱ `PROFILE=wasm-bench build.sh` (`bun run wasm:fast`), cold in a fresh T3 worktree | ~5.5 min (5m 35s, 2026-12-03: the main checkout's cache is dev-opt, so every crate compiles) |
 | ⏱ `cargo test -p iron_document`, after a dependency change | a few minutes (not yet timed) |
 
 ## The composition grid, text edits under a pan, tokens (2026-11-11)
@@ -251,6 +254,33 @@ Expected (2026-11-21): `"open: Perf"`, `"drag: advance p50 0.49 ms, frame p50 2.
 `"playing: advance p50 3.21 ms over 90 frames, frame p50 4.71 ms"`, `"open: Lorenz"`,
 `"lorenz at rest: advance p50 1.77 max 6.11 ms, frame p50 4.61 max 10.53 ms"` (times
 vary), three `assertion passed` lines, `(no page errors)`.
+
+**The simplest animation's frame cost (2026-12-03, `plans/handoff-render.md` §11).**
+`perf-square.txt` makes one 80 × 80 square in an empty scope (`new=empty`) with a
+linear 2 s clip on its x, and prints one `m <label>` line per stretch (empty at rest,
+clock playing, square at rest, playing, selected, Main tab only): the worker's `frame`
+and phases, the page's rAF cadence, and `schedules` (each main-world schedule, the
+render sub-app's extract and update, and the render schedule's system sets, from
+`__iron.timings()`; `systems` there counts each schedule's systems). It writes three
+traces; `frame-trace.py` reads one per thread (busy ms/s, task and rAF distributions,
+rAF intervals over 1.5 × the median, when each worker tick ends after its rAF).
+`perf-square-demo.txt` puts the same square in a new tab of the full demo with the
+other tabs closed. Build with `bun run wasm:fast` first. Headless Chrome is always
+60 Hz, and at 60 Hz the worker runs slow between frames, so judge a high refresh rate
+on its display: `HEADED=1 CHROME_POS=x,y CHROME_WINDOW=w,h` opens a real window there
+(global top-left points; the ARZOPA 144 Hz monitor sat at `-1920,0`).
+
+```sh
+cd .claude/skills/run-iron
+HEADED=1 CHROME_POS=-1920,0 CHROME_WINDOW=1280,900 GPU=1 SIZE=1280x800@1 \
+  URL='http://localhost:5185/Ironfell/?gfx=webgpu' bun run drive.ts < perf-square.txt
+python3 frame-trace.py screenshots/sq-playing.trace.json
+```
+
+Expected at 144 Hz (2026-12-03): `square-playing` frame p50 ≈ 1.7 ms, p99 ≈ 3.4 ms,
+`fps` 144, and `frame-trace.py` reporting 0 rAF intervals over 1.5 × the median; the
+demo file plays at 135–140 fps until its standing binding errors stop being logged
+every sync (§11), and at 144 with `&bevy=nolog`.
 
 `idle.txt` places a laser that is not pulsing, a fiber, a meter and a plot, and counts
 what is drawn over 1.5 s of rest. `context.txt` defines a component whose template

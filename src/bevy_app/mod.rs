@@ -186,6 +186,7 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
         // The authored store and its projection into entities. Scene content
         // (the rects, the circle, the torus) comes from here as document nodes.
         DocumentPlugin,
+        crate::perf::PerfPlugin,
     ));
 
     // A command that fails (one on an entity despawned earlier in the frame,

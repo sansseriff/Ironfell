@@ -32,7 +32,10 @@ mkdirSync(SHOTS, { recursive: true });
 
 const browser: Browser = await chromium.launch({
   executablePath: CHROME,
-  headless: true,
+  // HEADED=1 opens a real window, on a real display's vsync (CHROME_POS=x,y in
+  // global points, top-left; CHROME_WINDOW=w,h), for frame pacing at that
+  // display's refresh rate (e.g. a 144 Hz monitor; headless runs at 60).
+  headless: !process.env.HEADED,
   // GPU=1 uses the machine's GPU (ANGLE on Metal) instead of SwiftShader,
   // for frame-time measurements; SwiftShader caps the app near 10 fps.
   // UNTHROTTLED=1 lifts vsync and the frame-rate limit, so frames per
@@ -42,6 +45,7 @@ const browser: Browser = await chromium.launch({
       ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--no-sandbox"]
       : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-sandbox"]),
     ...(process.env.UNTHROTTLED ? ["--disable-gpu-vsync", "--disable-frame-rate-limit"] : []),
+    ...(process.env.HEADED ? [`--window-position=${process.env.CHROME_POS ?? "0,0"}`, `--window-size=${process.env.CHROME_WINDOW ?? "1280,860"}`] : []),
   ],
 });
 // SIZE=2560x1440@2 sets the window and device scale (that one is 5K).

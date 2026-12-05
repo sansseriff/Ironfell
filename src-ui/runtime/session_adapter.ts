@@ -204,7 +204,7 @@ export class SessionAdapter {
           // behind the DOM, steady.
           this.frameHold = new FrameHold(hold, {
             limitMs: Number(params.get('holdCap')) || undefined, always: holdMode === 'always', adaptive: params.get('holdAdapt') !== '0',
-            workFirst: params.get('holdOrder') !== 'first', auto: holdMode === 'auto', mode: holdMode === 'late' ? 'late' : 'early', slackMs: params.has('holdSlack') ? Number(params.get('holdSlack')) : undefined,
+            workFirst: params.get('holdOrder') !== 'first', auto: holdMode === 'auto', mode: holdMode === 'late' ? 'late' : 'early', slackMs: params.has('holdSlack') ? Number(params.get('holdSlack')) : undefined, ceilingFrac: Number(params.get('holdCeilFrac')) || undefined, graceMs: params.has('holdGrace') ? Number(params.get('holdGrace')) : undefined,
           });
           this.frameHold.start();
         } else if (holdMode && holdMode !== 'off') {

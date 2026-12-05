@@ -792,9 +792,76 @@ Not changed, as the test did not show them: the learned limit stayed at its
 5.5 ms ceiling, the page's work after rAF ≤ 0.8 ms p90 (heavy layout
 included), and no misses right after switching to early.
 
-**Not covered:** a second display or another refresh rate (`SECOND_SCREEN=x,y`
-adds the scenario; the external display is in use, so not run), 120 Hz,
-real OS input (the test moves the pointer through CDP).
+**Not covered then:** a second display (covered in §6i), real OS input (the
+test moves the pointer through CDP).
+
+## 6i. A workout and a second display: transient misses are not a fallback (2026-12-04)
+
+The user's rule: an interaction that may cost a frame (switching tabs,
+typing in the chat, a window move) must not put the view in late mode for
+seconds; late mode is for a worker that cannot keep up. `frame-modes.ts`
+gained a `workout` (one session: composition tabs, fast tab switching,
+typing in the agent chat and straight back to the view, typing in the
+Lesson, the 3D view, a marquee, dragging a shape, wheel zoom, side panels, a
+live resize, focus away, a quick minimise, playback) and `screens` (the
+window moved to the 144 Hz 1× ARZOPA and back, while hovering, round trips,
+maximised there). Each step passes with no fallback, at most 250 ms of
+interaction time in late mode, and at most 15% of early frames out of sync
+(Vello a frame behind: the cost of staying early). `stats()` gained
+`interactionFrames`, `earlyFrames`, `maxLateRunMs`, `judged`, `outOfSync`,
+`missedBlamed`, `graceMisses`, `tickEstimateMs`, `timeouts`.
+
+Found and fixed, in order:
+
+1. **The page's after-work was sampled on the wrong frames.** Frames the
+   hold did not run on lay out after the callback, so a tab switch's layout
+   entered `after` and cut the cap for 30 frames: fast tab switching fell
+   back (2 s late). Now sampled only on frames where the hold forced layout,
+   and budgeted at p75, not p90 (one heavy paint every few frames had set
+   p90 at 3–4 ms; a cap of 1.5 ms followed).
+2. **Every miss after a hold lowered the limit by 1 ms.** Misses from typing
+   took the limit from 5.5 to 3.8 ms over a minute; held frames then timed
+   out and the marquee and wheel zoom fell back. A miss is now the hold's
+   only when the hold ran into the last millisecond before the limit; then
+   the limit drops 0.5 ms (scaled to the rate), and a hold near the limit
+   that made its frame raises it 0.1 ms. Two such misses lower the limit
+   rather than fall back; only at the floor do they fall back.
+3. **The window never moved.** Chrome opens maximised and a maximised window
+   clamps new bounds to its display (also the earlier `resize` scenario's);
+   the test now leaves the maximised state first and checks where the page
+   is (`screenX`, pixel ratio, rAF rate).
+4. **The rate estimate froze after a display change.** Intervals counted as
+   missed were left out of the median, so after moving from 144 to 60 Hz
+   every frame was a miss and the estimate stayed at 144 Hz (102% missed).
+   Now every interval under 100 ms counts, over the last 11.
+5. **The ceiling at 144 Hz.** Scaled from 60 Hz it was 2.3 ms; a 1× tick of
+   ~2.5 ms did not fit and early fell back. Measured at 144 Hz: a ceiling of
+   half a frame (3.5 ms) had no misses the hold caused, 0.7 of a frame
+   (4.9 ms) had some. The ceiling is now half the frame interval, at most
+   5.5 ms (unchanged at 60 Hz). A new display rate starts the limit over.
+6. **Disturbances.** A resize, the page showing again or a new display rate
+   now restart judging (settle frames, outcomes cleared), bump a shared
+   epoch so the worker restarts its tick estimate (`Int32 [4]`, the buffer
+   is 40 bytes), and start a 3 s grace in which early mode is not judged: a
+   maximised window's ticks ran ~3× longer for over a second. A new display
+   rate also clears the cooldown and returns a fallen-back interaction to
+   early at once.
+7. **A continuous interaction stayed late.** Early was retried only when an
+   interaction started, so a hover or drag that never paused 100 ms stayed
+   late for as long as it lasted. Now the cooldown's end switches back to
+   early mid-interaction (one skipped frame).
+8. **Bursts.** A maximised 144 Hz window loses ~12% of frames in bursts
+   while 88% make it; judging 20 of the last 40 frames (0.15 s) fell back on
+   one burst. Now 30 of the last 60, falling back above 25%.
+
+**Result:** 40 of 40 and 1 info (workout and screens twice more, 26 of 26):
+early 100% of interaction time in every step, out of sync 0–5% at 60 Hz and
+4–9% at 144 Hz, missed frames ≤ 2.9% (window moves), no miss blamed on the
+hold; the slow worker still falls back (91% out of sync in its brief early
+tries). Settings for experiments: `&holdSlack`, `&holdCeilFrac`,
+`&holdGrace`.
+
+**Not covered:** real OS input, 120 Hz ProMotion's variable rate, Windows.
 
 ## 7. Risks and open questions
 

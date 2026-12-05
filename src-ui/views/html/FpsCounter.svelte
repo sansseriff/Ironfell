@@ -38,7 +38,7 @@
     // Hovering here ends the interaction (no input for 100 ms), so a late
     // mode has usually become ahead by the time this opens: keep its reason.
     const lastLate = last && m !== "late" ? `Last late (${new Date(last.at).toLocaleTimeString()}): ${last.reason}` : "";
-    return [what, frameMode.reason, lastLate, n && m === "early" ? `Limit ${n.limit.toFixed(1)} ms · tick p90 ${n.tick.toFixed(1)} ms · page after p90 ${n.after.toFixed(1)} ms` : ""].filter(Boolean).join("\n");
+    return [what, frameMode.reason, lastLate, n && m === "early" ? `Limit ${n.limit.toFixed(1)} ms · tick p90 ${n.tick.toFixed(1)} ms · page after p75 ${n.after.toFixed(1)} ms` : ""].filter(Boolean).join("\n");
   });
   const detail = $derived.by(() => {
     const b = frameStats.build;

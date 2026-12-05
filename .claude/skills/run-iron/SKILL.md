@@ -131,7 +131,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2` (8 runs) | ~3 min |
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2`, worker+main × solo+panels+full (12 runs) | ~4 min |
 | `latency-trace.ts`, one 3 s traced measurement | ~30 s |
-| ⏱ `frame-modes.ts`, every scenario (headed Chrome, hands off) | ~3.5 min (216 s, 2026-12-04); `ONLY=fresh` ~12 s |
+| ⏱ `frame-modes.ts`, every scenario (headed Chrome, hands off, both displays) | ~6 min (352 s, 2026-12-04); `ONLY=workout` ~1.5 min, `ONLY=screens` ~45 s, `ONLY=fresh` ~12 s |
 | ⏱ `cargo build -p iron-native`, warm, after a `main.rs` edit (`dev-opt`) | ~1 min (58.7 s, 2026-11-05) |
 | `scripts/latency/build.sh` (Swift probe) | ~5 s |
 | ⏱ `cargo build -p iron-native` cold in a fresh worktree (`dev-opt`) | ~6 min (5m 43s, 2026-11-05) |
@@ -1903,16 +1903,27 @@ One headed Chrome profile is kept across scenarios: `fresh`, `reload`,
 `busy` (`?workerTickBusy=14`: early cannot work, expect late), `recover`,
 `busy-reopen`, `reopen` (close and relaunch the same profile), `tab`,
 `minimize`, `resize`, `typing` (keys in a text field start no interaction),
-`layout` (`?pageLayout=2-4`, reported only) and `incognito` (a new profile).
+`layout` (`?pageLayout=2-4`, reported only), `workout` (one session of
+ordinary use, each step judged: `hover`, `tabs`, `tabs-fast`, `chat-typing`,
+`chat-then-view`, `lesson-typing`, `3d-view`, `marquee`, `drag-shape`,
+`wheel-zoom`, `side-panels`, `resize-live`, `focus-away`, `minimize-quick`,
+`playback`), `screens` (moves the window to the other display found by
+`screens.swift` and back, hovering, round trips, maximised; it checks the
+page really moved: x, pixel ratio, rAF rate) and `incognito` (a new
+profile). A workout or screens step passes with no fallback, at most 250 ms
+of interaction in late mode and at most 15% of early frames out of sync;
+`STEPS=a,b` runs only those steps, `TRACE_MAX=1` (with `screens`) prints the
+hold's counts every 500 ms after maximising on the other display. The
+window opens maximised; `windowBounds` leaves that state before a move or
+resize, or Chrome clamps the bounds to the current display.
 Each hovers the 2D view in INTERACTIONS (6) interactions of INTERACT_MS
 (1500) and prints per interaction `E` (≥ 80% early), `e` or `L`, the early
 share, missed frames, fallbacks with their reasons, the hold's counts and,
 for frames judged without the worker's frame, ms since input. `good`
 scenarios pass at ≥ 85% early after the first interaction and ≤ 3% missed.
 `PARAMS=holdSlack=0` passes URL parameters to every load (that one restores
-the old prediction, which fails `fresh`); `SECOND_SCREEN=x,y` adds a move to
-another display (a different refresh rate if it has one). Expected (M5,
-built-in display): `15 passed, 0 failed, 1 info`. Results:
+the old prediction, which fails `fresh`; also `holdCeilFrac`, `holdGrace`). Expected (M5, built-in
+display plus a 144 Hz external display, 2026-12-04): `40 passed, 0 failed, 1 info`. Results:
 `.agents/frame-modes/<time>.json`.
 
 ## Run (human path)

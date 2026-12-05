@@ -510,11 +510,12 @@ the learned limit, misses (rAF intervals), and the page's own rAF cost.
    downgrade after misses mid-gesture, since staying is worse. Each switch is
    one repeated (early → late) or skipped (late → early) frame.
 4. **Back off retries.** After a downgrade, wait before trying early again:
-   2 s, then 4, 8, up to 60 s; reset after a minute of success.
-5. **Remember per device.** Keep the outcome (did early hold up, the learned
-   limit, tick p90) in local storage, keyed by backend, window size bucket
-   and render scale. A weak laptop starts late instead of failing its first
-   drag; a fast machine starts early. Retest when the key changes.
+   2 s, then 4, 8, up to 15 s; reset after 10 s of success (was up to 60 s,
+   reset after a minute, until 2026-12-04: §6h).
+5. ~~**Remember per device.**~~ Built (4g), then removed 2026-12-04 (§6h): a
+   remembered failure kept every later session late, whatever the machine's
+   load then, and cost more than the third of a second an interaction where
+   early fails takes to fall back. Nothing is remembered across page loads.
 
 ### Early mode: work, then wait (built 2026-11-06)
 
@@ -739,12 +740,61 @@ when the working tree differed), so it is plain what is running (added
 **Defaults.** `src-ui/runtime/session_adapter.ts`: `frameHold` is `auto`
 when the page is Chromium and cross-origin isolated (`bun run dev`, or
 the future backend's headers), otherwise off; `?frameHold=off|on|late|always`
-override. Per device: `localStorage['iron.frameModes.v1']`, keyed by canvas
-size (256 px buckets) and backend; two fallbacks in a row without a minute
-of early mode since start the next session late, retrying after a cooldown.
+override. Nothing is remembered across page loads (the per-device memory in
+`localStorage['iron.frameModes.v1']` was removed 2026-12-04, §6h).
 
 **Open.** Windows and other GPUs; 120 Hz; Safari and Firefox (frame modes
 stay off there, §6d); half rate; the ~20 ms tick case; the working wait.
+
+## 6h. Stuck in late mode: the prediction and the per-device memory (2026-12-04)
+
+**Symptom** (the user, in their own Chrome): late mode for whole sessions on
+an idle machine, early again in an incognito window; more often in a profile
+that already remembered settings. Typing in the Lesson or chat field flipped
+the readout ahead → late on every key.
+
+**Test.** `.claude/skills/run-iron/frame-modes.ts` (run-iron skill, "Frame
+modes across sessions"): headed Chrome with one profile kept across
+scenarios (fresh, reload, a slow worker `?workerTickBusy=14`, recovery after
+it, close and reopen, another tab, minimise, resize, typing in a text field,
+heavy layout, a new profile), hovering the 2D view in 1.5 s interactions,
+judging the share of interaction frames in early mode from
+`__frameHold.stats()` (`interactionFrames`, `earlyFrames`, `fallbacks`,
+`failSinceInput`). M5, built-in display, 60 Hz, `?demo`, WebGPU.
+
+**Before:** a fresh profile fell back twice in its first two interactions
+(16% early), which saved a streak of 2; every later load (reload, reopen,
+another tab, minimise, resize, after typing) then started late with a 16 s
+cooldown and stayed late (0% early). 6 of 13 passed.
+
+**Cause 1, the prediction.** A pointer move reaches the page just before
+rAF, so its tick starts at the vsync: start 0.1 ms, estimate (p75 of input
+ticks) 4.3 ms, cap 4.6 ms. The hold skipped every such frame (predicted end
+0.1 ms past the cap), and those frames counted against early mode. Held
+anyway, the worker's frame was out within the cap in 103 of 107 frames (hold
+p50 0.8 ms). The hold now waits when the predicted end is up to 2 ms past the
+cap (`slackMs`, `&holdSlack=ms`; scaled down above 60 Hz): it still gives up
+at the cap, so a wrong guess costs at most that spin.
+
+**Cause 2, the memory.** Two fallbacks without a minute of early mode were
+saved per canvas size and backend, and started every later session late for
+2·2^streak s (up to 60 s), during which interactions stayed late; the streak
+only reset after a minute of early mode. Removed: no per-device memory; the
+in-session cooldown is 2 s doubling to 15 s, reset after 10 s of early mode.
+
+**Typing.** Keys typed into a text field (input, textarea, contenteditable)
+no longer start an interaction.
+
+**After:** 15 of 15 (typing, 0 interactions from typing), early 100% in every
+scenario where early can work, missed frames ≤ 0.2%; with the slow worker
+early 14% (falls back in ~20 frames, retries after the cooldown), 0% missed.
+Not changed, as the test did not show them: the learned limit stayed at its
+5.5 ms ceiling, the page's work after rAF ≤ 0.8 ms p90 (heavy layout
+included), and no misses right after switching to early.
+
+**Not covered:** a second display or another refresh rate (`SECOND_SCREEN=x,y`
+adds the scenario; the external display is in use, so not run), 120 Hz,
+real OS input (the test moves the pointer through CDP).
 
 ## 7. Risks and open questions
 

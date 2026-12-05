@@ -8,16 +8,22 @@
  * read `powerState()` and the page's rAF rate with each result.
  */
 import { chromium, type BrowserContext } from 'playwright-core';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-export async function launchChrome(): Promise<{ context: BrowserContext; close: () => Promise<void> }> {
-  const dir = mkdtempSync(join(tmpdir(), 'iron-latency-chrome-'));
-  mkdirSync(join(dir, 'Default'), { recursive: true });
-  // performance_tuning.battery_saver_mode.state 0: Energy Saver off (not effective in testing; see above).
-  writeFileSync(join(dir, 'Default', 'Preferences'), JSON.stringify({ performance_tuning: { battery_saver_mode: { state: 0 } } }));
+/**
+ * `profile`: a profile folder to use and keep (frame-modes.ts reopens one to
+ * test what the page remembers); by default a temporary one, deleted on close.
+ */
+export async function launchChrome(profile?: string): Promise<{ context: BrowserContext; close: () => Promise<void> }> {
+  const dir = profile ?? mkdtempSync(join(tmpdir(), 'iron-latency-chrome-'));
+  if (!existsSync(join(dir, 'Default', 'Preferences'))) {
+    mkdirSync(join(dir, 'Default'), { recursive: true });
+    // performance_tuning.battery_saver_mode.state 0: Energy Saver off (not effective in testing; see above).
+    writeFileSync(join(dir, 'Default', 'Preferences'), JSON.stringify({ performance_tuning: { battery_saver_mode: { state: 0 } } }));
+  }
   // PLAIN_CHROME=1: without Playwright's default switches (field trials off,
   // automation, background throttling off, forced sRGB, …), closer to a
   // person's Chrome. Playwright still needs its debugging pipe.
@@ -35,7 +41,7 @@ export async function launchChrome(): Promise<{ context: BrowserContext; close: 
     context,
     close: async () => {
       await context.close();
-      rmSync(dir, { recursive: true, force: true });
+      if (!profile) rmSync(dir, { recursive: true, force: true });
     },
   };
 }

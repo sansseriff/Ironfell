@@ -117,6 +117,18 @@ export interface FrameHoldStats {
   missedAfterHold: number;
   /** Interactions the hold switched itself off in. */
   backoffs: number;
+  /** `auto`: frames during interactions, those in early mode, and missed ones (rAF interval over 1.5 frames). */
+  interactionFrames: number;
+  earlyFrames: number;
+  interactionMissed: number;
+  /** `auto`: interactions started, and fallbacks to late. */
+  interactions: number;
+  fallbacks: number;
+  /** `auto`: the next fallback's cooldown, and how long until early is tried again (ms; 0 when it may be). */
+  cooldownMs: number;
+  cooldownLeftMs: number;
+  /** Recent frames judged without the worker's frame: ms since the last input then. */
+  failSinceInput: number[];
   holdMs: { p50: number; p90: number; max: number; total: number };
   /** The learned limit (ms after vsync the page may commit by), now. */
   limitMs: number;
@@ -162,28 +174,8 @@ export interface FrameHoldOptions {
    * Phase 1–4 order (wait, then the page's work), for comparison.
    */
   workFirst?: boolean;
-  /**
-   * `auto`: what to remember this device's outcome under (backend and canvas
-   * size), so a machine where early mode keeps failing starts late (§6g, 4g).
-   */
-  profileKey?: string;
-}
-
-/** Remembered per device and canvas size (§6g, 4g), in local storage. */
-type Profile = { streak: number; limit: number; at: number };
-const PROFILES = 'iron.frameModes.v1';
-function loadProfile(key: string): Profile | null {
-  try { return (JSON.parse(localStorage.getItem(PROFILES) ?? '{}') as Record<string, Profile>)[key] ?? null; }
-  catch { return null; }
-}
-function saveProfile(key: string, profile: Profile): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(PROFILES) ?? '{}') as Record<string, Profile>;
-    all[key] = profile;
-    // Keep the 20 most recent sizes.
-    const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
-    localStorage.setItem(PROFILES, JSON.stringify(Object.fromEntries(keep)));
-  } catch { /* storage unavailable: nothing is remembered */ }
+  /** Hold even when the worker is predicted to finish up to this many ms past the cap (it may finish sooner; the hold still ends at the cap). */
+  slackMs?: number;
 }
 
 /** No input for this long ends an interaction (§3). */
@@ -196,6 +188,21 @@ const WARMUP = 20;
 const SETTLE = 8;
 /** Early mode ends when more than this share of them went out without the worker's frame. */
 const MAX_UNHELD = 0.2;
+/**
+ * After a fallback, early is tried again at the next interaction after the
+ * cooldown: 2 s, doubling per fallback up to COOLDOWN_MAX, back to 2 s after
+ * EARLY_RESET of early mode without one. Nothing is remembered across page
+ * loads: an interaction where early fails falls back within ~30 frames, while
+ * a remembered failure kept every later session late (2026-12-04,
+ * frame-modes.ts).
+ */
+const COOLDOWN_MIN = 2000, COOLDOWN_MAX = 15000, EARLY_RESET = 10000;
+
+/** A frame interval as a share of a 60 Hz frame, at most 1: allowances shrink at higher rates. */
+const interval60 = (interval: number) => Math.min(1, interval / (1000 / 60));
+
+const isEditable = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'color', 'file'].includes(t.type)));
 
 const quantile = (v: number[], p: number) => {
   if (!v.length) return 0;
@@ -234,9 +241,11 @@ export class FrameHold {
   private readonly ceiling: number;
   private readonly always: boolean;
   private readonly adaptive: boolean;
-  private counts = { frames: 0, pending: 0, held: 0, released: 0, timedOut: 0, skipped: 0, noRoom: 0, disarmed: 0, backedOff: 0, missed: 0, missedAfterHold: 0, backoffs: 0 };
+  private counts = { frames: 0, pending: 0, held: 0, released: 0, timedOut: 0, skipped: 0, noRoom: 0, disarmed: 0, backedOff: 0, missed: 0, missedAfterHold: 0, backoffs: 0, interactionFrames: 0, earlyFrames: 0, interactionMissed: 0, interactions: 0, fallbacks: 0 };
   private readonly channel = new MessageChannel();
-  private readonly onInput = () => {
+  private readonly onInput = (e: Event) => {
+    // Typing in a text field is not input to the canvas.
+    if (e.type === 'keydown' && isEditable(e.target)) return;
     const now = performance.now();
     const starting = now - this.lastInput > QUIET_MS;
     this.lastInput = now;
@@ -247,7 +256,7 @@ export class FrameHold {
   private interacting = false;
   /** Late until then, after early failed. */
   private fallbackUntil = 0;
-  private cooldownMs = 2000;
+  private cooldownMs = COOLDOWN_MIN;
   private fallbackReason = '';
   /** Time in early mode since the last fallback (ms). */
   private earlyMs = 0;
@@ -257,14 +266,14 @@ export class FrameHold {
   private unheldSeq: number | null = null;
   /** Early-mode frames still to skip before judging (SETTLE). */
   private settling = 0;
-  /** Fallbacks in a row without a minute of early mode since (remembered). */
-  private streak = 0;
   /** Recent mode changes (`auto`), for stats: time (ms), mode, why. */
   private events: string[] = [];
   /** Recent skipped frames' prediction (ms after vsync), for stats. */
   private skips: string[] = [];
-  private readonly profileKey: string | null;
+  /** Frames judged without the worker's frame: ms since the last input event, for stats. */
+  private failSinceInput: number[] = [];
   private readonly workFirst: boolean;
+  private readonly slack: number;
   private frameCallback: ((vsync: number) => void) | null = null;
   private running = false;
   /** Work first: between the forced layout and the frame going out (the guard's window). */
@@ -278,6 +287,12 @@ export class FrameHold {
     this.f64 = floats(buffer);
     Atomics.store(this.i32, MODE, options.mode === 'late' ? LATE : EARLY);
     this.workFirst = options.workFirst ?? true;
+    // The prediction (a high percentile of recent ticks) overstates most
+    // ticks: skipping every frame it put just past the cap made early mode
+    // fail on a fresh profile, while holding those frames got the worker's
+    // frame in 103 of 107 (2026-12-04, frame-modes.ts). Holding costs at most
+    // a spin to the cap.
+    this.slack = options.slackMs ?? 2;
     // Work first leaves only paint and commit after the hold (~0.5 ms
     // measured), so the starting limit can sit nearer Chrome's (~6 ms):
     // 5.5 ms kept the DOM unchanged with no missed frames (2026-11-06, §6g).
@@ -287,22 +302,7 @@ export class FrameHold {
     this.always = options.always ?? false;
     this.adaptive = options.adaptive ?? true;
     this.auto = options.auto ?? false;
-    this.profileKey = this.auto ? options.profileKey ?? null : null;
-    if (this.auto) {
-      Atomics.store(this.i32, MODE, LATE);
-      // A device where early mode failed the last times starts late, and
-      // retries after the cooldown those failures earned.
-      const profile = this.profileKey ? loadProfile(this.profileKey) : null;
-      if (profile) {
-        this.streak = profile.streak;
-        if (profile.limit > 0) this.limit = profile.limit;
-        if (this.streak >= 2) {
-          this.cooldownMs = Math.min(60000, 2000 * 2 ** this.streak);
-          this.fallbackUntil = performance.now() + this.cooldownMs;
-          this.fallbackReason = 'early mode failed on this device before';
-        }
-      }
-    }
+    if (this.auto) Atomics.store(this.i32, MODE, LATE);
     // The page's work after this callback: from posting at its end to the
     // next task, which runs once the frame's rendering steps are done.
     this.channel.port1.onmessage = (e: MessageEvent<number>) => {
@@ -381,6 +381,7 @@ export class FrameHold {
   /** An interaction starts (`auto`): early unless early failed recently. */
   private interactionStart(now: number): void {
     this.interacting = true;
+    this.counts.interactions++;
     this.outcomes = [];
     if (now >= this.fallbackUntil) {
       this.settling = SETTLE;
@@ -396,17 +397,12 @@ export class FrameHold {
   private fallBack(now: number, reason: string): void {
     this.events.push(`${now.toFixed(0)} late: ${reason}; outcomes ${this.outcomes.map((x) => (x ? '+' : '-')).join('')}`);
     this.mode = 'late';
+    this.counts.fallbacks++;
     this.fallbackReason = reason;
     this.fallbackUntil = now + this.cooldownMs;
-    this.cooldownMs = Math.min(60000, this.cooldownMs * 2);
+    this.cooldownMs = Math.min(COOLDOWN_MAX, this.cooldownMs * 2);
     this.earlyMs = 0;
-    this.streak++;
-    this.remember();
     this.publish(reason);
-  }
-
-  private remember(): void {
-    if (this.profileKey) saveProfile(this.profileKey, { streak: this.streak, limit: this.limit, at: Date.now() });
   }
 
   /** What the readout shows (§6g): ahead between interactions, half when the worker draws every second vsync. */
@@ -440,6 +436,7 @@ export class FrameHold {
       const missed = dt > 1.5 * interval;
       if (!missed) { this.intervals.push(dt); if (this.intervals.length > 30) this.intervals.shift(); }
       if (missed) this.counts.missed++;
+      if (missed && this.interacting) this.counts.interactionMissed++;
       if (this.lastHeld && this.adaptive) {
         if (missed) {
           this.counts.missedAfterHold++;
@@ -466,9 +463,13 @@ export class FrameHold {
       // Half rate is the worker's call; follow it (and the first frame's state).
       const shown = this.status();
       if (shown !== frameMode.mode) this.publish(this.mode === 'early' ? '' : this.fallbackReason);
+      if (this.interacting) {
+        this.counts.interactionFrames++;
+        if (this.mode === 'early') this.counts.earlyFrames++;
+      }
       if (this.interacting && this.mode === 'early') {
         this.earlyMs += interval;
-        if (this.earlyMs > 60000 && (this.cooldownMs !== 2000 || this.streak !== 0)) { this.cooldownMs = 2000; this.streak = 0; this.remember(); }
+        if (this.earlyMs > EARLY_RESET) this.cooldownMs = COOLDOWN_MIN;
         if (this.backedOff) { this.fallBack(now, 'two late frames in this interaction'); }
       }
     }
@@ -494,6 +495,7 @@ export class FrameHold {
   /** Early mode (`auto`): this frame carried the worker's frame, or not; fall back when too many did not. */
   private judge(now: number, ok: boolean): void {
     if (this.settling > 0) { this.settling--; return; }
+    if (!ok) { this.failSinceInput.push(Math.round(now - this.lastInput)); if (this.failSinceInput.length > 40) this.failSinceInput.shift(); }
     this.outcomes.push(ok);
     if (this.outcomes.length > WINDOW) this.outcomes.shift();
     const missed = this.outcomes.filter((x) => !x).length;
@@ -523,7 +525,7 @@ export class FrameHold {
     // Hold only when the worker can finish within the cap (§2, step 3).
     const start = this.f64[START] - performance.timeOrigin;
     const predicted = start + (this.f64[ESTIMATE] || 0) + 0.3;
-    if (predicted > cap) {
+    if (predicted > cap + this.slack * interval60(this.interval())) {
       this.counts.skipped++;
       this.skips.push(`start ${(start - vsync).toFixed(1)} est ${(this.f64[ESTIMATE] || 0).toFixed(1)} cap ${(cap - vsync).toFixed(1)}`);
       if (this.skips.length > 12) this.skips.shift();
@@ -554,6 +556,9 @@ export class FrameHold {
       lateWrites: this.lateWrites,
       workFirst: this.workFirst,
       skips: this.skips.slice(),
+      failSinceInput: this.failSinceInput.slice(),
+      cooldownMs: this.cooldownMs,
+      cooldownLeftMs: Math.max(0, Math.round(this.fallbackUntil - performance.now())),
     };
   }
 

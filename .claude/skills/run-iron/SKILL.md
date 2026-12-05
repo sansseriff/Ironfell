@@ -131,6 +131,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2` (8 runs) | ~3 min |
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2`, worker+main × solo+panels+full (12 runs) | ~4 min |
 | `latency-trace.ts`, one 3 s traced measurement | ~30 s |
+| ⏱ `frame-modes.ts`, every scenario (headed Chrome, hands off) | ~3.5 min (216 s, 2026-12-04); `ONLY=fresh` ~12 s |
 | ⏱ `cargo build -p iron-native`, warm, after a `main.rs` edit (`dev-opt`) | ~1 min (58.7 s, 2026-11-05) |
 | `scripts/latency/build.sh` (Swift probe) | ~5 s |
 | ⏱ `cargo build -p iron-native` cold in a fresh worktree (`dev-opt`) | ~6 min (5m 43s, 2026-11-05) |
@@ -1883,6 +1884,36 @@ Bevy; `build-renderer-probe.sh` writes only `.agents/render-perf/vello-probe`,
 leaving served Iron artifacts unchanged. No custom bitmap cache exists. These
 controls omit the editor/document/Bevy; synchronous submission and rAF cadence
 are not full-frame GPU latency or proof of every presented frame.
+
+## Frame modes across sessions (2026-12-04)
+
+`frame-modes.ts` checks that the worker canvas stays in early mode wherever
+early can work, falls back to late only when it cannot, and returns to early
+afterwards, whatever the browser remembers (plans/rendering/worker-frame-hold.md
+§6h). It needs a cross-origin isolated server; serve the checkout on its own
+port so the user's :5173 stays up:
+
+```sh
+bunx vite --port 5185 --strictPort &          # from the repo root
+cd .claude/skills/run-iron && bun run frame-modes.ts    # ⏱ ~3.5 min, hands off
+ONLY=fresh,busy,recover bun run frame-modes.ts         # a subset
+```
+
+One headed Chrome profile is kept across scenarios: `fresh`, `reload`,
+`busy` (`?workerTickBusy=14`: early cannot work, expect late), `recover`,
+`busy-reopen`, `reopen` (close and relaunch the same profile), `tab`,
+`minimize`, `resize`, `typing` (keys in a text field start no interaction),
+`layout` (`?pageLayout=2-4`, reported only) and `incognito` (a new profile).
+Each hovers the 2D view in INTERACTIONS (6) interactions of INTERACT_MS
+(1500) and prints per interaction `E` (≥ 80% early), `e` or `L`, the early
+share, missed frames, fallbacks with their reasons, the hold's counts and,
+for frames judged without the worker's frame, ms since input. `good`
+scenarios pass at ≥ 85% early after the first interaction and ≤ 3% missed.
+`PARAMS=holdSlack=0` passes URL parameters to every load (that one restores
+the old prediction, which fails `fresh`); `SECOND_SCREEN=x,y` adds a move to
+another display (a different refresh rate if it has one). Expected (M5,
+built-in display): `15 passed, 0 failed, 1 info`. Results:
+`.agents/frame-modes/<time>.json`.
 
 ## Run (human path)
 

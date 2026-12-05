@@ -11,6 +11,8 @@
  * - `off`: no frame modes; `reason` says why (not cross-origin isolated, not
  *   Chromium, the main-thread runtime, or `?frameHold=off`).
  */
+import type { FrameGraphSource } from './frame_log';
+
 export type FrameModeName = 'off' | 'early' | 'late' | 'half' | 'ahead';
 
 class FrameMode {
@@ -21,6 +23,13 @@ class FrameMode {
   since = $state(0);
   /** Early-mode numbers for the tooltip: learned limit, tick p90, page's later work p90 (ms). */
   numbers: { limit: number; tick: number; after: number } | null = $state(null);
+  /**
+   * The FPS readout's graphs (FrameModeGraph.svelte), called at the start of
+   * every frame of the page's rAF with the controller's log. Not reactive.
+   */
+  readonly graphs = new Set<(source: FrameGraphSource) => void>();
+  /** The view whose readout shows the graph (developer mode, the readout's chart button); null: closed. */
+  graphPanel: string | null = $state(null);
   /**
    * Why the mode was last late, and when (wall clock), kept after it changes:
    * hovering the readout ends the interaction, which switches it to ahead.

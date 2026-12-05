@@ -8,6 +8,8 @@
   import { frameStats } from "../../runtime/frame_stats.svelte";
   import { frameMode } from "../../runtime/frame_mode.svelte";
   import { settings } from "../../runtime/settings.svelte";
+  import ChartColumn from "@lucide/svelte/icons/chart-column";
+  import FrameModeGraph from "./FrameModeGraph.svelte";
 
   let { panel }: { panel: string } = $props();
 
@@ -38,8 +40,13 @@
     // Hovering here ends the interaction (no input for 100 ms), so a late
     // mode has usually become ahead by the time this opens: keep its reason.
     const lastLate = last && m !== "late" ? `Last late (${new Date(last.at).toLocaleTimeString()}): ${last.reason}` : "";
-    return [what, frameMode.reason, lastLate, n && m === "early" ? `Limit ${n.limit.toFixed(1)} ms · tick p90 ${n.tick.toFixed(1)} ms · page after p75 ${n.after.toFixed(1)} ms` : ""].filter(Boolean).join("\n");
+    return [what, frameMode.reason, lastLate, n && m === "early" ? `Limit ${n.limit.toFixed(1)} ms · tick p75 ${n.tick.toFixed(1)} ms · page after p75 ${n.after.toFixed(1)} ms` : ""].filter(Boolean).join("\n");
   });
+  // Developer mode: the frame modes' timeline above the readout (FrameModeGraph).
+  const graphOpen = $derived(settings.developer && frameMode.graphPanel === panel);
+  function toggleGraph(): void {
+    frameMode.graphPanel = frameMode.graphPanel === panel ? null : panel;
+  }
   const detail = $derived.by(() => {
     const b = frameStats.build;
     const lines = [
@@ -65,6 +72,11 @@
           <span class="value">{fps === undefined ? "–" : fps.toFixed(0)}</span>
           <span class="unit">fps</span>
           {#if modeLabel}<span class="mode" class:warn={modeLabel === "late" || modeLabel === "half"} class:off={modeLabel === "off"} data-frame-mode={modeLabel}>{modeLabel}</span>{/if}
+          {#if settings.developer && frameMode.mode !== "off"}
+            <button type="button" class="graph-toggle" class:on={graphOpen} aria-label={graphOpen ? "Hide the frame timeline" : "Show the frame timeline"} aria-pressed={graphOpen} data-frame-graph-toggle onclick={toggleGraph}>
+              <ChartColumn size={13} strokeWidth={2} />
+            </button>
+          {/if}
         </div>
       {/snippet}
     </Tooltip.Trigger>
@@ -73,6 +85,7 @@
     </Tooltip.Portal>
   </Tooltip.Root>
 </Tooltip.Provider>
+{#if graphOpen}<FrameModeGraph />{/if}
 
 <style>
   .fps {
@@ -113,6 +126,30 @@
   .mode.warn {
     color: var(--warning);
     font-weight: 600;
+  }
+  .graph-toggle {
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
+    margin: -2px -3px -2px 2px;
+    padding: 2px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+  .graph-toggle:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .graph-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .graph-toggle.on {
+    background: var(--active);
+    color: var(--fg);
   }
   .mode.off {
     color: var(--fg-faint);

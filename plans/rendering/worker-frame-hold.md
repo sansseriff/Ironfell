@@ -863,6 +863,49 @@ tries). Settings for experiments: `&holdSlack`, `&holdCeilFrac`,
 
 **Not covered:** real OS input, 120 Hz ProMotion's variable rate, Windows.
 
+## 6j. The frame timeline in the FPS readout (2026-12-04)
+
+In developer mode the FPS readout has a chart button that opens a timeline
+above it (`FrameModeGraph.svelte`): one column per page frame, the last 240,
+newest at the right.
+
+![The frame timeline over a hover in the demo](frame-timeline.png)
+
+- **Bars:** the worker's tick for that frame, from its start to its end, on
+  an axis from one frame before the vsync to one after (a tick started by
+  pointer motion often runs before the vsync it is shown at). Grey: its
+  frame made the page's frame (out already, or held for); red: the page's
+  frame went out without it (Vello a frame behind); amber: late mode
+  (behind on purpose); faint: not held.
+- **Line:** the hold's cap, where the page held.
+- **Strip beneath:** the mode (early green, late amber, ahead blue, half
+  red). A tinted background marks the grace after a disturbance; red ticks
+  above the graph, page frames that missed their vsync.
+- **Marks:** a line where the mode changed or a disturbance happened, with
+  the latest reason.
+- **Text:** the mode, rate, tick estimate (p75), the page's after-work
+  budget, the limit; then the cooldown ("early again in 1.4 s" and the
+  reason), the grace left, or the share of early frames a frame behind.
+
+**How.** FrameHold already measured all of it each frame and kept only
+counters and percentiles; it now also keeps the last 512 frames in a ring
+of typed arrays (`frame_log.ts`, a few stores a frame), and the worker shares
+each tick's length (`Float64 [2]`, the buffer is 48 bytes). The graph is a
+2D canvas on the page, redrawn whole every frame at the start of FrameHold's
+rAF callback (before the page's layout and the hold, so its cost is the
+page's own work), batched into a few paths per colour. It is not drawn by
+Vello: in the worker's scene it would go late with the view, stall with the
+worker, and make the view render every frame.
+
+**Does showing it change what it shows?** `GRAPH=1 frame-modes.ts`
+(`fresh`, `reload`, `workout`, `screens`) with the timeline open against
+closed: 28 of 28 both; early frames out of sync 0–4% vs 0–3% at 60 Hz and
+5–12% vs 5–11% at 144 Hz, missed page frames 0–3.4% vs 0–2.9%, no
+fallbacks either way. Its drawing is 0.15–0.26 ms a frame (p50), 0.3–0.5 ms
+p90; the page's after-work p90 rose in `fresh` (0.58 → 1.13 ms). Within
+the noise of the runs, but not free: if it shows later, draw the text at a
+lower rate or the bars as an oscilloscope sweep.
+
 ## 7. Risks and open questions
 
 - **A late frame for the whole page.** Overrunning Chrome's limit makes the

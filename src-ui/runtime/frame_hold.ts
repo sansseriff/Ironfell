@@ -26,17 +26,19 @@
  *     estimate over
  *   Float64 [0] tick start (worker; ms, performance.timeOrigin + now(), a shared clock)
  *   Float64 [1] tick estimate (worker; ms): a high percentile of recent ticks
+ *   Float64 [2] the last tick's length (worker; ms), for the FPS readout's graph
  */
-export const HOLD_BYTES = 40;
+export const HOLD_BYTES = 48;
 export const IDLE = 0, TICKING = 1, SENT = 2;
 export const FREE = 0, EARLY = 1, LATE = 2;
 const STATE = 0, SEQ = 1, MODE = 2, HALF = 3, EPOCH = 4;
-const START = 0, ESTIMATE = 1;
+const START = 0, ESTIMATE = 1, TICK_MS = 2;
 const ints = (b: SharedArrayBuffer) => new Int32Array(b, 0, 5);
-const floats = (b: SharedArrayBuffer) => new Float64Array(b, 24, 2);
+const floats = (b: SharedArrayBuffer) => new Float64Array(b, 24, 3);
 const clock = () => performance.timeOrigin + performance.now();
 import { flushSync } from 'svelte';
 import { frameMode } from './frame_mode.svelte';
+import { FrameLog, Outcome, Mode, MISSED, INTERACTING, GRACE, SETTLING, TICK_RUNNING, type FrameGraphSource } from './frame_log';
 
 /** The worker's side: mark a tick running, then sent; read the mode. */
 export class FrameHoldWriter {
@@ -62,6 +64,7 @@ export class FrameHoldWriter {
    * ran longer (measured 2026-11-06, §6g).
    */
   measured(ms: number, input = true): void {
+    this.f64[TICK_MS] = ms;
     // Leaving late mode starts a new estimate, after the first few ticks
     // (those can run long while the canvas settles back).
     const late = this.late();
@@ -145,6 +148,8 @@ export interface FrameHoldStats {
   cooldownLeftMs: number;
   /** The worker's tick estimate now (ms; 0 while it has none). */
   tickEstimateMs: number;
+  /** The FPS readout's graph: its drawing per frame over the last 240 frames (ms), while open. */
+  graphMs: { p50: number; p90: number; max: number } | null;
   /** Recent frames judged without the worker's frame: ms since the last input then. */
   failSinceInput: number[];
   holdMs: { p50: number; p90: number; max: number; total: number };
@@ -285,6 +290,24 @@ export class FrameHold {
   private readonly adaptive: boolean;
   private counts = { frames: 0, pending: 0, held: 0, released: 0, timedOut: 0, skipped: 0, noRoom: 0, disarmed: 0, backedOff: 0, missed: 0, missedAfterHold: 0, missedBlamed: 0, graceMisses: 0, judged: 0, outOfSync: 0, backoffs: 0, interactionFrames: 0, earlyFrames: 0, interactionMissed: 0, interactions: 0, fallbacks: 0, maxLateRunMs: 0 };
   private readonly channel = new MessageChannel();
+  /** The last frames, for the FPS readout's graph (frame_log.ts). */
+  readonly log = new FrameLog();
+  /** This frame's index in the log, and the worker's sequence when it went unheld (its verdict comes after the frame). */
+  private cur = 0;
+  private logUnheld: number | null = null;
+  /** The graph's drawing per frame (ms), for stats. */
+  private graphTimes: number[] = [];
+  private readonly source: FrameGraphSource = {
+    log: this.log,
+    cooldownLeftMs: () => this.mode === 'late' && this.fallbackUntil > 0 ? Math.max(0, this.fallbackUntil - performance.now()) : 0,
+    graceLeftMs: () => Math.max(0, this.graceUntil - performance.now()),
+    fallbackReason: () => this.fallbackReason,
+    numbers: () => {
+      const interval = this.interval();
+      const ceiling = this.ceilingFrac > 0 ? Math.min(this.ceiling, this.ceilingFrac * interval) : this.ceiling;
+      return { estimate: this.f64[ESTIMATE] || 0, after: quantile(this.after, AFTER_Q), limit: Math.min(this.limit, ceiling), interval };
+    },
+  };
   private readonly onInput = (e: Event) => {
     // Typing in a text field is not input to the canvas.
     if (e.type === 'keydown' && isEditable(e.target)) return;
@@ -380,6 +403,7 @@ export class FrameHold {
       if (this.workFirst && this.running && this.frameCallback) this.raf = requestAnimationFrame(this.frameCallback);
       // A frame the hold did not wait for still carries the worker's frame if
       // that was sent before the page's frame went out (this task runs after).
+      this.finishLog();
       if (this.unheldSeq !== null) {
         const sent = Atomics.load(this.i32, SEQ) !== this.unheldSeq;
         this.unheldSeq = null;
@@ -396,6 +420,14 @@ export class FrameHold {
     document.addEventListener('visibilitychange', this.onVisibility);
     const frame = (vsync: number) => {
       this.laidOut = false;
+      // The graph draws the frames so far before this frame's work and hold,
+      // so its cost is the page's work, not added after the hold.
+      if (frameMode.graphs.size) {
+        const t0 = performance.now();
+        for (const draw of frameMode.graphs) draw(this.source);
+        this.graphTimes.push(performance.now() - t0);
+        if (this.graphTimes.length > 240) this.graphTimes.shift();
+      }
       this.frame(vsync);
       this.laidOutSent = this.laidOut;
       this.channel.port2.postMessage(performance.now());
@@ -459,6 +491,7 @@ export class FrameHold {
       this.settling = SETTLE;
       this.mode = 'early';
       this.events.push(`${now.toFixed(0)} early`);
+      this.log.mark('early', 'early');
       this.publish('');
     } else {
       this.publish(`${this.fallbackReason}; early again in ${Math.ceil((this.fallbackUntil - now) / 1000)} s`);
@@ -467,6 +500,7 @@ export class FrameHold {
 
   /** Early failed this interaction (`auto`): late now, early again after the cooldown. */
   private fallBack(now: number, reason: string): void {
+    this.log.mark('late', reason);
     this.events.push(`${now.toFixed(0)} late: ${reason}; outcomes ${this.outcomes.map((x) => (x ? '+' : '-')).join('')}`);
     this.mode = 'late';
     this.counts.fallbacks++;
@@ -520,10 +554,11 @@ export class FrameHold {
       this.fallbackUntil = 0;
       this.cooldownMs = COOLDOWN_MIN;
       // Fallen back on the other display: early again now, not at the next interaction.
-      if (this.auto && this.interacting && this.mode === 'late') { this.mode = 'early'; this.events.push(`${now.toFixed(0)} early (display changed)`); this.publish(''); }
+      if (this.auto && this.interacting && this.mode === 'late') { this.mode = 'early'; this.events.push(`${now.toFixed(0)} early (display changed)`); this.log.mark('early', 'early (display changed)'); this.publish(''); }
     }
     if (this.events.at(-1)?.endsWith(why)) return;
     this.events.push(`${now.toFixed(0)} disturbed: ${why}`);
+    this.log.mark('disturbed', why);
     if (this.events.length > 40) this.events.shift();
   }
   private readonly onResize = () => this.disturb(performance.now(), 'resize');
@@ -542,9 +577,12 @@ export class FrameHold {
     }
     const ceiling = this.ceilingFrac > 0 ? Math.min(this.ceiling, this.ceilingFrac * interval) : Math.min(this.ceiling, this.ceiling * interval / (1000 / 60));
     const floor = Math.min(this.floor, this.floor * interval / (1000 / 60));
+    const i = this.cur = this.log.begin(vsync, Number.isNaN(this.lastVsync) ? NaN : vsync - this.lastVsync);
+    this.logUnheld = null;
     if (!Number.isNaN(this.lastVsync)) {
       const dt = vsync - this.lastVsync;
       const missed = dt > 1.5 * interval;
+      if (missed) this.log.flags[i] |= MISSED;
       // Every interval counts toward the rate (a median shrugs off misses):
       // keeping only unmissed ones froze it at 144 Hz after the window moved
       // to a 60 Hz display, where every frame then counted as missed
@@ -599,6 +637,7 @@ export class FrameHold {
         this.outcomes = [];
         this.mode = 'early';
         this.events.push(`${now.toFixed(0)} early (cooldown over)`);
+        this.log.mark('early', 'early (cooldown over)');
         this.publish('');
       }
       if (this.interacting) {
@@ -619,21 +658,51 @@ export class FrameHold {
       }
     }
 
-    if (Atomics.load(this.i32, MODE) === LATE) return;
+    const shownNow = this.status();
+    this.log.mode[i] = shownNow === 'early' ? Mode.Early : shownNow === 'late' ? Mode.Late : shownNow === 'half' ? Mode.Half : Mode.Ahead;
+    this.log.limit[i] = Math.min(this.limit, ceiling);
+    this.log.flags[i] |= (this.interacting ? INTERACTING : 0) | (now < this.graceUntil ? GRACE : 0) | (this.settling > 0 ? SETTLING : 0);
+
+    if (Atomics.load(this.i32, MODE) === LATE) { this.log.outcome[i] = Outcome.Late; return; }
     if (Atomics.load(this.i32, STATE) !== TICKING) {
       // The worker's frame is already out (or there is none): this frame is fine.
+      this.log.outcome[i] = Outcome.Out;
       if (this.auto && this.interacting) this.judge(now, true);
       return;
     }
     this.counts.pending++;
     // Armed while input is recent: hover, drag, wheel, keys (§3).
-    if (!this.always && quiet) { this.counts.disarmed++; return; }
-    if (this.backedOff) { this.counts.backedOff++; return; }
+    if (!this.always && quiet) { this.counts.disarmed++; this.log.outcome[i] = Outcome.Quiet; return; }
     const seq = Atomics.load(this.i32, SEQ);
+    if (this.backedOff) { this.counts.backedOff++; this.logUnheld = seq; return; }
     const held = this.hold(now, vsync, ceiling);
+    this.log.outcome[i] = held ? Outcome.Held : Outcome.Miss;
+    // Not held through (timed out, skipped, no room): it still carried the
+    // worker's frame if that went out first; known after the frame.
+    if (!held) this.logUnheld = seq;
     if (this.auto && this.interacting) {
       if (held) this.judge(now, true);
       else this.unheldSeq = seq;
+    }
+  }
+
+  /**
+   * After the page's frame went out: the worker tick that frame showed (or
+   * was for), and whether an unheld frame still carried the worker's frame.
+   */
+  private finishLog(): void {
+    const i = this.cur, log = this.log;
+    const vsync = log.vsync[i];
+    const interval = log.interval[i] || this.interval();
+    const start = this.f64[START] - performance.timeOrigin - vsync;
+    if (start > -interval && start < interval) {
+      log.tickStart[i] = start;
+      if (Atomics.load(this.i32, STATE) === TICKING) { log.tickMs[i] = performance.now() - vsync - start; log.flags[i] |= TICK_RUNNING; }
+      else log.tickMs[i] = this.f64[TICK_MS];
+    } else if (log.outcome[i] === Outcome.Out) log.outcome[i] = Outcome.None;
+    if (this.logUnheld !== null) {
+      log.outcome[i] = Atomics.load(this.i32, SEQ) !== this.logUnheld ? Outcome.Out : Outcome.Miss;
+      this.logUnheld = null;
     }
   }
 
@@ -673,6 +742,7 @@ export class FrameHold {
     const cap = this.adaptive
       ? vsync + Math.min(this.limit, ceiling) - quantile(this.after, AFTER_Q) - 0.3
       : vsync + this.limit;
+    this.log.cap[this.cur] = cap - vsync;
     if (cap <= now) { this.counts.noRoom++; return false; }
     // Hold only when the worker can finish within the cap (§2, step 3).
     const start = this.f64[START] - performance.timeOrigin;
@@ -689,6 +759,7 @@ export class FrameHold {
     let t = now;
     while (Atomics.load(this.i32, STATE) === TICKING && t < cap) t = performance.now();
     this.holds.push(t - now);
+    this.log.held[this.cur] = Math.max(0.01, t - now);
     this.heldUntil = t - vsync;
     if (Atomics.load(this.i32, STATE) === TICKING) {
       this.counts.timedOut++;
@@ -720,6 +791,7 @@ export class FrameHold {
       failSinceInput: this.failSinceInput.slice(),
       cooldownMs: this.cooldownMs,
       tickEstimateMs: r(this.f64[ESTIMATE] || 0),
+      graphMs: this.graphTimes.length ? { p50: r(quantile(this.graphTimes, 0.5)), p90: r(quantile(this.graphTimes, 0.9)), max: r(quantile(this.graphTimes, 1)) } : null,
       cooldownLeftMs: Math.max(0, Math.round(this.fallbackUntil - performance.now())),
     };
   }

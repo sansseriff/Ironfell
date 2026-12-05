@@ -86,6 +86,25 @@ async function ready(): Promise<void> {
   await page.bringToFront();
   cdp = await page.context().newCDPSession(page);
   await page.waitForTimeout(1500);
+  if (graph) await openGraph();
+}
+
+/**
+ * GRAPH=1: the FPS readout's frame timeline open while measuring (developer
+ * mode, Show FPS, the chart button), to check that showing it changes
+ * nothing it shows.
+ */
+const graph = !!process.env.GRAPH;
+async function openGraph(): Promise<void> {
+  await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('iron.settings.v1') ?? '{}'); if (!s.developer) { s.developer = true; localStorage.setItem('iron.settings.v1', JSON.stringify(s)); return true; } return false; })
+    .then(async (changed) => { if (changed) { await page.reload(); await page.waitForFunction(() => !!(window as any).__frameHold, undefined, { timeout: 60_000 }); await page.waitForTimeout(1500); } });
+  if (!(await page.locator('[data-fps]').count())) {
+    await page.locator('button[aria-label="Composition settings"]').first().click();
+    await page.locator('[data-show-fps]').first().click();
+  }
+  if (!(await page.locator('[data-frame-graph]').count())) await page.locator('[data-frame-graph-toggle]').first().click();
+  await page.locator('[data-frame-graph]').waitFor({ timeout: 5000 });
+  await page.mouse.move(5, 5);
 }
 
 async function closeBrowser(): Promise<void> {
@@ -181,7 +200,7 @@ async function measure(name: string, expect: Expect): Promise<Row> {
   rows.push(row);
   const bar = shares.map((x) => Number.isNaN(x) ? '?' : x >= 0.8 ? 'E' : x <= 0.2 ? 'L' : 'e').join('');
   const verdict = pass === null ? 'info' : pass ? 'PASS' : 'FAIL';
-  console.log(`${verdict.padEnd(4)} ${name.padEnd(16)} [${bar}] early ${(row.early * 100).toFixed(0)}% (${s.judged ? (100 * s.outOfSync / s.judged).toFixed(0) : '–'}% out of sync) · missed ${(missed * 100).toFixed(1)}% · fallbacks ${s.fallbacks} · ${hz} Hz · cooldown ${(s.cooldownLeftMs / 1000).toFixed(0)}/${(s.cooldownMs / 1000).toFixed(0)} s · limit ${s.limitMs} · after p90 ${s.afterMs?.p90}${why ? `\n     ${why}` : ''}`);
+  console.log(`${verdict.padEnd(4)} ${name.padEnd(16)} [${bar}] early ${(row.early * 100).toFixed(0)}% (${s.judged ? (100 * s.outOfSync / s.judged).toFixed(0) : '–'}% out of sync) · missed ${(missed * 100).toFixed(1)}% · fallbacks ${s.fallbacks} · ${hz} Hz · cooldown ${(s.cooldownLeftMs / 1000).toFixed(0)}/${(s.cooldownMs / 1000).toFixed(0)} s · limit ${s.limitMs} · after p90 ${s.afterMs?.p90}${s.graphMs ? ` · graph ${s.graphMs.p50}/${s.graphMs.p90} ms` : ''}${why ? `\n     ${why}` : ''}`);
   console.log(`     hold: pending ${s.pending}, held ${s.held} (released ${s.released}, timed out ${s.timedOut}), skipped ${s.skipped}, no room ${s.noRoom}; hold p50 ${s.holdMs.p50} p90 ${s.holdMs.p90} ms`);
   if (s.failSinceInput?.length) console.log(`     failed frames, ms since input: ${s.failSinceInput.join(' ')}`);
   const recent = (s.events as string[]).filter((e) => e.includes('late')).slice(-2);
@@ -213,9 +232,9 @@ async function step(name: string, action: () => Promise<void>, expect: Expect = 
   const pass = expect === 'info' ? null : s.fallbacks === 0 && s.maxLateRunMs <= 250 && sync <= 0.15;
   const why = pass === false ? [s.fallbacks ? `${s.fallbacks} fallback(s)` : '', s.maxLateRunMs > 250 ? `late for ${Math.round(s.maxLateRunMs)} ms of interaction` : '', sync > 0.15 ? `${(sync * 100).toFixed(0)}% of early frames out of sync` : ''].filter(Boolean).join(', ') : '';
   const hz = s.intervalMs ? Math.round(1000 / s.intervalMs) : 0;
-  rows.push({ name, expect, pass, why, perInteraction: [], early, missed, fallbacks: s.fallbacks, interactions: s.interactions, hz, cooldownMs: s.cooldownMs, cooldownLeftMs: s.cooldownLeftMs, events: s.events, skips: s.skips, limitMs: s.limitMs, afterP90: s.afterMs?.p90, maxLateRunMs: s.maxLateRunMs, failSinceInput: s.failSinceInput, outOfSync: s.judged ? s.outOfSync / s.judged : null, counts: { pending: s.pending, held: s.held, released: s.released, timedOut: s.timedOut, skipped: s.skipped, noRoom: s.noRoom, backoffs: s.backoffs, missedAfterHold: s.missedAfterHold } } as Row);
+  rows.push({ name, expect, pass, why, perInteraction: [], early, missed, fallbacks: s.fallbacks, interactions: s.interactions, hz, cooldownMs: s.cooldownMs, cooldownLeftMs: s.cooldownLeftMs, events: s.events, skips: s.skips, limitMs: s.limitMs, afterP90: s.afterMs?.p90, maxLateRunMs: s.maxLateRunMs, failSinceInput: s.failSinceInput, outOfSync: s.judged ? s.outOfSync / s.judged : null, graphMs: s.graphMs, lateWrites: s.lateWrites, afterP75: null, counts: { pending: s.pending, held: s.held, released: s.released, timedOut: s.timedOut, skipped: s.skipped, noRoom: s.noRoom, backoffs: s.backoffs, missedAfterHold: s.missedAfterHold } } as Row);
   const verdict = pass === null ? 'info' : pass ? 'PASS' : 'FAIL';
-  console.log(`${verdict.padEnd(4)} ${name.padEnd(20)} early ${(early * 100).toFixed(0).padStart(3)}% (${s.judged ? (100 * s.outOfSync / s.judged).toFixed(0) : '–'}% out of sync) · longest late ${Math.round(s.maxLateRunMs).toString().padStart(5)} ms · fallbacks ${s.fallbacks} · missed ${(missed * 100).toFixed(1)}% (${s.missedAfterHold} after a hold, ${s.missedBlamed} blamed) · ${hz} Hz · limit ${s.limitMs} ms · ${((Date.now() - t0) / 1000).toFixed(1)} s${why ? ` · ${why}` : ''}`);
+  console.log(`${verdict.padEnd(4)} ${name.padEnd(20)} early ${(early * 100).toFixed(0).padStart(3)}% (${s.judged ? (100 * s.outOfSync / s.judged).toFixed(0) : '–'}% out of sync) · longest late ${Math.round(s.maxLateRunMs).toString().padStart(5)} ms · fallbacks ${s.fallbacks} · missed ${(missed * 100).toFixed(1)}% (${s.missedAfterHold} after a hold, ${s.missedBlamed} blamed) · ${hz} Hz · limit ${s.limitMs} ms${s.graphMs ? ` · graph ${s.graphMs.p50}/${s.graphMs.p90} ms` : ''} · ${((Date.now() - t0) / 1000).toFixed(1)} s${why ? ` · ${why}` : ''}`);
   if (s.fallbacks) {
     console.log(`     hold: pending ${s.pending}, held ${s.held} (released ${s.released}, timed out ${s.timedOut}), skipped ${s.skipped}, no room ${s.noRoom}; limit ${startLimit} → ${s.limitMs} ms, page after p50 ${s.afterMs.p50} p90 ${s.afterMs.p90} ms, layout p90 ${s.layoutMs.p90} ms, hold p90 ${s.holdMs.p90} ms; skips ${s.skips.slice(-3).join(' | ')}`);
     if (s.timeouts?.length) console.log(`     timed out: ${s.timeouts.slice(-8).join(' | ')}`);
@@ -410,7 +429,7 @@ const scenarios: Scenario[] = [
   } },
 ];
 
-console.log(`frame modes · ${base} · ${interactions}×${interactMs} ms per scenario · ${powerState()}`);
+console.log(`frame modes · ${base} · ${interactions}×${interactMs} ms per scenario${graph ? ' · timeline open' : ''} · ${powerState()}`);
 const started = Date.now();
 try {
   for (const s of scenarios) {
@@ -423,6 +442,6 @@ try {
 }
 const failed = rows.filter((r) => r.pass === false);
 const file = `${out}/${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-writeFileSync(file, JSON.stringify({ base, interactions, interactMs, busy, power: powerState(), rows }, null, 2));
+writeFileSync(file, JSON.stringify({ base, interactions, interactMs, busy, graph, power: powerState(), rows }, null, 2));
 console.log(`${rows.filter((r) => r.pass).length} passed, ${failed.length} failed, ${rows.filter((r) => r.pass === null).length} info · ${((Date.now() - started) / 1000).toFixed(0)} s · ${file}`);
 process.exit(failed.length ? 1 : 0);

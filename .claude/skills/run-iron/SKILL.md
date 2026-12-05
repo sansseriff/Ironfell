@@ -1921,7 +1921,10 @@ Each hovers the 2D view in INTERACTIONS (6) interactions of INTERACT_MS
 share, missed frames, fallbacks with their reasons, the hold's counts and,
 for frames judged without the worker's frame, ms since input. `good`
 scenarios pass at ≥ 85% early after the first interaction and ≤ 3% missed.
-`PARAMS=holdSlack=0` passes URL parameters to every load (that one restores
+`GRAPH=1` opens the FPS readout's frame timeline (developer mode, Show FPS,
+its chart button) after every load and reports its drawing time per frame,
+to check that showing it changes nothing it shows (2026-12-04: 28 of 28 with
+and without it, ~0.2 ms a frame). `PARAMS=holdSlack=0` passes URL parameters to every load (that one restores
 the old prediction, which fails `fresh`; also `holdCeilFrac`, `holdGrace`). Expected (M5, built-in
 display plus a 144 Hz external display, 2026-12-04): `40 passed, 0 failed, 1 info`. Results:
 `.agents/frame-modes/<time>.json`.

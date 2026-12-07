@@ -1183,14 +1183,14 @@ fn setting_run_to_always_on_a_hidden_page_starts_it() {
     );
     let acc = |s: &Store| s.resolved(n["$acc"], path("accumulate.value")).unwrap().as_f64().unwrap();
     for k in 0..=3 {
-        store.set_time(k as f64 * 0.1);
+        store.set_playhead(n["$a"], k as f64 * 0.1);
         store.advance(k as f64 * 0.1);
     }
     assert_eq!(acc(&store), 0.0, "hidden and unread: held");
     let run: LeafPath = "composition.run".parse().unwrap();
     store.apply(tx("always", vec![Op::Set { id: n["$b"], path: run, slot: Slot::Const(Value::Enum("always".into())) }])).unwrap();
     for k in 4..=12 {
-        store.set_time(k as f64 * 0.1);
+        store.set_playhead(n["$a"], k as f64 * 0.1);
         store.advance(k as f64 * 0.1);
     }
     assert!(acc(&store) > 0.5, "run = always set mid-run: the accumulator stepped: {}", acc(&store));

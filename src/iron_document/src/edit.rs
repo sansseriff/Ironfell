@@ -539,7 +539,15 @@ impl Planner<'_, '_> {
         // Ids for every node first, so any may name another.
         let mut next = self.scratch.authored().next_id().raw();
         let mut ids = Vec::new();
+        // A clip given in= might need its page's timeline made: an id kept
+        // for that just before the clip's own, so ids rise in the order the
+        // nodes are made (`EN-20`).
+        let mut timeline_ids: BTreeMap<usize, NodeId> = BTreeMap::new();
         for (verb, el) in &trees {
+            if el.name == "clip" && el.attr("in").is_some() {
+                timeline_ids.insert(*verb, NodeId::from_raw(next));
+                next += 1;
+            }
             markup::number(std::slice::from_ref(el), &mut next, &mut self.nodes, &mut ids).map_err(|e| one(self, *verb, e))?;
         }
         for n in &place_names {
@@ -577,6 +585,34 @@ impl Planner<'_, '_> {
                     Some(p)
                 }
                 Some(name) => Some(crate::parts::sheet_named(self.scratch.tree(), name).map_err(|e| one(self, verb, format!("in=\"{name}\": {e}")))?),
+            };
+            // A clip in a page goes in that page's timeline (`EN-20`), made
+            // by this edit when the page has none.
+            let parent = match parent {
+                // The page may be one this edit makes, earlier.
+                Some(p)
+                    if el.name == "clip"
+                        && (self.scratch.tree().live(p).is_some_and(|n| n.ty.name() == "composition")
+                            || made.iter().any(|(op, _)| matches!(op, Op::Create { id, ty, .. } if *id == p && ty.name() == "composition"))) =>
+                {
+                    let doc = self.scratch.tree();
+                    let planned = made.iter().find_map(|(op, _)| match op {
+                        Op::Create { id, ty, parent: Some(pp), .. } if *pp == p && ty.name() == "timeline" => Some(*id),
+                        _ => None,
+                    });
+                    match crate::timeline_view::timeline_of(doc, p).or(planned) {
+                        Some(t) => Some(t),
+                        None => {
+                            let id = timeline_ids[&verb];
+                            let order = self.keys(Some(p), None, false, 1, &[], &[]).map_err(|e| one(self, verb, e))?.remove(0);
+                            let mut name = crate::facet::Name::default();
+                            name.text = Slot::Const(Value::Str("timeline".into()));
+                            made.push((Op::Create { id, ty: TypeId::lookup("timeline").expect("registered"), parent: Some(p), order, facets: vec![crate::LeafStruct::wrap(name)] }, verb));
+                            Some(id)
+                        }
+                    }
+                }
+                other => other,
             };
             // Keys among what exists and what this edit already put there.
             let order = {

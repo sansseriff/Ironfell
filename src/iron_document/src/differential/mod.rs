@@ -248,12 +248,12 @@ impl Store {
         self.call("end_drag", |s| s.end_drag(h))
     }
 
-    pub fn set_time(&mut self, t: f64) {
-        self.call("set_time", |s| s.set_time(t))
+    pub fn set_playhead(&mut self, page: NodeId, t: f64) {
+        self.call("set_playhead", |s| s.set_playhead(page, t))
     }
 
-    pub fn ensure_clock(&mut self) -> Result<NodeId, ApplyError> {
-        self.call("ensure_clock", |s| s.ensure_clock())
+    pub fn ensure_clock(&mut self, page: NodeId) -> Result<NodeId, ApplyError> {
+        self.call("ensure_clock", |s| s.ensure_clock(page))
     }
 
     pub fn register_producer(&mut self, name: &str) -> ProducerId {

@@ -240,11 +240,12 @@ fn build(seed: u64) -> World {
     if clip {
         w.edit(
             r#"<rect in="$c" id="$anim" name="anim" x="50" y="500" w="10" h="10"/>
-            <timeline id="$tl" name="timeline"><clip id="$clip" timing.start="0" clip.prop="transform2d.x"><key key.t="0" key.value="0"/><key key.t="2" key.value="300"/></clip></timeline>
+            <timeline in="$c" id="$tl" name="timeline"><clip id="$clip" timing.start="0" clip.prop="transform2d.x"><key key.t="0" key.value="0"/><key key.t="2" key.value="300"/></clip></timeline>
             <link from="$clip" to="$anim" rel="animates"/>"#,
         )
         .unwrap();
-        w.store.ensure_clock().unwrap();
+        let page = w.names["$c"];
+        w.store.ensure_clock(page).unwrap();
     }
     if lab {
         // A connection to an instance's port.
@@ -453,7 +454,8 @@ fn step(w: &mut World) {
         }
         // The playhead.
         13 if doc_has(w, "$clip") => {
-            w.store.set_time(w.rng.below(30) as f64 * 0.1);
+            let (page, t) = (w.names["$c"], w.rng.below(30) as f64 * 0.1);
+            w.store.set_playhead(page, t);
             w.reach("clock moved");
         }
         // Presentation time: the steppers the host calls each frame.

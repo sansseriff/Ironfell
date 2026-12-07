@@ -381,16 +381,17 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
         create.extend(frag.doc.descendants(r));
     }
     // Extras go in their root (definitions in the library, entities and
-    // connections in the model, clips in a timeline), made if missing:
-    // nothing stands outside one.
+    // connections in the model), and clips in the timeline of the page
+    // pasted into (`EN-20`), made if missing: nothing stands outside one.
     let extra_types: BTreeSet<&str> = frag.extras.iter().map(|&e| type_name(Tree::authored_only(&frag.doc), e)).collect();
     let wants_model = extra_types.contains("entity") || extra_types.contains("connection");
     let library = top_of_type(doc, "library");
     let model = if wants_model { composition::model_root(doc) } else { None };
-    let timeline = if extra_types.contains("clip") { top_of_type(doc, "timeline") } else { None };
+    let clip_page = if extra_types.contains("clip") { place.parent.and_then(|p| composition::composition_of(doc, p)).or_else(|| crate::timeline_view::page(store)) } else { None };
+    let timeline = clip_page.and_then(|p| crate::timeline_view::timeline_of(doc, p));
     let needs_library = library.is_none() && extra_types.contains("definition");
     let needs_model = model.is_none() && wants_model;
-    let needs_timeline = timeline.is_none() && extra_types.contains("clip");
+    let needs_timeline = timeline.is_none() && clip_page.is_some();
     let mut ids = doc.next_ids(create.len() + usize::from(needs_library) + usize::from(needs_model) + usize::from(needs_timeline));
     let made_library = needs_library.then(|| ids.remove(0));
     let made_model = needs_model.then(|| ids.remove(0));
@@ -415,7 +416,12 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
     let mut last_key: BTreeMap<Option<NodeId>, OrderKey> = BTreeMap::new();
     let mut ops = Vec::new();
     let mut root_key: Option<OrderKey> = None;
-    for (made, kind) in [(made_library, "library"), (made_model, "model"), (made_timeline, "timeline")] {
+    if let (Some(id), Some(page)) = (made_timeline, clip_page) {
+        let mut name = crate::facet::Name::default();
+        name.text = crate::Slot::Const(crate::Value::Str("timeline".into()));
+        ops.push(Op::Create { id, ty: ty("timeline"), parent: Some(page), order: key_last(doc, Some(page)), facets: vec![crate::LeafStruct::wrap(name)] });
+    }
+    for (made, kind) in [(made_library, "library"), (made_model, "model")] {
         if let Some(id) = made {
             let root_key = root_key.insert(root_key.as_ref().map_or_else(|| key_last(doc, None), OrderKey::after));
             let mut name = crate::facet::Name::default();
@@ -452,7 +458,7 @@ pub fn paste(store: &StoreCore, frag: &Fragment, place: &Placement, here: &str) 
                 (hp, key_after(doc, hp, &hk))
             } else {
                 // Elsewhere: an entity or connection goes in the model, a
-                // clip in the first timeline, a constraint with the roots.
+                // clip in the page's timeline, a constraint with the roots.
                 let parent = match node.ty.name() {
                     "entity" | "connection" => model,
                     "definition" => library,

@@ -180,7 +180,7 @@ fn every_op_kind_inverts_exactly() {
         .apply(tx(
             "add clip",
             vec![
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::first(), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: OrderKey::first(), facets: vec![] },
                 Op::Create {
                     id: clip,
                     ty: ty("clip"),
@@ -617,7 +617,7 @@ fn sibling_order_survives_many_inserts_between_the_same_pair() {
 fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
     let s = scene();
     let Scene {
-        group, inner, rect, ..
+        page, group, inner, rect, ..
     } = s;
     let mut store = s.store;
 
@@ -720,7 +720,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         .apply(tx(
             "clip",
             vec![
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: OrderKey::after(&OrderKey::first()), facets: vec![] },
                 Op::Create {
                     id: clip,
                     ty: ty("clip"),

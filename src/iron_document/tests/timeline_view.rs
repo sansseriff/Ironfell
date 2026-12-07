@@ -65,7 +65,7 @@ fn scene() -> Scene {
             vec![
                 crate::page::page_op(page, OrderKey::before(&k0)),
                 Op::Create { id: rect, ty: ty("rect"), parent: Some(page), order: k0.clone(), facets: vec![t.wrap(), Size::default().wrap()] },
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: k1, facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: k1, facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: OrderKey::first(), facets: vec![timing.wrap(), c.wrap()] },
                 Op::Create { id: key_ids[0], ty: ty("key"), parent: Some(clip), order: OrderKey::first(), facets: vec![key(0.0, 100.0)] },
                 Op::Create { id: key_ids[1], ty: ty("key"), parent: Some(clip), order: OrderKey::after(&OrderKey::first()), facets: vec![key(2.0, 300.0)] },
@@ -111,20 +111,32 @@ fn build(store: &mut Store, last: &mut Option<(NodeId, timeline_view::Plan)>) ->
     timeline_view::find(store).expect("built")
 }
 
+/// The page the timeline shows (the scene's, in focus).
+fn page_of(store: &Store) -> NodeId {
+    timeline_view::page(store).expect("a page")
+}
+
+/// Move the timeline page's playhead.
+fn seek(store: &mut Store, t: f64) {
+    let page = page_of(store);
+    store.set_playhead(page, t);
+}
+
 fn key_of(store: &Store, key: NodeId, f: &str) -> Value {
     store.tree().leaf(key, path(&format!("key.{f}"))).unwrap().constant().cloned().unwrap()
 }
 
 /// Preview `x` on the rect as a drag does, at clock time `t`, and commit.
 fn drag_rect_to(store: &mut Store, rect: NodeId, field: &str, t: f64, x: f64) -> bool {
-    store.set_time(t);
+    seek(store, t);
     store.begin_gesture(&[rect]);
     store.preview_target(rect, path(&format!("transform2d.{field}")), Value::Number(x)).unwrap();
     store.commit_gesture("move rect", Actor::Human, 0).is_some_and(|r| r.is_ok())
 }
 
 fn set_autokey(store: &mut Store, on: bool) {
-    let clock = store.ensure_clock().unwrap();
+    let page = page_of(store);
+    let clock = store.ensure_clock(page).unwrap();
     store.apply_session(vec![Op::Set { id: clock, path: path("clock.autokey"), slot: Slot::Const(Value::Bool(on)) }]).unwrap();
 }
 
@@ -191,7 +203,7 @@ fn a_timeline_drag_under_auto_keyframe_moves_the_key_and_keys_nothing() {
     let mut last = None;
     let comp = build(&mut store, &mut last);
     set_autokey(&mut store, true);
-    store.set_time(1.5);
+    seek(&mut store, 1.5);
     let clips = |s: &Store| s.tree().nodes_of_type(TypeId::lookup("clip").unwrap()).filter(|c| !c.is_session()).count();
     let before = clips(&store);
     let diamond = node_named(&store, comp, &format!("key {} {rect}", keys[1]));
@@ -222,7 +234,7 @@ fn the_static_pieces_do_not_move_and_the_playhead_scrubs() {
     let past = store.history().past().len();
     let h = store.begin_drag(grip, [6.0, 0.0]);
     store.drag_to(&h, [360.0, 0.0]);
-    assert_eq!(store.time(), 2.0);
+    assert_eq!(store.playhead(page_of(&store)), 2.0);
     assert_eq!(x_of(&store, rect), 200.0, "the clip samples at the dragged playhead");
     assert!(store.commit_gesture("scrub", Actor::Human, 0).is_none());
     assert_eq!(store.history().past().len(), past, "scrubbing is not an edit");
@@ -294,7 +306,7 @@ fn the_loop_band_follows_the_clock() {
     let comp = build(&mut store, &mut last);
     let band = node_named(&store, comp, "loop");
     assert_eq!(store.resolved(band, path("size.w")).unwrap(), Value::Number(0.0), "no loop, no band");
-    let clock = store.clock().unwrap();
+    let clock = store.clock_of(page_of(&store)).unwrap();
     store.apply_session(vec![Op::Set { id: clock, path: path("clock.loop_in"), slot: num(1.0) }, Op::Set { id: clock, path: path("clock.loop_out"), slot: num(2.5) }]).unwrap();
     assert_eq!(x_of(&store, band), 260.0);
     assert_eq!(store.resolved(band, path("size.w")).unwrap(), Value::Number(150.0));
@@ -391,9 +403,9 @@ fn with_auto_keyframe_on_a_drag_adds_a_key_at_the_playhead() {
     assert_eq!(store.tree().leaf(clip, path("timing.start")).unwrap().constant(), Some(&Value::Number(0.5)));
     let ks = iron_document::time::keys(store.tree(), clip);
     assert_eq!(ks.iter().map(|k| k.t).collect::<Vec<_>>(), vec![0.0, 0.5, 1.5, 2.5]);
-    store.set_time(0.5);
+    seek(&mut store, 0.5);
     assert_eq!(x_of(&store, rect), 80.0);
-    store.set_time(3.0);
+    seek(&mut store, 3.0);
     assert_eq!(x_of(&store, rect), 300.0, "the old keys play as before");
 }
 
@@ -408,7 +420,7 @@ fn with_auto_keyframe_on_an_unanimated_leaf_starts_an_animation() {
     let ks = iron_document::time::keys(store.tree(), clip);
     assert_eq!(ks.iter().map(|k| (k.t, k.value.clone())).collect::<Vec<_>>(), vec![(0.0, Value::Number(0.0)), (2.0, Value::Number(40.0))]);
     assert_eq!(store.tree().leaf(rect, path("transform2d.y")).unwrap().constant(), Some(&Value::Number(0.0)));
-    store.set_time(1.0);
+    seek(&mut store, 1.0);
     assert_eq!(store.resolved(rect, path("transform2d.y")).unwrap(), Value::Number(20.0));
     // With auto-keyframe off the same drag is an ordinary edit.
     set_autokey(&mut store, false);
@@ -420,7 +432,7 @@ fn with_auto_keyframe_on_an_unanimated_leaf_starts_an_animation() {
 #[test]
 fn the_rows_buttons_step_and_toggle_keys() {
     let Scene { mut store, rect, clip, keys, .. } = scene();
-    store.set_time(1.5);
+    seek(&mut store, 1.5);
     assert_eq!(timeline_view::step_key(&store, clip, 1), Some(3.0), "› the next key, on the clock");
     assert_eq!(timeline_view::step_key(&store, clip, -1), Some(1.0), "‹ the previous");
     // ◇ between keys: a key here, holding what shows (175 at 1.5 s).
@@ -430,7 +442,7 @@ fn the_rows_buttons_step_and_toggle_keys() {
     assert_eq!(ks.len(), 3);
     assert_eq!((ks[1].t, ks[1].value.clone()), (0.5, Value::Number(150.0)));
     // ◇ on a key: removes it.
-    store.set_time(3.0);
+    seek(&mut store, 3.0);
     let ops = timeline_view::toggle_key_ops(&store, clip).unwrap();
     assert_eq!(ops, vec![Op::Delete { id: keys[1] }]);
     let _ = rect;
@@ -478,6 +490,9 @@ fn piece(store: &Store, comp: NodeId, key: &str) -> Option<NodeId> {
 fn inside_a_transition_the_timeline_shows_and_moves_its_slices() {
     use iron_document::facet::{Appearance, Template};
     let mut store = Store::new();
+    // The timeline is a page's (`EN-20`): with no page there is none to
+    // build, even to preview a definition's transition.
+    crate::page::page(&mut store);
     let ids = store.authored().next_ids(4);
     let [library, def, template, dot] = ids[..] else { unreachable!() };
     let k = |i: u32| (0..i).fold(OrderKey::first(), |k, _| OrderKey::after(&k));

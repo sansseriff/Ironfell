@@ -140,7 +140,7 @@ fn errors_name_the_verb_as_written() {
 #[test]
 fn links_reparents_and_deletes_name_what_the_edit_made() {
     let (mut store, c, s) = desk();
-    apply(&mut store, "<edit><timeline name=\"timeline\"/></edit>");
+    apply(&mut store, &format!(r#"<edit><timeline in="{c}" name="timeline"/></edit>"#));
     let tl = named(&store, "timeline");
     let p = apply(&mut store, &format!(r#"<edit>
       <clip in="{tl}" id="$clip" name="play" start="0" prop="slider.value">

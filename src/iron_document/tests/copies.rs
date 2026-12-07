@@ -85,7 +85,7 @@ fn scene() -> Scene {
                 Op::Create { id: b, ty: ty("rect"), parent: Some(comp), order: order(), facets: rect(30.0, 40.0, Slot::bound(Expr::parse(&format!("{a}.size.w + 1")).unwrap())) },
                 Op::Create { id: group, ty: ty("group"), parent: Some(comp), order: order(), facets: vec![g.wrap()] },
                 Op::Create { id: inner, ty: ty("rect"), parent: Some(group), order: order(), facets: rect(5.0, 0.0, num(10.0)) },
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: order(), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(comp), order: order(), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: order(), facets: vec![timing.wrap(), cl.wrap()] },
                 Op::Link { rel: Relation { id: rel, from: clip, to: b, rel: RelKind::Animates, data: Default::default() } },
             ],

@@ -39,35 +39,30 @@ fn find(store: &Store, name: &str) -> NodeId {
     doc.roots().iter().flat_map(|&r| doc.descendants(r)).collect::<Vec<_>>().into_iter().find(|&n| !n.is_expanded() && doc.is_live(n) && doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap_or_else(|| panic!("no node {name}"))
 }
 
-/// A store with a model root and a timeline for the pages' clips.
-fn desk() -> (Store, NodeId) {
+/// A store with a model root. A page's clips go in its own timeline,
+/// which its edit makes (`<clip in="$page">`, `EN-20`).
+fn desk() -> Store {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(2);
+    let ids = store.authored().next_ids(1);
     store
-        .apply(tx(
-            "desk",
-            vec![
-                Op::Create { id: ids[0], ty: ty("model"), parent: None, order: OrderKey::first(), facets: vec![named("model")] },
-                Op::Create { id: ids[1], ty: ty("timeline"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![named("timeline")] },
-            ],
-        ))
+        .apply(tx("desk", vec![Op::Create { id: ids[0], ty: ty("model"), parent: None, order: OrderKey::first(), facets: vec![named("model")] }]))
         .unwrap();
-    (store, ids[1])
+    store
 }
 
 /// Plan page `src` and apply it.
-fn page(store: &mut Store, name: &str, src: &str, timeline: NodeId) {
+fn page(store: &mut Store, name: &str, src: &str) {
     let model = store.tree().roots().iter().copied().find(|&r| store.tree().live(r).is_some_and(|n| n.ty.name() == "model")).expect("a model root");
-    let src = src.replace("#TIMELINE", &timeline.to_string()).replace("#MODEL", &model.to_string());
+    let src = src.replace("#MODEL", &model.to_string());
     let (t, _) = edit::transaction(store, &src, name, Actor::System).unwrap_or_else(|e| panic!("{name}: {e}"));
     store.apply(t).unwrap_or_else(|e| panic!("{name}: {e:?}"));
 }
 
 #[test]
 fn every_page_builds_in_one_transaction() {
-    let (mut store, timeline) = desk();
+    let mut store = desk();
     for (name, src) in PAGES {
-        page(&mut store, name, src, timeline);
+        page(&mut store, name, src);
         let doc = store.tree();
         let comps = composition::compositions(doc);
         assert!(comps.iter().any(|&c| doc.get::<Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name)), "{name}: no composition");
@@ -78,8 +73,8 @@ fn every_page_builds_in_one_transaction() {
 /// ports and its place: it sits inside the plot's box.
 #[test]
 fn a_node_reads_a_placed_plots_ports() {
-    let (mut store, timeline) = desk();
-    page(&mut store, "oscillator", PAGES[0].1, timeline);
+    let mut store = desk();
+    page(&mut store, "oscillator", PAGES[0].1);
     let marker = find(&store, "phase marker");
     let x = store.resolved(marker, "transform2d.x".parse().unwrap()).and_then(|v| v.as_f64()).unwrap();
     let y = store.resolved(marker, "transform2d.y".parse().unwrap()).and_then(|v| v.as_f64()).unwrap();
@@ -101,8 +96,8 @@ fn a_node_reads_a_placed_plots_ports() {
 /// panicked the spatial index.
 #[test]
 fn a_plot_cursor_past_the_end_of_its_curve_stays_finite() {
-    let (mut store, timeline) = desk();
-    page(&mut store, "refraction", PAGES[1].1, timeline);
+    let mut store = desk();
+    page(&mut store, "refraction", PAGES[1].1);
     let set = |id: NodeId, v: f64| Op::Set { id, path: "slider.value".parse().unwrap(), slot: Slot::Const(Value::Number(v)) };
     let (n1, n2, theta1) = (find(&store, "n1"), find(&store, "n2"), find(&store, "theta1"));
     // n₁ = 2 over n₂ = 1: the critical angle is 30°; θ₁ = 60° is past it.
@@ -129,14 +124,17 @@ fn a_plot_cursor_past_the_end_of_its_curve_stays_finite() {
 /// an edit like nodes.
 #[test]
 fn a_page_writes_its_relations_and_its_circuit() {
-    let (mut store, timeline) = desk();
-    page(&mut store, "wave packet", PAGES[3].1, timeline);
-    page(&mut store, "RC charging", PAGES[9].1, timeline);
+    let mut store = desk();
+    page(&mut store, "wave packet", PAGES[3].1);
+    page(&mut store, "RC charging", PAGES[9].1);
     let doc = store.tree();
     let clip = find(&store, "play t");
     let t = find(&store, "t");
     assert!(doc.relations_from(clip).any(|r| r.rel == document::RelKind::Animates && r.to == t), "the clip animates t ({t}): {:?}", doc.relations_from(clip).collect::<Vec<_>>());
-    assert_eq!(doc.live(clip).and_then(|n| n.parent), Some(timeline));
+    // On the wave packet page's own timeline (`EN-20`).
+    let home = composition::composition_of(doc, clip).expect("the clip's page");
+    assert_eq!(doc.get::<Name>(home).and_then(|n| n.text.constant()).and_then(|v| v.as_str()), Some("wave packet"));
+    assert_eq!(doc.live(clip).and_then(|n| n.parent), timeline_view::timeline_of(doc, home));
     // The circuit: five parts wired, R bound to the page's slider.
     let r = doc.nodes_of_type(TypeId::lookup("entity").unwrap()).find(|&e| doc.is_live(e) && doc.get::<Name>(e).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some("R")).expect("R");
     let r_slider = find(&store, "R slider");
@@ -155,8 +153,8 @@ fn a_page_writes_its_relations_and_its_circuit() {
 /// meter adds up what arrives, an accumulator Reset starts over.
 #[test]
 fn the_pulses_page_wires_by_port_name_and_integrates() {
-    let (mut store, timeline) = desk();
-    page(&mut store, "pulses", PAGES[10].1, timeline);
+    let mut store = desk();
+    page(&mut store, "pulses", PAGES[10].1);
     let meter = find(&store, "energy meter");
     let laser = find(&store, "pulsed laser");
     assert_eq!(store.state_nodes(laser).len(), 1);
@@ -178,8 +176,8 @@ fn the_pulses_page_wires_by_port_name_and_integrates() {
 /// with its pictures and wires in one transaction.
 #[test]
 fn entity_edits_picture_connect_and_delete_whole() {
-    let (mut store, timeline) = desk();
-    page(&mut store, "pulses", PAGES[10].1, timeline);
+    let mut store = desk();
+    page(&mut store, "pulses", PAGES[10].1);
     let port = |s: &Store, e: NodeId, name: &str| s.tree().children(e).iter().copied().find(|&p| s.tree().get::<Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
     let (laser, fiber, dial) = (find(&store, "pulsed laser"), find(&store, "signal fiber"), find(&store, "dial"));
     let (laser_out, fiber_out) = (port(&store, laser, "out"), port(&store, fiber, "out"));
@@ -212,7 +210,7 @@ fn entity_edits_picture_connect_and_delete_whole() {
 /// the fiber's outer side whatever its curve, newest at the input end.
 #[test]
 fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
-    let (mut store, timeline) = desk();
+    let mut store = desk();
     let src = r##"<edit><composition name="sf" dims="2d">
       <place def="std:laser" id="$l" name="L" x="0" y="0" power="10 mW" pulse_hz="1" duty="0.3"/>
       <place def="std:signal_fiber" id="$f" name="F" x="200" y="35" delay_s="2"/>
@@ -222,7 +220,7 @@ fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
     </composition>
     <connection in="#MODEL" id="$w1"/><link from="$w1" to="$l.out" rel="connects" end="a"/><link from="$w1" to="$f.in" rel="connects" end="b"/>
     <connection in="#MODEL" id="$w2"/><link from="$w2" to="$f.out" rel="connects" end="a"/><link from="$w2" to="$m.in" rel="connects" end="b"/></edit>"##;
-    page(&mut store, "sf", src, timeline);
+    page(&mut store, "sf", src);
     let fiber = find(&store, "F");
     for i in 0..=100 {
         store.advance_steps(i as f64 * 0.03);
@@ -268,13 +266,13 @@ fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
 /// worth on four frames of five and none on the fifth).
 #[test]
 fn a_signal_fibers_pulse_moves_every_frame_by_an_even_step() {
-    let (mut store, timeline) = desk();
+    let mut store = desk();
     let src = r##"<edit><composition name="sf" dims="2d">
       <place def="std:laser" id="$l" name="L" x="0" y="0" power="10 mW" pulse_hz="0.25" duty="0.1"/>
       <place def="std:signal_fiber" id="$f" name="F" x="200" y="35" delay_s="2"/>
     </composition>
     <connection in="#MODEL" id="$w1"/><link from="$w1" to="$l.out" rel="connects" end="a"/><link from="$w1" to="$f.in" rel="connects" end="b"/></edit>"##;
-    page(&mut store, "sf", src, timeline);
+    page(&mut store, "sf", src);
     let (travel, _) = store.state_nodes(find(&store, "F"))[0];
     // The laser was on before the trace began, so the fiber starts lit and
     // the pulse's tail is what moves: its place is the dark behind it, in
@@ -312,9 +310,9 @@ fn binding_errors(store: &Store) -> Vec<String> {
 fn every_page_settles_with_no_binding_errors_shown_or_hidden() {
     let mut failures = Vec::new();
     for (name, src) in PAGES {
-        let (mut store, timeline) = desk();
+        let mut store = desk();
         store.set_observe_all(false);
-        page(&mut store, name, src, timeline);
+        page(&mut store, name, src);
         for i in 0..=8 {
             store.advance(i as f64 / 60.0);
         }
@@ -337,8 +335,8 @@ fn every_page_settles_with_no_binding_errors_shown_or_hidden() {
 /// appears and when it clears.
 #[test]
 fn a_propagated_failure_is_one_cause_with_its_readers() {
-    let (mut store, timeline) = desk();
-    page(&mut store, "lorenz", PAGES[6].1, timeline);
+    let mut store = desk();
+    page(&mut store, "lorenz", PAGES[6].1);
     store.advance(0.0);
     assert!(store.problem_causes().is_empty(), "{:?}", store.problem_causes());
     let before = store.problems_revision();

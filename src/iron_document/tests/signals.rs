@@ -32,6 +32,7 @@ fn f64_of(store: &Store, id: NodeId, p: &str) -> f64 {
 
 struct Scene {
     store: Store,
+    page: NodeId,
     gauge: NodeId,
     bar: NodeId,
     rect: NodeId,
@@ -77,7 +78,7 @@ fn scene() -> Scene {
                 Op::Create { id: gauge, ty: ty("slider"), parent: Some(page), order: next(), facets: vec![Transform2d::default().wrap(), Size::default().wrap(), sl.wrap()] },
                 Op::Create { id: bar, ty: ty("rect"), parent: Some(page), order: next(), facets: vec![Transform2d::default().wrap(), s.wrap(), Fill::default().wrap()] },
                 Op::Create { id: rect, ty: ty("rect"), parent: Some(page), order: next(), facets: vec![t.wrap(), Size::default().wrap()] },
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: next(), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: next(), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: OrderKey::first(), facets: vec![timing.wrap(), c.wrap()] },
                 Op::Create { id: key_ids[0], ty: ty("key"), parent: Some(clip), order: OrderKey::first(), facets: vec![key(0.0, 100.0)] },
                 Op::Create { id: key_ids[1], ty: ty("key"), parent: Some(clip), order: OrderKey::after(&OrderKey::first()), facets: vec![key(2.0, 300.0)] },
@@ -86,7 +87,7 @@ fn scene() -> Scene {
         ))
         .unwrap();
     store.take_changes();
-    Scene { store, gauge, bar, rect }
+    Scene { store, page, gauge, bar, rect }
 }
 
 #[test]
@@ -134,9 +135,9 @@ fn a_published_signal_reads_beneath_bindings_and_above_constants() {
 /// once (DS-10a).
 #[test]
 fn two_producers_on_one_leaf_the_higher_rank_drives_it() {
-    let Scene { mut store, rect, gauge, .. } = scene();
+    let Scene { mut store, page, rect, gauge, .. } = scene();
     let gas = store.register_producer("gas");
-    store.set_time(2.0);
+    store.set_playhead(page, 2.0);
     assert_eq!(f64_of(&store, rect, "transform2d.x"), 200.0, "the clip drives x");
     store.take_changes();
 
@@ -148,7 +149,7 @@ fn two_producers_on_one_leaf_the_higher_rank_drives_it() {
 
     // Once the clip releases the leaf, the waiting request drives it at
     // once, not on gas's next publish.
-    store.set_time(0.0);
+    store.set_playhead(page, 0.0);
     assert_eq!(f64_of(&store, rect, "transform2d.x"), 0.0);
     assert!(store.signal_errors().is_empty());
     store.publish(gas, BTreeMap::from([(leaf(rect, "transform2d.x"), Value::Number(0.0))]));
@@ -214,9 +215,9 @@ fn a_request_waiting_on_a_deleted_node_is_not_promoted() {
 /// asked for (review of DS-10a, Sol).
 #[test]
 fn a_losing_producer_s_published_values_are_its_own() {
-    let Scene { mut store, rect, .. } = scene();
+    let Scene { mut store, page, rect, .. } = scene();
     let gas = store.register_producer("gas");
-    store.set_time(2.0);
+    store.set_playhead(page, 2.0);
     store.publish(gas, BTreeMap::from([(leaf(rect, "transform2d.x"), Value::Number(7.0))]));
     assert_eq!(f64_of(&store, rect, "transform2d.x"), 200.0, "the clip drives it");
     assert_eq!(store.reactive().published_by(gas).get(&leaf(rect, "transform2d.x")), Some(&Value::Number(7.0)));

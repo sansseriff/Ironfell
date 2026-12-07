@@ -6,7 +6,7 @@
 
 use crate::Tree;
 use crate::facet::{Facet, FacetKind, LeafPath};
-use crate::document::{Node, Relation};
+use crate::document::{Node, RelKind, Relation};
 use crate::tree::Docs;
 use crate::id::{NodeId, RelationId, Version};
 use crate::order::OrderKey;
@@ -304,6 +304,14 @@ fn check_parent(
     // (handoff §4.6).
     if p.is_expanded() && !id.is_expanded() {
         return Err(cx.err(ErrorKind::BadParent, format!("{p} is a derived copy: only its owner places children in it")));
+    }
+    // A timeline is its page's (`EN-20`): its clips play at that page's
+    // playhead, so it sits directly in the composition.
+    if child_ty.name() == "timeline" && pn.ty.name() != "composition" {
+        return Err(cx.err(ErrorKind::ChildNotAdmitted, format!("a timeline goes directly in a page (a composition), not in {p} ({})", pn.ty)));
+    }
+    if child_ty.name() == "clip" && pn.ty.name() != "timeline" {
+        return Err(cx.err(ErrorKind::ChildNotAdmitted, format!("a clip goes in a page's timeline, not in {p} ({}): <clip in=\"#page\"> puts it there", pn.ty)));
     }
     if !pn.ty.spec().admits_child(child_ty) {
         return Err(cx.err(
@@ -818,6 +826,18 @@ fn link(docs: &mut Docs, cx: &Ctx, rel: &Relation) -> Result<Vec<Op>, ApplyError
         Some(root) if doc.node(root).is_some() => {}
         Some(root) => return Err(cx.err(ErrorKind::UnknownNode, format!("no node {root}"))),
         None => live(doc, cx, rel.to).map(|_| ())?,
+    }
+    // Until runs exist (notes/setups-lines-and-runs.md §11), an entity or
+    // other node outside the pages keeps one value however many pages show
+    // it, so the clips keying it come from one page: two pages' playheads
+    // would fight over it (`EN-20`, the user's stopgap, 2026-12-06).
+    if rel.rel == RelKind::Animates && crate::composition::composition_of(doc, rel.to).is_none() {
+        let home = crate::time::home(doc, rel.from);
+        let other = doc.relations_to(rel.to).filter(|r| r.rel == RelKind::Animates && r.from != rel.from && doc.is_live(r.from)).find_map(|r| crate::time::home(doc, r.from).filter(|&h| Some(h) != home));
+        if let Some(other) = other {
+            let name = |n: NodeId| doc.get::<crate::facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()).map_or_else(|| n.to_string(), str::to_owned);
+            return Err(cx.err(ErrorKind::ChildNotAdmitted, format!("{} is already animated on page {}: until it can have its own state per page, the clips keying it stay on one page (key it there, or use another instance)", name(rel.to), name(other))));
+        }
     }
     // Any unused id is accepted, not only ids past the counter: the inverse of
     // an unlink re-links with the original id, and relations are not

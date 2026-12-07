@@ -30,6 +30,13 @@ fn differ(store: &mut Store, node: NodeId, field: &str) {
     s.publish(p, BTreeMap::from([(leaf, Value::Number(7.0))]));
 }
 
+/// Move the page's playhead: any `&mut` call, for the stores to be compared
+/// after.
+fn scrub(store: &mut Store, t: f64) {
+    let page = timeline_view::page(store).expect("a page");
+    store.set_playhead(page, t);
+}
+
 fn fails(f: impl FnOnce()) -> bool {
     catch_unwind(AssertUnwindSafe(f)).is_err()
 }
@@ -63,7 +70,7 @@ fn an_unexplained_difference_fails() {
     let (g, ops) = group(&store);
     store.apply(tx("group", ops)).unwrap();
     differ(&mut store, g, "x");
-    assert!(fails(|| store.set_time(1.0)));
+    assert!(fails(|| scrub(&mut store, 1.0)));
 }
 
 #[test]
@@ -73,12 +80,12 @@ fn a_normaliser_relaxes_only_what_it_names() {
         let (g, ops) = group(&store);
         store.apply(tx("group", ops)).unwrap();
         differ(&mut store, g, "x");
-        assert!(!fails(|| store.set_time(1.0)), "the normaliser explains a difference in x");
+        assert!(!fails(|| scrub(&mut store, 1.0)), "the normaliser explains a difference in x");
         let mut store = Store::new();
         let (g, ops) = group(&store);
         store.apply(tx("group", ops)).unwrap();
         differ(&mut store, g, "y");
-        assert!(fails(|| store.set_time(1.0)), "but not one in y");
+        assert!(fails(|| scrub(&mut store, 1.0)), "but not one in y");
     });
 }
 
@@ -92,13 +99,13 @@ fn a_divergence_ends_comparison_for_its_script_only() {
         store.subject_mut_for_test().apply(tx("group", ops)).unwrap();
         store.apply(tx("move", vec![Op::Set { id: g, path: "transform2d.x".parse().unwrap(), slot: Slot::Const(Value::Number(3.0)) }])).unwrap();
         assert_eq!(store.diverged(), Some("harness test: accepted by one"));
-        store.set_time(2.0);
+        scrub(&mut store, 2.0);
         // A new script is compared again.
         let mut store = Store::new();
         let (g, ops) = group(&store);
         store.apply(tx("group", ops)).unwrap();
         differ(&mut store, g, "x");
-        assert!(fails(|| store.set_time(1.0)));
+        assert!(fails(|| scrub(&mut store, 1.0)));
     });
     assert!(iron_document::differential::intended::counts().iter().any(|(n, _, d)| *n == "harness test: accepted by one" && *d >= 1));
 }

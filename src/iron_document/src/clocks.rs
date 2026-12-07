@@ -184,11 +184,14 @@ pub(crate) fn root_runtime(doc: Tree<'_>, root: NodeId) -> RootRuntime {
             out.pictured.insert(e, by);
         }
     }
+    // A clip is its page's (`EN-20`): it runs while that page does, at
+    // that page's playhead, whatever it animates. Clips live only in a
+    // page's timeline, so only a composition root holds any.
     for c in doc.nodes_of_type_in(root, clip_ty).into_iter().filter(|&n| doc.is_live(n)) {
         let rels: Vec<(RelationId, NodeId)> = doc.relations_from(c).filter(|r| r.rel == RelKind::Animates && r.from == c).map(|r| (r.id, r.to)).collect();
         for (rid, t) in rels {
             if doc.is_live(t) {
-                out.animates.insert(rid, (c, t, owner_through(doc, t)));
+                out.animates.insert(rid, (c, t, Unit::Composition(root)));
             }
         }
     }

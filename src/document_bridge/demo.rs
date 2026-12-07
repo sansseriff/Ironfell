@@ -152,12 +152,15 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
         facets: vec![t.wrap(), Mesh::default().wrap(), name.wrap()],
     });
 
-    // A timeline with two clips (doc 05: scripted time). The clip names its
-    // target through an `animates` relation, not a field.
+    // Two clips (doc 05: scripted time), each on its page's timeline
+    // (`EN-20`): the square's slide on the scene's, the torus's spin on the
+    // assembly's (made last, so the demo's ids stay as the scripts know
+    // them; the spin moves there then). A clip names its target through an
+    // `animates` relation, not a field.
     let timeline = next();
     let mut name = DocName::default();
-    name.text = Slot::Const(Value::Str("main".into()));
-    ops.push(Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: order(), facets: vec![name.wrap()] });
+    name.text = Slot::Const(Value::Str("timeline".into()));
+    ops.push(Op::Create { id: timeline, ty: ty("timeline"), parent: Some(scene), order: OrderKey::first(), facets: vec![name.wrap()] });
     // A clip is one property's keyframes (timeline.md §12.1): keys at times
     // after its start, each easing into the next.
     let mut clip_order = OrderKey::first();
@@ -518,8 +521,11 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
     // The component model (plans/specs/component-model.md): the optics
     // definitions placed again as linked instances, in a `components` tab.
     ops.extend(components(store, &ops, model));
-    // The clips' keys, last: their ids follow every other node's.
+    // The clips' keys, last: their ids follow every other node's. Then the
+    // assembly's timeline, and the spin moved into it.
     let top = ops.iter().filter_map(|op| match op { Op::Create { id, .. } => Some(*id), _ => None }).max().expect("the demo creates nodes");
+    let spin_clip = deferred_keys.first().map(|d| d.0).expect("the spin clip");
+    let assembly_timeline = top.offset(2 * deferred_keys.len() as u64 + 1);
     let mut next_key = 1;
     for (clip, from, to) in deferred_keys {
         let key = |t: f64, v: Value, easing: &str| {
@@ -534,6 +540,10 @@ pub fn demo_scene(store: &iron_document::Store) -> iron_document::TransactionInp
         ops.push(Op::Create { id: top.offset(next_key + 1), ty: ty("key"), parent: Some(clip), order: OrderKey::after(&k0), facets: vec![key(to.0, to.1, "linear")] });
         next_key += 2;
     }
+    let mut name = DocName::default();
+    name.text = Slot::Const(Value::Str("timeline".into()));
+    ops.push(Op::Create { id: assembly_timeline, ty: ty("timeline"), parent: Some(assembly), order: OrderKey::first(), facets: vec![name.wrap()] });
+    ops.push(Op::Reparent { id: spin_clip, parent: Some(assembly_timeline), order: OrderKey::first() });
 
     iron_document::TransactionInput { label: "open demo scene".into(), actor: Actor::System, ts: 0, idempotency_key: None, ops, exact: false }
 }
@@ -1364,8 +1374,9 @@ fn components(base: &iron_document::Store, before: &[Op], model: NodeId) -> Vec<
 /// glide. `pitch`: a notation with its own palette, keys and inspector
 /// sections. `dials`: controls made only of inline `affords` facets.
 /// The gallery's pages (plans/specs/demo.md), in tab order, each an edit
-/// (plans/specs/markup.md); `#TIMELINE` stands for the timeline its clips
-/// go in, `#MODEL` for the model root its connections go in. The RC page comes after them.
+/// (plans/specs/markup.md); a page's clips go `in=` the page (its
+/// timeline), `#MODEL` stands for the model root its connections go in. The
+/// RC page comes after them.
 const GALLERY: [&str; 10] = [
     include_str!("gallery/oscillator.xml"),
     include_str!("gallery/refraction.xml"),
@@ -1556,16 +1567,12 @@ pub fn showcase(store: &iron_document::Store) -> Result<iron_document::Transacti
 
     // The gallery: science pieces, one composition each, written as edits
     // (plans/specs/markup.md, demo.md); their tabs come first.
-    let timeline = {
-        let doc = scratch.tree();
-        doc.nodes_of_type(ty("timeline")).find(|&n| doc.is_live(n)).ok_or("no timeline for the gallery's clips")?
-    };
     let model = {
         let doc = scratch.tree();
         doc.nodes_of_type(ty("model")).find(|&n| doc.is_live(n)).ok_or("no model root for the gallery's connections")?
     };
     let page = |scratch: &iron_document::Store, src: &str, key: Option<OrderKey>| -> Result<Vec<Op>, String> {
-        let src = src.replace("#TIMELINE", &timeline.to_string()).replace("#MODEL", &model.to_string());
+        let src = src.replace("#MODEL", &model.to_string());
         let (tx, _) = iron_document::edit::transaction(scratch, &src, "gallery", Actor::System)?;
         let mut ops = tx.ops;
         // Its page among the gallery's tabs.
@@ -1825,9 +1832,10 @@ mod tests {
     fn a_drag_and_playback_in_a_new_composition_keep_the_gate_s_decision() {
         use iron_document::Value;
         let (mut store, rect) = new_composition_in("demo", false);
-        // The first `set_time` makes the session clock: structure, decided
-        // once.
-        store.set_time(0.0);
+        let page = iron_document::composition::composition_of(store.tree(), rect).unwrap();
+        // The first `set_playhead` makes the page's clock: structure,
+        // decided once.
+        store.set_playhead(page, 0.0);
         store.advance(1.0);
         let decided = store.gate_decisions();
         store.begin_gesture(&[rect]);
@@ -1837,7 +1845,7 @@ mod tests {
         }
         assert_eq!(store.gate_decisions(), decided, "a drag's frames decided again");
         for k in 0..30 {
-            store.set_time(k as f64 / 60.0);
+            store.set_playhead(page, k as f64 / 60.0);
             store.advance(2.0 + k as f64 / 60.0);
         }
         assert_eq!(store.gate_decisions(), decided, "the playhead's frames decided again");
@@ -1846,7 +1854,7 @@ mod tests {
     /// A drag in a new composition, in an empty scope and in the demo: the
     /// two compositions are the same, so the store's share of a frame should
     /// be too. Per frame: preview x and y, then `advance`; then the playhead
-    /// moving (`set_time`, then `advance`). `ALL=1` observes
+    /// moving (`set_playhead`, then `advance`). `ALL=1` observes
     /// every composition too, as if every tab were a view.
     ///   cargo test -p ironfell --lib --features native --release --target aarch64-apple-darwin drag_in_a_new_composition -- --ignored --nocapture
     #[test]
@@ -1870,13 +1878,14 @@ mod tests {
                 store.advance(now);
                 adv.push(s.elapsed().as_secs_f64() * 1e3);
             }
-            // The playhead moving, as playing does: `set_time` writes the
-            // session clock's `t` each frame.
+            // The playhead moving, as playing does: `set_playhead` writes
+            // the page's clock's `t` each frame.
+            let page = iron_document::composition::composition_of(store.tree(), rect).unwrap();
             let mut play = Vec::new();
             for k in 0..600 {
                 let now = 20.0 + k as f64 / 60.0;
                 let s = std::time::Instant::now();
-                store.set_time(k as f64 / 60.0);
+                store.set_playhead(page, k as f64 / 60.0);
                 store.advance(now);
                 play.push(s.elapsed().as_secs_f64() * 1e3);
             }
@@ -1904,7 +1913,7 @@ mod tests {
                 q(&mut adv, 0.5),
                 q(&mut adv, 0.95)
             );
-            println!("  set_time + advance p50 {:.3} p95 {:.3} ms", q(&mut play, 0.5), q(&mut play, 0.95));
+            println!("  set_playhead + advance p50 {:.3} p95 {:.3} ms", q(&mut play, 0.5), q(&mut play, 0.95));
             println!("  playing, looping: advance p50 {:.3} p95 {:.3} ms", q(&mut looping, 0.5), q(&mut looping, 0.95));
         }
     }
@@ -2002,10 +2011,6 @@ mod tests {
         for extra in sizes {
             let mut store = Store::load(&super::template_snapshot("demo").unwrap()).unwrap();
             // Another copy of the gallery's nine pages, as new pages.
-            let timeline = {
-                let doc = store.tree();
-                doc.nodes_of_type(iron_document::TypeId::lookup("timeline").unwrap()).find(|&t| doc.is_live(t)).unwrap()
-            };
             let whole = std::env::var_os("WHOLE").is_some();
             for _ in 0..extra {
                 if whole {
@@ -2020,7 +2025,7 @@ mod tests {
                         let doc = store.tree();
                         doc.nodes_of_type(iron_document::TypeId::lookup("model").unwrap()).find(|&t| doc.is_live(t)).unwrap()
                     };
-                    let (more, _) = iron_document::edit::transaction(&store, &src.replace("#TIMELINE", &timeline.to_string()).replace("#MODEL", &model.to_string()), "gallery", Actor::System).unwrap();
+                    let (more, _) = iron_document::edit::transaction(&store, &src.replace("#MODEL", &model.to_string()), "gallery", Actor::System).unwrap();
                     store.apply(more).unwrap();
                 }
             }
@@ -2112,7 +2117,7 @@ mod tests {
     }
 
     /// The store's share of a playing frame: the demo document stepped at
-    /// 60 Hz through the playhead (`Store::set_time`, what `clock::advance`
+    /// 60 Hz through the playheads (`Store::set_playhead`, what `clock::advance`
     /// calls), optionally with the Fourier page's `t` animated
     /// (`FOURIER_CLIP=1`). Ignored; run with
     ///   cargo test -p ironfell --lib --features native --release --target aarch64-apple-darwin playback_time -- --ignored --nocapture
@@ -2131,9 +2136,9 @@ mod tests {
                 id[id.find("id=\"").unwrap() + 4..].split('"').next().unwrap().to_owned()
             };
             let fourier = &v[v.find("name=\"fourier\"").unwrap()..];
-            let tl = v[v.find("<timeline id=\"").unwrap() + 14..].split('"').next().unwrap().to_owned();
+            let fc = v[..v.find("name=\"fourier\"").unwrap()].rfind("id=\"").map(|i| v[i + 4..].split('"').next().unwrap().to_owned()).unwrap();
             let sl = find(fourier, "name=\"t slider\"");
-            let edit = format!("<edit><clip in=\"{tl}\" id=\"$fc\" name=\"fourier t\" start=\"0\" prop=\"slider.value\"><key t=\"0\" value=\"0\" easing=\"linear\"/><key t=\"2\" value=\"2\" easing=\"linear\"/></clip><link from=\"$fc\" to=\"{sl}\" rel=\"animates\"/></edit>");
+            let edit = format!("<edit><clip in=\"{fc}\" id=\"$fc\" name=\"fourier t\" start=\"0\" prop=\"slider.value\"><key t=\"0\" value=\"0\" easing=\"linear\"/><key t=\"2\" value=\"2\" easing=\"linear\"/></clip><link from=\"$fc\" to=\"{sl}\" rel=\"animates\"/></edit>");
             let (tx, _) = iron_document::edit::transaction(&store, &edit, "probe", iron_document::Actor::System).unwrap();
             store.apply(tx).unwrap();
         }
@@ -2146,19 +2151,26 @@ mod tests {
             store.apply(tx).unwrap();
         }
         let seconds: f64 = std::env::var("SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4.0);
+        // Every page with clips, its playhead moved together.
+        let pages: Vec<iron_document::NodeId> = iron_document::composition::compositions(store.tree()).into_iter().filter(|&c| !store.clips_on(c).is_empty()).collect();
+        let set = |store: &mut iron_document::Store, t: f64| {
+            for &p in &pages {
+                store.set_playhead(p, t);
+            }
+        };
         let mut times = Vec::new();
         let (start, mut t) = (std::time::Instant::now(), 0.0);
         while start.elapsed().as_secs_f64() < seconds {
             t = (t + 1.0 / 60.0) % 2.0;
             let s = std::time::Instant::now();
-            store.set_time(t);
+            set(&mut store, t);
             let _ = store.take_changes();
             times.push(s.elapsed().as_secs_f64() * 1e3);
         }
         // What one more step re-evaluates and changes, by composition.
         let before = store.reactive().evaluations;
         t = (t + 1.0 / 60.0) % 2.0;
-        store.set_time(t);
+        set(&mut store, t);
         let evaluated = store.reactive().evaluations - before;
         let mut by: std::collections::BTreeMap<String, usize> = Default::default();
         for l in store.take_changes().values {
@@ -2176,7 +2188,7 @@ mod tests {
         let p = |q: f64| times[((times.len() - 1) as f64 * q) as usize];
         let mean = times.iter().sum::<f64>() / times.len() as f64;
         println!(
-            "set_time step ({} steps, {} live nodes): p50 {:.3} ms, p95 {:.3} ms, mean {:.3} ms, max {:.1} ms, {} over 5 ms",
+            "set_playhead step ({} steps, {} live nodes): p50 {:.3} ms, p95 {:.3} ms, mean {:.3} ms, max {:.1} ms, {} over 5 ms",
             times.len(),
             store.tree().live_nodes().count(),
             p(0.5),

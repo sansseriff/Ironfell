@@ -1001,7 +1001,7 @@ true
 [true,"<entity id=\"#1J\" name=\"bar\" def=\"#w\" mode=\"detached\" level=\"0.8\" level.bind=\"#O.slider.value\" definition=\"bar\">\n    <port id=\"#1K\" name=\"level\" kind=\"value\" dir=\"in\" signal=\"0.8\"/>\n    <figure id=\"#1L\" type=\"rect\" name=\"bar\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#l\" type=\"rect\" name=\"box\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#Q\" type=\"mesh\" name=\"torus\" in=\"#P\" composition=\"assembly\"/>\n  </entity>"]
 {"roundtrip_equal":true,"bytes":64939}
 "<document version=\"25\"> |   <composition id=\"#1\" name=\"scene\" notation=\"free\" dims=\"2d\" run=\"auto\" background=\"theme\" background_color=\"#ffffffff\" grid=\"off\" grid_spacing=\"20\" grid_snap=\"true\" grid_opacity=\"0.15\" count=\"6\"> |     <rect id=\"#M\" name=\"square\" x=\"650\" y=\"320\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"80\" h=\"80\" color=\"#333333ff\" opacity=\"1\"> |       <driven-by ref=\"#T\" rel=\"animates\" prop=\"transform2d.x\"/>"
-DEBUG src/document_bridge/mod.rs:543 applied "open demo scene" (301 ops, System) -> v1
+DEBUG src/document_bridge/mod.rs:543 applied "open demo scene" (303 ops, System) -> v1
 DEBUG src/document_bridge/mod.rs:543 applied "move rect" (2 ops, Human) -> v2
 DEBUG src/document_bridge/mod.rs:543 applied "move mesh" (1 ops, Human) -> v3
 DEBUG src/document_bridge/mod.rs:543 applied "undo: move mesh" (1 ops, System) -> v4
@@ -2322,7 +2322,7 @@ undefined
 clicked button[title="Shape tools"]
 clicked [role="menuitem"]:has-text("Table")
 4
-DEBUG src/document_bridge/mod.rs:550 applied "open demo scene" (301 ops, System) -> v1
+DEBUG src/document_bridge/mod.rs:550 applied "open demo scene" (303 ops, System) -> v1
 DEBUG src/document_bridge/mod.rs:550 applied "model edit" (1 ops, Model) -> v2
 DEBUG src/document_bridge/mod.rs:550 applied "model edit" (18 ops, Model) -> v3
 DEBUG src/document_bridge/mod.rs:550 applied "model edit" (1 ops, Model) -> v4
@@ -2484,7 +2484,7 @@ undefined
 "a b"
 [1,"copy paste-here copy-svg front back(off: Already at the back) group ungroup(off: Select a group to ungroup) layout make-component create-control place-pivot(off: Select one control to place its pivot) show-controls ask draw-on"]
 "b a"
-applied "open demo scene" (301 ops, System) -> v1
+applied "open demo scene" (303 ops, System) -> v1
 applied "model edit" (1 ops, Model) -> v2
 applied "model edit" (2 ops, Model) -> v3
 applied "bring to front" (1 ops, Human) -> v4
@@ -3166,8 +3166,10 @@ summary bar spans all its keys (display only).
 - **Transport** (`TimelineTransport.svelte`, in the column's corner over the
   ruler): back to 0, play/pause, loop (all clips), fit, auto-keyframe, the time
   (click to type and seek), the end.
-- **Engine calls**: `clock_read()` → `{ok, id, t, playing, autokey, rate, loop_in,
-  loop_out, end}`; `clock_set(json)`; `timeline_axis(json)`, `{"fit": width}` or
+- **Engine calls**: `clock_read()` → `{ok, page, id, t, playing, autokey, rate,
+  loop_in, loop_out, end}`, the timeline's page's playhead (the focused page's;
+  each page has its own, `EN-20`, and the pages it shows through embeds play in
+  step with it); `clock_set(json)`; `timeline_axis(json)`, `{"fit": width}` or
   `{"pan", "zoom", "at"}` or `{"scroll": dy}`, → `{ok, t0, pps, y0}` (`'{}'`
   reads); `timeline_rows(panel)` → `{ok, rows: [{kind, label, y, target, prop, clip,
   error, keyed}], y0, zoom, label_w, ruler_h, row_h}` (a row's top is `(y − y0)·zoom`
@@ -3179,7 +3181,7 @@ summary bar spans all its keys (display only).
 ```
 "{}"
 "clock at 0, auto-keyframe false, last key at 4; rows [\"o:torus\",\"p:rot\",\"o:square\",\"p:x\"]"
-"scrubbed to 2.60 s; square at x 700; version 2"
+"scrubbed to 2.60 s; square at x 700; version 1"
 "slide: start=\"1.5\""
 "over the last key: cursor trim-end"
 "keys after the drag: [\"0\",\"2.5\"]"
@@ -3200,20 +3202,19 @@ clicked [data-timeline-column] [data-prop="transform2d.x"] [data-key=toggle]
 "after undo: slide clip back"
 "at 2 s"
 "lost release: playhead at 0"
-applied "open demo scene" (301 ops, System) -> v1
-applied "open showcase" (1308 ops, System) -> v2
-applied "retime slide" (1 ops, Human) -> v3
-applied "undo: retime slide" (1 ops, System) -> v4
-applied "move key of slide" (1 ops, Human) -> v5
-applied "undo: move key of slide" (1 ops, System) -> v6
-applied "add key" (1 ops, Human) -> v7
-applied "remove key" (1 ops, Human) -> v8
-applied "move rect" (2 ops, Human) -> v9
-applied "undo: move rect" (2 ops, System) -> v10
-applied "move rect" (1 ops, Human) -> v11
-applied "undo: move rect" (1 ops, System) -> v12
-applied "delete slide" (1 ops, Human) -> v13
-applied "undo: delete slide" (3 ops, System) -> v14
+applied "open demo scene" (303 ops, System) -> v1
+applied "retime slide" (1 ops, Human) -> v2
+applied "undo: retime slide" (1 ops, System) -> v3
+applied "move key of slide" (1 ops, Human) -> v4
+applied "undo: move key of slide" (1 ops, System) -> v5
+applied "add key" (1 ops, Human) -> v6
+applied "remove key" (1 ops, Human) -> v7
+applied "move rect" (2 ops, Human) -> v8
+applied "undo: move rect" (2 ops, System) -> v9
+applied "move rect" (1 ops, Human) -> v10
+applied "undo: move rect" (1 ops, System) -> v11
+applied "delete slide" (1 ops, Human) -> v12
+applied "undo: delete slide" (3 ops, System) -> v13
 (no page errors)
 ```
 

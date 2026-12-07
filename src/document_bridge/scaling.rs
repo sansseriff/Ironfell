@@ -448,8 +448,9 @@ fn operations() -> Vec<Operation> {
             c.frame();
         }),
         op("scrub", |c| {
+            let page = iron_document::timeline_view::page(&c.store).expect("a page");
             for t in [0.5, 1.0, 0.0] {
-                c.store.set_time(t);
+                c.store.set_playhead(page, t);
                 c.frame();
             }
         }),

@@ -1861,7 +1861,7 @@ fn key_state(store: &iron_document::Store, leaf: iron_document::Leaf) -> &'stati
     match tv::clip_of(store.tree(), leaf) {
         None => "none",
         Some((clip, offset)) => {
-            let u = store.time() - iron_document::time::start(store.tree(), clip) - offset;
+            let u = store.clip_time(clip) - iron_document::time::start(store.tree(), clip) - offset;
             if iron_document::time::keys(store.tree(), clip).iter().any(|k| (k.t - u).abs() <= tv::AT_KEY) { "on" } else { "animated" }
         }
     }
@@ -2864,20 +2864,24 @@ pub fn narrative_probe(app: &mut WorkerApp, node: String, action: String) -> Str
     serde_json::json!({"ok": live.is_some() || action == "unhover" || action == "mark"}).to_string()
 }
 
-/// The playhead (timeline.md §4.1): `{"ok", "id", "t", "playing", "rate",
-/// "loop_in", "loop_out", "end"}`, `end` where the last clip ends. `id` is
-/// empty until something creates the clock.
+/// The timeline page's playhead (timeline.md §4.1, `EN-20`): `{"ok",
+/// "page", "id", "t", "playing", "rate", "loop_in", "loop_out", "end"}`,
+/// `end` where the page's last clip ends. `id` is empty until something
+/// creates the page's clock.
 pub fn clock_read(app: &mut WorkerApp) -> String {
     narrative_run(app, |store| {
         use crate::document_bridge::clock;
         let n = |f: &str| clock::read(store, f).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let page = clock::page(store);
+        let id = page.and_then(|p| store.clock_of(p));
         Ok(serde_json::json!({
             "ok": true,
-            "id": store.clock().map(|c| c.to_string()).unwrap_or_default(),
-            "t": store.time(),
+            "page": page.map(|p| p.to_string()).unwrap_or_default(),
+            "id": id.map(|c| c.to_string()).unwrap_or_default(),
+            "t": page.map_or(0.0, |p| store.playhead(p)),
             "playing": clock::playing(store),
             "autokey": iron_document::timeline_view::autokey(store),
-            "rate": if store.clock().is_some() { n("rate") } else { 1.0 },
+            "rate": if id.is_some() { n("rate") } else { 1.0 },
             "loop_in": n("loop_in"),
             "loop_out": n("loop_out"),
             "end": clock::end_of_clips(store),
@@ -2900,7 +2904,8 @@ pub fn clock_set(app: &mut WorkerApp, fields: String) -> String {
             out.push((k.as_str(), value));
         }
         crate::document_bridge::clock::set(store, &out)?;
-        Ok(serde_json::json!({"ok": true, "t": store.time()}))
+        let t = crate::document_bridge::clock::page(store).map_or(0.0, |p| store.playhead(p));
+        Ok(serde_json::json!({"ok": true, "t": t}))
     })
 }
 
@@ -2950,17 +2955,17 @@ pub fn timeline_rows(app: &mut WorkerApp, panel: String) -> String {
     let camera = app.world().get_resource::<crate::document_bridge::ViewCameras>().and_then(|c| c.0.get(&panel).copied()).unwrap_or_default();
     narrative_run(app, |store| {
         use iron_document::timeline_view as tv;
-        let clock = store.clock().ok_or("no clock yet")?;
+        let clock = tv::page(store).and_then(|p| store.clock_of(p)).ok_or("no clock yet")?;
         let comp = tv::find(store);
         let plan = tv::plan(store, clock, comp);
         let doc = store.tree();
-        let now = store.time();
         let pieces = comp.map(|c| tv::pieces(store, c)).unwrap_or_default();
         let rows: Vec<serde_json::Value> = tv::rows(&plan)
             .into_iter()
             .map(|r| {
                 let keyed = r.clip.is_some_and(|c| {
                     let base = iron_document::time::start(doc, c) + doc.relations_from(c).find(|x| x.rel == iron_document::RelKind::Animates).and_then(|x| x.data.get("offset").and_then(|v| v.as_f64())).unwrap_or(0.0);
+                    let now = store.clip_time(c);
                     iron_document::time::keys(doc, c).iter().any(|k| (base + k.t - now).abs() <= tv::AT_KEY)
                 });
                 // A state lane says what state it is in at the playhead, and
@@ -2975,7 +2980,7 @@ pub fn timeline_rows(app: &mut WorkerApp, panel: String) -> String {
                     let now_state = read(leaf).and_then(|v| v.as_str().map(str::to_owned));
                     let run = iron_document::expand::linked_definition(doc, r.target).and_then(|def| {
                         let (m, _) = iron_document::machine::machines(doc, def).into_iter().find(|(_, p)| p == port)?;
-                        let (t, p, from, to) = machine_running(store, &read, def, m, r.target, leaf, now)?;
+                        let (t, p, from, to) = machine_running(store, &read, def, m, r.target, leaf)?;
                         let name = doc.get::<iron_document::facet::Name>(t).and_then(|x| x.text.constant()).and_then(|v| v.as_str()).map(str::to_owned);
                         Some(serde_json::json!({"name": name, "progress": p, "from": from, "to": to}))
                     });
@@ -3016,7 +3021,9 @@ pub fn timeline_key(app: &mut WorkerApp, action: String, clip: String) -> String
         let clip: iron_document::NodeId = clip.parse().map_err(|_| format!("not a node id: {clip}"))?;
         match action.as_str() {
             "prev" | "next" => {
-                let Some(t) = tv::step_key(store, clip, if action == "prev" { -1 } else { 1 }) else { return Ok(serde_json::json!({"ok": true, "t": store.time()})) };
+                let Some(t) = tv::step_key(store, clip, if action == "prev" { -1 } else { 1 }) else { return Ok(serde_json::json!({"ok": true, "t": store.clip_time(clip)})) };
+                // The timeline's page, which carries the pages it shows:
+                // the clip's among them, in step (`EN-20`).
                 crate::document_bridge::clock::set(store, &[("playing", iron_document::Value::Bool(false)), ("t", iron_document::Value::Number(t))])?;
                 Ok(serde_json::json!({"ok": true, "t": t}))
             }
@@ -3182,7 +3189,6 @@ pub fn machine_view(app: &mut WorkerApp, node: String) -> String {
         let entity = if named_def.is_some() { None } else { entity };
         let def = named_def.or_else(|| main.and_then(|m| expand::main_definition(doc, m))).or_else(|| entity.and_then(|e| expand::linked_definition(doc, e)));
         let Some(def) = def else { return Ok(serde_json::json!({"ok": true, "view": null, "pinned": pinned, "shared": store.shared_edits()})) };
-        let now = store.time();
         let machines: Vec<serde_json::Value> = machine::machines(doc, def)
             .into_iter()
             .map(|(m, port)| {
@@ -3215,7 +3221,7 @@ pub fn machine_view(app: &mut WorkerApp, node: String) -> String {
                 let current = entity.map(|e| {
                     let leaf = iron_document::Leaf { node: e, path: iron_document::facet::LeafPath::new(iron_document::FacetKind::Args, &port).expect("an argument path") };
                     let state = read(leaf).and_then(|v| v.as_str().map(str::to_owned));
-                    let run = machine_running(store, &read, def, m, e, leaf, now);
+                    let run = machine_running(store, &read, def, m, e, leaf);
                     serde_json::json!({"state": state, "transition": run.as_ref().map(|r| r.0.to_string()), "progress": run.as_ref().map(|r| r.1), "from": run.as_ref().map(|r| r.2.clone()), "to": run.as_ref().map(|r| r.3.clone())})
                 });
                 serde_json::json!({
@@ -3255,10 +3261,10 @@ pub fn machine_view(app: &mut WorkerApp, node: String) -> String {
 /// through now: the keyed one the clock drives, else one an event started
 /// (the player's last advance). (the definition's transition, progress,
 /// from, to).
-fn machine_running(store: &iron_document::Store, read: &dyn Fn(iron_document::Leaf) -> Option<iron_document::Value>, def: iron_document::NodeId, m: iron_document::NodeId, entity: iron_document::NodeId, leaf: iron_document::Leaf, now: f64) -> Option<(iron_document::NodeId, f64, String, String)> {
+fn machine_running(store: &iron_document::Store, read: &dyn Fn(iron_document::Leaf) -> Option<iron_document::Value>, def: iron_document::NodeId, m: iron_document::NodeId, entity: iron_document::NodeId, leaf: iron_document::Leaf) -> Option<(iron_document::NodeId, f64, String, String)> {
     use iron_document::machine;
     let doc = store.tree();
-    if let Some((t, p, f, g)) = machine::progress_at(doc, read, def, machine::copy_of(doc, Some(entity), m), leaf, now) {
+    if let Some((t, p, f, g)) = machine::progress_at(doc, read, def, machine::copy_of(doc, Some(entity), m), leaf, &|c| store.clip_time(c)) {
         return Some((machine::copy_source(t), p, f, g));
     }
     store.running_machines().iter().find_map(|r| {

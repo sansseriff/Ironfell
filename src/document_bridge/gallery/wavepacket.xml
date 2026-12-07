@@ -1,5 +1,5 @@
 <edit>
-  <composition name="wave packet">
+  <composition id="$page" name="wave packet">
     <text name="title" transform2d.x="40" transform2d.y="40" text.content="Gaussian wave packet: group vs phase velocity" font.size="26" font.weight="600" fill.color="@ink"/>
     <text name="caption" transform2d.x="40" transform2d.y="80" text.content="Press play on the timeline to run t from 0 to 8 s (or drag t). Ringed points: a crest at v_p (top), the envelope peak at v_g (bottom).&#10;With v_g below v_p the crests slide forward through the envelope, each new one taking over as the last runs ahead." font.size="14" fill.color="@muted"/>
     <text name="t label" transform2d.x="40" transform2d.y="520" text.content="time t (s)" font.size="14" fill.color="@ink-2"/>
@@ -26,8 +26,8 @@
     <let id="$crest_y" name="crest y" let.value="{= exp(-pow($crest_x.let.value - $envelope_peak_x.let.value, 2) / (2 * pow($sigma.slider.value, 2)))}"/>
     <text name="travel note" transform2d.x="790" transform2d.y="488" text.content="the packet travels this way →" font.size="13" fill.color="@muted"/>
   </composition>
-  <!-- t plays on the timeline: a clip sweeping the slider from 0 to 8 s. -->
-  <clip in="#TIMELINE" id="$play" name="play t" start="0" prop="slider.value">
+  <!-- t plays on the page's timeline: a clip sweeping the slider from 0 to 8 s. -->
+  <clip in="$page" id="$play" name="play t" start="0" prop="slider.value">
     <key t="0" value="0" easing="linear"/>
     <key t="8" value="8" easing="linear"/>
   </clip>

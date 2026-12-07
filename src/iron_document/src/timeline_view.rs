@@ -232,7 +232,7 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     let mut end: f64 = 0.0;
     // The focused composition's clips and instances, from the owner index
     // (`EN-18`): never the whole document's.
-    let (clips, entities) = store.timeline_items(store.timeline_focus());
+    let (clips, entities) = store.timeline_items(page(store));
     let clips: Vec<NodeId> = clips.into_iter().filter(|c| !c.is_session() && !c.is_expanded() && doc.is_live(*c)).collect();
     for &clip in &clips {
         let prop = doc.get::<crate::facet::Clip>(clip).and_then(|c| c.prop.constant()).and_then(|v| v.as_str()).unwrap_or("").to_owned();
@@ -304,7 +304,7 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     // leave the structure alone.
     let seen = t0 + 2400.0 / pps.max(1.0);
     let end = ((end.max(seen) / 5.0).ceil() * 5.0 + 5.0).max(10.0);
-    Plan { clock, objects, end, tick: tick_for(pps), errors, light: false, inside: None, focus: store.timeline_focus() }
+    Plan { clock, objects, end, tick: tick_for(pps), errors, light: false, inside: None, focus: page(store) }
 }
 
 /// A property's name in a row: `X`, `Opacity`, `Fill`.
@@ -381,16 +381,17 @@ fn inside_plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>, pin: &cra
     let curves = tweens.values().map(|&w| (w, store.resolved(w, LeafPath::new(FacetKind::Tween, "ease").expect("field")).and_then(|v| v.as_str().map(str::to_owned)).filter(|e| !e.trim().is_empty()).unwrap_or_else(|| whole.clone()))).collect();
     let picked = store.selection().into_iter().flat_map(|(n, _)| projected_tweens(doc, n)).filter(|w| tweens.values().any(|x| x == w)).collect();
     let inside = Inside { def: pin.def, machine: pin.machine, from: from.to_owned(), to: to.to_owned(), transition: p.as_ref().map(|p| p.transition), own, secs, open: store.inside_open().clone(), picked, earliest, curves };
-    Plan { clock, objects, end: secs, tick: tick_for(pps), errors: BTreeSet::new(), light: false, inside: Some(inside), focus: store.timeline_focus() }
+    Plan { clock, objects, end: secs, tick: tick_for(pps), errors: BTreeSet::new(), light: false, inside: Some(inside), focus: page(store) }
 }
 
-/// Where the document's animation ends, seconds: each clip's last key, or
+/// Where `page`'s animation ends, seconds: each of its clips' last key, or
 /// a keyed state's transition after it, whichever is later (a state keyed
-/// late runs on past its key, machines.md §4.2).
-pub fn clips_end(store: &StoreCore) -> f64 {
+/// late runs on past its key, machines.md §4.2); the pages it shows through
+/// embeds' too, since they play in step with it (`EN-20`).
+pub fn clips_end(store: &StoreCore, page: NodeId) -> f64 {
     let doc = store.tree();
     let mut end: f64 = 0.0;
-    let clips = store.clips_in_demand();
+    let clips: Vec<NodeId> = store.pages_shown_from(page).into_iter().flat_map(|p| store.clips_on(p)).collect();
     for clip in clips.into_iter().filter(|c| !c.is_session() && !c.is_expanded() && doc.is_live(*c)) {
         let prop = doc.get::<crate::facet::Clip>(clip).and_then(|c| c.prop.constant()).and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let start = crate::time::start(doc, clip);
@@ -1220,7 +1221,8 @@ pub fn sync(store: &mut Store, last: &mut Option<(NodeId, Plan)>) -> Result<Opti
 
 /// `sync`, drawn in the light theme's colours when `light`.
 pub fn sync_themed(store: &mut Store, last: &mut Option<(NodeId, Plan)>, light: bool) -> Result<Option<Vec<NodeId>>, String> {
-    let clock = store.ensure_clock().map_err(|e| e.message)?;
+    let Some(page) = page(store) else { return Ok(None) };
+    let clock = store.ensure_clock(page).map_err(|e| e.message)?;
     // The composition as last built, found again only when it is gone, not
     // by a pass over the roots every frame (`EN-10`).
     let comp = last.as_ref().map(|(c, _)| *c).filter(|&c| store.tree().is_live(c)).or_else(|| find(store));
@@ -1234,7 +1236,7 @@ pub fn sync_themed(store: &mut Store, last: &mut Option<(NodeId, Plan)>, light: 
         && !store.shows(c)
     {
         lp.light = light;
-        lp.focus = store.timeline_focus();
+        lp.focus = Some(page);
         lp.end = STALE;
         return Ok(None);
     }
@@ -1296,7 +1298,7 @@ fn axis_ops(store: &StoreCore, t0: f64, pps: f64) -> Result<(NodeId, Vec<Op>), S
 pub fn navigate(store: &mut Store, dx: f64, zoom: f64, at: f64) -> Result<(), String> {
     let Some(comp) = find(store) else { return Ok(()) };
     let read = |f: &str, d: f64| number(store, comp, FacetKind::Axis, f).unwrap_or(d);
-    let inset = store.clock().map(|c| plan(store, c, Some(comp)).inset()).unwrap_or(0.0);
+    let inset = page(store).and_then(|p| store.clock_of(p)).map(|c| plan(store, c, Some(comp)).inset()).unwrap_or(0.0);
     let (t0, pps, lw) = (read("t0", 0.0), read("pps", 100.0), read("label_w", 160.0) + inset);
     let under = t0 + (at - lw) / pps;
     let next = (pps * (-zoom).exp()).clamp(PPS.0, PPS.1);
@@ -1311,7 +1313,7 @@ pub fn navigate(store: &mut Store, dx: f64, zoom: f64, at: f64) -> Result<(), St
 pub fn scroll(store: &mut Store, dy: f64) -> Result<(), String> {
     let Some(comp) = find(store) else { return Ok(()) };
     let y0 = number(store, comp, FacetKind::Axis, "y0").unwrap_or(0.0);
-    let last = store.clock().map(|c| {
+    let last = page(store).and_then(|p| store.clock_of(p)).map(|c| {
         let p = plan(store, c, Some(comp));
         rows(&p).last().map_or(0.0, |r| r.y - p.top() - p.ruler_h() - 4.0)
     }).unwrap_or(0.0);
@@ -1329,14 +1331,14 @@ pub fn fit(store: &mut Store, width: f64) -> Result<(), String> {
     let Some(comp) = find(store) else { return Ok(()) };
     let lw = number(store, comp, FacetKind::Axis, "label_w").unwrap_or(160.0);
     // Inside a transition: all of it, from its start.
-    if let Some(p) = store.clock().map(|c| plan(store, c, Some(comp))).filter(|p| p.inside.is_some()) {
+    if let Some(p) = page(store).and_then(|p| store.clock_of(p)).map(|c| plan(store, c, Some(comp))).filter(|p| p.inside.is_some()) {
         // Short of the edge by the view's settings button, so the last
         // diamonds stay clear of it.
         let pps = (width - lw - p.inset() - 56.0).max(40.0) / p.end.max(0.05);
         let (_, ops) = axis_ops(store, 0.0, pps)?;
         return store.apply_session(ops).map_err(|e| e.message);
     }
-    let end = clips_end(store);
+    let end = page(store).map_or(0.0, |p| clips_end(store, p));
     let pps = (width - lw - 24.0).max(40.0) / end.max(1.0);
     let (_, ops) = axis_ops(store, 0.0, pps)?;
     store.apply_session(ops).map_err(|e| e.message)
@@ -1356,9 +1358,44 @@ pub fn clip_of(doc: Tree<'_>, leaf: Leaf) -> Option<(NodeId, f64)> {
     })
 }
 
-/// Whether auto-keyframe is on (the clock's `autokey`).
+/// The page the timeline shows and the transport plays (`EN-20`): the
+/// focused one, else the first shown, else (nothing observed: a test, a
+/// headless store) the first page, the one case that looks at the roots.
+pub fn page(store: &StoreCore) -> Option<NodeId> {
+    store.timeline_focus().or_else(|| match store.shown_compositions() {
+        Some(shown) => shown.into_iter().find(|c| !c.is_session()),
+        None => crate::composition::compositions(store.tree()).into_iter().find(|c| !c.is_session()),
+    })
+}
+
+/// The page a new clip animating `node` goes on: the page `node` is on,
+/// else (an entity's input, a document variable) the timeline's page.
+pub fn page_for(store: &StoreCore, node: NodeId) -> Option<NodeId> {
+    crate::composition::composition_of(store.tree(), node).filter(|c| !c.is_session()).or_else(|| page(store))
+}
+
+/// `page`'s timeline: the one directly in it.
+pub fn timeline_of(doc: Tree<'_>, page: NodeId) -> Option<NodeId> {
+    let t = ty("timeline");
+    doc.children(page).iter().copied().find(|&c| doc.live(c).is_some_and(|n| n.ty == t))
+}
+
+/// Whether auto-keyframe is on (the timeline page's clock's `autokey`).
 pub fn autokey(store: &StoreCore) -> bool {
-    store.clock().and_then(|c| store.resolved(c, LeafPath::new(FacetKind::Clock, "autokey").ok()?)) == Some(Value::Bool(true))
+    page(store).and_then(|p| store.clock_of(p)).and_then(|c| store.resolved(c, LeafPath::new(FacetKind::Clock, "autokey").ok()?)) == Some(Value::Bool(true))
+}
+
+/// The timeline a new clip on `page` goes in, with the op making it when
+/// `page` has none yet.
+fn timeline_for(doc: Tree<'_>, page: NodeId, made: &mut BTreeMap<NodeId, NodeId>, next: &mut dyn FnMut() -> NodeId, ops: &mut Vec<Op>) -> NodeId {
+    if let Some(t) = timeline_of(doc, page).or_else(|| made.get(&page).copied()) {
+        return t;
+    }
+    let id = next();
+    let order = doc.children(page).iter().filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).max().map_or_else(OrderKey::first, |o| OrderKey::after(&o));
+    ops.push(Op::Create { id, ty: ty("timeline"), parent: Some(page), order, facets: vec![named("timeline")] });
+    made.insert(page, id);
+    id
 }
 
 /// `v` moved by `to − from`, for the kinds that move (numbers, quantities,
@@ -1417,10 +1454,9 @@ fn insert_key(doc: Tree<'_>, clip: NodeId, keys: &[crate::time::KeyAt], u: f64, 
 /// and those leaves. Every other leaf is an ordinary `Set` (the caller's).
 pub fn key_ops(store: &StoreCore, leaves: &[(Leaf, Value)]) -> (Vec<Op>, Vec<Leaf>) {
     let doc = store.tree();
-    let now = store.time();
     let auto = autokey(store);
-    let mut ids = Ids { nodes: doc.next_ids(leaves.len() * 3 + 1).into_iter(), rels: doc.next_relation_ids(leaves.len()).into_iter() };
-    let mut timeline: Option<NodeId> = doc.root_of_type(ty("timeline"));
+    let mut ids = Ids { nodes: doc.next_ids(leaves.len() * 4 + 1).into_iter(), rels: doc.next_relation_ids(leaves.len()).into_iter() };
+    let mut made = BTreeMap::new();
     let mut ops = Vec::new();
     let mut handled = Vec::new();
     for (leaf, value) in leaves {
@@ -1432,6 +1468,12 @@ pub fn key_ops(store: &StoreCore, leaves: &[(Leaf, Value)]) -> (Vec<Op>, Vec<Lea
         let same = |a: &Value, b: &Value| match (a, b) {
             (Value::Number(x), Value::Number(y)) => (x - y).abs() < 1e-9,
             (a, b) => a == b,
+        };
+        // The time the leaf is keyed at: its clip's page's playhead, or the
+        // page a new clip would go on.
+        let now = match clip_of(doc, *leaf) {
+            Some((clip, _)) => store.clip_time(clip),
+            None => page_for(store, leaf.node).map_or(0.0, |p| store.playhead(p)),
         };
         let shown = clip_of(doc, *leaf)
             .and_then(|(clip, offset)| crate::time::value_at(&crate::time::keys(doc, clip), now - crate::time::start(doc, clip) - offset))
@@ -1471,16 +1513,8 @@ pub fn key_ops(store: &StoreCore, leaves: &[(Leaf, Value)]) -> (Vec<Op>, Vec<Lea
                 if crate::time::lerp(&before, value, 0.5).is_none() {
                     continue;
                 }
-                let tl = match timeline {
-                    Some(t) => t,
-                    None => {
-                        let id = ids.nodes.next().expect("an id");
-                        let order = doc.roots().iter().filter(|r| !r.is_session()).last().and_then(|&r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
-                        ops.push(Op::Create { id, ty: ty("timeline"), parent: None, order, facets: vec![named("main")] });
-                        timeline = Some(id);
-                        id
-                    }
-                };
+                let Some(page) = page_for(store, leaf.node) else { continue };
+                let tl = timeline_for(doc, page, &mut made, &mut || ids.nodes.next().expect("an id"), &mut ops);
                 let clip = ids.nodes.next().expect("an id");
                 let mut timing = crate::facet::Timing::default();
                 timing.start = Slot::Const(Value::Number(0.0));
@@ -1507,7 +1541,7 @@ pub fn step_key(store: &StoreCore, clip: NodeId, dir: i32) -> Option<f64> {
     let doc = store.tree();
     let offset = doc.relations_from(clip).find(|r| r.rel == RelKind::Animates).and_then(|r| r.data.get("offset").and_then(|v| v.as_f64())).unwrap_or(0.0);
     let base = crate::time::start(doc, clip) + offset;
-    let now = store.time();
+    let now = store.clip_time(clip);
     let times = crate::time::keys(doc, clip).into_iter().map(|k| base + k.t);
     if dir < 0 { times.filter(|&t| t < now - AT_KEY).fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.max(t)))) } else { times.filter(|&t| t > now + AT_KEY).fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.min(t)))) }
 }
@@ -1520,7 +1554,7 @@ pub fn toggle_key_ops(store: &StoreCore, clip: NodeId) -> Result<Vec<Op>, String
     let offset = rel.data.get("offset").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let path: LeafPath = doc.get::<crate::facet::Clip>(clip).and_then(|c| c.prop.constant()).and_then(|v| v.as_str()).ok_or("the clip has no prop")?.parse().map_err(|e| format!("{e}"))?;
     let keys = crate::time::keys(doc, clip);
-    let u = store.time() - crate::time::start(doc, clip) - offset;
+    let u = store.clip_time(clip) - crate::time::start(doc, clip) - offset;
     if let Some(k) = keys.iter().find(|k| (k.t - u).abs() <= AT_KEY) {
         return Ok(vec![Op::Delete { id: if keys.len() <= 1 { clip } else { k.id } }]);
     }
@@ -1532,20 +1566,12 @@ pub fn toggle_key_ops(store: &StoreCore, clip: NodeId) -> Result<Vec<Op>, String
 }
 
 /// A new clip animating `leaf` with `keys` (clock times, values, easing):
-/// on the document's timeline, made if there is none.
-fn new_clip_ops(store: &StoreCore, leaf: Leaf, keys: &[(f64, Value, &str)]) -> Vec<Op> {
+/// on the timeline of `page` (`page_for`), made if it has none.
+fn new_clip_ops(store: &StoreCore, page: NodeId, leaf: Leaf, keys: &[(f64, Value, &str)]) -> Vec<Op> {
     let doc = store.tree();
     let mut ids = doc.next_ids(keys.len() + 2).into_iter();
     let mut ops = Vec::new();
-    let tl = match doc.root_of_type(ty("timeline")) {
-        Some(t) => t,
-        None => {
-            let id = ids.next().expect("an id");
-            let order = doc.roots().iter().filter(|r| !r.is_session()).last().and_then(|&r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
-            ops.push(Op::Create { id, ty: ty("timeline"), parent: None, order, facets: vec![named("main")] });
-            id
-        }
-    };
+    let tl = timeline_for(doc, page, &mut BTreeMap::new(), &mut || ids.next().expect("an id"), &mut ops);
     let clip = ids.next().expect("an id");
     let mut timing = crate::facet::Timing::default();
     timing.start = Slot::Const(Value::Number(0.0));
@@ -1580,7 +1606,8 @@ pub fn key_leaf_ops(store: &StoreCore, leaf: Leaf) -> Result<Vec<Op>, String> {
     if store.tree().leaf(leaf.node, leaf.path).is_some_and(|s| s.expr().is_some()) {
         return Err(format!("{} is set by a formula; remove the formula to key it", leaf.path));
     }
-    Ok(new_clip_ops(store, leaf, &[(store.time(), value, if steps { "hold" } else { "easy_ease" })]))
+    let page = page_for(store, leaf.node).ok_or("there is no page to animate it on")?;
+    Ok(new_clip_ops(store, page, leaf, &[(store.playhead(page), value, if steps { "hold" } else { "easy_ease" })]))
 }
 
 /// "Draw on" (After Effects' Trim Paths recipe): `trim.end` keyed from 0 at
@@ -1600,8 +1627,9 @@ pub fn draw_on_ops(store: &StoreCore, node: NodeId, secs: f64) -> Result<Vec<Op>
     if doc.facet(node, FacetKind::Trim).is_none() {
         ops.push(Op::AddFacet { id: node, facet: FacetKind::Trim.default_facet() });
     }
-    let now = store.time();
-    ops.extend(new_clip_ops(store, leaf, &[(now, Value::Number(0.0), "easy_ease"), (now + secs.max(0.05), Value::Number(1.0), "easy_ease")]));
+    let page = page_for(store, node).ok_or("there is no page to animate it on")?;
+    let now = store.playhead(page);
+    ops.extend(new_clip_ops(store, page, leaf, &[(now, Value::Number(0.0), "easy_ease"), (now + secs.max(0.05), Value::Number(1.0), "easy_ease")]));
     Ok(ops)
 }
 
@@ -1612,7 +1640,7 @@ pub fn set_animated_ops(store: &StoreCore, leaf: Leaf, value: Value) -> Option<V
     let doc = store.tree();
     let (clip, offset) = clip_of(doc, leaf)?;
     let keys = crate::time::keys(doc, clip);
-    let u = store.time() - crate::time::start(doc, clip) - offset;
+    let u = store.clip_time(clip) - crate::time::start(doc, clip) - offset;
     if let Some(k) = keys.iter().find(|k| (k.t - u).abs() <= AT_KEY) {
         return Some(vec![Op::Set { id: k.id, path: key_path("value"), slot: Slot::Const(value) }]);
     }

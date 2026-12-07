@@ -521,8 +521,12 @@ pub struct StoreCore {
     history: History,
     recent_keys: VecDeque<(String, Version)>,
     reactive: graph::Reactive,
-    /// The playhead, in seconds. Runtime state, never saved.
-    time: f64,
+    /// Each page's playhead, in seconds (`EN-20`), as its clock last
+    /// read: what its clips were sampled at. Runtime state, never saved.
+    times: BTreeMap<NodeId, f64>,
+    /// Bumped whenever a playhead moves: what the machines compare to
+    /// revisit states keyed on the timeline.
+    playhead_epoch: u64,
     time_errors: std::collections::BTreeMap<NodeId, String>,
     /// Constraint clusters, rebuilt after every transaction.
     clusters: solve::Clusters,
@@ -580,9 +584,11 @@ pub struct StoreCore {
     /// The clips animating something on a running clock, and the
     /// compositions they animate, maintained incrementally (`EN-8b`).
     running_clips: BTreeSet<NodeId>,
-    animated: BTreeSet<NodeId>,
-    /// Where the last clip ends, kept until the clips or keys change.
-    clips_end: Option<f64>,
+    /// By page, the compositions its running clips animate (what redraws
+    /// while its playhead moves).
+    animated: BTreeMap<NodeId, BTreeSet<NodeId>>,
+    /// Where each page's last clip ends, kept until the clips or keys change.
+    clips_end: BTreeMap<NodeId, f64>,
     /// Stage 2 recorded-read maker for theme `token` nodes (EN-7).
     theme_maker: ThemeMaker,
     /// Queries to Models (query.rs): presentation state.
@@ -771,7 +777,8 @@ impl StoreCore {
             history: History { horizon: DEFAULT_HORIZON, ..Default::default() },
             recent_keys: VecDeque::new(),
             reactive,
-            time: self.time,
+            times: self.times.clone(),
+            playhead_epoch: self.playhead_epoch,
             time_errors: self.time_errors.clone(),
             clusters: self.clusters.clone(),
             committed: self.committed.clone(),
@@ -798,7 +805,7 @@ impl StoreCore {
             // edits a key samples the clips it runs (council review of DS-2).
             running_clips: self.running_clips.clone(),
             animated: self.animated.clone(),
-            clips_end: None,
+            clips_end: BTreeMap::new(),
             theme_maker: self.theme_maker.clone(),
             queries: self.queries.clone(),
             presence: self.presence.clone(),
@@ -950,7 +957,8 @@ impl StoreCore {
             },
             recent_keys: VecDeque::new(),
             reactive: graph::Reactive::default(),
-            time: 0.0,
+            times: BTreeMap::new(),
+            playhead_epoch: 0,
             time_errors: Default::default(),
             clusters: Default::default(),
             committed: BTreeSet::new(),
@@ -974,8 +982,8 @@ impl StoreCore {
             machines_full: true,
             machines_dirty: BTreeSet::new(),
             running_clips: BTreeSet::new(),
-            animated: BTreeSet::new(),
-            clips_end: None,
+            animated: BTreeMap::new(),
+            clips_end: BTreeMap::new(),
             theme_maker: ThemeMaker::default(),
             queries: query::Queries::default(),
             presence: Default::default(),
@@ -1519,24 +1527,36 @@ impl StoreCore {
         self.fingers.retain(|f| !(f.node == h.node && f.anchor == h.anchor));
     }
 
-    /// The playhead: the session clock's `t` as read (a gesture's preview
-    /// of it counts), timeline.md §4.1.
-    pub fn time(&self) -> f64 {
-        self.time
+    /// A page's playhead (`EN-20`): its clock's `t` as read (a gesture's
+    /// preview of it counts), timeline.md §4.1; 0 for a page that has
+    /// never had one.
+    pub fn playhead(&self, page: NodeId) -> f64 {
+        self.times.get(&page).copied().unwrap_or(0.0)
     }
 
-    /// Move the playhead: a session op on the clock's `t` (the clock is
-    /// created when missing), so it is never saved or undone. Every clip is
-    /// resampled; leaves whose animated value moved are reported like any
-    /// other resolved change.
-    pub fn set_time(&mut self, t: f64) {
+    /// The time a clip is sampled at: its page's playhead.
+    pub fn clip_time(&self, clip: NodeId) -> f64 {
+        time::home(Tree::of(&self.docs), clip).map_or(0.0, |p| self.playhead(p))
+    }
+
+    /// Bumped whenever any playhead moves.
+    pub fn playhead_epoch(&self) -> u64 {
+        self.playhead_epoch
+    }
+
+    /// Move `page`'s playhead: a session op on its clock's `t` (the clock
+    /// is created when missing), so it is never saved or undone. Its
+    /// running clips are resampled; leaves whose animated value moved are
+    /// reported like any other resolved change.
+    pub fn set_playhead(&mut self, page: NodeId, t: f64) {
         // Taken first, so the op's own sync finds nothing to do and the
         // resample below runs once.
-        self.time = t;
-        if let Ok(c) = self.ensure_clock() {
+        self.times.insert(page, t);
+        self.playhead_epoch += 1;
+        if let Ok(c) = self.ensure_clock(page) {
             let _ = self.apply_session(vec![Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) }]);
         }
-        self.resample_running();
+        self.resample_running(Some(&[page]));
         self.settle(SettleMode::Live { clusters: true });
     }
 
@@ -1550,37 +1570,34 @@ impl StoreCore {
         self.timeline_focus = composition;
     }
 
-    /// The clips animating something in `composition` or a page it shows
-    /// through embeds (their own nodes, and the entities they picture), and
-    /// the entities they picture or hold: from the owner index and the embed
-    /// topology, without a pass over the document (`EN-18`). With none,
-    /// what is in no composition (shared: `demand::Unit::Shared`).
+    /// What the timeline shows for `composition` (`EN-20`): the clips on
+    /// its timeline and on the pages it shows through embeds (they play in
+    /// step with it, `pages_shown_from`), and the entities those pages
+    /// picture or hold, for their machines' lanes: from the owner index and
+    /// the embed topology, without a pass over the document (`EN-18`).
     pub fn timeline_items(&self, composition: Option<NodeId>) -> (Vec<NodeId>, Vec<NodeId>) {
+        let Some(page) = composition else { return (Vec::new(), Vec::new()) };
         let ix = &self.owner_index;
-        let pages: Vec<NodeId> = composition.map(|c| self.embed_topology.shown_from(c).into_iter().collect()).unwrap_or_default();
-        let homes: Vec<demand::Unit> = if pages.is_empty() { vec![demand::Unit::Shared] } else { pages.iter().map(|&c| demand::Unit::Composition(c)).collect() };
+        let pages = self.pages_shown_from(page);
         // A pictured entity's unit is its outermost entity (`demand.rs`).
         let doc = Tree::of(&self.docs);
         let pictured: BTreeSet<demand::Unit> = pages.iter().filter_map(|c| ix.figures_of_comp.get(c)).flatten().map(|&e| ix.owner_of(doc, e)).filter(|u| matches!(u, demand::Unit::Entity(_))).collect();
-        let owners: Vec<demand::Unit> = homes.iter().copied().chain(pictured).collect();
-        let clips: BTreeSet<NodeId> = owners.iter().filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
+        let owners: Vec<demand::Unit> = pages.iter().map(|&c| demand::Unit::Composition(c)).chain(pictured).collect();
         let entities: BTreeSet<NodeId> = owners.iter().filter_map(|h| ix.entities_by_owner.get(h)).flatten().copied().collect();
+        let clips: BTreeSet<NodeId> = pages.iter().flat_map(|&p| self.clips_on(p)).collect();
         (clips.into_iter().collect(), entities.into_iter().collect())
     }
 
-    /// The clips animating something in demand: what the one playhead plays
-    /// until each composition has its own (`EN-20`). Observing everything,
-    /// every clip; else the owners in demand's, never a pass over the
-    /// document (`EN-18`).
-    pub fn clips_in_demand(&self) -> Vec<NodeId> {
-        let ix = &self.owner_index;
-        match &self.demand {
-            None => ix.clip_targets.keys().copied().collect(),
-            Some(owners) => {
-                let set: BTreeSet<NodeId> = owners.iter().chain(std::iter::once(&demand::Unit::Shared)).filter_map(|o| ix.clips_by_owner.get(o)).flat_map(|m| m.keys().copied()).collect();
-                set.into_iter().collect()
-            }
-        }
+    /// `page` and the pages it shows through embeds, at any depth. Until an
+    /// embed maps time of its own (`EN-16`), driving a page's playhead
+    /// drives theirs, so what it shows plays in step with it (`EN-20`).
+    pub fn pages_shown_from(&self, page: NodeId) -> Vec<NodeId> {
+        self.embed_topology.shown_from(page).into_iter().collect()
+    }
+
+    /// The clips on `page`'s timeline (`EN-20`), from the owner index.
+    pub fn clips_on(&self, page: NodeId) -> Vec<NodeId> {
+        self.owner_index.clips_by_owner.get(&demand::Unit::Composition(page)).map(|m| m.keys().copied().collect()).unwrap_or_default()
     }
 
     /// Clips that could not be sampled at the current time, by clip node.
@@ -1588,15 +1605,23 @@ impl StoreCore {
         &self.time_errors
     }
 
-    /// The session clock every timeline view shares (timeline.md §4.1).
-    pub fn clock(&self) -> Option<NodeId> {
-        self.live_of_type("clock")
+    /// The session's clocks and the pages they time (`EN-20`): the
+    /// session root's children, one per page that has had a playhead.
+    fn clocks(&self) -> Vec<(NodeId, NodeId)> {
+        let Some(root) = self.live_of_type("session") else { return Vec::new() };
+        let doc = Tree::of(&self.docs);
+        doc.children(root).iter().filter_map(|&c| Some((c, doc.get::<facet::Clock>(c)?.page.constant()?.as_ref()?))).collect()
     }
 
-    /// The session clock, created (with the session root, if that is
-    /// missing too) at the current time when there is none.
-    pub fn ensure_clock(&mut self) -> Result<NodeId, ApplyError> {
-        if let Some(c) = self.clock() {
+    /// `page`'s clock (timeline.md §4.1, `EN-20`).
+    pub fn clock_of(&self, page: NodeId) -> Option<NodeId> {
+        self.clocks().into_iter().find(|&(_, p)| p == page).map(|(c, _)| c)
+    }
+
+    /// `page`'s clock, created (with the session root, if that is missing
+    /// too) at its current time when there is none.
+    pub fn ensure_clock(&mut self, page: NodeId) -> Result<NodeId, ApplyError> {
+        if let Some(c) = self.clock_of(page) {
             return Ok(c);
         }
         let ty = |n: &str| TypeId::lookup(n).expect("registered");
@@ -1611,7 +1636,8 @@ impl StoreCore {
         };
         let id = *self.docs.authored.next_session_ids(ops.len() + 1).last().expect("one id");
         let mut clock = FacetKind::Clock.default_facet();
-        let _ = clock.set("t", Slot::Const(Value::Number(self.time)));
+        let _ = clock.set("page", Slot::Const(Value::Ref(page)));
+        let _ = clock.set("t", Slot::Const(Value::Number(self.playhead(page))));
         let doc = Tree::of(&self.docs);
         let last = doc.children(root).iter().filter_map(|&n| doc.live(n)).map(|n| n.order.clone()).max();
         let order = last.map_or_else(OrderKey::first, |o| OrderKey::after(&o));
@@ -1620,18 +1646,47 @@ impl StoreCore {
         Ok(id)
     }
 
-    /// Follow the clock: when its `t` as read moved from the playhead the
-    /// clips were last sampled at, resample. True when it did; callers
-    /// re-solve.
+    /// Follow the clocks: where a clock's `t` as read moved from the
+    /// playhead its page's clips were last sampled at, resample them. True
+    /// when one did; callers re-solve.
     fn sync_clock(&mut self) -> bool {
-        let Some(c) = self.clock() else { return false };
-        let leaf = Leaf { node: c, path: clock_path("t") };
-        let Some(Value::Number(t)) = self.reactive.read(Tree::of(&self.docs), leaf) else { return false };
-        if t == self.time || !t.is_finite() {
+        let doc = Tree::of(&self.docs);
+        let mut moved = Vec::new();
+        for (c, page) in self.clocks() {
+            let leaf = Leaf { node: c, path: clock_path("t") };
+            let Some(Value::Number(t)) = self.reactive.read(doc, leaf) else { continue };
+            if t != self.playhead(page) && t.is_finite() {
+                moved.push((page, t));
+            }
+        }
+        if moved.is_empty() {
             return false;
         }
-        self.time = t;
-        self.resample_running();
+        let pages: Vec<NodeId> = moved.iter().map(|&(p, _)| p).collect();
+        self.times.extend(moved.iter().copied());
+        self.playhead_epoch += 1;
+        self.resample_running(Some(&pages));
+        // What a moved page shows through embeds follows it (a ruler scrub
+        // previews the page's own clock only): until an embed maps time of
+        // its own (`EN-16`), it plays in step (`EN-20`). Their clocks are
+        // set, and the nested sync resamples them.
+        let mut follow: Vec<(NodeId, f64)> = Vec::new();
+        for &(p, t) in &moved {
+            for q in self.pages_shown_from(p) {
+                if q != p && self.playhead(q) != t && !follow.iter().any(|&(f, _)| f == q) {
+                    follow.push((q, t));
+                }
+            }
+        }
+        if !follow.is_empty() {
+            let mut ops = Vec::new();
+            for (q, t) in follow {
+                if let Ok(c) = self.ensure_clock(q) {
+                    ops.push(Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) });
+                }
+            }
+            let _ = self.apply_session(ops);
+        }
         true
     }
 
@@ -1642,13 +1697,14 @@ impl StoreCore {
         // With demand decided, a clip that does not run (its page paused)
         // keeps what it gave, as its page does (`EN-9`): only what no clip
         // drives any more is withdrawn. Before the gate decides, every clip runs.
+        let t = |c: NodeId| self.clip_time(c);
         let sample = if self.observe_all || !self.gate_initialized {
-            time::sample(doc, self.time)
+            time::sample(doc, &t)
         } else {
             let clip_ty = TypeId::lookup("clip").expect("registered");
             let paused: Vec<NodeId> = doc.nodes_of_type(clip_ty).filter(|c| !self.running_clips.contains(c)).collect();
-            let held = time::sample_clips(doc, self.time, paused.iter().copied());
-            let running = time::sample_clips(doc, self.time, self.running_clips.iter().copied());
+            let held = time::sample_clips(doc, &t, paused.iter().copied());
+            let running = time::sample_clips(doc, &t, self.running_clips.iter().copied());
             let mut values = running.values;
             for leaf in held.targets {
                 if let Some(s) = self.reactive.signal(leaf).filter(|s| s.producer == ProducerId::CLIPS) {
@@ -1663,12 +1719,13 @@ impl StoreCore {
         self.reactive.publish(Tree::of(&self.docs), ProducerId::CLIPS, sample.values);
     }
 
-    /// Sample `clips` at `self.time` and publish only deltas (`EN-8b`).
+    /// Sample `clips`, each at its page's playhead, and publish only deltas
+    /// (`EN-8b`).
     fn sample_clip_subset(&mut self, clips: &[NodeId]) {
         if clips.is_empty() {
             return;
         }
-        let sample = time::sample_clips(Tree::of(&self.docs), self.time, clips.iter().copied());
+        let sample = time::sample_clips(Tree::of(&self.docs), &|c| self.clip_time(c), clips.iter().copied());
         for c in clips {
             self.time_errors.remove(c);
         }
@@ -1698,13 +1755,17 @@ impl StoreCore {
     /// constant set. A clip on a paused page holds its value until its page
     /// runs again, when the gate decides again and newly-running clips are
     /// sampled (DS-2, EN-8b).
-    fn resample_running(&mut self) {
+    /// Only the clips on `pages` when given: their playheads moved.
+    fn resample_running(&mut self, pages: Option<&[NodeId]>) {
         // Before the gate has decided, and with everything observed, every
         // clip runs.
         if self.observe_all || !self.gate_initialized {
             return self.resample();
         }
-        let clips: Vec<NodeId> = self.running_clips.iter().copied().collect();
+        let clips: Vec<NodeId> = match pages {
+            Some(pages) => pages.iter().flat_map(|&p| self.clips_on(p)).filter(|c| self.running_clips.contains(c)).collect(),
+            None => self.running_clips.iter().copied().collect(),
+        };
         self.sample_clip_subset(&clips);
     }
 
@@ -3403,7 +3464,9 @@ impl StoreCore {
                 let read = |l: Leaf| reactive.read(doc, l);
                 let clocks = &self.clocks;
                 let owners = &self.owner_index;
-                self.machines.advance(doc, &read, now, self.time(), &|e, now| (clocks.time(doc, owners, e, now), clocks.held(doc, owners, e)), visit.as_ref())
+                let times = &self.times;
+                let clip_time = |c: NodeId| time::home(doc, c).and_then(|p| times.get(&p).copied()).unwrap_or(0.0);
+                self.machines.advance(doc, &read, now, self.playhead_epoch, &clip_time, &|e, now| (clocks.time(doc, owners, e, now), clocks.held(doc, owners, e)), visit.as_ref())
             };
             running = now_running;
             // A leaf the graph holds against the machines (bound, or a
@@ -4149,11 +4212,22 @@ impl StoreCore {
 
     fn recompute_animated(&mut self) {
         self.animated.clear();
+        let doc = Tree::of(&self.docs);
         for &clip in &self.running_clips {
-            if let Some(owners) = self.owner_index.clip_targets.get(&clip) {
-                for owner in owners.keys() {
-                    if let demand::Unit::Composition(c) = *owner {
-                        self.animated.insert(c);
+            let Some(page) = time::home(doc, clip) else { continue };
+            // What it animates is drawn on the pages holding its targets,
+            // or picturing the entity a target is in.
+            let set = self.animated.entry(page).or_default();
+            set.insert(page);
+            for r in doc.relations_from(clip).filter(|r| r.rel == RelKind::Animates) {
+                match composition::composition_of(doc, r.to) {
+                    Some(c) => {
+                        set.insert(c);
+                    }
+                    None => {
+                        if let demand::Unit::Entity(e) = self.owner_index.owner_of(doc, r.to) {
+                            set.extend(self.owner_index.pictured_by.get(&e).into_iter().flatten().copied());
+                        }
                     }
                 }
             }
@@ -4699,7 +4773,8 @@ impl StoreCore {
         let _hot = work::hot();
         self.sync_gate(now);
         self.check_demand();
-        let (moving, running, stepping, queries, entering, playing) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now), s.advance_playhead(now)));
+        let (moving, running, stepping, queries, entering, played) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now), s.advance_playheads(now)));
+        let playing = !played.is_empty();
         // What they read of resting cells is pulled, and they run again.
         let read = self.settle_reads();
         if read {
@@ -4713,9 +4788,9 @@ impl StoreCore {
         for r in &running {
             live.extend(doc.relations_to(r.entity).filter(|x| x.rel == RelKind::Figures).filter_map(|x| comp(x.from)));
         }
-        // What the clips animate, while the playhead moves.
-        if playing {
-            live.extend(self.animated.iter().copied());
+        // What the clips animate, while their pages' playheads move.
+        for page in &played {
+            live.extend(self.animated.get(page).into_iter().flatten().copied());
         }
         let (was_live, was_waiting) = std::mem::take(&mut self.advanced);
         // Anything moving keeps time going, whether or not it is drawn in a
@@ -4729,44 +4804,53 @@ impl StoreCore {
         Advanced { wake: Wake { next, live }, queries, changed }
     }
 
-    /// The playhead player (timeline.md §4.1): while the clock plays, move
+    /// The playhead players (timeline.md §4.1, `EN-20`): while a page's
+    /// clock plays and the page runs (shown, or run mode always), move its
     /// `t` by the host time since the last advance times `rate`, wrapping
     /// between `loop_in` and `loop_out` when they differ and stopping at the
-    /// end of the last clip otherwise. Whether it played.
-    fn advance_playhead(&mut self, now: f64) -> bool {
+    /// end of its last clip otherwise. A hidden page's playhead holds, so
+    /// its clips resume where they left off. The pages that played.
+    fn advance_playheads(&mut self, now: f64) -> Vec<NodeId> {
         let dt = now - self.advanced_at.replace(now).unwrap_or(now);
-        let Some(clock) = self.clock() else { return false };
-        let field = |s: &Self, f: &str| s.resolved(clock, clock_path(f));
-        if field(self, "playing") != Some(Value::Bool(true)) {
-            return false;
-        }
-        let number = |s: &Self, f: &str| field(s, f).and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let (rate, lo, hi) = (number(self, "rate"), number(self, "loop_in"), number(self, "loop_out"));
-        let mut t = self.time() + dt * rate;
-        let mut stop = false;
-        if hi > lo {
-            if t >= hi {
-                t = lo + (t - hi) % (hi - lo);
+        let mut played = Vec::new();
+        for (clock, page) in self.clocks() {
+            let field = |s: &Self, f: &str| s.resolved(clock, clock_path(f));
+            if field(self, "playing") != Some(Value::Bool(true)) {
+                continue;
             }
-        } else {
-            let end = match self.clips_end {
-                Some(e) => e,
-                None => {
-                    let e = timeline_view::clips_end(self);
-                    self.clips_end = Some(e);
-                    e
+            let doc = Tree::of(&self.docs);
+            if !self.observe_all && self.gate_initialized && (self.clocks.held(doc, &self.owner_index, page) || !self.is_owner_active(demand::Unit::Composition(page))) {
+                continue;
+            }
+            let number = |s: &Self, f: &str| field(s, f).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let (rate, lo, hi) = (number(self, "rate"), number(self, "loop_in"), number(self, "loop_out"));
+            let mut t = self.playhead(page) + dt * rate;
+            let mut stop = false;
+            if hi > lo {
+                if t >= hi {
+                    t = lo + (t - hi) % (hi - lo);
                 }
-            };
-            if t >= end {
-                t = end;
-                stop = true;
+            } else {
+                let end = match self.clips_end.get(&page) {
+                    Some(&e) => e,
+                    None => {
+                        let e = timeline_view::clips_end(self, page);
+                        self.clips_end.insert(page, e);
+                        e
+                    }
+                };
+                if t >= end {
+                    t = end;
+                    stop = true;
+                }
             }
+            self.set_playhead(page, t);
+            if stop {
+                let _ = self.apply_session(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
+            }
+            played.push(page);
         }
-        self.set_time(t);
-        if stop {
-            let _ = self.apply_session(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
-        }
-        true
+        played
     }
 
     /// Advance the transitions in flight to `now` (seconds, the host's
@@ -5826,13 +5910,13 @@ impl StoreCore {
             self.reactive.clear_live_solve(Tree::of(&self.docs));
         }
         self.geometry.note_ops(tx.ops.iter().chain(tx.derived_ops.iter()).chain(tx.inverse.iter()));
-        self.clips_end = None;
+        self.clips_end.clear();
         self.machines.reclock();
         let resample_all = self.sync_touched(false);
         if resample_all {
             self.resample();
         } else {
-            self.resample_running();
+            self.resample_running(None);
         }
         let _ = self.settle_repeats();
         self.sync_clusters();
@@ -6481,7 +6565,7 @@ impl StoreCore {
                 pages.push(r);
             }
         }
-        (view::render_index(doc, &shown, self.time), pages)
+        (view::render_index(doc, &shown, &|p| self.playhead(p)), pages)
     }
 
     pub fn view_current(&mut self, q: &ViewQuery) -> Result<String, ViewError> {

@@ -43,6 +43,7 @@ mod narrative;
 mod owners;
 mod packed_paths;
 mod page;
+mod playheads;
 mod plot;
 mod plot_perf;
 mod ports;

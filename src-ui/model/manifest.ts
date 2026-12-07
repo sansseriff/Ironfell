@@ -201,14 +201,14 @@ ${p.standard}
         <part key="num" id="$num" fill.color="@series-1" draw.bind="$write"/>
         <part key="den" id="$den" fill.color="@series-2"/>
       </typeset-math>
-      <clip in="#T" id="$clip" start="0" prop="let.value">
+      <clip in="#C" id="$clip" start="0" prop="let.value">
         <key t="0" value="0"/><key t="1" value="1"/>
         <key t="2" value="1"/><key t="3" value="0"/>
       </clip>
       <link from="$clip" to="$write" rel="animates"/>
     </edit>
 
-  Replace #C and #T with the composition and timeline ids from LOOK. Equation
+  Replace #C with the composition id from LOOK (the clip goes in its timeline). Equation
   and part aliases are available to subsequent verbs in the edit. To replace
   the TeX, use <typeset-math id="#group" source="…"/> with the equation's
   existing group id. To change only the font, use <typeset-math id="#group"
@@ -565,10 +565,14 @@ ${p.contextFields}`,
     doc: /<clip |<timeline /,
     request: /\b(?:animat|keyframe|key frame|clip|timeline|over time|seconds|second|loop)/i,
     text: () => `TIME
-  A clip node (child of a timeline) animates one property: timing.start (where its
-  keys are measured from, seconds on the clock) and clip.prop (the leaf, e.g.
-  transform2d.x), with key children, and reaches its target through an animates link:
-    <clip in="#timeline" id="$clip" name="slide" start="0" prop="transform2d.x">
+  Each page has its own playhead (the index shows each composition's time=) and its
+  own timeline of clips; a hidden page's playhead holds, and its clips resume where
+  they left off. A clip animates one property: timing.start (where its keys are
+  measured from, seconds on its page's playhead) and clip.prop (the leaf, e.g.
+  transform2d.x), with key children, and reaches its target through an animates
+  link. Put it in= the page it plays on (it goes in that page's timeline, made if
+  missing): usually the target's page; for an entity's input, the page that shows it.
+    <clip in="#page" id="$clip" name="slide" start="0" prop="transform2d.x">
       <key t="0" value="500" easing="ease_in_out"/>
       <key t="2" value="800"/>
     </clip>
@@ -576,7 +580,9 @@ ${p.contextFields}`,
   t is seconds after the start, value the leaf's kind, easing into the next key
   (linear, ease_in, ease_out, ease_in_out, hold). A clip needs two keys to move
   anything; before its first key the authored value shows, after its last it holds
-  that value. A leaf may be bound or animated, not both.`,
+  that value. A leaf may be bound or animated, not both. An entity (or anything
+  outside the pages) is animated from one page only: clips on two pages keying it
+  are refused, since it has one value wherever it is shown.`,
   },
   narratives: {
     summary: 'narratives: lesson text with mentions and live values, the <write> and <rewrite> verbs',
@@ -651,7 +657,7 @@ VIEW
   page, follow in full. To read or edit anything else, open it first: reply with only
   <look scope="#id" depth="2"/> (several ids allowed; depth is how many levels below
   it, all when left out), then answer. Never edit a node you have not seen.
-  time="…s" on the index is the playhead. The most recent view of a node is the
+  time="…s" on a composition in the index is that page's playhead. The most recent view of a node is the
   current one: earlier views and change notes are history.
   A <document version="N"> holds nodes: the element is the node's type, its children
   its children. Every node has an opaque id like #3F; copy ids exactly, never invent
@@ -693,7 +699,7 @@ EDITS, inside <edit expect-version="N">  (N = the version you read)
   A new node at the top of the edit goes in= a node you saw (or one this edit makes,
   written earlier, or a composition by name); after="#id" or first="true" places it,
   default last. Every shape lives in a page: with no in= a node is a root, and only
-  a composition, model, library, palette, timeline, narrative or let may be one;
+  a composition, model, library, palette, narrative or let may be one;
   a shape without in= is refused. id="$a" names a
   new node for the whole edit: any verb or binding may use $a where an id goes
   (h="{= $a.size.w * 2}"), before or after it is written. Leave id off a node

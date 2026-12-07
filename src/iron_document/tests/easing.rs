@@ -137,14 +137,14 @@ fn a_key_eases_with_easy_ease() {
     let first = OrderKey::first();
     let ops = vec![
         Op::Create { id: dot, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: first.clone(), facets: vec![Transform2d::default().wrap(), facet::Size::default().wrap()] },
-        Op::Create { id: timeline, ty: TypeId::lookup("timeline").unwrap(), parent: None, order: OrderKey::after(&first), facets: vec![] },
+        Op::Create { id: timeline, ty: TypeId::lookup("timeline").unwrap(), parent: Some(page), order: OrderKey::after(&first), facets: vec![] },
         Op::Create { id: clip, ty: TypeId::lookup("clip").unwrap(), parent: Some(timeline), order: first.clone(), facets: vec![Timing::default().wrap(), c.wrap()] },
         Op::Create { id: k0, ty: TypeId::lookup("key").unwrap(), parent: Some(clip), order: first.clone(), facets: vec![key(0.0, 0.0, "easy_ease")] },
         Op::Create { id: k1, ty: TypeId::lookup("key").unwrap(), parent: Some(clip), order: OrderKey::after(&first), facets: vec![key(1.0, 100.0, "linear")] },
         Op::Link { rel: Relation { id: store.authored().next_relation_id(), from: clip, to: dot, rel: RelKind::Animates, data: Default::default() } },
     ];
     store.apply(TransactionInput { label: "clip".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
-    store.set_time(0.25);
+    store.set_playhead(page, 0.25);
     let x = store.resolved(dot, "transform2d.x".parse().unwrap()).unwrap().as_f64().unwrap();
     assert!((x - 100.0 * curve("easy_ease").unwrap().at(0.25)).abs() < 1e-6, "{x}");
 }

@@ -443,7 +443,7 @@ fn pivot_relocation_through_main_preserves_all_instances() {
 
 #[test]
 fn controls_reject_observed_bound_singular_and_animated_coordinates_atomically() {
-    let Desk { mut store, body, beam, .. } = desk();
+    let Desk { mut store, comp, body, beam } = desk();
     apply(&mut store,"bound",vec![Op::Set { id: body, path: path("transform2d.x"), slot: Slot::bound(Expr::parse(&format!("{beam}.transform2d.x + 10")).unwrap()) }]);
     let snapshot = content(&store);
     assert!(author::create_control(&store,&[body],None).unwrap_err().contains("static"));
@@ -458,7 +458,7 @@ fn controls_reject_observed_bound_singular_and_animated_coordinates_atomically()
     let mut c = facet::Clip::default(); c.prop = Slot::Const(Value::Str("transform2d.rot".into()));
     let rel = store.authored().next_relation_id();
     apply(&mut store,"animate",vec![
-        Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: key(9), facets: vec![] },
+        Op::Create { id: timeline, ty: ty("timeline"), parent: Some(comp), order: key(9), facets: vec![] },
         Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: key(0), facets: vec![c.wrap(), facet::Timing::default().wrap()] },
         Op::Link { rel: Relation { id: rel, rel: RelKind::Animates, from: clip, to: control, data: std::collections::BTreeMap::new() } },
     ]);

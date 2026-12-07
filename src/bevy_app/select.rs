@@ -319,7 +319,7 @@ struct GeometryStamp {
 
 impl GeometryStamp {
     fn new(store: &Store, revision: u64) -> Self {
-        Self { version: store.authored().version(), resolved: revision, time: store.time().to_bits() }
+        Self { version: store.authored().version(), resolved: revision, time: store.playhead_epoch() }
     }
 }
 
@@ -1880,14 +1880,14 @@ fn snap_session(geo: &Geo, view: &PanelView, mine: &[&Reach], k: f64) -> Option<
     // directly or through a formula. Its box at the press is gone a frame
     // later, and snapping to it pulled the drag toward a phantom. Held
     // still (the playhead paused, machines at rest), it is a target.
-    let playing = crate::document_bridge::clock::playing(geo.store);
     let machines = !geo.store.running_machines().is_empty();
     let in_motion = |n: NodeId| {
         use iron_document::ProducerId as P;
         let reactive = geo.store.reactive();
         let moves = |l: iron_document::Leaf| {
             reactive.signal(l).is_some_and(|s| match s.producer {
-                P::CLIPS => playing,
+                // The clip's page's playhead, not the timeline's.
+                P::CLIPS => iron_document::timeline_view::clip_of(geo.doc(), l).is_some_and(|(c, _)| iron_document::time::home(geo.doc(), c).is_some_and(|p| crate::document_bridge::clock::playing_on(geo.store, p))),
                 P::MACHINES => machines,
                 P::STEPS | P::PRESENCE => true,
                 p => p.0 >= P::FIRST_HOST.0,

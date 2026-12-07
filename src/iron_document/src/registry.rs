@@ -389,7 +389,7 @@ static TYPES: &[TypeSpec] = &[
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
-    // The playhead every timeline view shares (timeline.md §4.1).
+    // One page's playhead (timeline.md §4.1, `EN-20`).
     TypeSpec {
         name: "clock",
         facets: &[(K::Clock, true), (K::Name, false)],
@@ -489,6 +489,7 @@ static TYPES: &[TypeSpec] = &[
         default_host: Host::Dom,
         children: ChildPolicy::None,
     },
+    // A page's clips (`EN-20`): a child of its composition, and only there.
     TypeSpec {
         name: "timeline",
         facets: &[(K::Name, false)],
@@ -550,11 +551,12 @@ impl TypeSpec {
     }
 
     /// Types that may be a top-level root (`EN-18`; the user, 2026-11-29):
-    /// pages, the model, the library, the palette, the timeline, the
-    /// session, narratives and document variables. Anything drawn needs the
-    /// 2D or 3D space of a page, so a shape is never a root.
+    /// pages, the model, the library, the palette, the session, narratives
+    /// and document variables. Anything drawn needs the 2D or 3D space of a
+    /// page, so a shape is never a root; nor is a timeline, which is a
+    /// page's own (`EN-20`).
     pub fn may_be_root(&self) -> bool {
-        matches!(self.name, "composition" | "model" | "library" | "palette" | "timeline" | "session" | "narrative" | "let")
+        matches!(self.name, "composition" | "model" | "library" | "palette" | "session" | "narrative" | "let")
     }
 
     pub fn admits_child(&self, child: TypeId) -> bool {

@@ -314,12 +314,13 @@ fn keyed_state_scrubs_and_one_occurrence_retimes() {
     let mut c = facet::Clip::default();
     c.prop = str_("args.vis");
     let first = OrderKey::first();
-    let last = store.tree().roots().iter().filter_map(|&r| store.tree().live(r)).map(|x| x.order.clone()).max().unwrap();
+    // The clip goes on the page the instance is placed on (`EN-20`).
+    let bench = store.tree().roots_named("bench")[0];
     store
         .apply(tx(
             "key the state",
             vec![
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::after(&last), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(bench), order: first.clone(), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: first.clone(), facets: vec![facet::Timing::default().wrap(), c.wrap()] },
                 Op::Create { id: k0, ty: ty("key"), parent: Some(clip), order: first.clone(), facets: vec![key(0.0, "shown")] },
                 Op::Create { id: k1, ty: ty("key"), parent: Some(clip), order: OrderKey::after(&first), facets: vec![key(2.0, "hidden")] },
@@ -328,7 +329,7 @@ fn keyed_state_scrubs_and_one_occurrence_retimes() {
         ))
         .unwrap();
     let at = |s: &mut Store, t: f64| {
-        s.set_time(t);
+        s.set_playhead(bench, t);
         s.advance_machines(100.0 + t);
         channel(s, entity, fade)
     };
@@ -528,12 +529,13 @@ fn playback_stops_after_a_lengthened_transition() {
     let mut c = facet::Clip::default();
     c.prop = str_("args.vis");
     let first = OrderKey::first();
-    let last = store.tree().roots().iter().filter_map(|&r| store.tree().live(r)).map(|x| x.order.clone()).max().unwrap();
+    // The clip goes on the page the instance is placed on (`EN-20`).
+    let bench = store.tree().roots_named("bench")[0];
     store
         .apply(tx(
             "key the state",
             vec![
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::after(&last), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(bench), order: first.clone(), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: first.clone(), facets: vec![facet::Timing::default().wrap(), c.wrap()] },
                 Op::Create { id: k0, ty: ty("key"), parent: Some(clip), order: first.clone(), facets: vec![key(0.0, "shown")] },
                 Op::Create { id: k1, ty: ty("key"), parent: Some(clip), order: OrderKey::after(&first), facets: vec![key(2.0, "hidden")] },
@@ -544,12 +546,12 @@ fn playback_stops_after_a_lengthened_transition() {
 
     let def = expand::linked_definition(store.tree(), entity).unwrap();
     let disappear = named_child(&store, def, "transition", "disappear");
-    let clock = store.ensure_clock().unwrap();
+    let clock = store.ensure_clock(bench).unwrap();
     store.advance(10.);
     store.apply_session(vec![Op::Set { id: clock, path: path("clock.playing"), slot: Slot::Const(Value::Bool(true)) }]).unwrap();
     store.advance(11.);
-    assert!((store.time() - 1.).abs() < 1e-9, "{}", store.time());
+    assert!((store.playhead(bench) - 1.).abs() < 1e-9, "{}", store.playhead(bench));
     store.apply(tx("lengthen", vec![Op::Set { id: disappear, path: path("transition.ms"), slot: n(2000.) }])).unwrap();
     store.advance(13.);
-    assert!((store.time() - 3.).abs() < 1e-9, "playhead stopped at {}", store.time());
+    assert!((store.playhead(bench) - 3.).abs() < 1e-9, "playhead stopped at {}", store.playhead(bench));
 }

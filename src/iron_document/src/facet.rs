@@ -700,11 +700,13 @@ facets! {
         span: Number = Value::Number(f64::NAN),
     }
 
-    /// The playhead (timeline.md §4.1): the time clips are sampled at, and
-    /// whether it advances with wall time, at `rate`, looping between
-    /// `loop_in` and `loop_out` (equal: no loop). A session node's, so
-    /// scrubbing is never saved and never undone.
+    /// A page's playhead (timeline.md §4.1, `EN-20`): the time `page`'s
+    /// clips are sampled at, and whether it advances with wall time, at
+    /// `rate`, looping between `loop_in` and `loop_out` (equal: no loop),
+    /// while the page runs (shown, or run mode always). A session node's,
+    /// so scrubbing is never saved and never undone.
     Clock / "clock" => Clock {
+        page: Ref = Value::Ref(crate::id::NodeId::from_raw(0)),
         t: Number = Value::Number(0.0),
         playing: Bool = Value::Bool(false),
         // Auto-keyframe (timeline.md §12.2): a drag on an animated leaf adds

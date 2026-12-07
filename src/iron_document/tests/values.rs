@@ -21,6 +21,7 @@ fn q(text: &str) -> Value {
 /// an `Any` field, so it is where a quantity can live before `params` arrive.
 fn scene() -> (Store, NodeId, NodeId) {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(4);
     let (timeline, clip, a, b) = (ids[0], ids[1], ids[2], ids[3]);
     let mut c = Clip::default();
@@ -35,7 +36,7 @@ fn scene() -> (Store, NodeId, NodeId) {
         .apply(tx(
             "build",
             vec![
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::first(), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: OrderKey::first(), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: OrderKey::first(), facets: vec![Timing::default().wrap(), c.wrap()] },
                 Op::Create { id: a, ty: ty("key"), parent: Some(clip), order: OrderKey::first(), facets: vec![key(0.0, q("9.58 mW"))] },
                 Op::Create { id: b, ty: ty("key"), parent: Some(clip), order: OrderKey::after(&OrderKey::first()), facets: vec![key(1.0, q("1 W"))] },
@@ -86,6 +87,7 @@ fn bindings_evaluate_quantities_and_report_dimension_errors() {
 #[test]
 fn clips_interpolate_quantities() {
     let mut store = Store::new();
+    let page = crate::page::page(&mut store);
     let ids = store.authored().next_ids(7);
     let (timeline, driver, d0, d1, holder, h0, target) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6]);
     let rel = store.authored().next_relation_id();
@@ -106,7 +108,7 @@ fn clips_interpolate_quantities() {
         .apply(tx(
             "build",
             vec![
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: k0.clone(), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: k0.clone(), facets: vec![] },
                 Op::Create { id: driver, ty: ty("clip"), parent: Some(timeline), order: k0.clone(), facets: vec![Timing::default().wrap(), dc.wrap()] },
                 Op::Create { id: d0, ty: ty("key"), parent: Some(driver), order: k0.clone(), facets: vec![key(0.0, q("0 W"))] },
                 Op::Create { id: d1, ty: ty("key"), parent: Some(driver), order: OrderKey::after(&k0), facets: vec![key(10.0, q("10 W"))] },
@@ -117,7 +119,7 @@ fn clips_interpolate_quantities() {
             ],
         ))
         .unwrap();
-    store.set_time(2.5);
+    store.set_playhead(page, 2.5);
     assert_eq!(store.resolved(target, "key.value".parse().unwrap()), Some(q("2.5 W")));
     let _ = (d0, d1, h0);
 }

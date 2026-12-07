@@ -126,8 +126,9 @@ fn the_agent_first_reads_an_index_and_the_pages_it_needs() {
     store.set_observe_all(false);
     store.observe(Interest::Region { composition: shown, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     let (index, pages) = store.index_view(&[]);
-    assert!(index.contains(&format!(r#"<composition id="{shown}" name="front" children="1" shown="yes"/>"#)), "{index}");
-    assert!(index.contains(&format!(r#"<composition id="{hidden}" name="back" children="2"/>"#)), "{index}");
+    // Each page says its own playhead (`EN-20`).
+    assert!(index.contains(&format!(r#"<composition id="{shown}" name="front" children="1" shown="yes" time="0s"/>"#)), "{index}");
+    assert!(index.contains(&format!(r#"<composition id="{hidden}" name="back" children="2" time="0s"/>"#)), "{index}");
     assert!(!index.contains("far"), "a page's contents are opened with a look: {index}");
     assert_eq!(pages, [shown]);
     // The selection's page joins what is shown.

@@ -73,7 +73,7 @@ fn scene(easing: &str) -> Scene {
                     order: OrderKey::after(&k0),
                     facets: vec![Transform2d::default().wrap(), s.wrap(), Fill::default().wrap()],
                 },
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::after(&OrderKey::after(&k0)), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: OrderKey::after(&OrderKey::after(&k0)), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: k0.clone(), facets: vec![timing.wrap(), c.wrap()] },
                 Op::Create { id: keys[0], ty: ty("key"), parent: Some(clip), order: k0.clone(), facets: vec![key(0.0, 100.0)] },
                 Op::Create { id: keys[1], ty: ty("key"), parent: Some(clip), order: OrderKey::after(&k0), facets: vec![key(2.0, 300.0)] },
@@ -87,20 +87,20 @@ fn scene(easing: &str) -> Scene {
 
 #[test]
 fn playhead_samples_clips_and_bindings_follow() {
-    let Scene { mut store, rect, bar, .. } = scene("linear");
-    assert_eq!(store.time(), 0.0);
+    let Scene { mut store, page, rect, bar, .. } = scene("linear");
+    assert_eq!(store.playhead(page), 0.0);
     assert_eq!(x_of(&store, rect), 50.0, "before the clip starts the authored value shows");
-    store.set_time(1.0);
+    store.set_playhead(page, 1.0);
     assert_eq!(x_of(&store, rect), 100.0);
-    store.set_time(2.0);
+    store.set_playhead(page, 2.0);
     assert_eq!(x_of(&store, rect), 200.0);
     let changed: Vec<Leaf> = store.take_changes().values.into_iter().collect();
     assert!(changed.contains(&Leaf { node: rect, path: path("transform2d.x") }));
     assert!(changed.contains(&Leaf { node: bar, path: path("size.h") }), "the binding followed: {changed:?}");
     assert_eq!(store.resolved(bar, path("size.h")).unwrap(), Value::Number(400.0));
-    store.set_time(10.0);
+    store.set_playhead(page, 10.0);
     assert_eq!(x_of(&store, rect), 300.0, "after the end the clip holds `to`");
-    store.set_time(0.5);
+    store.set_playhead(page, 0.5);
     assert_eq!(x_of(&store, rect), 50.0);
     // The document never changed.
     assert_eq!(store.tree().leaf(rect, path("transform2d.x")).unwrap().constant(), Some(&Value::Number(50.0)));
@@ -116,10 +116,10 @@ fn scrubbing_before_the_first_key_withdraws_the_clip() {
     store.set_observe_all(false);
     crate::page::show(&mut store, page);
     store.advance(0.0);
-    store.set_time(2.0);
+    store.set_playhead(page, 2.0);
     store.advance(0.1);
     assert_eq!(x_of(&store, rect), 200.0);
-    store.set_time(0.5);
+    store.set_playhead(page, 0.5);
     store.advance(0.2);
     assert_eq!(x_of(&store, rect), 50.0, "before the clip starts the authored value shows");
 }
@@ -132,7 +132,7 @@ fn a_clip_retargeted_lets_go_of_its_old_leaf() {
     store.set_observe_all(false);
     crate::page::show(&mut store, page);
     store.advance(0.0);
-    store.set_time(2.0);
+    store.set_playhead(page, 2.0);
     store.advance(0.1);
     assert_eq!(x_of(&store, rect), 200.0);
     store.apply(tx("retarget", vec![Op::Set { id: clip, path: path("clip.prop"), slot: Slot::Const(Value::Str("transform2d.y".into())) }])).unwrap();
@@ -143,8 +143,8 @@ fn a_clip_retargeted_lets_go_of_its_old_leaf() {
 
 #[test]
 fn easing_and_offsets_apply() {
-    let Scene { mut store, rect, clip, rel, .. } = scene("ease_in");
-    store.set_time(2.0); // u = 0.5 -> ease_in 0.25 -> 150
+    let Scene { mut store, page, rect, clip, rel, .. } = scene("ease_in");
+    store.set_playhead(page, 2.0); // u = 0.5 -> ease_in 0.25 -> 150
     assert_eq!(x_of(&store, rect), 150.0);
     // A stagger offset on the edge shifts the start (doc 05 §3).
     let mut data = BTreeMap::new();
@@ -159,14 +159,14 @@ fn easing_and_offsets_apply() {
         ))
         .unwrap();
     assert_eq!(x_of(&store, rect), 100.0, "at t=2 the shifted clip has just started");
-    store.set_time(3.0);
+    store.set_playhead(page, 3.0);
     assert_eq!(x_of(&store, rect), 150.0);
 }
 
 #[test]
 fn transactions_keep_the_sample_current() {
-    let Scene { mut store, rect, clip, .. } = scene("linear");
-    store.set_time(2.0);
+    let Scene { mut store, page, rect, clip, .. } = scene("linear");
+    store.set_playhead(page, 2.0);
     assert_eq!(x_of(&store, rect), 200.0);
     store.apply(tx("retime", vec![Op::Set { id: clip, path: path("timing.start"), slot: num(0.0) }])).unwrap();
     assert_eq!(x_of(&store, rect), 300.0, "clip now ends at t=2");
@@ -178,8 +178,8 @@ fn transactions_keep_the_sample_current() {
 
 #[test]
 fn gesture_preview_wins_over_the_clip() {
-    let Scene { mut store, rect, .. } = scene("linear");
-    store.set_time(2.0);
+    let Scene { mut store, page, rect, .. } = scene("linear");
+    store.set_playhead(page, 2.0);
     store.preview(rect, path("transform2d.x"), Value::Number(7.0));
     assert_eq!(x_of(&store, rect), 7.0);
     store.cancel_gesture();
@@ -188,7 +188,7 @@ fn gesture_preview_wins_over_the_clip() {
 
 #[test]
 fn bad_clips_are_reported_not_applied() {
-    let Scene { mut store, rect, bar, clip, keys, .. } = scene("linear");
+    let Scene { mut store, page, rect, bar, clip, keys, .. } = scene("linear");
     // Retarget onto a bound leaf: reported.
     let rel2 = store.authored().next_relation_id();
     let mut c = Clip::default();
@@ -202,7 +202,7 @@ fn bad_clips_are_reported_not_applied() {
             ],
         ))
         .unwrap();
-    store.set_time(2.0);
+    store.set_playhead(page, 2.0);
     let err = store.time_errors().get(&clip).cloned().unwrap_or_default();
     assert!(err.contains("bound"), "{err}");
     // Kind mismatch: Vec3 endpoints on a number leaf.
@@ -225,8 +225,8 @@ fn bad_clips_are_reported_not_applied() {
 /// producer that drives it, and the clip names its target.
 #[test]
 fn an_animated_node_names_its_clip() {
-    let Scene { mut store, rect, clip, .. } = scene("linear");
-    store.set_time(2.0);
+    let Scene { mut store, page, rect, clip, .. } = scene("linear");
+    store.set_playhead(page, 2.0);
     let i = store.inspect(rect).unwrap();
     assert!(i.driven_by.iter().any(|l| l.kind == "animates" && l.node == clip.to_string()), "{:?}", i.driven_by);
     let x = i.why.iter().find(|w| w.leaf == "transform2d.x").unwrap();
@@ -252,7 +252,7 @@ fn views_answer_why_is_this_moving() {
 #[test]
 fn a_running_clip_leaves_a_paused_clip_s_value_alone() {
     let mut store = Store::new();
-    let [shown, hidden, visible, invisible, timeline, active, paused, k0, k1] = store.authored().next_ids(9)[..] else { unreachable!() };
+    let [shown, hidden, visible, invisible, timeline, hidden_timeline, active, paused, k0, k1] = store.authored().next_ids(10)[..] else { unreachable!() };
     let rels = store.authored().next_relation_ids(3);
     let create = |id, name, parent, facets| Op::Create { id, ty: ty(name), parent, order: OrderKey::first(), facets };
     let rel = |i: usize, from, to| Op::Link { rel: Relation { id: rels[i], from, to, rel: RelKind::Animates, data: BTreeMap::new() } };
@@ -265,21 +265,22 @@ fn a_running_clip_leaves_a_paused_clip_s_value_alone() {
         create(hidden, "composition", None, vec![comp, name("hidden")]),
         create(visible, "rect", Some(shown), vec![Transform2d::default().wrap(), Size::default().wrap()]),
         create(invisible, "rect", Some(hidden), vec![Transform2d::default().wrap(), Size::default().wrap()]),
-        create(timeline, "timeline", None, vec![]),
+        create(timeline, "timeline", Some(shown), vec![]),
+        create(hidden_timeline, "timeline", Some(hidden), vec![]),
         create(active, "clip", Some(timeline), vec![clip.clone(), Timing::default().wrap()]),
-        create(paused, "clip", Some(timeline), vec![clip, Timing::default().wrap()]),
+        create(paused, "clip", Some(hidden_timeline), vec![clip, Timing::default().wrap()]),
         create(k0, "key", Some(active), vec![key(2., 99.)]),
         create(k1, "key", Some(paused), vec![key(0., 123.)]),
         rel(0, active, visible),
         rel(1, active, invisible),
         rel(2, paused, invisible),
     ])).unwrap();
-    store.ensure_clock().unwrap();
+    store.ensure_clock(shown).unwrap();
     store.set_observe_all(false);
     store.observe(Interest::Region { composition: shown, rect: [-1000., -1000., 2000., 2000.], zoom: 1. });
     store.advance(0.);
     assert_eq!(x_of(&store, invisible), 123.);
-    store.set_time(1.);
+    store.set_playhead(shown, 1.);
     assert_eq!(x_of(&store, invisible), 123.);
 }
 
@@ -300,7 +301,7 @@ fn layout_outranks_a_clip_on_a_laid_out_child_edited_or_loaded() {
     let mut ops = built.ops;
     ops.push(Op::Link { rel: Relation { id: rel, from: n["c"], to: n["b"], rel: RelKind::Animates, data: BTreeMap::new() } });
     store.apply(tx("stack and clip", ops)).unwrap_or_else(|e| panic!("{e:?}"));
-    store.set_time(1.0);
+    store.set_playhead(comp, 1.0);
     let check = |store: &Store, how: &str| {
         assert_eq!(x_of(store, n["b"]), 20.0, "{how}: layout places b");
         let x = Leaf { node: n["b"], path: path("transform2d.x") };
@@ -308,17 +309,17 @@ fn layout_outranks_a_clip_on_a_laid_out_child_edited_or_loaded() {
     };
     check(&store, "edited");
     let mut loaded = Store::load(&store.save()).unwrap();
-    loaded.set_time(1.0);
+    loaded.set_playhead(comp, 1.0);
     check(&loaded, "loaded");
 }
 
-/// Two shown compositions and a hidden one, a rect in each, and two clips
-/// on the timeline, one animating the first shown rect and one the hidden
-/// rect, each from x=10 at 0 s to x=30 at 2 s.
+/// Two shown compositions and a hidden one, a rect in each, and two clips,
+/// one on a's timeline animating a's rect and one on the hidden page's
+/// animating the hidden rect, each from x=10 at 0 s to x=30 at 2 s.
 fn three_pages() -> (Store, [NodeId; 6], Vec<RelationId>) {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(13);
-    let [a, b, hidden, ra, rb, rh, timeline, c, k0, k1, d, k2, k3] = ids[..] else { unreachable!() };
+    let ids = store.authored().next_ids(14);
+    let [a, b, hidden, ra, rb, rh, timeline, hidden_timeline, c, k0, k1, d, k2, k3] = ids[..] else { unreachable!() };
     let rels = store.authored().next_relation_ids(3);
     let create = |id, name, parent, facets| Op::Create { id, ty: ty(name), parent, order: OrderKey::first(), facets };
     let rel = |i: usize, from, to| Op::Link { rel: Relation { id: rels[i], from, to, rel: RelKind::Animates, data: BTreeMap::new() } };
@@ -335,18 +336,19 @@ fn three_pages() -> (Store, [NodeId; 6], Vec<RelationId>) {
             create(ra, "rect", Some(a), rect()),
             create(rb, "rect", Some(b), rect()),
             create(rh, "rect", Some(hidden), rect()),
-            create(timeline, "timeline", None, vec![]),
+            create(timeline, "timeline", Some(a), vec![]),
+            create(hidden_timeline, "timeline", Some(hidden), vec![]),
             create(c, "clip", Some(timeline), vec![clip.clone(), Timing::default().wrap()]),
             create(k0, "key", Some(c), vec![key(0., 10.)]),
             create(k1, "key", Some(c), vec![key(2., 30.)]),
-            create(d, "clip", Some(timeline), vec![clip, Timing::default().wrap()]),
+            create(d, "clip", Some(hidden_timeline), vec![clip, Timing::default().wrap()]),
             create(k2, "key", Some(d), vec![key(0., 10.)]),
             create(k3, "key", Some(d), vec![key(2., 30.)]),
             rel(0, c, ra),
             rel(1, d, rh),
         ]))
         .unwrap();
-    store.ensure_clock().unwrap();
+    store.ensure_clock(a).unwrap();
     (store, [a, b, hidden, ra, rb, rh], rels)
 }
 
@@ -356,7 +358,7 @@ fn three_pages() -> (Store, [NodeId; 6], Vec<RelationId>) {
 #[test]
 fn the_timeline_lists_the_focused_composition_s_clips() {
     let (mut store, [a, b, hidden, ra, _, rh], _) = three_pages();
-    let clock = store.ensure_clock().unwrap();
+    let clock = store.ensure_clock(a).unwrap();
     let targets = |s: &Store| iron_document::timeline_view::plan(s, clock, None).objects.iter().map(|o| o.target).collect::<Vec<_>>();
     store.set_timeline_focus(Some(a));
     assert_eq!(targets(&store), [ra]);
@@ -384,7 +386,7 @@ fn a_running_clip_gaining_a_target_keeps_its_new_composition_live() {
     for comp in [a, b] {
         store.observe(Interest::Region { composition: comp, rect: [-1000., -1000., 2000., 2000.], zoom: 1. });
     }
-    let clock = store.ensure_clock().unwrap();
+    let clock = store.ensure_clock(a).unwrap();
     store.apply_session(vec![Op::Set { id: clock, path: path("clock.playing"), slot: Slot::Const(Value::Bool(true)) }]).unwrap();
     store.advance(0.0);
     let live = store.advance(0.1).wake.live;
@@ -405,7 +407,7 @@ fn an_unrelated_link_leaves_a_paused_hidden_clip_target_alone() {
     assert_eq!(x_of(&store, rh), 10.);
     store.set_observe_all(false);
     store.observe(Interest::Region { composition: a, rect: [-1000., -1000., 2000., 2000.], zoom: 1. });
-    let clock = store.ensure_clock().unwrap();
+    let clock = store.ensure_clock(a).unwrap();
     store.apply_session(vec![Op::Set { id: clock, path: path("clock.playing"), slot: Slot::Const(Value::Bool(true)) }]).unwrap();
     store.advance(0.);
     store.advance(1.);
@@ -433,7 +435,7 @@ fn an_animates_edit_leaves_a_paused_hidden_clip_target_alone() {
     store.advance(0.);
     store.set_observe_all(false);
     store.observe(Interest::Region { composition: a, rect: [-1000., -1000., 2000., 2000.], zoom: 1. });
-    let clock = store.ensure_clock().unwrap();
+    let clock = store.ensure_clock(a).unwrap();
     store.apply_session(vec![Op::Set { id: clock, path: path("clock.playing"), slot: Slot::Const(Value::Bool(true)) }]).unwrap();
     store.advance(0.);
     store.advance(1.);
@@ -460,7 +462,7 @@ fn a_clip_on_a_shown_on_demand_page_follows_a_scrub() {
     store.set_observe_all(false);
     store.observe(Interest::Region { composition: a, rect: [-1000., -1000., 2000., 2000.], zoom: 1. });
     store.advance(0.);
-    store.set_time(1.);
+    store.set_playhead(a, 1.);
     store.advance(0.1);
     assert_eq!(x_of(&store, ra), 20., "scrubbed to 1 s, between keys 10 and 30");
 }

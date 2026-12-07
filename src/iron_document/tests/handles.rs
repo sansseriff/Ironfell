@@ -39,6 +39,7 @@ fn resolved(store: &Store, id: NodeId, p: &str) -> f64 {
 /// second slider's value, so the test reads naturally.
 struct Scene {
     store: Store,
+    page: NodeId,
     slider: NodeId,
     bar: NodeId,
     rect: NodeId,
@@ -75,7 +76,7 @@ fn scene() -> Scene {
         ))
         .unwrap();
     store.take_changes();
-    Scene { store, slider, bar, rect, v }
+    Scene { store, page, slider, bar, rect, v }
 }
 
 #[test]
@@ -206,7 +207,7 @@ fn everything_else_is_locked_with_a_reason() {
 
 #[test]
 fn an_animated_constant_is_direct_and_what_binds_it_is_locked() {
-    let Scene { mut store, rect, v, .. } = scene();
+    let Scene { mut store, page, rect, v, .. } = scene();
     let ids = store.authored().next_ids(4);
     let (timeline, clip) = (ids[0], ids[1]);
     let rel = store.authored().next_relation_id();
@@ -224,7 +225,7 @@ fn an_animated_constant_is_direct_and_what_binds_it_is_locked() {
         .apply(tx(
             "animate v",
             vec![
-                Op::Create { id: timeline, ty: ty("timeline"), parent: None, order: OrderKey::first(), facets: vec![] },
+                Op::Create { id: timeline, ty: ty("timeline"), parent: Some(page), order: OrderKey::first(), facets: vec![] },
                 Op::Create { id: clip, ty: ty("clip"), parent: Some(timeline), order: OrderKey::first(), facets: vec![timing.wrap(), c.wrap()] },
                 Op::Create { id: ids[2], ty: ty("key"), parent: Some(clip), order: OrderKey::first(), facets: vec![key(0.0, 0.0)] },
                 Op::Create { id: ids[3], ty: ty("key"), parent: Some(clip), order: OrderKey::after(&OrderKey::first()), facets: vec![key(10.0, 100.0)] },
@@ -232,7 +233,7 @@ fn an_animated_constant_is_direct_and_what_binds_it_is_locked() {
             ],
         ))
         .unwrap();
-    store.set_time(5.0);
+    store.set_playhead(page, 5.0);
     // v is clip-driven: a gesture on it previews it directly and writes keys
     // on commit (timeline.md §12.2); the rect's x, bound to v, reads no free
     // leaf and stays locked (inverting through a clip is phase 5's).

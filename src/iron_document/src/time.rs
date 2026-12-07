@@ -225,17 +225,25 @@ pub fn length(keys: &[KeyAt]) -> f64 {
     keys.iter().map(|k| k.t).fold(0.0, f64::max)
 }
 
-pub fn sample(doc: Tree<'_>, t: f64) -> Sample {
+/// The page a clip belongs to (`EN-20`): the composition whose timeline
+/// holds it. It plays at that page's playhead.
+pub fn home(doc: Tree<'_>, clip: NodeId) -> Option<NodeId> {
+    crate::composition::composition_of(doc, clip)
+}
+
+/// Every clip, each at its page's time (`t`, by clip).
+pub fn sample(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64) -> Sample {
     let Some(clip_ty) = TypeId::lookup("clip") else { return Sample::default() };
     sample_clips(doc, t, doc.nodes_of_type(clip_ty))
 }
 
 /// `sample` for the clips given only (the running ones, DS-2): what they
-/// drive and their errors.
-pub fn sample_clips(doc: Tree<'_>, t: f64, clips: impl IntoIterator<Item = NodeId>) -> Sample {
+/// drive and their errors, each at its page's time (`t`, by clip).
+pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIterator<Item = NodeId>) -> Sample {
     let mut out = Sample::default();
     for clip_id in clips {
         let Some(clip) = doc.get::<Clip>(clip_id) else { continue };
+        let t = t(clip_id);
         let start = start(doc, clip_id);
         let prop = clip.prop.constant().and_then(|v| v.as_str()).unwrap_or("");
         let path: LeafPath = match prop.parse() {

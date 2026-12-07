@@ -270,8 +270,8 @@ pub struct Player {
     /// The instances whose state is keyed on the timeline: visited when the
     /// playhead moves.
     clocked: std::collections::BTreeSet<NodeId>,
-    /// The playhead's time at the last advance.
-    last_clock: Option<f64>,
+    /// The playheads' epoch at the last advance (`Store::playhead_epoch`).
+    last_clock: Option<u64>,
     /// What each instance (and a pinned state, under its main) last
     /// published: an advance publishes what changed.
     shown: BTreeMap<NodeId, BTreeMap<Leaf, Value>>,
@@ -316,7 +316,9 @@ impl Player {
     /// paused (clocks.rs): a transition starts and plays on its entity's
     /// clock, so one on a paused clock holds part-way, and is not reported
     /// running, until its clock runs again.
-    pub fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, now: f64, clock: f64, time: &dyn Fn(NodeId, f64) -> (f64, bool), visit: Option<&std::collections::BTreeSet<NodeId>>) -> (BTreeMap<Leaf, Value>, Vec<Leaf>, Vec<Running>) {
+    /// `epoch` changes whenever a playhead moves, and `clock` is the time a
+    /// clip plays at (its page's playhead, `EN-20`).
+    pub fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, now: f64, epoch: u64, clock: &dyn Fn(NodeId) -> f64, time: &dyn Fn(NodeId, f64) -> (f64, bool), visit: Option<&std::collections::BTreeSet<NodeId>>) -> (BTreeMap<Leaf, Value>, Vec<Leaf>, Vec<Running>) {
         let snap = std::mem::take(&mut self.snap);
         let mut seen = std::collections::BTreeSet::new();
         let mut running = Vec::new();
@@ -324,8 +326,8 @@ impl Player {
         // The instances to visit: every one (`visit` is `None`: the
         // structure changed), else those named, those moving, and the
         // clocked ones when the playhead moved.
-        let clock_moved = self.last_clock != Some(clock);
-        self.last_clock = Some(clock);
+        let clock_moved = self.last_clock != Some(epoch);
+        self.last_clock = Some(epoch);
         let entities: Vec<NodeId> = match visit {
             None => doc.nodes_of_type(entity_ty).filter(|&e| doc.is_live(e)).collect(),
             Some(v) => {
@@ -548,16 +550,17 @@ fn driven(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, at: f64, down
     Some((values, nearest, plan.map(|pl| (pl.transition, p, from_name.clone(), to_name.clone()))))
 }
 
-/// A machine whose state is keyed on the timeline, at clock time `clock`:
+/// A machine whose state is keyed on the timeline, at its clip's time
+/// (`clock`, by clip: its page's playhead):
 /// the channels' values, and the transition running and its progress. The
 /// transition a key selects runs from the key's time for its length (or
 /// the key's `span`, one occurrence retimed), from the previous state's
 /// pose, so any time gives the same picture. `None` when no clip drives
 /// the state, or the playhead is before its first key.
-fn clocked(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, state: Leaf, clock: f64) -> Option<(BTreeMap<NodeId, Value>, Option<(NodeId, f64, String, String)>)> {
+fn clocked(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, state: Leaf, clock: &dyn Fn(NodeId) -> f64) -> Option<(BTreeMap<NodeId, Value>, Option<(NodeId, f64, String, String)>)> {
     let (clip, offset) = crate::timeline_view::clip_of(doc, state)?;
     let keys = crate::time::keys(doc, clip);
-    let u = clock - crate::time::start(doc, clip) - offset;
+    let u = clock(clip) - crate::time::start(doc, clip) - offset;
     let i = keys.iter().rposition(|k| k.t <= u + 1e-9)?;
     let word = |v: &Value| v.as_str().map(str::to_owned);
     let to_state = word(&keys[i].value)?;
@@ -819,9 +822,9 @@ fn pinned_pose(doc: Tree<'_>, read: Read, pin: &Pinned) -> Option<BTreeMap<NodeI
     }).collect())
 }
 
-/// The transition a keyed state is in at clock time `clock`, and its
-/// progress (for the timeline's state lanes); `None` at rest.
-pub fn progress_at(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, state: Leaf, clock: f64) -> Option<(NodeId, f64, String, String)> {
+/// The transition a keyed state is in at its clip's time (`clock`, by
+/// clip), and its progress (for the timeline's state lanes); `None` at rest.
+pub fn progress_at(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, state: Leaf, clock: &dyn Fn(NodeId) -> f64) -> Option<(NodeId, f64, String, String)> {
     clocked(doc, read, def, machine, state, clock)?.1
 }
 

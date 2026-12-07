@@ -16,7 +16,7 @@ eval __m('empty-idle',4000)
 eval (async()=>{await __iron.call('clock_set',[JSON.stringify({loop_in:0,loop_out:2,playing:true})]);return 1})()
 eval __m('empty-clock-playing',4000)
 eval (async()=>{await __iron.call('clock_set',[JSON.stringify({playing:false,t:0})]);return 1})()
-eval (async()=>(await __iron.edit('<edit><rect in="#1" id="$r" name="square" x="40" y="200" w="80" h="80" fill.color="#3380e6ff"/><timeline id="$tl" name="timeline"/><clip in="$tl" id="$c" name="slide" start="0" prop="transform2d.x"><key t="0" value="40" easing="linear"/><key t="2" value="540" easing="linear"/></clip><link from="$c" to="$r" rel="animates"/></edit>')).ok)()
+eval (async()=>(await __iron.edit('<edit><rect in="#1" id="$r" name="square" x="40" y="200" w="80" h="80" fill.color="#3380e6ff"/><clip in="#1" id="$c" name="slide" start="0" prop="transform2d.x"><key t="0" value="40" easing="linear"/><key t="2" value="540" easing="linear"/></clip><link from="$c" to="$r" rel="animates"/></edit>')).ok)()
 sleep 1000
 eval __m('square-idle',4000)
 trace start

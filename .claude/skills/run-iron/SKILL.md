@@ -210,6 +210,22 @@ dash; after the second click `0 gap lit 1`, the tail travelling; dark again), th
 `(no page errors)`. Inspect `screenshots/fiber-travel.png` and `fiber-tail.png`: a pale
 stretch on the amber curve. The version rises only by the two clicks.
 
+## Make it a behaviour (2026-12-06)
+
+`promote.txt` makes a `lamp` component (a glow and a label), places it on Main, keys
+the glow's opacity and the label's words on Main's timeline, clicks the wand on the
+glow's timeline row, and makes the clips a behaviour from the dialog.
+
+```sh
+cd .claude/skills/run-iron && GPU=1 SIZE=1680x1000@1 bun run drive.ts < promote.txt; cd -
+```
+
+Expected: the object rows `torus | square | glow | label`; the dialog's text ending
+"Adds an input “motion” to lamp with states start at 0.5 s, end at 2 s. The page keys
+“motion” instead of these clips, and plays the same. Cancel Make behaviour"; then rows
+`torus | rot | square | x | lamp 1 | start`; `applied "make it a behaviour" (17 ops,
+Human)`; screenshots `promote-dialog`, `promote-after` (the state editor on lamp).
+
 ## The zoomable plot and pulses on a fiber (2026-11-10)
 
 `plans/specs/reactivity.md` §13. `plot-view.txt` places `std:plot` and, with the real

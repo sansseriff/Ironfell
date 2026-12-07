@@ -1,0 +1,17 @@
+nav
+ready
+eval (async()=>{const r=await __iron.edit(`<edit><library id="$lib"><definition id="$d" name="lamp"><template notation="free"><rect id="$glow" name="glow" w="60" h="60" opacity="0.2" fill.color="#e8333a"/><text id="$label" name="label" y="70" content="off"/></template></definition></library><place def="$d" in="#1" x="560" y="120" id="$e" name="lamp 1"/></edit>`);window.__a=r.aliases;return r.ok||JSON.stringify(r)})()
+sleep 600
+eval (async()=>{const v=await __iron.view({fidelity:'full'});const u=(v.match(/<use id="(#[^"]+)"[^>]*name="lamp 1"/)||v.match(/<use id="(#[^"]+)"/))[1];window.__u=u;return u})()
+eval (async()=>{const v=await __iron.view({fidelity:'full',scope:__u,expand:[__u]});const g=v.match(/id="([^"]+)" name="glow"/)[1];const l=v.match(/id="([^"]+)" name="label"/)[1];const r=await __iron.edit(`<edit><clip in="#1" id="$o" name="glow up" start="0" prop="appearance.opacity"><key t="0.5" value="0.2" easing="easy_ease"/><key t="2" value="1"/></clip><clip in="#1" id="$t" name="say on" start="0" prop="text.content"><key t="0.5" value="off" easing="hold"/><key t="1.5" value="on"/></clip><link from="$o" to="${g}" rel="animates"/><link from="$t" to="${l}" rel="animates"/></edit>`);return r.ok||JSON.stringify(r)})()
+sleep 1500
+eval [...document.querySelectorAll('[data-timeline-column] .row.object')].map(e=>e.textContent.trim()).join(' | ')
+clickel [data-timeline-column] .promote
+sleep 1200
+eval document.querySelector('.ui-dialog')?.innerText.replace(/\s+/g,' ')
+shot promote-dialog
+eval (()=>{[...document.querySelectorAll('.ui-dialog button')].find(b=>b.textContent.trim()==='Make behaviour').click();return 1})()
+sleep 2000
+eval [...document.querySelectorAll('[data-timeline-column] .row')].map(e=>e.textContent.trim()).join(' | ')
+shot promote-after
+logs applied

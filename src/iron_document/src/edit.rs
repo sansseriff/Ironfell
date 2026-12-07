@@ -61,7 +61,7 @@ pub use math_edit::{MathPath, valid_key as valid_math_part_key};
 
 /// The verbs; any other top-level element is a node.
 pub const VERBS: &[&str] = &[
-    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap",
+    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap", "promote",
 ];
 
 /// The verbs that only write ops, which may be planned together.
@@ -936,6 +936,25 @@ impl Planner<'_, '_> {
             }
             "table" => self.table(i, el).map_err(|e| fail(self, "table", e)),
             "wrap" => self.wrap(i, el).map_err(|e| fail(self, "wrap", e)),
+            // Clips on one instance become its component's behaviour
+            // (promote.rs, `EN-22`).
+            "promote" => {
+                let f = |p: &Self, e: String| fail(p, "promote", e);
+                let ids = |p: &Self, key: &str| -> Result<Vec<NodeId>, String> { el.attr(key).unwrap_or("").split_whitespace().map(|w| p.node(w)).collect() };
+                let ask = crate::promote::Ask {
+                    entity: self.node(el.need("entity").map_err(|e| f(self, e))?).map_err(|e| f(self, e))?,
+                    clips: ids(self, "clips").map_err(|e| f(self, e))?,
+                    machine: el.need("machine").map_err(|e| f(self, e))?.to_owned(),
+                    states: el.attr("states").unwrap_or("").split_whitespace().map(str::to_owned).collect(),
+                    at: el.attr("at").unwrap_or("").split_whitespace().map(|w| w.trim_end_matches('s').parse::<f64>().map_err(|_| format!("at: {w:?} is not a time in seconds"))).collect::<Result<_, _>>().map_err(|e| f(self, e))?,
+                    inputs: ids(self, "inputs").map_err(|e| f(self, e))?,
+                };
+                let plan = crate::promote::plan(self.scratch.tree(), &ask).map_err(|e| f(self, e))?;
+                self.push(i, plan.ops).map_err(Failure::Errors)?;
+                let changes = plan.changes.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
+                self.summary.push(format!("  <promoted definition=\"{}\" machine=\"{}\" states=\"{}\" clip=\"{}\"{}/>", plan.definition, plan.machine, plan.states.join(" "), plan.clip, if changes.is_empty() { String::new() } else { format!(" changes=\"{changes}\"") }));
+                Ok(())
+            }
             "context" => {
                 // A context printed by a view carries its node's id; the name decides.
                 let attrs: String = el.attrs.iter().filter(|(k, _)| k != "id").map(|(k, v)| format!(" {k}=\"{}\"", escape(v).replace('"', "&quot;"))).collect();

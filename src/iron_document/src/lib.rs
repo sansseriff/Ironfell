@@ -80,6 +80,7 @@ pub mod step;
 pub mod query;
 pub mod narrative;
 pub mod variation;
+pub mod promote;
 pub mod table;
 pub mod time;
 pub mod palette;

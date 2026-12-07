@@ -250,6 +250,13 @@ ${p.standard}
   transition snaps. Channel values are not saved. A transition's ms may read an input
   ({= $len.port.signal}), so each instance times its own; setting ms on an instance's
   copy of the transition overrides it there only.
+  FROM CLIPS TO BEHAVIOUR: clips on a page that animate one instance's parts can become
+  its component's machine, so any page can trigger the motion by setting one input:
+    <promote entity="#lamp" clips="#c1 #c2" machine="power" states="off on"/>
+  (optional at="1 2 3": the stops' times on the page, one state each; default the first
+  and last keys; inputs="#c2": that clip's final value becomes an input). The clips are
+  replaced by one clip keying args.power, so the page plays the same. Refused, with the
+  reason: a key inside a leg (add a stop there), a clip elsewhere on the same parts.
   A PARENT OVER ITS PARTS: do not write one machine for every combination. Each part
   that appears on its own is a component with its own vis machine; the parent forwards
   an input to it (the inner instance's args.vis bound to the parent's port, e.g.

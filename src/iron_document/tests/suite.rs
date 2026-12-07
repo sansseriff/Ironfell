@@ -46,6 +46,7 @@ mod page;
 mod playheads;
 mod plot;
 mod plot_perf;
+mod promote;
 mod ports;
 mod reactive;
 mod reactivity;

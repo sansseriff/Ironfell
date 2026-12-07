@@ -34,7 +34,7 @@ fn ty_of(doc: Tree<'_>, n: NodeId) -> Option<&'static str> {
     doc.live(n).map(|x| x.ty.name())
 }
 
-fn name_of(doc: Tree<'_>, n: NodeId) -> Option<String> {
+pub(crate) fn name_of(doc: Tree<'_>, n: NodeId) -> Option<String> {
     doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()).map(str::to_owned)
 }
 
@@ -44,7 +44,7 @@ fn number(slot: &crate::value::Slot) -> Option<f64> {
 
 /// A node's children of a type: authored ones under an authored node, the
 /// instance's copies under a copy.
-fn children(doc: Tree<'_>, n: NodeId, ty: &str) -> Vec<NodeId> {
+pub(crate) fn children(doc: Tree<'_>, n: NodeId, ty: &str) -> Vec<NodeId> {
     doc.children(n).iter().copied().filter(|&c| c.is_expanded() == n.is_expanded() && ty_of(doc, c) == Some(ty)).collect()
 }
 
@@ -107,7 +107,7 @@ pub fn mix(a: &Value, b: &Value, k: f64) -> Value {
 }
 
 /// Whether two channel values differ enough to publish or show.
-fn differs(a: &Value, b: &Value) -> bool {
+pub(crate) fn differs(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => (x - y).abs() > 1e-12,
         (Value::Color(x), Value::Color(y)) => x.iter().zip(y).any(|(p, q)| (p - q).abs() > 1e-6),
@@ -117,7 +117,7 @@ fn differs(a: &Value, b: &Value) -> bool {
 
 /// What a state may hold for a part's leaf: numbers, colours, and a text's
 /// words.
-fn recordable(path: LeafPath, v: &Value) -> bool {
+pub(crate) fn recordable(path: LeafPath, v: &Value) -> bool {
     match v {
         Value::Number(_) | Value::Color(_) => true,
         Value::Str(_) => path.facet == crate::facet::FacetKind::Text && path.field == "content",
@@ -622,18 +622,18 @@ fn clocked(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, state: Leaf,
 
 // ── Authoring by hand (machines.md §9 Q8) ──────────────────────────────
 
-fn order_after_last(doc: Tree<'_>, parent: NodeId) -> crate::order::OrderKey {
+pub(crate) fn order_after_last(doc: Tree<'_>, parent: NodeId) -> crate::order::OrderKey {
     doc.children(parent).iter().filter(|c| !c.is_expanded()).filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).max().map_or_else(crate::order::OrderKey::first, |o| crate::order::OrderKey::after(&o))
 }
 
-fn named(t: &str) -> crate::facet::Facet {
+pub(crate) fn named(t: &str) -> crate::facet::Facet {
     use crate::facet::LeafStruct;
     let mut n = Name::default();
     n.text = crate::value::Slot::Const(Value::Str(t.into()));
     n.wrap()
 }
 
-fn ty(n: &str) -> crate::registry::TypeId {
+pub(crate) fn ty(n: &str) -> crate::registry::TypeId {
     crate::registry::TypeId::lookup(n).expect("registered")
 }
 
@@ -677,7 +677,7 @@ pub fn add_state_ops(doc: Tree<'_>, def: NodeId) -> Result<(Vec<crate::op::Op>, 
 }
 
 /// A state's name as typed: spaces become `_`; letters, digits, - and _.
-fn state_name(name: &str) -> Result<String, String> {
+pub(crate) fn state_name(name: &str) -> Result<String, String> {
     let name = name.trim().replace(' ', "_");
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
         return Err("a state's name is letters, digits, - and _".into());
@@ -688,7 +688,7 @@ fn state_name(name: &str) -> Result<String, String> {
 /// "Add state", named: `name` for the new state, and for the first,
 /// `first` for the state the component's look becomes.
 pub fn add_named_state_ops(doc: Tree<'_>, def: NodeId, first: Option<&str>, name: Option<&str>) -> Result<(Vec<crate::op::Op>, String), String> {
-    use crate::facet::{LeafStruct, Port, Transition};
+    use crate::facet::{LeafStruct, Transition};
     use crate::op::Op;
     use crate::value::Slot;
     if doc.live(def).map(|n| n.ty.name()) != Some("definition") {
@@ -708,24 +708,10 @@ pub fn add_named_state_ops(doc: Tree<'_>, def: NodeId, first: Option<&str>, name
             if names[0] == names[1] {
                 return Err("two states need two names".into());
             }
-            let (spec, machine) = (take(), take());
-            let mut p = Port::default();
-            p.kind = text("value");
-            p.dir = Slot::Const(Value::Enum("in".into()));
-            p.signal = Slot::Const(Value::Enum(names[0].clone()));
-            p.datatype = text(&choice_of(&names));
-            p.show = Slot::Const(Value::Enum("settings".into()));
-            p.group = text("States");
             let port_name = if children(doc, def, "port_spec").iter().any(|&s| name_of(doc, s).as_deref() == Some("state")) { "state_".to_owned() + &machines(doc, def).len().to_string() } else { "state".to_owned() };
-            let mut order = order_after_last(doc, def);
-            ops.push(Op::Create { id: spec, ty: ty("port_spec"), parent: Some(def), order: order.clone(), facets: vec![named(&port_name), p.wrap()] });
-            order = crate::order::OrderKey::after(&order);
-            ops.push(Op::Create { id: machine, ty: ty("machine"), parent: Some(def), order, facets: vec![named(&port_name)] });
-            let mut k = crate::order::OrderKey::first();
-            for n in &names {
-                ops.push(Op::Create { id: take(), ty: ty("state"), parent: Some(machine), order: k.clone(), facets: vec![named(n)] });
-                k = crate::order::OrderKey::after(&k);
-            }
+            let (made, machine) = new_machine_ops(doc, def, &port_name, &names, &mut take);
+            ops.extend(made);
+            let k = (0..names.len()).fold(crate::order::OrderKey::first(), |k, _| crate::order::OrderKey::after(&k));
             let mut t = Transition::default();
             t.ms = Slot::Const(Value::Number(300.0));
             ops.push(Op::Create { id: take(), ty: ty("transition"), parent: Some(machine), order: k, facets: vec![named("change"), t.wrap()] });
@@ -754,6 +740,34 @@ pub fn add_named_state_ops(doc: Tree<'_>, def: NodeId, first: Option<&str>, name
             Ok((ops, name))
         }
     }
+}
+
+/// A new machine on `def`, following a new input `port` whose type is the
+/// choice of `names` and whose default is the first, with those states
+/// (no transitions): the ops and the machine. Ids come from `take`, in
+/// order.
+pub fn new_machine_ops(doc: Tree<'_>, def: NodeId, port: &str, names: &[String], take: &mut dyn FnMut() -> NodeId) -> (Vec<crate::op::Op>, NodeId) {
+    use crate::facet::{LeafStruct, Port};
+    use crate::op::Op;
+    use crate::value::Slot;
+    let text = |t: &str| Slot::Const(Value::Str(t.into()));
+    let (spec, machine) = (take(), take());
+    let mut p = Port::default();
+    p.kind = text("value");
+    p.dir = Slot::Const(Value::Enum("in".into()));
+    p.signal = Slot::Const(Value::Enum(names[0].clone()));
+    p.datatype = text(&choice_of(names));
+    p.show = Slot::Const(Value::Enum("settings".into()));
+    p.group = text("States");
+    let order = order_after_last(doc, def);
+    let mut ops = vec![Op::Create { id: spec, ty: ty("port_spec"), parent: Some(def), order: order.clone(), facets: vec![named(port), p.wrap()] }];
+    ops.push(Op::Create { id: machine, ty: ty("machine"), parent: Some(def), order: crate::order::OrderKey::after(&order), facets: vec![named(port)] });
+    let mut k = crate::order::OrderKey::first();
+    for n in names {
+        ops.push(Op::Create { id: take(), ty: ty("state"), parent: Some(machine), order: k.clone(), facets: vec![named(n)] });
+        k = crate::order::OrderKey::after(&k);
+    }
+    (ops, machine)
 }
 
 /// Rename a state, and what names it: the port's choice, its default,

@@ -672,6 +672,40 @@ pub fn document_author(app: &mut WorkerApp, verb: String, args: String) -> Strin
             }).collect();
             return Ok(serde_json::json!({"ok": true, "main": main.to_string(), "name": name(main), "controls": controls, "paths": paths, "picked_point": picked_point}));
         }
+        // Make clips a behaviour (promote.rs, `EN-22`): `dry` plans it and
+        // says what it would do, or why not; otherwise it is applied.
+        // Without `clips`, every clip on the instance's parts.
+        if verb == "promote" {
+            use iron_document::promote;
+            let entity = id("entity")?;
+            let words = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("").split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+            let all = promote::clips_of(doc, entity);
+            let clips: Vec<iron_document::NodeId> = match a.get("clips").and_then(|v| v.as_array()) {
+                Some(xs) => xs.iter().filter_map(|x| x.as_str()?.parse().ok()).collect(),
+                None => all.clone(),
+            };
+            let name = |n: iron_document::NodeId| doc.get::<iron_document::facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()).map_or_else(|| n.to_string(), str::to_owned);
+            let listed: Vec<_> = all.iter().map(|&c| serde_json::json!({"id": c.to_string(), "name": name(c), "prop": doc.get::<iron_document::facet::Clip>(c).and_then(|x| x.prop.constant()).and_then(|v| v.as_str()).map(str::to_owned)})).collect();
+            let ask = promote::Ask {
+                entity,
+                clips,
+                machine: a.get("machine").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+                states: words("states"),
+                at: words("at").iter().filter_map(|w| w.parse().ok()).collect(),
+                inputs: Vec::new(),
+            };
+            let plan = match promote::plan(doc, &ask) {
+                Ok(p) => p,
+                Err(e) if a.get("dry").and_then(|v| v.as_bool()).unwrap_or(false) => return Ok(serde_json::json!({"ok": true, "instance": name(entity), "clips": listed, "error": e})),
+                Err(e) => return Err(e),
+            };
+            let summary = serde_json::json!({"ok": true, "instance": name(entity), "clips": listed, "definition": plan.definition.to_string(), "component": name(plan.definition), "states": plan.states, "stops": plan.stops, "changes": plan.changes.iter().map(|&c| name(c)).collect::<Vec<_>>()});
+            if a.get("dry").and_then(|v| v.as_bool()).unwrap_or(false) {
+                return Ok(summary);
+            }
+            store.0.apply(iron_document::TransactionInput { label: "make it a behaviour".into(), actor: iron_document::Actor::Human, ts: crate::host_services::unix_millis(), idempotency_key: None, ops: plan.ops, exact: false }).map_err(|es| es.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?;
+            return Ok(summary);
+        }
         // Pin a state on its main (session only, machines.md §6): no
         // transaction.
         // `scrub: {from, to, progress}` shows a moment of a transition on
@@ -3041,7 +3075,9 @@ pub fn timeline_rows(app: &mut WorkerApp, panel: String) -> String {
                         format!("waiting: {who} drives {} now, so the clip does not", r.prop.as_deref().unwrap_or("it"))
                     })
                 });
-                serde_json::json!({"kind": r.kind, "label": r.label, "y": r.y, "target": r.target.to_string(), "prop": r.prop, "clip": r.clip.map(|c| c.to_string()), "error": r.error || why.is_some(), "why": why, "keyed": keyed, "lane": r.lane, "state": state, "tween": tween, "bars": bars, "open": plan.inside.as_ref().map(|i| i.open.contains(&r.target))})
+                // An instance's part: its clips can become a behaviour.
+                let instance = (r.kind == "object").then(|| iron_document::promote::instance_of_part(doc, r.target)).flatten().map(|e| e.to_string());
+                serde_json::json!({"instance": instance, "kind": r.kind, "label": r.label, "y": r.y, "target": r.target.to_string(), "prop": r.prop, "clip": r.clip.map(|c| c.to_string()), "error": r.error || why.is_some(), "why": why, "keyed": keyed, "lane": r.lane, "state": state, "tween": tween, "bars": bars, "open": plan.inside.as_ref().map(|i| i.open.contains(&r.target))})
             })
             .collect();
         let axis = |f: &str, d: f64| comp.and_then(|c| iron_document::facet::LeafPath::new(iron_document::facet::FacetKind::Axis, f).ok().and_then(|p| store.resolved(c, p))).and_then(|v| v.as_f64()).unwrap_or(d);

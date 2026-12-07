@@ -1874,6 +1874,42 @@ fn snap_session(geo: &Geo, view: &PanelView, mine: &[&Reach], k: f64) -> Option<
             .iter()
             .any(|p| geo.store.reactive().transitive_deps(iron_document::Leaf { node: n, path: leaf(p) }).iter().any(|d| inside(d.node)))
     };
+    // Nor anything in motion: placed or sized, itself or through a group
+    // around it, by a clip while the playhead plays, a machine while one
+    // runs, a trace or accumulator, an item entering or leaving, or a host,
+    // directly or through a formula. Its box at the press is gone a frame
+    // later, and snapping to it pulled the drag toward a phantom. Held
+    // still (the playhead paused, machines at rest), it is a target.
+    let playing = crate::document_bridge::clock::playing(geo.store);
+    let machines = !geo.store.running_machines().is_empty();
+    let in_motion = |n: NodeId| {
+        use iron_document::ProducerId as P;
+        let reactive = geo.store.reactive();
+        let moves = |l: iron_document::Leaf| {
+            reactive.signal(l).is_some_and(|s| match s.producer {
+                P::CLIPS => playing,
+                P::MACHINES => machines,
+                P::STEPS | P::PRESENCE => true,
+                p => p.0 >= P::FIRST_HOST.0,
+            })
+        };
+        let mut at = Some(n);
+        while let Some(node) = at {
+            if doc.live(node).is_none_or(|x| x.ty.name() == "composition") {
+                break;
+            }
+            let placed = ["transform2d.x", "transform2d.y", "transform2d.rot", "transform2d.sx", "transform2d.sy", "size.w", "size.h", "radius.rx", "radius.ry"].iter().any(|p| {
+                let Ok(path) = p.parse() else { return false };
+                let l = iron_document::Leaf { node, path };
+                moves(l) || reactive.transitive_deps(l).into_iter().any(moves)
+            });
+            if placed {
+                return true;
+            }
+            at = doc.live(node).and_then(|x| x.parent);
+        }
+        false
+    };
     let moving = |n: NodeId| mine.iter().any(|r| r.chain.contains(&n));
     let mut seen = std::collections::BTreeSet::new();
     let mut boxes = Vec::new();
@@ -1907,7 +1943,7 @@ fn snap_session(geo: &Geo, view: &PanelView, mine: &[&Reach], k: f64) -> Option<
             if geo.spatial.bounds(n).is_some_and(|b| !space.transform_rect_bbox(b.geometry).overlaps(visible)) {
                 continue;
             }
-            if follows(n) {
+            if follows(n) || in_motion(n) {
                 continue;
             }
             let mut chain = prefix.to_vec();

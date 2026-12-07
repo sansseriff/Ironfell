@@ -54,6 +54,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `regression.txt` (`GPU=1`): bindings, model edits, the pendulum, linking, save/load | ~1 min (1m 09s, 2026-11-09) |
 | ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5 min (2m 25s, 2026-11-09; 2m 34s, 2026-11-13) |
 | `snapping.txt` | ~30 s |
+| `snapping-motion.txt` (`GPU=1`) | ~10 s (2026-12-06) |
 | `canvas-grid.txt` (`GPU=1`): grid snapping, text edit under a pan, token rebinding, grid opacity | ~15 s (15.2 s, 2026-11-11) |
 | `cargo test -p iron_document --target aarch64-apple-darwin`, after a facet change, worktree-local cache | ~1 min (1m 07s, 2026-11-11) |
 | `cargo test -p iron_document --features differential --target aarch64-apple-darwin` (or `--features structure-oracle` with `IRON_OWNER_CHECK=1`): the full suite through the differential facade | ~25 s of tests warm with `IRON_ATOMICITY=1 IRON_OWNER_CHECK=1`, 541 tests (25.3 s, 2026-11-25, `EN-17`: the snapshot asked every live node for context reads and hover listeners, and the path registry's lock was contended across the random scripts' threads; it had reached 212 s). `differential_random::two_hundred_random_scripts` and `observing_part_of_the_time` are most of it; the other ~535 tests take ~6 s. A rebuild after an `iron_document` change adds ~40 s |
@@ -790,7 +791,7 @@ the centre's tab bar. `workspace.ts` `baseLayout` scales the sizes with the wind
 **Which scripts are checks (2026-11-09).** A script earns its place by driving an
 interaction a unit test cannot reach: a real pointer or keyboard gesture through the
 canvas and the DOM. Checks: `smoke.txt` (always), `regression.txt`, `gestures.txt`,
-`timeline.txt`, `layers.txt`, `snapping.txt`, `canvas-grid.txt`, `sequence.txt`, `text.txt`,
+`timeline.txt`, `layers.txt`, `snapping.txt`, `snapping-motion.txt`, `canvas-grid.txt`, `sequence.txt`, `text.txt`,
 `text-styles.txt`, `keys.txt`, `menu.txt`, `tables.txt`, `schematic.txt`, `contexts.txt`,
 `narrative.txt`, `actions.txt`, `fiber.txt`, `query.txt`, `plot-view.txt`, `pulses.txt`, `idle.txt`, `single-tab.txt`, `context.txt`, `scopes.txt`, `scope-menu.txt`, `workspace.txt`, `document-calls.txt`,
 `protocol-lifecycle.txt`. Measurement tools, not checks: `bench-*.txt`,
@@ -2206,6 +2207,29 @@ applied "move point" (2 ops, Human) -> v16
 
 The snap core's native tests: `cargo test -p iron_spatial --target
 aarch64-apple-darwin --test snap` (9 tests).
+
+
+### Snapping ignores what is moving (2026-12-06)
+
+A shape a clip slides is not a snap target while the playhead plays (its box at the
+press is gone a frame later; snapping to it pulled the drag toward a phantom), and
+is one while paused. Also: a machine while one runs, traces and accumulators,
+items entering or leaving, hosts, and anything placed through a formula on those.
+
+```sh
+cd .claude/skills/run-iron && GPU=1 SIZE=1680x1000@1 bun run drive.ts < snapping-motion.txt; cd -
+```
+
+Expected (~10 s), minus `nav`, `ready` and `{"ok":true,"t":1}` lines: the square at
+x 550.006; playing, only the box's own `y=664` guide; paused, `x=550` too.
+
+```
+{"enabled":true,"guides":[]}
+"<rect id=\"#M\" name=\"square\" x=\"550.006\" y=\"420\""
+"playing: {\"enabled\":true,\"guides\":[\"y=664 (4)\"]}"
+"paused: {\"enabled\":true,\"guides\":[\"x=550 (4)\",\"y=664 (4)\"]}"
+(no page errors)
+```
 
 ## Layout (2026-10-26)
 

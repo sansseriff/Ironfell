@@ -85,6 +85,18 @@ Every checkpoint records the phase's **measured** net lines (`git diff --shortst
 
 ## 4. Immediate Next Steps (`EN-22`, `EN-15` and `EN-20` done; `EN-21`, `EN-14`, `EN-18`, `EN-19` done)
 
+### EN-11: the host item done (2026-12-06)
+
+A Bevy entity only for the 3D nodes of shown compositions (moved here from `EN-18`):
+`materialize::Modes` gains `shown_3d`, the 3D compositions shown directly or through an
+embed on a shown page (`Store::pages_shown_from`), decided each frame with the Live
+set; `wants_entity` asks it, so `sync_live` despawns a hidden 3D composition's entities
+and spawns them again when it is shown. Observing everything keeps every 3D node's
+entity, as before. Checked by screenshot: Main's embedded assembly and the Assembly tab
+draw as before. Fixed with it: the scaling probe's machine pose (now a patch, `EN-15`)
+and `index_view` finding each page's clock once, not once a line (the probe's
+`agent first read` row had started to grow).
+
 ### EN-22: done (2026-12-06)
 
 Promotion, part 1 (`notes/promotion-to-behaviour.md` §7 P1): clips on a page that

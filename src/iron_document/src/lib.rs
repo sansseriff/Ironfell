@@ -6567,7 +6567,9 @@ impl StoreCore {
                 pages.push(r);
             }
         }
-        let playing = |p: NodeId| self.clock_of(p).and_then(|c| self.resolved(c, clock_path("playing"))) == Some(Value::Bool(true));
+        // The clocks found once, not once a line.
+        let clocks: BTreeMap<NodeId, NodeId> = self.clocks().into_iter().map(|(c, p)| (p, c)).collect();
+        let playing = |p: NodeId| clocks.get(&p).and_then(|&c| self.resolved(c, clock_path("playing"))) == Some(Value::Bool(true));
         (view::render_index(doc, &shown, &|p| (self.playhead(p), playing(p))), pages)
     }
 

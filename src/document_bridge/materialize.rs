@@ -7,6 +7,7 @@
 //! the scene without an entity.
 
 use iron_document::Tree;
+use iron_document::composition::{self, Dims};
 use super::{CompositionLayers, InComposition, NodeMap, Provenance};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -83,12 +84,16 @@ pub struct Drawables(pub HashMap<NodeId, Doc2d>);
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub struct Modes {
     pub live: BTreeSet<NodeId>,
+    /// The 3D compositions shown (`EN-11`): only their nodes have entities.
+    /// `None` while the store observes everything (every 3D composition).
+    pub shown_3d: Option<BTreeSet<NodeId>>,
 }
 
 impl Modes {
-    /// Whether a node is due an entity: 3D nodes always, 2D nodes when Live.
+    /// Whether a node is due an entity: a 3D node when its composition is
+    /// shown, a 2D node when Live.
     pub fn wants_entity(&self, store: &Store, id: NodeId) -> bool {
-        in_3d(store, id) || self.live.contains(&id)
+        self.live.contains(&id) || (in_3d(store, id) && self.shown_3d.as_ref().is_none_or(|s| composition::composition_of(store.tree(), id).is_some_and(|c| s.contains(&c))))
     }
 }
 
@@ -120,6 +125,11 @@ pub(super) fn decide_modes(store: Res<super::DocumentStore>, sel: Res<crate::Sel
     if modes.live != live {
         modes.live = live;
     }
+    // Shown directly, or through an embed on a shown page.
+    let shown_3d = store.0.shown_compositions().map(|cs| cs.into_iter().flat_map(|c| store.0.pages_shown_from(c)).filter(|&c| composition::dims(doc, c) == Some(Dims::Three)).collect::<BTreeSet<_>>());
+    if modes.shown_3d != shown_3d {
+        modes.shown_3d = shown_3d;
+    }
 }
 
 /// Spawn and despawn 2D entities as subtrees enter and leave the Live set.
@@ -146,7 +156,12 @@ pub(super) fn sync_live(
             ec.try_despawn();
         }
     }
-    for &id in &modes.live {
+    // A 3D composition shown again brings its nodes' entities back.
+    let shown: Vec<NodeId> = match &modes.shown_3d {
+        Some(s) => s.iter().flat_map(|&c| doc.descendants(c)).collect(),
+        None => Vec::new(),
+    };
+    for &id in modes.live.iter().chain(&shown) {
         if map.entity(id).is_some() || doc.live(id).is_none() || !drawable(doc, id) {
             continue;
         }
@@ -715,6 +730,5 @@ fn uv_debug_texture() -> Image {
 
 /// Whether a node sits in a 3D composition.
 fn in_3d(store: &Store, id: NodeId) -> bool {
-    use iron_document::composition::{self, Dims};
     composition::composition_of(store.tree(), id).and_then(|c| composition::dims(store.tree(), c)) == Some(Dims::Three)
 }

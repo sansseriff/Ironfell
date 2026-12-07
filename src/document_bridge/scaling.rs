@@ -99,9 +99,9 @@ const CARD: &str = r#"<definition name="probe card">
   <port_spec name="vis" kind="value" dir="in" signal="shown"/>
   <channel id="$fade" name="fade" value="1"/>
   <machine name="vis">
-    <state id="$hidden" name="hidden"/>
+    <state name="hidden"/>
     <state name="shown"/>
-    <patch states="hidden" args.fade="0"/>
+    <patch id="$hidden" states="hidden" args.fade="0"/>
     <transition name="appear" from="hidden" to="shown" ms="300" ease="linear"/>
   </machine>
   <template notation="free"><rect id="$panel" name="panel" w="20" h="20" opacity="{= $fade.channel.value}"/></template>

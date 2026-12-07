@@ -109,7 +109,7 @@ fn rebuild(store: Store, modes: &Modes) -> (Store, Derived, iron_spatial::Scene)
     world.init_resource::<NodeMap>();
     world.init_resource::<CompositionLayers>();
     world.init_resource::<Drawables>();
-    world.insert_resource(Modes { live: modes.live.clone() });
+    world.insert_resource(Modes { live: modes.live.clone(), shown_3d: modes.shown_3d.clone() });
     world
         .run_system_once(|store: Res<DocumentStore>, mut map: ResMut<NodeMap>, mut layers: ResMut<CompositionLayers>, mut commands: Commands, assets: Res<MeshAssets>, mut drawables: ResMut<Drawables>, modes: Res<Modes>| {
             let all: BTreeSet<NodeId> = store.0.tree().live_nodes().map(|n| n.id).collect();
@@ -199,7 +199,7 @@ impl Host {
         self.steps += 1;
         let incremental = derived(&self.world);
         let store = std::mem::replace(&mut self.store().0, Store::new());
-        let modes = Modes { live: self.world.resource::<Modes>().live.clone() };
+        let modes = { let m = self.world.resource::<Modes>(); Modes { live: m.live.clone(), shown_3d: m.shown_3d.clone() } };
         let (store, rebuilt, scene) = rebuild(store, &modes);
         self.store().0 = store;
         if let Some(d) = first_difference(&incremental, &rebuilt) {

@@ -1,5 +1,7 @@
 # The narrative layer and storage primitives
 
+> **Note:** Partly superseded (2026-12-06) by [`setups-lines-and-runs.md`](setups-lines-and-runs.md); start there. §3 still holds, renamed: states are **setups**, moves are **changes**, narratives are **lines**. Revised: §6.4 and §6.7 treat the narrative as the owner of clocks and its position as per-view state; now time and memory belong to a **run** of a line, and one line can be run many times.
+
 **Status:** Note: a design conversation in progress, not a plan. Nothing here is
 adopted. It records where the conversation has got to, which way it leans, and what is
 still open, before the decisions on saving, a database and a server are taken.

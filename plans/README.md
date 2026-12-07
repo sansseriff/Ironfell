@@ -29,6 +29,13 @@ finishes, or is superseded.
 Where documents disagree, the higher one in this list wins: roadmap Status, then the
 handoffs, then `specs/` and `rendering/architecture.md`, then `vision/`, then `archive/`.
 
+**Pedagogy and time (2026-12-06):** before designing lessons, slides, takes, the lab twin
+or how time relates to compositions, read
+[`notes/setups-lines-and-runs.md`](notes/setups-lines-and-runs.md). It is a note, not a
+spec, but the user chose it as the direction: where it disagrees with older notes,
+`specs/patches.md` (decks, takes, ghosts) or vision 05 and 09, it wins. Those documents
+carry a banner saying what it revises.
+
 ## Work keys
 
 Every phase or step a handoff orders has a **key**: the plan's prefix, a dash and its

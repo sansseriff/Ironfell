@@ -1,5 +1,7 @@
 # Three kinds of time
 
+> **Note:** Partly superseded (2026-12-06) by [`../notes/setups-lines-and-runs.md`](../notes/setups-lines-and-runs.md). The three kinds of time still hold. Revised: the 2026-11-02 amendments speak of clocks "the narrative owns"; now clocks, and the memory they drive, belong to a **run** of a line.
+
 **Status:** Vision draft
 **Date:** 2026-08-31; amended 2026-11-02 (§2.1, §4, §5.2, from the narrative note §6.7)
 **Scope:** A scope boundary on the temporal vocabulary of

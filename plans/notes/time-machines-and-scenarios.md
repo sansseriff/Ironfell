@@ -1,5 +1,7 @@
 # Time, machines, and scenarios
 
+> **Note:** Partly superseded (2026-12-06) by [`setups-lines-and-runs.md`](setups-lines-and-runs.md); start there. Still holds: kinds of driver, free exploration as "no scenario", the time map. Revised: §3's "every composition reads signals at the same clock time" holds only **within one run**; a lesson's scenario is a line's changes.
+
 **Status:** Note — an idea waiting for the system to be ready, not a plan. Nothing here
 should be built until a plan adopts it.
 **Date:** 2026-10-10

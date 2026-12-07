@@ -1,5 +1,7 @@
 # Entities, compositions, and ports
 
+> **Note:** Partly superseded (2026-12-06) by [`../notes/setups-lines-and-runs.md`](../notes/setups-lines-and-runs.md). Entities as identity across compositions still hold. Revised: an entity's state (memory) belongs to a **run**, not to the entity, and §9's lesson as ordered steps becomes a **line** of changes between **setups**.
+
 **Status:** Vision draft
 **Date:** 2026-10-09
 **Scope:** How one thing, such as a lithium niobate modulator, is represented

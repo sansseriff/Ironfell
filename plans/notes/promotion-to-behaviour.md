@@ -1,5 +1,7 @@
 # Promotion: authored steps become a component's behaviour
 
+> **Note:** Partly superseded (2026-12-06): §3's open `EN-20` question (which playhead an instance follows) is answered in the long run by [`setups-lines-and-runs.md`](setups-lines-and-runs.md): memory belongs to runs. Promotion itself and the lesson/behaviour rule still hold.
+
 **Status:** proposed 2026-11-29 (the user); revised after a council review the same day
 (Opus 6.5/10, Sol 7/10, Neon 7.5/10; §9). Work order: `EN-22` (§7).
 

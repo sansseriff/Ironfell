@@ -1,5 +1,7 @@
 # Projects, the lab twin, and a server
 
+> **Note:** Partly superseded (2026-12-06) by [`setups-lines-and-runs.md`](setups-lines-and-runs.md) (§4): the twin is one kind of **setup**, kept close to reality by recorded changes, beside imagined setups. The facility's instances are timeless facts; their state belongs to runs.
+
 **Status:** Note — an idea under consideration, not a plan. Nothing here should be built
 until a vision doc or spec adopts it. The open questions in §8 come first, and several
 of them depend on which product Iron is meant to be (§7).

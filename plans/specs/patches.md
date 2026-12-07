@@ -1,5 +1,7 @@
 # Discrete Variation, Semantic Provenance, and Node Inspectability
 
+> **Note:** Partly superseded (2026-12-06) by [`../notes/setups-lines-and-runs.md`](../notes/setups-lines-and-runs.md). Layer D for **machine states** (`EN-15`) and region editing still hold. Decks, takes, ghosts and narrative arrows (§4 scenarios 1, 3 and 4) must be redesigned from that note before `EN-16`: slides and takes are setups and changes, ghosts are two runs.
+
 **Status:** Adopted 2026-11-23. Replaces the reverted universal N-axis patch algebra
 ([`../archive/patches-universal-algebra.md`](../archive/patches-universal-algebra.md);
 post-mortem in [`../notes/postmortem-universal-patch-algebra.md`](../notes/postmortem-universal-patch-algebra.md)).

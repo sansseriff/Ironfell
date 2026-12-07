@@ -79,6 +79,7 @@ pub mod list;
 pub mod step;
 pub mod query;
 pub mod narrative;
+pub mod variation;
 pub mod table;
 pub mod time;
 pub mod palette;
@@ -4337,7 +4338,7 @@ impl StoreCore {
     /// instance after a definition or machine changed (`EN-9` narrows the
     /// latter).
     fn note_machine_ops(&mut self, ops: &[Op], inverse: &[Op], views: Option<&engine::views::ViewDelta>) {
-        let names = ["definition", "machine", "state", "transition", "tween", "channel"];
+        let names = ["definition", "machine", "state", "patch", "transition", "tween", "channel"];
         let mdef: Vec<TypeId> = names.iter().map(|n| TypeId::lookup(n).expect("registered")).collect();
         let entity_ty = TypeId::lookup("entity").expect("registered");
         let mut touched: BTreeSet<NodeId> = BTreeSet::new();

@@ -257,12 +257,20 @@ static TYPES: &[TypeSpec] = &[
         name: "machine",
         facets: &[(K::Name, true), (K::Machine, false)],
         default_host: Host::Canvas,
-        children: ChildPolicy::Only(&["state", "transition"]),
+        children: ChildPolicy::Only(&["state", "patch", "transition"]),
     },
-    // A state: its name, and its pose as args (a value per channel).
+    // A state: a name, one value of the machine's axis. What it looks like
+    // is the patches covering it (variation.rs).
     TypeSpec {
         name: "state",
-        facets: &[(K::Name, true), (K::Args, false)],
+        facets: &[(K::Name, true)],
+        default_host: Host::Canvas,
+        children: ChildPolicy::None,
+    },
+    // Channel values (args) set in some of a machine's states.
+    TypeSpec {
+        name: "patch",
+        facets: &[(K::Patch, true), (K::Args, false), (K::Name, false)],
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },

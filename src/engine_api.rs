@@ -779,8 +779,31 @@ pub fn document_author(app: &mut WorkerApp, verb: String, args: String) -> Strin
                 let (ops, t) = machine::edit_pair_ops(doc, &read, id("def")?, id("machine")?, &s("from"), &s("to"), &edit)?;
                 (a.get("label").and_then(|v| v.as_str()).map_or_else(|| verb.replace('_', " "), str::to_owned), ops, Some(t))
             }
-            "copy_pose" => ("copy look".into(), iron_document::machine::copy_pose_ops(doc, id("state")?, id("from")?)?, None),
-            "reset_value" => ("reset to the drawing".into(), iron_document::machine::reset_value_ops(doc, id("state")?, a.get("channel").and_then(|v| v.as_str()).unwrap_or(""))?, None),
+            "copy_pose" => {
+                let read = |l: iron_document::Leaf| store.0.resolved(l.node, l.path);
+                ("copy look".into(), iron_document::machine::copy_pose_ops(doc, &read, id("state")?, id("from")?)?, None)
+            }
+            "set_value" => {
+                let channel = a.get("channel").and_then(|v| v.as_str()).unwrap_or("");
+                (format!("set {channel}"), iron_document::machine::set_value_ops(doc, id("state")?, channel, a.get("value").and_then(|v| v.as_str()).unwrap_or(""))?, None)
+            }
+            "reset_value" => ("reset value".into(), iron_document::machine::reset_value_ops(doc, id("state")?, a.get("channel").and_then(|v| v.as_str()).unwrap_or(""))?, None),
+            // Shared values (patches.md §3.4): one state's own, a patch
+            // widened to or narrowed from a state, some values moved to
+            // other states.
+            "own_value" => {
+                let read = |l: iron_document::Leaf| store.0.resolved(l.node, l.path);
+                ("only in this state".into(), iron_document::machine::own_value_ops(doc, &read, id("state")?, a.get("channel").and_then(|v| v.as_str()).unwrap_or(""))?, None)
+            }
+            "widen" | "narrow" => {
+                let state = a.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                (format!("{verb} to {state}"), iron_document::machine::widen_ops(doc, id("patch")?, state, verb == "widen")?, None)
+            }
+            "split" => {
+                let fields: Vec<String> = a.get("channels").and_then(|v| v.as_array()).map(|xs| xs.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+                let region = iron_document::variation::Region::parse(a.get("states").and_then(|v| v.as_str()).unwrap_or(""));
+                ("share values".into(), iron_document::machine::split_ops(doc, id("patch")?, &fields, &region)?, None)
+            }
             "delete_state" => ("delete state".into(), iron_document::machine::delete_state_ops(doc, id("state")?)?, None),
             "set_default_state" => ("set default state".into(), iron_document::machine::set_default_state_ops(doc, id("state")?)?, None),
             "add_tween" => {
@@ -3223,17 +3246,27 @@ pub fn machine_view(app: &mut WorkerApp, node: String) -> String {
                 for a in &states {
                     for b in states.iter().filter(|b| *b != a) {
                         let p = machine::plan(doc, &read, def, mc, a, b);
-                        pairs.push(serde_json::json!({"from": a, "to": b, "transition": p.as_ref().map(|p| machine::copy_source(p.transition).to_string()), "ms": p.as_ref().map(|p| p.ms)}));
+                        let moves = machine::arrow(doc, &read, def, m, a, b).map(|x| x.2).unwrap_or_default();
+                        pairs.push(serde_json::json!({"from": a, "to": b, "transition": p.as_ref().map(|p| machine::copy_source(p.transition).to_string()), "ms": p.as_ref().map(|p| p.ms), "moves": moves}));
                     }
                 }
-                // Each state's pose: a value per channel, and which it sets
-                // itself (the rest are the channel's rest value).
+                // Each state's pose: a value per channel, which it sets (the
+                // rest are the channel's rest value), and for each set one
+                // the patch it comes from and the states that share it.
+                let all = machine::patches(doc, m);
                 let state_ids: Vec<_> = kids(m, "state").into_iter().map(|s| {
                     let name = name_of(s).unwrap_or_default();
                     let pose = machine::pose(doc, &read, def, m, &name).unwrap_or_default();
-                    let own: Vec<String> = doc.get::<iron_document::facet::Args>(s).map(|a| a.slots.keys().map(|k| k.to_string()).collect()).unwrap_or_default();
+                    let mut own = Vec::new();
+                    let mut by = serde_json::Map::new();
+                    for (_, c, _) in machine::channels(doc, def) {
+                        let Some(p) = iron_document::variation::winner(&all, &states, &name, &c) else { continue };
+                        let ties = iron_document::variation::ties(&all, &states, &name, &c).len();
+                        by.insert(c.clone(), serde_json::json!({"patch": p.id.to_string(), "states": p.region.values(&states), "ties": ties}));
+                        own.push(c);
+                    }
                     let values: serde_json::Map<String, serde_json::Value> = machine::channels(doc, def).into_iter().map(|(c, n, _)| (n, pose.get(&c).map_or(serde_json::Value::Null, shown_value))).collect();
-                    serde_json::json!({"id": s.to_string(), "name": name_of(s), "pose": values, "own": own})
+                    serde_json::json!({"id": s.to_string(), "name": name_of(s), "pose": values, "own": own, "by": by})
                 }).collect();
                 let current = entity.map(|e| {
                     let leaf = iron_document::Leaf { node: e, path: iron_document::facet::LeafPath::new(iron_document::FacetKind::Args, &port).expect("an argument path") };

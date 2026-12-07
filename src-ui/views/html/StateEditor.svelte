@@ -23,6 +23,7 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import Flag from "@lucide/svelte/icons/flag";
+  import Link2 from "@lucide/svelte/icons/link-2";
   import Network from "@lucide/svelte/icons/network";
   import Table2 from "@lucide/svelte/icons/table-2";
   import Play from "@lucide/svelte/icons/play";
@@ -37,7 +38,7 @@
   import EasingField from "../../lib/ui/EasingField.svelte";
   import { controllerManager } from "../../controller-manager.svelte";
   import { dockApi } from "../workspace";
-  import { hueOf, machines, type Channel, type ChannelValue, type Focus, type Machine, type Transition } from "../../lib/machines.svelte";
+  import { hueOf, machines, type Channel, type ChannelValue, type Focus, type Machine, type State, type Transition } from "../../lib/machines.svelte";
 
   type Inside = { from: string; to: string; own: boolean; secs: number; transition: string | null; cursor: number };
   let { zoom = 1, inside = null, panel = "" }: { zoom?: number; inside?: Inside | null; panel?: string } = $props();
@@ -194,8 +195,17 @@
   function setValue(mm: Machine, stateId: string, s: string, c: Channel, text: string) {
     const v = text.trim();
     if (!v) return;
-    void run(machines.patch(stateId, { [`args.${c.name}`]: c.kind === "color" && !v.startsWith("#") ? `#${v}` : v }, `set ${c.name} in ${s}`));
+    void run(machines.author("set_value", { state: stateId, channel: c.name, value: v }));
   }
+
+  /** Who else a value is shared with, for a cell's title. */
+  const sharedWith = (st: State, c: string) => {
+    const by = st.by?.[c];
+    if (!by || by.states.length < 2) return "";
+    return `Shared with ${by.states.filter((x) => x !== st.name).join(", ")}${by.ties ? " (another patch overlaps here; the later one wins)" : ""}`;
+  };
+  /** Move one value of a patch to other states (patches.md §3.4, split). */
+  const share = (patch: string, c: string, states: string[]) => run(machines.author("split", { patch, channels: [c], states: states.join(" ") }));
 
   // ── Inside a transition: transport, timing, the selected slices ───────
   let playing = 0;
@@ -453,11 +463,34 @@
                             <span class="cell">
                               {#if r.c.kind === "color"}<span class="sw" style:background={String(v ?? "")}></span>{/if}
                               <input class="ui-input" class:wide={r.c.kind !== "number"} aria-label="{g.name} {r.label} in {s}" placeholder={mineHere ? undefined : fmt(r.c.rest)} value={mineHere ? fmt(v) : ""} onchange={(e) => setValue(m, st.id, s, r.c, e.currentTarget.value)} />
-                              {#if mineHere}<IconButton icon={RotateCcw} size={12} class="is-row" label="Use the drawing's {fmt(r.c.rest)} for {g.name} {r.label} in {s}" title="Use the drawing's {fmt(r.c.rest)}" onclick={() => run(machines.author("reset_value", { state: st.id, channel: r.c.name }))} />{:else}<span class="spacer"></span>{/if}
+                              {#if mineHere}<IconButton icon={RotateCcw} size={12} class="is-row" label="Stop setting {g.name} {r.label} in {s}" title={st.by[r.c.name]?.states.length > 1 ? `Stop setting it in ${st.by[r.c.name].states.join(", ")}` : `Use the drawing's ${fmt(r.c.rest)}`} onclick={() => run(machines.author("reset_value", { state: st.id, channel: r.c.name }))} />{:else}<span class="spacer"></span>{/if}
+                              {#if mineHere}
+                                {@const by = st.by[r.c.name]}
+                                {@const others = m.states.map((x) => x.name ?? "").filter((x) => x && !by.states.includes(x))}
+                                <DropdownMenu.Root>
+                                  <DropdownMenu.Trigger class="share{by.states.length > 1 ? ' shared' : ''}{by.ties > 0 ? ' tied' : ''}" aria-label="Which states share {g.name} {r.label}" title={sharedWith(st, r.c.name) || `Only ${s} sets it`}><Link2 size={12} strokeWidth={1.75} />{#if by.states.length > 1}<span class="n">{by.states.length}</span>{/if}</DropdownMenu.Trigger>
+                                  <DropdownMenu.Portal>
+                                    <DropdownMenu.Content class="ui-menu" side="bottom" sideOffset={4} align="end">
+                                      <DropdownMenu.Group>
+                                      <DropdownMenu.GroupHeading class="ui-menu-heading">{by.states.length > 1 ? `Set in ${by.states.join(", ")}` : `Set in ${s} only`}</DropdownMenu.GroupHeading>
+                                      {#if by.states.length > 1}
+                                        <DropdownMenu.Item class="ui-menu-item" onSelect={() => run(machines.author("own_value", { state: st.id, channel: r.c.name }))}>Only in {s}</DropdownMenu.Item>
+                                        {#each by.states.filter((x) => x !== s) as o (o)}
+                                          <DropdownMenu.Item class="ui-menu-item" onSelect={() => share(by.patch, r.c.name, by.states.filter((x) => x !== o))}>Not in {o}</DropdownMenu.Item>
+                                        {/each}
+                                      {/if}
+                                      {#each others as o (o)}
+                                        <DropdownMenu.Item class="ui-menu-item" onSelect={() => share(by.patch, r.c.name, [...by.states, o])}>Also in {o}</DropdownMenu.Item>
+                                      {/each}
+                                      </DropdownMenu.Group>
+                                    </DropdownMenu.Content>
+                                  </DropdownMenu.Portal>
+                                </DropdownMenu.Root>
+                              {:else}<span class="spacer"></span>{/if}
                             </span>
                           {:else}
                             <!-- Not set here: the drawing's value, greyed. -->
-                            <span class="cell">{#if r.c.kind === "color"}<span class="sw" style:background={String(v ?? "")}></span>{/if}<span class="val">{fmt(mineHere ? v : r.c.rest)}</span></span>
+                            <span class="cell" title={sharedWith(st, r.c.name) || undefined}>{#if r.c.kind === "color"}<span class="sw" style:background={String(v ?? "")}></span>{/if}<span class="val">{fmt(mineHere ? v : r.c.rest)}</span>{#if st.by?.[r.c.name]?.states.length > 1}<Link2 class="linked" size={10} strokeWidth={1.75} aria-label={sharedWith(st, r.c.name)} />{/if}</span>
                           {/if}
                         </td>
                       {/each}
@@ -518,6 +551,13 @@
   .fold:hover { background: var(--hover); color: var(--fg); }
   .count { margin-left: 6px; font-size: var(--text-xs); color: var(--fg-muted); }
   .spacer { display: inline-block; width: 20px; }
+  /* Which states share a value: a link, with their count when shared. */
+  .cell :global(.share) { display: inline-flex; align-items: center; gap: 1px; min-width: 20px; height: 20px; padding: 0 3px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--fg-faint); cursor: pointer; font: inherit; font-size: 10px; }
+  .cell :global(.share:hover) { color: var(--fg); background: var(--hover); }
+  .cell :global(.share:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .cell :global(.share.shared) { color: var(--accent); }
+  .cell :global(.share.tied) { color: var(--warning); }
+  .cell :global(.linked) { color: var(--fg-faint); flex: none; }
   .cell input::placeholder { color: var(--fg-faint); font-style: italic; }
   .node rect { fill: var(--bg); stroke: var(--border-strong); }
   .node text { fill: var(--fg); font-size: 12px; font-weight: 600; }

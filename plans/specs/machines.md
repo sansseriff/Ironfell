@@ -789,3 +789,13 @@ After the seventh round (8.8 and 8.8):
 - A graph label is level and moved sideways just clear of the pair's other arrow; an
   unnamed transition's label names its states.
 - An unset Fill in the table keeps its swatch at full colour.
+
+### States share values through patches (2026-12-06, `EN-15`)
+
+A state is a name; `patch`es under the machine set channel values in the states they
+name (`<patch states="ice water" args.colour="#8ac"/>`, `*` for all). The narrowest
+patch naming a state wins; of two overlapping patches neither inside the other, the
+later. Edits go to the patch the value comes from; the state editor's link button per
+value offers Only in, Not in and Also in. Details: `handoff-engine.md` §4 (`EN-15`),
+`specs/patches.md` §3.
+

@@ -336,8 +336,9 @@ fn an_edit_to_a_part_bound_to_a_channel_records_into_the_pinned_state() {
     let view = machine::channels(store.tree(), def);
     assert_eq!(view[0].2, Value::Number(0.0), "the rest value, which default shows, is unchanged");
     assert_eq!(store.resolved(dot, path("transform2d.x")), Some(Value::Number(100.0)), "the pinned state shows");
-    let s3 = store.tree().children(m).iter().copied().find(|&c| store.tree().get::<Name>(c).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(third.as_str())).unwrap();
-    assert_eq!(store.tree().leaf(s3, LeafPath::new(facet::FacetKind::Args, &name).unwrap()).and_then(|s| s.constant()).and_then(Value::as_f64), Some(100.0));
+    let own = machine::setter(store.tree(), m, &third, &name).expect("set in the third state");
+    assert_eq!(own.region.print(), third, "in its own patch");
+    assert_eq!(store.tree().leaf(own.id, LeafPath::new(facet::FacetKind::Args, &name).unwrap()).and_then(|s| s.constant()).and_then(Value::as_f64), Some(100.0));
     store.pin_state(None);
     store.advance_machines(0.6);
     assert_eq!(store.resolved(dot, path("transform2d.x")), Some(Value::Number(0.0)), "at rest: default's place");

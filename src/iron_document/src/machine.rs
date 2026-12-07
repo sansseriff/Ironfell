@@ -3,10 +3,13 @@
 //!
 //! A definition may hold `channel`s (numbers its template binds to, copied
 //! onto each instance like ports) and `machine`s, each named for the `in`
-//! port whose value is its state. A machine's `state`s give a pose (a value
-//! per channel, as args); its `transition`s say how to go from one state to
-//! another: a length in ms and an easing, and `tween`s that give one channel
-//! its own slice and curve.
+//! port whose value is its state. A machine's `state`s are names; its
+//! `patch`es set channel values (args) in some of them, so two states can
+//! share a property and a third not (variation.rs, `EN-15`): a state's pose
+//! is a value per channel, from the narrowest patch covering it. Its
+//! `transition`s say how to go from one state to another: a length in ms
+//! and an easing, and `tween`s that give one channel its own slice and
+//! curve.
 //!
 //! The player watches every linked instance's state arguments. When one
 //! changes it runs the transition: progress goes 0 → 1 over `ms` on the
@@ -24,6 +27,7 @@ use crate::facet::{Args, Channel, LeafPath, Name};
 use crate::id::NodeId;
 use crate::time::{curve, Curve};
 use crate::value::Value;
+use crate::variation::{self, Patch, Region};
 use std::collections::BTreeMap;
 
 fn ty_of(doc: Tree<'_>, n: NodeId) -> Option<&'static str> {
@@ -138,18 +142,53 @@ pub fn copy_source(n: NodeId) -> NodeId {
     n.expanded_parts().map_or(n, |(_, local)| local)
 }
 
+/// A machine's patches (variation.rs), in order: the states each covers
+/// and the channels it sets.
+pub fn patches(doc: Tree<'_>, machine: NodeId) -> Vec<Patch> {
+    children(doc, machine, "patch")
+        .into_iter()
+        .map(|p| Patch {
+            id: p,
+            region: Region::parse(doc.get::<crate::facet::Patch>(p).and_then(|x| x.states.constant()).and_then(|v| v.as_str()).unwrap_or("")),
+            fields: doc.get::<Args>(p).map(|a| a.slots.keys().map(|k| k.to_string()).collect()).unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// The patch that gives `channel` its value in `state`, if one does (else
+/// the channel rests).
+pub fn setter(doc: Tree<'_>, machine: NodeId, state: &str, channel: &str) -> Option<Patch> {
+    variation::winner(&patches(doc, machine), &state_names(doc, machine), state, channel).cloned()
+}
+
 /// The pose machine `machine` (a definition's or an instance's copy) gives
-/// `state`: a value per channel of `def`, the channel's rest value where
-/// the state says nothing.
+/// `state`: a value per channel of `def`, from the patch that wins there,
+/// else the channel's rest value.
 pub fn pose(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, state: &str) -> Option<BTreeMap<NodeId, Value>> {
-    let s = children(doc, machine, "state").into_iter().find(|&s| name_of(doc, s).as_deref() == Some(state))?;
-    let has = doc.get::<Args>(s).map(|a| a.slots.keys().map(|k| k.to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let names = state_names(doc, machine);
+    if !names.iter().any(|n| n == state) {
+        return None;
+    }
+    let ps = patches(doc, machine);
     Some(
         channels(doc, def)
             .into_iter()
-            .map(|(c, name, rest)| (c, if has.contains(&name) { read(leaf(s, &format!("args.{name}"))).filter(|v| std::mem::discriminant(v) == std::mem::discriminant(&rest)).unwrap_or(rest) } else { rest }))
+            .map(|(c, name, rest)| {
+                let set = variation::winner(&ps, &names, state, &name).and_then(|p| read(leaf(p.id, &format!("args.{name}"))));
+                (c, set.filter(|v| std::mem::discriminant(v) == std::mem::discriminant(&rest)).unwrap_or(rest))
+            })
             .collect(),
     )
+}
+
+/// An arrow between two states (patches.md §3.3): the patches that start
+/// applying, those that stop, and the channels whose values differ (the
+/// only ones the transition moves).
+pub fn arrow(doc: Tree<'_>, read: Read, def: NodeId, machine: NodeId, from: &str, to: &str) -> Option<(Vec<NodeId>, Vec<NodeId>, Vec<String>)> {
+    let (a, b) = (pose(doc, read, def, machine, from)?, pose(doc, read, def, machine, to)?);
+    let (entering, leaving) = variation::arrow(&patches(doc, machine), from, to);
+    let moved = channels(doc, def).into_iter().filter(|(c, ..)| a.get(c).zip(b.get(c)).is_some_and(|(x, y)| differs(x, y))).map(|(_, n, _)| n).collect();
+    Some((entering, leaving, moved))
 }
 
 /// How one channel moves through a transition: a window of its progress
@@ -649,7 +688,7 @@ fn state_name(name: &str) -> Result<String, String> {
 /// "Add state", named: `name` for the new state, and for the first,
 /// `first` for the state the component's look becomes.
 pub fn add_named_state_ops(doc: Tree<'_>, def: NodeId, first: Option<&str>, name: Option<&str>) -> Result<(Vec<crate::op::Op>, String), String> {
-    use crate::facet::{Args, LeafStruct, Port, Transition};
+    use crate::facet::{LeafStruct, Port, Transition};
     use crate::op::Op;
     use crate::value::Slot;
     if doc.live(def).map(|n| n.ty.name()) != Some("definition") {
@@ -684,7 +723,7 @@ pub fn add_named_state_ops(doc: Tree<'_>, def: NodeId, first: Option<&str>, name
             ops.push(Op::Create { id: machine, ty: ty("machine"), parent: Some(def), order, facets: vec![named(&port_name)] });
             let mut k = crate::order::OrderKey::first();
             for n in &names {
-                ops.push(Op::Create { id: take(), ty: ty("state"), parent: Some(machine), order: k.clone(), facets: vec![named(n), Args::default().wrap()] });
+                ops.push(Op::Create { id: take(), ty: ty("state"), parent: Some(machine), order: k.clone(), facets: vec![named(n)] });
                 k = crate::order::OrderKey::after(&k);
             }
             let mut t = Transition::default();
@@ -707,7 +746,7 @@ pub fn add_named_state_ops(doc: Tree<'_>, def: NodeId, first: Option<&str>, name
                 }
             };
             let order = children(doc, machine, "state").into_iter().filter_map(|s| doc.live(s)).map(|n| n.order.clone()).max().map_or_else(crate::order::OrderKey::first, |o| crate::order::OrderKey::after(&o));
-            ops.push(Op::Create { id: take(), ty: ty("state"), parent: Some(machine), order, facets: vec![named(&name), Args::default().wrap()] });
+            ops.push(Op::Create { id: take(), ty: ty("state"), parent: Some(machine), order, facets: vec![named(&name)] });
             names.push(name.clone());
             if let Some(spec) = state_port(doc, def, machine) {
                 ops.push(Op::Set { id: spec, path: "port.datatype".parse().expect("declared"), slot: text(&choice_of(&names)) });
@@ -749,7 +788,15 @@ pub fn rename_state_ops(doc: Tree<'_>, state: NodeId, name: &str) -> Result<Vec<
             }
         }
     }
+    for p in patches(doc, machine).into_iter().filter(|p| p.region != Region::All && p.region.contains(&old)) {
+        ops.push(region_op(p.id, &p.region.renamed(&old, &name)));
+    }
     Ok(ops)
+}
+
+/// Set a patch's states.
+fn region_op(patch: NodeId, region: &Region) -> crate::op::Op {
+    crate::op::Op::Set { id: patch, path: "patch.states".parse().expect("declared"), slot: crate::value::Slot::Const(Value::Str(region.print())) }
 }
 
 /// Delete a state, and what names it: transitions from or to it go, the
@@ -764,6 +811,11 @@ pub fn delete_state_ops(doc: Tree<'_>, state: NodeId) -> Result<Vec<crate::op::O
     let names: Vec<String> = state_names(doc, machine).into_iter().filter(|n| *n != name).collect();
     let Some(first) = names.first().cloned() else { return Err("a machine keeps at least one state".into()) };
     let mut ops = vec![Op::Delete { id: state }];
+    // Patches stop naming it; one that named only it goes.
+    for p in patches(doc, machine).into_iter().filter(|p| p.region != Region::All && p.region.contains(&name)) {
+        let rest = p.region.without(&name, &names);
+        ops.push(if rest.is_empty() { Op::Delete { id: p.id } } else { region_op(p.id, &rest) });
+    }
     for t in children(doc, machine, "transition") {
         let ends = ["from", "to"].map(|e| doc.leaf(t, format!("transition.{e}").parse().expect("declared")).and_then(|s| s.constant()).and_then(|v| v.as_str()).map(str::to_owned));
         if ends.iter().any(|e| e.as_deref() == Some(name.as_str())) {
@@ -961,7 +1013,7 @@ pub fn add_tween_ops(doc: Tree<'_>, transition: NodeId, channel: &str) -> Result
 /// it. Other ops pass through.
 pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Vec<crate::op::Op>, String> {
     use crate::expr::Expr;
-    use crate::facet::{Args, Channel, FacetKind, LeafStruct};
+    use crate::facet::{Channel, FacetKind, LeafStruct};
     use crate::op::Op;
     use crate::value::Slot;
     let Some(template) = children(doc, pin.def, "template").first().copied() else { return Ok(ops) };
@@ -979,10 +1031,12 @@ pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Ve
         }
         return Ok(ops);
     }
-    let Some(state) = children(doc, pin.machine, "state").into_iter().find(|&s| name_of(doc, s).as_deref() == Some(pin.state.as_str())) else { return Ok(ops) };
+    if !state_names(doc, pin.machine).contains(&pin.state) {
+        return Ok(ops);
+    }
     let channels: Vec<(NodeId, String, Value)> = channels(doc, pin.def);
-    let mut pose: Args = doc.get::<Args>(state).cloned().unwrap_or_default();
-    let mut posed = false;
+    // The pinned state's values recorded: (channel, value).
+    let mut pose: Vec<(String, Value)> = Vec::new();
     let mut next = fresh(doc, &ops);
     let mut order = order_after_last(doc, pin.def);
     let mut made: Vec<String> = Vec::new();
@@ -993,9 +1047,9 @@ pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Ve
         Some(Expr::Ref(l)) => channels.iter().find(|(c, ..)| *c == l.node).map(|(_, n, _)| n.clone()),
         _ => None,
     };
-    let mut record_one = |id: NodeId, path: LeafPath, v: Value, current: Option<Value>, out: &mut Vec<Op>, pose: &mut Args| -> Slot {
+    let mut record_one = |id: NodeId, path: LeafPath, v: Value, current: Option<Value>, out: &mut Vec<Op>, pose: &mut Vec<(String, Value)>| -> Slot {
         if let Some(name) = bound_channel(doc.leaf(id, path)) {
-            pose.insert(&name, Slot::Const(v));
+            pose.push((name, v));
             return doc.leaf(id, path).cloned().expect("bound");
         }
         let base = format!("{}_{}", name_of(doc, id).unwrap_or_else(|| doc.live(id).map_or("part", |n| n.ty.name()).to_owned()), path.field).replace(' ', "_");
@@ -1012,7 +1066,7 @@ pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Ve
         c.value = Slot::Const(current.unwrap_or_else(|| v.clone()));
         out.push(Op::Create { id: ch, ty: ty("channel"), parent: Some(pin.def), order: order.clone(), facets: vec![named(&name), c.wrap()] });
         order = crate::order::OrderKey::after(&order);
-        pose.insert(&name, Slot::Const(v));
+        pose.push((name, v));
         Slot::bound(Expr::Ref(Leaf { node: ch, path: "channel.value".parse().expect("declared") }))
     };
     let rest: LeafPath = "channel.value".parse().expect("declared");
@@ -1023,13 +1077,11 @@ pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Ve
             // that does not set the channel shows. It is the pinned state's.
             Op::Set { id, path, slot: Slot::Const(v) } if path == rest && channels.iter().any(|(c, ..)| *c == id) => {
                 let name = channels.iter().find(|(c, ..)| *c == id).map(|(_, n, _)| n.clone()).expect("found");
-                pose.insert(&name, Slot::Const(v));
-                posed = true;
+                pose.push((name, v));
             }
             Op::Set { id, path, slot: Slot::Const(v) } if part_of(id) && path.facet != FacetKind::Name && recordable(path, &v) => {
                 let current = doc.leaf(id, path).and_then(|s| s.constant()).cloned().or_else(|| path.facet.default_facet().get(path.field).and_then(|s| s.constant()).cloned());
                 let slot = record_one(id, path, v, current, &mut out, &mut pose);
-                posed = true;
                 out.push(Op::Set { id, path, slot });
             }
             Op::AddFacet { id, mut facet } if part_of(id) => {
@@ -1041,7 +1093,6 @@ pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Ve
                         continue;
                     }
                     let slot = record_one(id, path, v, d, &mut out, &mut pose);
-                    posed = true;
                     let _ = facet.set(field, slot);
                 }
                 out.push(Op::AddFacet { id, facet });
@@ -1049,10 +1100,40 @@ pub fn record(doc: Tree<'_>, pin: &Pinned, ops: Vec<crate::op::Op>) -> Result<Ve
             op => out.push(op),
         }
     }
-    if posed {
-        out.push(Op::AddFacet { id: state, facet: pose.wrap() });
-    }
+    // Each value goes to the patch that gives the channel its value here
+    // (an edit to a shared value changes every state sharing it, patches.md
+    // §3.4), else to the state's own patch.
+    let next = fresh(doc, &out);
+    out.extend(write_ops(doc, pin.machine, &pin.state, pose, true, next));
     Ok(out)
+}
+
+/// Write channel values for `state`: each into the patch that gives it its
+/// value there when `shared`, else (and for one no patch sets) into the
+/// state's own patch, made as `fresh` if it has none.
+fn write_ops(doc: Tree<'_>, machine: NodeId, state: &str, values: Vec<(String, Value)>, shared: bool, fresh: NodeId) -> Vec<crate::op::Op> {
+    use crate::facet::LeafStruct;
+    use crate::op::Op;
+    use crate::value::Slot;
+    let names = state_names(doc, machine);
+    let ps = patches(doc, machine);
+    let only = Region::only(state);
+    let own = ps.iter().find(|p| p.region.same(&only, &names)).map(|p| p.id);
+    let mut by: BTreeMap<NodeId, Args> = BTreeMap::new();
+    for (name, v) in values {
+        let to = shared.then(|| variation::winner(&ps, &names, state, &name).map(|p| p.id)).flatten().or(own).unwrap_or(fresh);
+        by.entry(to).or_insert_with(|| doc.get::<Args>(to).cloned().unwrap_or_default()).insert(&name, Slot::Const(v));
+    }
+    by.into_iter()
+        .map(|(p, args)| {
+            if doc.is_live(p) {
+                return Op::AddFacet { id: p, facet: args.wrap() };
+            }
+            let mut f = crate::facet::Patch::default();
+            f.states = Slot::Const(Value::Str(only.print()));
+            Op::Create { id: p, ty: ty("patch"), parent: Some(machine), order: order_after_last(doc, machine), facets: vec![f.wrap(), args.wrap()] }
+        })
+        .collect()
 }
 
 /// Whether `ops`, made while `pin` is pinned, change the component's
@@ -1288,28 +1369,126 @@ pub fn copied_timing(doc: Tree<'_>, read: Read, source: NodeId, mirrored: bool) 
     Ok(PairEdit { ms: read_num(read, source, "transition.ms"), ease: Some(if mirrored { mirror_ease(&ease) } else { ease }), name: None, slices, follow: Vec::new(), only: true })
 }
 
-/// Set a state's values to another's (the state menu's "Copy look from").
-pub fn copy_pose_ops(doc: Tree<'_>, state: NodeId, from: NodeId) -> Result<Vec<crate::op::Op>, String> {
-    use crate::facet::LeafStruct;
-    for s in [state, from] {
-        if ty_of(doc, s) != Some("state") {
-            return Err(format!("{s} is not a state"));
-        }
-    }
-    let args = doc.get::<Args>(from).cloned().unwrap_or_default();
-    Ok(vec![crate::op::Op::AddFacet { id: state, facet: args.wrap() }])
-}
-
-/// A state stops setting a channel, so it shows the channel's rest value
-/// (the drawing's own).
-pub fn reset_value_ops(doc: Tree<'_>, state: NodeId, channel: &str) -> Result<Vec<crate::op::Op>, String> {
-    use crate::facet::LeafStruct;
+/// A state's machine and definition.
+fn state_home(doc: Tree<'_>, state: NodeId) -> Result<(NodeId, NodeId, String), String> {
     if ty_of(doc, state) != Some("state") {
         return Err(format!("{state} is not a state"));
     }
-    let mut args = doc.get::<Args>(state).cloned().unwrap_or_default();
-    if args.slots.remove(channel).is_none() {
-        return Err(format!("the state does not set {channel}"));
+    let machine = doc.live(state).and_then(|n| n.parent).ok_or("a state belongs to a machine")?;
+    let def = doc.live(machine).and_then(|n| n.parent).ok_or("a machine belongs to a definition")?;
+    Ok((machine, def, name_of(doc, state).ok_or("a state has a name")?))
+}
+
+/// Make a state look like another (the state menu's "Copy look from"):
+/// each channel whose values differ, set in the state's own patch.
+pub fn copy_pose_ops(doc: Tree<'_>, read: Read, state: NodeId, from: NodeId) -> Result<Vec<crate::op::Op>, String> {
+    let (machine, def, name) = state_home(doc, state)?;
+    let (_, _, source) = state_home(doc, from)?;
+    let (a, b) = (pose(doc, read, def, machine, &name).unwrap_or_default(), pose(doc, read, def, machine, &source).unwrap_or_default());
+    let values = channels(doc, def).into_iter().filter_map(|(c, n, _)| b.get(&c).filter(|v| a.get(&c).is_none_or(|x| differs(x, v))).map(|v| (n, v.clone()))).collect();
+    Ok(write_ops(doc, machine, &name, values, false, fresh(doc, &[])))
+}
+
+/// Set a channel's value in a state, as typed in the state editor: into
+/// the patch that gives it its value there (so the states sharing it
+/// change too, patches.md §3.4), else the state's own.
+pub fn set_value_ops(doc: Tree<'_>, state: NodeId, channel: &str, text: &str) -> Result<Vec<crate::op::Op>, String> {
+    let (machine, def, name) = state_home(doc, state)?;
+    let rest = channels(doc, def).into_iter().find(|(_, n, _)| n == channel).ok_or_else(|| format!("no channel {channel}"))?.2;
+    let t = text.trim();
+    let v = match rest {
+        Value::Color(_) => crate::compose::hex_color(&if t.starts_with('#') { t.to_owned() } else { format!("#{t}") }).ok_or("expected #rrggbb")?,
+        Value::Str(_) => Value::Str(text.to_owned()),
+        _ => Value::Number(t.parse().map_err(|_| "expected a number")?),
+    };
+    Ok(write_ops(doc, machine, &name, vec![(channel.to_owned(), v)], true, fresh(doc, &[])))
+}
+
+/// "Only in this state" (patches.md §3.4, push down for one value): the
+/// value a state shows for `channel`, set in its own patch, so editing it
+/// there no longer changes the states it shared it with.
+pub fn own_value_ops(doc: Tree<'_>, read: Read, state: NodeId, channel: &str) -> Result<Vec<crate::op::Op>, String> {
+    let (machine, def, name) = state_home(doc, state)?;
+    let names = state_names(doc, machine);
+    if setter(doc, machine, &name, channel).is_some_and(|p| p.region.same(&Region::only(&name), &names)) {
+        return Err(format!("{name} already sets {channel} on its own"));
     }
-    Ok(vec![crate::op::Op::AddFacet { id: state, facet: args.wrap() }])
+    let c = channels(doc, def).into_iter().find(|(_, n, _)| n == channel).ok_or_else(|| format!("no channel {channel}"))?.0;
+    let v = pose(doc, read, def, machine, &name).and_then(|p| p.get(&c).cloned()).ok_or("no value")?;
+    Ok(write_ops(doc, machine, &name, vec![(channel.to_owned(), v)], false, fresh(doc, &[])))
+}
+
+/// Reset (patches.md §3.4): the patch giving `channel` its value in a
+/// state stops setting it, showing what is underneath (a wider patch, or
+/// the channel's rest value). A patch left setting nothing goes.
+pub fn reset_value_ops(doc: Tree<'_>, state: NodeId, channel: &str) -> Result<Vec<crate::op::Op>, String> {
+    let (machine, _, name) = state_home(doc, state)?;
+    let p = setter(doc, machine, &name, channel).ok_or_else(|| format!("nothing sets {channel} in {name}"))?;
+    Ok(vec![take_op(doc, p.id, &[channel.to_owned()]).1])
+}
+
+/// A patch without `fields`: those fields' slots, and the op (the patch
+/// deleted when nothing is left).
+fn take_op(doc: Tree<'_>, patch: NodeId, fields: &[String]) -> (Vec<(String, crate::value::Slot)>, crate::op::Op) {
+    use crate::facet::LeafStruct;
+    let mut args = doc.get::<Args>(patch).cloned().unwrap_or_default();
+    let taken = fields.iter().filter_map(|f| Some((f.clone(), args.slots.remove(f.as_str())?))).collect();
+    (taken, if args.slots.is_empty() { crate::op::Op::Delete { id: patch } } else { crate::op::Op::AddFacet { id: patch, facet: args.wrap() } })
+}
+
+/// Bubble up or push down a whole patch (patches.md §3.4): it applies in
+/// `state` too (`widen`), or no longer does (`narrow`; a patch left
+/// covering nothing goes).
+pub fn widen_ops(doc: Tree<'_>, patch: NodeId, state: &str, widen: bool) -> Result<Vec<crate::op::Op>, String> {
+    let machine = doc.live(patch).filter(|n| n.ty.name() == "patch").and_then(|n| n.parent).ok_or_else(|| format!("{patch} is not a patch"))?;
+    let names = state_names(doc, machine);
+    if !names.iter().any(|n| n == state) {
+        return Err(format!("there is no state {state:?}"));
+    }
+    let p = patches(doc, machine).into_iter().find(|p| p.id == patch).expect("listed");
+    let region = if widen { p.region.with(state) } else { p.region.without(state, &names) };
+    Ok(vec![if region.is_empty() { crate::op::Op::Delete { id: patch } } else { region_op(patch, &region) }])
+}
+
+/// Split (patches.md §3.4): move some of a patch's values to `region`,
+/// into the patch that already covers exactly it, else a new one; the
+/// rest stay. Moving every value just changes the patch's region.
+pub fn split_ops(doc: Tree<'_>, patch: NodeId, fields: &[String], region: &Region) -> Result<Vec<crate::op::Op>, String> {
+    use crate::facet::LeafStruct;
+    use crate::op::Op;
+    let machine = doc.live(patch).filter(|n| n.ty.name() == "patch").and_then(|n| n.parent).ok_or_else(|| format!("{patch} is not a patch"))?;
+    let names = state_names(doc, machine);
+    let ps = patches(doc, machine);
+    let p = ps.iter().find(|p| p.id == patch).expect("listed");
+    if region.values(&names).is_empty() {
+        return Err("a patch applies in at least one state".into());
+    }
+    if let Some(f) = fields.iter().find(|f| !p.fields.contains(*f)) {
+        return Err(format!("the patch does not set {f}"));
+    }
+    let into = ps.iter().find(|q| q.id != patch && q.region.same(region, &names)).map(|q| q.id);
+    if into.is_none() && fields.len() == p.fields.len() {
+        return Ok(vec![region_op(patch, region)]);
+    }
+    let (taken, op) = take_op(doc, patch, fields);
+    let mut ops = vec![op];
+    match into {
+        Some(q) => {
+            let mut args = doc.get::<Args>(q).cloned().unwrap_or_default();
+            for (f, slot) in taken {
+                args.insert(&f, slot);
+            }
+            ops.push(Op::AddFacet { id: q, facet: args.wrap() });
+        }
+        None => {
+            let mut args = Args::default();
+            for (f, slot) in taken {
+                args.insert(&f, slot);
+            }
+            let mut f = crate::facet::Patch::default();
+            f.states = crate::value::Slot::Const(Value::Str(region.print()));
+            ops.push(Op::Create { id: fresh(doc, &[]), ty: ty("patch"), parent: Some(machine), order: order_after_last(doc, machine), facets: vec![f.wrap(), args.wrap()] });
+        }
+    }
+    Ok(ops)
 }

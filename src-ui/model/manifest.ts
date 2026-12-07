@@ -228,15 +228,20 @@ ${p.standard}
       <port_spec name="vis" kind="value" dir="in" signal="shown" datatype="choice(hidden|shown)"/>
       <channel id="$f" name="fade" value="1"/>
       <machine name="vis">
-        <state name="hidden" args.fade="0"/>
-        <state name="shown" args.fade="1"/>
+        <state name="hidden"/>
+        <state name="shown"/>
+        <patch states="hidden" args.fade="0"/>
         <transition name="appear" from="hidden" to="shown" ms="900" ease="ease_in_out">
           <tween channel="fade" start="0.2" end="1" ease="easy_ease"/>
         </transition>
       </machine>
       <template notation="free"> … parts … </template>
     </definition>
-  A state's args are its pose (a value per channel; unset: the channel's value). A
+  A state is a name. Patches give the states their values: <patch states="ice water"
+  args.colour="#8ac"/> sets channels in the states it names (* is every state), so
+  two states share a value and a third does not. In a state a channel takes the value
+  of the narrowest patch naming that state; between two patches that are not one
+  inside the other, the later one wins. No patch: the channel's own value. A
   part reads a channel: opacity="{= $f}", trim.end="{= $f}" (bare $f is its value).
   Setting the instance's state, <set id="#entity" args.vis="hidden"/>, plays the
   transition from that state to the new one (from/to may be *), each channel easing

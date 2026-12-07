@@ -627,6 +627,13 @@ facets! {
         shape: Any = Value::Number(f64::NAN),
     }
 
+    /// A machine state patch (variation.rs): the states it applies in,
+    /// `*` or names separated by spaces. Its args are the channel values
+    /// it sets there.
+    Patch / "patch" => Patch {
+        states: Str = Value::Str(String::new()),
+    }
+
     /// A colour token (palette.rs): its value in the light and the dark
     /// theme; `color` is the one in use, published by the store.
     Token / "token" => Token {

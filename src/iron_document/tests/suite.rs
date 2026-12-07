@@ -66,6 +66,7 @@ mod slider;
 mod solve_cost;
 mod spine;
 mod standard;
+mod state_patches;
 mod time;
 mod timeline_view;
 mod templates;

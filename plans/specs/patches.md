@@ -66,6 +66,10 @@ its transition arrow.
 
 ## 3. The Small Discrete Variation Layer (Layer D)
 
+**Built for machine states (`EN-15`, 2026-12-06):** `variation.rs` and `machine.rs`; see
+`handoff-engine.md` §4. Regions name states by name (no ids or tombstones on an
+unordered axis); ordered axes come with `EN-16`.
+
 This is the **one** place where patches with regions live in the engine.
 
 ### 3.1 Only two axis kinds

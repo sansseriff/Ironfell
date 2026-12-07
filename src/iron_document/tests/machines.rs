@@ -32,6 +32,13 @@ fn n(x: f64) -> Slot {
     Slot::Const(Value::Number(x))
 }
 
+/// A machine patch's facet: the states it applies in.
+fn patch(states: &str) -> facet::Facet {
+    let mut p = facet::Patch::default();
+    p.states = Slot::Const(Value::Str(states.into()));
+    p.wrap()
+}
+
 struct Card {
     store: Store,
     entity: NodeId,
@@ -47,8 +54,8 @@ struct Card {
 /// disappear (shown → hidden, 400 ms linear). Its panel's opacity is fade.
 fn card() -> Card {
     let mut store = Store::new();
-    let ids = store.authored().next_ids(14);
-    let [bench, model, library, def, vis, fade, reveal, machine, hidden, shown, appear, tween, disappear, template] = ids[..] else { unreachable!() };
+    let ids = store.authored().next_ids(16);
+    let [bench, model, library, def, vis, fade, reveal, machine, hidden, shown, appear, tween, disappear, template, p_hidden, p_shown] = ids[..] else { unreachable!() };
     let k = |i: u32| (0..i).fold(OrderKey::first(), |k, _| OrderKey::after(&k));
     let mut c = Composition::default();
     c.dims = Slot::Const(Value::Enum("2d".into()));
@@ -94,12 +101,14 @@ fn card() -> Card {
                 Op::Create { id: fade, ty: ty("channel"), parent: Some(def), order: k(1), facets: vec![named("fade"), channel(1.0)] },
                 Op::Create { id: reveal, ty: ty("channel"), parent: Some(def), order: k(2), facets: vec![named("reveal"), channel(1.0)] },
                 Op::Create { id: machine, ty: ty("machine"), parent: Some(def), order: k(3), facets: vec![named("vis")] },
-                Op::Create { id: hidden, ty: ty("state"), parent: Some(machine), order: k(0), facets: vec![named("hidden"), pose(0.0, 0.0)] },
-                Op::Create { id: shown, ty: ty("state"), parent: Some(machine), order: k(1), facets: vec![named("shown"), pose(1.0, 1.0)] },
+                Op::Create { id: hidden, ty: ty("state"), parent: Some(machine), order: k(0), facets: vec![named("hidden")] },
+                Op::Create { id: shown, ty: ty("state"), parent: Some(machine), order: k(1), facets: vec![named("shown")] },
                 Op::Create { id: appear, ty: ty("transition"), parent: Some(machine), order: k(2), facets: vec![transition("hidden", "shown", 1000.0), named("appear")] },
                 Op::Create { id: tween, ty: ty("tween"), parent: Some(appear), order: k(0), facets: vec![tw.wrap()] },
                 Op::Create { id: disappear, ty: ty("transition"), parent: Some(machine), order: k(3), facets: vec![transition("shown", "hidden", 400.0), named("disappear")] },
                 Op::Create { id: template, ty: ty("template"), parent: Some(def), order: k(4), facets: vec![t.wrap()] },
+                Op::Create { id: p_hidden, ty: ty("patch"), parent: Some(machine), order: k(4), facets: vec![patch("hidden"), pose(0.0, 0.0)] },
+                Op::Create { id: p_shown, ty: ty("patch"), parent: Some(machine), order: k(5), facets: vec![patch("shown"), pose(1.0, 1.0)] },
             ],
         ))
         .unwrap();
@@ -396,8 +405,8 @@ fn a_parents_transition_sequences_its_childrens_own() {
     let doc = store.tree();
     let inner: Vec<NodeId> = doc.children(pair).iter().copied().filter(|&c| !c.is_expanded() && doc.live(c).is_some_and(|n| n.ty.name() == "entity")).collect();
     assert_eq!(inner.len(), 2);
-    let ids = doc.next_ids(10);
-    let [vis, pa, pb, pm, hidden, shown, appear, ta, tb, on_b] = ids[..] else { unreachable!() };
+    let ids = doc.next_ids(12);
+    let [vis, pa, pb, pm, hidden, shown, appear, ta, tb, on_b, p_hidden, p_shown] = ids[..] else { unreachable!() };
     let k = |i: u32| (0..i + 20).fold(OrderKey::first(), |k, _| OrderKey::after(&k));
     let mut vis_port = Port::default();
     vis_port.kind = str_("value");
@@ -438,12 +447,14 @@ fn a_parents_transition_sequences_its_childrens_own() {
             Op::Create { id: pa, ty: ty("channel"), parent: Some(pair), order: k(2), facets: vec![named("pa"), channel_at(1.0)] },
             Op::Create { id: pb, ty: ty("channel"), parent: Some(pair), order: k(3), facets: vec![named("pb"), channel_at(1.0)] },
             Op::Create { id: pm, ty: ty("machine"), parent: Some(pair), order: k(4), facets: vec![named("vis"), facet::Machine::default().wrap()] },
-            Op::Create { id: hidden, ty: ty("state"), parent: Some(pm), order: k(0), facets: vec![named("hidden"), pose(0.0, 0.0)] },
-            Op::Create { id: shown, ty: ty("state"), parent: Some(pm), order: k(1), facets: vec![named("shown"), pose(1.0, 1.0)] },
+            Op::Create { id: hidden, ty: ty("state"), parent: Some(pm), order: k(0), facets: vec![named("hidden")] },
+            Op::Create { id: shown, ty: ty("state"), parent: Some(pm), order: k(1), facets: vec![named("shown")] },
             Op::Create { id: appear, ty: ty("transition"), parent: Some(pm), order: k(2), facets: vec![named("appear"), t.wrap()] },
             Op::Create { id: ta, ty: ty("tween"), parent: Some(appear), order: k(0), facets: vec![tween("pa", 0.0, 0.5)] },
             Op::Create { id: tb, ty: ty("tween"), parent: Some(appear), order: k(1), facets: vec![tween("pb", 0.5, 1.0)] },
             Op::Create { id: on_b, ty: ty("port_spec"), parent: Some(pair), order: k(1), facets: vec![named("second"), b_port.wrap()] },
+            Op::Create { id: p_hidden, ty: ty("patch"), parent: Some(pm), order: k(5), facets: vec![patch("hidden"), pose(0.0, 0.0)] },
+            Op::Create { id: p_shown, ty: ty("patch"), parent: Some(pm), order: k(6), facets: vec![patch("shown"), pose(1.0, 1.0)] },
             // Each card is shown when the pair is, the second only if asked for;
             // while the pair moves, its channel is the card's position.
             Op::Set { id: inner[0], path: path("args.vis"), slot: bind(format!("{vis}.port.signal")) },

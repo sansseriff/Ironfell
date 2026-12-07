@@ -13,10 +13,15 @@ import { controllerManager } from "../controller-manager.svelte";
 
 export type Tween = { id: string; channel: string | null; start: number | null; end: number | null; ease: string | null; shaped: boolean };
 export type Transition = { id: string; name: string | null; from: string | null; to: string | null; ms: number | null; ease: string | null; tweens: Tween[]; ms_formula?: boolean };
-export type Pair = { from: string; to: string; transition: string | null; ms: number | null };
+/** A pair of states; `moves` lists the channels whose values differ (the only ones its transition moves). */
+export type Pair = { from: string; to: string; transition: string | null; ms: number | null; moves: string[] };
 /** A channel's value: a number, a colour (`#rrggbbaa`) or words. */
 export type ChannelValue = number | string | null;
-export type State = { id: string; name: string | null; pose: Record<string, ChannelValue>; own: string[] };
+/** Where a state's value for a channel comes from: the patch, the states it
+ *  applies in (shared when more than this one), and how many other patches
+ *  overlap it there without being narrower or wider (patch order decides). */
+export type Setter = { patch: string; states: string[]; ties: number };
+export type State = { id: string; name: string | null; pose: Record<string, ChannelValue>; own: string[]; by: Record<string, Setter> };
 /** A channel and the parts that read it (the editor's rows are parts). */
 export type Channel = { id: string; name: string; rest: ChannelValue; kind: "number" | "color" | "text"; parts: { node: string; shown: string | null; name: string; path: string }[] };
 export type Machine = {

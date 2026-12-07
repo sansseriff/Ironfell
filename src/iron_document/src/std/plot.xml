@@ -81,8 +81,9 @@
   <channel id="$ch_ticks" name="ticks" value="1"/>
   <channel id="$ch_series" name="series" value="1"/>
   <machine name="vis">
-    <state name="hidden" args.frame="0" args.axes="0" args.ticks="0" args.series="0"/>
-    <state name="shown" args.frame="1" args.axes="1" args.ticks="1" args.series="1"/>
+    <state name="hidden"/>
+    <state name="shown"/>
+    <patch states="hidden" args.frame="0" args.axes="0" args.ticks="0" args.series="0"/>
     <transition name="appear" from="hidden" to="shown" ms="1400" ease="ease_in_out">
       <tween channel="frame" start="0" end="0.21428571428571427" ease="ease_out"/>
       <tween channel="axes" start="0.10714285714285714" end="0.4642857142857143" ease="easy_ease"/>

@@ -2877,6 +2877,7 @@ pub fn clock_read(app: &mut WorkerApp) -> String {
         Ok(serde_json::json!({
             "ok": true,
             "page": page.map(|p| p.to_string()).unwrap_or_default(),
+            "page_name": page.and_then(|p| store.tree().get::<iron_document::facet::Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()).map(str::to_owned)).unwrap_or_default(),
             "id": id.map(|c| c.to_string()).unwrap_or_default(),
             "t": page.map_or(0.0, |p| store.playhead(p)),
             "playing": clock::playing(store),
@@ -3001,7 +3002,23 @@ pub fn timeline_rows(app: &mut WorkerApp, panel: String) -> String {
                     (Some(_), _) => plan.objects.iter().find(|o| o.target == r.target).into_iter().flat_map(|o| &o.props).filter(|p| Some(&p.prop) == r.prop.as_ref()).filter_map(slice_bar).collect(),
                     _ => Vec::new(),
                 };
-                serde_json::json!({"kind": r.kind, "label": r.label, "y": r.y, "target": r.target.to_string(), "prop": r.prop, "clip": r.clip.map(|c| c.to_string()), "error": r.error, "keyed": keyed, "lane": r.lane, "state": state, "tween": tween, "bars": bars, "open": plan.inside.as_ref().map(|i| i.open.contains(&r.target))})
+                // Why its clip does not drive the property (`EN-20`): it
+                // cannot (the clip's error: its target is bound), or
+                // something ranked above clips drives it now (waiting).
+                let why = r.clip.and_then(|c| store.time_errors().get(&c).cloned()).or_else(|| {
+                    let path: iron_document::LeafPath = r.prop.as_deref()?.parse().ok()?;
+                    r.clip?;
+                    let s = store.reactive().signal(iron_document::Leaf { node: r.target, path })?;
+                    (s.producer != iron_document::ProducerId::CLIPS).then(|| {
+                        let who = match s.producer {
+                            iron_document::ProducerId::MACHINES => "its component's states".to_owned(),
+                            iron_document::ProducerId::LAYOUT => "auto layout".to_owned(),
+                            p => store.producer_name(p),
+                        };
+                        format!("waiting: {who} drives {} now, so the clip does not", r.prop.as_deref().unwrap_or("it"))
+                    })
+                });
+                serde_json::json!({"kind": r.kind, "label": r.label, "y": r.y, "target": r.target.to_string(), "prop": r.prop, "clip": r.clip.map(|c| c.to_string()), "error": r.error || why.is_some(), "why": why, "keyed": keyed, "lane": r.lane, "state": state, "tween": tween, "bars": bars, "open": plan.inside.as_ref().map(|i| i.open.contains(&r.target))})
             })
             .collect();
         let axis = |f: &str, d: f64| comp.and_then(|c| iron_document::facet::LeafPath::new(iron_document::facet::FacetKind::Axis, f).ok().and_then(|p| store.resolved(c, p))).and_then(|v| v.as_f64()).unwrap_or(d);

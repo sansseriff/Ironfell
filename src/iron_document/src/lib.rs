@@ -6565,7 +6565,8 @@ impl StoreCore {
                 pages.push(r);
             }
         }
-        (view::render_index(doc, &shown, &|p| self.playhead(p)), pages)
+        let playing = |p: NodeId| self.clock_of(p).and_then(|c| self.resolved(c, clock_path("playing"))) == Some(Value::Bool(true));
+        (view::render_index(doc, &shown, &|p| (self.playhead(p), playing(p))), pages)
     }
 
     pub fn view_current(&mut self, q: &ViewQuery) -> Result<String, ViewError> {

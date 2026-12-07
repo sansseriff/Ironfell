@@ -76,6 +76,8 @@ fn a_hidden_page_s_playhead_holds_and_its_clips_resume_where_they_left_off() {
     store.advance(0.0);
     store.advance(0.5);
     assert!((store.playhead(a) - 0.5).abs() < 1e-9 && (store.playhead(b) - 0.5).abs() < 1e-9, "both play while shown");
+    let (index, _) = store.index_view(&[]);
+    assert!(index.contains("time=\"0.5s\" playing=\"yes\""), "the index says it plays: {index}");
     // A hidden: its playhead holds while B's runs on.
     store.unobserve(seen);
     store.advance(1.0);

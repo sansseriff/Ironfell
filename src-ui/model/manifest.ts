@@ -657,7 +657,8 @@ VIEW
   page, follow in full. To read or edit anything else, open it first: reply with only
   <look scope="#id" depth="2"/> (several ids allowed; depth is how many levels below
   it, all when left out), then answer. Never edit a node you have not seen.
-  time="…s" on a composition in the index is that page's playhead. The most recent view of a node is the
+  time="…s" on a composition in the index is that page's playhead (playing="yes" while
+  it plays). The most recent view of a node is the
   current one: earlier views and change notes are history.
   A <document version="N"> holds nodes: the element is the node's type, its children
   its children. Every node has an opaque id like #3F; copy ids exactly, never invent

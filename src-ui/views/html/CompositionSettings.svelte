@@ -25,9 +25,9 @@
   let open = $state(false);
 
   const MODES: { id: Run; label: string; hint: string }[] = [
-    { id: "auto", label: "Auto", hint: "Runs while something in it is live" },
-    { id: "always", label: "Always", hint: "Renders every frame; keeps running when hidden" },
-    { id: "on_demand", label: "On demand", hint: "Renders on input; live parts pause" },
+    { id: "auto", label: "Auto", hint: "Runs while shown; hidden, its playhead and live parts hold where they are" },
+    { id: "always", label: "Always", hint: "Renders every frame; hidden, its playhead and live parts keep running" },
+    { id: "on_demand", label: "On demand", hint: "Renders on input; its live parts pause, its playhead plays only while shown" },
   ];
 
   let queryGeneration = 0;

@@ -197,7 +197,7 @@ pub fn render_tree(
 /// tokens). What an agent reads first; it opens anything else with a
 /// look. It reads the roots and those two child lists only, so it pulls
 /// no page and does not grow with what the pages hold.
-pub fn render_index(doc: Tree<'_>, shown: &std::collections::BTreeSet<NodeId>, time: &dyn Fn(NodeId) -> f64) -> String {
+pub fn render_index(doc: Tree<'_>, shown: &std::collections::BTreeSet<NodeId>, time: &dyn Fn(NodeId) -> (f64, bool)) -> String {
     let name = |id: NodeId| doc.get::<crate::facet::Name>(id).and_then(|n| n.text.constant()).and_then(|v| v.as_str()).map(str::to_owned);
     let mut out = String::new();
     writeln!(out, "<index version=\"{}\">", doc.version().0).expect("string write");
@@ -216,7 +216,11 @@ pub fn render_index(doc: Tree<'_>, shown: &std::collections::BTreeSet<NodeId>, t
         // Each page's playhead (`EN-20`), so "now" and "here" in a request
         // resolve (vision 04 §9.8).
         if ty == "composition" {
-            attrs.push(("time".into(), format!("{}s", crate::value::fmt_num(time(root)))));
+            let (t, playing) = time(root);
+            attrs.push(("time".into(), format!("{}s", crate::value::fmt_num(t))));
+            if playing {
+                attrs.push(("playing".into(), "yes".into()));
+            }
         }
         write_open(&mut out, "  ", ty, &attrs);
         // The shared roots' contents are what an edit names from any page.

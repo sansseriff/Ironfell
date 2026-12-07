@@ -2,8 +2,9 @@
   // The timeline's transport (plans/specs/timeline.md §5, §6, §12), in the
   // corner of its DOM column (TimelinePanel.svelte) over the ruler: play and
   // pause, back to the start, loop, fit, auto-keyframe, and the time. The
-  // playhead is the session clock (`clock_read`, `clock_set`): never saved,
-  // never undone. Typing a time in the readout seeks. With the pointer over
+  // playhead is the focused page's session clock (`clock_read`, `clock_set`;
+  // each page has its own, EN-20, named in the time's tooltip): never
+  // saved, never undone. Typing a time in the readout seeks. With the pointer over
   // the timeline its keys are the transport's: Space plays and pauses, Home
   // and End go to 0 and to the last clip's end, ← and → step a frame
   // (1/30 s; with Shift, 1 s), I and O set the loop's ends at the playhead,
@@ -27,8 +28,8 @@
   /** The timeline view's box, and whether the pointer is over it. */
   let { area, over }: { area: () => DOMRect | undefined; over: () => boolean } = $props();
 
-  type Clock = { ok: boolean; t: number; playing: boolean; autokey: boolean; rate: number; end: number; loop_in: number; loop_out: number };
-  let clock: Clock = $state({ ok: false, t: 0, playing: false, autokey: false, rate: 1, end: 0, loop_in: 0, loop_out: 0 });
+  type Clock = { ok: boolean; page_name?: string; t: number; playing: boolean; autokey: boolean; rate: number; end: number; loop_in: number; loop_out: number };
+  let clock: Clock = $state({ ok: false, page_name: "", t: 0, playing: false, autokey: false, rate: 1, end: 0, loop_in: 0, loop_out: 0 });
   const looping = $derived(clock.loop_out > clock.loop_in);
   let editing = $state(false);
   let draft = $state("");
@@ -151,7 +152,7 @@
     {:else}
       <Button
         class="time"
-        title="Type a time to seek"
+        title={clock.page_name ? `${clock.page_name}'s playhead (each page has its own; pages it embeds play in step, and hidden it holds where it is). Type a time to seek` : "Type a time to seek"}
         onclick={() => {
           draft = clock.t.toFixed(2);
           editing = true;
@@ -198,6 +199,7 @@
     color: var(--record);
   }
   .end {
+    white-space: nowrap;
     font-size: var(--text-sm);
     color: var(--fg-muted);
   }

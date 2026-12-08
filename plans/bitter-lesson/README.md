@@ -81,4 +81,19 @@ Large gross churn is expected. Large net growth is not.
 
 | Plan | Keys | State |
 |---|---|---|
-| [`plan-1.md`](plan-1.md): the component boundary, kernels and the plot pilot | `BL-1`–`BL-9` | Drafted 2026-12-08 |
+| [`plan-1.md`](plan-1.md): the TS DOM/intent RPC, component boundary, kernels and the plot pilot | `BL-1`–`BL-10` | Drafted 2026-12-08; revised 2026-12-08 (`BL-10` first, council boundaries, Plan 2 staged) |
+
+## Architectural direction (council-reviewed 2026-12-08)
+
+- **Rust stays the authoritative document/render/spatial/layout core; the agent surface
+  moves to TypeScript.** One-shot `iron_run` scripts observe and edit `iron_document` via
+  scoped async DTOs (`iron.tree()`, `iron.find()`, `iron.connections()`, `iron.inRect()`)
+  and typed JSON intents (`tx_apply`)—never `<edit>` XML strings, never full-doc
+  `host.save()` dumps, and never live remote proxies or JS state mirrors.
+- **Strict capability split:** `iron.*` DOM/spatial/provenance APIs are available only in
+  agent scripts and modal tools, never inside live reactive `CodeModel` / kernel
+  `run(inputs, ui)` functions. No JSX/TSX or browser-DOM layer in Plan 1.
+- **Plan 2 follows `BL-8`:** delete the legacy XML agent path (`manifest.ts`, `reply.rs`,
+  `view.rs`, XML `<edit>` parsing), add typed RPC codegen + a sandboxed `iron_run`
+  worker, promote the MCP server, and benchmark a native `TCP_NODELAY` loopback WebSocket
+  transport against Tauri Channels.

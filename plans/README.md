@@ -53,7 +53,7 @@ work under a plan gets the next free number.
 | `EN` | [`handoff-engine.md`](handoff-engine.md) | `EN-0`–`EN-2c` done; `EN-3`–`EN-6b` retired (reverted 2026-11-23); done: `EN-12`, `EN-13`, `EN-7`, `EN-8a`, `EN-8b`, `EN-8c.0`, `EN-8c` (council-reviewed 2026-11-24), `EN-17`, `EN-9`, `EN-10`, `EN-14`; next: `EN-18`; then: `EN-20`, `EN-19`, `EN-15`, `EN-16`, `EN-11` |
 | `RH` | [`handoff-render.md`](handoff-render.md) | its §4 items (`RH-4`); keys added when it is next edited (`RE-4.3` moved to §10) |
 | `PD` | [`handoff-product.md`](handoff-product.md) | its §4 subsections and items (`PD-4.2.3`); keys added when it is next edited |
-| `BL` | [`bitter-lesson/plan-1.md`](bitter-lesson/plan-1.md) (the bitter-lesson crusade, [`bitter-lesson/README.md`](bitter-lesson/README.md)) | `BL-1`–`BL-9` drafted 2026-12-08; later crusade plans take the next free numbers |
+| `BL` | [`bitter-lesson/plan-1.md`](bitter-lesson/plan-1.md) (the bitter-lesson crusade, [`bitter-lesson/README.md`](bitter-lesson/README.md)) | `BL-1`–`BL-10` drafted & council-revised 2026-12-08 (`BL-10` builds first); later crusade plans take the next free numbers |
 | `AF` | [`agent-feedback/recommendations.md`](agent-feedback/recommendations.md) | `AF-1`–`AF-35` (the built-in agent's own feedback, sessions 2026-11-06 to 12-01; its Status section says what is fixed, what is left and why, and where to start) |
 
 *Retired prefixes (consolidated into `EN` on 2026-11-22, preserved in git history):* `RE`, `DS`, `PT`.

@@ -1,14 +1,34 @@
 # Bitter-lesson plan 1: the component boundary, kernels and the plot pilot
 
-**Status:** Drafted 2026-12-08. Nothing built yet. Crusade rules:
-[`README.md`](README.md). Keys: `BL-1`–`BL-9`.
+**Status:** Drafted 2026-12-08; revised 2026-12-08 after two 3-member architecture
+council reviews (adding `BL-10` and staging Plan 2). Nothing built yet. Crusade rules:
+[`README.md`](README.md). Keys: `BL-1`–`BL-10`.
+
+**Branch & required reading (start here):**
+- Work on branch **`code-model-experiment`** (contains the prototype `CodeModel`,
+  [`src-ui/model/code-tools.ts`](../../src-ui/model/code-tools.ts), and the benchmark
+  harness; not merged to `master`).
+- Read [`README.md`](README.md) (thesis, formula-vs-code rule, deletion budget),
+  [`round-1/README.md`](round-1/README.md) + [`round-1/1-cost.md`](round-1/1-cost.md) +
+  [`round-1/2-visual.md`](round-1/2-visual.md) (benchmark findings and blind visual
+  judging), and [`specs/code-model-experiment.md`](../specs/code-model-experiment.md) §7
+  (the Round 1 friction list) before starting implementation.
+- Key code pointers for `BL-10`:
+  [`src-ui/model/code-tools.ts`](../../src-ui/model/code-tools.ts) (current SDK &
+  `CodeHost`), [`src-ui/model/scene.ts`](../../src-ui/model/scene.ts) (`normaliseScene`),
+  [`src/engine_api.rs`](../../src/engine_api.rs) (existing RPCs to wrap),
+  [`src/iron_document/src/edit.rs`](../../src/iron_document/src/edit.rs) (edit planner to
+  share between XML and `tx_apply`), and
+  [`src/iron_document/src/op.rs`](../../src/iron_document/src/op.rs) (`Op::Create`).
 
 **Evidence:** the code-model benchmark, four tasks, Opus 5.5 at high effort
 ([`specs/code-model-experiment.md`](../specs/code-model-experiment.md) §7). Round 1's evidence is in [`round-1/`](round-1/) (cost and checks, blind visual judging, findings). §1 below summarises it.
 
-**Goal:** make the component boundary rich enough that agents compose library parts
-instead of hand-drawing them, move algorithms out of the reactive floor into kernels
-(starting with the plot), and close the interaction gaps the red team found.
+**Goal:** put code mode on a real scoped TypeScript DOM/spatial/provenance/intent RPC
+over the Rust core (`BL-10`), make the component boundary rich enough that agents
+compose library parts instead of hand-drawing them, move algorithms out of the reactive
+floor into kernels (starting with the plot), and close the interaction gaps the red team
+found.
 
 **Exit:**
 - Re-run Tasks 3 and 4 (the red team), plus Tasks 1 and 2 to catch regressions.
@@ -16,6 +36,8 @@ instead of hand-drawing them, move algorithms out of the reactive floor into ker
 - Functional checks at parity or better.
 - Blind visual judging at parity on finish and on explanatory value.
 - No floor function that exists only so the plot can stay pure XML.
+- Code mode reads and writes through typed RPCs: zero `host.save()` full-document dumps
+  and zero `<edit>` XML string building in `code-tools.ts`.
 
 ## 1. What the red team showed
 
@@ -43,7 +65,8 @@ instead of hand-drawing them, move algorithms out of the reactive floor into ker
 | Stale duplicate buttons after re-run turns | `create*` always creates | `BL-5` |
 | Red X marks left behind (Task 1) | Redline cleanup isn't part of the delta the agent reads | `BL-5` |
 | Lower finish and explanatory value; dead space, small 3D thumbnails (blind judging) | No layout help in code mode, no annotation parts, small and flat default 3D embed | `BL-9`, `BL-6` |
-| 1.5× cache reads on Task 4 | Repeated capture and index round trips, much of it checking hand-drawn axes | `BL-1`, `BL-3`; measure again at exit |
+| 1.5× cache reads on Task 4 | Repeated capture and index round trips, much of it checking hand-drawn axes | `BL-10`, `BL-1`, `BL-3`; measure again at exit |
+| Code-mode SDK scales poorly and hides XML glue (`host.save()`, XML-regex `boundsOf()`, `<edit>` strings, 50 ms settle polling, unstable `scene.ts` keys) | Prototype SDK built over legacy full-save and XML edit endpoints before a typed DOM RPC existed | `BL-10` |
 
 **Blind visual judging**
 ([`round-1/2-visual.md`](round-1/2-visual.md)).
@@ -63,7 +86,115 @@ The judges put the gap down to authoring more than the toolkit. But the authorin
 followed Iron's defaults: small 3D embeds, hand-drawn plots, no annotation parts.
 `BL-3`, `BL-6` and `BL-9` address that.
 
+## 1.5 Architectural boundaries (council decisions, 2026-12-08)
+
+Two unanimous 3-member architecture reviews (Opus 5.5, GPT-6.2 Sol, Gemini 4 Neon, all
+at high effort) settled the boundaries that govern Plan 1. **Product motivation:** an
+unhandicapped agent with plain HTML/SVG/Three.js (`benchmark-code-model.ts` Arm A)
+matches or beats Iron on numerics and ad hoc visuals, so Iron's real value prop is the
+**human-in-the-loop persistent boundary**—unified undo across agent and human edits,
+manual overrides that survive regeneration, mouse reparenting/direct manipulation,
+redlines/selection, typed ports/contexts, and linked 2D↔3D views. Every boundary below
+protects that split:
+
+1. **Keep `tx.*` (one-shot structure) + `ui.*` (live scenes); no JSX/TSX or browser-DOM
+   layer in Plan 1.** One-shot `iron_run` scripts mutate `iron_document` via `tx.*` and
+   are discarded on commit, so human drags and reparenting never leave stale code behind.
+   Live `CodeModel` / kernel `run(inputs, ui)` functions stay pure scene emitters driven
+   by parameters and `overrides`. Revisit narrow precompiled TSX only if Round 2 (`BL-8`)
+   shows genuine nesting friction.
+2. **Keep `iron_document` authoritative in Rust.** The 60–120 Hz hot path (Vello 2D,
+   Bevy 3D, `iron_spatial`, `iron_layout`, `iron_solve`, `VirtualViews`, native RT,
+   future `solidcore` CAD) reads shared Rust memory with zero FFI or GC pauses. The
+   0.1–10 Hz agent surface sits cleanly over it as a thin typed TypeScript API (same split
+   as Figma's TS-over-C++ and Blender's Python-over-C++).
+3. **Scoped async RPC → immutable DTOs + local synchronous JS wrappers.** No Figma-style
+   lazy Proxy handles (Iron's engine is off-thread behind a Worker / native IPC mailbox,
+   where per-property getters cause N+1 waterfalls and torn reads) and no JS mirror or
+   `SharedArrayBuffer` state copy (WKWebView's `WebContent` process cannot map Rust OS
+   shared memory into a JS `SharedArrayBuffer`, and a mirror would create a parallel
+   state layer).
+4. **Submit typed intents (`tx_apply`), never raw `Op`s and never `<edit>` XML.** Raw
+   `Op::Create` ([`op.rs`](../../src/iron_document/src/op.rs)) requires pre-allocated
+   `NodeId`s (`next_ids` only peeks and would race), fractional `OrderKey`s, full defaults
+   and resolved `#id`s. Typed JSON intents reuse Rust's existing planner
+   ([`edit.rs`](../../src/iron_document/src/edit.rs)) atomically with the XML parser
+   bypassed.
+5. **Strict capability isolation for live kernels.** `iron.tree()`, `iron.find()`,
+   `iron.connections()`, and `iron.inRect()`/`near()` belong **only** in agent scripts
+   (`iron_run`) and modal tools—never inside reactive `CodeModel` / kernel `run(inputs,
+   ui)`, so recorded-read reactivity stays sound and cycle-free.
+6. **Flush before bounds/spatial reads.** `SpatialScene` is 2D-only (`kurbo::Rect`) and
+   normally updates on Bevy's frame tick (`prepare_spatial`). Any
+   `doc_tree(includeBounds)` or `spatial_query` RPC must synchronously pull resting pages
+   and flush `ChangeInbox` into `SpatialScene` before answering, so
+   `await tx.commit(); await iron.inRect(...)` never observes 1-frame-stale bounds.
+7. **Compact indented non-XML outlines for LLM reads.** Scripts inside `iron_run` read
+   typed JS objects; tool output shown to the LLM (`iron_index`, `tree.outline()`) uses a
+   compact 1-line-per-node indented non-XML outline (~30–50% fewer tokens than nested
+   JSON, without `<tag>` syntax that primes the model to hallucinate `<edit>` markup).
+8. **Transport-agnostic RPC boundary.** Route all `BL-10` calls through the `CodeHost` /
+   `engine_api` request-response interface with zero Tauri-Channel-specific coupling inside
+   `code-tools.ts`, so Plan 2 can benchmark and swap native transport to a `TCP_NODELAY`
+   binary loopback WebSocket without touching `iron_document` or the SDK.
+
 ## 2. Items
+
+### BL-10: Scoped TypeScript DOM, spatial, provenance and typed-intent RPC (build first)
+
+Replaces the prototype `code-tools.ts` plumbing (`host.save()`, XML-regex `boundsOf()`,
+`<edit>` string concatenation, snapshot diffing, and settle polling) with a small typed
+Rust RPC surface before `BL-1`, `BL-5`, and `BL-9` build on top of it.
+
+- **Scoped DOM tree & server-side find (`doc_tree`, `doc_find`).**
+  - Why `host.save()` ([`code-tools.ts:65`](../../src-ui/model/code-tools.ts#L65)) must
+    die first: `Store::save()` triggers `solve_resting()` across every hidden page,
+    violating `EN-18`'s sleep/demand policy as well as serializing the whole document.
+  - `await iron.tree(scope?, { depth, expand, includeDerived, includeBounds, limit })`
+    pulls **only** covered pages, defaults to `includeDerived: false` (reporting
+    `childCount` / `derivedCount`) and a hard safety cap (e.g. `limit: 500`, returning
+    `{ truncated, total }` so 15k-node documents like Prussia never flood IPC).
+  - Returns immutable DTOs wrapped locally in lightweight JS `TreeNode` objects with
+    synchronous `.children`, `.parent`, `.findAll(pred)`, `.bounds`, `{ authored,
+    resolved }` leaf values, and `.outline()` (compact indented non-XML text for the
+    LLM).
+  - `await iron.find({ in, type, name, def, hasMeta, limit })` filters in Rust using
+    existing scoped indexes and returns only matching DTOs.
+- **2D spatial queries (`spatial_query`).**
+  - `iron.inRect(comp, rect)`, `iron.atPoint(comp, pt)`, `iron.near(comp, pt, r)` and
+    `iron.bounds(ids)` backed by `iron_spatial`'s 2D `SpatialScene` (`kurbo::Rect`).
+  - Synchronously pulls resting pages and flushes `ChangeInbox` → `SpatialScene` before
+    querying (do not rely on Bevy's frame-tick `prepare_spatial`). 3D bounds/raycasts
+    remain a separate explicit 3D API later.
+- **Provenance & change feed.**
+  - Wrap existing [`engine_api.rs`](../../src/engine_api.rs) commands rather than
+    rebuilding them: `connections` (`Store::inspect` already derives `Serialize`),
+    `counterparts`, `problems`, `scope_log`, `selection`, `schema`, `version`,
+    `leaf_json` → typed TS helpers `iron.connections(id)`, `drives(id)`, `drivenBy(id)`,
+    `figures(id)`.
+  - Add a scoped `changes(sinceVersion)` RPC to drive `iron.humanDelta()` (param changes,
+    override diffs, human annotations with spatial coverage via `spatial_query`, and
+    deletions) without snapshotting the whole document in JS.
+- **Typed intent transactions (`tx_apply`) and settle (`settled`).**
+  - Refactor [`edit.rs`](../../src/iron_document/src/edit.rs) so both legacy XML `<edit>`
+    (kept temporarily until Plan 2 deletes it) and one typed JSON `tx_apply` command
+    (`create`, `set`, `delete`, `reparent`, `place`, `link` with `$alias` refs and
+    `{ bind }`) lower into the **same** Rust intent IR and planner—do not write a second
+    planner or emit raw `Op`s from TS. Agent-facing `tx.*` syntax stays unchanged.
+  - `settled(models, version)` RPC waits for dirty `code_model` nodes cleanly instead of
+    polling `query.status` every 50 ms.
+- **Scene key-stability fix ([`src-ui/model/scene.ts:154-190`](../../src-ui/model/scene.ts#L154-L190)).**
+  - Fix `normaliseScene` so an item's `key` is not silently altered by parent group
+    prefixing (`${prefix}/${key}`), lossy 60-character `/`→`-` sanitisation (`safeKey`),
+    or traversal-order `_` suffixing on collisions—so regrouping or reordering generated
+    items never detaches human `overrides[key]`.
+- **Deletes (in the same change):**
+  - `code-tools.ts`'s `host.save()` full-document dump and cache (`doc()`), XML-regex
+    `boundsOf()`, `<edit>` XML string builder (`esc`, `attr`, `attrs`, `this.parts`),
+    `internals()` context-name scan, `snapshot()` full-doc diffing in `humanDelta()`, and
+    the `60 × 50 ms` polling loop in `settle()`.
+- **Budget:** +450 net lines (~400–650 lines of Rust RPCs and DTO wiring minus ~300 lines
+  of deleted JS save/XML/polling glue).
 
 ### BL-1: A component library for the agent, imported on demand
 
@@ -73,8 +204,9 @@ followed Iron's defaults: small 3D embeds, hand-drawn plots, no annotation parts
 - **Describe.** `iron.library.describe(name)` returns a TypeScript section generated
   from the definition's port specs (§3), plus one example. Common ports come first;
   `show="settings"` ports fold into `advanced`.
-- **Place.** `tx.place(def, parent, {x, y, w, h, inputs})` places any definition. Each
-  input is a constant or `model.out("path")`, which becomes the live binding.
+- **Place.** `tx.place(def, parent, {x, y, w, h, inputs})` places any definition,
+  lowered through `BL-10`'s typed `place` intent in `tx_apply` with zero XML. Each input
+  is a constant or `model.out("path")`, which becomes the live binding.
 - **Validate.** Inputs are checked against port datatypes, with errors that name the
   port.
 - **Also an MCP tool,** `iron_library`, for the benchmark harness.
@@ -103,7 +235,8 @@ followed Iron's defaults: small 3D embeds, hand-drawn plots, no annotation parts
 
 ### BL-3: The plot as shell plus kernel (pilot of component kernels)
 
-**The shell (XML)** keeps what must stay native:
+**The shell (native component definition; XML fixture until Plan 2 decides fixture vs.
+TS data literals)** keeps what must stay native:
 - the typed ports;
 - the **view** (`zoom`, `centre`), as a port that can be bound from outside, so two
   plots can share it;
@@ -159,7 +292,10 @@ and XML than it adds.
 - **Memoisation** by input hash. A kernel reruns only when its own inputs change.
 - **Capabilities.** Each instance gets a capability object: its inputs, its declared
   state, its contexts (`@frame`, `@theme`, `@units`), `emit(scene)` and its actions.
-  It has no general access to the document.
+  It has **no** general access to the document—specifically, `BL-10`'s `iron.tree()`,
+  `iron.find()`, `iron.connections()` and `iron.inRect()`/`near()` are never exposed
+  inside live `CodeModel` or kernel `run()` functions, keeping recorded-read reactivity
+  sound and cycle-free.
 - **Declared runtime state** (`state: { … }`, reset when named inputs change) lives in
   the worker and never in the document. It is never forced into document storage
   ([`notes/postmortem-universal-patch-algebra.md`](../notes/postmortem-universal-patch-algebra.md)).
@@ -180,15 +316,17 @@ and XML than it adds.
     (`{ model, action, args }`), run once as one undo step.
   - **Deletes:** the counter-bump idiom from the prompt and examples.
 - **Pointer events with modifiers and strokes.**
-  - A scene item's drag record can declare `stroke: true`, so the whole stroke arrives
+  - One general pointer/modifier/stroke action hook on scene items (avoiding one-off
+    flags per task): a drag record can declare `stroke: true`, so the whole stroke arrives
     as one action, with modifiers, and commits as one undo step.
   - Task 4's paint and Shift-to-paint are the test.
   - **Deletes:** the drag-handle grid workaround, which isn't Iron code but is the
     pattern the prompt led to.
 - **Idempotent creation.** `create*` and `tx.place` take a stable name. A second call
   replaces the first, so re-run turns can't stack duplicates.
-- **Redline lifecycle.** `humanDelta` reports redlines, and the agent's prompt says to
-  remove them once acted on.
+- **Redline lifecycle.** `humanDelta` (backed by `BL-10`'s `changes(since)` and
+  `spatial_query`) reports redlines, and the agent's prompt says to remove them once
+  acted on.
 - **Budget:** +400 net lines.
 
 ### BL-6: Scene items for data-heavy and 3D work
@@ -217,16 +355,18 @@ and XML than it adds.
 
 ### BL-9: Presentation defaults that make the good choice the easy one
 
-- **Layout in code mode.** `tx.place` and code-model scenes can target a stack or grid
-  (`iron_layout`, [`specs/layout-and-tables.md`](../specs/layout-and-tables.md)), so
-  panels fill their space instead of being placed by hand.
-- **Annotation parts in the library:**
+- **Layout in code mode.** `tx.stack` / `tx.grid` (one-shot Flexbox/Grid containers in
+  `iron_document` over `iron_layout`, [`specs/layout-and-tables.md`](../specs/layout-and-tables.md))
+  and `ui.stack` / `ui.grid` (for computed scenes) let `tx.place` and code models fill
+  their space instead of placing panels by hand.
+- **Lightweight annotation parts in the library:**
   - `std:dimension` (a dimension line with its value);
   - `std:callout` (a leader and a note, anchored to an item);
   - `std:band` (a reference envelope or limit band);
   - `std:legend`.
 
-  All four can go in a plot's `overlay` slot (`BL-3`) or a figure.
+  Keep these minimal in Plan 1 (all four can go in a plot's `overlay` slot from `BL-3` or
+  a figure); only expand the set if Round 2 shows agents still hand-drawing annotations.
 - **3D embed defaults:**
   - a camera that frames its content;
   - key and fill lights;
@@ -250,16 +390,32 @@ and XML than it adds.
 
 ## 3. Order and dependencies
 
-1. `BL-2` (types), then `BL-1` (library and generated APIs). `BL-1`'s generator needs
-   the structured types to produce a usable API.
-2. `BL-4` (runtime), then `BL-3` (plot pilot). The plot is the runtime's first real
+1. **`BL-10` first** (scoped TS DOM, spatial, provenance, `tx_apply`, `settled`,
+   `scene.ts` key-stability fix). `BL-1`, `BL-5`, and `BL-9` all build on `code-tools.ts`,
+   so landing `BL-10` first avoids writing throwaway `<edit>` XML or `host.save()` glue
+   and removes the 15k-node scaling wall up front.
+2. **`BL-2` (types), then `BL-1` (library and generated APIs).** `BL-1`'s generator needs
+   the structured types to produce a usable API, and `tx.place` lowers directly through
+   `BL-10`'s `tx_apply`.
+3. **`BL-4` (runtime), then `BL-3` (plot pilot).** The plot is the runtime's first real
    client.
-3. `BL-5`, `BL-6` and `BL-9` in parallel with 2. They touch the SDK and the renderer, not the
-   kernel runtime.
-4. `BL-7` alongside. `BL-8` last.
+4. **`BL-5`, `BL-6`, `BL-9` and `BL-7` in parallel with 3.** They touch the SDK, layout,
+   and renderer, not the kernel runtime.
+5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging).
 
-Expected net change: under +1,500 lines for the whole plan once `BL-3`'s deletions
-land. If `BL-3` doesn't come out net negative, stop and check in.
+Expected net change: under +2,000 lines for the whole plan once `BL-3`'s deletions land
+(`BL-10`'s +450 is offset in Plan 2 when the legacy XML agent path is deleted after
+`BL-8` passes).
+
+**Execution discipline:**
+- Build **one `BL-*` item at a time** in the order above, verifying each with Rust/JS
+  tests and the `run-iron` smoke before moving on.
+- Breaking changes and schema bumps are welcome (`AGENTS.md`): never add
+  backwards-compatibility shims or migrations, and delete the replaced code in the same
+  change.
+- **Stop and check in** if any item exceeds its net-LOC budget, if `BL-3` doesn't come
+  out net negative, or before running long (>1 min) steps such as the full smoke or
+  `BL-8`'s Round 2 benchmark.
 
 ## 4. Open questions
 
@@ -268,7 +424,35 @@ land. If `BL-3` doesn't come out net negative, stop and check in.
 - **Where kernel source lives:** with the definition in the document (sandboxed), or
   in the app bundle for `std:*` (trusted and precompiled).
 - **Which std components follow the plot** in plan 2 (slider, readout, table), and
-  whether the markup language still has a role beyond being the file format.
+  whether `std/*.xml` component shells stay as tiny pure-Rust fixtures or move to TS
+  `defineComponent` data literals once the legacy XML agent path is deleted.
 - **The scope of generated APIs:** whether `describe` should also expose a
   definition's internal keyed parts (matplotlib-style "artists") for overrides, or
   only its ports.
+
+## 5. Staged for Plan 2 (explicitly out of scope for Plan 1)
+
+Keep Plan 1 focused on passing `BL-8` without scope creep. The following work follows
+immediately once `BL-8` exits:
+
+1. **Legacy XML deletion pass (large net-negative LOC):** retire legacy XML agent mode
+   and delete `manifest.ts` (~857 LOC), `reply.rs` (~440 LOC), `view.rs` XML agent views
+   (~661 LOC), and `<edit>` XML agent parsing in `edit.rs` (~1,201 LOC); settle whether
+   `std/*.xml` shells stay as tiny Rust fixtures or move to TS `defineComponent` data
+   literals.
+2. **Typed protocol codegen & sandboxed `iron_run` worker:** upgrade
+   [`scripts/generate-ui-protocol.py`](../../scripts/generate-ui-protocol.py) (or adopt
+   `ts-rs`/`specta`) so RPC DTOs and `iron.d.ts` facet types are generated from Rust with
+   zero drift, and move `iron_run` off the page main thread (`new AsyncFunction` in
+   `code-tools.ts` currently has `window` access) into an isolated worker.
+3. **First-class MCP server:** promote
+   [`.claude/skills/run-iron/code-bench/mcp-server.ts`](../../.claude/skills/run-iron/code-bench/mcp-server.ts)
+   into a supported Iron feature so external agents (Claude Code, Codex, Antigravity) can
+   drive Iron alongside local files and Python/CAD tools.
+4. **Native Tauri loopback WebSocket transport:** microbenchmark a `TCP_NODELAY` binary
+   loopback WebSocket against Tauri Channels on macOS WKWebView; migrate native
+   `CodeModel` and engine RPC traffic off WKWebView's UI main thread (decommissioning
+   Tauri Channels for engine traffic if faster/lower-jitter).
+5. **Optional narrow TSX A/B test:** only if Round 2 (`BL-8`) shows genuine nesting
+   friction with `ui.stack` / `ui.grid`, run a precompiled TSX vs. `ui.*` A/B on the
+   exact same scene schema.

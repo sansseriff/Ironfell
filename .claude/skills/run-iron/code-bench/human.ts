@@ -206,7 +206,7 @@ export async function humanStep(id: string, arm: Arm, h: PageHost, dir: string, 
       case "t3h2": await clickAndUndo(/optimi[sz]e/i, "Optimize", arm, h, dir, mem, check); break;
       case "t3h3": await animation(arm, h, dir, mem, check); break;
       case "t3h4": await lensDrag(arm, h, dir, mem, check, false); break;
-      case "t4h1": await animation(arm, h, dir, mem, check); await frameRate(arm, h, check); await sliderNudge(/temp|\\bT\\b/i, arm, h, dir, check); break;
+      case "t4h1": await animation(arm, h, dir, mem, check); await frameRate(arm, h, check); await sliderNudge(/temp|^T$|\bT\b/i, arm, h, dir, check); break;
       case "t4h2": await clickOnly(/quench/i, "Quench", arm, h, dir, check); await paint(arm, h, dir, check); break;
       case "t4h3": await clickOnly(/sweep/i, "Sweep", arm, h, dir, check); await Bun.sleep(8000); await h.shot(join(dir, "human-sweep-8s.png")); check("sweep fills its plots", null, "see human-sweep-8s.png"); break;
     }
@@ -561,7 +561,7 @@ async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check:
   const twice = async () => { const a = await look(arm, h, dir); await Bun.sleep(700); const b = await look(arm, h, dir); return a.all !== b.all; };
   let moving = await twice();
   const toggle = async () => arm === "b" ? !!((await ironClickNamed(h, /play|pause|▶/i)) ?? (await ironClickNamed(h, /animat|sweep/i)))
-    : !!(await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label')].find(e => /play|pause|animat|sweep|▶|⏸/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); if (!el) return false; el.click(); return true`));
+    : !!(await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label')].find(e => /\\b(play|pause)\\b|▶|⏸|❚❚|\\banimat|\\bsweep/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); if (!el) return false; el.click(); return true`));
   if (!moving) { if (await toggle()) { await Bun.sleep(500); moving = await twice(); } }
   check("animation plays", moving, moving ? "the study changes over time" : "nothing moves, with or without its play control");
   await h.shot(join(dir, "human-animation.png"));

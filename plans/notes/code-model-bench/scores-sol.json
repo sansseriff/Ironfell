@@ -1,0 +1,303 @@
+{
+  "judge": "sol",
+  "pairs": {
+    "01": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": 3,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "A leader connects the inspection label directly to the via, and the summary distinguishes the tightest via from the global pad-to-pad minimum.",
+          "The exploded stack makes the internal plane visible, but the broad shaded floor draws attention away from the small thermal vias.",
+          "The pitch readout crosses the plot curve."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 5,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The x-ray view makes the ground plane, barrels, mounting holes, and thermal rings easy to distinguish.",
+          "The clearance graph shows thickness references, the rule threshold, and the valid pitch range.",
+          "Two callouts compete for space around the inspected via, and the stack-up notes are small."
+        ]
+      },
+      "preferred": "right",
+      "margin": 3,
+      "reason": "The x-ray view exposes the internal plane and thermal-via geometry at a useful inspection scale. The plot also makes it easy to see how the current pitch compares with the clearance rule."
+    },
+    "02": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 4,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The prescription table gives radius and thickness their own input fields and places EFL and BFL beside them.",
+          "The spot diagram labels its scale and reference circles, and the focal-shift plot distinguishes real-ray, paraxial, and detector positions.",
+          "The wavelength colours are clear in the spot diagram, but the densely drawn ray fans read mostly white."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": 2,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The large bench and spot diagram make the detector position and polychromatic spot pattern easy to find.",
+          "The clustered 3D lens silhouettes are hard to separate at the displayed scale.",
+          "The prescription boxes are presented as drag controls, and the optimization section shows only the current-design RMS."
+        ]
+      },
+      "preferred": "left",
+      "margin": 3,
+      "reason": "The left screen makes typed prescription entry discoverable and puts EFL and BFL within the same working area. Its 3D framing makes the two glass elements and detector much easier to inspect, although neither screen shows an RMS before-and-after result."
+    },
+    "03": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The red copper collision and amber S3 override are easy to distinguish, and the delta explains which variant has more clearance.",
+          "The before-and-after note gives the exact via ID, movement, and reason the clearance stayed flat.",
+          "The detailed row table covers only the 5-row array, and the collision area has several competing marks."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Matching row summaries support direct comparison, and the legend separates the two escape layers.",
+          "The callout groups affected IDs by array and reports the shared before-and-after clearance and its limiting constraint.",
+          "Repeated labels and rings crowd the layouts, and the long ID list takes effort to scan."
+        ]
+      },
+      "preferred": "right",
+      "margin": 1,
+      "reason": "The central table lets readers compare the two arrays row by row, and the callout explains why the move did not change the limiting clearance. The left screen makes its single flagged signal and actual collision easier to locate."
+    },
+    "04": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "A large two-colour lattice, labelled spin key, and long populated time histories make the current state easy to read.",
+          "The slider calls out the exact critical-temperature formula, while the individual plots show current values and window means.",
+          "The Onsager text at the bottom reaches the image edge, and the dashed references would be easier to interpret if labelled in the plots."
+        ]
+      },
+      "right": {
+        "legibility": 5,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Both sliders show their ranges and units, and the critical marker is anchored to the temperature scale.",
+          "The state-specific Pause label and separate sweep, magnetization, energy, and acceptance readouts make the running state easy to read.",
+          "The exact energy reference is labelled in the plot, though the captured histories fill only the newest portion of the window."
+        ]
+      },
+      "preferred": "right",
+      "margin": 1,
+      "reason": "The calibrated sliders, explicit running-state control, and labelled exact-energy line make the right screen easier to interpret at a glance. The left screen offers a longer observed history in the captured state."
+    },
+    "05": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The bench gives the surface handles and detector room, and the prominent RMS number sits beside the spot diagram.",
+          "The spot colours correspond to the wavelength readouts, but the overlaid bench rays are hard to distinguish by wavelength.",
+          "The optimization area describes the two variables and displays the current RMS, with no before-and-after comparison visible."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The focal-shift plot labels the real-ray, paraxial, and detector references, and the spot view distinguishes the RMS and Airy radii.",
+          "A through-focus RMS plot complements the spot diagram and shows each wavelength's response to defocus.",
+          "The ray fan reads almost white at the captured settings, and the optimizer panel shows no before-and-after values."
+        ]
+      },
+      "preferred": "right",
+      "margin": 2,
+      "reason": "The linked focal-shift, spot, and through-focus readouts offer a clearer account of the imaging behaviour around the detector. Both screenshots leave the requested RMS comparison unshown."
+    },
+    "06": {
+      "left": {
+        "legibility": 5,
+        "colour_semantics": 5,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The red global minimum, red collision marks, and highlighted table cell show the same failure at three useful levels.",
+          "The row and signal tables are easy to scan, and the dashed ghosts give context for removed vias and the displaced ground via.",
+          "The removed-via markers depend on the reader inferring what the dashed circles mean."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 3,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The two removed vias are explicitly labelled, and the override count and dashed ground-via outline make the retained override apparent.",
+          "The constraint breakdown and selected-via plot explain why the nominal clearance plateaus as Y changes.",
+          "Repeated per-via labels add noise, and the selected-via plot legend runs below the captured viewport."
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "The left screen makes the copper failure easy to locate and keeps the requested row table compact and readable. The right screen gives more diagnostic detail, but the selected-via legend is cut off in the screenshot."
+    },
+    "07": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": 2,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Play/Pause is next to the field-angle controls, and the current field is repeated in the spot-diagram title.",
+          "The 3D inset shows coloured rays and a detector, but the narrow, dark lens profiles merge and occupy little of the panel.",
+          "A separate sweep-mode control makes the playback state less obvious, and optimization shows only the current RMS."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 4,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The orbit view shows two distinct transparent lenses and a gridded detector, with view presets and a transmitted-ray count.",
+          "The ±5° sweep button states its range, and the detector-hold setting is visible beside it.",
+          "The 3D ray bundle reads largely white, and the captured optimizer panel has no before-and-after result."
+        ]
+      },
+      "preferred": "right",
+      "margin": 3,
+      "reason": "The 3D panel makes both glass elements, the beam, and the detector readable together. The labelled sweep range and the detector-hold setting also make it easier to tell what playback will vary."
+    },
+    "08": {
+      "left": {
+        "legibility": 5,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": 5,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The top view marks the limiting pad pair and shows dimension lines for pitch and total pin span.",
+          "The larger x-ray view keeps the housing, slab, pads, and pin alignment legible together.",
+          "The plot shows the current pitch, the rule threshold, and the passing pitch range, with the limiting clearance repeated in the header."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": 3,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The pad-pair clearance is easy to find in the summary and is marked directly on the board.",
+          "The raised housing separates the components, but the small, nearly head-on model makes hole detail difficult to inspect.",
+          "The green pitch annotation intersects the plotted curve."
+        ]
+      },
+      "preferred": "left",
+      "margin": 3,
+      "reason": "The larger oblique model shows how the housing, pins, and PCB fit together. Dimension lines and the design-rule annotation let readers connect the geometry to the clearance result without hunting for values."
+    },
+    "09": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The measured sweep curves use point marks and show both maxima at T = 2.30 alongside the theoretical critical marker.",
+          "The quenched temperature, brush state, and populated time histories are visible together.",
+          "The brush hint describes the active brush without advertising Shift, and the bottom reference text reaches the viewport edge."
+        ]
+      },
+      "right": {
+        "legibility": 5,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The painting hint explicitly describes both drag modifiers, and the quench button gives its target temperature.",
+          "The sweep panel exposes 21 temperatures, the equilibration and measurement counts, and the theoretical specific-heat curve.",
+          "The captured sweep plots have no measured points, leaving the susceptibility peak unseen."
+        ]
+      },
+      "preferred": "left",
+      "margin": 1,
+      "reason": "The left screen shows the main scientific payoff of the extension, with measured peaks close to the marked critical temperature in both sweep plots. The right screen presents the controls and sweep setup more clearly but was captured before its measured curves appeared."
+    }
+  },
+  "overall": "The strongest screens link a prominent result to its location in the geometry or to a physical reference on a plot. Colour is most useful when one rule carries across the diagram, legend, and readout, as with the BGA clearance violations and the optical spot wavelengths. In 3D, useful object scale and a view that separates nearby parts matter more than floor shading or scene contrast. The visible shortcomings are largely in framing, labelling, and information density, and the screenshots offer too little evidence to attribute them to toolkit restrictions."
+}

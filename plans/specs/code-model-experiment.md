@@ -551,4 +551,20 @@ Those are the checks Arm A failed or hand-rolled. Iron should keep the code mode
 5. Declared model state (`state` persisted per model, reset by inputs), replacing the `globalThis` workaround.
 6. Idempotent `create*` by name, so a re-run turn replaces controls instead of stacking duplicates. Redline cleanup should be part of `humanDelta`.
 
+**Blind visual judging (added 2026-12-08)**
+([`notes/code-model-bench/visual-judging.md`](../notes/code-model-bench/visual-judging.md)).
+Two judges, Opus 5.5 and Sol 6.2 at high effort, scored nine pairs blind.
+
+- **Content was the same.** Requests visible: 4.56/5 for each arm.
+- **Presentation went to HTML.** It was preferred in 6/9 (Opus) and 7/9 (Sol) pairs.
+  Iron trailed on finish, explanatory value and 3D, and won the BGA figures for
+  restraint.
+- **Plots were hand-drawn.** The code-mode SDK had no plot helper: the brief's
+  `tx.createPlot` wasn't built. So Arm B's plots were all hand-drawn, a quarter to a
+  third of its code, with colliding axis text the judges marked down. That is a
+  confound against Iron on Tasks 3 and 4.
+
+The fixes and the work that follows are the bitter-lesson crusade, starting with
+[`bitter-lesson/plan-1.md`](../bitter-lesson/plan-1.md).
+
 These are n = 1 per task and arm, with one model; turn-level costs varied by up to 2× between attempts. Treat ratios within about ±20% as ties.

@@ -24,7 +24,33 @@ which plans are historical. Where plans disagree, that index decides.
   forcing ephemeral previews/solver state/continuous time into one storage substrate,
   or adding hardening passes of 1,000+ lines — **stop immediately and check in with
   the user** before writing more code (see
-  `plans/notes/postmortem-universal-patch-algebra.md`).
+  `plans/notes/postmortem-universal-patch-algebra.md`). Bitter-lesson crusade plans
+  (`BL-*`, below) are the exception: they rewrite and delete on purpose, so each item
+  carries its own net-line budget and deletes what it replaces in the same change.
+  Check in when an item exceeds its budget, or when it adds a parallel mechanism
+  without deleting the old one.
+
+## The bitter-lesson crusade
+
+Iron is being reworked so it stops competing with the model on what the model does
+well, and owns what the model on its own keeps failing at. That means identity, undo,
+overrides, reversible drags, typed ports, contexts, linked views and a growing
+library. Algorithms move into code (JS code models and component kernels). Start
+at [`plans/bitter-lesson/README.md`](plans/bitter-lesson/README.md): the thesis, the
+method (red-team against plain HTML with `benchmark-code-model.ts`, fix by deletion,
+exit by re-running), and the plans in order. Plan 1 is
+[`plans/bitter-lesson/plan-1.md`](plans/bitter-lesson/plan-1.md).
+
+- **Formula or code.** Use a formula only when a person's drag must reverse through
+  it, when it must follow the cursor in the same frame, or when it is wiring, a theme
+  token, an animation curve or a machine pose. Anything that is an algorithm is code:
+  loops, searches, fits, layout, scales, ticks, path generation, statistics and
+  solvers.
+- **Never add** a floor function or XML machinery whose job is to avoid code. When
+  you find one, list it for the next crusade plan.
+- **A component's interface stays ports, contexts and slots** (typed document data),
+  whatever implements it. Code is how a component is implemented, never how it is
+  used.
 
 ## Breaking changes are welcome
 

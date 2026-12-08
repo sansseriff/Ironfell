@@ -24,6 +24,13 @@ Rust builds and Rust tests (`build.sh`, `cargo build`, `cargo test`), however lo
 run without asking unless the user's first message asks for confirmations; check in
 before other steps over a minute (AGENTS.md, "Start here").
 
+Bitter-lesson crusade: Iron owns the boundary (undo, overrides, ports, contexts,
+linked views, the library) and code owns the algorithms. Use a formula only for
+reversible drags, same-frame tracking or wiring. Never add a floor function whose
+job is to avoid code. Crusade plans (`plans/bitter-lesson/`, `BL-*`) delete what they
+replace and carry their own budgets instead of the 1,500-line breaker (AGENTS.md,
+"The bitter-lesson crusade").
+
 Council: two members only, the latest Claude Opus and the latest GPT Sol, at high
 effort. Don't require a third provider (AGENTS.md, "Council review").
 

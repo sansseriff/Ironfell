@@ -35,20 +35,33 @@ pub struct Request {
     /// Names this request among the node's: answer with it.
     pub seq: u64,
     pub model: String,
+    /// A code model's program (`code:js`): the host runs it on `input`.
+    /// Empty for a Model named by a URL.
+    pub source: String,
     pub input: Value,
+}
+
+/// What a request asks: the model, its source, its input.
+type Ask = (String, String, Value);
+
+/// A code model (`code:…`) runs in the host's sandbox, cheaply and often:
+/// it is always wanted, since its scene is drawn whether or not a binding
+/// reads its value.
+pub fn is_code(model: &str) -> bool {
+    model.starts_with("code:")
 }
 
 #[derive(Clone, Default)]
 struct State {
     /// The model and input last seen, and when they last changed.
-    seen: Option<(String, Value)>,
+    seen: Option<Ask>,
     changed_at: f64,
     /// What the newest request asked.
-    asked: Option<(String, Value)>,
+    asked: Option<Ask>,
     pending: Option<u64>,
     value: Option<Value>,
     /// What `value` answers.
-    answers: Option<(String, Value)>,
+    answers: Option<Ask>,
     error: Option<String>,
     /// A request is out, or one will go once the input rests.
     waiting: bool,
@@ -90,9 +103,11 @@ impl Queries {
             }
             let st = self.states.entry(n).or_default();
             let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            let wanted = |n: NodeId| wanted(n) || is_code(&model);
             // A failed input asks nothing: the query keeps what it has.
             if let Some(input) = read(leaf(n, "input")) {
-                let now_seen = Some((model, input));
+                let now_seen = Some((model.clone(), source, input));
                 if st.seen != now_seen {
                     st.seen = now_seen;
                     st.changed_at = now;
@@ -100,7 +115,7 @@ impl Queries {
             }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
             let rested = st.asked.is_none() || now - st.changed_at >= debounce;
-            if let Some((model, input)) = &st.seen
+            if let Some((model, source, input)) = &st.seen
                 && !model.is_empty()
                 && st.asked != st.seen
                 && rested
@@ -109,9 +124,9 @@ impl Queries {
                 self.seq += 1;
                 st.pending = Some(self.seq);
                 st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model: model.clone(), input: input.clone() });
+                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone() });
             }
-            st.waiting = st.pending.is_some() || (st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, _)| !m.is_empty()) && wanted(n));
+            st.waiting = st.pending.is_some() || (st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted(n));
             if st.waiting {
                 self.waiting.insert(n);
             } else {
@@ -152,8 +167,8 @@ impl Queries {
     }
 
     /// The leaves a query is visited again when they change.
-    pub fn input_leaves(n: NodeId) -> [Leaf; 4] {
-        ["model", "input", "debounce", "initial"].map(|f| leaf(n, f))
+    pub fn input_leaves(n: NodeId) -> [Leaf; 5] {
+        ["model", "source", "input", "debounce", "initial"].map(|f| leaf(n, f))
     }
 
     /// Forget one deleted query node in O(1), returning any leaves it

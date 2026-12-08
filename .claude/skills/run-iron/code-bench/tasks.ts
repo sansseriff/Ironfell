@@ -1,0 +1,31 @@
+/**
+ * The benchmark's task scripts (plans/specs/code-model-experiment.md §4.3,
+ * §4.4): the same prompts for both arms, interleaved with human steps
+ * (human.ts) that act on each arm's page between turns.
+ */
+export type Step = { kind: "prompt"; text: string } | { kind: "human"; id: string };
+
+export const TASKS: Record<string, Step[]> = {
+  task1: [
+    { kind: "prompt", text: "Build an interactive 2D BGA fanout study for a 5-row staggered pad array (pitch = 1.30 mm, pad diameter = 0.50 mm, via diameter = 0.30 mm, via drill = 0.15 mm). Place ground vias and signal escape vias with routing traces to the bottom edge. Write an optimizer that automatically places each signal via's Y position to maximize minimum copper-to-copper clearance from adjacent pads and traces. Expose live controls for pitch (0.8–1.8 mm) and via diameter (0.20–0.45 mm), display the global minimum clearance in mm, and color any clearance under 0.10 mm in red. Let me drag any signal via vertically with a snap-to-optimal detent." },
+    { kind: "human", id: "t1h1" },
+    { kind: "prompt", text: "Make ground vias draggable vertically too (keeping manual offsets when I change pitch), and add a clean per-row clearance readout table beside the diagram showing row index, signal via Y, and minimum clearance." },
+    { kind: "human", id: "t1h2" },
+    { kind: "prompt", text: "Remove the two vias I marked with red X's, keep my manual ground-via offset, and add a 'Reset Overrides' button/toggle that clears all manual via drags back to optimal." },
+    { kind: "human", id: "t1h3" },
+    { kind: "prompt", text: "Add a 7-row BGA variant right next to the 5-row figure, driven by the exact same pitch and via-diameter sliders, and show a live delta readout comparing 5-row vs 7-row minimum clearance." },
+    { kind: "prompt", text: "Find every signal via across both the 5-row and 7-row figures whose clearance is below 0.15 mm, highlight them with a dashed amber halo, shift them by +0.05 mm in Y as a manual override, and add a callout note listing their exact IDs and before/after clearances." },
+  ],
+  task2: [
+    { kind: "prompt", text: "Build a parametric PCB-to-connector breakout study with shared parameters: `pitch` (0.8–2.0 mm), `boardThickness` (0.8–2.4 mm), and `pinCount` (4–12). Show three linked views simultaneously: (1) a 2D interactive top-down pad/via layout with draggable via offset handles, (2) a 3D view showing the PCB slab, plated through-hole cylinders, and connector housing extruded from the exact same parameters, and (3) a live 2D plot of minimum clearance vs. pitch across 0.8–2.0 mm with a vertical marker at the current pitch." },
+    { kind: "human", id: "t2h1" },
+    { kind: "prompt", text: "Add an inspection label on the 2D view pointing to the tightest via, increase `boardThickness` to 1.8 mm, and add a second stacked ground plane layer in the 3D view at mid-thickness." },
+    { kind: "prompt", text: "Add a thermal-via ring around the connector mounting holes in both 2D and 3D without disturbing any existing manual overrides, labels, or slider positions." },
+    { kind: "human", id: "t2h3" },
+  ],
+  // A two-turn smoke of the harness itself (cheap).
+  smoke: [
+    { kind: "prompt", text: "Draw a row of five draggable circles (drag vertically) with a slider for their spacing (10–80 px) and a readout of the average circle height." },
+    { kind: "human", id: "smoke" },
+  ],
+};

@@ -3709,6 +3709,12 @@ fn as_leaf_kind(leaf: Leaf, v: Value) -> Result<Value, crate::expr::EvalError> {
         // choice on a text leaf is its word.
         Value::Str(text) if leaf.path.kind() == crate::value::ValueKind::Enum => Ok(Value::Enum(text)),
         Value::Enum(text) if leaf.path.kind() == crate::value::ValueKind::Str => Ok(Value::Str(text)),
+        // `#rrggbb[aa]` on a colour leaf is that colour (a code model's
+        // scene says its colours in text).
+        Value::Str(text) if leaf.path.kind() == crate::value::ValueKind::Color => crate::compose::hex_color(&text).ok_or_else(|| crate::expr::EvalError::Type(format!("\"{text}\" is not a #rrggbb colour"))),
+        // Three numbers on a vector leaf are that vector (a code model's
+        // scene gives 3D poses as arrays).
+        Value::Series { data, .. } if leaf.path.kind() == crate::value::ValueKind::Vec3 && data.len() == 3 => Ok(Value::Vec3([data[0], data[1], data[2]])),
         v => Ok(v),
     }
 }

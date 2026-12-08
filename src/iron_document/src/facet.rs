@@ -568,8 +568,13 @@ facets! {
     /// again. The store publishes `status`, `value` (`initial` until the
     /// first answer), `error`, and `stale`: the value answers older
     /// input. Asked only while something reads it.
+    ///
+    /// A code model (`model` `code:js`) carries its program in `source`:
+    /// the host runs it in a sandbox on `input`, and its answer's `scene`
+    /// is drawn by the scene group that reads it (`code_model` nodes).
     Query / "query" => Query {
         model: Str = Value::Str(String::new()),
+        source: Str = Value::Str(String::new()),
         input: Any = Value::Number(f64::NAN),
         debounce: Number = Value::Number(0.2),
         initial: Any = Value::Number(f64::NAN),

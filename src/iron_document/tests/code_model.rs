@@ -1,0 +1,82 @@
+//! Code models (plans/specs/code-model-experiment.md): a query whose Model
+//! is a program the host runs, its scene drawn by a repeat group reading its
+//! value, and a scene item's drag written into an overrides record.
+
+use iron_document::*;
+
+fn edit(store: &mut Store, xml: &str) -> Result<(), String> {
+    let (tx, _) = iron_document::edit::transaction(store, xml, "test", Actor::Human)?;
+    store.apply(tx).map(|_| ()).map_err(|e| e.iter().map(|x| x.message.clone()).collect::<Vec<_>>().join("; "))
+}
+
+fn named(store: &Store, name: &str) -> NodeId {
+    let v = store.view(&ViewQuery { connections: Vec::new(), relation: ViewRelation::Tree, scope: None, fidelity: Fidelity::Full, depth: None, expand: vec![], omit_defaults: false }).unwrap();
+    let at = v.find(&format!("name=\"{name}\"")).unwrap_or_else(|| panic!("no {name} in {v}"));
+    let open = v[..at].rfind('<').unwrap();
+    v[open..at][v[open..at].find("id=\"").unwrap() + 4..].split('"').next().unwrap().parse().unwrap()
+}
+
+fn path(p: &str) -> LeafPath {
+    p.parse().unwrap()
+}
+
+/// The structure the agent SDK's `createCodeModel` writes (src-ui/model/code-tools.ts).
+const SCENE: &str = r##"<edit>
+  <composition id="$c" name="C" dims="2d"/>
+  <let in="$c" id="$p" name="pitch" value="1.3"/>
+  <let in="$c" id="$ov" name="overrides" value="0"/>
+  <code_model in="$c" id="$m" name="solver" model="code:js" source="run()" debounce="0" input="{= record(pitch: $p, overrides: $ov)}"/>
+  <group in="$c" id="$s" name="solver scene" repeat.each="{= get($m, 'scene', list())}" repeat.max="5000" context.name="iron:scene">
+    <path name="shape" d="{= $s.repeat.item.d}" x="{= $s.repeat.item.x}" y="{= $s.repeat.item.y}" fill.color="{= $s.repeat.item.fill}" stroke.color="{= $s.repeat.item.stroke}" stroke.width="{= $s.repeat.item.sw}"/>
+  </group>
+</edit>"##;
+
+#[test]
+fn a_code_model_asks_its_host_with_its_source_and_draws_its_scene() {
+    let mut store = Store::new();
+    edit(&mut store, r#"<edit><context name="iron:scene"><rule match="self" affords.select="through"/><rule match="children" affords.select="through"/></context></edit>"#).unwrap();
+    edit(&mut store, SCENE).unwrap();
+    let m = named(&store, "solver");
+    let s = named(&store, "solver scene");
+    let ov = named(&store, "overrides");
+    // Nothing reads the code model's value but the scene: it asks anyway.
+    let due = store.advance_queries(0.0);
+    assert_eq!(due.len(), 1, "a code model is always wanted");
+    assert_eq!((due[0].model.as_str(), due[0].source.as_str()), ("code:js", "run()"));
+    assert_eq!(query::to_plain(&due[0].input)["pitch"], serde_json::json!(1.3));
+    let answer = serde_json::json!({ "data": { "min": 0.1 }, "scene": [
+        { "id": "a", "x": 10.0, "y": 20.0, "d": "M -5 0 A 5 5 0 1 0 5 0 A 5 5 0 1 0 -5 0 Z", "fill": "#ff0000", "stroke": "#00000000", "sw": 1.0,
+          "drag": { "input": "overrides", "key": "a", "fy": "y", "vy": 2.0, "scale": 0.1, "snapy": [3.0] } },
+        { "id": "b", "x": 40.0, "y": 20.0, "d": "M 0 0 L 10 0", "fill": "#00000000", "stroke": "#0000ff", "sw": 2.0 },
+    ]});
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&answer))));
+    store.advance_queries(0.1);
+    let kids: Vec<NodeId> = store.tree().children(s).iter().copied().filter(|k| k.is_expanded()).collect();
+    assert_eq!(kids.len(), 2, "one item per scene entry: {kids:?}");
+    let a = store.tree().children(kids[0])[0];
+    assert_eq!(store.resolved(a, path("transform2d.y")), Some(Value::Number(20.0)));
+    assert_eq!(store.resolved(a, path("fill.color")), Some(Value::Color([1.0, 0.0, 0.0, 1.0])));
+    // Its drag writes the overrides record: y px 20 -> 30 is +10 px, +1 in field units.
+    assert!(matches!(store.handle(a, path("transform2d.y")), Handle::Entry(_)), "{:?}", store.handle(a, path("transform2d.y")));
+    assert!(store.handle(a, path("transform2d.x")).is_locked(), "dragged along y only");
+    let b = store.tree().children(kids[1])[0];
+    assert!(store.handle(b, path("transform2d.y")).is_locked(), "an item with no drag is bound");
+    store.begin_gesture(&[a]);
+    store.preview_target(a, path("transform2d.y"), Value::Number(30.0)).unwrap();
+    let rec = store.resolved(ov, path("let.value")).unwrap();
+    assert_eq!(rec.field("a").and_then(|e| e.field("y")), Some(&Value::Number(3.0)));
+    // Near a detent it snaps: 2 + 0.8 = 2.8 is within 6 px (0.6) of 3.
+    store.preview_target(a, path("transform2d.y"), Value::Number(28.0)).unwrap();
+    assert_eq!(store.resolved(ov, path("let.value")).unwrap().field("a").and_then(|e| e.field("y")), Some(&Value::Number(3.0)));
+    store.preview_target(a, path("transform2d.y"), Value::Number(50.0)).unwrap();
+    assert_eq!(store.resolved(ov, path("let.value")).unwrap().field("a").and_then(|e| e.field("y")), Some(&Value::Number(5.0)));
+    // The input changed: the code model asks again, at once (debounce 0).
+    let again = store.advance_queries(0.2);
+    assert_eq!(again.len(), 1);
+    assert_eq!(query::to_plain(&again[0].input)["overrides"], serde_json::json!({ "a": { "y": 5.0 } }));
+    let before = store.history().past().len();
+    store.commit_gesture("drag a", Actor::Human, 0).unwrap().unwrap();
+    assert_eq!(store.history().past().len(), before + 1, "one undo step");
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(store.resolved(ov, path("let.value")), Some(Value::Number(0.0)));
+}

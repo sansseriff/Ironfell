@@ -69,7 +69,7 @@ pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<cr
         store.bypass_change_detection().0.advance(time.elapsed_secs_f64())
     };
     if !out.queries.is_empty() {
-        let requests = out.queries.into_iter().map(|r| crate::host_events::QueryRequest { node: r.node.to_string(), seq: r.seq, model: r.model, input: iron_document::query::to_plain(&r.input) }).collect();
+        let requests = out.queries.into_iter().map(|r| crate::host_events::QueryRequest { node: r.node.to_string(), seq: r.seq, model: r.model, source: r.source, input: iron_document::query::to_plain(&r.input) }).collect();
         events.push(crate::host_events::EngineEvent::Queries { requests });
     }
     if out.changed {

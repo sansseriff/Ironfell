@@ -60,6 +60,7 @@ import { MODEL_ASK_TIMEOUT_MS, STOPPED, type AgentEvent, type AskLive } from '..
 import { discoverLocalAgent } from '../model/local-pairing';
 import { discoverNativeAgent } from '../model/native-pairing';
 import type { ConversationOptions } from '../model/conversation';
+import { makeCodeTools } from '../model/code-tools';
 
 /** Whether this page keeps its document (scopes.md D11). */
 export type Fidelity = 'skeleton' | 'summary' | 'full';
@@ -264,6 +265,17 @@ export class DocumentClient {
       view: (q: ViewQuery) => this.request('documentView', { query: { scope: null, depth: null, ...q } }),
       edit: (xml: string, label?: string) => this.edit(xml, label),
       ask: (instruction: string) => this.ask(instruction),
+      // The agent's code mode (plans/specs/code-model-experiment.md §2.5):
+      // index, run, capture, humanDelta, mark.
+      code: makeCodeTools({
+        edit: (xml, label) => this.edit(xml, label),
+        call: (fn, args) => this.call(fn, args),
+        save: () => this.save(),
+        view: q => this.request('documentView', { query: { scope: null, depth: null, ...q } }),
+        picture: source => this.capturePicture(source),
+        selection: () => [...this.selection],
+        undo: () => this.undo(),
+      }),
       configureAgent: (options: { provider: AgentProvider; endpoint?: string; token?: string; model?: string }) => this.configureAgent(options),
       agentState: () => ({ provider: this.agentProvider, endpoint: this.agentEndpoint, paired: this.agentAutoPaired, connecting: this.agentPairing, hasToken: !!this.agentToken, canAsk: this.canAsk }),
       bench: async (iterations = 20, repeats = 200) =>

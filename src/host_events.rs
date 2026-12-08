@@ -91,6 +91,8 @@ pub struct QueryRequest {
     pub seq: u64,
     /// Which Model: to the web host, a URL to POST `input` to.
     pub model: String,
+    /// A code model's program (`code:js`); empty for a URL.
+    pub source: String,
     pub input: serde_json::Value,
 }
 

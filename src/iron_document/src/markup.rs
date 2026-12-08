@@ -380,7 +380,7 @@ fn resolve_with(text: &str, names: &Names, strict: bool) -> Result<String, Strin
                 out.push_str(match ty.name() {
                     "let" => ".let.value",
                     "trace" => ".trace.out",
-                    "query" => ".query.value",
+                    "query" | "code_model" => ".query.value",
                     "accumulate" => ".accumulate.value",
                     "port_spec" => ".port.signal",
                     "channel" => ".channel.value",

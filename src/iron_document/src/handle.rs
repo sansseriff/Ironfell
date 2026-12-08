@@ -27,8 +27,133 @@ pub enum Handle {
     /// or words bound to a state machine's channel): a value is written to
     /// the source as it is.
     Alias { source: Leaf },
+    /// An item a code model's scene draws, whose `drag` names a field of
+    /// an entry in a record (`source`, a `let`'s value): the drag previews
+    /// the record with that entry's field moved, and the code model draws
+    /// the item where the record says (code-model-experiment.md §2.3).
+    Entry(Box<Entry>),
     /// No handle. The reason is for logs and the inspector.
     Locked(String),
+}
+
+/// A scene item's drag onto one field of one entry of a record, or onto a
+/// number leaf itself when `key` is empty.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub source: Leaf,
+    pub key: String,
+    pub field: String,
+    /// The dragged leaf's value and the field's, as the item was drawn.
+    pub at: f64,
+    pub value: f64,
+    /// Field units per document px.
+    pub scale: f64,
+    pub lo: f64,
+    pub hi: f64,
+    /// Values the field snaps to within `SNAP_PX`.
+    pub snap: Vec<f64>,
+}
+
+/// How near, in document px, a dragged item snaps to one of its detents.
+const SNAP_PX: f64 = 6.0;
+
+impl Entry {
+    /// The record (or number) `source` holds once the item is dragged to `y`.
+    fn write(&self, now: Option<Value>, y: f64) -> Value {
+        let mut v = self.value + (y - self.at) * self.scale;
+        if let Some(s) = self.snap.iter().copied().filter(|s| s.is_finite()).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+            && ((s - v) / self.scale).abs() <= SNAP_PX
+        {
+            v = s;
+        }
+        let v = Value::Number(v.clamp(self.lo, self.hi));
+        if self.key.is_empty() {
+            return v;
+        }
+        let fields = |r: Option<&Value>| -> Vec<(&'static str, Value)> {
+            match r {
+                Some(Value::Record { shape, vals }) => shape.keys().iter().copied().zip(vals.iter().cloned()).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let mut entry: Vec<(&str, Value)> = fields(now.as_ref().and_then(|r| r.field(&self.key)));
+        entry.retain(|(k, _)| *k != self.field);
+        entry.push((&self.field, v));
+        let mut all: Vec<(&str, Value)> = fields(now.as_ref());
+        all.retain(|(k, _)| *k != self.key);
+        all.push((&self.key, Value::record("record", entry)));
+        Value::record("record", all)
+    }
+}
+
+/// A code model's scene item's drag (code-model-experiment.md §2.3): the
+/// dragged node's item (its nearest ancestor holding one, `#scene/~key`)
+/// carries `drag`, a record naming the leaf it writes (`node`, a let, and
+/// `key` in its record) and the field for each axis (`fx`, `fy`).
+fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<Handle> {
+    if leaf.path.facet != crate::facet::FacetKind::Transform2d || !leaf.node.is_expanded() {
+        return None;
+    }
+    let mut n = leaf.node;
+    let item = loop {
+        n = doc.live(n)?.parent?;
+        if doc.has(n, crate::facet::FacetKind::Item) {
+            break reactive.read(doc, Leaf { node: n, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Item, "value").ok()? })?;
+        }
+    };
+    let scene = doc.live(n)?.parent?;
+    let drag = item.field("drag")?;
+    let axis = match leaf.path.field {
+        "x" => "x",
+        "y" => "y",
+        _ => return None,
+    };
+    let num = |k: &str, d: f64| drag.field(k).and_then(Value::as_f64).filter(|v| !v.is_nan()).unwrap_or(d);
+    let field = drag.field(&format!("f{axis}")).and_then(Value::as_str).unwrap_or("");
+    if field.is_empty() {
+        return Some(Handle::Locked(format!("{leaf}: this item is dragged along the other axis only")));
+    }
+    let Some(source) = drag.field("input").and_then(Value::as_str).and_then(|name| input_leaf(doc, reactive, scene, name)) else {
+        return Some(Handle::Locked(format!("{leaf}: its drag names no input of its code model")));
+    };
+    let key = drag.field("key").and_then(Value::as_str).unwrap_or("").to_owned();
+    let snap = match drag.field(&format!("snap{axis}")) {
+        Some(Value::Series { data, .. }) => data.to_vec(),
+        Some(Value::List(items)) => items.iter().filter_map(Value::as_f64).collect(),
+        Some(Value::Number(x)) => vec![*x],
+        _ => Vec::new(),
+    };
+    let at = item.field(axis).and_then(Value::as_f64).unwrap_or(0.0);
+    Some(Handle::Entry(Box::new(Entry {
+        source,
+        key,
+        field: field.to_owned(),
+        at,
+        value: num(&format!("v{axis}"), 0.0),
+        scale: num("scale", 1.0),
+        lo: num(&format!("min{axis}"), f64::NEG_INFINITY),
+        hi: num(&format!("max{axis}"), f64::INFINITY),
+        snap,
+    })))
+}
+
+/// The leaf a code model's input `name` reads, for the scene group `scene`
+/// that draws it: the code model is what the group's `repeat.each` reads,
+/// and its `query.input` is `record(name: #leaf, …)`.
+fn input_leaf(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId, name: &str) -> Option<Leaf> {
+    let each = Leaf { node: scene, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()? };
+    let each = reactive.expr_of(each).or_else(|| doc.leaf(each.node, each.path).and_then(|s| s.expr()))?;
+    let model = each.deps().into_iter().find(|d| d.path.facet == crate::facet::FacetKind::Query)?.node;
+    let input = Leaf { node: model, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Query, "input").ok()? };
+    let input = reactive.expr_of(input).or_else(|| doc.leaf(input.node, input.path).and_then(|s| s.expr()))?;
+    let Expr::Call(f, args) = input else { return None };
+    if f.as_str() != "record" {
+        return None;
+    }
+    args.chunks(2).find_map(|p| match p {
+        [Expr::Lit(Value::Str(k)), Expr::Ref(l)] if k == name => Some(*l),
+        _ => None,
+    })
 }
 
 impl Handle {
@@ -41,6 +166,9 @@ impl Handle {
 /// constant a clip drives is direct: the gesture previews it, and its commit
 /// writes keys by the visible mode (timeline.md §12.2, `Store::commit_gesture`).
 pub fn handle(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Handle {
+    if let Some(h) = scene_drag(doc, reactive, leaf) {
+        return h;
+    }
     let Some(slot) = doc.leaf(leaf.node, leaf.path) else {
         // A leaf of a facet the node may have but lacks (a rect's
         // `corners`): a gesture drives it directly and its commit adds the
@@ -260,6 +388,10 @@ pub fn resolve_target(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, value: Val
             Ok((source, v))
         }
         Handle::Alias { source } => Ok((source, value)),
+        Handle::Entry(e) => {
+            let y = magnitude(&value).ok_or_else(|| format!("{leaf}: a drag takes a number"))?;
+            Ok((e.source, e.write(reactive.read(doc, e.source), y)))
+        }
         Handle::Locked(reason) => Err(reason),
     }
 }

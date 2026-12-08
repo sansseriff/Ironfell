@@ -577,6 +577,13 @@ impl<'a> Resolver<'a> {
             self.apply_inline(&mut v, c, "children");
         }
         self.apply_inline(&mut v, chain[i], "self");
+        // 5. A repeat passed through passes through its items: an item's
+        //    group is the repeat's own structure, not a container anyone
+        //    placed (a code model's scene, code-model-experiment.md §2.3).
+        if chain[i].is_item_scope() && i > 0 && self.values(chain, i - 1).is(Field::SELECT, "through") {
+            let through = FIELDS[Field::SELECT.0 as usize].options.iter().position(|o| *o == "through").expect("an option") as u8;
+            v.slots[Field::SELECT.0 as usize].0 = Val::Choice(through);
+        }
         v
     }
 

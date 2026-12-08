@@ -84,6 +84,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "focus" => { arity(args,1)?; crate::engine_api::document_focus(app,argument::<String>(args,0)?) },
         "selection" => { arity(args,0)?; crate::engine_api::document_selection(app) },
         "version" => { arity(args,0)?; crate::engine_api::document_version(app) },
+        "leaf_json" => { arity(args,2)?; crate::engine_api::document_leaf_json(app,argument::<Vec<String>>(args,0)?,argument::<String>(args,1)?) },
         "inspect" => { arity(args,1)?; crate::engine_api::document_inspect(app,argument::<String>(args,0)?) },
         "connections" => { arity(args,1)?; crate::engine_api::document_connections(app,argument::<String>(args,0)?) },
         "component" => { arity(args,3)?; crate::engine_api::document_component(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<bool>(args,2)?) },

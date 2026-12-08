@@ -1,0 +1,310 @@
+/**
+ * A code model's scene (plans/specs/code-model-experiment.md §2.3): what its
+ * program returns as `scene`, and the flat records Iron draws it from. The
+ * program writes keyed shapes (`ui.circle({ key, cx, cy, r })`, or the same
+ * object literal); `normaliseScene` turns each into one record of a path's
+ * outline (or a text), placed at an anchor, in document px, so one template
+ * (a path and a text, in the scene group's repeat) draws every kind. Groups
+ * are flattened into their children, offset and faded by the group.
+ *
+ * Generic 2D/3D primitives only: nothing here knows any domain.
+ */
+
+export type DragTarget = { input: string; key?: string; field?: string };
+
+export interface Interactive {
+  key: string;
+  name?: string;
+  /** Anything to read back later (iron.query({ hasMeta })), e.g. { net: 'S3', row: 2 }. */
+  meta?: Record<string, unknown>;
+  /** A native drag: Iron previews it live and commits one undo step on release. */
+  drag?: {
+    axis?: 'x' | 'y' | 'xy';
+    /** What the drag writes: ui.override('overrides', key, 'y') or ui.input('pitch'). */
+    drives: DragTarget | { x: DragTarget; y: DragTarget };
+    /** The driven field's current value (per axis for 'xy': { x, y }). Default: the item's position. */
+    value?: number | { x: number; y: number };
+    /** Field units per document px (default 1: the field is in px). */
+    scale?: number;
+    min?: number;
+    max?: number;
+    /** Values the field snaps to when dragged within 6 px of one. */
+    snap?: number[];
+  };
+  /** Not hit by the pointer (a label, a halo). */
+  inert?: boolean;
+}
+
+type Paint = { fill?: string; stroke?: string; strokeWidth?: number; dash?: string; opacity?: number };
+
+export type SceneItem =
+  | ({ kind: 'group'; x?: number; y?: number; opacity?: number; children?: SceneItem[] } & Interactive)
+  | ({ kind: 'rect'; x: number; y: number; w: number; h: number; rx?: number } & Paint & Interactive)
+  | ({ kind: 'circle'; cx: number; cy: number; r: number } & Paint & Interactive)
+  | ({ kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number } & Paint & Interactive)
+  | ({ kind: 'line'; x1: number; y1: number; x2: number; y2: number } & Paint & Interactive)
+  | ({ kind: 'polyline'; points: [number, number][]; closed?: boolean } & Paint & Interactive)
+  | ({ kind: 'path'; d: string; x?: number; y?: number } & Paint & Interactive)
+  | ({ kind: 'text'; x: number; y: number; content: string; size?: number; fill?: string; align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom'; weight?: number; family?: string; opacity?: number } & Interactive)
+  | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number } & Interactive);
+
+/** What the scene group's template reads: one record per drawn item. */
+export interface SceneRecord {
+  id: string;
+  key: string;
+  kind: string;
+  x: number; y: number;
+  d: string;
+  fill: string; stroke: string; sw: number; dash: string; op: number;
+  text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
+  /** 3D: position, rotation (radians), scale, colour, primitive. */
+  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string;
+  drag?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  inert: boolean;
+  /** Bounds in the scene's px: left, top, right, bottom. */
+  bb: [number, number, number, number];
+}
+
+type Make<K extends SceneItem['kind']> = (p: Omit<Extract<SceneItem, { kind: K }>, 'kind'>) => Extract<SceneItem, { kind: K }>;
+const make = <K extends SceneItem['kind']>(kind: K): Make<K> => (p) => ({ kind, ...p }) as Extract<SceneItem, { kind: K }>;
+
+/** The helpers a program gets as its second argument. */
+export const ui = {
+  group: make('group'), rect: make('rect'), circle: make('circle'), ellipse: make('ellipse'), line: make('line'),
+  polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'),
+  /** A drag target: entry `key`'s `field` in the overrides input named `input`. */
+  override: (input: string, key: string, field: string): DragTarget => ({ input, key, field }),
+  /** A drag target: the number input named `input` itself. */
+  input: (input: string): DragTarget => ({ input }),
+  /** Formats a number: fmt(0.1234, 3) is "0.123". */
+  fmt: (x: number, digits = 3) => (Number.isFinite(x) ? x.toFixed(digits) : '–'),
+};
+
+const n = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const r = (x: number) => Math.round(x * 1000) / 1000;
+
+/** CSS-ish colours to `#rrggbbaa`: hex (3, 4, 6, 8 digits), rgb()/rgba(), a few names, 'none'. */
+export function hexColour(c: unknown, fallback = '#00000000'): string {
+  if (typeof c !== 'string' || !c.trim() || c === 'none' || c === 'transparent') return fallback;
+  const s = c.trim().toLowerCase();
+  const named: Record<string, string> = { black: '#000000', white: '#ffffff', red: '#ff0000', green: '#008000', blue: '#0000ff', gray: '#808080', grey: '#808080', orange: '#ffa500', amber: '#ffbf00', yellow: '#ffff00', purple: '#800080', cyan: '#00ffff', magenta: '#ff00ff', teal: '#008080', navy: '#000080', gold: '#ffd700', silver: '#c0c0c0', brown: '#a52a2a', pink: '#ffc0cb', lime: '#00ff00', maroon: '#800000', olive: '#808000', crimson: '#dc143c', coral: '#ff7f50', darkgray: '#a9a9a9', lightgray: '#d3d3d3', dimgray: '#696969' };
+  const h = named[s] ?? s;
+  let m = /^#([0-9a-f]{3,4})$/.exec(h);
+  if (m) return `#${[...m[1]].map((ch) => ch + ch).join('')}${m[1].length === 3 ? 'ff' : ''}`;
+  m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/.exec(h);
+  if (m) return `#${m[1]}${m[2] ?? 'ff'}`;
+  m = /^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+%?))?\s*\)$/.exec(h);
+  if (m) {
+    const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    const b = (x: number) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0');
+    return `#${b(+m[1])}${b(+m[2])}${b(+m[3])}${b(a * 255)}`;
+  }
+  m = /^hsla?\(\s*([\d.]+)(?:deg)?[ ,]+([\d.]+)%[ ,]+([\d.]+)%(?:[ ,/]+([\d.]+%?))?\s*\)$/.exec(h);
+  if (m) {
+    const [H, S, L] = [+m[1] / 360, +m[2] / 100, +m[3] / 100];
+    const q = L < 0.5 ? L * (1 + S) : L + S - L * S, p = 2 * L - q;
+    const t = (x: number) => { x = (x + 1) % 1; return x < 1 / 6 ? p + (q - p) * 6 * x : x < 0.5 ? q : x < 2 / 3 ? p + (q - p) * (2 / 3 - x) * 6 : p; };
+    const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    const b = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0');
+    return `#${b(t(H + 1 / 3))}${b(t(H))}${b(t(H - 1 / 3))}${b(a)}`;
+  }
+  // Any other CSS colour, as a canvas reads it.
+  const parsed = cssColour(s);
+  if (parsed) return parsed;
+  throw new Error(`"${c}" is not a CSS colour`);
+}
+
+let probe: OffscreenCanvasRenderingContext2D | null | undefined;
+function cssColour(c: string): string | null {
+  if (probe === undefined) probe = typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(1, 1).getContext('2d');
+  if (!probe) return null;
+  probe.fillStyle = '#010203';
+  probe.fillStyle = c;
+  const got = String(probe.fillStyle);
+  if (got === '#010203' && c !== '#010203') return null;
+  return got.startsWith('#') ? hexColour(got) : hexColour(got.replace(/^rgba?/, 'rgba'));
+}
+
+/** An item's bounds: its outline's points (control points for curves), or a text's estimated box. */
+function bounds(rec: SceneRecord): [number, number, number, number] {
+  if (rec.kind === 'text') return [rec.tx, rec.ty, r(rec.tx + rec.text.length * rec.size * 0.56), r(rec.ty + rec.size * 1.25)];
+  if (rec.kind === 'mesh3d') return [rec.x, rec.y, rec.x, rec.y];
+  const wh = (rec as any)._wh as [number, number] | undefined;
+  if (wh) { delete (rec as any)._wh; const h = rec.stroke.endsWith('00') ? 0 : rec.sw / 2; return [r(rec.x - h), r(rec.y - h), r(rec.x + wh[0] + h), r(rec.y + wh[1] + h)]; }
+  const k = rec.kind === 'circle' || rec.kind === 'ellipse' ? /A ([\d.]+) ([\d.]+)/.exec(rec.d) : null;
+  if (k) return [r(rec.x - +k[1]), r(rec.y - +k[2]), r(rec.x + +k[1]), r(rec.y + +k[2])];
+  const nums = (rec.d.match(/-?\d*\.?\d+(?:e-?\d+)?/gi) ?? []).map(Number);
+  let [l, t, rr, b] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i + 1 < nums.length; i += 2) { l = Math.min(l, nums[i]); rr = Math.max(rr, nums[i]); t = Math.min(t, nums[i + 1]); b = Math.max(b, nums[i + 1]); }
+  if (!Number.isFinite(l)) return [rec.x, rec.y, rec.x, rec.y];
+  const h = rec.stroke.endsWith('00') ? 0 : rec.sw / 2;
+  return [r(rec.x + l - h), r(rec.y + t - h), r(rec.x + rr + h), r(rec.y + b + h)];
+}
+
+/** Multiply a colour's alpha. */
+function fade(hex: string, k: number): string {
+  if (k >= 1) return hex;
+  const a = parseInt(hex.slice(7, 9), 16);
+  return hex.slice(0, 7) + Math.round(a * Math.max(0, k)).toString(16).padStart(2, '0');
+}
+
+const safeKey = (k: string) => k.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 60) || 'item';
+
+/**
+ * Flatten and normalise a scene. `inputs` are the model's input names, which
+ * a drag may drive (Iron finds the leaf each reads). Throws on a malformed item, so
+ * the code model shows the error rather than drawing half a scene.
+ */
+export function normaliseScene(scene: unknown, inputs: string[]): { scene: SceneRecord[]; warnings: string[] } {
+  const out: SceneRecord[] = [];
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  if (scene === undefined || scene === null) return { scene: out, warnings };
+  if (!Array.isArray(scene)) throw new Error('scene must be an array of items');
+  const target = (t: DragTarget | undefined, where: string) => {
+    if (!t || typeof t !== 'object' || typeof t.input !== 'string') throw new Error(`${where}: drag.drives must be ui.override(input, key, field) or ui.input(name)`);
+    if (!inputs.includes(t.input)) throw new Error(`${where}: drag.drives names input "${t.input}", which is not one of this model's inputs (${inputs.join(', ') || 'none'})`);
+    return { input: t.input, key: t.key ?? '', field: t.field ?? (t.key ? 'v' : 'value') };
+  };
+  const walk = (items: unknown[], ox: number, oy: number, op: number, prefix: string) => {
+    for (const raw of items) {
+      if (raw === null || raw === undefined || raw === false) continue;
+      const it = raw as SceneItem & Record<string, unknown>;
+      if (typeof it !== 'object' || typeof it.kind !== 'string') throw new Error(`scene item ${JSON.stringify(raw)?.slice(0, 80)} has no kind`);
+      const key = it.key === undefined || it.key === null ? '' : String(it.key);
+      if (!key) throw new Error(`a ${it.kind} has no key: every scene item needs a stable, unique key`);
+      const full = prefix ? `${prefix}/${key}` : key;
+      const where = `${it.kind} "${full}"`;
+      if (it.kind === 'group') {
+        walk((it as any).children ?? [], ox + n((it as any).x), oy + n((it as any).y), op * n((it as any).opacity, 1), full);
+        continue;
+      }
+      let id = safeKey(full);
+      while (seen.has(id)) {
+        warnings.push(`two scene items share the key "${full}"`);
+        id = `${id}_`;
+      }
+      seen.add(id);
+      const rec: SceneRecord = { id, key: full, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: !!it.inert, bb: [0, 0, 0, 0] };
+      const paint = (defFill: string, defStroke: string) => {
+        const p = it as Paint;
+        rec.fill = hexColour(p.fill, defFill);
+        rec.stroke = hexColour(p.stroke, defStroke);
+        rec.sw = n(p.strokeWidth, 1);
+        rec.dash = typeof p.dash === 'string' ? p.dash.replace(/,/g, ' ') : Array.isArray(p.dash) ? (p.dash as number[]).join(' ') : '';
+      };
+      const num = (k: string) => {
+        const v = (it as any)[k];
+        if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${where}: ${k} must be a finite number, got ${JSON.stringify(v)}`);
+        return v;
+      };
+      switch (it.kind) {
+        case 'circle': {
+          const R = Math.abs(num('r'));
+          rec.x = num('cx'); rec.y = num('cy');
+          rec.d = `M ${-R} 0 A ${R} ${R} 0 1 0 ${R} 0 A ${R} ${R} 0 1 0 ${-R} 0 Z`;
+          paint('#000000ff', '#00000000');
+          break;
+        }
+        case 'ellipse': {
+          const a = Math.abs(num('rx')), b = Math.abs(num('ry'));
+          rec.x = num('cx'); rec.y = num('cy');
+          rec.d = `M ${-a} 0 A ${a} ${b} 0 1 0 ${a} 0 A ${a} ${b} 0 1 0 ${-a} 0 Z`;
+          paint('#000000ff', '#00000000');
+          break;
+        }
+        case 'rect': {
+          let w = num('w'), h = num('h'), x = num('x'), y = num('y');
+          if (w < 0) { x += w; w = -w; }
+          if (h < 0) { y += h; h = -h; }
+          const k = Math.min(n((it as any).rx), w / 2, h / 2);
+          rec.x = x; rec.y = y;
+          (rec as any)._wh = [w, h];
+          rec.d = k > 0
+            ? `M ${k} 0 H ${w - k} A ${k} ${k} 0 0 1 ${w} ${k} V ${h - k} A ${k} ${k} 0 0 1 ${w - k} ${h} H ${k} A ${k} ${k} 0 0 1 0 ${h - k} V ${k} A ${k} ${k} 0 0 1 ${k} 0 Z`
+            : `M 0 0 H ${w} V ${h} H 0 Z`;
+          paint('#000000ff', '#00000000');
+          break;
+        }
+        case 'line': {
+          rec.x = num('x1'); rec.y = num('y1');
+          rec.d = `M 0 0 L ${r(num('x2') - rec.x)} ${r(num('y2') - rec.y)}`;
+          paint('#00000000', '#000000ff');
+          break;
+        }
+        case 'polyline': {
+          const pts = (it as any).points as [number, number][];
+          if (!Array.isArray(pts) || pts.length < 2) throw new Error(`${where}: points must hold at least two [x, y] pairs`);
+          rec.x = n(pts[0][0]); rec.y = n(pts[0][1]);
+          rec.d = pts.map(([x, y], i) => `${i ? 'L' : 'M'} ${r(n(x) - rec.x)} ${r(n(y) - rec.y)}`).join(' ') + ((it as any).closed ? ' Z' : '');
+          paint((it as any).closed ? '#000000ff' : '#00000000', (it as any).closed ? '#00000000' : '#000000ff');
+          break;
+        }
+        case 'path': {
+          if (typeof (it as any).d !== 'string') throw new Error(`${where}: d must be SVG path data`);
+          rec.x = n((it as any).x); rec.y = n((it as any).y);
+          rec.d = (it as any).d;
+          paint('#000000ff', '#00000000');
+          break;
+        }
+        case 'text': {
+          const t = it as Extract<SceneItem, { kind: 'text' }>;
+          rec.x = num('x'); rec.y = num('y');
+          rec.text = String(t.content ?? '');
+          rec.size = n(t.size, 14);
+          rec.weight = n(t.weight, 400);
+          rec.family = typeof t.family === 'string' ? t.family : 'Inter';
+          rec.tcolor = hexColour(t.fill, '#111111ff');
+          // Iron places a text by its top left; estimate the width for an anchor.
+          const w = rec.text.length * rec.size * 0.56;
+          rec.tx = rec.x - (t.align === 'center' ? w / 2 : t.align === 'right' ? w : 0);
+          const base = t.baseline ?? 'alphabetic';
+          rec.ty = rec.y - (base === 'top' ? 0 : base === 'middle' ? rec.size * 0.62 : base === 'bottom' ? rec.size * 1.22 : rec.size * 0.95);
+          rec.inert = it.inert ?? !it.drag;
+          break;
+        }
+        case 'mesh3d': {
+          const m = it as Extract<SceneItem, { kind: 'mesh3d' }>;
+          const v3 = (v: unknown, d: number): [number, number, number] => (Array.isArray(v) ? [n(v[0], d), n(v[1], d), n(v[2], d)] : [d, d, d]);
+          if (!['box', 'cylinder', 'sphere', 'plane'].includes(m.shape)) throw new Error(`${where}: shape must be box, cylinder, sphere or plane`);
+          rec.shape = m.shape === 'box' || m.shape === 'plane' ? 'cube' : m.shape;
+          rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
+          if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];
+          rec.fill = hexColour(m.color, '#b0b0b0ff');
+          rec.x = rec.p3[0]; rec.y = rec.p3[1];
+          break;
+        }
+        default:
+          throw new Error(`${where}: unknown kind (circle, ellipse, rect, line, polyline, path, text, group, mesh3d)`);
+      }
+      rec.x = r(rec.x + ox); rec.y = r(rec.y + oy); rec.tx = r(rec.tx + ox); rec.ty = r(rec.ty + oy);
+      rec.bb = bounds(rec);
+      rec.fill = fade(rec.fill, op); rec.stroke = fade(rec.stroke, op); rec.tcolor = fade(rec.tcolor, op);
+      if (it.meta !== undefined) rec.meta = it.meta;
+      if (it.name) (rec as any).name = it.name;
+      if (it.drag) {
+        const g = it.drag;
+        const axis = g.axis ?? (g.drives && 'x' in (g.drives as object) && 'y' in (g.drives as object) ? 'xy' : 'y');
+        const both = axis === 'xy';
+        const dx = both ? (g.drives as { x: DragTarget }).x : axis === 'x' ? (g.drives as DragTarget) : undefined;
+        const dy = both ? (g.drives as { y: DragTarget }).y : axis === 'y' ? (g.drives as DragTarget) : undefined;
+        const tx = dx && target(dx, where), ty = dy && target(dy, where);
+        if (tx && ty && (tx.input !== ty.input || tx.key !== ty.key)) throw new Error(`${where}: an 'xy' drag drives two fields of one entry`);
+        const t = tx ?? ty!;
+        const val = (a: 'x' | 'y') => (typeof g.value === 'number' ? g.value : g.value && typeof g.value === 'object' ? n(g.value[a], a === 'x' ? rec.x : rec.y) : a === 'x' ? rec.x : rec.y);
+        rec.drag = {
+          input: t.input, key: t.key,
+          fx: tx ? tx.field : '', fy: ty ? ty.field : '', vx: val('x'), vy: val('y'), scale: n(g.scale, 1),
+          minx: g.min ?? null, maxx: g.max ?? null, miny: g.min ?? null, maxy: g.max ?? null,
+          snapx: tx ? (g.snap ?? []) : [], snapy: ty ? (g.snap ?? []) : [],
+        };
+        rec.inert = false;
+      }
+      out.push(rec);
+    }
+  };
+  walk(scene, 0, 0, 1, '');
+  if (out.length > 5000) throw new Error(`the scene has ${out.length} items; at most 5000`);
+  return { scene: out, warnings };
+}

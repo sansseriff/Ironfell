@@ -14,6 +14,7 @@ mod authoring;
 mod cells_demo;
 mod clients;
 mod clock;
+mod code_model;
 mod compose;
 mod compositions;
 mod constraints;

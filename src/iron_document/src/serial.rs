@@ -18,7 +18,8 @@ use std::fmt;
 
 /// The format's version. Only this one loads: there are no saved files
 /// from earlier versions to keep (decided 2026-11-02), so a format change
-/// bumps it and drops the old reader rather than migrating. Schema 22
+/// bumps it and drops the old reader rather than migrating. Schema 23
+/// added `query.source` and the `code_model` node (code-model-experiment.md); 22
 /// moved machine states' values into patches (`EN-15`); 21 moved clips into their page's timeline (`EN-20`); 20
 /// added the `blur` and `mask` facets (layer blur, use as mask); 19
 /// added `trace.profile` (the signal fiber); 18
@@ -32,7 +33,7 @@ use std::fmt;
 /// (background, grid); 9 named
 /// the scope in the header (scopes.md §3); 8 packed paths' outlines into
 /// `path.d`; history before that is in git.
-pub const SCHEMA: u64 = 22;
+pub const SCHEMA: u64 = 23;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError(pub String);

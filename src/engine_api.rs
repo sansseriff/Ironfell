@@ -1528,6 +1528,18 @@ pub fn document_connections(app: &mut WorkerApp, node: String) -> String {
     serde_json::to_string(&store.0.inspect(id)).unwrap_or_else(|_| "null".into())
 }
 
+/// One leaf of each of `nodes`, resolved now, as plain JSON (`query::to_plain`;
+/// null where a node or leaf is missing): the agent SDK's reads of parameters
+/// and code models (plans/specs/code-model-experiment.md §2.5).
+pub fn document_leaf_json(app: &mut WorkerApp, nodes: Vec<String>, leaf: String) -> String {
+    let Ok(path) = leaf.parse::<iron_document::LeafPath>() else { return "{}".into() };
+    let ids: Vec<(String, iron_document::NodeId)> = nodes.into_iter().filter_map(|n| n.parse().ok().map(|id| (n, id))).collect();
+    let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return "{}".into() };
+    store.0.pull_nodes(&ids.iter().map(|(_, id)| *id).collect::<Vec<_>>());
+    let out: serde_json::Map<String, serde_json::Value> = ids.into_iter().map(|(n, id)| (n, store.0.resolved(id, path).map_or(serde_json::Value::Null, |v| iron_document::query::to_plain(&v)))).collect();
+    serde_json::Value::Object(out).to_string()
+}
+
 pub fn document_inspect(app: &mut WorkerApp, node: String) -> String {
     use iron_document::Handle;
     let Ok(id) = node.parse::<iron_document::NodeId>() else { return "null".into() };
@@ -1566,6 +1578,7 @@ pub fn document_inspect(app: &mut WorkerApp, node: String) -> String {
                     let (edit, via, why) = match store.0.handle(id, path) {
                         Handle::Direct => ("direct", None, None),
                         Handle::Linear { source, .. } | Handle::Alias { source } => ("via", Some(source.to_string()), None),
+                        Handle::Entry(e) => ("via", Some(e.source.to_string()), None),
                         Handle::Locked(reason) => ("locked", None, Some(reason)),
                     };
                     Some(serde_json::json!({
@@ -1768,6 +1781,7 @@ fn inspect_component(store: &iron_document::Store, id: iron_document::NodeId) ->
                 (Some(src), _) => ("locked", None, Some(format!("driven by its connection ({src})"))),
                 (None, Handle::Direct) => ("direct", None, None),
                 (None, Handle::Linear { source, .. } | Handle::Alias { source }) => ("via", Some(source.to_string()), None),
+                (None, Handle::Entry(e)) => ("via", Some(e.source.to_string()), None),
                 (None, Handle::Locked(reason)) => ("locked", None, Some(reason)),
             };
             Some(serde_json::json!({

@@ -73,6 +73,7 @@ export type DocumentCommand =
   | { op: 'focus'; node: string }
   | { op: 'selection' }
   | { op: 'version' }
+  | { op: 'leaf_json'; nodes: (string)[]; leaf: string }
   | { op: 'inspect'; node: string }
   | { op: 'connections'; node: string }
   | { op: 'component'; node: string; kind: string; add: boolean }
@@ -171,6 +172,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'focus': return { fn: command.op, args: [command.node] };
     case 'selection': return { fn: command.op, args: [] };
     case 'version': return { fn: command.op, args: [] };
+    case 'leaf_json': return { fn: command.op, args: [command.nodes, command.leaf] };
     case 'inspect': return { fn: command.op, args: [command.node] };
     case 'connections': return { fn: command.op, args: [command.node] };
     case 'component': return { fn: command.op, args: [command.node, command.kind, command.add] };
@@ -240,7 +242,7 @@ export type EngineEvent =
   | { ty: 'convertQuestion'; question: unknown }
   | { ty: 'clipboard'; text: string }
   | { ty: 'fonts'; fonts: ({ family: string; file: string })[] }
-  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; input: unknown })[] }
+  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown })[] }
   | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number] }
   | { ty: 'linkDrop'; spec: string; node: string; x: number; y: number }
   | { ty: 'focus'; panel: string; palette: string; keys: string; commands: string }

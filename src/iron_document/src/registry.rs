@@ -309,6 +309,15 @@ static TYPES: &[TypeSpec] = &[
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
+    // A code model (code-model-experiment.md): a query whose Model is the
+    // program in `query.source` (`query.model` `code:js`), run by the host
+    // in a sandbox. Never drawn: its scene is a repeat group reading its value.
+    TypeSpec {
+        name: "code_model",
+        facets: &[(K::Name, false), (K::Query, true)],
+        default_host: Host::Canvas,
+        children: ChildPolicy::None,
+    },
     TypeSpec {
         name: "accumulate",
         facets: &[(K::Name, false), (K::Accumulate, true)],

@@ -103,7 +103,7 @@ export function makeCodeTools(host: CodeHost) {
     const hidden = internals(d);
     const ids = Object.keys(d.nodes);
     const of = (ty: string) => ids.filter((i) => d.nodes[i].ty === ty);
-    const lets = of('let'), sliders = of('slider'), models = of('code_model');
+    const lets = of('let'), sliders = of('slider'), models = of('code_model'), clocks = of('accumulate');
     const [letV, sliderV, modelV, status, error] = await Promise.all([
       leaves(lets, 'let.value'), leaves(sliders, 'slider.value'), leaves(models, 'query.value'), leaves(models, 'query.status'), leaves(models, 'query.error'),
     ]);
@@ -120,11 +120,13 @@ export function makeCodeTools(host: CodeHost) {
         sceneItems: Array.isArray(v?.scene) ? v.scene.length : 0, sourceLines: src.split('\n').length,
       };
     });
-    const known = new Set([...lets, ...sliders, ...models, ...of('composition'), ...hidden]);
+    const known = new Set([...lets, ...sliders, ...models, ...clocks, ...of('composition'), ...hidden]);
     const other = ids.filter((id) => !known.has(id) && compositionOf(d, id) && d.nodes[id].parent && !hidden.has(d.nodes[id].parent!))
       .filter((id) => !['library', 'model', 'palette', 'narrative'].includes(d.nodes[id].ty))
       .map((id) => ({ id, type: d.nodes[id].ty, name: nameOf(d, id) || undefined, parent: d.nodes[id].parent }));
-    return { version: d.version, compositions, params, sliders: sliderInfo, overrides, codeModels, otherNodes: other.slice(0, 60), otherNodesTotal: other.length, selection: host.selection() };
+    const clockV = await leaves(clocks, 'accumulate.value');
+    const clockInfo = clocks.map((id) => ({ id, name: nameOf(d, id), seconds: clockV[id] }));
+    return { version: d.version, compositions, clocks: clockInfo, params, sliders: sliderInfo, overrides, codeModels, otherNodes: other.slice(0, 60), otherNodesTotal: other.length, selection: host.selection() };
   }
 
   async function get(id: string) {
@@ -209,7 +211,8 @@ export function makeCodeTools(host: CodeHost) {
     const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
     if (w <= 0 || h <= 0) return 0;
     const area = (r: number[]) => Math.max(1e-6, (r[2] - r[0]) * (r[3] - r[1]));
-    return (w * h) / Math.min(area(a), area(b));
+    // How much of b (an item) a (a mark) covers; an item far larger than the mark is not what it marks.
+    return area(b) > 4 * area(a) ? 0 : (w * h) / area(b);
   };
 
   async function humanDelta() {
@@ -278,7 +281,8 @@ export function makeCodeTools(host: CodeHost) {
         case 'let': return `${s}${s.startsWith('$') ? '' : '.let.value'}`;
         case 'slider': return `${s}.slider.value`;
         case 'code_model': return `get(${s}${s.startsWith('$') ? '' : '.query.value'}, 'data', 0)`;
-        default: throw new Error(`input ${s} is a ${ty ?? 'missing node'}; inputs are params, overrides, sliders or other code models`);
+        case 'accumulate': return `${s}.accumulate.value`;
+        default: throw new Error(`input ${s} is a ${ty ?? 'missing node'}; inputs are params, overrides, sliders, clocks or other code models`);
       }
     }
     private inputs(inputs: Record<string, NodeRef>) {
@@ -302,6 +306,15 @@ export function makeCodeTools(host: CodeHost) {
     createOverrides(parent: NodeRef, name = 'overrides') {
       const r = this.ref('let');
       this.parts.push(`<let in="${this.id(parent)}" id="${r.alias}"${attrs({ name, value: '{}' })}/>`);
+      return r;
+    }
+    /** A clock: seconds since it was made, advancing while its `playing` param is true (toggle it with a button). */
+    createClock(parent: NodeRef, o: { name: string; playing?: boolean }) {
+      const r = this.ref('accumulate') as Ref & { playing?: Ref };
+      const p = this.ref('let');
+      this.parts.push(`<let in="${this.id(parent)}" id="${p.alias}"${attrs({ name: `${o.name} playing`, value: o.playing ?? true })}/>`);
+      this.parts.push(`<accumulate in="${this.id(parent)}" id="${r.alias}"${attrs({ name: o.name, initial: 0, next: { formula: `${p.alias} ? ${r.alias}.accumulate.value + ${r.alias}.accumulate.dt : ${r.alias}.accumulate.value` } })}/>`);
+      r.playing = p;
       return r;
     }
     createSlider(parent: NodeRef, o: { name: string; label?: string; x: number; y: number; w?: number; min: number; max: number; value: number; step?: number; digits?: number; unit?: string }) {

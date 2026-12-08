@@ -25,6 +25,7 @@ declare const iron: {
 
 interface Index {
   compositions: { id: string; name: string; dims: '2d' | '3d'; children: number }[];
+  clocks: { id: string; name: string; seconds: number }[];
   params: { id: string; name: string; value: unknown }[];
   sliders: { id: string; name: string; value: number; min: number; max: number }[];
   overrides: { id: string; name: string; entries: Record<string, Record<string, number>> }[];
@@ -51,6 +52,8 @@ interface Tx {
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** A native slider at x, y (track w px wide, 20 px tall), with its label above and live value to its right. */
+  /** A clock input for animation: seconds, advancing every frame while clock.playing (a param) is true. */
+  createClock(parent: NodeRef, o: { name: string; playing?: boolean }): Ref & { playing: Ref };
   createSlider(parent: NodeRef, o: { name: string; label?: string; x: number; y: number; w?: number; min: number; max: number; value: number; step?: number; digits?: number; unit?: string }): Ref;
   /** A native button; its click is one undo step. reset clears an overrides record. */
   createButton(parent: NodeRef, o: { label: string; x: number; y: number; w?: number; h?: number;
@@ -76,7 +79,7 @@ interface Tx {
 // source is plain JavaScript (no TypeScript, no imports) defining
 //   function run(inputs, ui) { ...; return { data, scene } }
 // It reruns whenever an input changes (a slider drag, a via drag): keep it a pure
-// function of inputs, under ~50 ms. No DOM, timers or network. inputs holds each
+// function of inputs, under ~50 ms. No DOM, timers or network (animate with a clock input). inputs holds each
 // input's value: a number, text, an overrides record ({} when empty), or another
 // model's data. data: plain JSON others can read (iron.get(id).data, or as an input).
 // scene: keyed items, drawn natively by Iron, in composition px (3D: mesh3d only):

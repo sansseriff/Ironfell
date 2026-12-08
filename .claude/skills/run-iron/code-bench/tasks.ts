@@ -23,6 +23,21 @@ export const TASKS: Record<string, Step[]> = {
     { kind: "prompt", text: "Add a thermal-via ring around the connector mounting holes in both 2D and 3D without disturbing any existing manual overrides, labels, or slider positions." },
     { kind: "human", id: "t2h3" },
   ],
+  // A red-team task chosen to be uncertain for Iron (2026-12-08): heavy numerical
+  // physics (exact ray tracing with dispersion), plus animation, 3D lines and a
+  // typed-in table, where code mode has no special help, beside drags and undo,
+  // where it should.
+  task3: [
+    { kind: "prompt", text: "Build an interactive optical bench for a two-element imaging lens: a collimated input beam (diameter 2–20 mm, field angle 0–5°) passes through two thick spherical lenses (lens 1 of N-BK7, lens 2 of N-SF5; use the Sellmeier equations for their refractive indices) and focuses onto a detector plane. Trace real rays with exact Snell refraction at every spherical surface (not paraxial) at three wavelengths, 486.1, 587.6 and 656.3 nm, drawn in blue, green and red. Let me drag each lens along the optical axis, and drag a handle on each surface to change its radius of curvature. Show a live spot diagram at the detector plane for all three wavelengths, the polychromatic RMS spot radius in µm, and the paraxial effective focal length." },
+    { kind: "human", id: "t3h1" },
+    { kind: "prompt", text: "Add a plot of longitudinal chromatic focal shift (best-focus position vs wavelength from 450 to 700 nm), and an 'Optimize' button that adjusts lens 2's rear-surface radius and the detector position to minimize the polychromatic RMS spot radius. Show the RMS before and after." },
+    { kind: "human", id: "t3h2" },
+    { kind: "prompt", text: "Animate the field angle sweeping smoothly from −5° to +5° and back over 4 seconds, with a play/pause control, so I can watch the ray fan and the spot diagram change live." },
+    { kind: "human", id: "t3h3" },
+    { kind: "prompt", text: "Add a 3D view of the lens train — both lenses as solid glass elements, the detector, and a bundle of the traced rays as lines — kept in sync with the 2D bench as I drag things." },
+    { kind: "human", id: "t3h4" },
+    { kind: "prompt", text: "Add an editable prescription table (surface, radius, thickness to the next surface, glass) where I can type new values that stay in sync with the drag handles, and show the computed EFL and back focal length beside it." },
+  ],
   // A two-turn smoke of the harness itself (cheap).
   smoke: [
     { kind: "prompt", text: "Draw a row of five draggable circles (drag vertically) with a slider for their spacing (10–80 px) and a readout of the average circle height." },

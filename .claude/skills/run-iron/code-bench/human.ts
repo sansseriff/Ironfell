@@ -193,6 +193,10 @@ export async function humanStep(id: string, arm: Arm, h: PageHost, dir: string, 
       case "t1h3": await afterTurn3(arm, h, dir, mem, check); break;
       case "t2h1": await linkedViews(arm, h, dir, mem, check); break;
       case "t2h3": await durability(arm, h, dir, mem, check); break;
+      case "t3h1": await lensDrag(arm, h, dir, mem, check, true); break;
+      case "t3h2": await clickAndUndo(/optimi[sz]e/i, "Optimize", arm, h, dir, mem, check); break;
+      case "t3h3": await animation(arm, h, dir, mem, check); break;
+      case "t3h4": await lensDrag(arm, h, dir, mem, check, false); break;
     }
   } catch (e) {
     check("step ran", false, `harness error: ${e instanceof Error ? e.message : e}`);
@@ -458,4 +462,90 @@ async function durability(arm: Arm, h: PageHost, dir: string, mem: Memory, check
     check("slider positions kept", v !== null && Math.abs((v as number) - mem.durable.slider) < 1e-6, `pitch ${v} (was ${mem.durable.slider})`);
   }
   await h.shot(join(dir, "human-durability.png"));
+}
+
+// ---- Task 3: the optical bench ---------------------------------------------------
+
+/** What the study shows, to compare before and after: B its models' data and drawing, A its text and pixels. */
+async function look(arm: Arm, h: PageHost, dir: string) {
+  if (arm === "b") { const s = await ironState(h); return { all: json([s.data, s.items.map((x) => x.bounds)]), d3: json(s.items.filter((x) => x.kind === "mesh3d").map((x) => x.bounds)), s }; }
+  const text = (await h.eval(`return __text()`)) as string;
+  const shot = await aShot(h, join(dir, "tmp.png"));
+  return { all: text + shot, d3: (await aCanvasHash(h, join(dir, "tmp-canvas.png"))) ?? "", s: null as any };
+}
+
+/** Drag lens 2 (t3h1, then Cmd+Z) or lens 1 (t3h4, with 3D following) 30 px along the axis. */
+async function lensDrag(arm: Arm, h: PageHost, dir: string, mem: Memory, check: C, undo: boolean) {
+  const which = undo ? "lens 2" : "lens 1";
+  const question = `Which ONE candidate is the handle that moves ${which} (the ${undo ? "second" : "first"} lens from the light source) along the optical axis? Not a curvature handle.`;
+  let from: number[] | null = null, how = "";
+  if (arm === "b") {
+    const s0 = await ironState(h);
+    const r = await viewer(h);
+    const drag = s0.items.filter((x) => x.drag && x.kind !== "mesh3d");
+    const named2 = drag.filter((x) => new RegExp(`lens.?${undo ? 2 : 1}|l${undo ? 2 : 1}\\b`, "i").test(`${x.key} ${json(x.meta ?? {})}`) && !/curv|radius|r[12]\b|surf|s\d/i.test(x.key));
+    let pick = named2[0];
+    how = pick ? `by key ${pick.key}` : "";
+    if (!pick && drag.length) {
+      const cands: Candidate[] = drag.map((x, i) => ({ i, x: r.x + center(x.bounds)[0], y: r.y + center(x.bounds)[1], w: x.bounds[2] - x.bounds[0], h: x.bounds[3] - x.bounds[1], hint: x.key }));
+      const shot = join(dir, `locate-${which.replace(" ", "")}.png`);
+      await h.shot(shot);
+      const ids = await locate(question, shot, cands);
+      pick = drag[ids[0]];
+      how = pick ? `by eye: ${pick.key}` : "";
+    }
+    if (pick) from = center(pick.bounds);
+  } else {
+    const drag = await aDraggables(h);
+    const shot = join(dir, `locate-${which.replace(" ", "")}.png`);
+    await h.shot(shot);
+    const ids = await locate(question, shot, drag);
+    const c = drag.find((x) => x.i === ids[0]);
+    if (c) { from = [c.x, c.y]; how = `by eye at (${Math.round(c.x)}, ${Math.round(c.y)})`; }
+  }
+  if (!from) { check(`${which} drags along the axis`, false, "no handle for it found"); return; }
+  const before = await look(arm, h, dir);
+  const r = arm === "b" ? await ironDrag(h, from, [from[0] + 30, from[1]], async () => (await look(arm, h, dir)).all) : await aDrag(h, from, [from[0] + 30, from[1]], async () => (await look(arm, h, dir)).all);
+  const after = await look(arm, h, dir);
+  check(`${which} drags along the axis`, after.all !== before.all, `${how}: ${after.all !== before.all ? "the study changed" : "nothing changed"}`, r.frames);
+  check(`spot and readouts update live (${which})`, r.during !== before.all, r.during !== before.all ? "changed mid-drag" : "unchanged mid-drag");
+  await h.shot(join(dir, `human-${which.replace(" ", "")}.png`));
+  if (undo) {
+    arm === "b" ? await ironKey(h, "Meta+z") : await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 600 }]);
+    const back = await look(arm, h, dir);
+    check("Cmd+Z undoes the lens drag", back.all === before.all, back.all === before.all ? "back to before" : "differs from before");
+  } else {
+    check("3D follows the 2D lens drag", after.d3 !== "" && after.d3 !== before.d3, after.d3 === "" ? "no 3D view" : after.d3 !== before.d3 ? "3D changed" : "3D unchanged");
+  }
+}
+
+async function clickAndUndo(re: RegExp, label: string, arm: Arm, h: PageHost, dir: string, mem: Memory, check: C) {
+  const before = await look(arm, h, dir);
+  let clicked = false;
+  if (arm === "b") clicked = !!(await ironClickNamed(h, re));
+  else {
+    const at = (await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], a, label')].find(e => ${re}.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? ''))); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`)) as number[] | null;
+    if (at) { await h.mouse([{ t: "click", x: at[0], y: at[1] }, { t: "wait", ms: 1500 }]); clicked = true; }
+  }
+  if (!clicked) { check(`${label} button`, false, `nothing labelled ${re}`); return; }
+  await Bun.sleep(800);
+  const after = await look(arm, h, dir);
+  check(`${label} changes the design`, after.all !== before.all, after.all !== before.all ? "changed" : "nothing changed");
+  await h.shot(join(dir, `human-${label.toLowerCase()}.png`));
+  arm === "b" ? await ironKey(h, "Meta+z") : await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 600 }]);
+  const back = await look(arm, h, dir);
+  check(`Cmd+Z undoes ${label}`, back.all === before.all, back.all === before.all ? "back to before" : "differs from before");
+}
+
+async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check: C) {
+  const twice = async () => { const a = await look(arm, h, dir); await Bun.sleep(700); const b = await look(arm, h, dir); return a.all !== b.all; };
+  let moving = await twice();
+  const toggle = async () => arm === "b" ? !!(await ironClickNamed(h, /play|pause|animat|sweep/i))
+    : !!(await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label')].find(e => /play|pause|animat|sweep|▶|⏸/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); if (!el) return false; el.click(); return true`));
+  if (!moving) { if (await toggle()) { await Bun.sleep(500); moving = await twice(); } }
+  check("animation plays", moving, moving ? "the study changes over time" : "nothing moves, with or without its play control");
+  await h.shot(join(dir, "human-animation.png"));
+  if (!moving) return;
+  const paused = (await toggle()) && (await Bun.sleep(400), !(await twice()));
+  check("pause holds it still", paused, paused ? "still after pause" : "no pause control, or it keeps moving");
 }

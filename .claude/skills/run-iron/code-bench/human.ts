@@ -85,7 +85,8 @@ async function ironX(h: PageHost, b: number[]) {
 }
 async function ironClickNamed(h: PageHost, re: RegExp) {
   const s = await ironState(h);
-  const cand = (s.i.otherNodes as any[]).filter((n) => re.test(n.name ?? "")).sort((a, b) => (a.type === "group" ? -1 : 1));
+  // The copy drawn on top (the last made) is the one a person clicks.
+  const cand = (s.i.otherNodes as any[]).filter((n) => re.test(n.name ?? "")).reverse().sort((a, b) => (a.type === "group" ? 0 : 1) - (b.type === "group" ? 0 : 1));
   for (const n of cand) {
     const v = await h.eval(`return await __iron.view({ fidelity: 'full', scope: ${json(n.id)}, omit_defaults: false })`) as string;
     const num = (re2: RegExp) => { const m = re2.exec(v); return m ? +m[1] : NaN; };
@@ -559,7 +560,7 @@ async function clickAndUndo(re: RegExp, label: string, arm: Arm, h: PageHost, di
 async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check: C) {
   const twice = async () => { const a = await look(arm, h, dir); await Bun.sleep(700); const b = await look(arm, h, dir); return a.all !== b.all; };
   let moving = await twice();
-  const toggle = async () => arm === "b" ? !!(await ironClickNamed(h, /play|pause|animat|sweep/i))
+  const toggle = async () => arm === "b" ? !!((await ironClickNamed(h, /play|pause|▶/i)) ?? (await ironClickNamed(h, /animat|sweep/i)))
     : !!(await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label')].find(e => /play|pause|animat|sweep|▶|⏸/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); if (!el) return false; el.click(); return true`));
   if (!moving) { if (await toggle()) { await Bun.sleep(500); moving = await twice(); } }
   check("animation plays", moving, moving ? "the study changes over time" : "nothing moves, with or without its play control");

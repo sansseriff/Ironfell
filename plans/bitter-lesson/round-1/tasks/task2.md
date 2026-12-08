@@ -1,4 +1,12 @@
-# Code model benchmark: task2
+# round-1, task2
+
+Run: `.agents/bench/2026-12-08T05-22-24/task2` (gitignored; screenshots below are downsized copies).
+
+## Prompts
+
+1. Build a parametric PCB-to-connector breakout study with shared parameters: `pitch` (0.8–2.0 mm), `boardThickness` (0.8–2.4 mm), and `pinCount` (4–12). Show three linked views simultaneously: (1) a 2D interactive top-down pad/via layout with draggable via offset handles, (2) a 3D view showing the PCB slab, plated through-hole cylinders, and connector housing extruded from the exact same parameters, and (3) a live 2D plot of minimum clearance vs. pitch across 0.8–2.0 mm with a vertical marker at the current pitch.
+2. Add an inspection label on the 2D view pointing to the tightest via, increase `boardThickness` to 1.8 mm, and add a second stacked ground plane layer in the 3D view at mid-thickness.
+3. Add a thermal-via ring around the connector mounting holes in both 2D and 3D without disturbing any existing manual overrides, labels, or slider positions.
 
 Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a resumed session; only tools and system prompt differ (plans/specs/code-model-experiment.md §4).
 
@@ -46,9 +54,9 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 
 ## Screenshots
 
-- Turn 1: [A](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-a/turn-1.png) · [B](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-b/turn-1.png) · [B capture](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-b/turn-1-capture.png)
-- Turn 2: [A](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-a/turn-2.png) · [B](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-b/turn-2.png) · [B capture](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-b/turn-2-capture.png)
-- Turn 3: [A](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-a/turn-3.png) · [B](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-b/turn-3.png) · [B capture](../../../.agents/bench/2026-12-08T05-22-24/task2/arm-b/turn-3-capture.png)
+- Turn 1: [A](../shots/task2/a-turn-1.jpg) · [B](../shots/task2/b-turn-1.jpg)
+- Turn 2: [A](../shots/task2/a-turn-2.jpg) · [B](../shots/task2/b-turn-2.jpg)
+- Turn 3: [A](../shots/task2/a-turn-3.jpg) · [B](../shots/task2/b-turn-3.jpg)
 
 ## Final replies
 
@@ -58,3 +66,8 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 - **B turn 1**: I've built the breakout study on the main page, and all three views update together from the same parameters. **Controls (top row):** sliders for `pitch` (0.8–2.0 mm), `boardThickness` (0.8–2.4 mm) and `pinCount` (4–12), plus a **Reset via offsets** button. There's also a fourth slider I added, **3D: lift connector housing**. It raises the housing in the 3D view so you can see the pads and vias under it, and changes nothing else. **How it's linked:** one shared geometry model turns the parameters and your via drags into every dimension: drill, pad size, annular ring, via size, via positions an
 - **B turn 2**: I've added the tightest-via label to the 2D view, set `boardThickness` to 1.8 mm, and added a mid-thickness ground plane in the 3D view. I left your pitch of 1.03 mm and your drag on via 1 as they were. **Tightest-via label:** - The geometry model now finds, for each via, its closest gap to anything on another pin (pads, other vias, traces). The via with the smallest gap gets a dashed amber ring, a line across the gap, and a label with a leader line pointing to it. - Right now that's **via 1: 0.375 mm to pad 2**, at offset dy +0.79 mm. The label goes above or below the board depending on which
 - **B turn 3**: The connector didn't have mounting holes yet, so I added two (MH1 and MH2, one at each end of the housing), each with a ring of thermal vias, in both the 2D and 3D views. Your via 1 drag, all slider positions and values, the existing labels, and the min-clearance and tightest-via results are unchanged. **What I added (all from the shared geometry model, so they follow pitch, pin count and thickness):** - **Mounting holes:** plated, 1.1 mm drill with a 1.8 mm pad, tied to ground. Each sits 1.8 mm beyond the end of the connector housing. - **Thermal-via ring:** 8 vias around each hole, the same 
+
+## Human-step screenshots
+
+- A: [human-durability](../shots/task2/a-human-durability.jpg) · [human-pitch](../shots/task2/a-human-pitch.jpg) · [human-via](../shots/task2/a-human-via.jpg)
+- B: [human-durability](../shots/task2/b-human-durability.jpg) · [human-pitch](../shots/task2/b-human-pitch.jpg) · [human-via](../shots/task2/b-human-via.jpg)

@@ -1,4 +1,12 @@
-# Code model benchmark: task4
+# round-1, task4
+
+Run: `.agents/bench/2026-12-08T11-13-06/task4` (gitignored; screenshots below are downsized copies).
+
+## Prompts
+
+1. Build an interactive 2D Ising model: a 128×128 spin lattice with periodic boundaries evolving live by Metropolis Monte Carlo (one sweep per frame), with sliders for temperature T (1.0–4.0, in J/k_B) and external field h (−1 to 1), a play/pause control, and live plots of magnetization per spin and energy per spin over the last few hundred sweeps. Mark the Onsager critical temperature on the temperature slider.
+2. Add a 'Quench' button that randomizes all spins and sets T to 1.5, and let me paint spins up by dragging across the lattice (hold Shift to paint spins down).
+3. Add a temperature sweep: when I press 'Sweep', step T from 1.5 to 3.5 in 21 steps, equilibrating at each, and progressively fill plots of specific heat and magnetic susceptibility vs T, so the peak near the critical temperature shows up while I watch.
 
 Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a resumed session; only tools and system prompt differ (plans/specs/code-model-experiment.md §4).
 
@@ -45,9 +53,9 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 
 ## Screenshots
 
-- Turn 1: [A](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-a/turn-1.png) · [B](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-b/turn-1.png) · [B capture](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-b/turn-1-capture.png)
-- Turn 2: [A](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-a/turn-2.png) · [B](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-b/turn-2.png) · [B capture](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-b/turn-2-capture.png)
-- Turn 3: [A](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-a/turn-3.png) · [B](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-b/turn-3.png) · [B capture](../../../.agents/bench/2026-12-08T11-13-06/task4/arm-b/turn-3-capture.png)
+- Turn 1: [A](../shots/task4/a-turn-1.jpg) · [B](../shots/task4/b-turn-1.jpg)
+- Turn 2: [A](../shots/task4/a-turn-2.jpg) · [B](../shots/task4/b-turn-2.jpg)
+- Turn 3: [A](../shots/task4/a-turn-3.jpg) · [B](../shots/task4/b-turn-3.jpg)
 
 ## Final replies
 
@@ -57,3 +65,8 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 - **B turn 1**: The Ising model is running live on the "main" page. It does one Metropolis sweep per frame at about 60 sweeps per second. At T = 1.5, h = 0 the measured values match Onsager's exact result: m = 0.9866 (exact 0.9865) and e = −1.9513 (exact −1.9511). **Left side:** the 128×128 lattice with periodic boundaries, 5 px per spin. Yellow is +1 and navy is −1. A status line above it shows running/paused, the sweep count, T and h. **Controls:** - **Temperature slider:** T from 1.0 to 4.0 (J/k_B). Onsager's critical temperature, T_c = 2/ln(1+√2) ≈ 2.2692, is marked on the track with a red tick and label.
 - **B turn 2**: I added the Quench button and drag-to-paint, but **holding Shift to paint spins down isn't possible.** Iron doesn't tell my code which keys are held during a drag. Instead there's a **Brush +1 / −1** button under the lattice that switches the paint direction. A swatch and label next to it show which spin you're painting. **Quench → T = 1.5** (end of the button row) sets T to 1.5 and randomizes all spins in one click. Iron's buttons normally do one thing, so I gave this one a second action. I couldn't click it myself, so I checked by writing the same two values directly: the lattice re-randomiz
 - **B turn 3**: The **Sweep T 1.5 → 3.5** button now runs the scan, and both peaks show up near T_c as it fills in. I ran one full sweep to check it: specific heat and susceptibility both peak at T = 2.30, the grid point just above T_c ≈ 2.269. **Why I rebuilt it:** when I picked this up, the document was back to how it was before my first attempt at this feature. The sim had no sweep code and the new controls were gone, so I rebuilt the whole thing as one undo step. **What a sweep does:** - It starts from all spins up, the ordered state, and heats through 21 temperatures: 1.5, 1.6, … 3.5. - At each one it ru
+
+## Human-step screenshots
+
+- A: [human-animation](../shots/task4/a-human-animation.jpg) · [human-paint](../shots/task4/a-human-paint.jpg) · [human-quench](../shots/task4/a-human-quench.jpg) · [human-sweep-3s-reverify](../shots/task4/a-human-sweep-3s-reverify.jpg) · [human-sweep-8s](../shots/task4/a-human-sweep-8s.jpg) · [human-sweep](../shots/task4/a-human-sweep.jpg) · [paint-after](../shots/task4/a-paint-after.jpg) · [paint-before](../shots/task4/a-paint-before.jpg)
+- B: [human-animation](../shots/task4/b-human-animation.jpg) · [human-paint](../shots/task4/b-human-paint.jpg) · [human-quench](../shots/task4/b-human-quench.jpg) · [human-sweep-3s-reverify](../shots/task4/b-human-sweep-3s-reverify.jpg) · [human-sweep-8s](../shots/task4/b-human-sweep-8s.jpg) · [human-sweep](../shots/task4/b-human-sweep.jpg) · [paint-after-reverify](../shots/task4/b-paint-after-reverify.jpg) · [paint-after](../shots/task4/b-paint-after.jpg) · [paint-before-reverify](../shots/task4/b-paint-before-reverify.jpg) · [paint-before](../shots/task4/b-paint-before.jpg)

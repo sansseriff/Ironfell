@@ -104,7 +104,10 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `chat-history.ts`, fixture, saved scope | ~10 s; capped at 55 s |
 | `chat-ui.ts`, real Codex prose/visual + shape, worker | ~10–25 s; capped at 55 s |
 | `benchmark-code-model.ts --task smoke` (Sonnet, both arms) | ~1 min (2026-12-08) |
-| ⏱ `benchmark-code-model.ts --task task1` (Opus 5.5 high, both arms in parallel) | tens of minutes; see the run's comparison.md |
+| ⏱ `benchmark-code-model.ts --task task1` (Opus 5.5 high, both arms in parallel) | ~25 min, ~$10 (round 1); task2 ~12 min, task3 ~20 min, task4 ~9 min |
+| ⏱ `code-bench/run-round.sh` (round 1's four tasks, Opus 5.5 high) | ~70 min, ~$28 (2026-12-08) |
+| `round.ts report` / `judge` / `unblind` (four tasks) | ~5 s / ~5 s / <1 s |
+| ⏱ Two blind judges (9 pairs, Opus and Sol high, in parallel) | ~5–10 min (2026-12-08) |
 | `agent-probe.ts`, fixture, two turns (Vite cold in a new worktree) | ~15 s (2026-11-09) |
 | ⏱ `agent-probe.ts`, live Codex or Claude, per turn | ~20 s to several min; `TURN_MINUTES` caps each (default 10) |
 | `tables.txt` (`GPU=1`), warm | ~25 s |
@@ -367,6 +370,46 @@ bun .claude/skills/run-iron/benchmark-code-model.ts --task task1 --model claude-
 ```
 
 Expected for `smoke`: both arms `ok`, then ten check lines, all `PASS` for Arm B.
+
+### Red-team rounds (2026-12-08)
+
+A round is the crusade's unit of evidence (`plans/bitter-lesson/README.md`, "Method").
+Its folder is `plans/bitter-lesson/round-N/`, holding `round.json` (the runs and the
+judging set-up), two generated reports and a hand-written `README.md`. The scripts are
+in `code-bench/`. `images.py` needs Pillow.
+
+1. **Run the tasks.** `zsh code-bench/run-round.sh round-N [task…]` runs each task in
+   turn into `.agents/bench/round-N/<task>/`. ⏱ The four round-1 tasks took about
+   70 minutes in total and about $28; check in first. Run it detached, because an
+   interrupted round resumes from its state files.
+2. **Re-verify doubtful checks.** When a check looks like a harness error, re-run that
+   human step on the saved turn with the fixed harness:
+   `bun code-bench/replay.ts <runDir> <a|b> <turn> <stepId>`. Record the outcome with
+   `bun code-bench/round.ts check <runDir> <arm> <step> "<name>" pass|fail|na re-verified|judged "<detail>"`.
+   Checks that need eyes (paint, sweeps, 3D quality) are `judged` from the
+   screenshots. Interruptions and rewinds go in
+   `bun code-bench/round.ts note <runDir> "<text>"`.
+3. **Cost report.** Write `round.json` and run `bun code-bench/round.ts report <roundDir>`.
+   It writes `1-cost.md` (cross-task table, with every re-verified, judged or unscored
+   check and every interruption), `tasks/<task>.md` and `shots/` (downsized JPEGs,
+   about 1 MB per task).
+4. **Blind pairs.** `bun code-bench/round.ts judge <roundDir>` builds the pairs in
+   `.agents/judge/<round>/`: each task's middle and final turns, unless `round.json`
+   names turns; Iron's chrome masked; sides seeded and shuffled. It also writes one
+   brief per judge from `code-bench/judge-brief.md`, and keeps the key in
+   `.agents/judge-keys/`, out of the judges' folder.
+5. **Judges.** Start the two judges, the latest Claude Opus and GPT Sol at high effort,
+   through `delegate_task`, each given its `brief-<judge>.md` as the task. They write
+   `scores-<judge>.json` next to the pairs. ⏱ About 5–10 minutes.
+6. **Unblind.** `bun code-bench/round.ts unblind <roundDir>` writes `2-visual.md`
+   (preferences, mean scores per axis and per task, the reasons unblinded, toolkit
+   limits) and copies the briefs as given, the key and the scores into `judging/`.
+7. **Findings.** Write the round's `README.md` by hand: findings from both reports,
+   and caveats. Then write the plan it feeds, opening with a table of loss, cause and
+   item.
+
+Round 1 was regenerated through steps 3–6 from its original runs. The rebuilt pairs
+and key matched the ones the judges saw exactly.
 
 ## Local agent runtime bootstrap
 

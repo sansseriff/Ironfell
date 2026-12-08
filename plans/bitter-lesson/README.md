@@ -43,11 +43,18 @@ Don't add a floor function, or XML machinery, whose job is to avoid code.
 
 ## Method (every plan)
 
-1. **Red-team.** Pick tasks where Iron's value is in doubt. Run
-   `.claude/skills/run-iron/benchmark-code-model.ts` (Arm A: HTML; Arm B: Iron code
-   mode), with the same model and effort, scripted human steps and blind visual
-   judging. The run-iron skill has the commands.
-2. **Record.** Write what failed and why, in the plan, with the run directories.
+1. **Red-team.** Run a round: tasks where Iron's value is in doubt, on both arms (Arm A:
+   plain HTML; Arm B: Iron code mode), with the same model and effort, and scripted
+   human steps between turns. Steps and commands are in the run-iron skill, under
+   "Red-team rounds".
+2. **Record, in three parts.** Each round gets a folder, `round-N/`:
+   - **Cost and checks:** `1-cost.md`, per-task reports, screenshots, and every
+     re-verified or judged check. Generated.
+   - **Visual quality:** `2-visual.md`, blind, from two judges. Generated.
+   - **Findings and caveats:** `README.md`, written by hand.
+
+   The plan that follows opens with a table of what the round showed: each loss, its
+   cause, and the item that fixes it.
 3. **Fix by deletion first.** Each item says what it deletes and deletes it in the same
    change. Breaking changes are welcome (AGENTS.md): no shims, no migrations.
 4. **Exit by re-running** the same tasks, plus one new red-team task for the next plan.
@@ -63,6 +70,12 @@ replace it with this:
   mechanism without deleting the old one.
 
 Large gross churn is expected. Large net growth is not.
+
+## Rounds
+
+| Round | What | Feeds |
+|---|---|---|
+| [`round-1/`](round-1/) | The code-model benchmark: Tasks 1–2 from the brief, Tasks 3–4 red-team; Opus 5.5 at high effort | `plan-1.md` |
 
 ## Plans
 

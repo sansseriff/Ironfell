@@ -8,14 +8,17 @@ type Ck = { step: string; name: string; pass: boolean | null; detail: string; fr
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const k = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
 
-export function report(state: { task: string; model: string; effort: string; arms: Record<string, { turns: T[]; checks: Ck[] }> }, out: string): string {
+export type RunState = { task: string; model: string; effort: string; arms: Record<string, { turns: T[]; checks: Ck[] }> };
+export type Totals = ReturnType<typeof summarise>["T"][string];
+
+/** Per-arm totals for one run (turn costs differenced from the CLI's running session total). */
+export function summarise(state: RunState, out: string) {
   const arms = Object.keys(state.arms).sort();
   // The CLI's total_cost_usd is the session's running total: each turn's own cost is the difference.
   for (const a of arms) {
     let prev = 0;
     for (const t of state.arms[a].turns) { const total = (t as any).sessionCost ?? t.costUsd; (t as any).sessionCost = total; t.costUsd = Math.max(0, total - prev); prev = total; }
   }
-  const name = (a: string) => (a === "a" ? "Arm A (HTML/SVG/JS)" : "Arm B (Iron code mode)");
   const tot = (a: string) => {
     const ts = state.arms[a].turns;
     return {
@@ -26,7 +29,6 @@ export function report(state: { task: string; model: string; effort: string; arm
     };
   };
   const T = Object.fromEntries(arms.map((a) => [a, tot(a)]));
-  const ratio = (f: (x: ReturnType<typeof tot>) => number) => (T.a && T.b && f(T.a) > 0 ? ` (B/A ${(f(T.b) / f(T.a)).toFixed(2)}×)` : "");
   const finalLines = (a: string) => {
     if (a === "a") { const p = join(out, "arm-a", `turn-${T.a.turns}.html`); return existsSync(p) ? readFileSync(p, "utf8").split("\n").length : 0; }
     const p = join(out, "arm-b", `turn-${T.b.turns}.json`);
@@ -34,10 +36,19 @@ export function report(state: { task: string; model: string; effort: string; arm
     const d = JSON.parse(readFileSync(p, "utf8"));
     return Object.values(d.facets?.query ?? {}).reduce((n: number, q: any) => n + String(q.source ?? "").split("\n").length, 0);
   };
+  const passed = (a: string) => { const cs = state.arms[a].checks.filter((c) => c.pass !== null); return { pass: cs.filter((c) => c.pass).length, of: cs.length }; };
+  return { arms, T, finalLines, passed };
+}
+
+export function report(state: RunState, out: string): string {
+  const { arms, T, finalLines, passed } = summarise(state, out);
+  const name = (a: string) => (a === "a" ? "Arm A (HTML/SVG/JS)" : "Arm B (Iron code mode)");
+  type tot = Totals;
+  const ratio = (f: (x: tot) => number) => (T.a && T.b && f(T.a) > 0 ? ` (B/A ${(f(T.b) / f(T.a)).toFixed(2)}×)` : "");
   const L: string[] = [];
   L.push(`# Code model benchmark: ${state.task}`, "", `Model \`${state.model}\`, effort \`${state.effort}\`, both arms through \`claude -p\` with a resumed session; only tools and system prompt differ (plans/specs/code-model-experiment.md §4).`, "");
   L.push("## Totals", "", `| Metric | ${arms.map(name).join(" | ")} |`, `|---|${arms.map(() => "---").join("|")}|`);
-  const row = (label: string, f: (x: ReturnType<typeof tot>) => string, r?: (x: ReturnType<typeof tot>) => number) => L.push(`| ${label} | ${arms.map((a) => f(T[a])).join(" | ")}${r ? ratio(r) : ""} |`);
+  const row = (label: string, f: (x: tot) => string, r?: (x: tot) => number) => L.push(`| ${label} | ${arms.map((a) => f(T[a])).join(" | ")}${r ? ratio(r) : ""} |`);
   row("Turns completed", (x) => `${x.ok}/${x.turns}`);
   row("Wall clock", (x) => `${Math.round(x.ms / 1000)} s`, (x) => x.ms);
   row("Model calls", (x) => String(x.calls), (x) => x.calls);
@@ -65,7 +76,7 @@ export function report(state: { task: string; model: string; effort: string; arm
     const [step, nm] = key.split("\u0000");
     L.push(`| ${step} | ${nm} | ${arms.map((a) => mark(state.arms[a].checks.find((c) => c.step === step && c.name === nm))).join(" | ")} |`);
   }
-  const passRate = (a: string) => { const cs = state.arms[a].checks.filter((c) => c.pass !== null); return `${cs.filter((c) => c.pass).length}/${cs.length}`; };
+  const passRate = (a: string) => { const p = passed(a); return `${p.pass}/${p.of}`; };
   L.push(`| | **passed** | ${arms.map(passRate).join(" | ")} |`);
   L.push("", "## Screenshots", "");
   for (let i = 1; i <= turns; i++) L.push(`- Turn ${i}: ${arms.map((a) => `[${a.toUpperCase()}](arm-${a}/turn-${i}.png)`).join(" · ")}${arms.includes("b") ? ` · [B capture](arm-b/turn-${i}-capture.png)` : ""}`);

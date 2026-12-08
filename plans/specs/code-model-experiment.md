@@ -478,7 +478,7 @@ Four tasks ran, each once per arm, all with `claude-opus-5-5` at `high` effort. 
 - **Task 3:** an optical bench. It needs exact ray tracing with Sellmeier dispersion, an optimizer, animation, a 3D view of lines and glass, and a typed prescription table.
 - **Task 4:** a 128×128 Ising model. It runs Metropolis Monte Carlo live, with paint-by-drag, a quench, and a temperature sweep that fills plots of specific heat and susceptibility.
 
-Per-task reports are in [`plans/notes/code-model-bench/`](../notes/code-model-bench/). Their screenshots and logs are in `.agents/bench/` (gitignored, local).
+The round's evidence is in [`bitter-lesson/round-1/`](../bitter-lesson/round-1/): `1-cost.md` (with every re-verified or judged check), per-task reports, downsized screenshots, and `2-visual.md`. The raw runs are in `.agents/bench/` (gitignored, local).
 
 ### 7.1 Numbers (B/A ratios; below 1 favours Iron)
 
@@ -488,7 +488,7 @@ Per-task reports are in [`plans/notes/code-model-bench/`](../notes/code-model-be
 | 2 2D + 3D + plot, 3 turns | **0.67×** ($1.57 vs $2.36) | 0.93× | **0.60×** | **0.70×** | 7/8 | **8/8** |
 | 3 Optical bench (red team), 5 turns | 1.28× ($5.64 vs $4.39) | 1.47× | 1.40× | 1.21× | **12/12** | 10/11 |
 | 4 Ising (red team), 3 turns | 1.01× ($1.92 vs $1.91) | 1.40× | 1.34× | **0.50×** | **8/8** | 7/8 |
-| **All four** | **0.92×** ($13.41 vs $14.62) | — | **0.92×** (3139 s vs 3395 s) | — | 37/38 | 37/40 |
+| **All four** | **0.92×** ($13.41 vs $14.61) | — | **0.92×** (3139 s vs 3395 s) | — | 37/38 | 37/40 |
 
 Every frame-time check passed on both arms: p50 and p95 were 16.7 ms throughout. The red-team tasks used a mix of 2D and 3D checks; the per-task reports list them.
 
@@ -552,7 +552,7 @@ Those are the checks Arm A failed or hand-rolled. Iron should keep the code mode
 6. Idempotent `create*` by name, so a re-run turn replaces controls instead of stacking duplicates. Redline cleanup should be part of `humanDelta`.
 
 **Blind visual judging (added 2026-12-08)**
-([`notes/code-model-bench/visual-judging.md`](../notes/code-model-bench/visual-judging.md)).
+([`bitter-lesson/round-1/2-visual.md`](../bitter-lesson/round-1/2-visual.md)).
 Two judges, Opus 5.5 and Sol 6.2 at high effort, scored nine pairs blind.
 
 - **Content was the same.** Requests visible: 4.56/5 for each arm.

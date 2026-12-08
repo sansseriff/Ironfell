@@ -1,0 +1,17 @@
+{
+ "round": "round-1",
+ "date": "2026-12-08",
+ "model": "claude-opus-5-5",
+ "effort": "high",
+ "runs": {
+  "task1": ".agents/bench/2026-12-08T04-54-37/task1",
+  "task2": ".agents/bench/2026-12-08T05-22-24/task2",
+  "task3": ".agents/bench/2026-12-08T05-36-06/task3",
+  "task4": ".agents/bench/2026-12-08T11-13-06/task4"
+ },
+ "judge": {
+  "seed": 20261208,
+  "judges": ["opus", "sol"],
+  "turns": { "task1": [3, 5], "task2": [1, 3], "task3": [2, 4, 5], "task4": [1, 3] }
+ }
+}

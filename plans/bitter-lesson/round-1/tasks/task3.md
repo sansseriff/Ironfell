@@ -1,4 +1,14 @@
-# Code model benchmark: task3
+# round-1, task3
+
+Run: `.agents/bench/2026-12-08T05-36-06/task3` (gitignored; screenshots below are downsized copies).
+
+## Prompts
+
+1. Build an interactive optical bench for a two-element imaging lens: a collimated input beam (diameter 2–20 mm, field angle 0–5°) passes through two thick spherical lenses (lens 1 of N-BK7, lens 2 of N-SF5; use the Sellmeier equations for their refractive indices) and focuses onto a detector plane. Trace real rays with exact Snell refraction at every spherical surface (not paraxial) at three wavelengths, 486.1, 587.6 and 656.3 nm, drawn in blue, green and red. Let me drag each lens along the optical axis, and drag a handle on each surface to change its radius of curvature. Show a live spot diagram at the detector plane for all three wavelengths, the polychromatic RMS spot radius in µm, and the paraxial effective focal length.
+2. Add a plot of longitudinal chromatic focal shift (best-focus position vs wavelength from 450 to 700 nm), and an 'Optimize' button that adjusts lens 2's rear-surface radius and the detector position to minimize the polychromatic RMS spot radius. Show the RMS before and after.
+3. Animate the field angle sweeping smoothly from −5° to +5° and back over 4 seconds, with a play/pause control, so I can watch the ray fan and the spot diagram change live.
+4. Add a 3D view of the lens train — both lenses as solid glass elements, the detector, and a bundle of the traced rays as lines — kept in sync with the 2D bench as I drag things.
+5. Add an editable prescription table (surface, radius, thickness to the next surface, glass) where I can type new values that stay in sync with the drag handles, and show the computed EFL and back focal length beside it.
 
 Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a resumed session; only tools and system prompt differ (plans/specs/code-model-experiment.md §4).
 
@@ -53,11 +63,11 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 
 ## Screenshots
 
-- Turn 1: [A](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-a/turn-1.png) · [B](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-1.png) · [B capture](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-1-capture.png)
-- Turn 2: [A](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-a/turn-2.png) · [B](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-2.png) · [B capture](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-2-capture.png)
-- Turn 3: [A](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-a/turn-3.png) · [B](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-3.png) · [B capture](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-3-capture.png)
-- Turn 4: [A](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-a/turn-4.png) · [B](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-4.png) · [B capture](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-4-capture.png)
-- Turn 5: [A](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-a/turn-5.png) · [B](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-5.png) · [B capture](../../../.agents/bench/2026-12-08T05-36-06/task3/arm-b/turn-5-capture.png)
+- Turn 1: [A](../shots/task3/a-turn-1.jpg) · [B](../shots/task3/b-turn-1.jpg)
+- Turn 2: [A](../shots/task3/a-turn-2.jpg) · [B](../shots/task3/b-turn-2.jpg)
+- Turn 3: [A](../shots/task3/a-turn-3.jpg) · [B](../shots/task3/b-turn-3.jpg)
+- Turn 4: [A](../shots/task3/a-turn-4.jpg) · [B](../shots/task3/b-turn-4.jpg)
+- Turn 5: [A](../shots/task3/a-turn-5.jpg) · [B](../shots/task3/b-turn-5.jpg)
 
 ## Final replies
 
@@ -71,3 +81,8 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 - **B turn 3**: I've added a field-angle sweep from −5° to +5° and back every 4 seconds, with a play/pause control. The ray fan, spot diagram and readouts update live while it runs. In a test run they kept up without errors: at the default design the RMS went from about 7 µm on axis to about 48 µm at −5°. **Controls** - **▶ Play / Pause** starts and stops the sweep. Pausing freezes the current frame so you can look at it closely, and Play carries on from there. - **Field: sweep / slider** switches the field angle between the sweep and the slider. I wanted a Stop button that rewinds the sweep, but Iron won't l
 - **B turn 4**: I've added the editable prescription table with EFL and BFL beside it, and a 3D view of the lens train. One limitation: Iron has no text-entry box, so you can't type numbers into the table cells. Instead each boxed value changes when you drag it left or right. I tested this by changing L1's thickness to 8 mm, lens 2's glass to N-SF11 and R1 to 32.5 mm. The bench, table, focal-shift plot, spot diagram and 3D view all updated together, with no errors. Lens 2 was pushed back automatically so the lenses don't touch, and EFL/BFL changed to 69.71 / 62.03 mm. I've undone those test edits. **Prescript
 - **B turn 5**: I couldn't make the table accept typed values: Iron has no text-entry widget. I tried every likely node type, and its built-in `table` command doesn't produce anything I can use. The prescription table you asked for is already on the page, with EFL and BFL beside it. You change a value by dragging its box left or right, and it stays in sync with the bench handles. **What I changed this turn:** dragging a cell now snaps to round numbers, so it's easy to land on a specific value: - **Radius:** whole millimetres up to 200 mm, then 5 mm steps to 1000 mm, then 50 mm steps. It also snaps to flat, to
+
+## Human-step screenshots
+
+- A: [human-animation](../shots/task3/a-human-animation.jpg) · [human-lens1](../shots/task3/a-human-lens1.jpg) · [human-optimize](../shots/task3/a-human-optimize.jpg)
+- B: [human-animation](../shots/task3/b-human-animation.jpg) · [human-lens1](../shots/task3/b-human-lens1.jpg) · [human-lens2](../shots/task3/b-human-lens2.jpg) · [human-optimize](../shots/task3/b-human-optimize.jpg)

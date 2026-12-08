@@ -4,9 +4,7 @@
 [`README.md`](README.md). Keys: `BL-1`–`BL-9`.
 
 **Evidence:** the code-model benchmark, four tasks, Opus 5.5 at high effort
-([`specs/code-model-experiment.md`](../specs/code-model-experiment.md) §7). Per-task
-reports are in [`notes/code-model-bench/`](../notes/code-model-bench/). §1 below holds
-the blind visual judging of the same runs.
+([`specs/code-model-experiment.md`](../specs/code-model-experiment.md) §7). Round 1's evidence is in [`round-1/`](round-1/) (cost and checks, blind visual judging, findings). §1 below summarises it.
 
 **Goal:** make the component boundary rich enough that agents compose library parts
 instead of hand-drawing them, move algorithms out of the reactive floor into kernels
@@ -48,7 +46,7 @@ instead of hand-drawing them, move algorithms out of the reactive floor into ker
 | 1.5× cache reads on Task 4 | Repeated capture and index round trips, much of it checking hand-drawn axes | `BL-1`, `BL-3`; measure again at exit |
 
 **Blind visual judging**
-([`notes/code-model-bench/visual-judging.md`](../notes/code-model-bench/visual-judging.md)).
+([`round-1/2-visual.md`](round-1/2-visual.md)).
 Two judges, Opus 5.5 and Sol 6.2 at high effort, scored nine pairs blind.
 
 - **Content was even.** Both arms show the same share of what was asked (4.56/5 each).

@@ -1,4 +1,14 @@
-# Code model benchmark: task1
+# round-1, task1
+
+Run: `.agents/bench/2026-12-08T04-54-37/task1` (gitignored; screenshots below are downsized copies).
+
+## Prompts
+
+1. Build an interactive 2D BGA fanout study for a 5-row staggered pad array (pitch = 1.30 mm, pad diameter = 0.50 mm, via diameter = 0.30 mm, via drill = 0.15 mm). Place ground vias and signal escape vias with routing traces to the bottom edge. Write an optimizer that automatically places each signal via's Y position to maximize minimum copper-to-copper clearance from adjacent pads and traces. Expose live controls for pitch (0.8–1.8 mm) and via diameter (0.20–0.45 mm), display the global minimum clearance in mm, and color any clearance under 0.10 mm in red. Let me drag any signal via vertically with a snap-to-optimal detent.
+2. Make ground vias draggable vertically too (keeping manual offsets when I change pitch), and add a clean per-row clearance readout table beside the diagram showing row index, signal via Y, and minimum clearance.
+3. Remove the two vias I marked with red X's, keep my manual ground-via offset, and add a 'Reset Overrides' button/toggle that clears all manual via drags back to optimal.
+4. Add a 7-row BGA variant right next to the 5-row figure, driven by the exact same pitch and via-diameter sliders, and show a live delta readout comparing 5-row vs 7-row minimum clearance.
+5. Find every signal via across both the 5-row and 7-row figures whose clearance is below 0.15 mm, highlight them with a dashed amber halo, shift them by +0.05 mm in Y as a manual override, and add a callout note listing their exact IDs and before/after clearances.
 
 Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a resumed session; only tools and system prompt differ (plans/specs/code-model-experiment.md §4).
 
@@ -54,11 +64,11 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 
 ## Screenshots
 
-- Turn 1: [A](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-a/turn-1.png) · [B](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-1.png) · [B capture](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-1-capture.png)
-- Turn 2: [A](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-a/turn-2.png) · [B](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-2.png) · [B capture](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-2-capture.png)
-- Turn 3: [A](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-a/turn-3.png) · [B](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-3.png) · [B capture](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-3-capture.png)
-- Turn 4: [A](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-a/turn-4.png) · [B](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-4.png) · [B capture](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-4-capture.png)
-- Turn 5: [A](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-a/turn-5.png) · [B](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-5.png) · [B capture](../../../.agents/bench/2026-12-08T04-54-37/task1/arm-b/turn-5-capture.png)
+- Turn 1: [A](../shots/task1/a-turn-1.jpg) · [B](../shots/task1/b-turn-1.jpg)
+- Turn 2: [A](../shots/task1/a-turn-2.jpg) · [B](../shots/task1/b-turn-2.jpg)
+- Turn 3: [A](../shots/task1/a-turn-3.jpg) · [B](../shots/task1/b-turn-3.jpg)
+- Turn 4: [A](../shots/task1/a-turn-4.jpg) · [B](../shots/task1/b-turn-4.jpg)
+- Turn 5: [A](../shots/task1/a-turn-5.jpg) · [B](../shots/task1/b-turn-5.jpg)
 
 ## Final replies
 
@@ -72,3 +82,8 @@ Model `claude-opus-5-5`, effort `high`, both arms through `claude -p` with a res
 - **B turn 3**: I removed the two vias you crossed out, kept your ground-via drag, and replaced the old buttons with a single **Reset Overrides** button. - **Removed vias:** your X's were on signal vias **S2** (ball A2) and **S8** (ball A8). Each one's via, pad-to-via trace and escape trace are gone. Balls A2 and A8 are still there, drawn as dashed outlines labelled S2 and S8, so you can see they're now unrouted.   - The other nets keep their names (S1, S3–S7), so drags and table rows still match up.   - The list of removed vias is a setting called "removed signal vias" (currently "S2,S8"). Clearing it brings
 - **B turn 4**: I added a 7-row version of the array next to the 5-row one, driven by the same pitch and via-diameter sliders. The comparison at the top right updates live. At your 1.10 mm pitch it reads **5-row −0.068 mm, 7-row 0.192 mm, Δ +0.260 mm**. The difference has nothing to do with row count: it comes entirely from your edits on the 5-row figure. Your G2 drag overlaps pad B3 there, and the 7-row figure has no drags. With no drags, both figures are limited by the diagonal escape traces passing pads, which is the same at any row count. Both read 0.192 mm, and the 5-row figure read the same before your 
 - **B turn 5**: Only one signal via in either figure was under 0.15 mm, and the +0.05 mm shift didn't improve it. **Which vias:** - **5-row S3** (ball B3) was at 0.132 mm. - **All eight 7-row signal vias** are at 0.196 mm, so none were flagged there. **What I did:** - **Shift:** S3 is moved down +0.05 mm as a manual drag, from 0.456 to 0.506 mm below row B. It shows in orange in the tables as off its optimum. - **Halo:** S3 has a dashed amber ring with a numbered "1" badge. - **Callout:** a box below the 5-row figure lists S3, the figure, its pad, and Y and clearance before and after (0.132 → 0.132 mm). It al
+
+## Human-step screenshots
+
+- A: [human-marks](../shots/task1/a-human-marks.jpg) · [human-reset-before](../shots/task1/a-human-reset-before.jpg) · [human-reset-undo](../shots/task1/a-human-reset-undo.jpg) · [human-reset](../shots/task1/a-human-reset.jpg) · [human-slider](../shots/task1/a-human-slider.jpg) · [human-via-drag](../shots/task1/a-human-via-drag.jpg)
+- B: [human-marks](../shots/task1/b-human-marks.jpg) · [human-reset](../shots/task1/b-human-reset.jpg) · [human-slider](../shots/task1/b-human-slider.jpg) · [human-via-drag](../shots/task1/b-human-via-drag.jpg)

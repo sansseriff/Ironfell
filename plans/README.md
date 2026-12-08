@@ -71,7 +71,7 @@ that orders them gives them a key.
 | `vision/` | Why: the architecture's reasoning | Rarely |
 | `guide2/` | Generated walkthrough (`guide2/_src/build.py`) | When the system changes enough to mislead |
 | `agent-feedback/` | The built-in agent's feedback on its harness (verbatim, per session) and the `AF` work drawn from it | When a session's feedback is collected or an item lands |
-| `bitter-lesson/` | The crusade's thesis and method, and its numbered plans (`BL` keys) | As each plan is red-teamed, built and re-run |
+| `bitter-lesson/` | The crusade's thesis and method; its red-team rounds (`round-N/`: cost and checks, blind visual judging, findings) and the numbered plans each round feeds (`BL` keys) | A round per red-team run; plans as they are built and re-run |
 | `notes/` | Ideas discussed but **not adopted**; do not build from them | Freely |
 | `archive/` | Superseded plans and finished handoffs, kept for provenance | Only by adding to it |
 

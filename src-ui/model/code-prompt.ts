@@ -98,7 +98,7 @@ type SceneItem =
 interface Paint { fill?: string; stroke?: string; strokeWidth?: number; dash?: string; opacity?: number }  // any CSS colour; dash "6 3"
 interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
-  inert?: boolean;                  // not hit by the pointer (labels are inert by default)
+  inert?: boolean;                  // default: items without a drag let presses through to what is under them; false makes one selectable
   drag?: {                          // a native drag: live preview, snaps, one undo step on release
     axis?: 'x' | 'y' | 'xy';
     drives: DragTarget | { x: DragTarget; y: DragTarget };  // what the drag writes

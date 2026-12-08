@@ -31,7 +31,9 @@ export interface Interactive {
     /** Values the field snaps to when dragged within 6 px of one. */
     snap?: number[];
   };
-  /** Not hit by the pointer (a label, a halo). */
+  /** Not hit by the pointer: presses go through to what is under it. Default: true
+   *  unless the item has a drag (a drill hole drawn over a via must not catch the
+   *  press meant for the via); false makes it selectable. */
   inert?: boolean;
 }
 
@@ -186,7 +188,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
         id = `${id}_`;
       }
       seen.add(id);
-      const rec: SceneRecord = { id, key: full, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: !!it.inert, bb: [0, 0, 0, 0] };
+      const rec: SceneRecord = { id, key: full, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: it.inert ?? !it.drag, bb: [0, 0, 0, 0] };
       const paint = (defFill: string, defStroke: string) => {
         const p = it as Paint;
         rec.fill = hexColour(p.fill, defFill);

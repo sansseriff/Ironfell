@@ -80,7 +80,23 @@ async function agentTurn(arm: "a" | "b", step: number, turn: number, prompt: str
   const started = Date.now();
   const proc = Bun.spawn(["claude", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => proc.kill(), TURN_MS);
-  const raw = await new Response(proc.stdout).text();
+  // Stream: each tool call is printed as it happens, so a long turn is never silent.
+  let raw = "", pending = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of proc.stdout as unknown as AsyncIterable<Uint8Array>) {
+    const text = decoder.decode(chunk, { stream: true });
+    raw += text;
+    pending += text;
+    let nl: number;
+    while ((nl = pending.indexOf("\n")) >= 0) {
+      const line = pending.slice(0, nl);
+      pending = pending.slice(nl + 1);
+      try {
+        const e = JSON.parse(line);
+        if (e.type === "assistant") for (const c of e.message?.content ?? []) if (c.type === "tool_use") console.log(`    [${arm} t${turn} ${Math.round((Date.now() - started) / 1000)}s] ${String(c.name).replace(/^mcp__bench__/, "")}`);
+      } catch { /* a partial line */ }
+    }
+  }
   const err = await new Response(proc.stderr).text();
   await proc.exited;
   clearTimeout(timer);

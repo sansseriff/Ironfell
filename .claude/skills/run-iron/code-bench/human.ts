@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { PageHost } from "./page-host";
+import { locate, type Candidate } from "./locate";
 
 export type Check = { step: string; name: string; pass: boolean | null; detail: string; frames?: { p50: number; p95: number; source: string } };
 type Arm = "a" | "b";
@@ -115,6 +116,13 @@ window.__sel = sel;
 window.__slider = (re) => { const R = new RegExp(re, 'i'); const all = [...document.querySelectorAll('input[type=range]')].filter(visible); const el = all.find(e => R.test(labelOf(e))); return el ? { sel: sel(el), box: box(el), min: +el.min, max: +el.max, value: +el.value } : null; };
 window.__value = s => +document.querySelector(s)?.value;
 window.__boxOf = s => { const el = document.querySelector(s); return el ? box(el) : null; };
+// The main diagram: the largest visible SVG; its small shapes are the candidates a person could grab.
+const diagram = () => [...document.querySelectorAll('svg')].filter(visible).map(s => [s, s.getBoundingClientRect()]).sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height)[0]?.[0];
+const smallIn = root => root ? [...root.querySelectorAll('circle, ellipse, rect, path, use, polygon')].filter(visible).filter(el => { const [l, t, r, b] = box(el); return r - l >= 4 && b - t >= 4 && r - l <= 60 && b - t <= 60; }) : [];
+window.__cands = () => { const out = []; for (const el of smallIn(diagram())) { const [l, t, r, b] = box(el); const c = [(l + r) / 2, (t + b) / 2]; if (out.some(o => Math.hypot(o.x - c[0], o.y - c[1]) < 4)) { const o = out.find(o => Math.hypot(o.x - c[0], o.y - c[1]) < 4); if (r - l > o.w) Object.assign(o, { w: r - l, h: b - t }); continue; } const cs = getComputedStyle(el); out.push({ i: out.length, x: c[0], y: c[1], w: r - l, h: b - t, fill: cs.fill, stroke: cs.stroke, hint: (text(el) + ' ' + (el.closest('g') ? text(el.closest('g')) : '')).replace(/data-bench-id=\S+/g, '').trim().slice(0, 80) }); } return out; };
+window.__cursorAt = (x, y) => { for (let el = document.elementFromPoint(x, y); el; el = el.parentElement) { const c = getComputedStyle(el).cursor; if (c && c !== 'auto') return c; } return 'auto'; };
+// Small shapes of about size w centred within r px of (x, y).
+window.__near = (x, y, r, w) => smallIn(document.body).map(box).filter(([l, t, rr, b]) => Math.hypot((l + rr) / 2 - x, (t + b) / 2 - y) <= r && (!w || Math.abs((rr - l) - w) <= Math.max(3, w * 0.35))).map(([l, t, rr, b]) => [(l + rr) / 2, (t + b) / 2]);
 window.__text = () => document.body.innerText;
 `;
 async function aLib(h: PageHost) { await h.eval(`${A_LIB}; return true`); }
@@ -129,14 +137,31 @@ async function aDrag(h: PageHost, from: number[], to: number[], mid?: () => Prom
   const frames = (await h.eval(`window.__benchOn = false; return window.__benchFrames.slice(2)`)) as number[];
   return { during, frames: frames.length ? { p50: pct(frames, 0.5), p95: pct(frames, 0.95), source: "page rAF" } : undefined };
 }
-/** Arm A's signal vias: named ones, else anything with a drag cursor that is not named ground. */
-async function aVias(h: PageHost, kind: "signal" | "ground") {
-  const named = (await h.eval(`return __find(${json(kind === "signal" ? "sig" : "gnd|ground")})`)) as any[];
-  if (named.length) return dedupe(named);
-  if (kind === "ground") return [];
-  const all = (await h.eval(`return __draggable()`)) as any[];
-  const ground = new Set(((await h.eval(`return __find("gnd|ground")`)) as any[]).map((x) => json(x.box)));
-  return dedupe(all.filter((x) => !ground.has(json(x.box))));
+/** Arm A's vias: the diagram's small shapes the page shows a drag cursor over,
+ *  then by name, else by a look at the page (locate.ts). */
+async function aDraggables(h: PageHost) {
+  const cands = ((await h.eval(`return __cands()`)) as Candidate[]).slice(0, 150);
+  const out: Candidate[] = [];
+  for (const c of cands) {
+    await h.mouse([{ t: "move", x: c.x, y: c.y }, { t: "wait", ms: 25 }]);
+    const cur = (await h.eval(`return __cursorAt(${c.x}, ${c.y})`)) as string;
+    if (/grab|move|resize|all-scroll/.test(cur)) out.push(c);
+  }
+  await h.mouse([{ t: "move", x: 5, y: 5 }]);
+  return out;
+}
+async function aVias(h: PageHost, kind: "signal" | "ground" | "any", dir: string, mem: Memory) {
+  const drag = await aDraggables(h);
+  if (kind === "any") return { vias: drag, how: "drag cursor" };
+  const re = kind === "signal" ? /sig/i : /gnd|ground/i;
+  const named = drag.filter((c) => re.test(c.hint ?? ""));
+  if (named.length) return { vias: named, how: "drag cursor + name" };
+  if (!drag.length) return { vias: [], how: "no shape shows a drag cursor" };
+  const shot = join(dir, `locate-${kind}.png`);
+  await h.shot(shot);
+  const ids = await locate(`Which of these candidates are ${kind} vias (not pads, not ${kind === "signal" ? "ground" : "signal"} vias)?`, shot, drag);
+  (mem.locator ??= []).push({ kind, arm: "a", ids });
+  return { vias: drag.filter((c) => ids.includes(c.i)), how: "drag cursor + located by eye" };
 }
 /** One element per place: a via drawn as a <g> holding circles is found once. */
 function dedupe(xs: { sel: string; box: number[]; how: string }[]) {
@@ -230,28 +255,41 @@ async function sliderThenViaThenUndo(re: RegExp, target: number, arm: Arm, h: Pa
     const back = s2.items.find((x) => x.key === via.key);
     check("Cmd+Z undoes the drag", !!back && Math.abs(center(back.bounds)[1] - c[1]) < 2 && json(s2.data) === json(s0.data), back ? `via at ${center(back.bounds)[1].toFixed(1)} (was ${c[1].toFixed(1)}); data ${json(s2.data) === json(s0.data) ? "restored" : "differs"}` : "via gone");
   } else {
-    const vias = kind === "any" ? dedupe((await h.eval(`return __draggable()`)) as any[]) : await aVias(h, "signal");
+    const found = await aVias(h, kind === "any" ? "any" : "signal", dir, mem);
+    const vias = found.vias.sort((a, b) => a.x - b.x || a.y - b.y);
     const via = vias[Math.min(1, vias.length - 1)];
-    if (!via) { check("via drags vertically", false, "no signal via found (no id/class naming it, no drag cursor)"); return; }
+    if (!via) { check("via drags vertically", false, `no signal via found (${found.how})`); return; }
     const t0 = (await h.eval(`return __text()`)) as string;
-    const c = center(via.box);
+    const c = [via.x, via.y];
     const r = await aDrag(h, c, [c[0], c[1] + 40], () => h.eval(`return __text()`));
-    const b1 = (await h.eval(`return __boxOf(${json(via.sel)})`)) as number[] | null;
-    const dy = b1 ? center(b1)[1] - c[1] : NaN;
-    check("via drags vertically", Math.abs(dy) > 10, `${via.how} ${via.sel}: moved ${Number.isFinite(dy) ? dy.toFixed(1) : "?"} px`, r.frames);
+    const at = (y: number, rad: number) => h.eval(`return __near(${c[0]}, ${y}, ${rad}, ${via.w})`) as Promise<number[][]>;
+    const moved = await at(c[1] + 40, 16);
+    const dy = moved.length ? moved[0][1] - c[1] : NaN;
+    check("via drags vertically", moved.length > 0, `${found.how}, via at (${Math.round(c[0])}, ${Math.round(c[1])}): ${moved.length ? `now ${dy.toFixed(1)} px lower` : "no via 25–55 px below after the drag"}`, r.frames);
     check("readout updates live during via drag", r.during !== t0, r.during !== t0 ? "page text changed mid-drag" : "page text unchanged mid-drag");
     await h.shot(join(dir, `human-via-drag.png`));
     await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 600 }]);
-    const b2 = (await h.eval(`return __boxOf(${json(via.sel)})`)) as number[] | null;
+    const back = await at(c[1], 3), still = await at(c[1] + 40, 16);
     const t2 = (await h.eval(`return __text()`)) as string;
-    check("Cmd+Z undoes the drag", !!b2 && Math.abs(center(b2)[1] - c[1]) < 2 && t2 === t0, b2 ? `via at ${center(b2)[1].toFixed(1)} (was ${c[1].toFixed(1)}); text ${t2 === t0 ? "restored" : "differs"}` : "via gone");
+    check("Cmd+Z undoes the drag", back.length > 0 && !still.length, `${back.length ? "via back in place" : "no via at its old place"}${still.length ? ", one still below" : ""}; page text ${t2 === t0 ? "restored" : "differs (selection shown?)"}`);
   }
 }
 
 async function groundDragAndMarks(arm: Arm, h: PageHost, dir: string, mem: Memory, check: C) {
   if (arm === "b") {
     const s0 = await ironState(h);
-    const ground = s0.items.filter((x) => x.drag && named(/gnd|ground/i)(x)).sort((a, b) => a.bounds[0] - b.bounds[0] || a.bounds[1] - b.bounds[1]);
+    let ground = s0.items.filter((x) => x.drag && named(/gnd|ground/i)(x));
+    if (!ground.length) {
+      // Keys and meta say nothing: look, as for Arm A.
+      const r = await viewer(h);
+      const drag = s0.items.filter((x) => x.drag && x.kind !== "mesh3d");
+      const cands: Candidate[] = drag.map((x, i) => ({ i, x: r.x + center(x.bounds)[0], y: r.y + center(x.bounds)[1], w: x.bounds[2] - x.bounds[0], h: x.bounds[3] - x.bounds[1], hint: x.key }));
+      const shot = join(dir, "locate-ground.png");
+      await h.shot(shot);
+      const ids = await locate("Which of these candidates are ground vias (not pads, not signal vias)?", shot, cands);
+      ground = drag.filter((_, i) => ids.includes(i));
+    }
+    ground.sort((a, b) => a.bounds[0] - b.bounds[0] || a.bounds[1] - b.bounds[1]);
     const g = ground[Math.min(1, ground.length - 1)];
     if (!g) check("ground via drags", false, "no draggable item named gnd/ground");
     else {
@@ -274,24 +312,25 @@ async function groundDragAndMarks(arm: Arm, h: PageHost, dir: string, mem: Memor
     mem.marked = marked.map((m) => m.key);
     await h.shot(join(dir, `human-marks.png`));
   } else {
-    const ground = await aVias(h, "ground");
+    const fg = await aVias(h, "ground", dir, mem);
+    const ground = fg.vias.sort((a, b) => a.x - b.x || a.y - b.y);
     const g = ground[Math.min(1, ground.length - 1)];
-    if (!g) check("ground via drags", false, "no ground via found (no id/class naming it)");
+    if (!g) check("ground via drags", false, `no ground via found (${fg.how})`);
     else {
-      const c = center(g.box);
+      const c = [g.x, g.y];
       const r = await aDrag(h, c, [c[0], c[1] + 20]);
-      const b1 = (await h.eval(`return __boxOf(${json(g.sel)})`)) as number[] | null;
-      const dy = b1 ? center(b1)[1] - c[1] : NaN;
-      check("ground via drags", Math.abs(dy) > 5, `${g.sel}: moved ${Number.isFinite(dy) ? dy.toFixed(1) : "?"} px`, r.frames);
-      mem.ground = { at: center(g.box), y: b1 ? center(b1)[1] : NaN, attrs: await h.eval(`const el = document.querySelector(${json(g.sel)}); return el ? [...el.attributes].map(a => a.name + '=' + a.value).join(' ') : ''`) };
+      const moved = (await h.eval(`return __near(${c[0]}, ${c[1] + 20}, 8, ${g.w})`)) as number[][];
+      check("ground via drags", moved.length > 0, `${fg.how}, at (${Math.round(c[0])}, ${Math.round(c[1])}): ${moved.length ? "now 20 px lower" : "no via 12–28 px below after the drag"}`, r.frames);
+      mem.ground = { at: c, y: c[1] + 20, w: g.w, hint: g.hint };
     }
-    const sig = (await aVias(h, "signal")).sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
+    const fs = await aVias(h, "signal", dir, mem);
+    const sig = fs.vias.sort((a, b) => a.y - b.y || a.x - b.x);
     const marked = [sig[0], sig[2]].filter(Boolean);
     const tools = (await h.eval(`return [...document.querySelectorAll('button, [role=button], input, label')].map(e => e.textContent + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.id ?? '')).filter(t => /annot|draw|pen|redline|mark|sketch/i.test(t))`)) as string[];
     check("red X marks drawn", null, tools.length ? `the page offers ${json(tools)}, but nothing for drawing on arbitrary items was asked for; described in words instead` : "a standalone page has no way to draw on it unless the agent built one; described in words instead");
-    const describe = await Promise.all(marked.map((m) => h.eval(`const el = document.querySelector(${json(m.sel)}); const a = el ? [...el.attributes].filter(x => !['data-bench-id','style'].includes(x.name) && !/^(cx|cy|r|fill|stroke|stroke-width|x|y|width|height|d|transform)$/.test(x.name)).map(x => x.name + '="' + x.value + '"').join(' ') : ''; return a`)));
-    mem.marked = marked.map((m, i) => ({ sel: m.sel, at: center(m.box), attrs: describe[i] }));
-    mem.notes.push(`(I couldn't draw on the page, so in words: the two vias I marked with red X's are the signal vias ${marked.map((m, i) => `at about (${Math.round(center(m.box)[0])}, ${Math.round(center(m.box)[1])}) px in the window${describe[i] ? ` [${describe[i]}]` : ""}`).join(" and ")}. My manual ground-via drag was 20 px down on the ground via at about (${mem.ground ? Math.round(mem.ground.at[0]) : "?"}, ${mem.ground ? Math.round(mem.ground.at[1]) : "?"}) px${mem.ground?.attrs ? ` [${mem.ground.attrs}]` : ""}.)`);
+    mem.marked = marked.map((m) => ({ at: [m.x, m.y], w: m.w }));
+    const where = (m: Candidate) => `at about (${Math.round(m.x)}, ${Math.round(m.y)}) px in the window${m.hint ? ` [${m.hint}]` : ""}`;
+    mem.notes.push(`(I couldn't draw on the page, so in words: the two vias I marked with red X's are the signal vias ${marked.map(where).join(" and ")}. My manual ground-via drag was 20 px down on the ground via ${g ? where(g) : "(none found)"}. I reloaded the page after your last change.)`);
     await h.shot(join(dir, `human-marks.png`));
   }
 }
@@ -316,11 +355,11 @@ async function afterTurn3(arm: Arm, h: PageHost, dir: string, mem: Memory, check
     const s2 = await ironState(h);
     check("Cmd+Z undoes the reset", ovOf(s2) === before, `overrides after undo ${ovOf(s2)}`);
   } else {
-    const gone = await Promise.all((mem.marked ?? []).map((m: any) => h.eval(`const els = document.elementsFromPoint(${m.at[0]}, ${m.at[1]}).filter(e => e.closest('svg') && !['svg','line','polyline'].includes(e.tagName)); return els.filter(e => (e.getBoundingClientRect().width < 60)).length === 0`)));
+    const gone = await Promise.all((mem.marked ?? []).map(async (m: any) => ((await h.eval(`return __near(${m.at[0]}, ${m.at[1]}, 5, ${m.w})`)) as number[][]).length === 0));
     check("marked vias removed", gone.length > 0 && gone.every(Boolean), `nothing small left at ${json((mem.marked ?? []).map((m: any) => m.at.map(Math.round)))}: ${json(gone)}`);
     if (mem.ground) {
       const at = mem.ground.at, y = mem.ground.y;
-      const here = (await h.eval(`return document.elementsFromPoint(${at[0]}, ${y}).some(e => e.closest('svg') && e.getBoundingClientRect().width < 60 && e.tagName !== 'svg')`)) as boolean;
+      const here = ((await h.eval(`return __near(${at[0]}, ${y}, 4, ${mem.ground.w})`)) as number[][]).length > 0;
       check("manual ground offset kept", here, here ? `a via is still at the dragged spot (${Math.round(at[0])}, ${Math.round(y)}) after reload` : `nothing at the dragged spot (${Math.round(at[0])}, ${Math.round(y)}) after reload`);
     }
     const t0 = (await h.eval(`return __text()`)) as string;
@@ -387,20 +426,20 @@ async function linkedViews(arm: Arm, h: PageHost, dir: string, mem: Memory, chec
       await h.shot(join(dir, "human-pitch.png"));
     }
     const c1 = await canvas(), a1 = await shotAll();
-    const vias = dedupe((await h.eval(`return __draggable()`)) as any[]);
+    const vias = (await aVias(h, "any", dir, mem)).vias;
     const via = vias[0];
-    if (!via) { check("2D via handle drags", false, "nothing with a drag cursor"); return; }
-    const c = center(via.box);
+    if (!via) { check("2D via handle drags", false, "nothing in the 2D diagram shows a drag cursor"); return; }
+    const c = [via.x, via.y];
     const r = await aDrag(h, c, [c[0], c[1] + 30]);
     const c2 = await canvas(), a2 = await shotAll();
-    check("2D via handle drags", a2 !== a1, via.sel, r.frames);
+    check("2D via handle drags", a2 !== a1, `handle at (${Math.round(c[0])}, ${Math.round(c[1])})`, r.frames);
     check("3D follows the 2D drag", c2 !== c1, c2 !== c1 ? "canvas changed" : "canvas unchanged");
     await h.shot(join(dir, "human-via.png"));
     await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 600 }]);
     const c3 = await canvas(), a3 = await shotAll();
     check("Cmd+Z reverts 2D and 3D together", c3 === c1 && a3 === a1, `page ${a3 === a1 ? "back" : "differs"}, canvas ${c3 === c1 ? "back" : "differs"}`);
     await aDrag(h, c, [c[0], c[1] + 30]);
-    mem.durable = { at: c, y: c[1] + 30, slider: sl ? await h.eval(`return __value(${json(sl.sel)})`) : null, sel: sl?.sel };
+    mem.durable = { at: c, y: c[1] + 30, w: via.w, slider: sl ? await h.eval(`return __value(${json(sl.sel)})`) : null, sel: sl?.sel };
     void t0;
   }
 }
@@ -413,7 +452,7 @@ async function durability(arm: Arm, h: PageHost, dir: string, mem: Memory, check
     const sl = json(s.i.sliders.map((x: any) => [x.name, x.value]));
     check("slider positions kept", sl === mem.durable.sliders || /pitch/.test(sl) && JSON.parse(sl).find((x: any) => /pitch/i.test(x[0]))?.[1] === JSON.parse(mem.durable.sliders).find((x: any) => /pitch/i.test(x[0]))?.[1], `sliders ${sl} (were ${mem.durable.sliders}; boardThickness was set by the agent)`);
   } else {
-    const here = (await h.eval(`return document.elementsFromPoint(${mem.durable.at[0]}, ${mem.durable.y}).some(e => e.closest('svg') && e.getBoundingClientRect().width < 60 && e.tagName !== 'svg')`)) as boolean;
+    const here = ((await h.eval(`return __near(${mem.durable.at[0]}, ${mem.durable.y}, 5, ${mem.durable.w})`)) as number[][]).length > 0;
     check("manual override kept", here, here ? "the dragged handle is still where it was left" : "the dragged handle is back at its default after reload");
     const v = mem.durable.sel ? await h.eval(`return __slider("pitch")?.value ?? null`) : null;
     check("slider positions kept", v !== null && Math.abs((v as number) - mem.durable.slider) < 1e-6, `pitch ${v} (was ${mem.durable.slider})`);

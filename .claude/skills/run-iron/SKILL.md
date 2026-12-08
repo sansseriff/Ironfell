@@ -103,6 +103,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `chat-ui.ts`, fixture, worker or main | ~4–7 s; capped at 55 s |
 | `chat-history.ts`, fixture, saved scope | ~10 s; capped at 55 s |
 | `chat-ui.ts`, real Codex prose/visual + shape, worker | ~10–25 s; capped at 55 s |
+| `benchmark-code-model.ts --task smoke` (Sonnet, both arms) | ~1 min (2026-12-08) |
+| ⏱ `benchmark-code-model.ts --task task1` (Opus 5.5 high, both arms in parallel) | tens of minutes; see the run's comparison.md |
 | `agent-probe.ts`, fixture, two turns (Vite cold in a new worktree) | ~15 s (2026-11-09) |
 | ⏱ `agent-probe.ts`, live Codex or Claude, per turn | ~20 s to several min; `TURN_MINUTES` caps each (default 10) |
 | `tables.txt` (`GPU=1`), warm | ~25 s |
@@ -335,6 +337,36 @@ Expected: four `assertion passed` lines (`pending 2`, the placeholder's two poin
 `ready 41` with the version unchanged; `pending stale 41` after `k` changes; `ready 41`
 one version later), then `(no page errors)`. `screenshots/query-again.png` shows three
 periods of a sine in the plot. Without the server the status reads `error`.
+
+## Code models and the code-mode benchmark (2026-12-08)
+
+`plans/specs/code-model-experiment.md`. A `code_model` node is a query whose Model
+is JavaScript in `query.source` (`query.model` `code:js`), run in
+`src-ui/runtime/code_model_worker.ts` (250 ms cap). Its `scene` is drawn by a repeat
+group (context `iron:scene`, passed through so items select directly); an item's
+`drag` writes a field of an overrides `let` through `Handle::Entry` (`handle.rs`).
+`window.__iron.code` is the agent SDK (`src-ui/model/code-tools.ts`): `index()`,
+`run(script)`, `capture(source)`, `humanDelta()`, `mark()`, `sceneItems()`.
+
+`code-bench/page-host.ts` is a headless Chrome page driven over HTTP (`/eval`,
+`/shot`, `/mouse`, `/goto`, `/logs`); handy for poking at the SDK by hand:
+
+```sh
+cd .claude/skills/run-iron && bun code-bench/page-host.ts --url 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0' --port 5199 &
+curl -s -X POST localhost:5199/eval -d '{"js":"await __iron.code.index()"}'
+```
+
+The benchmark runs both arms through `claude -p` (same model and effort, session
+resumed per turn) with automated human steps between turns; needs Vite on :5173,
+uses ports 5198 (Arm A) and 5199 (Arm B), and writes `.agents/bench/<stamp>/<task>/`
+(`comparison.md`, per-turn screenshots, stream logs, tool-call logs, saved documents):
+
+```sh
+bun .claude/skills/run-iron/benchmark-code-model.ts --task smoke --model claude-sonnet-5-5 --effort medium   # harness check, ~1 min, a few cents
+bun .claude/skills/run-iron/benchmark-code-model.ts --task task1 --model claude-opus-5-5 --effort high      # ⏱ paid, tens of minutes
+```
+
+Expected for `smoke`: both arms `ok`, then ten check lines, all `PASS` for Arm B.
 
 ## Local agent runtime bootstrap
 

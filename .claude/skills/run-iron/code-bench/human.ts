@@ -182,6 +182,15 @@ function dedupe(xs: { sel: string; box: number[]; how: string }[]) {
   return out.sort((a, b) => a.box[0] - b.box[0] || a.box[1] - b.box[1]);
 }
 async function aShot(h: PageHost, path: string) { await h.shot(path); return createHash("sha1").update(readFileSync(path)).digest("hex"); }
+/** Pixels whose colour moved by more than 40 levels between two PNG screenshots, decoded in the page. */
+async function pixelsChanged(h: PageHost, a: string, b: string) {
+  return (await h.eval(`const img = async (s) => createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob());
+    const [x, y] = [await img(${json(a)}), await img(${json(b)})];
+    const px = (bm) => { const c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, bm.width, bm.height).data; };
+    const [p, q] = [px(x), px(y)]; let n = 0;
+    for (let i = 0; i < p.length; i += 4) if (Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])) > 40) n++;
+    return n`)) as number;
+}
 async function aCanvasHash(h: PageHost, path: string) {
   const b = (await h.eval(`const c = [...document.querySelectorAll('canvas')].filter(c => c.width > 100)[0]; if (!c) return null; const r = c.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]`)) as number[] | null;
   if (!b) return null;
@@ -208,7 +217,7 @@ export async function humanStep(id: string, arm: Arm, h: PageHost, dir: string, 
       case "t3h4": await lensDrag(arm, h, dir, mem, check, false); break;
       case "t4h1": await animation(arm, h, dir, mem, check); await frameRate(arm, h, check); await sliderNudge(/temp|^T$|\bT\b/i, arm, h, dir, check); break;
       case "t4h2": await clickOnly(/quench/i, "Quench", arm, h, dir, check); await paint(arm, h, dir, check); break;
-      case "t4h3": await clickOnly(/sweep/i, "Sweep", arm, h, dir, check); await Bun.sleep(8000); await h.shot(join(dir, "human-sweep-8s.png")); check("sweep fills its plots", null, "see human-sweep-8s.png"); break;
+      case "t4h3": await clickOnly(/^(?!.*stop).*sweep/i, "Sweep", arm, h, dir, check); await Bun.sleep(3000); await h.shot(join(dir, "human-sweep-3s.png")); await Bun.sleep(5000); await h.shot(join(dir, "human-sweep-8s.png")); check("sweep fills its plots", null, "see human-sweep-3s.png and -8s.png"); break;
     }
   } catch (e) {
     check("step ran", false, `harness error: ${e instanceof Error ? e.message : e}`);
@@ -558,7 +567,14 @@ async function clickAndUndo(re: RegExp, label: string, arm: Arm, h: PageHost, di
 }
 
 async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check: C) {
-  const twice = async () => { const a = await look(arm, h, dir); await Bun.sleep(700); const b = await look(arm, h, dir); return a.all !== b.all; };
+  const twice = async () => {
+    if (arm === "b") { const a = await look(arm, h, dir); await Bun.sleep(700); const b = await look(arm, h, dir); return a.all !== b.all; }
+    // Arm A: page text, or pixels beyond compositor noise (button borders flicker by a few levels).
+    const t0 = await h.eval(`return __text()`), p0 = readFileSync(await h.shot(join(dir, "tmp-a.png"))).toString("base64");
+    await Bun.sleep(700);
+    const t1 = await h.eval(`return __text()`), p1 = readFileSync(await h.shot(join(dir, "tmp-b.png"))).toString("base64");
+    return t0 !== t1 || (await pixelsChanged(h, p0, p1)) > 50;
+  };
   let moving = await twice();
   const toggle = async () => arm === "b" ? !!((await ironClickNamed(h, /play|pause|▶/i)) ?? (await ironClickNamed(h, /animat|sweep/i)))
     : !!(await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label')].find(e => /\\b(play|pause)\\b|▶|⏸|❚❚|\\banimat|\\bsweep/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); if (!el) return false; el.click(); return true`));
@@ -642,7 +658,7 @@ async function paint(arm: Arm, h: PageHost, dir: string, check: C) {
   const a = await shot(join(dir, "paint-before.png"));
   await h.mouse([{ t: "move", x: x0, y: cy }, { t: "wait", ms: 100 }, { t: "down" }]);
   for (let i = 1; i <= 20; i++) await h.mouse([{ t: "move", x: x0 + ((x1 - x0) * i) / 20, y: cy }, { t: "wait", ms: 20 }]);
-  await h.mouse([{ t: "up" }, { t: "wait", ms: 50 }]);
+  await h.mouse([{ t: "up" }, { t: "wait", ms: 600 }]); // let a worker-run model settle
   const b = await shot(join(dir, "paint-after.png"));
   await h.shot(join(dir, "human-paint.png"));
   check("paint spins by dragging", null, `band ${a !== b ? "changed" : "unchanged"} under the drag (the lattice may also evolve on its own: see paint-before/after.png)`);

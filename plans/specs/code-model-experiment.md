@@ -1,6 +1,6 @@
 # `CodeModel` & Typed Scripting Experiment: Beating the Bitter Lesson Inside Iron
 
-**Status:** Proposed experimental architecture & benchmark brief (2026-12-07).  
+**Status:** Slice built and benchmarked 2026-12-08 (four tasks); verdict ITERATE, results in §7. Brief written 2026-12-07.  
 **Source discussion (T3 Code thread):** `28499c34-0d42-47a2-91d1-a661b68a580c` (readable via `t3_thread_read({ threadId: "28499c34-0d42-47a2-91d1-a661b68a580c" })` for full nuance, pushbacks, and reasoning; also references the earlier standalone-HTML thread `9ae97676-edb9-4d7d-9894-88b61e680736`).  
 **Audience:** An engineering agent tasked with (1) building the minimal `CodeModel` + typed TypeScript scripting vertical slice inside Iron while hiding the existing XML/formula DSL from the in-app agent, and (2) running an automated, head-to-head multi-agent benchmark comparing **Iron (`CodeModel` mode)** against **standalone HTML/SVG/JS** on real engineering tasks.
 
@@ -466,3 +466,89 @@ Record all metrics in `.agents/bench/<timestamp>/comparison.md`:
 5. **Human visibility & security boundaries (post-spike):**
    - Add a lightweight **Code Inspector / Drawer** (and optional local-folder sync on native) so humans can always inspect and tweak a `CodeModel`'s source rather than treating it as a black box.
    - Maintain a strict trust boundary for shared/multiplayer documents: strictly sandboxed JS `CodeModel`s may run automatically on open, whereas local Python / external CAD/ECAD tools must **never** auto-execute from an untrusted document without explicit user approval ([`model-interop.md:74-75`](model-interop.md#L74-L75)).
+
+---
+
+## 7. Results (2026-12-08)
+
+Built on branch `code-model-experiment`: the `code_model` node (SCHEMA 23) with keyed scenes, drags written back to an overrides record (`Handle::Entry`, one undo step), the sandboxed worker (`code_model_worker.ts`, 250 ms cap), the TypeScript SDK and prompt (`code-tools.ts`, `code-prompt.ts`: `createSlider`, `createButton`, `createClock`, `createCodeModel`, 2D and 3D templates), and the harness (`benchmark-code-model.ts`, `code-bench/`: an MCP server per arm, Playwright page hosts, scripted human steps, a Haiku locator for unnamed targets). Product code is about +1,400 net lines, under the circuit breaker. The run-iron skill's "Code models and the code-mode benchmark" section has the commands.
+
+Four tasks ran, each once per arm, all with `claude-opus-5-5` at `high` effort. The arms differed only in tools and system prompt. Tasks 1 and 2 are this brief's (§4.3, §4.4). Tasks 3 and 4 are red-team tasks, chosen because it was unclear whether Iron would help (`code-bench/tasks.ts`):
+
+- **Task 3:** an optical bench. It needs exact ray tracing with Sellmeier dispersion, an optimizer, animation, a 3D view of lines and glass, and a typed prescription table.
+- **Task 4:** a 128×128 Ising model. It runs Metropolis Monte Carlo live, with paint-by-drag, a quench, and a temperature sweep that fills plots of specific heat and susceptibility.
+
+Per-task reports are in [`plans/notes/code-model-bench/`](../notes/code-model-bench/). Their screenshots and logs are in `.agents/bench/` (gitignored, local).
+
+### 7.1 Numbers (B/A ratios; below 1 favours Iron)
+
+| Task | Cost | All tokens | Wall clock | Lines the agent wrote | Checks A | Checks B |
+|---|---|---|---|---|---|---|
+| 1 BGA fanout, 5 turns | **0.72×** ($4.28 vs $5.96) | 1.01× | **0.69×** | **0.75×** | 10/10 | 12/13 |
+| 2 2D + 3D + plot, 3 turns | **0.67×** ($1.57 vs $2.36) | 0.93× | **0.60×** | **0.70×** | 7/8 | **8/8** |
+| 3 Optical bench (red team), 5 turns | 1.28× ($5.64 vs $4.39) | 1.47× | 1.40× | 1.21× | **12/12** | 10/11 |
+| 4 Ising (red team), 3 turns | 1.01× ($1.92 vs $1.91) | 1.40× | 1.34× | **0.50×** | **8/8** | 7/8 |
+| **All four** | **0.92×** ($13.41 vs $14.62) | — | **0.92×** (3139 s vs 3395 s) | — | 37/38 | 37/40 |
+
+Every frame-time check passed on both arms: p50 and p95 were 16.7 ms throughout. The red-team tasks used a mix of 2D and 3D checks; the per-task reports list them.
+
+The harness made mistakes, and the runs were rescored after fixing them. Each fix is recorded in its run's `state.json` notes and in the report rows marked "re-verified" or "judged":
+
+- **Raw pixel equality.** The pause and undo checks compared screenshots exactly, but button borders flicker by up to 13 levels. They now compare page text, or count pixels that differ by more than 40 levels.
+- **Ambiguous names.** A `/sweep/` matcher hit "Stop sweep", and a `play` matcher hit "display".
+- **A double-escaped regex.** It missed a slider named "T".
+- **Stale duplicates.** Arm B left stale copies of buttons; the harness now clicks the topmost copy.
+
+Two interruptions also affected the runs:
+
+- **Task 3:** a 429 rate limit hit turns 4 and 5. Both turns were rewound and re-run.
+- **Task 4:** the process was killed during turn 3. Both arms were rewound to turn 2 and resumed, and both agents then found their turn-3 work missing and rebuilt it.
+
+### 7.2 What the checks showed
+
+**Where Iron (Arm B) won:**
+
+- **Undo, overrides and durability came free.** In Task 2, Arm A lost a manual override when it migrated its own localStorage format from v1 to v2. Arm B kept every override, label and slider through the later turns.
+- **Arm A had to build these itself.** In Task 1 it wrote its own undo stack and localStorage persistence, and its pitch still reset on reload.
+- **Less code.** Arm B's final artifacts were 0.4–0.7× Arm A's size on three tasks.
+- **Cheaper, faster turns on the brief's tasks.** On Tasks 1 and 2, most turns were small edits to small models, where Arm A had to re-read and patch a 700-line page.
+
+**Where Iron lost:**
+
+- **Typed input.** Arm B could not build Task 3's editable prescription table and gave it drag-scrub boxes instead. Code mode has no text field.
+- **3D fidelity.** Arm A's three.js scenes (Tasks 2 and 3) had real ray lines, transparent glass and orbit controls. Arm B can only place primitives: no lines, no transparency, a fixed camera.
+- **Pointer tools.** In Task 4, Arm B could not do Shift-to-paint, because a code model never sees modifier keys. It fell back to a "Brush ±1" toggle. Painting through a grid of drag handles covered only half of a stroke and left a selection box on the lattice.
+- **Buttons that run code.** A button can only write a value. Quench (randomize and set T) needed a counter-bump workaround, as did Sweep and Stop.
+- **Stateful simulation.** A code model is a pure function of its inputs. Arm B kept Task 4's lattice in the worker's `globalThis` to make it evolve frame to frame. It worked: 60 fps, and the sweep peaks at T = 2.30. But the state lives outside the document.
+- **Token overhead from the SDK loop.** Arm B re-captured and re-indexed often: cache reads were 1.5× Arm A's on Task 4. Physics-heavy turns are the same code in either arm, so Iron's scaffolding saves nothing there and its round trips cost extra.
+
+**Both arms got the physics right.** Arm B's Ising run matched Onsager's results to four digits (m = 0.9866 vs exact 0.9865 at T = 1.5). Task 3's ray tracing and optimizer passed on both arms.
+
+### 7.3 Verdict: ITERATE, with the direction confirmed
+
+Against §4.5:
+
+- **Task 1:** tokens 1.01× (target ≤ 1.3×) and less code (✓). But redlining was not 100%: Arm B removed the marked vias and left the red X marks behind.
+- **Task 2:** Arm B beat Arm A on durability (✓).
+
+That is GO on the brief's own tasks. The red-team tasks show why it is not yet a clean GO. Overall Iron cost the same (0.92× across the four), but on compute-heavy, single-artifact work it costs 1.0–1.3× and loses on fidelity.
+
+**On the bitter lesson.** Iron does not avoid it by being cleverer than the model. On numerics, rendering and novel interactions, the model with a raw browser matches or beats Iron, because it can use the whole platform. Iron earns its place in what the model would otherwise rebuild, badly, every time:
+
+- undo across agent edits and human drags;
+- manual overrides that survive regeneration;
+- redlines and selection;
+- durable multi-turn state.
+
+Those are the checks Arm A failed or hand-rolled. Iron should keep the code model as the computation substrate. It should not try to out-compute the browser.
+
+**Top friction to fix before re-running Tasks 3 and 4:**
+
+1. Text inputs in the SDK (`createField`): typed numbers bound to a `let`, sharing the drag's undo path.
+2. Buttons that call a code model's action (`onClick: { model, action }`) instead of counter writes.
+3. Pointer events with modifiers on a scene item (`drag` with shift/alt, strokes as one undo step), for paint and lasso.
+4. Richer 3D in scene records: polylines, opacity, and an orbit camera on the embed.
+5. Declared model state (`state` persisted per model, reset by inputs), replacing the `globalThis` workaround.
+6. Idempotent `create*` by name, so a re-run turn replaces controls instead of stacking duplicates. Redline cleanup should be part of `humanDelta`.
+
+These are n = 1 per task and arm, with one model; turn-level costs varied by up to 2× between attempts. Treat ratios within about ±20% as ties.

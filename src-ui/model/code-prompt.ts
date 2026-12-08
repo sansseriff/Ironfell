@@ -19,9 +19,29 @@ declare const iron: {
                                               // nodes, and code models' scene items (type 'scene': id, model, key, meta, bounds)
   sceneItems(model?: string): Promise<{ id: string; model: string; key: string; kind: string; meta?: any; bounds: [number, number, number, number]; drag: boolean }[]>;
   humanDelta(): Promise<HumanDelta>;          // what the person did since your last turn (also iron_human_delta)
+  tree(scope?: string, o?: ReadOptions): Promise<TreeNode & { truncated: boolean; total: number }>;  // a subtree; at most 500 nodes
+  find(q: { in?: string; type?: string; name?: string; def?: string } & ReadOptions): Promise<TreeNode[]>;
+  connections(id: string): Promise<any>;      // what drives a node, what it drives, why each leaf has its value
+  inRect(comp: string, rect: [number, number, number, number]): Promise<{ id: string; bounds: [number, number, number, number] }[]>;
+  near(comp: string, point: [number, number], radius: number): Promise<{ id: string; bounds: [number, number, number, number] }[]>;
+  bounds(ids: string[]): Promise<Record<string, [number, number, number, number] | null>>;   // composition px
   tx(): Promise<Tx>;
   log(...a: unknown[]): void;                 // console.log works too
 };
+
+interface ReadOptions {
+  depth?: number;                             // levels below the scope (all by default)
+  leaves?: boolean | string[];                // written leaves: all, or 'facet' / 'facet.field' names ('-x' leaves one out)
+  includeBounds?: boolean; includeDerived?: boolean; limit?: number;
+}
+interface TreeNode {
+  id: string; type: string; name: string; page: string | null; childCount: number;
+  leaves: Record<string, { authored: unknown; resolved: unknown }>;   // authored is { bind } for a formula
+  bounds: [number, number, number, number] | null;
+  parent: TreeNode | null; children: TreeNode[];
+  value(leaf: string): unknown; findAll(pred: (n: TreeNode) => boolean): TreeNode[]; find(pred: (n: TreeNode) => boolean): TreeNode | null;
+  outline(): string;                          // one line per node: print this rather than JSON
+}
 
 interface Index {
   compositions: { id: string; name: string; dims: '2d' | '3d'; children: number }[];
@@ -93,7 +113,7 @@ type SceneItem =
   | { kind: 'path'; key: string; d: string; x?: number; y?: number } & Paint & Interactive   // SVG path data, offset by x, y
   | { kind: 'text'; key: string; x: number; y: number; content: string; size?: number; fill?: string; weight?: number;
       align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom' } & Interactive
-  | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // keys nest: 'g/child'
+  | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // children keep their own keys
   | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number];
       rot?: [number, number, number]; scale?: [number, number, number]; color?: string } & Interactive;
       // unit primitives (box 1×1×1, cylinder axis y, diameter 1, height 1) scaled by scale; rot in radians; y up
@@ -111,7 +131,7 @@ interface Interactive {
     snap?: number[];                // field values it snaps to within 6 px (a detent)
   };
 }
-// Every item needs a key that is stable across reruns and unique: it is the item's identity.
+// Every item needs a key that is stable across reruns and unique in the whole scene (groups included): it is the item's identity.
 // The person can drag items with a drag; items without one stay where the model puts them.
 
 declare const ui: {

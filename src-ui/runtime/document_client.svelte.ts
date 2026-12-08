@@ -268,10 +268,8 @@ export class DocumentClient {
       // The agent's code mode (plans/specs/code-model-experiment.md §2.5):
       // index, run, capture, humanDelta, mark.
       code: makeCodeTools({
-        edit: (xml, label) => this.edit(xml, label),
         call: (fn, args) => this.call(fn, args),
-        save: () => this.save(),
-        view: q => this.request('documentView', { query: { scope: null, depth: null, ...q } }),
+        subscribe: (command, value) => this.subscribe(command, value),
         picture: source => this.capturePicture(source),
         selection: () => [...this.selection],
         undo: () => this.undo(),

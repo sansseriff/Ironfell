@@ -26,7 +26,7 @@ const SCENE: &str = r##"<edit>
   <let in="$c" id="$p" name="pitch" value="1.3"/>
   <let in="$c" id="$ov" name="overrides" value="0"/>
   <code_model in="$c" id="$m" name="solver" model="code:js" source="run()" debounce="0" input="{= record(pitch: $p, overrides: $ov)}"/>
-  <group in="$c" id="$s" name="solver scene" repeat.each="{= get($m, 'scene', list())}" repeat.max="5000" context.name="iron:scene">
+  <group in="$c" id="$s" name="solver scene" repeat.each="{= get($m, 'scene', list())}" repeat.max="5000" affords.style="select: through">
     <path name="shape" d="{= $s.repeat.item.d}" x="{= $s.repeat.item.x}" y="{= $s.repeat.item.y}" fill.color="{= $s.repeat.item.fill}" stroke.color="{= $s.repeat.item.stroke}" stroke.width="{= $s.repeat.item.sw}"/>
   </group>
 </edit>"##;
@@ -34,7 +34,6 @@ const SCENE: &str = r##"<edit>
 #[test]
 fn a_code_model_asks_its_host_with_its_source_and_draws_its_scene() {
     let mut store = Store::new();
-    edit(&mut store, r#"<edit><context name="iron:scene"><rule match="self" affords.select="through"/><rule match="children" affords.select="through"/></context></edit>"#).unwrap();
     edit(&mut store, SCENE).unwrap();
     let m = named(&store, "solver");
     let s = named(&store, "solver scene");
@@ -79,4 +78,28 @@ fn a_code_model_asks_its_host_with_its_source_and_draws_its_scene() {
     assert_eq!(store.history().past().len(), before + 1, "one undo step");
     store.undo(0).unwrap().unwrap();
     assert_eq!(store.resolved(ov, path("let.value")), Some(Value::Number(0.0)));
+}
+
+/// The SDK's `settled` (bitter-lesson `BL-10`): a code model is busy from the
+/// commit that changes its input until its answer to that input is published,
+/// though its status leaves still say `ready` until the next frame.
+#[test]
+fn a_code_model_is_busy_from_an_input_change_until_its_answer_is_published() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let m = named(&store, "solver");
+    let p = named(&store, "pitch");
+    let due = store.advance_queries(0.0);
+    assert!(store.query_busy(m), "asked, not answered");
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "scene": [] })))));
+    assert!(store.query_busy(m), "answered, not yet published");
+    store.advance_queries(0.1);
+    assert!(!store.query_busy(m));
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="2"/></edit>"#)).unwrap();
+    assert_eq!(store.resolved(m, path("query.status")), Some(Value::Enum("ready".into())), "the leaves have not moved yet");
+    assert!(store.query_busy(m), "its input changed");
+    let due = store.advance_queries(0.2);
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "scene": [] })))));
+    store.advance_queries(0.3);
+    assert!(!store.query_busy(m));
 }

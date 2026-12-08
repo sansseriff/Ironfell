@@ -151,12 +151,25 @@ function fade(hex: string, k: number): string {
   return hex.slice(0, 7) + Math.round(a * Math.max(0, k)).toString(16).padStart(2, '0');
 }
 
-const safeKey = (k: string) => k.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 60) || 'item';
+/** A key as a repeat item's id (`#group/~id`): itself when it is letters, digits,
+ *  `_` and `-` (64 at most), else those characters and a hash of the whole, so two
+ *  keys never share an id. The id is already a valid item key, so Rust keeps it. */
+export function itemId(key: string): string {
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(key)) return key;
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(key)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return `${key.replace(/[^A-Za-z0-9-]/g, '').slice(0, 24)}_${h.toString(36)}`;
+}
 
 /**
  * Flatten and normalise a scene. `inputs` are the model's input names, which
  * a drag may drive (Iron finds the leaf each reads). Throws on a malformed item, so
  * the code model shows the error rather than drawing half a scene.
+ *
+ * An item's key is what the program gave it, exactly: a group does not prefix
+ * its children's keys and nothing is rewritten or suffixed, so regrouping or
+ * reordering items never changes a key that overrides or a selection hold
+ * (`itemId` makes its repeat id). Two items with one key are an error.
  */
 export function normaliseScene(scene: unknown, inputs: string[]): { scene: SceneRecord[]; warnings: string[] } {
   const out: SceneRecord[] = [];
@@ -169,26 +182,21 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
     if (!inputs.includes(t.input)) throw new Error(`${where}: drag.drives names input "${t.input}", which is not one of this model's inputs (${inputs.join(', ') || 'none'})`);
     return { input: t.input, key: t.key ?? '', field: t.field ?? (t.key ? 'v' : 'value') };
   };
-  const walk = (items: unknown[], ox: number, oy: number, op: number, prefix: string) => {
+  const walk = (items: unknown[], ox: number, oy: number, op: number) => {
     for (const raw of items) {
       if (raw === null || raw === undefined || raw === false) continue;
       const it = raw as SceneItem & Record<string, unknown>;
       if (typeof it !== 'object' || typeof it.kind !== 'string') throw new Error(`scene item ${JSON.stringify(raw)?.slice(0, 80)} has no kind`);
       const key = it.key === undefined || it.key === null ? '' : String(it.key);
       if (!key) throw new Error(`a ${it.kind} has no key: every scene item needs a stable, unique key`);
-      const full = prefix ? `${prefix}/${key}` : key;
-      const where = `${it.kind} "${full}"`;
+      const where = `${it.kind} "${key}"`;
+      if (seen.has(key)) throw new Error(`two scene items share the key "${key}": keys are unique across the whole scene (a group does not prefix its children's)`);
+      seen.add(key);
       if (it.kind === 'group') {
-        walk((it as any).children ?? [], ox + n((it as any).x), oy + n((it as any).y), op * n((it as any).opacity, 1), full);
+        walk((it as any).children ?? [], ox + n((it as any).x), oy + n((it as any).y), op * n((it as any).opacity, 1));
         continue;
       }
-      let id = safeKey(full);
-      while (seen.has(id)) {
-        warnings.push(`two scene items share the key "${full}"`);
-        id = `${id}_`;
-      }
-      seen.add(id);
-      const rec: SceneRecord = { id, key: full, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: it.inert ?? !it.drag, bb: [0, 0, 0, 0] };
+      const rec: SceneRecord = { id: itemId(key), key, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: it.inert ?? !it.drag, bb: [0, 0, 0, 0] };
       const paint = (defFill: string, defStroke: string) => {
         const p = it as Paint;
         rec.fill = hexColour(p.fill, defFill);
@@ -306,7 +314,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       out.push(rec);
     }
   };
-  walk(scene, 0, 0, 1, '');
+  walk(scene, 0, 0, 1);
   if (out.length > 5000) throw new Error(`the scene has ${out.length} items; at most 5000`);
   return { scene: out, warnings };
 }

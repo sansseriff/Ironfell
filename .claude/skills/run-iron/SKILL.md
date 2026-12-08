@@ -346,10 +346,13 @@ periods of a sine in the plot. Without the server the status reads `error`.
 `plans/specs/code-model-experiment.md`. A `code_model` node is a query whose Model
 is JavaScript in `query.source` (`query.model` `code:js`), run in
 `src-ui/runtime/code_model_worker.ts` (250 ms cap). Its `scene` is drawn by a repeat
-group (context `iron:scene`, passed through so items select directly); an item's
+group (`affords.style="select: through"`, so items select directly); an item's
 `drag` writes a field of an overrides `let` through `Handle::Entry` (`handle.rs`).
 `window.__iron.code` is the agent SDK (`src-ui/model/code-tools.ts`): `index()`,
-`run(script)`, `capture(source)`, `humanDelta()`, `mark()`, `sceneItems()`.
+`run(script)`, `capture(source)`, `humanDelta()`, `mark()`, `sceneItems()`, `tree()`,
+`find()`. It reads and writes only through the typed RPCs of bitter-lesson `BL-10`
+(`doc_tree`, `doc_find`, `doc_changes`, `spatial_query`, `tx_apply`, `settled`;
+`iron_document::agent_api`), never `save` or `<edit>` markup.
 
 `code-bench/page-host.ts` is a headless Chrome page driven over HTTP (`/eval`,
 `/shot`, `/mouse`, `/goto`, `/logs`); handy for poking at the SDK by hand:

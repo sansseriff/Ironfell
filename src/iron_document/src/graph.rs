@@ -2263,6 +2263,11 @@ impl Reactive {
 
     /// The nodes whose watched leaves of `kind` changed since the last
     /// take; those of other kinds stay for their own player.
+    /// Whether a watched leaf of `node`'s `kind` facet moved since the last take.
+    pub(crate) fn is_woken(&self, node: NodeId, kind: crate::facet::FacetKind) -> bool {
+        self.woken.iter().any(|l| l.node == node && l.path.facet == kind) || (kind == crate::facet::FacetKind::Query && self.query_dep_changed.contains(&node))
+    }
+
     pub(crate) fn take_woken(&mut self, kind: crate::facet::FacetKind) -> Vec<NodeId> {
         let mut out: Vec<NodeId> = self.woken.iter().filter(|l| l.path.facet == kind).map(|l| l.node).collect();
         self.woken.retain(|l| l.path.facet != kind);

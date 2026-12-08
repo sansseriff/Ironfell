@@ -1,0 +1,123 @@
+//! The agent SDK's typed RPCs (bitter-lesson plan 1, `BL-10`): intents
+//! planned by the edit planner with no markup, and scoped reads.
+
+use iron_document::agent_api::{FindQuery, TreeQuery};
+use iron_document::edit::{self, Failure};
+use iron_document::*;
+use serde_json::json;
+
+fn tx(actor: Actor, ops: Vec<Op>) -> TransactionInput {
+    TransactionInput { label: "t".into(), actor, ts: 0, idempotency_key: None, ops, exact: false }
+}
+
+fn apply(store: &mut Store, actor: Actor, intents: serde_json::Value) -> std::collections::BTreeMap<String, NodeId> {
+    let plan = edit::plan_intents(store, &intents).unwrap_or_else(|f| panic!("{}", f.message()));
+    store.apply(tx(actor, plan.ops)).unwrap_or_else(|e| panic!("{e:?}"));
+    plan.aliases
+}
+
+/// A composition with a param, a slider and a group holding a rect.
+fn desk() -> (Store, std::collections::BTreeMap<String, NodeId>) {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "model", "props": { "name": "model" } },
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "scene", "dims": "2d" } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$k", "props": { "name": "k", "value": 2 } },
+        { "op": "create", "type": "slider", "in": "$c", "id": "$s", "props": { "name": "level", "x": 10, "y": 10, "size.w": 200, "size.h": 20, "min": 0, "max": 1, "value": 0.4 } },
+        { "op": "create", "type": "group", "in": "$c", "id": "$g", "props": { "name": "box", "x": 40, "y": 40 },
+          "children": [{ "type": "rect", "id": "$r", "props": { "name": "r", "w": 30, "h": { "bind": "$k.let.value * 10" }, "fill.color": "#ff0000" } }] },
+    ]));
+    (store, a)
+}
+
+#[test]
+fn intents_plan_through_the_edit_planner_with_aliases_children_and_bindings() {
+    let (store, a) = desk();
+    let r = a["$r"];
+    assert_eq!(store.tree().parent_of(r), Some(a["$g"]));
+    assert_eq!(store.resolved(r, "size.h".parse().unwrap()).and_then(|v| v.as_f64()), Some(20.0));
+}
+
+#[test]
+fn a_bad_intent_names_its_index() {
+    let (store, a) = desk();
+    let Err(Failure::Errors(es)) = edit::plan_intents(&store, &json!([
+        { "op": "set", "id": a["$k"].to_string(), "props": { "value": 3 } },
+        { "op": "frobnicate" },
+    ])) else { panic!("planned") };
+    assert_eq!(es[0].op, Some(1), "{es:?}");
+    let Err(Failure::Errors(es)) = edit::plan_intents(&store, &json!([
+        { "op": "set", "id": a["$k"].to_string(), "props": { "nope": 3 } },
+    ])) else { panic!("planned") };
+    assert_eq!(es[0].op, Some(0), "{es:?}");
+}
+
+#[test]
+fn set_delete_and_reparent_are_intents_too() {
+    let (mut store, a) = desk();
+    apply(&mut store, Actor::Model, json!([
+        { "op": "set", "id": a["$k"].to_string(), "props": { "value": 5 } },
+        { "op": "reparent", "id": a["$s"].to_string(), "in": a["$g"].to_string() },
+        { "op": "delete", "id": a["$r"].to_string() },
+    ]));
+    let doc = store.tree();
+    assert_eq!(doc.parent_of(a["$s"]), Some(a["$g"]));
+    assert!(!doc.is_live(a["$r"]));
+    assert_eq!(store.resolved(a["$k"], "let.value".parse().unwrap()).and_then(|v| v.as_f64()), Some(5.0));
+}
+
+#[test]
+fn a_tree_read_is_scoped_limited_and_reports_written_leaves() {
+    let (store, a) = desk();
+    let t = store.agent_tree(&TreeQuery { scope: Some(a["$c"].to_string()), leaves: iron_document::agent_api::Leaves::All(true), ..Default::default() }).unwrap();
+    assert_eq!(t.nodes[0].id, a["$c"].to_string());
+    assert_eq!(t.total, 5, "composition, let, slider, group, rect");
+    let rect = t.nodes.iter().find(|n| n.id == a["$r"].to_string()).unwrap();
+    assert_eq!(rect.leaves["size.h"].authored, json!({ "bind": format!("{}.let.value * 10", a["$k"]) }));
+    assert_eq!(rect.leaves["size.h"].resolved, json!(20.0));
+    assert_eq!(rect.page, Some(a["$c"].to_string()));
+    let only = store.agent_tree(&TreeQuery { scope: Some(a["$r"].to_string()), leaves: serde_json::from_value(json!(["size", "-size.w"])).unwrap(), ..Default::default() }).unwrap();
+    assert_eq!(only.nodes[0].leaves.keys().collect::<Vec<_>>(), vec!["size.h"]);
+    // Named exactly, a leaf at its default is reported too.
+    let named = store.agent_tree(&TreeQuery { scope: Some(a["$r"].to_string()), leaves: serde_json::from_value(json!(["transform2d.x"])).unwrap(), ..Default::default() }).unwrap();
+    assert_eq!(named.nodes[0].leaves["transform2d.x"].resolved, json!(0.0));
+    let shallow = store.agent_tree(&TreeQuery { scope: Some(a["$c"].to_string()), depth: Some(1), ..Default::default() }).unwrap();
+    assert_eq!(shallow.total, 4, "the rect is below depth 1");
+    let group = shallow.nodes.iter().find(|n| n.id == a["$g"].to_string()).unwrap();
+    assert_eq!((group.children.is_none(), group.child_count), (true, 1));
+    let capped = store.agent_tree(&TreeQuery { scope: Some(a["$c"].to_string()), limit: Some(2), ..Default::default() }).unwrap();
+    assert!(capped.truncated && capped.nodes.len() == 2 && capped.total == 5);
+}
+
+#[test]
+fn find_filters_by_scope_type_and_name() {
+    let (store, a) = desk();
+    let f = store.agent_find(&FindQuery { within: Some(a["$c"].to_string()), ty: Some("rect".into()), ..Default::default() }).unwrap();
+    assert_eq!(f.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(), vec![a["$r"].to_string()]);
+    let f = store.agent_find(&FindQuery { name: Some("lev".into()), ..Default::default() }).unwrap();
+    assert_eq!(f.nodes[0].id, a["$s"].to_string());
+    let none = store.agent_find(&FindQuery { def: Some("std:plot".into()), ..Default::default() }).unwrap();
+    assert_eq!(none.total, 0);
+}
+
+#[test]
+fn changes_since_a_version_come_from_the_log() {
+    let (mut store, a) = desk();
+    let since = store.authored().version().0;
+    apply(&mut store, Actor::Human, json!([
+        { "op": "set", "id": a["$s"].to_string(), "props": { "value": 0.9 } },
+        { "op": "create", "type": "ellipse", "in": a["$c"].to_string(), "id": "$e", "props": { "rx": 5, "ry": 5 } },
+        { "op": "delete", "id": a["$r"].to_string() },
+    ]));
+    // Set twice: one change, from what it was at `since`.
+    apply(&mut store, Actor::Human, json!([{ "op": "set", "id": a["$s"].to_string(), "props": { "value": 0.7 } }]));
+    let c = store.agent_changes(since);
+    assert!(!c.gap);
+    let slider = c.leaves.iter().find(|l| l.leaf == "slider.value").unwrap();
+    assert_eq!((slider.before.clone(), slider.after.clone(), slider.actor), (json!(0.4), json!(0.7), "human"));
+    assert_eq!(c.created.iter().map(|m| m.ty.as_str()).collect::<Vec<_>>(), vec!["ellipse"]);
+    assert_eq!(c.deleted.iter().map(|d| (d.id.clone(), d.ty.clone())).collect::<Vec<_>>(), vec![(a["$r"].to_string(), "rect".into())]);
+    // A value set back to where it was is no change.
+    apply(&mut store, Actor::Human, json!([{ "op": "set", "id": a["$s"].to_string(), "props": { "value": 0.4 } }]));
+    assert!(store.agent_changes(since).leaves.iter().all(|l| l.leaf != "slider.value"));
+}

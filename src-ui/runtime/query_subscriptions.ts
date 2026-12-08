@@ -130,6 +130,7 @@ function references(text: string): Set<string> {
 }
 function dependencies(command: DocumentCommand): Set<string> {
   if ('node' in command) return new Set([command.node]);
+  if ('nodes' in command) return new Set(command.nodes);
   if (command.op === 'view') {
     const scope = JSON.parse(command.query_json).scope;
     return typeof scope === 'string' && scope.startsWith('#') ? new Set([scope]) : new Set();

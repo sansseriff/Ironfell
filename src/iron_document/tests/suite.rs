@@ -6,6 +6,7 @@
 //! register real fonts, which would change every other test's text measure
 //! partway through a run) and `instance_cost` (a counting allocator).
 
+mod agent_api;
 mod analysis;
 mod anchors;
 mod appearance;

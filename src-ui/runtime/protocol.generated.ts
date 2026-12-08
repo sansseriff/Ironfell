@@ -73,6 +73,12 @@ export type DocumentCommand =
   | { op: 'focus'; node: string }
   | { op: 'selection' }
   | { op: 'version' }
+  | { op: 'doc_tree'; query_json: string }
+  | { op: 'doc_find'; query_json: string }
+  | { op: 'doc_changes'; since: number }
+  | { op: 'spatial_query'; query_json: string }
+  | { op: 'tx_apply'; request_json: string }
+  | { op: 'settled'; nodes: (string)[] }
   | { op: 'leaf_json'; nodes: (string)[]; leaf: string }
   | { op: 'inspect'; node: string }
   | { op: 'connections'; node: string }
@@ -172,6 +178,12 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'focus': return { fn: command.op, args: [command.node] };
     case 'selection': return { fn: command.op, args: [] };
     case 'version': return { fn: command.op, args: [] };
+    case 'doc_tree': return { fn: command.op, args: [command.query_json] };
+    case 'doc_find': return { fn: command.op, args: [command.query_json] };
+    case 'doc_changes': return { fn: command.op, args: [command.since] };
+    case 'spatial_query': return { fn: command.op, args: [command.query_json] };
+    case 'tx_apply': return { fn: command.op, args: [command.request_json] };
+    case 'settled': return { fn: command.op, args: [command.nodes] };
     case 'leaf_json': return { fn: command.op, args: [command.nodes, command.leaf] };
     case 'inspect': return { fn: command.op, args: [command.node] };
     case 'connections': return { fn: command.op, args: [command.node] };

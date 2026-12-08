@@ -1,7 +1,8 @@
 # Bitter-lesson plan 1: the component boundary, kernels and the plot pilot
 
 **Status:** Drafted 2026-12-08; revised 2026-12-08 after two 3-member architecture
-council reviews (adding `BL-10` and staging Plan 2). Nothing built yet. Crusade rules:
+council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08**
+(see its "Done" note); `BL-2` next. Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
 
 **Branch & required reading (start here):**
@@ -195,6 +196,33 @@ Rust RPC surface before `BL-1`, `BL-5`, and `BL-9` build on top of it.
     the `60 × 50 ms` polling loop in `settle()`.
 - **Budget:** +450 net lines (~400–650 lines of Rust RPCs and DTO wiring minus ~300 lines
   of deleted JS save/XML/polling glue).
+- **Done 2026-12-08, over budget: +811 net lines without tests** (+958 with them).
+  - Rust: `iron_document::agent_api` (`agent_tree`, `agent_find` with a leaf filter
+    and `authoredOnly`, `agent_changes` from `log_since`, `query_busy`);
+    `edit::plan_intents`, lowering JSON intents to the planner's own elements
+    (`plan_elements`, shared with `<edit>`); engine RPCs `doc_tree`, `doc_find`,
+    `doc_changes`, `spatial_query` (after `flush_spatial`, which runs
+    `prepare_spatial` out of frame), `tx_apply` (planned and applied as the model in
+    one call, so it never goes stale) and `settled`.
+  - TS: `code-tools.ts` builds intents and reads DTOs through `CodeHost.call` and
+    `CodeHost.subscribe` only. New in the SDK: `iron.tree()` / `iron.find()` returning
+    `TreeNode`s with `.outline()`, `connections`/`drives`/`drivenBy`/`figures`,
+    `inRect`/`atPoint`/`near`/`bounds`. `settle()` subscribes to `settled` (timeout
+    10 s) instead of polling; it returns in ~30 ms after a source change.
+  - The scene group no longer needs an `iron:scene` context: it carries
+    `affords.style="select: through"` itself, and `sceneGroups()` finds it by its
+    `repeat.each` binding.
+  - `scene.ts`: a key is what the program gave (groups don't prefix it, nothing is
+    rewritten); `itemId` makes an injective repeat id; duplicate keys are an error.
+  - Why over: the deleted JS glue was replaced by intent building of similar size
+    (`code-tools.ts` 456 → 542 lines, including the new `TreeNode` wrapper and
+    spatial/provenance helpers), and the Rust side came in at ~700 lines, at the
+    top of the plan's 400–650 estimate. Plan 2's deletion of the XML agent path is
+    where this is meant to be paid back.
+  - Verified: `tests/agent_api.rs` (6), `code_model::a_code_model_is_busy_…`, plain
+    and differential suites, `smoke.txt`, `math.txt`, and the SDK driven end to end
+    in the page (IDIOM 1, `humanDelta` with a drawn mark's `covers`, a failing
+    commit's error naming its call, selection through the scene group).
 
 ### BL-1: A component library for the agent, imported on demand
 

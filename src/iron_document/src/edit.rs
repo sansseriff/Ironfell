@@ -148,24 +148,98 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
     };
     let expect_version = root.attr("expect-version").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     let exact = root.attr("exact").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "1"));
+    if !root.text.trim().is_empty() {
+        return Err(parse(format!("text inside <edit> is not read ({:?}); write prose outside the <edit>", root.text.trim().chars().take(40).collect::<String>())));
+    }
+    plan_elements(store, &root.children, expect_version, exact, svg, math)
+}
+
+/// Plan typed intents (bitter-lesson `BL-10`, the agent SDK's `tx_apply`):
+/// a JSON list, each `{op, …}`, lowered to the elements an `<edit>` holds
+/// and planned by the same planner, with no markup read or written.
+///
+/// - `{op: "create", type, in, id?, after?, first?, props, children?}`;
+///   a child is `{type, id?, props, children?}`.
+/// - `{op: "set" | "add", id, props}`, `{op: "delete", id}`,
+///   `{op: "reparent", id, in, after?, first?}`.
+/// - `{op: "place", def, in, id?, props}`; `{op: "link", from, to, rel?, props?}`.
+///
+/// A prop is a number, text, a bool, a list (joined with commas) or
+/// `{bind: formula}`; `$name` refers to a node an earlier intent made.
+pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Plan, Failure> {
+    let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
+    let list = intents.as_array().ok_or_else(|| parse("intents must be a list".into()))?;
+    let els = list.iter().enumerate().map(|(i, it)| intent(it, true).map_err(|m| Failure::Errors(vec![VerbError { op: Some(i), kind: "parse".into(), message: m, verb: None }]))).collect::<Result<Vec<_>, _>>()?;
+    plan_elements(store, &els, 0, false, None, None)
+}
+
+/// One intent as the element `<edit>` would hold.
+fn intent(v: &serde_json::Value, top: bool) -> Result<El, String> {
+    use serde_json::Value as J;
+    let o = v.as_object().ok_or("an intent is an object")?;
+    let text = |k: &str| o.get(k).and_then(J::as_str);
+    let op = if top { text("op").ok_or("an intent needs op")? } else { "create" };
+    let (name, keys): (String, &[&str]) = match op {
+        "create" => (text("type").ok_or("create needs type")?.to_owned(), &["in", "id", "after", "first"]),
+        "set" | "add" | "delete" => (op.to_owned(), &["id"]),
+        "reparent" => (op.to_owned(), &["id", "in", "after", "first"]),
+        "place" => (op.to_owned(), &["def", "in", "id"]),
+        "link" => (op.to_owned(), &["from", "to", "rel"]),
+        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link")),
+    };
+    let mut attrs = Vec::new();
+    for k in keys {
+        if let Some(v) = o.get(*k).filter(|v| !v.is_null()) {
+            attrs.push(((*k).to_owned(), prop(v).map_err(|e| format!("{k}: {e}"))?));
+        }
+    }
+    for (k, v) in o.get("props").and_then(J::as_object).into_iter().flatten() {
+        if !v.is_null() {
+            attrs.push((k.clone(), prop(v).map_err(|e| format!("{k}: {e}"))?));
+        }
+    }
+    let children = match o.get("children") {
+        Some(J::Array(cs)) if op == "create" => cs.iter().map(|c| intent(c, false)).collect::<Result<_, _>>()?,
+        Some(_) => return Err("children is a list, on create only".into()),
+        None => Vec::new(),
+    };
+    Ok(El { name, attrs, children, closed: true, ..El::default() })
+}
+
+/// A prop's value as the planner reads it.
+fn prop(v: &serde_json::Value) -> Result<String, String> {
+    use serde_json::Value as J;
+    Ok(match v {
+        J::String(s) => s.clone(),
+        J::Number(n) => n.as_f64().map(|x| x.to_string()).ok_or("not a finite number")?,
+        J::Bool(b) => b.to_string(),
+        J::Array(xs) => xs.iter().map(prop).collect::<Result<Vec<_>, _>>()?.join(","),
+        J::Object(m) => match m.get("bind").and_then(J::as_str) {
+            Some(f) if m.len() == 1 => format!("{{= {f}}}"),
+            _ => return Err("an object prop is {bind: formula}".into()),
+        },
+        J::Null => String::new(),
+    })
+}
+
+/// Plan an edit's top-level elements, however they were read.
+fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact: bool, svg: Option<SvgImport>, math: Option<MathImport>) -> Result<Plan, Failure> {
+    let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     // `$__…` is the planner's own (an unnamed place or node it must name).
     fn own_names(els: &[El]) -> Option<String> {
         els.iter().find_map(|e| e.attr("id").filter(|v| v.starts_with("$__") || *v == "$self").map(str::to_owned).or_else(|| own_names(&e.children)))
     }
-    if let Some(v) = own_names(&root.children) {
+    if let Some(v) = own_names(children) {
         return Err(parse(format!("id=\"{v}\": $self and names starting with two _ are the planner's own")));
     }
-    if !root.text.trim().is_empty() {
-        return Err(parse(format!("text inside <edit> is not read ({:?}); write prose outside the <edit>", root.text.trim().chars().take(40).collect::<String>())));
-    }
-    let verbs: Vec<String> = root.children.iter().map(describe).collect();
+    let verbs: Vec<String> = children.iter().map(describe).collect();
     let mut p = Planner { store, svg, math, verbs: &verbs, scratch: store.scratch(), ops: Vec::new(), op_verb: Vec::new(), summary: Vec::new(), nodes: BTreeMap::new(), places: BTreeMap::new(), pending: Vec::new() };
-    for (i, el) in root.children.iter().enumerate() {
+    for (i, el) in children.iter().enumerate() {
         if !VERBS.contains(&el.name.as_str()) && TypeId::lookup(&el.name).is_none() {
             return Err(Failure::Errors(vec![p.error(i, "parse", format!("<{}> is not a verb or a node type; verbs: {}", el.name, VERBS.join(", ")))]));
         }
     }
-    let links = p.build(&root.children).map_err(Failure::Errors)?;
+    let links = p.build(children).map_err(Failure::Errors)?;
     // A plain verb's mistake is collected and planning goes on, so the
     // answer lists every one; a verb that reads the document stops it.
     let mut errors: Vec<VerbError> = Vec::new();
@@ -182,7 +256,7 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
             other => other,
         }
     };
-    for (i, el) in root.children.iter().enumerate() {
+    for (i, el) in children.iter().enumerate() {
         if TypeId::lookup(&el.name).is_some() && !VERBS.contains(&el.name.as_str()) {
             for link in links.iter().filter(|(v, _)| *v == i) {
                 run(&mut p, i, &link.1, &mut errors)?;

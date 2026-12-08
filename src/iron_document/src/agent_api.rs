@@ -1,0 +1,403 @@
+//! The agent's scoped reads (bitter-lesson plan 1, `BL-10`): a subtree, a
+//! search and what changed since a version, each as plain DTOs the SDK
+//! wraps (`src-ui/model/code-tools.ts`). Nothing here serialises the whole
+//! document: a read walks only the scope it is given and stops at `limit`.
+//!
+//! Each read sees the store as it is; a host pulls the pages a read covers
+//! first (`Store::pull_nodes`), so a resting page answers current values.
+
+use crate::facet::{FacetKind, LeafPath};
+use crate::op::{Actor, Op};
+use crate::value::Slot;
+use crate::{NodeId, StoreCore, Tree, Version};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The most nodes one read returns unless it asks for fewer.
+pub const LIMIT: usize = 500;
+
+/// A leaf as written and as read now: `authored` is a constant's plain
+/// value or `{bind: formula}`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LeafDto {
+    pub authored: serde_json::Value,
+    pub resolved: serde_json::Value,
+}
+
+/// One node of a read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeDto {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub parent: Option<String>,
+    /// The composition it is on, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// Its children, in order, when the read went into them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<String>>,
+    /// Authored children, and children an instance or repeat derives.
+    pub child_count: usize,
+    pub derived_count: usize,
+    /// Leaves written away from their facet's default.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub leaves: BTreeMap<String, LeafDto>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TreeQuery {
+    /// A node, or every root when absent.
+    pub scope: Option<String>,
+    /// Levels below the scope to go into; all when absent.
+    pub depth: Option<usize>,
+    /// Go into derived children (instance parts, repeat items) too.
+    pub include_derived: bool,
+    /// Report each node's written leaves.
+    pub leaves: Leaves,
+    /// Leaves as written only, without their resolved values.
+    pub authored_only: bool,
+    pub limit: Option<usize>,
+}
+
+/// Which leaves a read reports: all written ones (`true`), none (`false`),
+/// or a list of `facet` or `facet.field` names, `-name` leaving one out
+/// (`["-query.value"]`: all but a code model's whole output). A leaf named
+/// exactly is reported even at its default.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Leaves {
+    All(bool),
+    Only(Vec<String>),
+}
+
+impl Default for Leaves {
+    fn default() -> Self {
+        Leaves::All(false)
+    }
+}
+
+impl Leaves {
+    fn any(&self) -> bool {
+        !matches!(self, Leaves::All(false))
+    }
+    /// Whether the list names this leaf exactly: reported even at its default.
+    fn names(&self, facet: &str, field: &str) -> bool {
+        matches!(self, Leaves::Only(names) if names.iter().any(|n| n.split_once('.') == Some((facet, field))))
+    }
+    fn wants(&self, facet: &str, field: &str) -> bool {
+        let hit = |n: &str| n == facet || n.split_once('.') == Some((facet, field));
+        match self {
+            Leaves::All(all) => *all,
+            Leaves::Only(names) => {
+                let mut want = names.iter().filter(|n| !n.starts_with('-'));
+                let take = want.clone().next().is_none() || want.any(|n| hit(n));
+                take && !names.iter().filter_map(|n| n.strip_prefix('-')).any(hit)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TreeAnswer {
+    pub version: u64,
+    /// Preorder: each node before its children.
+    pub nodes: Vec<NodeDto>,
+    pub truncated: bool,
+    /// Nodes the read would have returned without its limit.
+    pub total: usize,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FindQuery {
+    /// Under this node (not itself); anywhere when absent.
+    #[serde(rename = "in")]
+    pub within: Option<String>,
+    #[serde(rename = "type")]
+    pub ty: Option<String>,
+    /// A substring of the name.
+    pub name: Option<String>,
+    /// Instances of the definition with this name (`std:plot`).
+    pub def: Option<String>,
+    pub include_derived: bool,
+    pub leaves: Leaves,
+    pub authored_only: bool,
+    pub limit: Option<usize>,
+}
+
+fn name(doc: Tree<'_>, id: NodeId) -> Option<String> {
+    doc.get::<crate::facet::Name>(id).and_then(|n| n.text.constant()).and_then(|v| v.as_str()).map(str::to_owned)
+}
+
+/// A slot as the SDK reads it.
+pub fn slot_json(slot: &Slot) -> serde_json::Value {
+    match slot.expr() {
+        Some(e) => serde_json::json!({ "bind": e.to_string() }),
+        None => slot.constant().map_or(serde_json::Value::Null, crate::query::to_plain),
+    }
+}
+
+/// The composition `id` is on.
+pub fn page_of(doc: Tree<'_>, id: NodeId) -> Option<NodeId> {
+    let composition = crate::TypeId::lookup("composition")?;
+    std::iter::successors(Some(id), |n| doc.parent_of(*n)).find(|n| doc.ty_of(*n) == Some(composition))
+}
+
+fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, leaves: &Leaves, authored_only: bool) -> Option<NodeDto> {
+    let doc = store.tree();
+    let node = doc.live(id)?;
+    let kids = doc.children(id);
+    let derived_count = kids.iter().filter(|c| c.is_expanded()).count();
+    let shown = |c: &&NodeId| include_derived || !c.is_expanded();
+    let mut out = NodeDto {
+        id: id.to_string(),
+        ty: node.ty.name().to_owned(),
+        name: name(doc, id),
+        parent: doc.parent_of(id).map(|p| p.to_string()),
+        page: page_of(doc, id).map(|p| p.to_string()),
+        children: go_in.then(|| kids.iter().filter(shown).map(ToString::to_string).collect()),
+        child_count: kids.len() - derived_count,
+        derived_count,
+        leaves: BTreeMap::new(),
+    };
+    if leaves.any() {
+        for facet in doc.facets_of(id) {
+            let kind = facet.kind();
+            if kind == FacetKind::Name {
+                continue;
+            }
+            let default = kind.default_facet();
+            for field in facet.field_names() {
+                let Some(slot) = facet.get(field) else { continue };
+                if !leaves.wants(kind.name(), field) || (default.get(field) == Some(slot) && !leaves.names(kind.name(), field)) {
+                    continue;
+                }
+                let Ok(path) = LeafPath::new(kind, field) else { continue };
+                let resolved = if authored_only { serde_json::Value::Null } else { store.resolved(id, path).map_or(serde_json::Value::Null, |v| crate::query::to_plain(&v)) };
+                out.leaves.insert(format!("{}.{field}", kind.name()), LeafDto { authored: slot_json(slot), resolved });
+            }
+        }
+    }
+    Some(out)
+}
+
+fn parse_id(s: &str) -> Result<NodeId, String> {
+    s.parse().map_err(|_| format!("{s:?} is not a node id"))
+}
+
+impl StoreCore {
+    /// Whether the query `n` (a code model) has work left: an input it has
+    /// not asked about, or an answer not yet published. False once its
+    /// status leaves say how it answered its newest input.
+    pub fn query_busy(&self, n: NodeId) -> bool {
+        self.queries.to_visit().any(|q| q == n) || self.reactive.is_woken(n, FacetKind::Query)
+    }
+
+    /// A scope's subtree, preorder, at most `limit` nodes (module docs).
+    pub fn agent_tree(&self, q: &TreeQuery) -> Result<TreeAnswer, String> {
+        let doc = self.tree();
+        let roots: Vec<NodeId> = match &q.scope {
+            Some(s) => {
+                let id = parse_id(s)?;
+                if !doc.is_live(id) {
+                    return Err(format!("no node {s}"));
+                }
+                vec![id]
+            }
+            None => doc.roots().to_vec(),
+        };
+        let limit = q.limit.unwrap_or(LIMIT);
+        let (mut nodes, mut total) = (Vec::new(), 0usize);
+        let mut stack: Vec<(NodeId, usize)> = roots.into_iter().rev().map(|r| (r, 0)).collect();
+        while let Some((id, depth)) = stack.pop() {
+            let go_in = q.depth.is_none_or(|d| depth < d);
+            total += 1;
+            if nodes.len() < limit
+                && let Some(dto) = node_dto(self, id, go_in, q.include_derived, &q.leaves, q.authored_only)
+            {
+                nodes.push(dto);
+            }
+            if go_in {
+                let kids = doc.children(id);
+                stack.extend(kids.iter().rev().filter(|c| q.include_derived || !c.is_expanded()).map(|c| (*c, depth + 1)));
+            }
+        }
+        Ok(TreeAnswer { version: self.authored().version().0, truncated: total > nodes.len(), nodes, total })
+    }
+
+    /// Nodes matching every filter given, in document order.
+    pub fn agent_find(&self, q: &FindQuery) -> Result<TreeAnswer, String> {
+        let doc = self.tree();
+        let within = q.within.as_deref().map(parse_id).transpose()?;
+        let ty = q.ty.as_deref().map(|t| crate::TypeId::lookup(t).ok_or_else(|| format!("no node type {t:?}"))).transpose()?;
+        // `std:key`, an id or a definition's name; one the document lacks matches nothing.
+        let def = q.def.as_deref().map(|d| match d.strip_prefix("std:") {
+            Some(key) => crate::standard::find(doc, key),
+            None => d.parse::<NodeId>().ok().or_else(|| doc.nodes_of_type(crate::TypeId::lookup("definition")?).find(|n| name(doc, *n).as_deref() == Some(d))),
+        });
+        if def == Some(None) {
+            return Ok(TreeAnswer { version: self.authored().version().0, nodes: Vec::new(), truncated: false, total: 0 });
+        }
+        let def = def.flatten();
+        let candidates: Vec<NodeId> = match (within, ty) {
+            (Some(w), Some(t)) => doc.nodes_of_type_in(w, t),
+            (Some(w), None) => doc.descendants(w),
+            (None, Some(t)) => doc.nodes_of_type(t).collect(),
+            (None, None) => doc.live_nodes().map(|n| n.id).collect(),
+        };
+        let limit = q.limit.unwrap_or(LIMIT);
+        let (mut nodes, mut total) = (Vec::new(), 0usize);
+        for id in candidates {
+            if (!q.include_derived && id.is_expanded()) || within == Some(id) || !doc.is_live(id) {
+                continue;
+            }
+            if let Some(t) = ty
+                && doc.ty_of(id) != Some(t)
+            {
+                continue;
+            }
+            if let Some(n) = &q.name
+                && !name(doc, id).is_some_and(|x| x.contains(n.as_str()))
+            {
+                continue;
+            }
+            if let Some(d) = def
+                && doc.get::<crate::facet::Instance>(id).and_then(|i| i.def.constant()).and_then(|v| v.as_ref()) != Some(d)
+            {
+                continue;
+            }
+            total += 1;
+            if nodes.len() < limit
+                && let Some(dto) = node_dto(self, id, false, q.include_derived, &q.leaves, q.authored_only)
+            {
+                nodes.push(dto);
+            }
+        }
+        Ok(TreeAnswer { version: self.authored().version().0, truncated: total > nodes.len(), nodes, total })
+    }
+
+    /// What the document's transactions changed after `since`, from the
+    /// log (no snapshot): each leaf set on a node that existed before, as
+    /// it was then and is now; nodes made and still there; nodes there
+    /// before and deleted. `before` is as written then (`{bind}` for a
+    /// formula), `after` as it reads now. `gap` when the log no longer
+    /// reaches back.
+    pub fn agent_changes(&self, since: u64) -> AgentChanges {
+        let doc = self.tree();
+        let version = self.authored().version().0;
+        let Some(txs) = self.log_since(Version(since)) else {
+            return AgentChanges { since, version, gap: true, ..AgentChanges::default() };
+        };
+        let actor = |a: Actor| match a {
+            Actor::Human => "human",
+            Actor::Model => "model",
+            Actor::System => "system",
+        };
+        let mut leaves: BTreeMap<(NodeId, LeafPath), (Slot, &'static str)> = BTreeMap::new();
+        let mut made: BTreeMap<NodeId, (String, &'static str)> = BTreeMap::new();
+        let mut gone: BTreeMap<NodeId, String> = BTreeMap::new();
+        for tx in txs {
+            for op in &tx.ops {
+                match op {
+                    Op::Create { id, ty, .. } => {
+                        made.insert(*id, (ty.name().to_owned(), actor(tx.actor)));
+                    }
+                    Op::Delete { id } => {
+                        if made.remove(id).is_none() {
+                            let ty = tx.inverse.iter().find_map(|o| match o {
+                                Op::Create { id: c, ty, .. } if c == id => Some(ty.name().to_owned()),
+                                _ => None,
+                            });
+                            gone.insert(*id, ty.unwrap_or_default());
+                        }
+                    }
+                    Op::Set { id, path, .. } if !made.contains_key(id) => {
+                        let before = tx.inverse.iter().find_map(|o| match o {
+                            Op::Set { id: i, path: p, slot } if i == id && p == path => Some(slot.clone()),
+                            _ => None,
+                        });
+                        match leaves.get_mut(&(*id, *path)) {
+                            Some(entry) => entry.1 = actor(tx.actor),
+                            None => {
+                                if let Some(b) = before {
+                                    leaves.insert((*id, *path), (b, actor(tx.actor)));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let leaf_changes = leaves
+            .into_iter()
+            .filter(|((id, _), _)| doc.is_live(*id) && !gone.contains_key(id))
+            .filter_map(|((id, path), (before, by))| {
+                let after = doc.leaf(id, path)?;
+                // What it reads as now: a value written as a formula, resolved.
+                let now = self.resolved(id, path).map_or_else(|| slot_json(after), |v| crate::query::to_plain(&v));
+                (*after != before).then(|| LeafChange {
+                    id: id.to_string(),
+                    name: name(doc, id),
+                    ty: doc.ty_of(id).map_or("?", |t| t.name()).to_owned(),
+                    leaf: path.to_string(),
+                    before: slot_json(&before),
+                    after: now,
+                    actor: by,
+                })
+            })
+            .collect();
+        let created = made
+            .into_iter()
+            .filter(|(id, _)| doc.is_live(*id))
+            .map(|(id, (ty, by))| Made { id: id.to_string(), ty, name: name(doc, id), parent: doc.parent_of(id).map(|p| p.to_string()), page: page_of(doc, id).map(|p| p.to_string()), actor: by })
+            .collect();
+        let deleted = gone.into_iter().filter(|(id, _)| !doc.is_live(*id)).map(|(id, ty)| Gone { id: id.to_string(), ty }).collect();
+        AgentChanges { since, version, gap: false, leaves: leaf_changes, created, deleted }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct AgentChanges {
+    pub since: u64,
+    pub version: u64,
+    pub gap: bool,
+    pub leaves: Vec<LeafChange>,
+    pub created: Vec<Made>,
+    pub deleted: Vec<Gone>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LeafChange {
+    pub id: String,
+    pub name: Option<String>,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub leaf: String,
+    pub before: serde_json::Value,
+    pub after: serde_json::Value,
+    pub actor: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Made {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub name: Option<String>,
+    pub parent: Option<String>,
+    pub page: Option<String>,
+    pub actor: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Gone {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+}

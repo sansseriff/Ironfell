@@ -17,6 +17,7 @@
 //! ```
 
 pub mod facet;
+pub mod agent_api;
 #[doc(hidden)]
 pub mod work;
 pub mod small_set;

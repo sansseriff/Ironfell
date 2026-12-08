@@ -51,3 +51,14 @@ pub fn prepare_spatial(mut store: ResMut<DocumentStore>, mut scene: ResMut<Spati
     crate::perf::set_bounds_updates(inner.scene.updated);
     scene.set_changed();
 }
+
+/// Bring the scene up to date now, outside the frame: an agent read that
+/// follows a commit must not see last frame's bounds (`BL-10`; plan 1
+/// §1.5, item 6). The same update the frame runs, so the frame after finds
+/// nothing left to do.
+pub fn flush(world: &mut World) {
+    use bevy::ecs::system::RunSystemOnce;
+    if world.contains_resource::<DocumentStore>() && world.contains_resource::<SpatialScene>() && world.contains_resource::<ChangeInbox>() {
+        let _ = world.run_system_once(prepare_spatial);
+    }
+}

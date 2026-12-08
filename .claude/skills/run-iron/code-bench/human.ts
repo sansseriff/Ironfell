@@ -45,8 +45,8 @@ async function ironSlider(h: PageHost, re: RegExp) {
   const sl = s.i.sliders.find((x: any) => re.test(x.name));
   if (!sl) return null;
   const node = await h.eval(`return await __iron.code.get(${json(sl.id)})`) as any;
-  const t = node.facets.transform2d, w = node.facets.size?.w ?? 100, hh = node.facets.size?.h ?? 100;
-  return { ...sl, x: t.x, y: t.y, w, h: hh };
+  const leaf = (k: string, d: number) => (node.leaves[k]?.resolved as number | undefined) ?? d;
+  return { ...sl, x: leaf("transform2d.x", 0), y: leaf("transform2d.y", 0), w: leaf("size.w", 100), h: leaf("size.h", 100) };
 }
 /** Drag in the viewer from doc a to doc b, sampling the state half way; engine frame stats from the cadence probe. */
 async function ironDrag(h: PageHost, a: number[], b: number[], mid?: () => Promise<unknown>) {

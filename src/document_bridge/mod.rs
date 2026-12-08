@@ -59,7 +59,7 @@ pub use materialize::{Doc2d, Doc3d, Drawables, MeshAssets, MeshColor, Modes, Sha
 pub use panel_views::{CompositionLayers, FocusRequests, InComposition, ViewCameras, PanelView, PanelViews};
 pub(crate) use panel_views::resolve_panel_views;
 pub use render::{DocumentPanelLayer, LIT_HOVERED, LIT_SELECTED, render_document_layer};
-pub use spatial::SpatialScene;
+pub use spatial::{SpatialScene, flush as flush_spatial};
 
 /// The authored store, as a resource. Reads go through `.0.tree()`;
 /// writes go through [`PendingTransactions`], never through here.

@@ -1486,6 +1486,192 @@ pub fn document_focus(app: &mut WorkerApp, node: String) -> String {
     serde_json::json!({"ok": true}).to_string()
 }
 
+// ---- The agent SDK's typed RPCs (bitter-lesson plan 1, `BL-10`) --------
+//
+// Scoped reads as plain DTOs, typed intents in, and no whole-document save
+// or markup on the way (`src-ui/model/code-tools.ts`, `iron_document::agent_api`).
+
+fn err_json(message: impl std::fmt::Display) -> String {
+    serde_json::json!({"ok": false, "error": message.to_string()}).to_string()
+}
+
+/// The pages under `nodes` (every composition when empty) pulled up to
+/// date, then the spatial scene flushed so bounds follow the last commit.
+fn agent_current(app: &mut WorkerApp, nodes: &[iron_document::NodeId], bounds: bool) {
+    if let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() {
+        let pages = if nodes.is_empty() { iron_document::composition::compositions(store.0.tree()) } else { nodes.to_vec() };
+        store.0.pull_nodes(&pages);
+    }
+    if bounds {
+        crate::document_bridge::flush_spatial(app.world_mut());
+    }
+}
+
+/// Each node's bounds in its composition's space, `[x0, y0, x1, y1]`.
+fn bounds_json(app: &WorkerApp, id: iron_document::NodeId) -> serde_json::Value {
+    let r = app.world().get_resource::<crate::document_bridge::SpatialScene>().and_then(|s| s.bounds(id)).map(|b| b.geometry);
+    r.map_or(serde_json::Value::Null, |r| serde_json::json!([r.x0, r.y0, r.x1, r.y1]))
+}
+
+fn with_bounds(app: &WorkerApp, mut answer: serde_json::Value) -> serde_json::Value {
+    if let Some(nodes) = answer.get_mut("nodes").and_then(|n| n.as_array_mut()) {
+        for n in nodes {
+            if let Some(id) = n.get("id").and_then(|i| i.as_str()).and_then(|i| i.parse().ok()) {
+                n["bounds"] = bounds_json(app, id);
+            }
+        }
+    }
+    answer
+}
+
+/// A subtree (`agent_api::TreeQuery`, plus `includeBounds`):
+/// `{"version", "nodes", "truncated", "total"}` or `{"ok": false, "error"}`.
+pub fn doc_tree(app: &mut WorkerApp, query_json: String) -> String {
+    let raw: serde_json::Value = match serde_json::from_str(&query_json) { Ok(v) => v, Err(e) => return err_json(e) };
+    let q: iron_document::agent_api::TreeQuery = match serde_json::from_value(raw.clone()) { Ok(q) => q, Err(e) => return err_json(e) };
+    let bounds = raw.get("includeBounds").and_then(|b| b.as_bool()).unwrap_or(false);
+    let scope: Vec<iron_document::NodeId> = q.scope.iter().filter_map(|s| s.parse().ok()).collect();
+    agent_current(app, &scope, bounds);
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    match store.0.agent_tree(&q) {
+        Ok(a) => {
+            let v = serde_json::to_value(a).expect("tree serialises");
+            (if bounds { with_bounds(app, v) } else { v }).to_string()
+        }
+        Err(e) => err_json(e),
+    }
+}
+
+/// Nodes matching a filter (`agent_api::FindQuery`, plus `includeBounds`).
+pub fn doc_find(app: &mut WorkerApp, query_json: String) -> String {
+    let raw: serde_json::Value = match serde_json::from_str(&query_json) { Ok(v) => v, Err(e) => return err_json(e) };
+    let q: iron_document::agent_api::FindQuery = match serde_json::from_value(raw.clone()) { Ok(q) => q, Err(e) => return err_json(e) };
+    let bounds = raw.get("includeBounds").and_then(|b| b.as_bool()).unwrap_or(false);
+    let scope: Vec<iron_document::NodeId> = q.within.iter().filter_map(|s| s.parse().ok()).collect();
+    agent_current(app, &scope, bounds);
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    match store.0.agent_find(&q) {
+        Ok(a) => {
+            let v = serde_json::to_value(a).expect("find serialises");
+            (if bounds { with_bounds(app, v) } else { v }).to_string()
+        }
+        Err(e) => err_json(e),
+    }
+}
+
+/// What changed after `since`, from the log (`agent_api::AgentChanges`).
+pub fn doc_changes(app: &mut WorkerApp, since: u64) -> String {
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    serde_json::to_string(&store.0.agent_changes(since)).expect("changes serialise")
+}
+
+/// 2D spatial reads, after a flush (plan 1 §1.5, item 6). One of:
+/// `{"ids": [...]}` each id's bounds; `{"in": comp, "rect": [x0,y0,x1,y1]}`
+/// what meets the rect; `{"in": comp, "point": [x,y], "radius"?: r}` what is
+/// under the point, or within `r` of it. Hits are `{"id", "bounds"}` in
+/// painter order, derived items (a code model's scene) included.
+pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
+    let q: serde_json::Value = match serde_json::from_str(&query_json) { Ok(v) => v, Err(e) => return err_json(e) };
+    let id = |v: &serde_json::Value| v.as_str().and_then(|s| s.parse::<iron_document::NodeId>().ok());
+    let nums = |k: &str| q.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<_>>());
+    if let Some(ids) = q.get("ids").and_then(|v| v.as_array()) {
+        let ids: Vec<_> = ids.iter().filter_map(id).collect();
+        agent_current(app, &ids, true);
+        let out: serde_json::Map<String, serde_json::Value> = ids.iter().map(|i| (i.to_string(), bounds_json(app, *i))).collect();
+        return serde_json::Value::Object(out).to_string();
+    }
+    let Some(comp) = q.get("in").and_then(id) else { return err_json("give ids, or in (a composition) with rect or point") };
+    agent_current(app, &[comp], true);
+    let world = app.world();
+    let (Some(store), Some(scene)) = (world.get_resource::<crate::document_bridge::DocumentStore>(), world.get_resource::<crate::document_bridge::SpatialScene>()) else {
+        return err_json("document bridge not installed");
+    };
+    let roots: Vec<_> = store.0.tree().children(comp).iter().copied().collect();
+    let (point, rect, radius) = match (nums("rect"), nums("point")) {
+        (Some(r), _) if r.len() == 4 => (None, kurbo::Rect::new(r[0], r[1], r[2], r[3]), None),
+        (_, Some(p)) if p.len() == 2 => {
+            let r = q.get("radius").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+            let pt = kurbo::Point::new(p[0], p[1]);
+            if r > 0.0 { (None, kurbo::Rect::new(p[0] - r, p[1] - r, p[0] + r, p[1] + r), Some((pt, r))) } else { (Some(pt), kurbo::Rect::from_points(pt, pt), None) }
+        }
+        _ => return err_json("rect is [x0, y0, x1, y1]; point is [x, y]"),
+    };
+    let hits: Vec<serde_json::Value> = scene
+        .candidates(&roots, point, rect)
+        .into_iter()
+        .filter_map(|h| Some((h, scene.bounds(h)?.geometry)))
+        .filter(|(_, b)| radius.is_none_or(|(p, r)| {
+            let dx = (b.x0 - p.x).max(0.0).max(p.x - b.x1);
+            let dy = (b.y0 - p.y).max(0.0).max(p.y - b.y1);
+            dx * dx + dy * dy <= r * r
+        }))
+        .map(|(h, b)| serde_json::json!({"id": h.to_string(), "bounds": [b.x0, b.y0, b.x1, b.y1]}))
+        .collect();
+    serde_json::Value::Array(hits).to_string()
+}
+
+/// Typed intents as one transaction (`edit::plan_intents`), planned and
+/// applied as the model in one call, so no other change lands between.
+/// `{"label", "intents"}` → `{"ok": true, "version", "aliases"}` or
+/// `{"ok": false, "version", "errors": [{op, kind, message}]}`, `op`
+/// counting intents from 0.
+pub fn tx_apply(app: &mut WorkerApp, request_json: String) -> String {
+    let req: serde_json::Value = match serde_json::from_str(&request_json) { Ok(v) => v, Err(e) => return err_json(e) };
+    let label = req.get("label").and_then(|l| l.as_str()).unwrap_or("agent script").to_owned();
+    let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    let version = store.0.authored().version().0;
+    let plan = match iron_document::edit::plan_intents(&store.0, req.get("intents").unwrap_or(&serde_json::Value::Null)) {
+        Ok(p) => p,
+        Err(iron_document::edit::Failure::Errors(errors)) => return serde_json::json!({"ok": false, "version": version, "errors": errors}).to_string(),
+        Err(f) => return serde_json::json!({"ok": false, "version": version, "errors": [{"op": null, "kind": "question", "message": f.message()}]}).to_string(),
+    };
+    let input = iron_document::TransactionInput { label, actor: iron_document::Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact };
+    let result = match store.0.apply(input) {
+        Ok(applied) => serde_json::json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver}),
+        Err(errors) => {
+            // An op's error, as the intent that wrote it.
+            let errors: Vec<serde_json::Value> = errors.iter().map(|e| {
+                let mut v = serde_json::to_value(e).unwrap_or_default();
+                if let Some(op) = v.get("op").and_then(|o| o.as_u64()) {
+                    v["op"] = plan.op_verb.get(op as usize).map_or(serde_json::Value::Null, |i| (*i).into());
+                }
+                v
+            }).collect();
+            serde_json::json!({"ok": false, "version": version, "errors": errors})
+        }
+    };
+    if let Some(mut active) = app.world_mut().get_resource_mut::<ActivityControl>() {
+        active.remaining_frames = 10;
+    }
+    result.to_string()
+}
+
+/// Whether code models have answered their newest input: `{"done", "models":
+/// [{id, status, error?, sceneItems, dataKeys, warnings?}]}`. A host waits by
+/// subscribing to it, so it is asked again as the models' leaves change.
+pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
+    let ids: Vec<(String, iron_document::NodeId)> = nodes.into_iter().filter_map(|n| n.parse().ok().map(|id| (n, id))).collect();
+    let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    store.0.pull_nodes(&ids.iter().map(|(_, id)| *id).collect::<Vec<_>>());
+    let leaf = |id, path: &str| path.parse::<iron_document::LeafPath>().ok().and_then(|p| store.0.resolved(id, p)).map_or(serde_json::Value::Null, |v| iron_document::query::to_plain(&v));
+    let mut done = true;
+    let models: Vec<serde_json::Value> = ids.iter().map(|(n, id)| {
+        let status = leaf(*id, "query.status");
+        let value = leaf(*id, "query.value");
+        let error = leaf(*id, "query.error");
+        let st = status.as_str().unwrap_or("");
+        if store.0.query_busy(*id) || st == "pending" || st == "idle" || st.is_empty() {
+            done = false;
+        }
+        let data_keys: Vec<String> = value.get("data").and_then(|d| d.as_object()).map(|d| d.keys().cloned().collect()).unwrap_or_default();
+        let mut m = serde_json::json!({"id": n, "status": status, "sceneItems": value.get("scene").and_then(|s| s.as_array()).map_or(0, |s| s.len()), "dataKeys": data_keys});
+        if error.as_str().is_some_and(|e| !e.is_empty()) { m["error"] = error; }
+        if let Some(w) = value.get("warnings").filter(|w| w.as_array().is_some_and(|a| !a.is_empty())) { m["warnings"] = w.clone(); }
+        m
+    }).collect();
+    serde_json::json!({"done": done, "models": models}).to_string()
+}
+
 /// The document's version: `{"version": N}` (0 before a store exists).
 pub fn document_version(app: &mut WorkerApp) -> String {
     let version = app.world().get_resource::<crate::document_bridge::DocumentStore>().map_or(0, |s| s.0.authored().version().0);

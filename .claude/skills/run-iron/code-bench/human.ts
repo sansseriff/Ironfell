@@ -122,8 +122,10 @@ window.__value = s => +document.querySelector(s)?.value;
 window.__boxOf = s => { const el = document.querySelector(s); return el ? box(el) : null; };
 // The main diagram: the largest visible SVG; its small shapes are the candidates a person could grab.
 const diagram = () => [...document.querySelectorAll('svg')].filter(visible).map(s => [s, s.getBoundingClientRect()]).sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height)[0]?.[0];
-const smallIn = root => root ? [...root.querySelectorAll('circle, ellipse, rect, path, use, polygon')].filter(visible).filter(el => { const [l, t, r, b] = box(el); return r - l >= 4 && b - t >= 4 && r - l <= 60 && b - t <= 60; }) : [];
-window.__cands = () => { const out = []; for (const el of smallIn(diagram())) { const [l, t, r, b] = box(el); const c = [(l + r) / 2, (t + b) / 2]; if (out.some(o => Math.hypot(o.x - c[0], o.y - c[1]) < 4)) { const o = out.find(o => Math.hypot(o.x - c[0], o.y - c[1]) < 4); if (r - l > o.w) Object.assign(o, { w: r - l, h: b - t }); continue; } const cs = getComputedStyle(el); out.push({ i: out.length, x: c[0], y: c[1], w: r - l, h: b - t, fill: cs.fill, stroke: cs.stroke, hint: (text(el) + ' ' + (el.closest('g') ? text(el.closest('g')) : '')).replace(/data-bench-id=\S+/g, '').trim().slice(0, 80) }); } return out; };
+const smallIn = (root, max = 60) => root ? [...root.querySelectorAll('circle, ellipse, rect, path, use, polygon')].filter(visible).filter(el => { const [l, t, r, b] = box(el); return r - l >= 4 && b - t >= 4 && r - l <= max && b - t <= max; }) : [];
+// Where a press reaches the shape itself (not something drawn over it): its centre, else along its middle.
+const grabPoint = (el, l, t, r, b) => { for (const fy of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) for (const fx of [0.5, 0.3, 0.7]) { const x = l + (r - l) * fx, y = t + (b - t) * fy; const hit = document.elementFromPoint(x, y); if (hit && (hit === el || el.contains(hit))) return [x, y]; } return [(l + r) / 2, (t + b) / 2]; };
+window.__cands = (max) => { const out = []; for (const el of smallIn(diagram(), max)) { const [l, t, r, b] = box(el); const c = grabPoint(el, l, t, r, b); if (out.some(o => Math.hypot(o.x - c[0], o.y - c[1]) < 4)) { const o = out.find(o => Math.hypot(o.x - c[0], o.y - c[1]) < 4); if (r - l > o.w) Object.assign(o, { w: r - l, h: b - t }); continue; } const cs = getComputedStyle(el); out.push({ i: out.length, x: c[0], y: c[1], w: r - l, h: b - t, fill: cs.fill, stroke: cs.stroke, hint: (text(el) + ' ' + (el.closest('g') ? text(el.closest('g')) : '')).replace(/data-bench-id=\S+/g, '').trim().slice(0, 80) }); } return out; };
 window.__cursorAt = (x, y) => { for (let el = document.elementFromPoint(x, y); el; el = el.parentElement) { const c = getComputedStyle(el).cursor; if (c && c !== 'auto') return c; } return 'auto'; };
 // Small shapes of about size w centred within r px of (x, y).
 window.__near = (x, y, r, w) => smallIn(document.body).map(box).filter(([l, t, rr, b]) => Math.hypot((l + rr) / 2 - x, (t + b) / 2 - y) <= r && (!w || Math.abs((rr - l) - w) <= Math.max(3, w * 0.35))).map(([l, t, rr, b]) => [(l + rr) / 2, (t + b) / 2]);
@@ -143,16 +145,18 @@ async function aDrag(h: PageHost, from: number[], to: number[], mid?: () => Prom
 }
 /** Arm A's vias: the diagram's small shapes the page shows a drag cursor over,
  *  then by name, else by a look at the page (locate.ts). */
-async function aDraggables(h: PageHost) {
-  const cands = ((await h.eval(`return __cands()`)) as Candidate[]).slice(0, 150);
+async function aDraggables(h: PageHost, max = 60) {
+  const cands = ((await h.eval(`return __cands(${max})`)) as Candidate[]).slice(0, 150);
   const out: Candidate[] = [];
   for (const c of cands) {
     await h.mouse([{ t: "move", x: c.x, y: c.y }, { t: "wait", ms: 25 }]);
     const cur = (await h.eval(`return __cursorAt(${c.x}, ${c.y})`)) as string;
-    if (/grab|move|resize|all-scroll/.test(cur)) out.push(c);
+    if (/grab|move|resize|all-scroll/.test(cur)) out.push(Object.assign(c, { cursor: cur }));
   }
   await h.mouse([{ t: "move", x: 5, y: 5 }]);
-  return out;
+  // A diagram that pans shows "grab" everywhere: where shapes show their own resize/move cursor, those are the handles.
+  const own = out.filter((c: any) => /resize|move/.test(c.cursor));
+  return own.length ? own : out;
 }
 async function aVias(h: PageHost, kind: "signal" | "ground" | "any", dir: string, mem: Memory) {
   const drag = await aDraggables(h);
@@ -201,6 +205,9 @@ export async function humanStep(id: string, arm: Arm, h: PageHost, dir: string, 
       case "t3h2": await clickAndUndo(/optimi[sz]e/i, "Optimize", arm, h, dir, mem, check); break;
       case "t3h3": await animation(arm, h, dir, mem, check); break;
       case "t3h4": await lensDrag(arm, h, dir, mem, check, false); break;
+      case "t4h1": await animation(arm, h, dir, mem, check); await frameRate(arm, h, check); await sliderNudge(/temp|\\bT\\b/i, arm, h, dir, check); break;
+      case "t4h2": await clickOnly(/quench/i, "Quench", arm, h, dir, check); await paint(arm, h, dir, check); break;
+      case "t4h3": await clickOnly(/sweep/i, "Sweep", arm, h, dir, check); await Bun.sleep(8000); await h.shot(join(dir, "human-sweep-8s.png")); check("sweep fills its plots", null, "see human-sweep-8s.png"); break;
     }
   } catch (e) {
     check("step ran", false, `harness error: ${e instanceof Error ? e.message : e}`);
@@ -478,10 +485,11 @@ async function durability(arm: Arm, h: PageHost, dir: string, mem: Memory, check
 
 /** What the study shows, to compare before and after: B its models' data and drawing, A its text and pixels. */
 async function look(arm: Arm, h: PageHost, dir: string) {
-  if (arm === "b") { const s = await ironState(h); return { all: json([s.data, s.items.map((x) => x.bounds)]), d3: json(s.items.filter((x) => x.kind === "mesh3d").map((x) => x.bounds)), s }; }
+  if (arm === "b") { const s = await ironState(h); const all = json([s.data, s.items.map((x) => x.bounds)]); return { all, state: json(s.data), d3: json(s.items.filter((x) => x.kind === "mesh3d").map((x) => x.bounds)), s }; }
   const text = (await h.eval(`return __text()`)) as string;
   const shot = await aShot(h, join(dir, "tmp.png"));
-  return { all: text + shot, d3: (await aCanvasHash(h, join(dir, "tmp-canvas.png"))) ?? "", s: null as any };
+  // state: what undo must restore (the readouts); pixels also carry hover and selection.
+  return { all: text + shot, state: text, d3: (await aCanvasHash(h, join(dir, "tmp-canvas.png"))) ?? "", s: null as any };
 }
 
 /** Drag lens 2 (t3h1, then Cmd+Z) or lens 1 (t3h4, with 3D following) 30 px along the axis. */
@@ -506,7 +514,8 @@ async function lensDrag(arm: Arm, h: PageHost, dir: string, mem: Memory, check: 
     }
     if (pick) from = center(pick.bounds);
   } else {
-    const drag = await aDraggables(h);
+    // Lens bodies are large: consider shapes up to 300 px.
+    const drag = await aDraggables(h, 300);
     const shot = join(dir, `locate-${which.replace(" ", "")}.png`);
     await h.shot(shot);
     const ids = await locate(question, shot, drag);
@@ -521,9 +530,9 @@ async function lensDrag(arm: Arm, h: PageHost, dir: string, mem: Memory, check: 
   check(`spot and readouts update live (${which})`, r.during !== before.all, r.during !== before.all ? "changed mid-drag" : "unchanged mid-drag");
   await h.shot(join(dir, `human-${which.replace(" ", "")}.png`));
   if (undo) {
-    arm === "b" ? await ironKey(h, "Meta+z") : await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 600 }]);
+    arm === "b" ? await ironKey(h, "Meta+z") : await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 3000 }]); // transient status messages clear
     const back = await look(arm, h, dir);
-    check("Cmd+Z undoes the lens drag", back.all === before.all, back.all === before.all ? "back to before" : "differs from before");
+    check("Cmd+Z undoes the lens drag", back.state === before.state, back.state === before.state ? "readouts back to before" : "readouts differ from before");
   } else {
     check("3D follows the 2D lens drag", after.d3 !== "" && after.d3 !== before.d3, after.d3 === "" ? "no 3D view" : after.d3 !== before.d3 ? "3D changed" : "3D unchanged");
   }
@@ -542,9 +551,9 @@ async function clickAndUndo(re: RegExp, label: string, arm: Arm, h: PageHost, di
   const after = await look(arm, h, dir);
   check(`${label} changes the design`, after.all !== before.all, after.all !== before.all ? "changed" : "nothing changed");
   await h.shot(join(dir, `human-${label.toLowerCase()}.png`));
-  arm === "b" ? await ironKey(h, "Meta+z") : await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 600 }]);
+  arm === "b" ? await ironKey(h, "Meta+z") : await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 3000 }]); // transient status messages clear
   const back = await look(arm, h, dir);
-  check(`Cmd+Z undoes ${label}`, back.all === before.all, back.all === before.all ? "back to before" : "differs from before");
+  check(`Cmd+Z undoes ${label}`, back.state === before.state, back.state === before.state ? "readouts back to before" : "readouts differ from before");
 }
 
 async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check: C) {
@@ -558,4 +567,82 @@ async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check:
   if (!moving) return;
   const paused = (await toggle()) && (await Bun.sleep(400), !(await twice()));
   check("pause holds it still", paused, paused ? "still after pause" : "no pause control, or it keeps moving");
+}
+
+// ---- Task 4: the Ising model -------------------------------------------------------
+
+/** Frame times over 2 s while the study animates. */
+async function frameRate(arm: Arm, h: PageHost, check: C) {
+  if (arm === "b") {
+    await h.eval(`window.__probeReset?.()`); await Bun.sleep(2000); await h.eval(`window.__probe?.()`); await Bun.sleep(200);
+    const st = (await h.eval(`window.__lastProbeStats ?? null`)) as any;
+    const ok = !!st && st.rafDeltaMs?.p50 <= 20;
+    check("animates at 60 fps", ok, st ? `engine fps ${Number(st.effectiveFps).toFixed(1)}` : "no probe", st ? { p50: st.rafDeltaMs?.p50, p95: st.rafDeltaMs?.p95, source: `engine frames (tick p50 ${st.tickMs?.p50} ms)` } : undefined);
+  } else {
+    const f = (await h.eval(`return await new Promise(res => { const out = []; let last = performance.now(); const t0 = last; const tick = t => { out.push(t - last); last = t; if (t - t0 < 2000) requestAnimationFrame(tick); else res(out.slice(2)); }; requestAnimationFrame(tick); })`)) as number[];
+    check("animates at 60 fps", pct(f, 0.5) <= 20, `page fps ${(1000 / pct(f, 0.5)).toFixed(1)}`, { p50: pct(f, 0.5), p95: pct(f, 0.95), source: "page rAF" });
+  }
+}
+
+/** Move a slider by a fifth of its range; the study should respond. */
+async function sliderNudge(re: RegExp, arm: Arm, h: PageHost, dir: string, check: C) {
+  const before = await look(arm, h, dir);
+  if (arm === "b") {
+    const sl = await ironSlider(h, re);
+    if (!sl) { check("temperature slider", false, `no slider named ${re}`); return; }
+    const v = Math.min(sl.max, sl.value + (sl.max - sl.min) * 0.2);
+    await ironDrag(h, [along(sl.x, sl.w, sl.min, sl.max, sl.value, 0), sl.y + sl.h / 2], [along(sl.x, sl.w, sl.min, sl.max, v, 0), sl.y + sl.h / 2]);
+    const got = (await ironState(h)).i.sliders.find((x: any) => x.id === sl.id)?.value;
+    check("temperature slider", Math.abs(got - v) < (sl.max - sl.min) * 0.05, `${sl.value} → ${got}`);
+  } else {
+    const sl = (await h.eval(`return __slider(${json(re.source)})`)) as any;
+    if (!sl) { check("temperature slider", false, `no <input type=range> labelled ${re}`); return; }
+    const v = Math.min(sl.max, sl.value + (sl.max - sl.min) * 0.2);
+    const y = (sl.box[1] + sl.box[3]) / 2, w = sl.box[2] - sl.box[0];
+    await aDrag(h, [along(sl.box[0], w, sl.min, sl.max, sl.value, 8), y], [along(sl.box[0], w, sl.min, sl.max, v, 8), y]);
+    const got = (await h.eval(`return __value(${json(sl.sel)})`)) as number;
+    check("temperature slider", Math.abs(got - v) < (sl.max - sl.min) * 0.05, `${sl.value} → ${got}`);
+  }
+  void before;
+}
+
+async function clickOnly(re: RegExp, label: string, arm: Arm, h: PageHost, dir: string, check: C) {
+  const before = await look(arm, h, dir);
+  let clicked = false;
+  if (arm === "b") clicked = !!(await ironClickNamed(h, re));
+  else {
+    const at = (await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], a, label')].find(e => ${re}.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? ''))); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`)) as number[] | null;
+    if (at) { await h.mouse([{ t: "click", x: at[0], y: at[1] }, { t: "wait", ms: 800 }]); clicked = true; }
+  }
+  const after = await look(arm, h, dir);
+  check(`${label} button`, clicked && after.all !== before.all, !clicked ? `nothing labelled ${re}` : after.all !== before.all ? "the study changed" : "nothing changed");
+  await h.shot(join(dir, `human-${label.toLowerCase()}.png`));
+}
+
+/** Pause, then drag across the middle of the lattice: the painted band should change. */
+async function paint(arm: Arm, h: PageHost, dir: string, check: C) {
+  let box: number[] | null = null;
+  if (arm === "b") {
+    const s = await ironState(h);
+    const r = await viewer(h);
+    // The lattice: the code model drawing the most area.
+    const byModel: Record<string, number[]> = {};
+    for (const it of s.items) { const b = byModel[it.model] ?? [Infinity, Infinity, -Infinity, -Infinity]; byModel[it.model] = [Math.min(b[0], it.bounds[0]), Math.min(b[1], it.bounds[1]), Math.max(b[2], it.bounds[2]), Math.max(b[3], it.bounds[3])]; }
+    const counts = Object.entries(byModel).map(([m, b]) => [m, s.items.filter((x) => x.model === m).length, b] as const).sort((a, b) => b[1] - a[1]);
+    const b = counts[0]?.[2];
+    if (b) box = [r.x + b[0], r.y + b[1], r.x + b[2], r.y + b[3]];
+  } else {
+    box = (await h.eval(`const els = [...document.querySelectorAll('canvas, svg')].map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 150 && Math.abs(r.width - r.height) < r.width * 0.3).sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height); if (!els.length) return null; const r = els[0][1]; return [r.left, r.top, r.right, r.bottom]`)) as number[] | null;
+  }
+  if (!box) { check("paint spins by dragging", false, "no lattice found"); return; }
+  const cy = (box[1] + box[3]) / 2, x0 = box[0] + (box[2] - box[0]) * 0.2, x1 = box[0] + (box[2] - box[0]) * 0.8;
+  const clip = { x: box[0], y: cy - 12, width: box[2] - box[0], height: 24 };
+  const shot = async (p: string) => { await h.shot(p, clip); return createHash("sha1").update(readFileSync(p)).digest("hex"); };
+  const a = await shot(join(dir, "paint-before.png"));
+  await h.mouse([{ t: "move", x: x0, y: cy }, { t: "wait", ms: 100 }, { t: "down" }]);
+  for (let i = 1; i <= 20; i++) await h.mouse([{ t: "move", x: x0 + ((x1 - x0) * i) / 20, y: cy }, { t: "wait", ms: 20 }]);
+  await h.mouse([{ t: "up" }, { t: "wait", ms: 50 }]);
+  const b = await shot(join(dir, "paint-after.png"));
+  await h.shot(join(dir, "human-paint.png"));
+  check("paint spins by dragging", null, `band ${a !== b ? "changed" : "unchanged"} under the drag (the lattice may also evolve on its own: see paint-before/after.png)`);
 }

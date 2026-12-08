@@ -38,6 +38,17 @@ export const TASKS: Record<string, Step[]> = {
     { kind: "human", id: "t3h4" },
     { kind: "prompt", text: "Add an editable prescription table (surface, radius, thickness to the next surface, glass) where I can type new values that stay in sync with the drag handles, and show the computed EFL and back focal length beside it." },
   ],
+  // A red-team task expected to favour raw HTML (2026-12-08): 16k cells (past the
+  // scene's item cap), state that evolves frame to frame (code models are pure
+  // functions of inputs), and painting on the lattice (no free-form pointer tools).
+  task4: [
+    { kind: "prompt", text: "Build an interactive 2D Ising model: a 128×128 spin lattice with periodic boundaries evolving live by Metropolis Monte Carlo (one sweep per frame), with sliders for temperature T (1.0–4.0, in J/k_B) and external field h (−1 to 1), a play/pause control, and live plots of magnetization per spin and energy per spin over the last few hundred sweeps. Mark the Onsager critical temperature on the temperature slider." },
+    { kind: "human", id: "t4h1" },
+    { kind: "prompt", text: "Add a 'Quench' button that randomizes all spins and sets T to 1.5, and let me paint spins up by dragging across the lattice (hold Shift to paint spins down)." },
+    { kind: "human", id: "t4h2" },
+    { kind: "prompt", text: "Add a temperature sweep: when I press 'Sweep', step T from 1.5 to 3.5 in 21 steps, equilibrating at each, and progressively fill plots of specific heat and magnetic susceptibility vs T, so the peak near the critical temperature shows up while I watch." },
+    { kind: "human", id: "t4h3" },
+  ],
   // A two-turn smoke of the harness itself (cheap).
   smoke: [
     { kind: "prompt", text: "Draw a row of five draggable circles (drag vertically) with a slider for their spacing (10–80 px) and a readout of the average circle height." },

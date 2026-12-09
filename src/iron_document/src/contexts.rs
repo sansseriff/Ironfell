@@ -129,7 +129,7 @@ pub const FIELDS: &[FieldSpec] = &[
         doc: "what a drag on it does: moves it (point); drives a value along a track (a slider's, or `drives` along `axis`) or around its origin (ring, `drives` in radians); or moves it among its container's items (sequence; the others open a gap)",
     },
     FieldSpec { domain: "affords", name: "drives", view: false, kind: Kind::Leaf, options: &[""], doc: "the node's own leaf a track, ring or activate changes, through its binding (a bound leaf moves its source; one that cannot follow refuses)" },
-    FieldSpec { domain: "affords", name: "activate", view: false, kind: Kind::Choice, options: &["none", "toggle", "step", "cycle"], doc: "what a click does to `drives`: flips a yes/no, adds `step`, or picks the next of an enum's values" },
+    FieldSpec { domain: "affords", name: "activate", view: false, kind: Kind::Choice, options: &["none", "toggle", "step", "cycle", "edit"], doc: "what a click does to `drives`: flips a yes/no, adds `step`, or picks the next of an enum's values; or edit: a click types into its words (a field's entry), without `drives`" },
     FieldSpec { domain: "affords", name: "step", view: false, kind: Kind::Number, options: &["1"], doc: "what `activate=step` adds; a ring's snap with Shift (radians)" },
     FieldSpec { domain: "affords", name: "axis", view: false, kind: Kind::Choice, options: &["x", "y", "-x", "-y"], doc: "the direction a track drag increases `drives`, in the node's parent's space" },
     FieldSpec {

@@ -1,0 +1,19 @@
+<!-- std:field: a value you type (bitter-lesson BL-5). A click puts the caret
+     in it; Enter (or a click elsewhere) commits, Escape too, as one undo step,
+     through what `value` is bound to: a param, a slider's level, an entry of
+     overrides. A number takes the unit it is shown in, or the one typed. -->
+<definition name="field">
+  <port_spec id="$value" name="value" kind="value" dir="in" datatype="any" show="pin" group="Field" signal="0"/>
+  <port_spec id="$label" name="label" kind="value" dir="in" datatype="text" show="pin" group="Field" signal=""/>
+  <template id="$T" notation="free" size.w="160" size.h="28" context.name="std:field">
+    <let id="$lw" name="label w" value="{= $label == '' ? 0 : min(90, $T.size.w * 0.45)}"/>
+    <group name="caption">
+      <text name="label" x="0" y="{= $T.size.h / 2 - 9}" content="{= $label}" font.size="13" fill.color="@ink-2"/>
+    </group>
+    <rect name="box" x="{= $lw}" y="0" w="{= max(20, $T.size.w - $lw)}" h="{= $T.size.h}" corners.tl="4" corners.tr="4" corners.br="4" corners.bl="4"
+      fill.color="@surface" stroke.color="@axis" stroke.width="1"/>
+    <!-- A fixed frame across the box: a click anywhere in it reaches the words. -->
+    <text name="entry" x="{= $lw + 8}" y="{= $T.size.h / 2 - 9}" size.w="{= max(4, $T.size.w - $lw - 16)}" size.h="18" text.sizing="fixed"
+      content="{= fmt($value)}" font.size="14" font.tabular="true" fill.color="@ink"/>
+  </template>
+</definition>

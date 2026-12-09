@@ -202,8 +202,17 @@ pub fn handle(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Handle {
     // `record`), so it is free like an authored one.
     let posed = |l: Leaf| reactive.signal(l).is_some_and(|s| s.producer == ProducerId::MACHINES);
     // Through a chain of plain references too (a component's part bound to
-    // its input, bound to the entity's argument).
-    if let Expr::Ref(first) = expr {
+    // its input, bound to the entity's argument). Words that show words
+    // (`fmt(name)`, a `std:field` of text) are the words themselves.
+    let referenced = match expr {
+        Expr::Ref(first) => Some(first),
+        Expr::Call(f, args) if matches!(f.as_str(), "fmt" | "str") && args.len() == 1 && leaf.path.kind() == ValueKind::Str => match &args[0] {
+            Expr::Ref(first) => Some(first),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(first) = referenced {
         let mut source = *first;
         for _ in 0..8 {
             match reactive.expr_of(source).or_else(|| doc.leaf(source.node, source.path).and_then(|s| s.expr())) {

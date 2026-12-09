@@ -769,6 +769,9 @@ enum Control {
     /// An action declared in the document (`on`, reactivity.md §5.2): the
     /// node that was pressed.
     Fire { node: NodeId },
+    /// `affords.activate="edit"` (a `std:field`'s entry): a click types into
+    /// `chain[..=upto]`'s last node.
+    Edit { upto: usize },
 }
 
 fn control_at(geo: &Geo, view: &PanelView, chain: &[NodeId], k: usize, start: Point) -> Option<Control> {
@@ -782,6 +785,9 @@ fn control_at(geo: &Geo, view: &PanelView, chain: &[NodeId], k: usize, start: Po
     let cx = geo.contexts();
     for j in (k..chain.len()).rev() {
         let v = cx.values(chain, j);
+        if v.is(Field::ACTIVATE, "edit") && v.is(Field::EDIT, "text") {
+            return Some(Control::Edit { upto: j });
+        }
         let drives = v.get(Field::DRIVES);
         if drives.is_empty() {
             continue;
@@ -3213,6 +3219,12 @@ pub fn select_tool_system(
                     Control::Fire { node } => {
                         tool.fired = Some((node, "press"));
                         tool.gesture = Gesture::Press { panel: view.panel.clone(), start: pointer.screen, then: AfterPress::Fire { node } };
+                        break 'press;
+                    }
+                    Control::Edit { upto } => {
+                        // All its words selected, to type over (the text tool starts it).
+                        set_selection(&mut sel, tool, vec![Reach { panel: view.panel.clone(), chain: chain[..=upto].to_vec() }]);
+                        tool.enter_edit = Some((chain[upto], None));
                         break 'press;
                     }
                 }

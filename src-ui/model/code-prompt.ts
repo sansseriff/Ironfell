@@ -85,7 +85,7 @@ interface Tx {
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
-  /** Place a library part (std:slider, std:button, std:clock, std:plot…; iron.library.describe(def) gives its inputs).
+  /** Place a library part (std:slider, std:field, std:button, std:clock, std:plot…; iron.library.describe(def) gives its inputs).
    *  An input is a constant, an array or object (list, record), a node (a button's target), or another
    *  node's live value: model.out('x'), placed.out('value'). Returns a Ref whose .out(port) reads its outputs. */
   place(def: string, parent: NodeRef, o: { x: number; y: number; w?: number; h?: number; name?: string; inputs?: Record<string, unknown> }): Ref;

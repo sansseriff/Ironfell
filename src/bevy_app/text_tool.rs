@@ -93,6 +93,9 @@ pub struct TextEdit {
     created: Option<Version>,
     /// A pointer drag is extending the selection.
     selecting: bool,
+    /// One line (a `std:field`'s entry, `affords.activate="edit"`): Enter
+    /// commits instead of breaking the line.
+    single_line: bool,
 }
 
 #[derive(Resource, Default)]
@@ -310,7 +313,11 @@ pub fn text_tool_system(
             sel.selected = vec![req.id];
             *active = ActiveTool::Text;
             let runs = iron_document::text::runs(&store.0, req.id);
-            text.edit = Some(TextEdit { id: req.id, panel: req.panel, space: req.space, draft, runs, anchor, focus, created: req.created, selecting: false });
+            let single_line = {
+                let chain = iron_document::contexts::chain_of(store.0.tree(), req.id);
+                !chain.is_empty() && store.0.resolver().get(&chain, chain.len() - 1, iron_document::contexts::Field::ACTIVATE) == "edit"
+            };
+            text.edit = Some(TextEdit { id: req.id, panel: req.panel, space: req.space, draft, runs, anchor, focus, created: req.created, selecting: false, single_line });
             text.press = None;
         }
     }
@@ -346,6 +353,14 @@ pub fn text_tool_system(
     for input in std::mem::take(&mut text.inputs) {
         match input {
             TextInput::Replace { text: t, anchor, focus } => {
+                // Enter in one line commits what was typed before it.
+                if edit.single_line && t.contains('\n') {
+                    let t = t.replace('\n', "");
+                    edit.runs = iron_text::runs::remap(&edit.draft, &t, &edit.runs);
+                    edit.draft = t;
+                    finish = true;
+                    continue;
+                }
                 edit.anchor = byte_of(&t, anchor);
                 edit.focus = byte_of(&t, focus);
                 edit.runs = iron_text::runs::remap(&edit.draft, &t, &edit.runs);

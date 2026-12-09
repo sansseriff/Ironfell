@@ -86,8 +86,9 @@ fn the_library_recolours_its_cards_for_the_theme() {
     // tokens (its frame, axes and titles: the kernel draws the rest, and a
     // preview runs no kernel), and the energy
     // meter's face, rim, label and reading, the button's and the clock's
-    // face, edge and text, and the slider's label and value.
-    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 2 + 4 + 3 + 3 + 2);
+    // face, edge and text, the slider's label and value, and the field's
+    // label, box, edge and entry.
+    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 2 + 4 + 3 + 3 + 2 + 4);
     store.apply_session(dark).unwrap();
     assert!(standard::library_theme_ops(store.tree(), false).is_empty());
 }

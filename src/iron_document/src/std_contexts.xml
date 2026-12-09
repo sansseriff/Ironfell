@@ -36,6 +36,12 @@
   <rule match="self" affords.selection="modifier" chrome.hover_lit="none"/>
 </context>
 
+<!-- std:field (bitter-lesson BL-5): a click on its entry types into it. -->
+<context name="std:field">
+  <rule match="self" affords.selection="modifier" chrome.hover_lit="none"/>
+  <rule match="children type:text" affords.activate="edit"/>
+</context>
+
 <context name="std:3d">
   <!-- A 3D world has no tools yet: no palette, no keys. -->
   <rule match="type:mesh|group|use|empty|embed" affords.select="target"/>

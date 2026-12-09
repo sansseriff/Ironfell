@@ -139,3 +139,32 @@ fn a_script_run_twice_updates_its_nodes_instead_of_stacking_copies() {
     ])) else { panic!("planned") };
     assert_eq!(es[0].op, Some(1), "{es:?}");
 }
+
+/// `std:field` (bitter-lesson `BL-5`): its entry shows the value it is bound
+/// to, and typing into it writes that source, one undo step, as a drag does.
+#[test]
+fn typing_into_a_field_writes_the_param_it_shows() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$n", "props": { "name": "thickness", "value": 12 } },
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$w", "props": { "name": "glass", "value": "N-BK7" } },
+        { "op": "place", "def": "std:field", "in": c.to_string(), "id": "$f", "props": { "name": "t", "x": 0, "y": 0, "label": "thickness", "value": { "bind": "$n.let.value" } } },
+        { "op": "place", "def": "std:field", "in": c.to_string(), "id": "$g", "props": { "name": "g", "x": 0, "y": 40, "value": { "bind": "$w.let.value" } } },
+    ]));
+    let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let entry = |s: &Store, u: NodeId| s.tree().descendants(u).into_iter()
+        .find(|&n| s.tree().get::<facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some("entry")).expect("an entry");
+    let content: facet::LeafPath = "text.content".parse().unwrap();
+    let e = entry(&store, a["$f"]);
+    assert_eq!(store.resolved(e, content), Some(Value::Str("12".into())));
+    assert!(!store.handle(e, content).is_locked(), "{:?}", store.handle(e, content));
+    store.set_through_handle(e, content, Value::Str("4.5".into()), "type", Actor::Human, 0).unwrap();
+    assert_eq!(num(&store, a["$n"], "let.value"), Value::Number(4.5));
+    store.undo(0).unwrap();
+    assert_eq!(num(&store, a["$n"], "let.value"), Value::Number(12.0), "one undo step");
+    // Text goes in as text.
+    let g = entry(&store, a["$g"]);
+    store.set_through_handle(g, content, Value::Str("N-SF11".into()), "type", Actor::Human, 0).unwrap();
+    assert_eq!(num(&store, a["$w"], "let.value"), Value::Str("N-SF11".into()));
+}

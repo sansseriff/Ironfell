@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** `BL-5` in progress (idempotent creation and redlines done). Next: the rest of `BL-5`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** `BL-5` in progress (idempotent creation, redlines and `std:field` done). Next: the rest of `BL-5`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -657,6 +657,18 @@ interaction on kernel-drawn items, where a frame of lag shows.
     Checked in the page: an X over one of five dots on a trace targets that dot, is
     outstanding the next turn, and is gone once deleted. Kept in the page's memory, so
     a reload forgets what was reported (the log does not say who drew what).
+  - **`std:field`, done 2026-12-09.** Found that typing into bound words already
+    existed (the text tool inverts `fmt`/`str` through the handle and commits through
+    the drag's `preview_target` + gesture commit), behind a double-click on a selected
+    text. Built on it: `std/field.xml` (label, box, entry `fmt($value)` on a fixed
+    frame across the box), a `std:field` context whose rule gives the entry
+    `affords.activate="edit"` (a new option: a click types into its words, all
+    selected; `select.rs` `Control::Edit` hands it to the text tool), Enter commits a
+    one-line edit (`TextEdit::single_line`), and `fmt(ref)`/`str(ref)` of a text source
+    alias to it, so a text field writes words. Library entry and prompt mention.
+    Tests: `library::typing_into_a_field_writes_the_param_it_shows` (number and text,
+    one undo step); in the page, click, type 7.5, Enter: the param and a code model
+    reading it follow, Cmd+Z restores. Not done: Tab to the next field.
 
 ### BL-6: Scene items for data-heavy and 3D work
 

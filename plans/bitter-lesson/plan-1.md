@@ -5,8 +5,8 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). `BL-11` (same-frame kernel answers, added 2026-12-08) next,
-then `BL-5`. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
+deferred, see its note). **`BL-11` steps 1–2 built 2026-12-08.** Next: `BL-11` step 3;
+the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
 
@@ -410,8 +410,8 @@ and XML than it adds.
   - **Not done:** log, symlog, time and categorical scales; heatmap and image (needs
     `BL-6`'s raster item); dragging or restyling a kernel part through the overrides
     record.
-- **`BL-3` follow-ups** (built after `BL-11`, before `BL-8`; heatmap and image after
-  `BL-6`). Plot features may grow past the budget (user, 2026-12-08).
+- **`BL-3` follow-ups** (order: §3 step 4; follow-up 1 right after `BL-11`, the rest
+  after `BL-6`). Plot features may grow past the budget (user, 2026-12-08).
   1. **One bad input blanks the plot.** A query whose input fails to evaluate asks
      nothing, so a cursor in the wrong unit (a `std:slider`'s W against plain xs, found
      by `kernel-latency.ts`) leaves the plot empty where the old plot lost only its
@@ -635,9 +635,18 @@ interaction on kernel-drawn items, where a frame of lag shows.
 3. **`BL-4` (runtime), then `BL-3` (plot pilot), then `BL-11` (same-frame kernel
    answers).** The plot is the runtime's first real client; `BL-11` removes the lag it
    showed, before `BL-5` builds interaction on kernel-drawn items.
-4. **`BL-5`, `BL-6`, `BL-9` and `BL-7` in parallel with 3.** They touch the SDK, layout,
-   and renderer, not the kernel runtime.
-5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging).
+4. **Then, one at a time** (revised 2026-12-09; these were "in parallel", but items are
+   built one at a time):
+   1. `BL-11` step 3 (step 4 is staged for Plan 2, §5 item 4).
+   2. `BL-3` follow-up 1: one bad input blanks the plot (a bug in shipped work).
+   3. `BL-5`.
+   4. `BL-6`.
+   5. `BL-3` follow-ups 2–5: scales, heatmap and image (on `BL-6`'s raster item),
+      kernel parts through overrides, the library preview.
+   6. `BL-9`.
+   7. `BL-7`.
+5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging);
+   check in with the user before it starts.
 
 Expected net change: under +2,000 lines for the whole plan once `BL-3`'s deletions land
 (`BL-10`'s +450 is offset in Plan 2 when the legacy XML agent path is deleted after

@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). `BL-6` in progress (typed paths and raster done). Next: the rest of `BL-6`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). `BL-6` in progress (typed paths, raster, `polyline3` and glass done; orbit camera waits on the user). Next: the rest of `BL-6`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -759,6 +759,19 @@ interaction on kernel-drawn items, where a frame of lag shows.
     Test: `code_model::a_raster_colours_its_cells`; in the page, a 128×128 spin lattice
     (one image, crisp) painted by a stroke and a 32×32 magma heatmap, display list p50
     0.09 ms. +266 net.
+  - **`polyline3` and glass, done 2026-12-09.** A `line3` node type (`line3.points`, x, y,
+    z interleaved, NaN breaking it) becomes an unlit line-list mesh
+    (`materialize::build_line_meshes`); code models' `polyline3` items go to their own
+    repeat group (`<name> lines`, at most 2000) in 3D. `mesh.look` matte or glass:
+    `MeshColor` carries a `Look`, and the material cache is keyed by colour and look
+    (glass: mostly clear whatever the colour's alpha, roughness 0.06, reflectance 0.9,
+    both faces; no screen-space transmission, which WebGL2 lacks). `mesh3d` takes
+    `glass: true`. In the page: a glass lens, a block and nine rays in an embedded 3D
+    bench. Lines are 1 px, and the embed's scaled texture greys the thinnest. No Rust
+    test (rendering only). +95 net.
+  - **Not built yet: the orbit camera** (waiting on the user's choice of gesture: a drag
+    inside a 3D embed moves the embed today) **and the item cap** for instanced items
+    (rasters and 3D lines already sit apart from the 5000).
 
 ### BL-7: Formula versus code, written down and enforced
 

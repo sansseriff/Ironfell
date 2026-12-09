@@ -218,6 +218,13 @@ static TYPES: &[TypeSpec] = &[
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
+    // A line through points in 3D (bitter-lesson BL-6): a ray bundle's rays.
+    TypeSpec {
+        name: "line3",
+        facets: &[(K::Transform3d, true), (K::Line3, true), (K::Fill, false), (K::Name, false)],
+        default_host: Host::Canvas,
+        children: ChildPolicy::None,
+    },
     TypeSpec {
         name: "slider",
         facets: &[

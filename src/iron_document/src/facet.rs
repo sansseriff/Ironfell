@@ -677,8 +677,16 @@ facets! {
         mode: Enum = Value::Enum("simultaneously".to_owned()) => ["simultaneously", "individually"],
     }
 
-    /// Which mesh asset a `mesh` node shows.
-    Mesh / "mesh" => Mesh { asset: Str = Value::Str("torus".to_owned()) }
+    /// Which mesh asset a `mesh` node shows, and how its surface looks:
+    /// matte, or glass (smooth, reflective, see-through; bitter-lesson BL-6).
+    Mesh / "mesh" => Mesh {
+        asset: Str = Value::Str("torus".to_owned()),
+        look: Enum = Value::Enum("matte".to_owned()) => ["matte", "glass"],
+    }
+
+    /// A `line3`'s points, x, y, z interleaved, in its own space; a NaN
+    /// point breaks the line (bitter-lesson BL-6).
+    Line3 / "line3" => Line3 { points: Any = Value::Number(f64::NAN) }
 
     /// A `raster`'s cells (bitter-lesson BL-6): `values`, `cols`×`rows` of
     /// them row by row, coloured by `palette` (colours spread evenly from

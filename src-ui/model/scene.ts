@@ -54,7 +54,8 @@ export type SceneItem =
   | ({ kind: 'text'; x: number; y: number; content: string; size?: number; fill?: string; align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom'; weight?: number; family?: string; opacity?: number } & Interactive)
   | ({ kind: 'raster'; x: number; y: number; w?: number; h?: number; cols: number; rows: number; values: ArrayLike<number>;
        colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
-  | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number } & Interactive);
+  | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean } & Interactive)
+  | ({ kind: 'polyline3'; points: [number, number, number][]; color?: string; opacity?: number } & Interactive);
 
 /** What the scene group's template reads: one record per drawn item. */
 export interface SceneRecord {
@@ -67,7 +68,7 @@ export interface SceneRecord {
   fill: string; stroke: string; sw: number; dash: string; op: number;
   text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
   /** 3D: position, rotation (radians), scale, colour, primitive. */
-  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string;
+  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass';
   drag?: Record<string, unknown>;
   meta?: Record<string, unknown>;
   inert: boolean;
@@ -81,7 +82,7 @@ const make = <K extends SceneItem['kind']>(kind: K): Make<K> => (p) => ({ kind, 
 /** The helpers a program gets as its second argument. */
 export const ui = {
   group: make('group'), rect: make('rect'), circle: make('circle'), ellipse: make('ellipse'), line: make('line'),
-  polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'), raster: make('raster'),
+  polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'), raster: make('raster'), polyline3: make('polyline3'),
   /** A drag target: entry `key`'s `field` in the overrides input named `input`. */
   override: (input: string, key: string, field: string): DragTarget => ({ input, key, field }),
   /** A drag target: the number input named `input` itself. */
@@ -188,12 +189,16 @@ export interface RasterRecord {
   drag?: Record<string, unknown>; meta?: Record<string, unknown>;
 }
 
-export function normaliseScene(scene: unknown, inputs: string[]): { scene: SceneRecord[]; rasters: RasterRecord[]; warnings: string[] } {
+/** A 3D line as its own repeat group draws it (BL-6): points x, y, z interleaved. */
+export interface LineRecord { id: string; key: string; points: number[]; color: string }
+
+export function normaliseScene(scene: unknown, inputs: string[]): { scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
   const out: SceneRecord[] = [];
   const rasters: RasterRecord[] = [];
+  const lines: LineRecord[] = [];
   const warnings: string[] = [];
   const seen = new Set<string>();
-  if (scene === undefined || scene === null) return { scene: out, rasters, warnings };
+  if (scene === undefined || scene === null) return { scene: out, rasters, lines, warnings };
   if (!Array.isArray(scene)) throw new Error('scene must be an array of items');
   const target = (t: DragTarget | undefined, where: string) => {
     if (!t || typeof t !== 'object' || typeof t.input !== 'string') throw new Error(`${where}: drag.drives must be ui.override(input, key, field) or ui.input(name)`);
@@ -212,6 +217,13 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       seen.add(key);
       if (it.kind === 'group') {
         walk((it as any).children ?? [], ox + n((it as any).x), oy + n((it as any).y), op * n((it as any).opacity, 1));
+        continue;
+      }
+      if (it.kind === 'polyline3') {
+        const pts = (it as any).points as [number, number, number][];
+        if (!Array.isArray(pts) || pts.length < 2) throw new Error(`${where}: points must hold at least two [x, y, z]`);
+        // A NaN point breaks the line; JSON carries it as null.
+        lines.push({ id: itemId(key), key, points: pts.flatMap((p) => [0, 1, 2].map((k) => (Number.isFinite(p?.[k]) ? r(p[k]) : NaN))), color: fade(hexColour((it as any).color, '#495057ff'), n((it as any).opacity, 1) * op) });
         continue;
       }
       if (it.kind === 'raster') {
@@ -325,6 +337,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
           if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];
           // The 3D template draws no separate opacity: it goes in the colour's alpha.
           rec.fill = fade(hexColour(m.color, '#b0b0b0ff'), n((m as { opacity?: number }).opacity, 1));
+          rec.look = (m as { glass?: boolean }).glass ? 'glass' : 'matte';
           rec.x = rec.p3[0]; rec.y = rec.p3[1];
           break;
         }
@@ -364,5 +377,6 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
   walk(scene, 0, 0, 1);
   if (out.length > 5000) throw new Error(`the scene has ${out.length} items; at most 5000 (draw a lattice or heatmap as one raster)`);
   if (rasters.length > 64) throw new Error(`the scene has ${rasters.length} rasters; at most 64`);
-  return { scene: out, rasters, warnings };
+  if (lines.length > 2000) throw new Error(`the scene has ${lines.length} 3D lines; at most 2000`);
+  return { scene: out, rasters, lines, warnings };
 }

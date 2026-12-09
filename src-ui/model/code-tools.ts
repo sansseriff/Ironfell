@@ -467,7 +467,7 @@ export function makeCodeTools(host: CodeHost) {
       const item = `${s.alias}.repeat.item`;
       const f = (field: string) => bind(`${item}.${field}`);
       const template: Intent[] = this.dimsOf(parent) === '3d'
-        ? [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'transform3d.pos': f('p3'), 'transform3d.rot': f('r3'), 'transform3d.scale': f('s3'), 'fill.color': f('fill') } }]
+        ? [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.look': f('look'), 'transform3d.pos': f('p3'), 'transform3d.rot': f('r3'), 'transform3d.scale': f('s3'), 'fill.color': f('fill') } }]
         : [
           ...['shape', 'decoration'].map((nm) => ({ type: 'path', props: {
             name: nm, d: bind(nm === 'shape' ? `${item}.inert ? '' : ${item}.d` : `${item}.inert ? ${item}.d : ''`), x: f('x'), y: f('y'),
@@ -478,6 +478,14 @@ export function makeCodeTools(host: CodeHost) {
         ];
       // Presses go through the group to the item under them.
       this.create(parent, 'group', s, { name: `${o.name} scene`, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, template);
+      // 3D lines (BL-6) in their own group, so meshes carry no line node each.
+      if (this.dimsOf(parent) === '3d') {
+        const g = this.ref('group');
+        const li = `${g.alias}.repeat.item`;
+        this.create(parent, 'group', g, { name: `${o.name} lines`, 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000 }, [
+          { type: 'line3', props: { name: 'line', 'line3.points': bind(`${li}.points`), 'fill.color': bind(`${li}.color`) } },
+        ]);
+      }
       // Rasters (BL-6) in their own group, so other items carry no raster node each.
       if (this.dimsOf(parent) !== '3d') {
         const g = this.ref('group');

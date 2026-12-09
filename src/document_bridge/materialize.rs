@@ -288,14 +288,39 @@ impl MeshAssets {
     }
 }
 
-/// A mesh node's `fill.color`, resolved; `assign_mesh_materials` turns it
-/// into a material.
+/// A mesh node's `fill.color`, resolved, and how its surface looks;
+/// `assign_mesh_materials` turns them into a material.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-pub struct MeshColor(pub [f32; 4]);
+pub struct MeshColor(pub [f32; 4], pub Look);
 
-/// One `StandardMaterial` per distinct colour seen so far.
+/// A surface (`mesh.look`, bitter-lesson BL-6): matte; glass, smooth and
+/// see-through; or unlit, a `line3`'s flat colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Look {
+    Matte,
+    Glass,
+    Unlit,
+}
+
+/// A `line3`'s points, its own space; `build_line_meshes` makes its mesh.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct LinePoints(pub Vec<[f32; 3]>);
+
+/// One `StandardMaterial` per distinct colour and look seen so far.
 #[derive(Resource, Default)]
-pub struct MeshMaterials(HashMap<[u32; 4], Handle<StandardMaterial>>);
+pub struct MeshMaterials(HashMap<([u32; 4], Look), Handle<StandardMaterial>>);
+
+/// A `line3`'s mesh from its points: a line list, one segment between each
+/// two finite neighbours, so a NaN point breaks it.
+pub(super) fn build_line_meshes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, lines: Query<(Entity, &LinePoints), Changed<LinePoints>>) {
+    for (e, LinePoints(points)) in &lines {
+        let ok = |p: &[f32; 3]| p.iter().all(|x| x.is_finite());
+        let segments: Vec<[f32; 3]> = points.windows(2).filter(|w| ok(&w[0]) && ok(&w[1])).flat_map(|w| [w[0], w[1]]).collect();
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::LineList, RenderAssetUsages::RENDER_WORLD);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, segments);
+        commands.entity(e).insert(Mesh3d(meshes.add(mesh)));
+    }
+}
 
 pub(super) fn setup_mesh_assets(
     mut commands: Commands,
@@ -344,17 +369,36 @@ pub(super) fn assign_mesh_materials(
     for (mut material, color) in &mut query {
         let handle = match color {
             None => assets.material.clone(),
-            Some(MeshColor(c)) => {
-                let key = c.map(f32::to_bits);
+            Some(MeshColor(c, look)) => {
+                let key = (c.map(f32::to_bits), *look);
                 cache
                     .0
                     .entry(key)
                     .or_insert_with(|| {
-                        materials.add(StandardMaterial {
-                            base_color: Color::srgba(c[0], c[1], c[2], c[3]),
-                            alpha_mode: if c[3] < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque },
-                            perceptual_roughness: 0.7,
-                            ..default()
+                        materials.add(match look {
+                            Look::Matte => StandardMaterial {
+                                base_color: Color::srgba(c[0], c[1], c[2], c[3]),
+                                alpha_mode: if c[3] < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque },
+                                perceptual_roughness: 0.7,
+                                ..default()
+                            },
+                            // Glass: mostly clear whatever the colour says (an opaque
+                            // colour is its tint), smooth, both faces lit.
+                            Look::Glass => StandardMaterial {
+                                base_color: Color::srgba(c[0], c[1], c[2], if c[3] < 1.0 { c[3] } else { 0.28 }),
+                                alpha_mode: AlphaMode::Blend,
+                                perceptual_roughness: 0.06,
+                                reflectance: 0.9,
+                                double_sided: true,
+                                cull_mode: None,
+                                ..default()
+                            },
+                            Look::Unlit => StandardMaterial {
+                                base_color: Color::srgba(c[0], c[1], c[2], c[3]),
+                                alpha_mode: if c[3] < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque },
+                                unlit: true,
+                                ..default()
+                            },
                         })
                     })
                     .clone()
@@ -491,6 +535,8 @@ fn spawn(store: &Store, id: NodeId, layers: &mut CompositionLayers, commands: &m
         }
         // A camera node is a pose: embeds that name it look through it.
         "camera" => commands.spawn((Provenance(id), Name::new(format!("camera {id}")), Visibility::default())),
+        // Its mesh is built from its points (`build_line_meshes`).
+        "line3" => commands.spawn((Provenance(id), Doc3d, Name::new(format!("line3 {id}")), MeshMaterial3d(assets.material.clone()), ActiveState::default())),
         "mesh" => {
             let asset = Reader { store, id }.str("mesh.asset").unwrap_or_else(|| "torus".to_owned());
             commands.spawn((
@@ -546,6 +592,14 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
         "camera" => {
             ec.insert(r.pose_3d());
         }
+        "line3" => {
+            let points: Vec<[f32; 3]> = match store.resolved(id, "line3.points".parse().expect("declared leaf")) {
+                Some(iron_document::Value::Series { data, .. }) => data.chunks_exact(3).map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect(),
+                _ => Vec::new(),
+            };
+            let color = r.color("fill.color").unwrap_or([0.2, 0.2, 0.2, 1.0]);
+            ec.insert((r.pose_3d(), LinePoints(points), MeshColor(color, Look::Unlit), RenderLayers::layer(layers.of(composition))));
+        }
         "mesh" => {
             ec.insert(r.pose_3d());
             let asset = r.str("mesh.asset").unwrap_or_else(|| "torus".to_owned());
@@ -554,9 +608,10 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
                 assets.torus.clone()
             });
             ec.insert((Mesh3d(mesh), Shape::Box(assets.bounds(&asset)), RenderLayers::layer(layers.of(composition))));
+            let look = if r.str("mesh.look").as_deref() == Some("glass") { Look::Glass } else { Look::Matte };
             match r.color("fill.color") {
                 Some(c) => {
-                    ec.insert(MeshColor(c));
+                    ec.insert(MeshColor(c, look));
                 }
                 None => {
                     ec.remove::<MeshColor>();

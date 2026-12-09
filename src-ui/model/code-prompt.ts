@@ -143,8 +143,11 @@ type SceneItem =
       // NaN clear; up to 4096 cells a side and 64 rasters, apart from the 5000 items. Never one rect per cell.
   | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // children keep their own keys
   | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number];
-      rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number } & Interactive;
+      rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean } & Interactive
+      // glass: smooth and see-through (a lens, a prism); color tints it;
       // unit primitives (box 1×1×1, cylinder axis y, diameter 1, height 1) scaled by scale; rot in radians; y up
+  | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
+      // a line through 3D points (a ray; NaN breaks it), at most 2000
 
 interface Paint { fill?: string; stroke?: string; strokeWidth?: number; dash?: string; opacity?: number }  // any CSS colour; dash "6 3"
 interface Interactive {

@@ -119,9 +119,9 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   }
   const result = model.run(inputs, ui, state) as { data?: unknown; scene?: unknown } | undefined;
   const data = result && typeof result === 'object' && ('data' in result || 'scene' in result) ? (result.data ?? {}) : (result ?? {});
-  const { scene, rasters, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs));
+  const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs));
   // Through JSON: what Rust reads, and an early error for what is not data.
-  const payload = JSON.parse(JSON.stringify({ data, scene, rasters, ms: performance.now() - started, warnings }));
+  const payload = JSON.parse(JSON.stringify({ data, scene, rasters, lines, ms: performance.now() - started, warnings }));
   if (stateful) memo.delete(job.node);
   else memo.set(job.node, { key: job.source + '\u0000' + key, payload });
   return { ok: true, payload: { ...payload, ...extra } };

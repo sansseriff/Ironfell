@@ -366,7 +366,7 @@ impl Plugin for DocumentPlugin {
             // visible to this frame's picking. Producers publish first, so
             // their signals reconcile with everything else this frame.
             .add_systems(PreUpdate, (gas::step_and_publish, motion::advance, text::refresh_text, sync_document, materialize::decide_modes, materialize::sync_live, panel_views::resolve_panel_views, motion::observe).chain())
-            .add_systems(Update, materialize::assign_mesh_materials)
+            .add_systems(Update, (materialize::build_line_meshes, materialize::assign_mesh_materials))
             .add_systems(
                 PostUpdate,
                 (

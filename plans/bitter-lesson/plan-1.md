@@ -511,6 +511,31 @@ interaction on kernel-drawn items, where a frame of lag shows.
    cross-origin isolation, step 2 alone. The code worker stays a separate worker: it
    writes answers into the buffer and nothing else, and the overrun timer still stops
    it.
+   **Implementation notes (checked 2026-12-09):**
+   - Requests leave the engine only after the whole frame today: `motion::advance` and
+     `motion::ask_queries` push `EngineEvent::Queries` into `HostEvents`, and
+     `flush_events` (`src/web_ffi.rs`) sends them after `app.frame()`, through
+     `rustBridge.send_event_from_worker` (`wasm_events.ts`) to `ModelLoader.request`.
+     Sending early needs a direct call from the query pass into that bridge (or a
+     second, immediate send for `queries` events only).
+   - The code runner lives in the engine's own worker (`src-ui/worker.ts` makes
+     `BrowserRuntime('worker')`, which owns `ModelLoader` → `CodeRunner`), so the code
+     worker is its child: a `SharedArrayBuffer` passes to it in a normal `postMessage`.
+     `BrowserRuntime` also has a main-thread mode, where `Atomics.wait` throws: there,
+     skip the wait (steps 1–2 behaviour).
+   - While the engine blocks it cannot receive messages, so answers must come back
+     through the shared buffer itself: payloads are variable-size JSON (a plot's can be
+     tens of KB), so a byte area with length-prefixed answers plus a sequence counter
+     to `Atomics.wait` on; an answer too big for the area falls back to the normal
+     message, published next frame.
+   - The collect point is a system before the composition's drawing (after
+     `GestureSystems`' sync, before the 2D layer is encoded); it resolves what arrived
+     (`resolve_query`), runs `Store::ask_queries` to publish, and syncs.
+   - The code worker's per-model 250 ms overrun timer stays in `CodeRunner` (it runs in
+     the engine worker, which is blocked only up to the frame budget).
+   - Judge with `kernel-latency.ts`: expected `0 frames` for fast kernels, and the
+     frame-hold readout's tick estimate should not grow by the kernel's time.
+
 4. **Native: measure, then decide.** The latency test times the webview round trip.
    If it fits the budget, the engine thread waits on a channel with a timeout over the
    current route; if not, kernels run in-process on an embedded engine

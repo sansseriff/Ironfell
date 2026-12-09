@@ -5,7 +5,8 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). `BL-5` next. Budget overages are accepted (user,
+deferred, see its note). `BL-11` (same-frame kernel answers, added 2026-12-08) next,
+then `BL-5`. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
 
@@ -467,6 +468,42 @@ and XML than it adds.
     (the same thing until `BL-3` makes kernels per definition); snapshots of state
     into the document on request.
 
+### BL-11: Same-frame kernel answers (added 2026-12-08, before `BL-5`)
+
+`BL-4` made a chain of code models one round trip, but the engine handles queries only
+in its once-per-frame `advance`: a request goes out at the tick after its input
+changed, and the answer, stored at once by `query_result`, is published at the tick
+after that. In the page that is 33–34 ms, two 16.7 ms ticks, against 0.06–1.5 ms of
+kernel work. Goal: as low as possible, zero frames when the kernel is fast, at most
+one when it is not, in the browser and in native. Before `BL-5`, because `BL-5` adds
+interaction on kernel-drawn items, where a frame of lag shows.
+
+1. **A frame-accurate latency test.** Input changed → kernel output on screen, counted
+   in frames (not through engine RPCs, which may themselves wait for ticks). In the
+   run-iron tooling; reports browser and native. Every step below is judged by it.
+2. **Scheduling: at most one frame, everywhere.** Requests go out in the frame their
+   input changed; an answer is published when it arrives, waking a frame when the
+   engine is idle. Removes the second tick, native included.
+3. **The bounded wait (browser): zero frames when fast.** The engine worker blocks
+   with `Atomics.wait` on a shared answer buffer (the frame hold's pattern,
+   `frame_hold.ts`), for at most what the frame's budget leaves (from the tick
+   estimate, so early mode keeps landing), then applies the answers and re-evaluates
+   their readers before drawing. A late answer falls through to step 2. Without
+   cross-origin isolation, step 2 alone. The code worker stays a separate worker: it
+   writes answers into the buffer and nothing else, and the overrun timer still stops
+   it.
+4. **Native: measure, then decide.** The latency test times the webview round trip.
+   If it fits the budget, the engine thread waits on a channel with a timeout over the
+   current route; if not, kernels run in-process on an embedded engine
+   (JavaScriptCore, after checking its JIT under the hardened runtime). Folded into
+   Plan 2 item 4 (the transport benchmark), with kernel round trip as one of its
+   measurements; Plan 1 builds steps 1–3.
+
+- **Exit:** in the browser, a kernel that answers within budget shows its output in
+  the same frame as the input change; otherwise the next frame. Native at most one
+  frame.
+- **Budget:** +400 net lines.
+
 ### BL-5: Interaction from the red team
 
 - **`std:field`.** A typed text or number field bound to a `let`. Its commit goes
@@ -559,8 +596,9 @@ and XML than it adds.
 2. **`BL-2` (types), then `BL-1` (library and generated APIs).** `BL-1`'s generator needs
    the structured types to produce a usable API, and `tx.place` lowers directly through
    `BL-10`'s `tx_apply`.
-3. **`BL-4` (runtime), then `BL-3` (plot pilot).** The plot is the runtime's first real
-   client.
+3. **`BL-4` (runtime), then `BL-3` (plot pilot), then `BL-11` (same-frame kernel
+   answers).** The plot is the runtime's first real client; `BL-11` removes the lag it
+   showed, before `BL-5` builds interaction on kernel-drawn items.
 4. **`BL-5`, `BL-6`, `BL-9` and `BL-7` in parallel with 3.** They touch the SDK, layout,
    and renderer, not the kernel runtime.
 5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging).

@@ -49,6 +49,17 @@ export const TASKS: Record<string, Step[]> = {
     { kind: "prompt", text: "Add a temperature sweep: when I press 'Sweep', step T from 1.5 to 3.5 in 21 steps, equilibrating at each, and progressively fill plots of specific heat and magnetic susceptibility vs T, so the peak near the critical temperature shows up while I watch." },
     { kind: "human", id: "t4h3" },
   ],
+  // Round 2's composition task (BL-8, 2026-12-09): a component built from components, where
+  // one computed part reads another's computed output, reused twice with a per-copy
+  // override. Where Iron's boundary (components, ports, overrides, undo) should pay.
+  task5: [
+    { kind: "prompt", text: "Build a reusable RC low-pass filter stage component: inputs R (kΩ) and C (nF); it computes its own ABCD (two-port) matrix and its unloaded frequency response from 10 Hz to 1 MHz. Then build a reusable 'cascade' component made of three of these stages in series whose overall response is computed from its stages' computed ABCD outputs (so each stage's loading by the next is included), not recomputed from R and C directly. Show one cascade with sliders for R (1–100 kΩ) and C (0.1–100 nF) driving all three stages, a Bode magnitude plot (log frequency, dB) with each stage's own unloaded response and the cascade total, and a readout of the cascade's −3 dB frequency." },
+    { kind: "human", id: "t5h1" },
+    { kind: "prompt", text: "Place a second cascade beside the first, with its own R and C sliders. In the second cascade only, override stage 2's capacitor to 4.7 nF (its other stages still follow its sliders), and show a readout of the difference between the two cascades' −3 dB frequencies." },
+    { kind: "human", id: "t5h2" },
+    { kind: "prompt", text: "Add a tolerance study that reads the second cascade's stage outputs: 200 Monte Carlo samples with each R ±5% and each C ±10% (uniform), drawn as a translucent min–max envelope behind that cascade's nominal curve, plus a histogram of the sampled −3 dB frequencies. A 'Resample' button draws a fresh set of samples." },
+    { kind: "human", id: "t5h3" },
+  ],
   // A two-turn smoke of the harness itself (cheap).
   smoke: [
     { kind: "prompt", text: "Draw a row of five draggable circles (drag vertically) with a slider for their spacing (10–80 px) and a readout of the average circle height." },

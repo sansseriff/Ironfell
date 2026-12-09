@@ -237,7 +237,7 @@ export function makeCodeTools(host: CodeHost) {
       params: lets.nodes.filter((n) => !isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, value: value(n, 'let.value') })),
       sliders: [
         ...sliders.nodes.filter((n) => n.page).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, value: value(n, 'slider.value'), min: value(n, 'slider.min'), max: value(n, 'slider.max') })),
-        ...placed.filter((p) => p.def === 'std:slider').map((p) => ({ id: p.id, name: p.name, composition: p.composition, value: p.inputs.level, min: p.inputs.min, max: p.inputs.max })),
+        ...placed.filter((p) => p.def === 'std:slider').map((p) => ({ id: p.id, name: p.name, ...(p.inputs.label ? { label: p.inputs.label } : {}), composition: p.composition, value: p.inputs.level, min: p.inputs.min, max: p.inputs.max })),
       ],
       placed: placed.filter((p) => p.def !== 'std:slider').slice(0, 60),
       overrides: lets.nodes.filter((n) => isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, entries: value(n, 'let.value') === '{}' ? {} : value(n, 'let.value') })),

@@ -6,7 +6,7 @@
 # Needs Vite on :5173 (run-iron skill). Model and effort: MODEL, EFFORT (default Opus 5.5, high).
 set -u
 ROUND=$1; shift
-if (( $# )); then TASKS=($@); else TASKS=(task1 task2 task3 task4); fi
+if (( $# )); then TASKS=($@); else TASKS=(task1 task2 task3 task4 task5); fi
 ROOT=${0:A:h:h:h:h:h}
 cd $ROOT
 for t in $TASKS; do

@@ -42,11 +42,16 @@ const ovOf = (s: { i: any }) => json(s.i.overrides.map((o: any) => o.entries));
 const named = (re: RegExp) => (x: any) => re.test(`${x.key ?? ""} ${x.name ?? ""} ${json(x.meta ?? {})}`);
 async function ironSlider(h: PageHost, re: RegExp) {
   const s = await ironState(h);
-  const sl = s.i.sliders.find((x: any) => re.test(x.name));
+  const sl = s.i.sliders.find((x: any) => re.test(`${x.name} ${x.label ?? ""}`));
   if (!sl) return null;
+  // Where it is drawn (a stack or grid places it, so its own transform says little).
+  const b = await h.eval(`return (await __iron.code.tree(${json(sl.id)}, { depth: 0, includeBounds: true })).bounds`) as number[] | null;
+  if (!b) return null;
+  // The bounds also hold the label above and the value to the right: the track is its size, at the bottom left.
   const node = await h.eval(`return await __iron.code.get(${json(sl.id)})`) as any;
-  const leaf = (k: string, d: number) => (node.leaves[k]?.resolved as number | undefined) ?? d;
-  return { ...sl, x: leaf("transform2d.x", 0), y: leaf("transform2d.y", 0), w: leaf("size.w", 100), h: leaf("size.h", 100) };
+  const leaf = (k: string, d: number) => (node.leaves?.[k]?.resolved as number | undefined) ?? d;
+  const w = leaf("size.w", b[2] - b[0]), hh = leaf("size.h", 24);
+  return { ...sl, x: b[0], y: b[3] - hh, w, h: hh };
 }
 /** Drag in the viewer from doc a to doc b, sampling the state half way; engine frame stats from the cadence probe. */
 async function ironDrag(h: PageHost, a: number[], b: number[], mid?: () => Promise<unknown>) {
@@ -87,7 +92,7 @@ async function ironClickNamed(h: PageHost, re: RegExp) {
   const s = await ironState(h);
   // Placed parts (std:button, std:clock) and other named nodes; the copy drawn
   // on top (the last made) is the one a person clicks.
-  const cand = [...((s.i.placed ?? []) as any[]), ...(s.i.otherNodes as any[])].filter((n) => re.test(n.name ?? "")).reverse()
+  const cand = [...((s.i.placed ?? []) as any[]), ...(s.i.otherNodes as any[])].filter((n) => re.test(`${n.name ?? ""} ${n.inputs?.label ?? ""} ${n.inputs?.text ?? ""}`)).reverse()
     .sort((a, b) => (a.def ? 0 : a.type === "group" ? 1 : 2) - (b.def ? 0 : b.type === "group" ? 1 : 2));
   for (const n of cand) {
     const b = await h.eval(`return (await __iron.code.tree(${json(n.id)}, { depth: 0, includeBounds: true })).bounds`) as number[] | null;
@@ -120,6 +125,8 @@ const sel = el => { if (!el.dataset.benchId) el.dataset.benchId = 'b' + Math.ran
 window.__sel = sel;
 window.__slider = (re) => { const R = new RegExp(re, 'i'); const all = [...document.querySelectorAll('input[type=range]')].filter(visible); const el = all.find(e => R.test(labelOf(e))); return el ? { sel: sel(el), box: box(el), min: +el.min, max: +el.max, value: +el.value } : null; };
 window.__value = s => +document.querySelector(s)?.value;
+// The visible control a person would click, labelled re: on screen and on top at its centre (a stale copy underneath loses).
+window.__button = (re) => { const R = new RegExp(re, 'i'); const all = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label, a')].filter(visible).filter(e => R.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); const top = e => { const r = e.getBoundingClientRect(); const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!at && (e === at || e.contains(at) || at.contains(e)); }; const el = all.find(top) ?? all[0]; if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
 window.__boxOf = s => { const el = document.querySelector(s); return el ? box(el) : null; };
 // The main diagram: the largest visible SVG; its small shapes are the candidates a person could grab.
 const diagram = () => [...document.querySelectorAll('svg')].filter(visible).map(s => [s, s.getBoundingClientRect()]).sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height)[0]?.[0];
@@ -215,8 +222,10 @@ export async function humanStep(id: string, arm: Arm, h: PageHost, dir: string, 
       case "t3h2": await clickAndUndo(/optimi[sz]e/i, "Optimize", arm, h, dir, mem, check); break;
       case "t3h3": await animation(arm, h, dir, mem, check); break;
       case "t3h4": await lensDrag(arm, h, dir, mem, check, false); break;
-      case "t4h1": await animation(arm, h, dir, mem, check); await frameRate(arm, h, check); await sliderNudge(/temp|^T$|\bT\b/i, arm, h, dir, check); break;
+      case "t4h1": await animation(arm, h, dir, mem, check); await frameRate(arm, h, check); await sliderNudge(/temp|^T$|\bT\b/i, arm, h, dir, check, "temperature slider"); break;
       case "t4h2": await clickOnly(/quench/i, "Quench", arm, h, dir, check); await paint(arm, h, dir, check); break;
+      case "t5h1": case "t5h2": await sliderNudge(/\bR\b|resist/i, arm, h, dir, check, "R slider", true); break;
+      case "t5h3": await clickAndUndo(/resample|re-?run|monte/i, "Resample", arm, h, dir, mem, check); break;
       case "t4h3": await clickOnly(/^(?!.*stop).*sweep/i, "Sweep", arm, h, dir, check); await Bun.sleep(3000); await h.shot(join(dir, "human-sweep-3s.png")); await Bun.sleep(5000); await h.shot(join(dir, "human-sweep-8s.png")); check("sweep fills its plots", null, "see human-sweep-3s.png and -8s.png"); break;
     }
   } catch (e) {
@@ -225,6 +234,7 @@ export async function humanStep(id: string, arm: Arm, h: PageHost, dir: string, 
   return out;
 }
 
+const id = (label: string) => label.toLowerCase().replace(/\W+/g, "-");
 type C = (name: string, pass: boolean | null, detail: string, frames?: Check["frames"]) => void;
 
 /** Fraction along a slider track to doc/page x. */
@@ -389,7 +399,7 @@ async function afterTurn3(arm: Arm, h: PageHost, dir: string, mem: Memory, check
     }
     const t0 = (await h.eval(`return __text()`)) as string;
     const hash0 = await aShot(h, join(dir, "human-reset-before.png"));
-    const box = (await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label, a')].find(e => /reset/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? ''))); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`)) as number[] | null;
+    const box = (await h.eval(`return __button('reset')`)) as number[] | null;
     if (!box) { check("Reset Overrides clicks", false, "no button labelled reset"); return; }
     await h.mouse([{ t: "click", x: box[0], y: box[1] }, { t: "wait", ms: 700 }]);
     const hash1 = await aShot(h, join(dir, "human-reset.png"));
@@ -495,7 +505,11 @@ async function durability(arm: Arm, h: PageHost, dir: string, mem: Memory, check
 
 /** What the study shows, to compare before and after: B its models' data and drawing, A its text and pixels. */
 async function look(arm: Arm, h: PageHost, dir: string) {
-  if (arm === "b") { const s = await ironState(h); const all = json([s.data, s.items.map((x) => x.bounds)]); return { all, state: json(s.data), d3: json(s.items.filter((x) => x.kind === "mesh3d").map((x) => x.bounds)), s }; }
+  if (arm === "b") {
+    const s = await ironState(h);
+    // Code models' data, placed parts' resolved inputs (readouts, kernels) and slider values.
+    const state = json([s.data, (s.i.placed ?? []).map((p: any) => p.inputs), s.i.sliders.map((x: any) => x.value)]);
+    return { all: json([state, s.items.map((x) => x.bounds)]), state, d3: json(s.items.filter((x) => x.kind === "mesh3d").map((x) => x.bounds)), s }; }
   const text = (await h.eval(`return __text()`)) as string;
   const shot = await aShot(h, join(dir, "tmp.png"));
   // state: what undo must restore (the readouts); pixels also carry hover and selection.
@@ -553,7 +567,7 @@ async function clickAndUndo(re: RegExp, label: string, arm: Arm, h: PageHost, di
   let clicked = false;
   if (arm === "b") clicked = !!(await ironClickNamed(h, re));
   else {
-    const at = (await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], a, label')].find(e => ${re}.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? ''))); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`)) as number[] | null;
+    const at = (await h.eval(`return __button(${json(re.source)})`)) as number[] | null;
     if (at) { await h.mouse([{ t: "click", x: at[0], y: at[1] }, { t: "wait", ms: 1500 }]); clicked = true; }
   }
   if (!clicked) { check(`${label} button`, false, `nothing labelled ${re}`); return; }
@@ -577,7 +591,7 @@ async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check:
   };
   let moving = await twice();
   const toggle = async () => arm === "b" ? !!((await ironClickNamed(h, /play|pause|▶|clock/i)) ?? (await ironClickNamed(h, /animat|sweep/i)))
-    : !!(await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label')].find(e => /\\b(play|pause)\\b|▶|⏸|❚❚|\\banimat|\\bsweep/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); if (!el) return false; el.click(); return true`));
+    : await (async () => { const at = (await h.eval(`return __button(${json(String.raw`\b(play|pause)\b|▶|⏸|❚❚|\banimat|\bsweep`)})`)) as number[] | null; if (at) await h.mouse([{ t: "click", x: at[0], y: at[1] }]); return !!at; })();
   if (!moving) { if (await toggle()) { await Bun.sleep(500); moving = await twice(); } }
   check("animation plays", moving, moving ? "the study changes over time" : "nothing moves, with or without its play control");
   await h.shot(join(dir, "human-animation.png"));
@@ -601,26 +615,32 @@ async function frameRate(arm: Arm, h: PageHost, check: C) {
   }
 }
 
-/** Move a slider by a fifth of its range; the study should respond. */
-async function sliderNudge(re: RegExp, arm: Arm, h: PageHost, dir: string, check: C) {
+/** Move a slider by a fifth of its range; the study should respond (and with undo, Cmd+Z put it back). */
+async function sliderNudge(re: RegExp, arm: Arm, h: PageHost, dir: string, check: C, label: string, undo = false) {
   const before = await look(arm, h, dir);
   if (arm === "b") {
     const sl = await ironSlider(h, re);
-    if (!sl) { check("temperature slider", false, `no slider named ${re}`); return; }
+    if (!sl) { check(label, false, `no slider named ${re}`); return; }
     const v = Math.min(sl.max, sl.value + (sl.max - sl.min) * 0.2);
     await ironDrag(h, [along(sl.x, sl.w, sl.min, sl.max, sl.value, 0), sl.y + sl.h / 2], [along(sl.x, sl.w, sl.min, sl.max, v, 0), sl.y + sl.h / 2]);
     const got = (await ironState(h)).i.sliders.find((x: any) => x.id === sl.id)?.value;
-    check("temperature slider", Math.abs(got - v) < (sl.max - sl.min) * 0.05, `${sl.value} → ${got}`);
+    check(label, Math.abs(got - v) < (sl.max - sl.min) * 0.05, `${sl.value} → ${got}`);
   } else {
     const sl = (await h.eval(`return __slider(${json(re.source)})`)) as any;
-    if (!sl) { check("temperature slider", false, `no <input type=range> labelled ${re}`); return; }
+    if (!sl) { check(label, false, `no <input type=range> labelled ${re}`); return; }
     const v = Math.min(sl.max, sl.value + (sl.max - sl.min) * 0.2);
     const y = (sl.box[1] + sl.box[3]) / 2, w = sl.box[2] - sl.box[0];
     await aDrag(h, [along(sl.box[0], w, sl.min, sl.max, sl.value, 8), y], [along(sl.box[0], w, sl.min, sl.max, v, 8), y]);
     const got = (await h.eval(`return __value(${json(sl.sel)})`)) as number;
-    check("temperature slider", Math.abs(got - v) < (sl.max - sl.min) * 0.05, `${sl.value} → ${got}`);
+    check(label, Math.abs(got - v) < (sl.max - sl.min) * 0.05, `${sl.value} → ${got}`);
   }
-  void before;
+  const after = await look(arm, h, dir);
+  check(`${label} changes the study`, after.all !== before.all, after.all !== before.all ? "changed" : "nothing changed");
+  await h.shot(join(dir, `human-${id(label)}.png`));
+  if (!undo) return;
+  arm === "b" ? await ironKey(h, "Meta+z") : await h.mouse([{ t: "key", key: "Meta+z" }, { t: "wait", ms: 3000 }]);
+  const back = await look(arm, h, dir);
+  check(`Cmd+Z undoes the ${label} move`, back.state === before.state, back.state === before.state ? "back to before" : "differs from before");
 }
 
 async function clickOnly(re: RegExp, label: string, arm: Arm, h: PageHost, dir: string, check: C) {
@@ -628,7 +648,7 @@ async function clickOnly(re: RegExp, label: string, arm: Arm, h: PageHost, dir: 
   let clicked = false;
   if (arm === "b") clicked = !!(await ironClickNamed(h, re));
   else {
-    const at = (await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], a, label')].find(e => ${re}.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? ''))); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`)) as number[] | null;
+    const at = (await h.eval(`return __button(${json(re.source)})`)) as number[] | null;
     if (at) { await h.mouse([{ t: "click", x: at[0], y: at[1] }, { t: "wait", ms: 800 }]); clicked = true; }
   }
   const after = await look(arm, h, dir);

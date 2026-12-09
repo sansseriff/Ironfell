@@ -4,7 +4,8 @@
 council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08**
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
-they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** `BL-3` next. Budget overages are accepted (user,
+they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
+deferred, see its note). `BL-5` next. Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
 
@@ -366,6 +367,48 @@ synchronous tier.
 
 **Budget:** net negative. The kernel, of a few hundred lines of JS, replaces more Rust
 and XML than it adds.
+
+- **Done 2026-12-08 (core), over budget: +59 net lines without tests** (+167 with
+  them), against "net negative". User decisions: kernel plus a native runner, the
+  2–3 frame lag on data changes accepted.
+  - **Kernel per instance.** The kernel is a `code_model` in `plot.xml`'s template
+    (`source="kernel:plot"`, filled from `std/plot.js` by `standard::definition_ops`),
+    so each placed plot runs its own, with its own inputs and box; no engine change was
+    needed (`tests/code_model.rs`, `a_code_model_in_a_definition_runs_per_instance`).
+  - **Shell** (`plot.xml`, 222 lines, was 211): ports, ranges (auto now pads the data's
+    range by 5% instead of rounding to nice values, since the shell can't run the kernel
+    synchronously), the view with native pan and zoom, frame, titles, axis lines,
+    the vis machine, and repeat templates that draw what the kernel returns. Until
+    the kernel answers for the live view, a native transform carries its drawing there
+    (grid and curves are drawn three views wide, so a pan shows them at once; labels
+    and zoom density catch up on the answer).
+  - **Kernel** (`plot.js`, 177 lines): ticks on 1/2/5 steps in the shown unit, labels,
+    grid, every series by style (LTTB-thinned to the area's width), bars, areas,
+    marks, reference lines, the cursor and its readout, and a legend placed in the
+    corner covering the fewest points (new). Each part is keyed.
+  - **Native:** `NativeAdapter` runs a `ModelLoader` in the webview and answers through
+    the same `query_result` call, so code models (and the plot) work in the native app
+    over the existing transport; Plan 2 item 4 can swap the transport underneath.
+    Compiled and type-checked; not run in the native app (no scripted native driver).
+  - **Deleted:** `ticks`, `nice_lo`, `nice_hi`, `smooth`, `circles`, `segments`,
+    `line`, `arc`, `bars`, `area` (`series.rs`, `vm.rs`, `expr.rs`, `manifest.ts`),
+    `nice_step` and `svg_arc`. **Kept:** `points`, `polygon` and `bezier`: plain
+    serialisers the same-frame diagrams use (the oscillator's spring follows a dragged
+    block; interference and kepler follow sliders), so `interference.xml` and
+    `oscillator.xml` stay formula pages. `line`/`arc` callers (`kepler`, `refraction`,
+    `fourier`, `std:meter`) now build SVG path text with `str()`; `along` takes path
+    text too.
+  - **Tests:** the plot tests run the real kernel through bun (`tests/run-kernels.ts`,
+    `tests/kernels.rs` `settle`). The library card's plot preview is baked without a
+    kernel, so it shows frame and axes but no curve.
+  - **Measured — synchronous kernels:** a plot kernel run takes 0.06–1.5 ms in the page
+    (15 gallery plots; the high end is first runs). The 2–3 frame lag is the round
+    trip through the host's frames, not compute, so a synchronous tier fits the frame
+    budget. In the wasm engine worker it could call JS directly. Native would need an
+    embedded JS engine. That decision is for Plan 2; nothing was built.
+  - **Not done:** log, symlog, time and categorical scales; heatmap and image (needs
+    `BL-6`'s raster item); dragging or restyling a kernel part through the overrides
+    record.
 
 ### BL-4: The kernel runtime
 

@@ -215,8 +215,8 @@ fn a_signal_fiber_draws_what_travels_in_it_along_its_curve() {
       <place def="std:laser" id="$l" name="L" x="0" y="0" power="10 mW" pulse_hz="1" duty="0.3"/>
       <place def="std:signal_fiber" id="$f" name="F" x="200" y="35" delay_s="2"/>
       <place def="std:meter" id="$m" name="M" x="600" y="-35"/>
-      <let name="ring" value="{= along(arc(0, 0, 100, 0, pi / 2), 10)}"/>
-      <let name="band" value="{= along_band(line(0, 0, 100, 0), 2, 12)}"/>
+      <let name="ring" value="{= along('M 100 0 A 100 100 0 0 1 0 100', 10)}"/>
+      <let name="band" value="{= along_band(points(series(0, 100), series(0, 0)), 2, 12)}"/>
     </composition>
     <connection in="#MODEL" id="$w1"/><link from="$w1" to="$l.out" rel="connects" end="a"/><link from="$w1" to="$f.in" rel="connects" end="b"/>
     <connection in="#MODEL" id="$w2"/><link from="$w2" to="$f.out" rel="connects" end="a"/><link from="$w2" to="$m.in" rel="connects" end="b"/></edit>"##;
@@ -356,3 +356,4 @@ fn a_propagated_failure_is_one_cause_with_its_readers() {
     assert_ne!(store.problems_revision(), broken);
     assert!(store.problem_causes().is_empty(), "{:?}", store.problem_causes());
 }
+

@@ -91,21 +91,24 @@ fn each_copy_reads_its_own_element_and_nothing_derived_is_saved() {
 /// A plot's tick labels are repeats in its definition's template: resizing
 /// the picture adds labels in the same transaction, and undo takes them away.
 #[test]
-fn a_wider_plot_gets_more_tick_labels_in_one_transaction() {
+fn a_wider_plot_gets_more_tick_labels() {
     let (mut store, named) = sheet(r#"<group name="holder"/>"#);
     let _ = named;
     let model = store.authored().next_id();
     store.apply(tx("model", vec![Op::Create { id: model, ty: ty("model"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![] }])).unwrap();
     let (ops, summary) = place_ops(&store, r#"<place def="std:plot" in="sheet" x="0" y="0"/>"#).unwrap();
     store.apply(tx("place", ops)).unwrap();
+    crate::kernels::settle(&mut store);
     let start = summary.find("use=\"").unwrap() + 5;
     let u: NodeId = summary[start..start + summary[start..].find('"').unwrap()].parse().unwrap();
     let count = |s: &Store| s.tree().descendants(u).into_iter().filter(|n| n.to_string().contains("/~") && s.tree().get::<Name>(*n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some("x tick")).count();
     let narrow = count(&store);
     store.apply(tx("wider", vec![Op::Set { id: u, path: path("size.w"), slot: Slot::Const(Value::Number(900.0)) }])).unwrap();
+    crate::kernels::settle(&mut store);
     let wide = count(&store);
     assert!(wide > narrow, "{narrow} → {wide}");
     store.undo(0).unwrap().unwrap();
+    crate::kernels::settle(&mut store);
     assert_eq!(count(&store), narrow);
 }
 

@@ -653,6 +653,8 @@ fn steady_stepped_producers_are_at_rest() {
     let read = |l: Leaf| store.resolved(l.node, l.path);
     let ops = author::connect(store.tree(), &read, port(&store, laser, "out"), port(&store, fiber, "in")).unwrap();
     store.apply(tx("plug", ops)).unwrap_or_else(|e| panic!("{e:?}"));
+    // The plot's kernel answers once (bitter-lesson BL-3), then rests.
+    crate::kernels::settle(&mut store);
     store.advance_steps(0.0);
     store.advance_presence(0.0);
     store.advance_steps(0.01);
@@ -850,10 +852,13 @@ fn a_plot_s_new_tick_writes_nothing_outside_it() {
     let plot = store.place_standard("plot", comp, [0.0, 0.0], Actor::Human).unwrap();
     let other = store.place_standard("plot", comp, [0.0, 400.0], Actor::Human).unwrap();
     let area = named(&store, plot, "plot area")[0];
+    crate::kernels::settle(&mut store);
     store.take_changes();
     let mut seen = 0;
     for _ in 0..200 {
         store.pointer_action(area, "drag", [-3.0, 0.0, 0.0, 0.0, 0.0]).unwrap().unwrap();
+        // The kernel answers for the new view (bitter-lesson BL-3).
+        crate::kernels::settle(&mut store);
         let c = store.take_changes();
         // What the store wrote, as opposed to values it re-evaluated: the
         // nodes made, gone and moved, and the slots set.

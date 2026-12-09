@@ -55,13 +55,8 @@ fn series_are_made_and_broadcast_with_units() {
     assert_eq!(eval("at(series(5, 6, 7), 99)").unwrap(), Value::Number(7.0));
     assert_eq!(eval("interp(series(0, 10), series(0, 100), 2.5)").unwrap(), Value::Number(25.0));
     assert_eq!(nums(&eval("where(series(1, 2, 3) > 1.5, 1, 0)").unwrap()), vec![0.0, 1.0, 1.0]);
-    // Nice ticks.
-    assert_eq!(nums(&eval("ticks(0, 10, 5)").unwrap()), vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
-    assert_eq!(nums(&eval("ticks(-0.13, 0.92, 5)").unwrap()), vec![0.0, 0.2, 0.4, 0.6, 0.8]);
-    assert_eq!(eval("nice_hi(-0.13, 0.92, 5)").unwrap(), Value::Number(1.0));
     assert_eq!(eval("sig(0.211933828883, 3)").unwrap(), Value::Number(0.212));
     assert_eq!(eval("sig(123456, 2)").unwrap(), Value::Number(120000.0));
-    assert_eq!(eval("nice_lo(-0.13, 0.92, 5)").unwrap(), Value::Number(-0.2));
     // A series condition is not one bool.
     assert!(eval("series(1, 2) > 1 ? 1 : 0").unwrap_err().contains("where"));
     // Literal round trip: a frozen series prints as an expression that parses back.
@@ -125,33 +120,25 @@ fn path_helpers_build_geometry() {
     // A non-finite sample breaks the line.
     same_as_svg("points(series(0, 1, 2, 3), series(0, 1 / 0, 2, 3))", "M 0,0 M 2,2 3,3");
     same_as_svg("polygon(series(0, 10, 10), series(0, 0, 10))", "M 0,0 L 10,0 L 10,10 Z");
-    same_as_svg("segments(series(0, 10), 0, series(0, 10), 4)", "M 0,0 L 0,4 M 10,0 L 10,4");
-    same_as_svg("line(0, 0, 10, 5)", "M 0,0 L 10,5");
-    same_as_svg("smooth(series(0, 10, 20), series(0, 10, 0))", "M 0,0 C 1.6667,1.6667 6.6667,10 10,10 C 13.3333,10 18.3333,1.6667 20,0");
-    same_as_svg("circles(series(5), series(5), 5)", "M 0,5 a 5,5 0 1,0 10,0 a 5,5 0 1,0 -10,0 Z");
-    same_as_svg("bars(series(10), series(2), 8, 4)", "M 8,8 L 8,2 L 12,2 L 12,8 Z");
-    same_as_svg("area(series(0, 10), series(2, 4), 10)", "M 0,10 L 0,2 L 10,4 L 10,10 Z");
-    same_as_svg("arc(0, 0, 10, 0, pi / 2)", "M 10,0 A 10,10 0 0,1 0,10");
-    same_as_svg("arc(0, 0, 10, pi / 2, 0)", "M 0,10 A 10,10 0 0,0 10,0");
-    same_as_svg("arc(5, 5, 5, 0, 2 * pi)", "M 10,5 A 5,5 0 0,1 0,5 A 5,5 0 0,1 10,5");
+    same_as_svg("points(series(0, 10), series(0, 5))", "M 0,0 L 10,5");
     assert!(eval("points(range(1 mm, 2 mm, 2), series(0, 1))").unwrap_err().contains("plain numbers"));
-    assert_eq!(eval("kind(line(0, 0, 1, 1))").unwrap(), Value::Str("geometry".into()));
+    assert_eq!(eval("kind(points(series(0, 1), series(0, 1)))").unwrap(), Value::Str("geometry".into()));
     // Coordinates are not rounded.
-    assert!((geom("line(0, 0.123456789, 1, 1)").contours()[0].anchors[0].at.y - 0.123456789).abs() < 1e-12);
+    assert!((geom("points(series(0, 1), series(0.123456789, 1))").contours()[0].anchors[0].at.y - 0.123456789).abs() < 1e-12);
     assert!(Geometry::from_svg_path("M 0 0 Q").is_err());
 }
 
 #[test]
 fn plus_joins_paths() {
-    same_as_svg("line(0, 0, 1, 1) + circles(series(5), series(5), 5)", "M 0,0 L 1,1 M 0,5 a 5,5 0 1,0 10,0 a 5,5 0 1,0 -10,0 Z");
+    same_as_svg("points(series(0, 1), series(0, 1)) + 'M 0 5 a 5 5 0 1 0 10 0 a 5 5 0 1 0 -10 0 Z'", "M 0,0 L 1,1 M 0,5 a 5,5 0 1,0 10,0 a 5,5 0 1,0 -10,0 Z");
     // Text beside a path is path data: '' is the empty path.
-    same_as_svg("'' + line(0, 0, 1, 1) + ' '", "M 0,0 L 1,1");
-    same_as_svg("'M 5 5 L 6 6' + line(0, 0, 1, 1)", "M 5 5 L 6 6 M 0,0 L 1,1");
+    same_as_svg("'' + points(series(0, 1), series(0, 1)) + ' '", "M 0,0 L 1,1");
+    same_as_svg("'M 5 5 L 6 6' + points(series(0, 1), series(0, 1))", "M 5 5 L 6 6 M 0,0 L 1,1");
     // A branch that picks '' gives text, which path.d parses as the empty path.
-    assert_eq!(eval("true ? '' : line(0, 0, 1, 1)").unwrap(), Value::Str(String::new()));
+    assert_eq!(eval("true ? '' : points(series(0, 1), series(0, 1))").unwrap(), Value::Str(String::new()));
     // Text that is not path data on its own is an error naming it.
     assert!(eval("'M ' + points(series(0, 1), series(0, 1))").unwrap_err().contains("not SVG path data"));
-    assert!(eval("line(0, 0, 1, 1) + 3").unwrap_err().contains("joins only"));
+    assert!(eval("points(series(0, 1), series(0, 1)) + 3").unwrap_err().contains("joins only"));
     // Text joined to text is still text.
     assert_eq!(eval("'M 0 0' + ' L 1 1'").unwrap(), Value::Str("M 0 0 L 1 1".into()));
 }
@@ -228,11 +215,6 @@ fn runaway_functions_fail_instead_of_hanging() {
     for _ in 0..3 {
         assert!(eval("sum(range(0, 1, 100000)) + sum(range(0, 1, 100000))").is_ok());
     }
-}
-
-#[test]
-fn an_empty_area_draws_nothing() {
-    assert!(geom("area(range(0, 1, 0), range(0, 1, 0), range(0, 1, 0))").is_empty());
 }
 
 /// `Z` then `M`: the pen left at the first subpath's start is not a contour.

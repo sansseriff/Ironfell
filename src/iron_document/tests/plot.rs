@@ -1,9 +1,11 @@
 //! `std:plot` (plans/specs/plot.md §4): placed by the model's `<place>`,
 //! drawn from series or a function, labelled by its data's units, and
-//! reflowing when its box is resized.
+//! reflowing when its box is resized. Its kernel (plot.js, bitter-lesson
+//! BL-3) runs as the web host would run it, through bun (`settle`).
 
 use iron_document::facet::{Composition, Name};
 use iron_document::*;
+use crate::kernels::settle;
 
 fn ty(n: &str) -> TypeId {
     TypeId::lookup(n).unwrap()
@@ -41,11 +43,36 @@ fn desk() -> (Store, NodeId) {
     (store, ids[0])
 }
 
+/// Apply `ops`, then let the kernel answer.
+fn apply(store: &mut Store, label: &str, ops: Vec<Op>) {
+    store.apply(tx(label, ops)).unwrap();
+    settle(store);
+}
+
+/// The drawn copies of the plot's part `name` (a repeat's copies), in order.
+fn copies(store: &Store, u: NodeId, name: &str) -> Vec<NodeId> {
+    let doc = store.tree();
+    let mut out: Vec<(usize, NodeId)> = doc
+        .descendants(u)
+        .into_iter()
+        .filter(|&n| doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name))
+        .filter_map(|n| n.to_string().split("/~").nth(1).and_then(|k| k.split('/').next()?.parse().ok()).map(|k| (k, n)))
+        .collect();
+    out.sort();
+    out.into_iter().map(|(_, n)| n).collect()
+}
+
+/// The first series' path: drawn last, over the others.
+fn series_1(store: &Store, u: NodeId) -> NodeId {
+    *copies(store, u, "series").last().expect("a series is drawn")
+}
+
 /// Place a plot; answer (entity, use).
 fn place(store: &mut Store, attrs: &str) -> (NodeId, NodeId) {
     let markup = format!(r#"<place def="std:plot" in="bench" x="20" y="20" {attrs}/>"#);
     let (ops, summary) = place_ops(store, &markup).unwrap_or_else(|e| panic!("{e}"));
     store.apply(tx("place", ops)).unwrap_or_else(|e| panic!("{e:?}"));
+    settle(store);
     let line = summary.lines().find(|l| l.contains("<placed")).unwrap();
     let get = |a: &str| -> NodeId {
         let start = line.find(&format!("{a}=\"")).unwrap() + a.len() + 2;
@@ -68,15 +95,7 @@ fn errors(store: &Store, e: NodeId, u: NodeId) -> Vec<String> {
 /// The texts of the copies of the plot's tick label `name` (a repeat's
 /// copies, `#use/labels/~k/label`), in order.
 fn labels(store: &Store, u: NodeId, name: &str) -> Vec<String> {
-    let doc = store.tree();
-    let mut copies: Vec<(String, NodeId)> = doc
-        .descendants(u)
-        .into_iter()
-        .filter(|&n| doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name))
-        .filter_map(|n| n.to_string().split("/~").nth(1).map(|k| (k.to_owned(), n)))
-        .collect();
-    copies.sort_by_key(|(k, _)| k.split('/').next().and_then(|k| k.parse::<usize>().ok()));
-    copies.into_iter().map(|(_, n)| text(store, n)).collect()
+    copies(store, u, name).into_iter().map(|n| text(store, n)).collect()
 }
 
 fn text(store: &Store, id: NodeId) -> String {
@@ -92,8 +111,8 @@ fn a_default_plot_draws_its_sample_with_ticks_and_no_errors() {
     let (mut store, _) = desk();
     let (e, u) = place(&mut store, "");
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
-    assert_eq!(anchors(&store, part(&store, u, "series 1")), 41);
-    assert!(store.tree().descendants(u).iter().all(|n| !n.to_string().contains("/~") || store.tree().get::<Name>(*n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) != Some("series")), "no more series, no copies");
+    assert_eq!(copies(&store, u, "series").len(), 1, "no more series");
+    assert_eq!(anchors(&store, series_1(&store, u)), 41);
     assert!(anchors(&store, part(&store, u, "grid")) > 4);
     // One label per tick, from the repeat: no empty slots.
     let xs = labels(&store, u, "x tick");
@@ -110,9 +129,9 @@ fn units_title_the_axes_and_a_resize_reflows() {
     assert_eq!(text(&store, part(&store, u, "x title")), "nm");
     assert_eq!(text(&store, part(&store, u, "y title")), "mW");
     assert_eq!(labels(&store, u, "x tick").first().map(String::as_str), Some("400"));
-    let width = |s: &Store| contour::geometry(s, part(s, u, "series 1")).bounds().width();
+    let width = |s: &Store| contour::geometry(s, series_1(s, u)).bounds().width();
     let before = width(&store);
-    store.apply(tx("wider", vec![Op::Set { id: u, path: path("size.w"), slot: Slot::Const(Value::Number(680.0)) }])).unwrap();
+    apply(&mut store, "wider", vec![Op::Set { id: u, path: path("size.w"), slot: Slot::Const(Value::Number(680.0)) }]);
     assert!((width(&store) - before - 200.0).abs() < 0.5, "{before} → {}", width(&store));
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
 }
@@ -122,20 +141,22 @@ fn a_function_is_sampled_at_the_plot_s_width_and_read_at_the_cursor() {
     let (mut store, _) = desk();
     let (e, u) = place(&mut store, r#"f="{= x => x * x}" x_min="-2" x_max="2" cursor="1.5" style="smooth""#);
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
-    // 360 px wide, less the margins, at one sample per 2 px.
-    assert_eq!(anchors(&store, part(&store, u, "series 1")), 145);
+    // 360 px wide, less the margins, at one sample per 2 px, across three
+    // views' widths (a pan shows curve before the kernel answers).
+    assert_eq!(anchors(&store, series_1(&store, u)), 3 * 145 - 2);
     let port = |name: &str| {
         let doc = store.tree();
         let p = doc.children(e).iter().copied().find(|&c| doc.get::<Name>(c).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
         store.resolved(p, path("port.signal")).unwrap()
     };
     assert_eq!(port("y_at_cursor"), Value::Number(2.25));
-    assert_eq!(port("y_lo"), Value::Number(0.0));
-    assert_eq!(port("y_hi"), Value::Number(4.0));
+    // Auto pads the data's range by a twentieth each way.
+    let (lo, hi) = (port("y_lo").as_f64().unwrap(), port("y_hi").as_f64().unwrap());
+    assert!((lo + 0.2).abs() < 1e-3 && (hi - 4.2).abs() < 1e-3, "{lo} {hi}");
     assert_eq!(text(&store, part(&store, u, "cursor value")), "2.25");
     // Widening resamples.
-    store.apply(tx("wider", vec![Op::Set { id: u, path: path("size.w"), slot: Slot::Const(Value::Number(560.0)) }])).unwrap();
-    assert_eq!(anchors(&store, part(&store, u, "series 1")), 245);
+    apply(&mut store, "wider", vec![Op::Set { id: u, path: path("size.w"), slot: Slot::Const(Value::Number(560.0)) }]);
+    assert_eq!(anchors(&store, series_1(&store, u)), 3 * 245 - 2);
 }
 
 /// The plot's vis machine (plans/specs/machines.md): disappear takes it
@@ -144,7 +165,7 @@ fn a_function_is_sampled_at_the_plot_s_width_and_read_at_the_cursor() {
 fn the_plot_appears_and_disappears_in_order() {
     let (mut store, _) = desk();
     let (e, u) = place(&mut store, "");
-    let at = |s: &Store, name: &str, leaf: &str| s.resolved(part(s, u, name), path(leaf)).unwrap().as_f64().unwrap();
+    let at = |s: &Store, name: &str, leaf: &str| s.resolved(if name == "series 1" { series_1(s, u) } else { part(s, u, name) }, path(leaf)).unwrap().as_f64().unwrap();
     store.advance_machines(0.0);
     assert_eq!(at(&store, "axis lines", "trim.end"), 1.0);
     // As an edit writes it: text, for an enum input.
@@ -202,18 +223,18 @@ fn wide_plots_label_every_tick_bars_stand_on_zero_and_empty_data_is_fine() {
     let (mut store, _) = desk();
     let (e, u) = place(&mut store, r#"w="900""#);
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
-    let marks = anchors(&store, part(&store, u, "tick marks"));
+    let marks = anchors(&store, part(&store, u, "x tick marks")) + anchors(&store, part(&store, u, "y tick marks"));
     let (labelled, y_labelled) = (labels(&store, u, "x tick"), labels(&store, u, "y tick"));
     assert!(labelled.iter().chain(&y_labelled).all(|t| !t.is_empty()));
     assert_eq!(marks, 2 * (labelled.len() + y_labelled.len()), "a label for every tick mark");
 
     let (e, u) = place(&mut store, r#"xs="{= series(1, 2, 3)}" ys="{= series(-1, 2, -3)}" style="bars""#);
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
-    let g = contour::geometry(&store, part(&store, u, "series 1"));
+    let g = contour::geometry(&store, series_1(&store, u));
     assert_eq!(g.contours().len(), 3, "three bars");
     let zero_line = |s: &Store| {
         // Every bar shares one edge: the y = 0 line, inside the area.
-        let ys: Vec<f64> = contour::geometry(s, part(s, u, "series 1")).contours().iter().flat_map(|c| c.anchors.iter().map(|a| a.at.y)).collect();
+        let ys: Vec<f64> = contour::geometry(s, series_1(s, u)).contours().iter().flat_map(|c| c.anchors.iter().map(|a| a.at.y)).collect();
         ys
     };
     let ys = zero_line(&store);
@@ -235,7 +256,10 @@ fn the_plot_follows_the_theme_and_styles_each_series() {
     let (e, u) = place(&mut store, r#"series="{= list(record(ys: range(0, 1, 41), style: 'scatter'))}""#);
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
     assert!(palette::tokens(store.tree()).contains_key("series-1"));
-    let colour = |s: &Store, part_name: &str, leaf: &str| s.resolved(part(s, u, part_name), path(leaf));
+    let colour = |s: &Store, part_name: &str, leaf: &str| {
+        let n = match part_name { "series 1" => series_1(s, u), "series" => copies(s, u, "series")[0], other => part(s, u, other) };
+        s.resolved(n, path(leaf))
+    };
     let light = (colour(&store, "frame", "fill.color"), colour(&store, "series 1", "stroke.color"));
     store.set_theme(true);
     let dark = (colour(&store, "frame", "fill.color"), colour(&store, "series 1", "stroke.color"));
@@ -259,7 +283,7 @@ fn marks_label_points_and_reference_lines_in_data_coordinates() {
     let named = |name: &str| doc.descendants(u).into_iter().filter(|n| n.to_string().contains("/~")).filter(|&n| doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).count();
     assert_eq!(named("mark"), 2, "a ring per mark");
     assert_eq!(named("line"), 2, "one h, one v");
-    let dash = store.resolved(part(&store, u, "series 1"), path("stroke.dash")).unwrap();
+    let dash = store.resolved(series_1(&store, u), path("stroke.dash")).unwrap();
     assert_eq!(dash.as_str(), Some("7 5"));
     // The reference line at 20 is in view: the y range reaches it.
     let y_hi = store.resolved(store.tree().children(e).iter().copied().find(|&p| store.tree().get::<Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some("y_hi")).unwrap(), path("port.signal")).unwrap();
@@ -302,7 +326,7 @@ fn a_hidden_plot_s_transition_holds_part_way() {
     let (mut store, bench, other, e, u) = build();
     let (mut reference, ..) = build();
     let parts = ["axis lines", "series 1", "frame"];
-    let pose = |s: &Store| -> Vec<Option<Value>> { parts.iter().flat_map(|p| ["trim.end", "appearance.opacity"].map(|l| s.resolved(part(s, u, p), path(l)))).collect() };
+    let pose = |s: &Store| -> Vec<Option<Value>> { parts.iter().flat_map(|p| ["trim.end", "appearance.opacity"].map(|l| s.resolved(if *p == "series 1" { series_1(s, u) } else { part(s, u, p) }, path(l)))).collect() };
     let vis = |s: &mut Store, v: &str| s.apply(tx("vis", vec![Op::Set { id: e, path: path("args.vis"), slot: Slot::Const(Value::Str(v.into())) }])).unwrap();
     let region = |c: NodeId| Interest::Region { composition: c, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 };
     store.set_observe_all(false);

@@ -1,6 +1,11 @@
 # Plot: series values, bound paths, sized instances and `std:plot`
 
-**Proposed 2026-11-08.** Waits on the user. State, appear and disappear are in the
+**Proposed 2026-11-08.** **Superseded in part 2026-12-08** by bitter-lesson `BL-3`
+([`../bitter-lesson/plan-1.md`](../bitter-lesson/plan-1.md)): the plot is now a shell
+(ports, ranges, view, pan and zoom, frame, titles, animation; `std/plot.xml`) and a JS
+kernel (ticks, grid, series, marks, lines, cursor, legend; `std/plot.js`). `ticks`,
+`nice_lo`, `nice_hi`, `smooth`, `circles`, `segments`, `line`, `arc`, `bars` and `area`
+are deleted; §1.3, §2.1 and §4.2 below describe the build before that. Waits on the user. State, appear and disappear are in the
 companion spec [`machines.md`](machines.md); this one ends where the plot first needs
 them (§8).
 

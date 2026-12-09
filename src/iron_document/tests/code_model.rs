@@ -138,3 +138,44 @@ fn a_chain_of_code_models_is_asked_in_one_batch_upstream_first() {
     store.advance_queries(0.5);
     assert_eq!(query::to_plain(&store.resolved(b, path("query.value")).unwrap())["data"]["x"], serde_json::json!(2.0), "b's answer is published with a's");
 }
+
+/// A code model in a definition's template (a component's kernel,
+/// bitter-lesson BL-3) runs once per placed picture, with that instance's
+/// inputs and box, and each picture draws its own answer.
+#[test]
+fn a_code_model_in_a_definition_runs_per_instance() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="2d"/>
+      <library name="library">
+        <definition id="$d" name="kern">
+          <port_spec id="$n" name="n" kind="value" dir="in" signal="1"/>
+          <template id="$T" notation="free" size.w="100" size.h="50">
+            <code_model id="$m" name="kernel" model="code:js" source="run()" debounce="0" input="{= record(n: $n, w: $T.size.w)}"/>
+            <group id="$s" name="scene" repeat.each="{= get($m, 'scene', list())}" repeat.max="500">
+              <rect name="r" x="{= $s.repeat.item.x}" w="4" h="4"/>
+            </group>
+          </template>
+        </definition>
+      </library>
+      <place def="$d" in="$c" name="one" x="0" y="0" n="1"/>
+      <place def="$d" in="$c" name="two" x="100" y="0" n="2" w="300"/>
+    </edit>"##).unwrap();
+    let due = store.advance_queries(0.0);
+    // The template itself (it shows the defaults) and each picture.
+    let mut asked: Vec<(f64, f64)> = due.iter().map(|r| { let i = query::to_plain(&r.input); (i["n"].as_f64().unwrap(), i["w"].as_f64().unwrap()) }).collect();
+    asked.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(asked, vec![(1.0, 100.0), (1.0, 100.0), (2.0, 300.0)]);
+    for r in &due {
+        let n = query::to_plain(&r.input)["n"].as_f64().unwrap();
+        store.resolve_query(r.node, r.seq, Ok(query::from_plain(&serde_json::json!({ "data": {}, "scene": [ { "x": n * 10.0 } ] }))));
+    }
+    store.advance_queries(0.1);
+    let drawn = |u: &str| -> Vec<Value> {
+        let u = named(&store, u);
+        let doc = store.tree();
+        doc.descendants(u).into_iter().filter(|n| n.to_string().contains("/~") && doc.get::<facet::Name>(*n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some("r")).filter_map(|r| store.resolved(r, path("transform2d.x"))).collect()
+    };
+    assert_eq!(drawn("one"), vec![Value::Number(10.0)]);
+    assert_eq!(drawn("two"), vec![Value::Number(20.0)]);
+}

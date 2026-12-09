@@ -148,13 +148,13 @@ fn geometry_and_pattern_helpers() {
     close(num("dist_seg(13, 4, 0, 0, 10, 0)"), 5.0, 1e-12);
     assert_eq!(ev("dist_seg(series(5, 13), series(3, 4), 0, 0, 10, 0)").unwrap(), Value::series(vec![3.0, 5.0], Dim::NONE));
 
-    close(num("path_len(line(0, 0, 30, 40))"), 50.0, 1e-6);
-    let mid = ev("path_at(line(0, 0, 30, 40), 0.5)").unwrap();
+    close(num("path_len(points(series(0, 30), series(0, 40)))"), 50.0, 1e-6);
+    let mid = ev("path_at(points(series(0, 30), series(0, 40)), 0.5)").unwrap();
     close(mid.field("x").unwrap().as_f64().unwrap(), 15.0, 1e-6);
     close(mid.field("y").unwrap().as_f64().unwrap(), 20.0, 1e-6);
-    close(num("path_tangent(line(0, 0, 10, 10), 0.5)"), std::f64::consts::FRAC_PI_4, 1e-6);
+    close(num("path_tangent(points(series(0, 10), series(0, 10)), 0.5)"), std::f64::consts::FRAC_PI_4, 1e-6);
     // Semicircle of radius 10: length = 10 * pi.
-    close(num("path_len(arc(0, 0, 10, 0, pi))"), 10.0 * std::f64::consts::PI, 0.05);
+    close(num("path_len('M 10 0 A 10 10 0 0 1 -10 0')"), 10.0 * std::f64::consts::PI, 0.05);
 }
 
 #[test]
@@ -270,8 +270,8 @@ fn closures_are_strictly_closed_and_equality_is_exact_and_transitive() {
     let c_enum = p_str.eval(&|l| (l == fn_leaf).then(|| Value::Enum("a".into()))).unwrap();
     assert_ne!(c_str, c_enum);
 
-    let g1 = ev("line(0, 0, 10, 0)").unwrap();
-    let g2 = ev("line(0, 0, 0, 20)").unwrap();
+    let g1 = ev("points(series(0, 10), series(0, 0))").unwrap();
+    let g2 = ev("points(series(0, 0), series(0, 20))").unwrap();
     let cg1 = Expr::parse("x => #8.let.value").unwrap().eval(&|l| (l == fn_leaf).then(|| g1.clone())).unwrap();
     let cg2 = Expr::parse("x => #8.let.value").unwrap().eval(&|l| (l == fn_leaf).then(|| g2.clone())).unwrap();
     assert_ne!(cg1, cg2, "distinct Geometry captures must not compare equal");
@@ -381,12 +381,12 @@ fn geometry_list_and_work_edge_cases() {
     assert_eq!(ev("len(grid(0, 100000, 10, 10))").unwrap(), Value::Number(0.0));
 
     // Vectorized path_at / path_tangent on series + cached O(log S) lookup on large paths.
-    let pts = ev("path_at(line(0, 0, 100, 0), series(0, 0.25, 0.5, 1))").unwrap();
+    let pts = ev("path_at(points(series(0, 100), series(0, 0)), series(0, 0.25, 0.5, 1))").unwrap();
     assert_eq!(pts.len(), Some(4));
     let Value::List(p_items) = pts else { panic!("list") };
     close(p_items[1].field("x").unwrap().as_f64().unwrap(), 25.0, 1e-4);
     close(p_items[2].field("x").unwrap().as_f64().unwrap(), 50.0, 1e-4);
-    let angs = ev("path_tangent(line(0, 0, 10, 10), series(0, 0.5, 1))").unwrap();
+    let angs = ev("path_tangent(points(series(0, 10), series(0, 10)), series(0, 0.5, 1))").unwrap();
     let Value::Series { data, dim } = angs else { panic!("series") };
     assert_eq!(dim, Dim::NONE);
     assert_eq!(data.len(), 3);

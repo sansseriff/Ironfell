@@ -144,13 +144,13 @@ ${p.standard}
   element (NumPy-style), a number meeting every element: pow(cos(pi * xs / d), 2).
   len at(s, i) first last sum mean, min(s) max(s) argmin(s) argmax(s), slice(s, a[, b])
   reverse(s) cumsum(s) diff(s) dot(a, b) integrate(xs, ys), interp(xs, ys, x), where(cond, a, b)
-  (comparisons give 1/0 per element), ticks(lo, hi, n) about n round values,
+  (comparisons give 1/0 per element),
   ease(curve, t) shapes progress t (0–1) by an easing curve: linear ease_in ease_out
   ease_in_out ease easy_ease hold, or "cubic-bezier(x1, y1, x2, y2)"; window(t, a, b)
   maps the slice a–b of t to 0–1 (a delay or stagger): a staggered draw-on is
   trim.end="{= ease('easy_ease', window(#p, 0.3, 0.6))}". Clip keys take the same
   names in easing.
-  nice_lo/nice_hi(lo, hi, n), log10 ln exp, sinc(x) = sin(x)/x, sig(x, n) n significant
+  log10 ln exp, sinc(x) = sin(x)/x, sig(x, n) n significant
   figures, isnan(x), kind(v), concat(s1, s2, …), unit_of(x), in_unit(x, 'nm').
   Functions & 1D solvers: x => body or (x, y) => body is a function value; map(s, f),
   sample(f, a, b, n), minimize(f, lo, hi[, n]) and maximize(f, lo, hi[, n]) (n-point coarse
@@ -159,10 +159,11 @@ ${p.standard}
   references are read when it is made (so a function bound to a slider is remade when the
   slider moves); deref is top-level only, never inside a lambda.
   Paths & geometry (plain-number coordinates, pixels) for a bound path.d:
-  points(xs, ys) a polyline, polygon(xs, ys) the same closed, smooth(xs, ys) a curve
-  through the points, circles(xs, ys, r) scatter dots, segments(x0, y0, x1, y1) ticks
-  or grid lines, bars(xs, ys, base, w), area(xs, ys, base), bezier(x0, y0, c1x, c1y,
-  c2x, c2y, x1, y1) one cubic; a non-finite sample breaks the line. Along a route (any
+  points(xs, ys) a polyline, polygon(xs, ys) the same closed, bezier(x0, y0, c1x, c1y,
+  c2x, c2y, x1, y1) one cubic; a non-finite sample breaks the line. SVG path text
+  works too: 'M ' + str(x0) + ' ' + str(y0) + ' L ' + str(x1) + ' ' + str(y1). Charts
+  are std:plot; anything drawn by an algorithm (ticks, curves through points, dots,
+  bars) is a code model. Along a route (any
   path, curved too): along(route, hs) a line each height (px) off the route along its
   normal (the side up for a route running right), evenly spaced from its start;
   along_band(route, lo, hi) the region between two such lines, for a fill.
@@ -659,8 +660,7 @@ COMMON MISTAKES
   A bare field shared by facets means one of them (EDITS): opacity is the whole
   node's (appearance.opacity); write fill.opacity or stroke.color to mean those.
   Check an <applied> reply: <facet-added> means a set added a facet you may not
-  have meant. Never write one subexpression twice: with(…) or a let names it. Draw
-  arcs with arc(…), not sampled cos/sin points.
+  have meant. Never write one subexpression twice: with(…) or a let names it.
 
 VIEW
   You are shown the document's <index version="N">: one line per root (its type,
@@ -814,9 +814,9 @@ EXPRESSIONS (for {= …} bindings)
   depend on itself. with(a = expr, b = expr, result) names values inside one formula,
   each readable after it: {= with(s = #n1.slider.value * sin(#t.slider.value) /
   #n2.slider.value, s > 1 ? 0 : asin(s))}: never write one subexpression twice.
-  Paths for a bound path.d (pixels): line(x0, y0, x1, y1) a straight line,
-  arc(cx, cy, r, a0, a1) an arc from angle a0 to a1 (radians, clockwise on screen),
-  joined with +; more in the data topic. Inside an attribute write < as &lt; (or flip the comparison).
+  Paths for a bound path.d (pixels) are SVG path text built with +: a line is
+  'M ' + str(x0) + ' ' + str(y0) + ' L ' + str(x1) + ' ' + str(y1), an arc
+  ' A r r 0 large sweep x y'; more in the data topic. Inside an attribute write < as &lt; (or flip the comparison).
   Text: '…' strings (single quotes inside an attribute), + joins them; fmt(x) a
   number or quantity as text, fmt(x, d) with d decimals, fmt(q, 'nm', d) converted
   to that unit with it appended, sci(x, d) scientific, str(v) anything. So a text

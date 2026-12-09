@@ -799,6 +799,10 @@ lines in the engine log only. `?bevy=nolog` installs no logger at all.
 The demo has no problems: `cargo test -p iron_document --target aarch64-apple-darwin
 --test suite gallery::every_page_settles` checks every gallery page, shown and hidden.
 
+Tests that place a `std:plot` run its JS kernel (`std/plot.js`) through `bun`
+(`tests/run-kernels.ts`, called by `tests/kernels.rs` `settle`), so `bun` must be on
+the PATH for the `iron_document` suite.
+
 ## Engine event log (DEBUG)
 
 Since 2026-10-27 the engine's per-action and per-frame log lines are DEBUG on

@@ -194,10 +194,9 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
         Min | Max if args.len() == 1 => reduce(func, args, work_so_far),
         At => at(args).map(|v| (v, 0)),
         Interp => interp(args, work_so_far),
-        Ticks | NiceLo | NiceHi => ticks(func, args, work_so_far),
         Where => select(args, work_so_far),
         Rgb | Hsl | Mix | Spectrum => colour(func, args).map(|v| (v, 0)),
-        Points | Polygon | Smooth | Circles | Segments | Line | Arc | Bars | Area | Bezier => path_data(func, args, work_so_far),
+        Points | Polygon | Bezier => path_data(func, args, work_so_far),
         Along | AlongBand => along(func, args, work_so_far),
         Blur => blur(args, work_so_far),
         Ease => ease(args, work_so_far),
@@ -287,7 +286,8 @@ fn along(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usize),
     if args.len() != need {
         return arity(func, need, args.len());
     }
-    let route = args[0].as_geometry().ok_or_else(|| EvalError::Type(format!("{func}: the route is a path (a path function such as bezier(…), or a path's d), got {}", args[0].kind().name())))?;
+    let (route, _) = as_geometry(func, &args[0], work_so_far)?;
+    let route = &*route;
     let heights: Vec<Vec<f64>> = args[1..]
         .iter()
         .map(|a| match numeric(func, a)? {
@@ -813,53 +813,6 @@ fn interp(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError>
             (Value::series(data.iter().map(|&x| one(x)).collect::<Vec<_>>(), dy), data.len())
         }
     })
-}
-
-/// The "nice" step nearest `raw`: 1, 2 or 5 × 10ⁿ, choosing between them
-/// at their geometric midpoints (d3's `tickIncrement`).
-pub fn nice_step(raw: f64) -> Option<f64> {
-    if !(raw > 0.0) || !raw.is_finite() {
-        return None;
-    }
-    let e = 10f64.powf(raw.log10().floor());
-    let f = raw / e;
-    let m = if f >= 50f64.sqrt() { 10.0 } else if f >= 10f64.sqrt() { 5.0 } else if f >= 2f64.sqrt() { 2.0 } else { 1.0 };
-    Some(m * e)
-}
-
-/// `ticks(lo, hi, n)`: about n nice values covering [lo, hi];
-/// `nice_lo`/`nice_hi`: the nice values at or just past each end.
-fn ticks(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
-    let [lo, hi, n] = args else { return arity(func, 3, args.len()) };
-    let (lo, hi, dim) = two_same(func, lo, hi)?;
-    let n = count(func, n, work_so_far)?.max(1);
-    let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-    let Some(step) = nice_step((hi - lo) / n as f64) else {
-        return Ok((
-            match func {
-                "ticks" => Value::series(vec![lo], dim),
-                "nice_lo" => Value::quantity(lo, dim),
-                _ => Value::quantity(hi, dim),
-            },
-            n,
-        ));
-    };
-    let first = (lo / step - 1e-9).ceil();
-    let last = (hi / step + 1e-9).floor();
-    Ok((
-        match func {
-            "nice_lo" => Value::quantity(crate::units::round12((lo / step + 1e-9).floor() * step), dim),
-            "nice_hi" => Value::quantity(crate::units::round12((hi / step - 1e-9).ceil() * step), dim),
-            _ => {
-                let k = (last - first).max(-1.0) as i64 + 1;
-                if k > 1000 {
-                    return err("ticks: more than 1000 ticks");
-                }
-                Value::series((0..k).map(|i| crate::units::round12((first + i as f64) * step)).collect::<Vec<_>>(), dim)
-            }
-        },
-        n,
-    ))
 }
 
 /// `where(cond, a, b)`: per element, a where cond is non-zero (or true),
@@ -1494,17 +1447,6 @@ fn colour(func: &str, args: &[Value]) -> Result<Value, EvalError> {
 // Paths from numbers (plans/specs/plot.md §2.1)
 // ---------------------------------------------------------------------------
 
-/// An SVG arc from the pen to `to`, as the SVG parser draws it: cubics
-/// within 0.1 px (kurbo's tolerance there), or a line when the arc is
-/// degenerate.
-fn svg_arc(path: &mut kurbo::BezPath, from: kurbo::Point, to: kurbo::Point, r: f64, large_arc: bool, sweep: bool) {
-    let arc = kurbo::SvgArc { from, to, radii: kurbo::Vec2::new(r, r), x_rotation: 0.0, large_arc, sweep };
-    match kurbo::Arc::from_svg_arc(&arc) {
-        Some(arc) => arc.to_cubic_beziers(0.1, |p1, p2, p3| path.curve_to(p1, p2, p3)),
-        None => path.line_to(to),
-    }
-}
-
 /// Plain-number coordinate arguments, each a series or one number.
 fn coords<'a>(func: &str, args: &'a [Value]) -> Result<(Vec<Arg<'a>>, usize), EvalError> {
     let parts: Vec<Arg> = args.iter().map(|a| numeric(func, a)).collect::<Result<_, _>>()?;
@@ -1537,11 +1479,8 @@ fn runs(x: Arg, y: Arg, n: usize) -> Vec<Vec<(f64, f64)>> {
 
 fn path_data(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let need = match func {
-        "points" | "polygon" | "smooth" => 2,
-        "circles" | "area" => 3,
-        "arc" => 5,
-        "bezier" => 8,
-        _ => 4,
+        "points" | "polygon" => 2,
+        _ => 8,
     };
     if args.len() != need {
         return arity(func, need, args.len());
@@ -1563,65 +1502,6 @@ fn path_data(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usi
                 }
             }
         }
-        // Catmull-Rom through the points, as cubic Béziers.
-        "smooth" => {
-            for run in runs(p[0], p[1], n) {
-                path.move_to(P::new(run[0].0, run[0].1));
-                for i in 0..run.len().saturating_sub(1) {
-                    let at = |k: isize| run[k.clamp(0, run.len() as isize - 1) as usize];
-                    let (p0, p1, p2, p3) = (at(i as isize - 1), at(i as isize), at(i as isize + 1), at(i as isize + 2));
-                    let c1 = P::new(p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0);
-                    let c2 = P::new(p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0);
-                    path.curve_to(c1, c2, P::new(p2.0, p2.1));
-                }
-            }
-        }
-        // Two half arcs from the leftmost point, as `a r,r 0 1,0 2r,0` drew.
-        "circles" => {
-            for i in 0..n {
-                let (x, y, r) = (p[0].at(i), p[1].at(i), p[2].at(i).abs());
-                if x.is_finite() && y.is_finite() && r.is_finite() && r > 0.0 {
-                    let (left, right) = (P::new(x - r, y), P::new(x + r, y));
-                    path.move_to(left);
-                    svg_arc(&mut path, left, right, r, true, false);
-                    svg_arc(&mut path, right, left, r, true, false);
-                    path.close_path();
-                }
-            }
-        }
-        // segments(x0, y0, x1, y1): one line per element; line is its name
-        // for one.
-        "segments" | "line" => {
-            for i in 0..n {
-                let (x0, y0, x1, y1) = (p[0].at(i), p[1].at(i), p[2].at(i), p[3].at(i));
-                if [x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
-                    path.move_to(P::new(x0, y0));
-                    path.line_to(P::new(x1, y1));
-                }
-            }
-        }
-        // arc(cx, cy, r, a0, a1): the circle's arc from angle a0 to a1
-        // (radians, from +x towards +y, so clockwise on screen).
-        "arc" => {
-            for i in 0..n {
-                let (cx, cy, r, a0, a1) = (p[0].at(i), p[1].at(i), p[2].at(i).abs(), p[3].at(i), p[4].at(i));
-                if ![cx, cy, r, a0, a1].iter().all(|v| v.is_finite()) || r == 0.0 {
-                    continue;
-                }
-                let at = |a: f64| P::new(cx + r * a.cos(), cy + r * a.sin());
-                let sweep = a1 >= a0;
-                let span = (a1 - a0).abs();
-                path.move_to(at(a0));
-                if span >= std::f64::consts::TAU - 1e-9 {
-                    // A whole turn is two half arcs (SVG draws no arc to its own start).
-                    let mid = a0 + (a1 - a0) / 2.0;
-                    svg_arc(&mut path, at(a0), at(mid), r, false, sweep);
-                    svg_arc(&mut path, at(mid), at(a0), r, false, sweep);
-                } else {
-                    svg_arc(&mut path, at(a0), at(a1), r, span > std::f64::consts::PI, sweep);
-                }
-            }
-        }
         // bezier(x0, y0, c1x, c1y, c2x, c2y, x1, y1): one cubic per element,
         // a fiber's or a wire's route.
         "bezier" => {
@@ -1633,35 +1513,7 @@ fn path_data(func: &str, args: &[Value], work_so_far: u64) -> Result<(Value, usi
                 }
             }
         }
-        // bars(xs, ys, base, w): one rectangle per point, centred on x.
-        "bars" => {
-            for i in 0..n {
-                let (x, y, base, w) = (p[0].at(i), p[1].at(i), p[2].at(i), p[3].at(i).abs());
-                if [x, y, base, w].iter().all(|v| v.is_finite()) {
-                    let (l, r) = (x - w / 2.0, x + w / 2.0);
-                    path.move_to(P::new(l, base));
-                    path.line_to(P::new(l, y));
-                    path.line_to(P::new(r, y));
-                    path.line_to(P::new(r, base));
-                    path.close_path();
-                }
-            }
-        }
-        // area(xs, ys, base): each run closed down to y = base.
-        _ => {
-            let b = if n == 0 { f64::NAN } else { p[2].at(0) };
-            if b.is_finite() {
-                for run in runs(p[0], p[1], n) {
-                    let (first, last) = (run[0], run[run.len() - 1]);
-                    path.move_to(P::new(first.0, b));
-                    for &(x, y) in &run {
-                        path.line_to(P::new(x, y));
-                    }
-                    path.line_to(P::new(last.0, b));
-                    path.close_path();
-                }
-            }
-        }
+        _ => unreachable!("path_data serves points, polygon and bezier"),
     }
     Ok((Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_bez(&path))), n))
 }

@@ -5,6 +5,7 @@ import { applyEdit } from '../model/edit';
 import { ask } from '../model/agent';
 import { makeModelTransport } from '../model/transport';
 import { eventBatcher, MODEL_ASK_TIMEOUT_MS } from '../model/progress';
+import { ModelLoader } from './model_loader';
 
 /** Same UI protocol as the web adapters. Native display callbacks drive Bevy;
  * this adapter batches control traffic and never sends frame ticks. */
@@ -22,6 +23,11 @@ export class NativeAdapter {
   private core = (window as any).__TAURI__.core;
   private channel: any;
   private asks = new Map<number, AbortController>();
+  /** Models and code models run here, in the webview, as on the web; their
+   *  answers go back as the same `query_result` call (bitter-lesson `BL-3`). */
+  private models = new ModelLoader((node, seq, ok, payload) => {
+    this.query('query_result', [node, seq, ok, payload]).catch((e) => console.warn('query_result', e));
+  });
 
   constructor() {
     this.channel = new this.core.Channel();
@@ -83,6 +89,7 @@ export class NativeAdapter {
   private emit(data: any) { if (!this.disposed) this.onmessage?.({ data }); }
   private receive(data: any) {
     if (data.ty === "enginePrepared") this.nativePointer = data.pointerSource === "native";
+    if (data.ty === 'queries') { this.models.request(data.requests); return; }
     const pending = this.publicRequests.get(data.requestId);
     if (pending) { clearTimeout(pending.timer); this.publicRequests.delete(data.requestId); }
     const query = this.queries.get(data.requestId);
@@ -112,6 +119,7 @@ export class NativeAdapter {
     if (this.disposed) return;
     for (const controller of this.asks.values()) controller.abort();
     this.asks.clear();
+    this.models.dispose();
     for (const [requestId, pending] of this.publicRequests) { clearTimeout(pending.timer); this.emit({ty:pending.ty, requestId, ok:false, error:'native session disposed'}); }
     this.publicRequests.clear();
     this.disposed = true; this.pending = [];

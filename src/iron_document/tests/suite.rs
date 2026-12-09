@@ -7,6 +7,7 @@
 //! partway through a run) and `instance_cost` (a counting allocator).
 
 mod agent_api;
+mod kernels;
 mod analysis;
 mod library;
 mod anchors;

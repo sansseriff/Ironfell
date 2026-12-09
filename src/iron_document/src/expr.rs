@@ -788,8 +788,8 @@ pub mod floor {
     pub const NAMES: &[&str] = &[
         "abs", "floor", "ceil", "round", "min", "max", "clamp", "lerp", "scale", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt",
         "pow", "hypot", "log10", "ln", "exp", "sinc", "fmt", "sci", "str", "series", "range", "step", "len", "at", "first",
-        "last", "sum", "mean", "interp", "ticks", "nice_lo", "nice_hi", "where", "map", "sample", "rgb", "hsl", "mix",
-        "spectrum", "points", "polygon", "smooth", "circles", "segments", "line", "arc", "bars", "area", "bezier", "along", "along_band", "blur", "isnan", "kind", "concat", "unit_of", "in_unit", "sig",
+        "last", "sum", "mean", "interp", "where", "map", "sample", "rgb", "hsl", "mix",
+        "spectrum", "points", "polygon", "bezier", "along", "along_band", "blur", "isnan", "kind", "concat", "unit_of", "in_unit", "sig",
         "ease", "window", "list", "record", "get", "merge", "filter", "flat_map", "flatten", "fold", "min_by", "max_by", "argmin", "argmax", "any", "all", "find",
         "slice", "reverse", "sort_by", "zip", "enumerate", "unique", "fill", "cumsum", "diff", "dot", "integrate", "minimize", "maximize", "solve_root",
         "grid", "dist_seg", "path_len", "path_at", "path_tangent", "deref",
@@ -1530,18 +1530,10 @@ mod tests {
     }
 
     #[test]
-    fn line_and_arc_are_geometry() {
+    fn asin_outside_its_domain_is_nan() {
         let read = |_: Leaf| None;
-        let contours = |t: &str| match Expr::parse(t).unwrap().eval(&read).unwrap() {
-            Value::Geometry(g) => g.contours().iter().map(|c| (c.closed, c.anchors.len())).collect::<Vec<_>>(),
-            other => panic!("{t} gave {other:?}"),
-        };
-        assert_eq!(contours("line(0, 0, 10, 5)"), vec![(false, 2)]);
-        assert_eq!(contours("arc(0, 0, 10, 0, pi / 2)"), vec![(false, 2)]);
         assert_eq!(Expr::parse("asin(1) * 2").unwrap().eval(&read).unwrap(), Value::Number(std::f64::consts::PI));
         assert!(Expr::parse("asin(2)").unwrap().eval(&read).unwrap().as_f64().unwrap().is_nan());
-        // A whole turn is two half arcs, each one or more cubics.
-        assert!(contours("arc(5, 5, 5, 0, 2 * pi)")[0].1 >= 3);
     }
 
     #[test]

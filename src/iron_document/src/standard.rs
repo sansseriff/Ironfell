@@ -109,6 +109,14 @@ fn source(key: &str) -> Option<&'static str> {
     })
 }
 
+/// A standard kernel's code (plot.js): what a `kernel:<name>` source is.
+fn kernel(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "plot" => include_str!("std/plot.js"),
+        _ => return None,
+    })
+}
+
 /// The definition `key` already copied into `doc`, if any.
 pub fn find(doc: Tree<'_>, key: &str) -> Option<NodeId> {
     let source = format!("std:{key}");
@@ -127,6 +135,17 @@ pub fn definition_ops(key: &str, library: NodeId, order: OrderKey, first: u64) -
         [d] => *d,
         _ => return Err(format!("std:{key}: the markup must hold one definition")),
     };
+    // A kernel (`source="kernel:<name>"`, plans/bitter-lesson/plan-1.md
+    // BL-3) is its code: the definition carries it, as any code model does.
+    for op in &mut built.ops {
+        let Op::Create { facets, .. } = op else { continue };
+        for f in facets.iter_mut() {
+            let crate::facet::Facet::Query(q) = f else { continue };
+            let Some(name) = q.source.constant().and_then(|v| v.as_str()).and_then(|s| s.strip_prefix("kernel:")) else { continue };
+            let code = kernel(name).ok_or_else(|| format!("std:{key}: no kernel {name:?}"))?;
+            q.source = Slot::Const(Value::Str(code.to_owned()));
+        }
+    }
     let mut imp = Import::default();
     imp.source = Slot::Const(Value::Str(format!("std:{key}")));
     imp.version = Slot::Const(Value::Str("1".into()));
@@ -498,7 +517,7 @@ fn bake(key: &str) -> Baked {
         let Some(node) = doc.live(id) else { continue };
         // A repeat's template is not drawn, nor is a let: the copies are
         // baked as plain shapes.
-        if crate::expand::in_repeat_template(doc, id) || matches!(node.ty.name(), "let" | "on" | "set" | "trace" | "accumulate" | "query") {
+        if crate::expand::in_repeat_template(doc, id) || matches!(node.ty.name(), "let" | "on" | "set" | "trace" | "accumulate" | "query" | "code_model") {
             continue;
         }
         // Anchors mark ports; a preview has none.

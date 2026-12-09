@@ -378,3 +378,25 @@ fn a_cursor_in_the_wrong_unit_loses_only_the_cursor() {
     let fixed = place(&mut store, r#"xs="{= series(1, 2, 3)}" ys="{= series(1, 4, 9)}" cursor="2""#);
     assert_eq!(text(&store, part(&store, fixed.1, "cursor value")), "4");
 }
+
+/// BL-3 follow-up 3: a heatmap under the curves, its cells a raster bound to
+/// the data, placed by the kernel over its extent, which the range holds.
+#[test]
+fn a_heatmap_is_a_raster_over_its_extent() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"xs="{= series()}" ys="{= series()}" heatmap="{= record(z: series(0, 1, 2, 3, 4, 5), cols: 3, x0: 0, x1: 3, y0: 0, y1: 2, colormap: 'magma')}""#);
+    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
+    let r = part(&store, u, "heatmap");
+    let (cols, rows, px) = raster::rgba(&store, r).expect("cells");
+    assert_eq!((cols, rows), (3, 2));
+    assert_eq!(&px[0..4], &[0, 0, 4, 255], "magma's low end");
+    // The x range is the heatmap's; the box spans the plot area's width.
+    let port = |name: &str| {
+        let doc = store.tree();
+        let p = doc.children(e).iter().copied().find(|&c| doc.get::<facet::Name>(c).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
+        store.resolved(p, path("port.signal")).and_then(|v| v.as_f64()).unwrap()
+    };
+    assert_eq!((port("x_lo"), port("x_hi")), (0.0, 3.0));
+    let w = store.resolved(r, path("size.w")).and_then(|v| v.as_f64()).unwrap();
+    assert!((w - 290.0).abs() < 0.5, "{w}");
+}

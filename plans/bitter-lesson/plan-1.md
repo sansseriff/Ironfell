@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). Next: `BL-3` follow-ups 2–5; 
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-up 3 (heatmap) done 2026-12-09. Next: `BL-3` follow-ups 2, 4, 5; 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -431,7 +431,15 @@ and XML than it adds.
      value label.
   2. Log, symlog, time and categorical scales (the view's pan and zoom in the scale's
      space).
-  3. Heatmap and image, on `BL-6`'s raster item.
+  3. Heatmap and image, on `BL-6`'s raster item. **Heatmap done 2026-12-09:** a
+     `heatmap` port, `record(z, cols, x0, x1, y0, y1, colormap)`; the shell binds `z`
+     to a `raster` inside the drawn group (the data never round-trips through the
+     kernel), the kernel places its box in the view (row 0 at `y0`, flipped by
+     `sy = -1`), and the auto ranges hold its extent. Test:
+     `plot::a_heatmap_is_a_raster_over_its_extent`; in the page, a 64×64 field under a
+     curve, panning with it. **Image (RGB pixels) not built:** the raster colours values
+     by a map; a grayscale image is a heatmap with `colormap: 'gray'`. A colour image
+     needs RGB cells in the raster; no client yet, staged as Plan 2 item 10 (§5).
   4. A kernel part dragged or restyled through the overrides record (`Handle::Entry`).
   5. The library card's plot preview, baked without a kernel, shows no curve.
 
@@ -928,3 +936,6 @@ immediately once `BL-8` exits:
 9. **Instanced meshes (from `BL-6`):** a code model's thousands of one shape (particles,
    a crystal lattice) drawn as one instanced mesh, apart from the 5000-item cap, as
    rasters and 3D lines already are. No client yet.
+10. **Colour images in a raster (from `BL-3` follow-up 3):** RGB(A) cells, so a plot or a
+    code model can show a photo or a rendered image, not only values through a colour
+    map. No client yet.

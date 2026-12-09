@@ -33,6 +33,10 @@
   <port_spec id="$series" name="series" kind="value" dir="in" datatype="list(record(ys: series, color: color | auto = auto, style: choice(line|smooth|dashed|scatter|area|bars|line+markers) | auto = auto, label: text = ''))" show="auto" group="Data" signal="[]"/>
   <port_spec id="$marks" name="marks" kind="value" dir="in" datatype="list(record(x: like(xs), y: like(ys), label: text = '', color: color | auto = auto))" show="auto" group="Marks" signal="[]"/>
   <port_spec id="$lines" name="lines" kind="value" dir="in" datatype="list(record(axis: choice(x|y), at: any, label: text = '', style: choice(dashed|solid) = 'dashed'))" show="auto" group="Marks" signal="[]"/>
+  <!-- A heatmap under the curves (BL-3 follow-up 3): z, cols across, row by
+       row from y0 up, over x0–x1 and y0–y1 in the data's units, coloured by
+       colormap; drawn as one raster. -->
+  <port_spec id="$heatmap" name="heatmap" kind="value" dir="in" datatype="record(z: series, cols: number, x0: like(xs), x1: like(xs), y0: like(ys), y1: like(ys), colormap: choice(viridis|magma|gray|rdbu) = 'viridis') | auto" show="auto" group="Data" signal="NaN"/>
   <port_spec id="$reveal" name="reveal" kind="value" dir="in" datatype="number" show="auto" group="Motion" signal="1"/>
   <port_spec name="vis" kind="value" dir="in" datatype="choice(hidden|shown)" show="auto" group="Motion" signal="shown"/>
 
@@ -40,11 +44,14 @@
        count (outputs do not see a picture's box). -->
   <let id="$is_fn" name="is function" value="{= kind($f) == 'function'}"/>
   <!-- The range before any panning or zooming: the inputs, or auto. -->
-  <let id="$bx0" name="base x lo" value="{= isnan($x_min) ? ($is_fn ? 0 : (len($xs) == 0 ? 0 : min($xs))) : $x_min}"/>
-  <let id="$bx1" name="base x hi" value="{= isnan($x_max) ? ($is_fn ? 10 : (len($xs) == 0 ? 1 : max($xs))) : $x_max}"/>
+  <let id="$hm" name="has heatmap" value="{= kind($heatmap) == 'record'}"/>
+  <let id="$hx0" name="heatmap x lo" value="{= $hm ? min(get($heatmap, 'x0', 0), get($heatmap, 'x1', 1)) : 0 / 0}"/>
+  <let id="$hx1" name="heatmap x hi" value="{= $hm ? max(get($heatmap, 'x0', 0), get($heatmap, 'x1', 1)) : 0 / 0}"/>
+  <let id="$bx0" name="base x lo" value="{= isnan($x_min) ? ($is_fn ? 0 : (len($xs) == 0 ? ($hm ? $hx0 : 0) : ($hm ? min(min($xs), $hx0) : min($xs)))) : $x_min}"/>
+  <let id="$bx1" name="base x hi" value="{= isnan($x_max) ? ($is_fn ? 10 : (len($xs) == 0 ? ($hm ? $hx1 : 1) : ($hm ? max(max($xs), $hx1) : max($xs)))) : $x_max}"/>
   <!-- Every y the range should hold: the series, the marks, the horizontal
        lines; auto pads it by a twentieth each way. -->
-  <let id="$ys_all" name="all ys" value="{= concat($is_fn ? sample($f, $bx0, $bx1, 200) : $ys, flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)))}"/>
+  <let id="$ys_all" name="all ys" value="{= concat($is_fn ? sample($f, $bx0, $bx1, 200) : $ys, flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)), $hm ? list(get($heatmap, 'y0', 0), get($heatmap, 'y1', 1)) : list())}"/>
   <let id="$ylo" name="least y" value="{= len($ys_all) == 0 ? 0 : min($ys_all)}"/>
   <let id="$yhi" name="most y" value="{= len($ys_all) == 0 ? 1 : max($ys_all)}"/>
   <let id="$ypad" name="y margin" value="{= $yhi > $ylo ? ($yhi - $ylo) * 0.05 : (abs($ylo) > 0 ? abs($ylo) * 0.5 : $ylo * 0 + 1)}"/>
@@ -116,7 +123,7 @@
          fails (a cursor in another unit than xs, a bad mark) reaches it as
          none, so it draws the rest; the failure shows on that port. -->
     <code_model id="$k" name="kernel" model="code:js" source="kernel:plot" debounce="0" initial="{= record(data: record())}"
-      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0))}"/>
+      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), heat: iferror($hm ? record(x0: get($heatmap, 'x0', 0), x1: get($heatmap, 'x1', 1), y0: get($heatmap, 'y0', 0), y1: get($heatmap, 'y1', 1)) : 0 / 0, 0 / 0))}"/>
     <let id="$kd" name="drawn" value="{= kind($k) == 'record' ? get($k, 'data', record()) : record()}"/>
     <!-- What the kernel drew is for the view it was given; until it answers
          for this one, a transform carries it to the live view (a pan moves at
@@ -153,6 +160,14 @@
         <set target="$vcy" to="{= $vcy + (0.5 - $zoom.on.y / $ah) * (1 / $vz - 1 / $nz)}"/>
       </on>
       <group name="drawn" x="{= $gtx}" y="{= $gty}" sx="{= $gsx}" sy="{= $gsy}">
+        <!-- The heatmap's cells: the data bound directly (no round trip
+             through the kernel), placed by the kernel's box, row 0 at its
+             bottom (flipped). -->
+        <let id="$hb" name="heatmap box" value="{= kind(get($kd, 'heat', 0)) == 'record' ? get($kd, 'heat', 0) : record(x: 0, y: 0, w: 0, h: 0)}"/>
+        <raster name="heatmap" x="{= get($hb, 'x', 0)}" y="{= get($hb, 'y', 0)}" sy="-1" w="{= max(0.001, get($hb, 'w', 0))}" h="{= max(0.001, get($hb, 'h', 0))}"
+          raster.values="{= $hm ? get($heatmap, 'z', 0 / 0) : 0 / 0}" raster.cols="{= $hm ? get($heatmap, 'cols', 1) : 1}"
+          raster.rows="{= $hm ? len(get($heatmap, 'z', series())) / max(1, get($heatmap, 'cols', 1)) : 1}"
+          raster.colormap="{= $hm ? get($heatmap, 'colormap', 'viridis') : 'viridis'}" appearance.opacity="{= $ch_series}"/>
         <path name="grid" x="0" y="0" d="{= get($kd, 'grid', '')}" stroke.color="@grid" stroke.width="1" fill.opacity="0" appearance.opacity="{= $ch_ticks}"/>
         <!-- One path per series, by its style; drawn on by trim. -->
         <group id="$sr" name="series" repeat.each="{= get($kd, 'paths', list())}">

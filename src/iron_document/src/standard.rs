@@ -45,8 +45,8 @@ pub const ENTRIES: &[Entry] = &[
         example: "tx.place('std:signal_fiber', page, { x: 200, y: 200 });" },
     Entry { key: "meter", name: "Dial meter", about: "a dial reading a value in", example: "tx.place('std:meter', page, { x: 40, y: 200, inputs: { value: model.out('power') } });" },
     Entry { key: "energy", name: "Energy meter", about: "optical energy received since it started", example: "tx.place('std:energy', page, { x: 40, y: 200 });" },
-    Entry { key: "plot", name: "Plot", about: "series against x (or a function), with marks and reference lines in data coordinates; pans and zooms",
-        example: "const plot = tx.place('std:plot', page, { x: 40, y: 300, w: 520, h: 320, inputs: {\n  xs: model.out('t'), ys: model.out('x'), title: 'Displacement', x_label: 't (s)',\n  series: [{ ys: model.out('envelope'), color: '#868e96', style: 'dashed', label: 'envelope' }],\n  marks: [{ x: 2, y: 0.5, label: 'peak' }], lines: [{ axis: 'y', at: 1, label: 'limit' }] } });" },
+    Entry { key: "plot", name: "Plot", about: "series against x (or a function), with marks and reference lines in data coordinates, over an optional heatmap; pans and zooms",
+        example: "const plot = tx.place('std:plot', page, { x: 40, y: 300, w: 520, h: 320, inputs: {\n  xs: model.out('t'), ys: model.out('x'), title: 'Displacement', x_label: 't (s)',\n  series: [{ ys: model.out('envelope'), color: '#868e96', style: 'dashed', label: 'envelope' }],\n  marks: [{ x: 2, y: 0.5, label: 'peak' }], lines: [{ axis: 'y', at: 1, label: 'limit' }] } });\n// a heatmap (z row by row from y0 up, cols across): inputs: { xs: [], ys: [], heatmap: { z: model.out('z'), cols: 64, x0: 0, x1: 1, y0: 0, y1: 1, colormap: 'magma' } }" },
 ];
 
 /// The name of the session composition the Library tab shows.

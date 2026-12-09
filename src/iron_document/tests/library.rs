@@ -161,7 +161,7 @@ fn typing_into_a_field_writes_the_param_it_shows() {
     assert!(!store.handle(e, content).is_locked(), "{:?}", store.handle(e, content));
     store.set_through_handle(e, content, Value::Str("4.5".into()), "type", Actor::Human, 0).unwrap();
     assert_eq!(num(&store, a["$n"], "let.value"), Value::Number(4.5));
-    store.undo(0).unwrap();
+    store.undo(0).expect("an undo").expect("it applies");
     assert_eq!(num(&store, a["$n"], "let.value"), Value::Number(12.0), "one undo step");
     // Text goes in as text.
     let g = entry(&store, a["$g"]);
@@ -195,7 +195,7 @@ fn a_button_calls_a_code_model_action_whose_writes_are_one_undo_step() {
     assert!(store.resolve_query(call.node, call.seq, Ok(Value::record("record", Vec::<(&str, Value)>::new()))));
     store.apply_action_writes(a["$m"], &json!({ "T": 1.5 }), "quench", Actor::Human, 0).unwrap().expect("a write");
     assert_eq!(num(&store, a["$t"], "let.value"), Value::Number(1.5));
-    store.undo(0).unwrap();
+    store.undo(0).expect("an undo").expect("it applies");
     assert_eq!(num(&store, a["$t"], "let.value"), Value::Number(2.5), "one undo step");
     // An input no write reaches is refused, by name.
     let why = store.apply_action_writes(a["$m"], &json!({ "nope": 1 }), "quench", Actor::Human, 0).unwrap_err();

@@ -118,6 +118,16 @@ type NodeRef = Ref | string;
 
 /** A script value as a formula: arrays of numbers are series, other arrays
  *  lists, objects records, a Ref the node itself, an Out its binding. */
+/** An embed's camera presets: yaw and pitch (radians) its orbit starts at. */
+const VIEWS = { iso: [0.785, 0.5743], front: [0, 0.05], side: [1.5708, 0.05], top: [0, 1.5] } as const;
+
+/** How a placed part takes the room its stack or grid leaves: true (its width), or 'h' / 'both'. */
+type Fill = boolean | 'w' | 'h' | 'both';
+const fills = (f: Fill | undefined) => ({
+  ...(f === true || f === 'w' || f === 'both' ? { 'layout_item.w': 'fill' } : {}),
+  ...(f === 'h' || f === 'both' ? { 'layout_item.h': 'fill' } : {}),
+});
+
 function formula(v: unknown): string {
   if (v instanceof Out) return v.formula;
   if (v instanceof Ref) return v.id ?? `${v.alias}.node`;
@@ -444,13 +454,13 @@ export function makeCodeTools(host: CodeHost) {
      *  target), or another node's live value: `model.out('x')`, `slider.out('value')`.
      *  A second place with the same name of the same part in the same parent
      *  updates the first (`edit::upsert`): its box and inputs, keeping its id. */
-    place(def: string, parent: NodeRef, o: { x: number; y: number; w?: number; h?: number; name?: string; inputs?: Record<string, unknown> } = { x: 0, y: 0 }) {
+    place(def: string, parent: NodeRef, o: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; name?: string; inputs?: Record<string, unknown> } = {}) {
       const label = o.inputs?.label;
       const name = o.name ?? (typeof label === 'string' && label ? label : def.replace(/^std:/, ''));
       this.begin(`place ${def} ${JSON.stringify(name)}`);
       const r = this.ref('use');
       r.out = (port?: string) => this.out(r, port);
-      const props: Record<string, unknown> = { name, x: o.x, y: o.y, w: o.w, h: o.h };
+      const props: Record<string, unknown> = { name, x: o.x ?? 0, y: o.y ?? 0, w: o.w, h: o.h, ...fills(o.fill) };
       for (const [k, v] of Object.entries(o.inputs ?? {})) {
         if (v === undefined) continue;
         props[k] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
@@ -526,11 +536,36 @@ export function makeCodeTools(host: CodeHost) {
     set(id: NodeRef, props: Record<string, unknown>) { this.begin(`set ${id}`); this.push({ op: 'set', id: this.id(id), props: formulas(props) }); }
     delete(id: NodeRef) { this.begin(`delete ${id}`); this.push({ op: 'delete', id: this.id(id) }); }
     reparent(id: NodeRef, parent: NodeRef) { this.begin(`reparent ${id}`); this.push({ op: 'reparent', id: this.id(id), in: this.id(parent) }); }
-    /** Show a 3D composition inside a 2D one, at x, y, w × h. */
-    embed(parent: NodeRef, source: NodeRef, o: { x: number; y: number; w: number; h: number; name?: string }) {
+    /** Show a 3D composition inside a 2D one, at x, y, w × h (480 × 360 unless given),
+     *  framing its content, from a camera preset (the person orbits from there). */
+    embed(parent: NodeRef, source: NodeRef, o: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; view?: keyof typeof VIEWS; name?: string } = {}) {
       this.begin('embed');
       const r = this.ref('embed');
-      this.create(parent, 'embed', r, { name: o.name ?? 'view', source: this.id(source), x: o.x, y: o.y, w: o.w, h: o.h });
+      const [yaw, pitch] = VIEWS[o.view ?? 'iso'];
+      this.create(parent, 'embed', r, { name: o.name ?? 'view', source: this.id(source), x: o.x ?? 0, y: o.y ?? 0, w: o.w ?? 480, h: o.h ?? 360, 'orbit.yaw': yaw, 'orbit.pitch': pitch, ...fills(o.fill) });
+      return r;
+    }
+    /** A row or column that lays out what is placed in it, in order, `gap` apart (the
+     *  children's own x and y are ignored). A width fixes it, and children with `fill`
+     *  share what is left. Stacks nest. */
+    stack(parent: NodeRef, o: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; pad?: number; align?: 'start' | 'center' | 'end' | 'stretch'; w?: number; h?: number; name?: string } = {}) {
+      return this.box(parent, o.name ?? (o.dir === 'row' ? 'row' : 'column'), o, { 'layout.mode': o.dir === 'row' ? 'stack_x' : 'stack_y', 'layout.align': o.align ?? 'start' });
+    }
+    /** A grid: what is placed in it flows into `columns` (a count of equal columns, or
+     *  tracks like '200 1fr'), row by row, `gap` apart. */
+    grid(parent: NodeRef, o: { x?: number; y?: number; columns: number | string; gap?: number; pad?: number; w?: number; name?: string }) {
+      const columns = typeof o.columns === 'number' ? Array(Math.max(1, Math.round(o.columns))).fill(o.w ? '1fr' : 'auto').join(' ') : o.columns;
+      return this.box(parent, o.name ?? 'grid', o, { 'layout.mode': 'grid', 'layout.columns': columns, 'layout.row_gap': o.gap ?? 16 });
+    }
+    private box(parent: NodeRef, name: string, o: { x?: number; y?: number; gap?: number; pad?: number; w?: number; h?: number }, mode: Record<string, unknown>) {
+      this.begin(`${mode['layout.mode']} ${JSON.stringify(name)}`);
+      const r = this.ref('group');
+      const pad = o.pad ?? 0;
+      this.create(parent, 'group', r, {
+        name, x: o.x ?? 0, y: o.y ?? 0, ...mode, 'layout.gap': o.gap ?? 16,
+        'layout.pad_t': pad, 'layout.pad_r': pad, 'layout.pad_b': pad, 'layout.pad_l': pad,
+        ...(o.w !== undefined ? { 'layout.sizing_w': 'fixed', w: o.w } : {}), ...(o.h !== undefined ? { 'layout.sizing_h': 'fixed', h: o.h } : {}),
+      });
       return r;
     }
 

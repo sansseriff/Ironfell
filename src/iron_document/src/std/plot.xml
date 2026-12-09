@@ -282,10 +282,11 @@
       </group>
     </group>
 
-    <!-- Axis titles: the label given, else the data's unit. -->
-    <text name="x title" x="{= 54 + $aw / 2 - 120}" y="{= $h - 18}" content="{= $x_label != '' ? $x_label : ($xk == 'time' || $xk == 'category' ? '' : $x_unit)}"
-      size.w="240" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>
-    <text name="y title" x="4" y="{= $top + $ah / 2 + 120}" rot="-1.570796327" content="{= $y_label != '' ? $y_label : $y_unit}"
-      size.w="240" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>
+    <!-- Axis titles: the label given, else the data's unit, as long as the
+         area (no wider than the frame, so a layout sees the frame). -->
+    <text name="x title" x="54" y="{= $h - 18}" content="{= $x_label != '' ? $x_label : ($xk == 'time' || $xk == 'category' ? '' : $x_unit)}"
+      size.w="{= $aw}" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>
+    <text name="y title" x="4" y="{= $top + $ah}" rot="-1.570796327" content="{= $y_label != '' ? $y_label : $y_unit}"
+      size.w="{= $ah}" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>
   </template>
 </definition>

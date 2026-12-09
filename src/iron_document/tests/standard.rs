@@ -87,8 +87,8 @@ fn the_library_recolours_its_cards_for_the_theme() {
     // preview runs no kernel), and the energy
     // meter's face, rim, label and reading, the button's and the clock's
     // face, edge and text, the slider's label and value, and the field's
-    // label, box, edge and entry.
-    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 2 + 4 + 3 + 3 + 2 + 4);
+    // label, box, edge and entry, and the callout's leader, point and note.
+    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 2 + 4 + 3 + 3 + 2 + 4 + 3);
     store.apply_session(dark).unwrap();
     assert!(standard::library_theme_ops(store.tree(), false).is_empty());
 }
@@ -151,7 +151,10 @@ fn the_library_previews_read_in_both_themes() {
                 {
                     assert!(contrast(body, paper) >= 3.0, "the laser's body reads at {:.2}:1", contrast(body, paper));
                 }
+                // A text with no words (the Readout's unset label) draws nothing.
+                let worded = store.resolved(id, "text.content".parse().unwrap()).and_then(|v| v.as_str().map(|t| !t.is_empty())).unwrap_or(true);
                 if doc.live(id).is_some_and(|n| n.ty.name() == "text")
+                    && worded
                     && let Some(ink) = colour(id)
                 {
                     texts += 1;

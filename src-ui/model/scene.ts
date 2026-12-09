@@ -89,6 +89,21 @@ export const ui = {
   input: (input: string): DragTarget => ({ input }),
   /** Formats a number: fmt(0.1234, 3) is "0.123". */
   fmt: (x: number, digits = 3) => (Number.isFinite(x) ? x.toFixed(digits) : '–'),
+  /** Where items of `sizes` (widths in a row, heights in a column) start, `gap` apart from x, y. */
+  stack: (o: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; sizes: number[] }): { x: number; y: number }[] => {
+    let at = 0;
+    return o.sizes.map((size) => {
+      const p = o.dir === 'row' ? { x: (o.x ?? 0) + at, y: o.y ?? 0 } : { x: o.x ?? 0, y: (o.y ?? 0) + at };
+      at += size + (o.gap ?? 16);
+      return p;
+    });
+  },
+  /** n cells of a grid w wide, `columns` across, row by row from x, y: each { x, y, w, h } (h: square unless given). */
+  grid: (o: { x?: number; y?: number; w: number; columns: number; n: number; gap?: number; h?: number }): { x: number; y: number; w: number; h: number }[] => {
+    const cols = Math.max(1, Math.round(o.columns)), gap = o.gap ?? 16;
+    const cw = (o.w - gap * (cols - 1)) / cols, ch = o.h ?? cw;
+    return Array.from({ length: Math.max(0, o.n) }, (_, k) => ({ x: (o.x ?? 0) + (k % cols) * (cw + gap), y: (o.y ?? 0) + Math.floor(k / cols) * (ch + gap), w: cw, h: ch }));
+  },
 };
 
 const n = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);

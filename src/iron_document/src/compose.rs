@@ -27,7 +27,7 @@ use crate::Tree;
 use crate::composition::{self, Dims};
 use crate::definition::{self, Placement};
 use crate::expr::Expr;
-use crate::facet::{Composition, Facet, Name};
+use crate::facet::{Composition, Facet, FacetKind, Name};
 use crate::id::NodeId;
 use crate::op::Op;
 use crate::parts::El;
@@ -342,6 +342,24 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
         return Err(format!("{def}'s template has no size, so its picture cannot be given w or h; give the template a size (size.w, size.h) and bind its parts to it"));
     }
     let picture = picture.ok_or("no picture placed")?;
+    // How the picture sits in a layout group it is placed in
+    // (`layout_item.w="fill"`).
+    let mut item = FacetKind::LayoutItem.default_facet();
+    let mut has_item = false;
+    for (k, v) in &el.attrs {
+        let Some(field) = k.strip_prefix("layout_item.") else { continue };
+        let v = v.trim();
+        let value = v.parse::<f64>().map(Value::Number).unwrap_or_else(|_| match v {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => Value::Enum(v.to_owned()),
+        });
+        item.set(field, Slot::Const(value)).map_err(|e| format!("{k}={v:?}: {e}"))?;
+        has_item = true;
+    }
+    if has_item && let Some(Op::Create { facets, .. }) = inst.iter_mut().find(|op| matches!(op, Op::Create { id, .. } if *id == picture)) {
+        facets.push(item);
+    }
     // Nothing reads the scratch after this, and the plan's own apply checks
     // these ops: added, not applied to a copy of the document (`EN-9`).
     ops.extend(inst);
@@ -350,7 +368,7 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
     let inputs = definition::inputs_of(Tree::authored_only(&scratch), def)?;
     let mut sets = Vec::new();
     for (k, v) in &el.attrs {
-        if PLACE_ATTRS.contains(&k.as_str()) || (matches!(k.as_str(), "w" | "h") && !input_names.contains(&k.as_str())) {
+        if PLACE_ATTRS.contains(&k.as_str()) || k.starts_with("layout_item.") || (matches!(k.as_str(), "w" | "h") && !input_names.contains(&k.as_str())) {
             continue;
         }
         let name = k.strip_prefix("args.").unwrap_or(k);

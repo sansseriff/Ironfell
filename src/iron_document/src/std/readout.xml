@@ -1,7 +1,19 @@
-<!-- std:readout: a value as text. -->
+<!-- std:readout: a value as text, with an optional label, at body size or
+     as a headline, and a reference value under it to read it against
+     (bitter-lesson BL-9: the result a screen explains). -->
 <definition name="readout">
   <port_spec id="$value" name="value" kind="value" dir="in" signal="0"/>
+  <port_spec id="$label" name="label" kind="value" dir="in" datatype="text" show="pin" group="Readout" signal=""/>
+  <port_spec id="$size" name="size" kind="value" dir="in" datatype="choice(body|headline)" show="auto" group="Readout" signal="body"/>
+  <port_spec id="$color" name="color" kind="value" dir="in" datatype="color | auto" show="auto" group="Readout" signal="NaN"/>
+  <port_spec id="$reference" name="reference" kind="value" dir="in" datatype="any" show="auto" group="Readout" signal="NaN"/>
+  <port_spec id="$reference_label" name="reference_label" kind="value" dir="in" datatype="text" show="settings" group="Readout" signal="reference"/>
   <template notation="free">
-    <text name="readout" x="0" y="0" content="{= fmt($value)}" fill.color="@ink"/>
+    <let id="$big" name="headline" value="{= $size == 'headline'}"/>
+    <text name="label" x="0" y="0" content="{= $label}" font.size="12" font.weight="500" fill.color="@muted"/>
+    <text name="readout" x="0" y="{= $label != '' ? 16 : 0}" content="{= fmt($value)}" font.size="{= $big ? 28 : 14}" font.weight="{= $big ? 600 : 400}"
+      fill.color="{= kind($color) == 'color' ? $color : @ink}"/>
+    <text name="reference" x="0" y="{= ($label != '' ? 16 : 0) + ($big ? 36 : 19)}" content="{= iferror(isnan($reference), false) ? '' : $reference_label + ' ' + fmt($reference)}"
+      font.size="12" fill.color="@muted"/>
   </template>
 </definition>

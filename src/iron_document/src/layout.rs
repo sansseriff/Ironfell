@@ -343,6 +343,9 @@ fn kind_of(store: &dyn Reads, id: NodeId) -> Kind {
         Some("table") => Kind::Table,
         Some("text") => Kind::Text,
         Some("rect") => Kind::Rect,
+        // A placed part with a box (a plot): laid out by its box, and a
+        // fill resizes it, as a rect.
+        Some("use" | "embed") if store.tree().has(id, FacetKind::Size) => Kind::Rect,
         Some("ellipse") => Kind::Ellipse,
         _ => Kind::Other,
     }

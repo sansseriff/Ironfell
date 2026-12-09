@@ -1,0 +1,16 @@
+<!-- std:callout (bitter-lesson BL-9): a note joined by a leader to the
+     point it is placed at (a dot marks it), dx, dy away. -->
+<definition name="callout">
+  <port_spec id="$text" name="text" kind="value" dir="in" datatype="text" show="pin" group="Callout" signal="Note"/>
+  <port_spec id="$dx" name="dx" kind="value" dir="in" datatype="number" show="auto" group="Callout" signal="60"/>
+  <port_spec id="$dy" name="dy" kind="value" dir="in" datatype="number" show="auto" group="Callout" signal="-40"/>
+  <port_spec id="$color" name="color" kind="value" dir="in" datatype="color | auto" show="auto" group="Callout" signal="NaN"/>
+  <template notation="free">
+    <let id="$c" name="colour" value="{= kind($color) == 'color' ? $color : @ink}"/>
+    <let id="$left" name="note on the left" value="{= $dx &lt; 0}"/>
+    <path name="leader" x="0" y="0" d="{= 'M 0 0 L ' + str($dx) + ' ' + str($dy) + ' L ' + str($dx + ($left ? -8 : 8)) + ' ' + str($dy)}" stroke.color="{= $c}" stroke.width="1" fill.opacity="0"/>
+    <path name="point" x="0" y="0" d="M -3 0 A 3 3 0 1 0 3 0 A 3 3 0 1 0 -3 0 Z" fill.color="{= $c}"/>
+    <text name="note" x="{= $left ? $dx - 212 : $dx + 12}" y="{= $dy - 9}" size.w="200" size.h="18" text.sizing="fixed" font.align="{= $left ? 'right' : 'left'}"
+      content="{= $text}" font.size="12" font.weight="500" fill.color="{= $c}"/>
+  </template>
+</definition>

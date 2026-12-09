@@ -1,0 +1,15 @@
+<!-- std:legend (bitter-lesson BL-9): a key, one row per entry, its swatch
+     drawn as the series is (line, dashed, dot or area), in its colour. -->
+<definition name="legend">
+  <port_spec id="$entries" name="entries" kind="value" dir="in" datatype="list(record(label: text, color: color, style: choice(line|dashed|dot|area) = 'line'))" show="pin" group="Legend" signal="[]"/>
+  <template notation="free">
+    <group id="$r" name="entries" repeat.each="{= $entries}">
+      <let id="$e" name="entry" value="{= kind($r.repeat.item) == 'record' ? $r.repeat.item : record(label: '', color: @ink, style: 'line')}"/>
+      <let id="$st" name="style" value="{= get($e, 'style', 'line')}"/>
+      <path name="swatch" x="0" y="{= $r.repeat.index * 20}" fill.color="{= get($e, 'color', @ink)}" fill.opacity="{= $st == 'dot' ? 1 : ($st == 'area' ? 0.3 : 0)}"
+        stroke.color="{= get($e, 'color', @ink)}" stroke.width="2" stroke.dash="{= $st == 'dashed' ? '5 3' : ''}"
+        d="{= $st == 'dot' ? 'M 6 8 A 4 4 0 1 0 14 8 A 4 4 0 1 0 6 8 Z' : ($st == 'area' ? 'M 0 3 L 20 3 L 20 13 L 0 13 Z' : 'M 0 8 L 20 8')}"/>
+      <text name="label" x="28" y="{= $r.repeat.index * 20}" content="{= get($e, 'label', '')}" font.size="12" fill.color="@ink"/>
+    </group>
+  </template>
+</definition>

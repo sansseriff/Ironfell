@@ -66,11 +66,25 @@ pub(crate) fn setup_3d_scene(
         Transform::from_xyz(-8.0, 9.0, -10.0),
     ));
 
-    // Ground
+    // Ground, ruled every unit and every fifth darker (bitter-lesson BL-9:
+    // a sense of scale and of up for whatever the embed shows).
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(50.0, 50.0).subdivisions(10))),
-        MeshMaterial3d(materials.add(Color::srgb(0.75, 0.75, 0.75))),
+        MeshMaterial3d(materials.add(Color::srgb(0.8, 0.8, 0.8))),
     ));
+    for (every, shade) in [(1, 0.68), (5, 0.55)] {
+        let mut points = Vec::new();
+        for k in (-25..=25).filter(|k| k % every == 0) {
+            let k = k as f32;
+            points.extend([[k, 0.002, -25.0], [k, 0.002, 25.0], [-25.0, 0.002, k], [25.0, 0.002, k]]);
+        }
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::LineList, bevy::asset::RenderAssetUsages::RENDER_WORLD);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(shade, shade, shade), unlit: true, ..default() })),
+        ));
+    }
 
 }
 

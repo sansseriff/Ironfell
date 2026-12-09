@@ -76,6 +76,7 @@ interface Annotation { id: string; type: 'path' | 'rect' | 'ellipse' | 'text'; b
 type NodeRef = Ref | string;   // a Ref from this tx, or an id "#12"
 interface Ref { id?: string; out(name?: string): Out }  // id is set by commit(); out: a placed part's output, a model's data field, a param's value
 interface Out {}               // a live value, used as an input
+type Fill = boolean | 'w' | 'h' | 'both';   // in a stack or grid: take the room left across (true), down, or both
 
 interface Tx {
   // A name is a node's identity: create*, place and createNode with the name a node in the same parent
@@ -88,15 +89,21 @@ interface Tx {
   /** Place a library part (std:slider, std:field, std:button, std:clock, std:plot…; iron.library.describe(def) gives its inputs).
    *  An input is a constant, an array or object (list, record), a node (a button's target), or another
    *  node's live value: model.out('x'), placed.out('value'). Returns a Ref whose .out(port) reads its outputs. */
-  place(def: string, parent: NodeRef, o: { x: number; y: number; w?: number; h?: number; name?: string; inputs?: Record<string, unknown> }): Ref;
+  place(def: string, parent: NodeRef, o: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; name?: string; inputs?: Record<string, unknown> }): Ref;
+  /** Lay parts out instead of placing each by hand: a stack (row or column) or a grid places what is
+   *  put in it (place, embed, createNode with it as parent) in order, gap apart, and ignores their x, y.
+   *  Give it a width (w) and a child fill: true to share the room left; stacks and grids nest. */
+  stack(parent: NodeRef, o?: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; pad?: number; align?: 'start' | 'center' | 'end' | 'stretch'; w?: number; h?: number; name?: string }): Ref;
+  grid(parent: NodeRef, o: { x?: number; y?: number; columns: number | string; gap?: number; pad?: number; w?: number; name?: string }): Ref;
   out(node: NodeRef, name?: string): Out;     // a live value of an existing node, as ref.out(name)
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data). */
   createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
   setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }): void;
   setParam(id: NodeRef, value: number | string | boolean): void;   // a param or a slider
   setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries ({} clears)
-  /** Show a 3D composition inside a 2D one. */
-  embed(parent: NodeRef, source: NodeRef, o: { x: number; y: number; w: number; h: number; name?: string }): Ref;
+  /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content over a
+   *  ruled ground, lit; view picks the camera the person orbits from (default 'iso'). */
+  embed(parent: NodeRef, source: NodeRef, o?: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; view?: 'iso' | 'front' | 'side' | 'top'; name?: string }): Ref;
   // Unrestricted: any node type and leaf (rect, ellipse, path, text, group…; leaves like x, y, w, h,
   // 'fill.color': '#rrggbb', 'stroke.color', 'stroke.width', content, 'font.size').
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
@@ -173,6 +180,8 @@ declare const ui: {
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself
   fmt(x: number, digits?: number): string;
+  stack(o: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; sizes: number[] }): { x: number; y: number }[];  // where each item starts
+  grid(o: { x?: number; y?: number; w: number; columns: number; n: number; gap?: number; h?: number }): { x: number; y: number; w: number; h: number }[];  // n cells
 };
 `;
 
@@ -180,8 +189,10 @@ export const IDIOMS = String.raw`// ---- IDIOM 1: params, sliders, an overrides 
 const idx = await iron.index();
 const page = idx.compositions.find(c => c.dims === '2d')!.id;
 const tx = await iron.tx();
-// Parts from the library (iron.library.list(); describe one for its inputs): place them, don't draw them.
-const gap = tx.place('std:slider', page, { x: 40, y: 60, w: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, step: 1, readout: true, suffix: ' px' } });
+// Parts from the library (iron.library.list(); describe one for its inputs): place them, don't draw them,
+// into a stack or grid, which places them: no hand-picked x, y for each.
+const controls = tx.stack(page, { x: 40, y: 40, name: 'controls' });
+const gap = tx.place('std:slider', controls, { w: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, step: 1, readout: true, suffix: ' px' } });
 const n = tx.createParam(page, 'count', 6);
 const ov = tx.createOverrides(page, 'dot overrides');
 const model = tx.createCodeModel(page, { name: 'dots', inputs: { gap: gap.out('value'), n, ov }, source: ${'`'}
@@ -197,17 +208,25 @@ function run({ gap, n, ov }, ui) {
   scene.push(ui.text({ key: 'readout', x: 80, y: 150, content: 'spread ' + ui.fmt(spread, 1) + ' px', size: 16, fill: spread > 20 ? 'red' : '#222' }));
   return { data: { spread }, scene };
 }${'`'} });
-tx.place('std:button', page, { x: 40, y: 88, inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
+tx.place('std:button', controls, { inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
 console.log(await tx.commit('dots study'));   // check status / error, then capture to look
 
-// ---- IDIOM 2: change a model: read its source, edit, set (one undo step) ------
+// ---- IDIOM 2 (with IDIOM 1's model): explain the result ---------------------------
+// One headline number with its unit, read against a reference, and one colour per meaning,
+// the same in the drawing, the legend and the readout.
+const C = { dots: '#1c7ed6', limit: '#e8590c' };
+const result = tx.stack(page, { x: 600, y: 40, name: 'result' });
+tx.place('std:readout', result, { inputs: { label: 'Spread (px)', value: model.out('spread'), size: 'headline', color: C.dots, reference: 20, reference_label: 'limit' } });
+tx.place('std:legend', result, { inputs: { entries: [{ label: 'dots', color: C.dots, style: 'dot' }, { label: 'limit', color: C.limit, style: 'dashed' }] } });
+
+// ---- IDIOM 3: change a model: read its source, edit, set (one undo step) ------
 const m = (await iron.index()).codeModels.find(c => c.name === 'dots')!;
 const src: string = (await iron.get(m.id)).source;
 const tx2 = await iron.tx();
 tx2.setCodeModel(m.id, { source: src.replace("r: 8,", "r: 10,") });
 console.log(await tx2.commit('bigger dots'));
 
-// ---- IDIOM 3: act on what the person did -------------------------------------
+// ---- IDIOM 4: act on what the person did -------------------------------------
 const d = await iron.humanDelta();
 // d.overrideChanges: their drags; d.annotations[i].target: the scene item a shape they drew marks
 const crossed = d.annotations.map(a => a.target).filter(Boolean);

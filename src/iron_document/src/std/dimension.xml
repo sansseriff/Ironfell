@@ -1,0 +1,20 @@
+<!-- std:dimension (bitter-lesson BL-9): a dimension line across its box,
+     ticked at both ends, its value (or label) beside it: horizontal along w,
+     or vertical along h. -->
+<definition name="dimension">
+  <port_spec id="$value" name="value" kind="value" dir="in" show="pin" group="Dimension" signal="0"/>
+  <port_spec id="$label" name="label" kind="value" dir="in" datatype="text" show="auto" group="Dimension" signal=""/>
+  <port_spec id="$dir" name="dir" kind="value" dir="in" datatype="choice(horizontal|vertical)" show="auto" group="Dimension" signal="horizontal"/>
+  <port_spec id="$color" name="color" kind="value" dir="in" datatype="color | auto" show="auto" group="Dimension" signal="NaN"/>
+  <template id="$T" notation="free" size.w="160" size.h="28">
+    <let id="$w" name="w" value="{= $T.size.w}"/>
+    <let id="$h" name="h" value="{= $T.size.h}"/>
+    <let id="$v" name="vertical" value="{= $dir == 'vertical'}"/>
+    <let id="$c" name="colour" value="{= kind($color) == 'color' ? $color : @muted}"/>
+    <path name="dimension line" x="0" y="0" stroke.color="{= $c}" stroke.width="1" fill.opacity="0"
+      d="{= $v ? 'M ' + str($w / 2) + ' 0 L ' + str($w / 2) + ' ' + str($h) + ' M ' + str($w / 2 - 6) + ' 0 L ' + str($w / 2 + 6) + ' 0 M ' + str($w / 2 - 6) + ' ' + str($h) + ' L ' + str($w / 2 + 6) + ' ' + str($h)
+        : 'M 0 ' + str($h - 6) + ' L ' + str($w) + ' ' + str($h - 6) + ' M 0 ' + str($h - 12) + ' L 0 ' + str($h) + ' M ' + str($w) + ' ' + str($h - 12) + ' L ' + str($w) + ' ' + str($h)}"/>
+    <text name="value" x="{= $v ? $w / 2 + 8 : 0}" y="{= $v ? $h / 2 - 8 : $h - 24}" size.w="{= $v ? 120 : $w}" size.h="16" text.sizing="fixed"
+      font.align="{= $v ? 'left' : 'center'}" content="{= $label != '' ? $label : fmt($value)}" font.size="12" font.weight="500" fill.color="{= $c}"/>
+  </template>
+</definition>

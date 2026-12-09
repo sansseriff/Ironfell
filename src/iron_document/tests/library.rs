@@ -201,3 +201,50 @@ fn a_button_calls_a_code_model_action_whose_writes_are_one_undo_step() {
     let why = store.apply_action_writes(a["$m"], &json!({ "nope": 1 }), "quench", Actor::Human, 0).unwrap_err();
     assert!(why.contains("set nope"), "{why}");
 }
+
+/// Layout in code mode (bitter-lesson `BL-9`): a stack places what is put in
+/// it, in order and `gap` apart; a part placed with a box (a plot) fills the
+/// room a fixed width leaves, and redraws at that size.
+#[test]
+fn a_stack_lays_out_placed_parts_and_a_plot_fills_the_room_left() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "create", "type": "group", "in": c.to_string(), "id": "$g", "props": { "name": "row", "x": 20, "y": 20, "layout.mode": "stack_x", "layout.gap": 16, "layout.sizing_w": "fixed", "w": 700 } },
+        { "op": "place", "def": "std:plot", "in": "$g", "id": "$p", "props": { "name": "p", "x": 0, "y": 0, "w": 300, "h": 200, "layout_item.w": "fill" } },
+        { "op": "place", "def": "std:button", "in": "$g", "id": "$b", "props": { "name": "b", "x": 0, "y": 0 } },
+    ]));
+    let (p, b) = (a["$p"], a["$b"]);
+    assert_eq!(num(&store, p, "size.w"), Value::Number(564.0), "700 less the gap and the button's 120");
+    assert_eq!((num(&store, p, "transform2d.y"), num(&store, b, "transform2d.x")), (Value::Number(0.0), Value::Number(580.0)), "top-aligned, then the button");
+    let doc = store.tree();
+    let frame = doc.descendants(p).into_iter().find(|&n| doc.get::<facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some("frame")).unwrap();
+    assert_eq!(num(&store, frame, "size.w"), Value::Number(564.0), "the plot redraws at its new width");
+}
+
+/// The annotation parts (bitter-lesson `BL-9`) and the readout's headline:
+/// each places without errors and draws what it says.
+#[test]
+fn annotation_parts_place_and_draw() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "create", "type": "group", "in": c.to_string(), "id": "$col", "props": { "name": "col", "x": 40, "y": 40, "layout.mode": "stack_y", "layout.gap": 16 } },
+        { "op": "place", "def": "std:readout", "in": "$col", "id": "$r", "props": { "name": "r", "x": 0, "y": 0, "label": "Spread", "value": 12.5, "size": "headline", "reference": 20, "reference_label": "limit" } },
+        { "op": "place", "def": "std:dimension", "in": "$col", "id": "$d", "props": { "name": "d", "x": 0, "y": 0, "w": 240, "value": { "bind": "3 mm" } } },
+        { "op": "place", "def": "std:legend", "in": "$col", "id": "$l", "props": { "name": "l", "x": 0, "y": 0, "entries": { "bind": "list(record(label: 'measured', color: '#1c7ed6'), record(label: 'model', color: '#868e96', style: 'dashed'))" } } },
+        { "op": "place", "def": "std:callout", "in": c.to_string(), "id": "$k", "props": { "name": "k", "x": 300, "y": 200, "text": "focus", "dx": -60 } },
+        { "op": "place", "def": "std:band", "in": c.to_string(), "id": "$b", "props": { "name": "b", "x": 300, "y": 300, "w": 300, "h": 30, "label": "tolerance" } },
+    ]));
+    let errs: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
+    assert!(errs.is_empty(), "{errs:#?}");
+    let doc = store.tree();
+    let texts = |n: NodeId| -> Vec<String> {
+        // A repeat's template stands in for its copies: not drawn.
+        let template = |d: NodeId| doc.live(d).and_then(|x| x.parent).is_some_and(|p| doc.has(p, facet::FacetKind::Repeat));
+        doc.descendants(n).into_iter().filter(|&d| doc.live(d).is_some_and(|x| x.ty.name() == "text") && !template(d)).filter_map(|d| store.resolved(d, "text.content".parse().unwrap()).and_then(|v| v.as_str().map(str::to_owned))).filter(|t| !t.is_empty()).collect()
+    };
+    assert_eq!(texts(a["$r"]), ["Spread", "12.5", "limit 20"]);
+    assert_eq!(texts(a["$d"]), ["3 mm"]);
+    assert_eq!(texts(a["$l"]), ["measured", "model"]);
+    assert_eq!(texts(a["$k"]), ["focus"]);
+    assert_eq!(texts(a["$b"]), ["tolerance"]);
+}

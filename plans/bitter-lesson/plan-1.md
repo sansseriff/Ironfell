@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. Next: `BL-9`; 
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. **`BL-9` built 2026-12-09.** Next: `BL-7`; 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -866,6 +866,30 @@ interaction on kernel-drawn items, where a frame of lag shows.
   Both judges named that as what the best screens did.
 - **Deletes:** the hand-placed absolute coordinates in the prompt's examples.
 - **Budget:** +350 net lines.
+- **Built 2026-12-09** (about +265 net).
+  - **Layout:** `tx.stack(parent, { dir, gap, pad, align, w, h })` and
+    `tx.grid(parent, { columns, gap, w })` make a group with the existing `layout` facet,
+    and what is placed in it is laid out (its x, y ignored). `place`/`embed` take
+    `fill` (`layout_item.w`/`h`), so a plot shares a fixed width's room. Two engine
+    changes: `place` accepts `layout_item.*` (`compose.rs`), and a placed part or
+    embed with a box lays out and fills as a rect (`layout.rs`). Found on the way: the
+    plot's axis titles were 240 px boxes, so a short plot's rotated y title overhung
+    its frame and a layout placed it 33 px low; they are now as long as the area.
+    `ui.stack`/`ui.grid` in a code model's SDK return item positions and cells.
+  - **Parts:** `std:dimension`, `std:callout`, `std:band`, `std:legend`; `std:readout`
+    gains `label`, `size` (body or headline), `color` and `reference` /
+    `reference_label`. The plot has no `overlay` slot yet, so they sit beside or over
+    it, not inside.
+  - **3D:** embeds already framed their content and had key and fill lights; the
+    ground is now ruled every unit (every fifth darker), `tx.embed` defaults to
+    480 × 360 and takes `view` (`iso`, `front`, `side`, `top`: the orbit's start).
+  - **Prompt:** IDIOM 1 places into a stack; a new IDIOM 2, explaining a result: one
+    headline readout with its unit against a reference, and one colour per meaning
+    shared by drawing, legend and readout. The library's examples place into a stack
+    (a callout and a band mark a spot, so they keep x, y).
+  - Tests: `library::a_stack_lays_out_placed_parts_and_a_plot_fills_the_room_left`,
+    `library::annotation_parts_place_and_draw`; in the page, a two-column result screen
+    built with no hand-placed coordinates but the stacks'.
 
 ### BL-8: Re-run and red-team again (exit)
 
@@ -896,7 +920,7 @@ interaction on kernel-drawn items, where a frame of lag shows.
    4. ~~`BL-6`~~ (done 2026-12-09; instanced meshes staged for Plan 2).
    5. ~~`BL-3` follow-ups 2–5~~: scales, heatmap, kernel parts through overrides, the
       library preview (done 2026-12-09; image staged for Plan 2).
-   6. `BL-9`.
+   6. ~~`BL-9`~~ (done 2026-12-09).
    7. `BL-7`.
 5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging);
    check in with the user before it starts.

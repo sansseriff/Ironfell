@@ -179,3 +179,49 @@ fn a_code_model_in_a_definition_runs_per_instance() {
     assert_eq!(drawn("one"), vec![Value::Number(10.0)]);
     assert_eq!(drawn("two"), vec![Value::Number(20.0)]);
 }
+
+/// The latency count (bitter-lesson BL-11): frames from a code model's input
+/// change to its answer's publication. An answer that arrives between frames
+/// is published at the next `advance`: one frame.
+#[test]
+fn a_code_model_s_latency_is_counted_in_frames() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let m = named(&store, "solver");
+    let p = named(&store, "pitch");
+    let due = store.advance_queries(0.0);
+    store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "data": {}, "scene": [] }))));
+    store.advance_queries(0.016);
+    assert_eq!(store.take_query_lags(), vec![(m, 1)]);
+    // A new input: asked at the next frame, answered before the one after.
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="2"/></edit>"#)).unwrap();
+    let due = store.advance_queries(0.033);
+    assert_eq!(due.len(), 1);
+    assert!(store.take_query_lags().is_empty(), "nothing published yet");
+    store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "data": { "k": 1 }, "scene": [] }))));
+    store.advance_queries(0.05);
+    assert_eq!(store.take_query_lags(), vec![(m, 1)]);
+}
+
+/// A drag lands after the frame's `advance` (the tools run in PostUpdate):
+/// `ask_queries`, run after them at the same time, asks in that frame, and
+/// the answer is published at the next: one frame after the drag is drawn.
+#[test]
+fn a_change_after_advance_is_asked_in_its_own_frame() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let m = named(&store, "solver");
+    let p = named(&store, "pitch");
+    let due = store.advance_queries(0.0);
+    store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "data": {}, "scene": [] }))));
+    store.advance_queries(0.016);
+    store.take_query_lags();
+    // Frame at 0.033: advance first, then the tool writes the input.
+    assert!(store.advance_queries(0.033).is_empty());
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="3"/></edit>"#)).unwrap();
+    let (due, _) = store.ask_queries(0.033);
+    assert_eq!(due.len(), 1, "asked in the frame the input changed in");
+    store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "data": { "k": 3 }, "scene": [] }))));
+    store.advance_queries(0.05);
+    assert_eq!(store.take_query_lags(), vec![(m, 1)]);
+}

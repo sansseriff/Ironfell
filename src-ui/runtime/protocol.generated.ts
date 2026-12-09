@@ -78,6 +78,7 @@ export type DocumentCommand =
   | { op: 'doc_changes'; since: number }
   | { op: 'spatial_query'; query_json: string }
   | { op: 'tx_apply'; request_json: string }
+  | { op: 'query_lags' }
   | { op: 'settled'; nodes: (string)[] }
   | { op: 'inspect_list'; node: string; input: string; edit: string }
   | { op: 'library_list' }
@@ -186,6 +187,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'doc_changes': return { fn: command.op, args: [command.since] };
     case 'spatial_query': return { fn: command.op, args: [command.query_json] };
     case 'tx_apply': return { fn: command.op, args: [command.request_json] };
+    case 'query_lags': return { fn: command.op, args: [] };
     case 'settled': return { fn: command.op, args: [command.nodes] };
     case 'inspect_list': return { fn: command.op, args: [command.node, command.input, command.edit] };
     case 'library_list': return { fn: command.op, args: [] };

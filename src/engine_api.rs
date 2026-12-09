@@ -1665,6 +1665,16 @@ pub fn library_describe(app: &mut WorkerApp, name: String) -> String {
 /// Whether code models have answered their newest input: `{"done", "models":
 /// [{id, status, error?, sceneItems, dataKeys, warnings?}]}`. A host waits by
 /// subscribing to it, so it is asked again as the models' leaves change.
+/// Frames from each code model's input change to its answer's publication,
+/// since the last call (bitter-lesson BL-11's latency test): `{ lags: [[node,
+/// frames]], late }`, `late` the requests made after the tools in a frame.
+pub fn query_lags(app: &mut WorkerApp) -> String {
+    let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    let (lags, late) = store.bypass_change_detection().0.take_query_latency();
+    let lags: Vec<serde_json::Value> = lags.into_iter().map(|(n, f)| serde_json::json!([n.to_string(), f])).collect();
+    serde_json::json!({ "lags": lags, "late": late }).to_string()
+}
+
 pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
     let ids: Vec<(String, iron_document::NodeId)> = nodes.into_iter().filter_map(|n| n.parse().ok().map(|id| (n, id))).collect();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
@@ -2800,6 +2810,11 @@ pub fn query_result(app: &mut WorkerApp, node: String, seq: u64, ok: bool, paylo
     let mut store = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>().ok_or("document bridge not installed")?;
     let result = if ok { Ok(iron_document::query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
     let taken = store.bypass_change_detection().0.resolve_query(node, seq, result);
+    // An answer is published at the next frame: an idle engine must run one
+    // (bitter-lesson BL-11), or it shows only when something else wakes it.
+    if taken && let Some(mut active) = app.world_mut().get_resource_mut::<ActivityControl>() {
+        active.remaining_frames = active.remaining_frames.max(2);
+    }
     Ok(serde_json::json!({"taken": taken}).to_string())
 }
 

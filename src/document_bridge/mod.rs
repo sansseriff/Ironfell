@@ -33,7 +33,7 @@ mod highlight;
 mod host_reference;
 pub mod liveness;
 mod materialize;
-mod motion;
+pub(crate) mod motion;
 pub(crate) mod ui;
 pub use materialize::EMPTY_HALF;
 pub mod nest;

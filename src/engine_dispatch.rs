@@ -89,6 +89,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "doc_changes" => { arity(args,1)?; crate::engine_api::doc_changes(app,argument::<u64>(args,0)?) },
         "spatial_query" => { arity(args,1)?; crate::engine_api::spatial_query(app,argument::<String>(args,0)?) },
         "tx_apply" => { arity(args,1)?; crate::engine_api::tx_apply(app,argument::<String>(args,0)?) },
+        "query_lags" => { arity(args,0)?; crate::engine_api::query_lags(app) },
         "settled" => { arity(args,1)?; crate::engine_api::settled(app,argument::<Vec<String>>(args,0)?) },
         "inspect_list" => { arity(args,3)?; crate::engine_api::document_inspect_list(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<String>(args,2)?) },
         "library_list" => { arity(args,0)?; crate::engine_api::library_list(app) },

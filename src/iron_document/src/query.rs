@@ -110,6 +110,10 @@ struct State {
     error: Option<String>,
     /// A request is out, or one will go once the input rests.
     waiting: bool,
+    /// The frame (`advance` call) the input last changed in, and whether its
+    /// answer is still to be published (bitter-lesson BL-11's latency count).
+    changed_frame: u64,
+    lag_open: bool,
 }
 
 #[derive(Clone, Default)]
@@ -125,6 +129,17 @@ pub struct Queries {
     waiting: std::collections::BTreeSet<NodeId>,
     /// What the queries last published, by leaf.
     shown: BTreeMap<Leaf, Value>,
+    /// Frames so far: `advance` calls with a new `now` (the host may ask
+    /// more than once a frame, at one time).
+    frame: u64,
+    last_now: Option<f64>,
+    /// For each code model whose answer was published: frames from the one
+    /// its input changed in to the one its answer was published in (0: the
+    /// same frame). The newest 256, until taken.
+    lags: std::collections::VecDeque<(NodeId, u64)>,
+    /// Requests made by a second pass in a frame (`Store::ask_queries`),
+    /// until taken: evidence that a late input was asked in its own frame.
+    late: u64,
 }
 
 fn leaf(node: NodeId, field: &'static str) -> Leaf {
@@ -139,6 +154,10 @@ impl Queries {
     /// the requests that became due, visiting the dirty and the waiting
     /// queries only. `wanted` says whether anything reads a query.
     pub fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
+        if self.last_now != Some(now) {
+            self.last_now = Some(now);
+            self.frame += 1;
+        }
         let visit: Vec<NodeId> = std::mem::take(&mut self.dirty).into_iter().chain(self.waiting.iter().copied()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         let mut out = BTreeMap::new();
         let mut due = Vec::new();
@@ -156,6 +175,8 @@ impl Queries {
                 if st.seen != now_seen {
                     st.seen = now_seen;
                     st.changed_at = now;
+                    st.changed_frame = self.frame;
+                    st.lag_open = is_code(&model);
                 }
             }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
@@ -196,6 +217,13 @@ impl Queries {
             // have a value of the answer's shape.
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
                 put(leaf(n, "value"), v);
+            }
+            if st.lag_open && st.pending.is_none() && st.value.is_some() && st.answers == st.seen {
+                st.lag_open = false;
+                if self.lags.len() == 256 {
+                    self.lags.pop_front();
+                }
+                self.lags.push_back((n, self.frame - st.changed_frame));
             }
         }
         (out, due)
@@ -258,6 +286,17 @@ impl Queries {
             Err(e) => st.error = Some(e),
         }
         true
+    }
+
+    /// The latencies recorded since the last take (see `lags`), and how many
+    /// requests a second pass in a frame made.
+    pub fn take_lags(&mut self) -> (Vec<(NodeId, u64)>, u64) {
+        (self.lags.drain(..).collect(), std::mem::take(&mut self.late))
+    }
+
+    /// Count requests made by a second pass in a frame.
+    pub fn note_late(&mut self, n: usize) {
+        self.late += n as u64;
     }
 
     /// Whether any request is unanswered: the host keeps frames coming.

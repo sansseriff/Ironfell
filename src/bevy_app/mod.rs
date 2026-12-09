@@ -289,6 +289,8 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
             // focus follows the selection.
             commands::menu_system.after(view_focus::view_focus_system),
             interaction::publish_interaction_state.after(select::sync_session_selection).before(GestureSystems),
+            // A drag's code models asked in its own frame (bitter-lesson BL-11).
+            crate::document_bridge::motion::ask_queries.after(select::select_tool_system).before(GestureSystems),
             // The schematic's placement and wire tools (schematic.md §4).
             schematic_tool::schematic_tool_system.after(pen::pen_tool_system).before(select::select_tool_system),
         ),

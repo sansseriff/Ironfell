@@ -503,6 +503,23 @@ interaction on kernel-drawn items, where a frame of lag shows.
   the same frame as the input change; otherwise the next frame. Native at most one
   frame.
 - **Budget:** +400 net lines.
+- **Steps 1–2 done 2026-12-08.**
+  - **Latency test:** the engine counts, per code model, frames from the one its input
+    changed in to the one its answer is published in (`Queries` counts frames by the
+    host's time, so two passes in a frame are one frame; `query_lags` RPC;
+    `kernel-latency.ts` in run-iron). Published in PreUpdate or before the gesture's
+    sync means drawn that frame.
+  - **Found:** `query_result` did not wake an idle engine, so an answer could wait for
+    an unrelated frame (a mouse move) before it was drawn; and drags are written in
+    PostUpdate, after `advance`, so a drag's code models were asked a frame late (two
+    frames behind the slider; the first count said one, because it started from the
+    frame the query noticed).
+  - **Fixed:** `query_result` grants frames; `motion::ask_queries` runs the queries again
+    after the tools, before the gesture's document sync (`Store::ask_queries`).
+  - **Measured:** browser, every model on both paths (engine call and a real slider
+    drag; a two-model chain; the plot kernel): 1 frame, 30/30 and 41/41, and every drag
+    request made in the drag's own frame. Native routing shares the fix; not measured
+    in the native app.
 
 ### BL-5: Interaction from the red team
 

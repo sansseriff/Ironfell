@@ -59,6 +59,30 @@ pub fn observe(mut store: ResMut<DocumentStore>, views: Res<super::PanelViews>, 
     }
 }
 
+/// The requests to the host's Model service (`model_loader.ts`).
+fn send(events: &crate::host_events::HostEvents, due: Vec<iron_document::query::Request>) {
+    if due.is_empty() {
+        return;
+    }
+    let requests = due.into_iter().map(|r| crate::host_events::QueryRequest { node: r.node.to_string(), seq: r.seq, model: r.model, source: r.source, input: iron_document::query::to_plain(&r.input), links: r.links.iter().map(|l| serde_json::json!({"field": l.field, "node": l.node.to_string(), "path": l.path})).collect() }).collect();
+    events.push(crate::host_events::EngineEvent::Queries { requests });
+}
+
+/// The queries again, after the tools (bitter-lesson BL-11): a drag is
+/// written in PostUpdate, after `advance`, so without this a code model
+/// reading it is asked a frame later than the drag is drawn. Runs before the
+/// gesture's document sync, so what it publishes is drawn this frame.
+pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<crate::host_events::HostEvents>) {
+    if !store.0.motion_enabled() {
+        return;
+    }
+    let (due, published) = store.bypass_change_detection().0.ask_queries(time.elapsed_secs_f64());
+    send(&events, due);
+    if published {
+        store.set_changed();
+    }
+}
+
 pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<crate::host_events::HostEvents>, mut sources: ResMut<LiveSources>, mut marked: Local<BTreeSet<NodeId>>) {
     // A loaded document is a new store: turn its motion on too.
     if !store.0.motion_enabled() {
@@ -68,10 +92,7 @@ pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<cr
         let _t = crate::perf::span(crate::perf::Phase::Advance);
         store.bypass_change_detection().0.advance(time.elapsed_secs_f64())
     };
-    if !out.queries.is_empty() {
-        let requests = out.queries.into_iter().map(|r| crate::host_events::QueryRequest { node: r.node.to_string(), seq: r.seq, model: r.model, source: r.source, input: iron_document::query::to_plain(&r.input), links: r.links.iter().map(|l| serde_json::json!({"field": l.field, "node": l.node.to_string(), "path": l.path})).collect() }).collect();
-        events.push(crate::host_events::EngineEvent::Queries { requests });
-    }
+    send(&events, out.queries);
     if out.changed {
         store.set_changed();
     }

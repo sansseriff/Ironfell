@@ -799,6 +799,14 @@ lines in the engine log only. `?bevy=nolog` installs no logger at all.
 The demo has no problems: `cargo test -p iron_document --target aarch64-apple-darwin
 --test suite gallery::every_page_settles` checks every gallery page, shown and hidden.
 
+**Kernel latency** (bitter-lesson BL-11): `bun run .claude/skills/run-iron/kernel-latency.ts`
+(about 40 s; `URL=` for another server) builds a chain of code models, a `std:slider` and
+a `std:plot` on the open page, changes inputs through the engine and by a mouse drag, and
+prints a histogram per model of frames from the input's change to its answer being drawn
+(the engine counts it, `query_lags`), plus how many requests were made in the input's own
+frame after the tools. Expected today: `1 frame` for every model on both paths, and every
+drag request asked after the tools (step 3 of BL-11 aims for `0 frames`).
+
 Tests that place a `std:plot` run its JS kernel (`std/plot.js`) through `bun`
 (`tests/run-kernels.ts`, called by `tests/kernels.rs` `settle`), so `bun` must be on
 the PATH for the `iron_document` suite.

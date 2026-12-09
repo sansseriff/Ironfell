@@ -3503,6 +3503,20 @@ impl StoreCore {
     }
 
     pub fn advance_queries(&mut self, now: f64) -> Vec<query::Request> {
+        self.queries_step(now).0
+    }
+
+    /// The queries alone, again within a frame (bitter-lesson BL-11): after
+    /// the tools have written a drag, so a code model reading it is asked in
+    /// the drag's own frame, not the next. The requests that became due, and
+    /// whether anything was published.
+    pub fn ask_queries(&mut self, now: f64) -> (Vec<query::Request>, bool) {
+        let out = self.recorded(|s| s.queries_step(now));
+        self.queries.note_late(out.0.len());
+        out
+    }
+
+    fn queries_step(&mut self, now: f64) -> (Vec<query::Request>, bool) {
         // Which queries are live is maintained incrementally by `sync_owners` / `sync_gate`.
         self.sync_gate(now);
         let woken = self.take_woken(FacetKind::Query);
@@ -3520,11 +3534,12 @@ impl StoreCore {
             let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
             self.queries.advance(doc, &read, &wanted, now)
         };
-        if !values.is_empty() {
+        let published = !values.is_empty();
+        if published {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &[]);
             self.settle(SettleMode::Live { clusters: true });
         }
-        self.chain_code_models(due)
+        (self.chain_code_models(due), published)
     }
 
     /// A batch of code model requests with the chains they start
@@ -3582,6 +3597,17 @@ impl StoreCore {
     /// The queries with a request unanswered or still to send.
     pub fn pending_queries(&self) -> Vec<NodeId> {
         self.queries.pending().collect()
+    }
+
+    /// Frames from each code model's input change to its answer's
+    /// publication, recorded since the last call (bitter-lesson BL-11).
+    pub fn take_query_lags(&mut self) -> Vec<(NodeId, u64)> {
+        self.queries.take_lags().0
+    }
+
+    /// As `take_query_lags`, with how many requests `ask_queries` made.
+    pub fn take_query_latency(&mut self) -> (Vec<(NodeId, u64)>, u64) {
+        self.queries.take_lags()
     }
 
     /// Step the traces and accumulators to `now` (seconds, the host's

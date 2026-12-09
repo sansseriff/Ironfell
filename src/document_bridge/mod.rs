@@ -41,6 +41,7 @@ mod panel_views;
 pub mod planes;
 pub mod problems;
 pub(crate) mod render;
+pub(crate) mod raster_images;
 mod spatial;
 pub mod stats;
 pub mod stress;
@@ -352,6 +353,7 @@ impl Plugin for DocumentPlugin {
             .init_resource::<ViewCameras>()
             .init_resource::<EmbedViews>()
             .init_resource::<EmbedImages>()
+            .init_resource::<raster_images::RasterImages>()
             .init_resource::<FocusRequests>()
             .init_resource::<CompositionLayers>()
             .init_resource::<materialize::MeshMaterials>()
@@ -376,6 +378,7 @@ impl Plugin for DocumentPlugin {
                     planes::sync_planes.after(TransformSystems::Propagate).before(render::render_document_layer),
                     spatial::prepare_spatial.after(TransformSystems::Propagate).before(render::render_document_layer).before(crate::bevy_app::select::draw_select_overlay),
                     render::render_document_layer.after(TransformSystems::Propagate),
+                    raster_images::sync_raster_images.after(TransformSystems::Propagate).before(render::render_document_layer),
                     capture::advance.after(spatial::prepare_spatial).before(render::render_document_layer),
                     inspector::draw_render_inspectors.after(render::render_document_layer),
                     propagate_begin.before(TransformSystems::Propagate).after(sync_document),

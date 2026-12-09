@@ -253,7 +253,7 @@ pub fn local_bounds(store: &dyn crate::reads::Reads, id: NodeId) -> Option<Local
     let node = doc.live(id)?;
     let num = |leaf: &str, default: f64| store.resolved(id, leaf.parse().expect("declared leaf")).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(default);
     let (geometry, hit_pad) = match node.ty.name() {
-        "rect" => (Rect::new(0.0, 0.0, num("size.w", 100.0), num("size.h", 100.0)), 0.0),
+        "rect" | "raster" => (Rect::new(0.0, 0.0, num("size.w", 100.0), num("size.h", 100.0)), 0.0),
         "slider" => (Rect::new(0.0, 0.0, num("size.w", 200.0), num("size.h", 24.0)), crate::slider::thumb_half(num("size.h", 24.0)) + 3.0),
         "ellipse" => {
             let outline = crate::shape::outline(store, id)?;

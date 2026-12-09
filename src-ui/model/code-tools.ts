@@ -478,6 +478,17 @@ export function makeCodeTools(host: CodeHost) {
         ];
       // Presses go through the group to the item under them.
       this.create(parent, 'group', s, { name: `${o.name} scene`, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, template);
+      // Rasters (BL-6) in their own group, so other items carry no raster node each.
+      if (this.dimsOf(parent) !== '3d') {
+        const g = this.ref('group');
+        const ri = `${g.alias}.repeat.item`;
+        const rf = (field: string) => bind(`${ri}.${field}`);
+        this.create(parent, 'group', g, { name: `${o.name} rasters`, 'repeat.each': bind(`get(${m.alias}, 'rasters', list())`), 'repeat.max': 64, 'affords.style': 'select: through' }, [
+          { type: 'raster', props: { name: 'raster', x: rf('x'), y: rf('y'), w: rf('w'), h: rf('h'), 'raster.cols': rf('cols'), 'raster.rows': rf('rows'), 'raster.values': rf('values'),
+            // A null (no palette, no lo or hi) arrives as NaN: none.
+            'raster.colormap': rf('colormap'), 'raster.palette': rf('palette'), 'raster.lo': rf('lo'), 'raster.hi': rf('hi') } },
+        ]);
+      }
       this.models.push(m);
       return m;
     }

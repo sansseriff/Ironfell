@@ -680,6 +680,20 @@ facets! {
     /// Which mesh asset a `mesh` node shows.
     Mesh / "mesh" => Mesh { asset: Str = Value::Str("torus".to_owned()) }
 
+    /// A `raster`'s cells (bitter-lesson BL-6): `values`, `cols`×`rows` of
+    /// them row by row, coloured by `palette` (colours spread evenly from
+    /// `lo` to `hi`) or else `colormap`; `lo` and `hi` default to the
+    /// values' range. A NaN cell is clear.
+    Raster / "raster" => Raster {
+        cols: Number = Value::Number(1.0),
+        rows: Number = Value::Number(1.0),
+        values: Any = Value::Number(f64::NAN),
+        colormap: Enum = Value::Enum("viridis".to_owned()) => ["viridis", "magma", "gray", "rdbu"],
+        palette: Any = Value::Number(f64::NAN),
+        lo: Number = Value::Number(f64::NAN),
+        hi: Number = Value::Number(f64::NAN),
+    }
+
     /// A scalar-on-a-track control (doc 02 §9.3). `value` is the leaf other
     /// properties will bind to.
     Slider / "slider" => Slider {

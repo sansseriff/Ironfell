@@ -17,6 +17,7 @@
 //! ```
 
 pub mod facet;
+pub mod raster;
 pub mod agent_api;
 pub mod library;
 #[doc(hidden)]

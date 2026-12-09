@@ -137,6 +137,10 @@ type SceneItem =
   | { kind: 'path'; key: string; xy: number[] | Float32Array; x?: number; y?: number } & Paint & Interactive   // points x0, y0, x1, y1…: a long curve without SVG text (NaN breaks it)
   | { kind: 'text'; key: string; x: number; y: number; content: string; size?: number; fill?: string; weight?: number;
       align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom' } & Interactive
+  | { kind: 'raster'; key: string; x: number; y: number; w?: number; h?: number; cols: number; rows: number;
+      values: number[] | Float32Array; colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive
+      // a grid drawn as one image: a lattice, a heatmap; values row by row, coloured by palette (spread lo–hi) or colormap,
+      // NaN clear; up to 4096 cells a side and 64 rasters, apart from the 5000 items. Never one rect per cell.
   | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // children keep their own keys
   | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number];
       rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number } & Interactive;

@@ -157,6 +157,8 @@ pub enum DrawCmd {
         image: Handle<Image>,
         size: UVec2,
         version: u32,
+        /// Sampled nearest-neighbour: a raster's cells stay square when scaled up.
+        nearest: bool,
     },
     /// A rect's drop shadow, drawn analytically: a rounded rect blurred by a
     /// Gaussian of `std_dev`, with no offscreen pass (Vello's
@@ -391,8 +393,8 @@ impl DisplayListBuilder<'_> {
     }
 
     /// Draw another view's texture; see [`DrawCmd::Texture`].
-    pub fn texture(&mut self, transform: Affine, image: Handle<Image>, size: UVec2, version: u32) {
-        self.out.push(DrawCmd::Texture { transform, image, size, version });
+    pub fn texture(&mut self, transform: Affine, image: Handle<Image>, size: UVec2, version: u32, nearest: bool) {
+        self.out.push(DrawCmd::Texture { transform, image, size, version, nearest });
     }
 
     /// A rect's analytic drop shadow; see [`DrawCmd::BlurredRect`].

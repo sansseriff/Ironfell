@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). `BL-6` in progress (typed paths done). Next: the rest of `BL-6`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). `BL-6` in progress (typed paths and raster done). Next: the rest of `BL-6`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -747,6 +747,18 @@ interaction on kernel-drawn items, where a frame of lag shows.
     `code_model::numbers_on_a_path_are_its_points`; in the page, a 2,000-point
     `Float32Array` wave draws with its gap and right bounds. The 3D opacity checked as
     the record's colour (`#4dabf766` for 0.4), not drawn. +50 net.
+  - **Raster, done 2026-12-09.** A `raster` node type (`Size` box, `Raster` facet:
+    `cols`, `rows`, `values`, `colormap` viridis/magma/gray/rdbu, `palette`, `lo`,
+    `hi`); `iron_document::raster::rgba` colours it (tested); the bridge's
+    `raster_images::sync_raster_images` keeps one `Image` a raster (rewritten only when
+    its texels hash differently), and the 2D layer draws it as a texture stretched over
+    its box, now nearest-sampled (`DrawCmd::Texture::nearest`, `ImageQuality::Low`). Its
+    box picks like a rect, so `drag: { action }` strokes over it (the model works out
+    the cell). Code models: a `raster` item goes to its own list and repeat group
+    (`<name> rasters`, at most 64), apart from the 5000 items; up to 4096 cells a side.
+    Test: `code_model::a_raster_colours_its_cells`; in the page, a 128×128 spin lattice
+    (one image, crisp) painted by a stroke and a 32×32 magma heatmap, display list p50
+    0.09 ms. +266 net.
 
 ### BL-7: Formula versus code, written down and enforced
 

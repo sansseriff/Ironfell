@@ -849,7 +849,7 @@ fn emit_list(scene: &mut Scene, textures: &mut Vec<(TextureId, Handle<Image>, UV
             DrawCmd::PushOpacity { opacity, .. } => scene.push_opacity_layer(*opacity),
             DrawCmd::PushBlend { mode } => scene.push_blend_layer(*mode),
             DrawCmd::PopLayer => scene.pop_layer(),
-            DrawCmd::Texture { transform, image, size, .. } => {
+            DrawCmd::Texture { transform, image, size, nearest, .. } => {
                 let id = texture_id(image);
                 if !textures.iter().any(|(t, ..)| *t == id) {
                     textures.push((id, image.clone(), *size));
@@ -862,7 +862,7 @@ fn emit_list(scene: &mut Scene, textures: &mut Vec<(TextureId, Handle<Image>, UV
                 // be transparent outside its content.
                 scene.set_paint(VelloImage {
                     image: ImageSource::external_texture(id, RectU16::new(0, 0, w, h), true),
-                    sampler: peniko::ImageSampler::default(),
+                    sampler: peniko::ImageSampler { quality: if *nearest { peniko::ImageQuality::Low } else { peniko::ImageQuality::Medium }, ..Default::default() },
                 });
                 scene.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
             }

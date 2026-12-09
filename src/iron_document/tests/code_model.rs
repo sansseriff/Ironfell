@@ -246,3 +246,26 @@ fn numbers_on_a_path_are_its_points() {
     assert_eq!(g.anchor_count(), 5, "two runs: three points and two");
     assert_eq!(g.bounds().width(), 30.0);
 }
+
+/// A raster (bitter-lesson `BL-6`): its values coloured by its palette,
+/// spread from lo to hi, one texel a cell; a NaN cell is clear.
+#[test]
+fn a_raster_colours_its_cells() {
+    let mut store = Store::new();
+    let page = crate::page::page(&mut store);
+    let id = store.authored().next_ids(1)[0];
+    let mut r = facet::Raster::default();
+    r.cols = Slot::Const(Value::Number(2.0));
+    r.rows = Slot::Const(Value::Number(2.0));
+    r.values = Slot::bound(iron_document::expr::Expr::parse("series(-1, 1, 0, 0 / 0)").unwrap());
+    r.palette = Slot::bound(iron_document::expr::Expr::parse("list('#000000', '#ffffff')").unwrap());
+    store.apply(TransactionInput { label: "r".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false, ops: vec![
+        Op::Create { id, ty: TypeId::lookup("raster").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), facet::Size::default().wrap(), r.wrap()] },
+    ] }).unwrap();
+    let (cols, rows, px) = iron_document::raster::rgba(&store, id).expect("texels");
+    assert_eq!((cols, rows), (2, 2));
+    assert_eq!(&px[0..4], &[0, 0, 0, 255]);
+    assert_eq!(&px[4..8], &[255, 255, 255, 255]);
+    assert_eq!(&px[8..12], &[128, 128, 128, 255]);
+    assert_eq!(&px[12..16], &[0, 0, 0, 0], "NaN is clear");
+}

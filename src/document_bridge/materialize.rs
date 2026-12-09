@@ -486,7 +486,7 @@ fn spawn(store: &Store, id: NodeId, layers: &mut CompositionLayers, commands: &m
         // and texture.
         "embed" if in_3d(store, id) => commands.spawn((Provenance(id), Doc3d, ActiveState::default(), Name::new(format!("embed plane {id}")), Visibility::default())),
         "group" | "use" | "embed" => commands.spawn((Provenance(id), Name::new(format!("{} {id}", node.ty)), Visibility::default())),
-        "rect" | "ellipse" | "slider" | "path" | "text" | "empty" | "table" => {
+        "rect" | "ellipse" | "slider" | "path" | "text" | "empty" | "table" | "raster" => {
             commands.spawn((Provenance(id), Name::new(format!("{} {id}", node.ty)), Visibility::default()))
         }
         // A camera node is a pose: embeds that name it look through it.
@@ -523,7 +523,7 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
     }
     // 3D nodes always have an entity; 2D ones may not.
     let Some(ec3) = ec.as_deref_mut() else {
-        if let "rect" | "ellipse" | "slider" | "path" | "text" | "table" = node.ty.name() {
+        if let "rect" | "ellipse" | "slider" | "path" | "text" | "table" | "raster" = node.ty.name() {
             drawables.0.insert(id, r.doc2d(node.ty.name()));
         }
         return;
@@ -538,7 +538,7 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
             ec.insert((r.pose_3d(), RenderLayers::layer(layers.of(composition))));
         }
         "group" | "use" | "embed" => {}
-        "rect" | "ellipse" | "slider" | "path" | "text" | "empty" | "table" => {
+        "rect" | "ellipse" | "slider" | "path" | "text" | "empty" | "table" | "raster" => {
             let d = r.doc2d(node.ty.name());
             drawables.0.insert(id, d.clone());
             ec.insert(d);

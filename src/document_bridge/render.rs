@@ -291,7 +291,7 @@ pub fn render_document_layer(
     views: Res<PanelViews>,
     highlights: Res<Highlights>,
     embed_images: Res<super::EmbedImages>,
-    (clear, dpr): (Res<ClearColor>, Res<crate::Dpr>),
+    (clear, dpr, raster_images): (Res<ClearColor>, Res<crate::Dpr>, Res<super::raster_images::RasterImages>),
 ) {
     let reason = if !changes.is_empty() {
         "document"
@@ -303,6 +303,8 @@ pub fn render_document_layer(
         "new view"
     } else if embed_images.is_changed() {
         "embedded view"
+    } else if raster_images.is_changed() {
+        "raster"
     } else if highlights.is_changed() {
         // Only planes draw highlights; panels' lists would rebuild equal.
         "selection"
@@ -317,7 +319,7 @@ pub fn render_document_layer(
     // Damage belongs to the independently prepared canonical compositions.
     // It is diagnostic here; per-view damage mapping/partial rasterization is later.
     let damage = spatial.damage.iter().copied().reduce(|a,b| a.union(b));
-    let mut cx = Draw { store: &store.0, embed_images: &embed_images, doc, drawables: &drawables, highlights: None, spatial: &spatial, drawn: 0, relative: None };
+    let mut cx = Draw { store: &store.0, embed_images: &embed_images, raster_images: &raster_images, doc, drawables: &drawables, highlights: None, spatial: &spatial, drawn: 0, relative: None };
     // Where the changed nodes draw, when only the document changed: a
     // panel rebuilds only for changes it shows (render-cache.md §4.3), so a
     // Stats tick does not rebuild a 29k-node drawing beside it. Any other
@@ -601,6 +603,7 @@ pub fn render_document_layer(
 struct Draw<'a> {
     store: &'a iron_document::Store,
     embed_images: &'a super::EmbedImages,
+    raster_images: &'a super::raster_images::RasterImages,
     doc: Tree<'a>,
     drawables: &'a super::Drawables,
     /// Set for plane views only; panels leave feedback to the overlay.
@@ -747,7 +750,7 @@ impl Draw<'_> {
                     let placement = self.world(id);
                     if let Some(img) = self.embed_images.0.get(&key) {
                         let to_embed = kurbo::Affine::scale_non_uniform(w / img.size.x.max(1) as f64, h / img.size.y.max(1) as f64);
-                        b.texture(base * placement * to_embed, img.image.clone(), img.size, img.version);
+                        b.texture(base * placement * to_embed, img.image.clone(), img.size, img.version, false);
                     }
                     let frame = kurbo::Rect::new(0.0, 0.0, w, h);
                     let lit = self.lit(id).is_some();
@@ -848,6 +851,14 @@ impl Draw<'_> {
         // only at emit time, so bounds stay in the node's composition space.
         let local = self.world(id);
         let affine = base * local;
+        // A raster is its image, one texel a cell, stretched over its box.
+        if let Some(img) = self.raster_images.0.get(&id)
+            && let Shape2d::Rect { w, h, .. } = d.shape
+        {
+            let to_box = kurbo::Affine::scale_non_uniform(w as f64 / img.size.x.max(1) as f64, h as f64 / img.size.y.max(1) as f64);
+            b.texture(affine * to_box, img.image.clone(), img.size, img.version, true);
+            return;
+        }
         let shape = nest::draw_shape(&d.shape);
         // What fill, stroke and shadow paint: the shape, or a text's glyphs
         // (its `shape` is its box, which only picking and outlines use).

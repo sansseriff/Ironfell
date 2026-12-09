@@ -52,6 +52,8 @@ export type SceneItem =
   | ({ kind: 'polyline'; points: [number, number][]; closed?: boolean } & Paint & Interactive)
   | ({ kind: 'path'; d?: string; xy?: ArrayLike<number>; x?: number; y?: number } & Paint & Interactive)
   | ({ kind: 'text'; x: number; y: number; content: string; size?: number; fill?: string; align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom'; weight?: number; family?: string; opacity?: number } & Interactive)
+  | ({ kind: 'raster'; x: number; y: number; w?: number; h?: number; cols: number; rows: number; values: ArrayLike<number>;
+       colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
   | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number } & Interactive);
 
 /** What the scene group's template reads: one record per drawn item. */
@@ -79,7 +81,7 @@ const make = <K extends SceneItem['kind']>(kind: K): Make<K> => (p) => ({ kind, 
 /** The helpers a program gets as its second argument. */
 export const ui = {
   group: make('group'), rect: make('rect'), circle: make('circle'), ellipse: make('ellipse'), line: make('line'),
-  polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'),
+  polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'), raster: make('raster'),
   /** A drag target: entry `key`'s `field` in the overrides input named `input`. */
   override: (input: string, key: string, field: string): DragTarget => ({ input, key, field }),
   /** A drag target: the number input named `input` itself. */
@@ -179,11 +181,19 @@ export function itemId(key: string): string {
  * reordering items never changes a key that overrides or a selection hold
  * (`itemId` makes its repeat id). Two items with one key are an error.
  */
-export function normaliseScene(scene: unknown, inputs: string[]): { scene: SceneRecord[]; warnings: string[] } {
+/** A raster item as its own repeat group draws it (BL-6): one image of cols × rows cells. */
+export interface RasterRecord {
+  id: string; key: string; x: number; y: number; w: number; h: number; cols: number; rows: number;
+  values: number[]; colormap: string; palette: string[] | null; lo: number | null; hi: number | null;
+  drag?: Record<string, unknown>; meta?: Record<string, unknown>;
+}
+
+export function normaliseScene(scene: unknown, inputs: string[]): { scene: SceneRecord[]; rasters: RasterRecord[]; warnings: string[] } {
   const out: SceneRecord[] = [];
+  const rasters: RasterRecord[] = [];
   const warnings: string[] = [];
   const seen = new Set<string>();
-  if (scene === undefined || scene === null) return { scene: out, warnings };
+  if (scene === undefined || scene === null) return { scene: out, rasters, warnings };
   if (!Array.isArray(scene)) throw new Error('scene must be an array of items');
   const target = (t: DragTarget | undefined, where: string) => {
     if (!t || typeof t !== 'object' || typeof t.input !== 'string') throw new Error(`${where}: drag.drives must be ui.override(input, key, field) or ui.input(name)`);
@@ -202,6 +212,25 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       seen.add(key);
       if (it.kind === 'group') {
         walk((it as any).children ?? [], ox + n((it as any).x), oy + n((it as any).y), op * n((it as any).opacity, 1));
+        continue;
+      }
+      if (it.kind === 'raster') {
+        const g = it as any;
+        const cols = Math.floor(n(g.cols)), rows = Math.floor(n(g.rows));
+        if (!(cols >= 1 && rows >= 1 && cols <= 4096 && rows <= 4096)) throw new Error(`${where}: cols and rows are whole numbers from 1 to 4096`);
+        if (!g.values || typeof g.values.length !== 'number' || g.values.length !== cols * rows) throw new Error(`${where}: values holds cols × rows = ${cols * rows} numbers, row by row`);
+        const palette = Array.isArray(g.palette) ? g.palette.map((c: unknown) => hexColour(c as string, '#00000000')) : null;
+        const map = typeof g.colormap === 'string' ? g.colormap : 'viridis';
+        if (!['viridis', 'magma', 'gray', 'rdbu'].includes(map)) throw new Error(`${where}: colormap is viridis, magma, gray or rdbu (or give palette: colours)`);
+        const rec: RasterRecord = {
+          id: itemId(key), key, x: r(n(g.x) + ox), y: r(n(g.y) + oy), w: n(g.w, cols), h: n(g.h, rows), cols, rows,
+          // A Float32Array too (JSON would make it a record); NaN (a clear cell) goes as null.
+          values: Array.from(g.values as ArrayLike<number>, (v) => (Number.isFinite(v) ? v : NaN)),
+          colormap: map, palette, lo: Number.isFinite(g.lo) ? g.lo : null, hi: Number.isFinite(g.hi) ? g.hi : null,
+        };
+        if (g.drag && typeof g.drag.action === 'string') rec.drag = { action: g.drag.action };
+        if (g.meta !== undefined) rec.meta = g.meta;
+        rasters.push(rec);
         continue;
       }
       const rec: SceneRecord = { id: itemId(key), key, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: it.inert ?? !it.drag, bb: [0, 0, 0, 0] };
@@ -333,6 +362,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
     }
   };
   walk(scene, 0, 0, 1);
-  if (out.length > 5000) throw new Error(`the scene has ${out.length} items; at most 5000`);
-  return { scene: out, warnings };
+  if (out.length > 5000) throw new Error(`the scene has ${out.length} items; at most 5000 (draw a lattice or heatmap as one raster)`);
+  if (rasters.length > 64) throw new Error(`the scene has ${rasters.length} rasters; at most 64`);
+  return { scene: out, rasters, warnings };
 }

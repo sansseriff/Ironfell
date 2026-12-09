@@ -79,6 +79,23 @@ static TYPES: &[TypeSpec] = &[
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
+    // A grid of values drawn as one image (bitter-lesson BL-6): a lattice,
+    // a heatmap. Its box is `size`; each of `cols`×`rows` cells one texel.
+    TypeSpec {
+        name: "raster",
+        facets: &[
+            (K::Transform2d, true),
+            (K::Constraints, false),
+            (K::Size, true),
+            (K::Raster, true),
+            (K::Appearance, false),
+            (K::Name, false),
+            (K::Host, false),
+            (K::LayoutItem, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false),
+        ],
+        default_host: Host::Canvas,
+        children: ChildPolicy::None,
+    },
     // Centred on its origin; a circle is an ellipse with equal radii, as in
     // Figma (the type was `circle`, with one radius, before schema 4).
     TypeSpec {

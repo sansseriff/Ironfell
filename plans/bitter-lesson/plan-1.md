@@ -410,6 +410,18 @@ and XML than it adds.
   - **Not done:** log, symlog, time and categorical scales; heatmap and image (needs
     `BL-6`'s raster item); dragging or restyling a kernel part through the overrides
     record.
+- **`BL-3` follow-ups** (built after `BL-11`, before `BL-8`; heatmap and image after
+  `BL-6`). Plot features may grow past the budget (user, 2026-12-08).
+  1. **One bad input blanks the plot.** A query whose input fails to evaluate asks
+     nothing, so a cursor in the wrong unit (a `std:slider`'s W against plain xs, found
+     by `kernel-latency.ts`) leaves the plot empty where the old plot lost only its
+     cursor. The shell should give the kernel what evaluates and report the rest on
+     the port, not withhold everything.
+  2. Log, symlog, time and categorical scales (the view's pan and zoom in the scale's
+     space).
+  3. Heatmap and image, on `BL-6`'s raster item.
+  4. A kernel part dragged or restyled through the overrides record (`Handle::Entry`).
+  5. The library card's plot preview, baked without a kernel, shows no curve.
 
 ### BL-4: The kernel runtime
 
@@ -462,11 +474,10 @@ and XML than it adds.
     endless loop failed every model in flight.
   - **Prompt:** CODE MODELS documents chains rerunning together, memoisation and
     `state`/`resetOn`. The branch's prompt had no `globalThis` example left to delete.
-  - **Not done, left for later:** a worker pool (one worker still); the capability
-    object (`@frame`, `@theme`, `@units` contexts, `emit`, actions) beyond
-    `run(inputs, ui, state)`; compiling per definition rather than per source text
-    (the same thing until `BL-3` makes kernels per definition); snapshots of state
-    into the document on request.
+  - **Not done** (staged for Plan 2, §5 item 6): a worker pool (one worker still); the
+    capability object (`@frame`, `@theme`, `@units` contexts, `emit`, actions) beyond
+    `run(inputs, ui, state)`; compiling per definition rather than per source text;
+    snapshots of state into the document on request.
 
 ### BL-11: Same-frame kernel answers (added 2026-12-08, before `BL-5`)
 
@@ -484,11 +495,19 @@ interaction on kernel-drawn items, where a frame of lag shows.
 2. **Scheduling: at most one frame, everywhere.** Requests go out in the frame their
    input changed; an answer is published when it arrives, waking a frame when the
    engine is idle. Removes the second tick, native included.
-3. **The bounded wait (browser): zero frames when fast.** The engine worker blocks
-   with `Atomics.wait` on a shared answer buffer (the frame hold's pattern,
-   `frame_hold.ts`), for at most what the frame's budget leaves (from the tick
-   estimate, so early mode keeps landing), then applies the answers and re-evaluates
-   their readers before drawing. A late answer falls through to step 2. Without
+3. **The bounded wait (browser): zero frames when fast.** Send early, collect late
+   (user, 2026-12-08): a request goes to the code worker the moment its input is known,
+   straight from the query pass (not at the end-of-frame event flush); the engine goes
+   on with everything not downstream of it (the rest of the sync, transform
+   propagation, other pages, panels and 3D views, drawing compositions without kernel
+   output) while the worker computes on its own thread; it collects as late as
+   possible, just before the kernel's composition is drawn, and syncs only the
+   kernel's readers. Measure that window first (the engine's `perf` spans): a 0.06–1.5
+   ms kernel plus the hop inside it costs no added frame time. At the collect point
+   the engine worker blocks with `Atomics.wait` on a shared answer buffer (the frame
+   hold's pattern, `frame_hold.ts`), for at most what the frame's budget leaves (from
+   the tick estimate, so early mode keeps landing), then applies the answers and
+   re-evaluates their readers before drawing. A late answer falls through to step 2. Without
    cross-origin isolation, step 2 alone. The code worker stays a separate worker: it
    writes answers into the buffer and nothing else, and the overrun timer still stops
    it.
@@ -636,10 +655,11 @@ Expected net change: under +2,000 lines for the whole plan once `BL-3`'s deletio
 
 ## 4. Open questions
 
-- **Can trusted kernels run synchronously in the frame?** If yes, there is no lag
-  between a drag and kernel output for std components. `BL-3` measures this.
-- **Where kernel source lives:** with the definition in the document (sandboxed), or
-  in the app bundle for `std:*` (trusted and precompiled).
+- ~~Can trusted kernels run synchronously in the frame?~~ **Answered:** a kernel run
+  is 0.06–1.5 ms (`BL-3`); synchronous is not needed, a bounded wait in the frame is
+  (`BL-11`).
+- ~~Where kernel source lives?~~ **Answered by `BL-3`:** with the definition in the
+  document (`std/plot.js` copied in when the definition is), run in the sandbox.
 - **Which std components follow the plot** in plan 2 (slider, readout, table), and
   whether `std/*.xml` component shells stay as tiny pure-Rust fixtures or move to TS
   `defineComponent` data literals once the legacy XML agent path is deleted.
@@ -675,6 +695,12 @@ immediately once `BL-8` exits:
    run kernels in-process on the native engine's side with an embedded JS engine
    (JavaScriptCore first, after checking its JIT under the hardened runtime; V8 the
    heavier option; QuickJS likely too slow) so native reaches zero added frames too.
-5. **Optional narrow TSX A/B test:** only if Round 2 (`BL-8`) shows genuine nesting
+5. **More std components as shell plus kernel** (§4's open question): which follow the
+   plot (slider, readout, table), decided from `BL-8`.
+6. **Kernel runtime, the rest of `BL-4`:** a worker pool; the capability object
+   (`@frame`, `@theme`, `@units` contexts, `emit`, actions); compiling per definition;
+   state snapshots into the document on request; and the "solve" tier (long jobs with
+   progress, Python through Pyodide or a native process).
+7. **Optional narrow TSX A/B test:** only if Round 2 (`BL-8`) shows genuine nesting
    friction with `ui.stack` / `ui.grid`, run a precompiled TSX vs. `ui.*` A/B on the
    exact same scene schema.

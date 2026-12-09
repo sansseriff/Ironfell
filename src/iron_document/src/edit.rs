@@ -151,7 +151,7 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
     if !root.text.trim().is_empty() {
         return Err(parse(format!("text inside <edit> is not read ({:?}); write prose outside the <edit>", root.text.trim().chars().take(40).collect::<String>())));
     }
-    plan_elements(store, &root.children, expect_version, exact, svg, math)
+    plan_elements(store, &root.children, expect_version, exact, svg, math, &BTreeMap::new())
 }
 
 /// Plan typed intents (bitter-lesson `BL-10`, the agent SDK's `tx_apply`):
@@ -169,8 +169,95 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
 pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Plan, Failure> {
     let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     let list = intents.as_array().ok_or_else(|| parse("intents must be a list".into()))?;
-    let els = list.iter().enumerate().map(|(i, it)| intent(it, true).map_err(|m| Failure::Errors(vec![VerbError { op: Some(i), kind: "parse".into(), message: m, verb: None }]))).collect::<Result<Vec<_>, _>>()?;
-    plan_elements(store, &els, 0, false, None, None)
+    let (list, bound) = upsert(store, list);
+    // Errors and verbs name the caller's intents, not the rewritten ones.
+    let origin: Vec<usize> = list.iter().map(|(i, _)| *i).collect();
+    let back = |i: usize| origin.get(i).copied().unwrap_or(i);
+    let els = list.iter().map(|(i, it)| intent(it, true).map_err(|m| Failure::Errors(vec![VerbError { op: Some(*i), kind: "parse".into(), message: m, verb: None }]))).collect::<Result<Vec<_>, _>>()?;
+    let mut plan = plan_elements(store, &els, 0, false, None, None, &bound).map_err(|f| match f {
+        Failure::Errors(es) => Failure::Errors(es.into_iter().map(|mut e| {
+            e.op = e.op.map(back);
+            e
+        }).collect()),
+        f => f,
+    })?;
+    for v in plan.op_verb.iter_mut() {
+        *v = back(*v);
+    }
+    Ok(plan)
+}
+
+/// Idempotent creation (bitter-lesson `BL-5`): a `create` or `place` that
+/// names a node its parent already has (same name and type; for a place, the
+/// same component) updates that node instead, so a script run twice does not
+/// stack copies. Its alias names the node it found (the planner resolves it
+/// as it would a node it made), and its props become a `set` (a place's
+/// inputs on its entity, its box on its picture; a create's children, a
+/// template, stay as they are). Returns the intents to plan, each
+/// with the index of the intent it came from, and the aliases bound this way.
+fn upsert(store: &StoreCore, list: &[serde_json::Value]) -> (Vec<(usize, serde_json::Value)>, BTreeMap<String, NodeId>) {
+    use serde_json::{Value as J, json};
+    let doc = store.tree();
+    let mut bound: BTreeMap<String, NodeId> = BTreeMap::new();
+    let mut out = Vec::with_capacity(list.len());
+    let name_of = |n: NodeId| doc.get::<crate::facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str().map(str::to_owned));
+    for (i, it) in list.iter().enumerate() {
+        let it = it.clone();
+        let o = it.as_object();
+        let text = |k: &str| o.and_then(|o| o.get(k)).and_then(J::as_str);
+        let props = o.and_then(|o| o.get("props")).and_then(J::as_object).cloned().unwrap_or_default();
+        let name = props.get("name").and_then(J::as_str).map(str::to_owned);
+        let alias = text("id").filter(|a| a.starts_with('$')).map(str::to_owned);
+        let parent: Option<Option<NodeId>> = match text("in") {
+            Some(p) if p.starts_with('#') => p.parse().ok().filter(|&n| doc.live(n).is_some()).map(Some),
+            Some(_) => None,
+            None => Some(None),
+        };
+        let (Some(name), Some(alias), Some(parent)) = (name, alias, parent) else {
+            out.push((i, it));
+            continue;
+        };
+        let siblings: Vec<NodeId> = match parent {
+            Some(p) => doc.children(p).to_vec(),
+            None => doc.roots().to_vec(),
+        };
+        // Each found node once: a script's k-th node of a name updates the k-th one there.
+        let named = |c: &&NodeId| !c.is_expanded() && !bound.values().any(|b| b == *c) && name_of(**c).as_deref() == Some(name.as_str());
+        match text("op") {
+            Some("create") => {
+                let ty = text("type").unwrap_or("");
+                let Some(&found) = siblings.iter().filter(named).find(|&&c| doc.ty_of(c).is_some_and(|t| t.name() == ty)) else {
+                    out.push((i, it));
+                    continue;
+                };
+                bound.insert(alias, found);
+                // A composition's dims decide its structure: kept as it is.
+                let rest: serde_json::Map<String, J> = props.into_iter().filter(|(k, _)| k != "name" && !(ty == "composition" && k == "dims")).collect();
+                if !rest.is_empty() {
+                    out.push((i, json!({ "op": "set", "id": found.to_string(), "props": rest })));
+                }
+            }
+            Some("place") => {
+                let def = text("def").unwrap_or("");
+                let Some(&found) = siblings.iter().filter(named).find(|&&c| crate::agent_api::instance_of(doc, c).as_deref() == Some(def) && doc.ty_of(c).is_some_and(|t| t.name() == "use")) else {
+                    out.push((i, it));
+                    continue;
+                };
+                bound.insert(alias, found);
+                let (boxed, inputs): (serde_json::Map<String, J>, serde_json::Map<String, J>) =
+                    props.into_iter().filter(|(k, v)| k != "name" && !v.is_null()).partition(|(k, _)| matches!(k.as_str(), "x" | "y" | "w" | "h"));
+                if !boxed.is_empty() {
+                    let boxed: serde_json::Map<String, J> = boxed.into_iter().map(|(k, v)| (match k.as_str() { "w" => "size.w".to_owned(), "h" => "size.h".to_owned(), _ => k }, v)).collect();
+                    out.push((i, json!({ "op": "set", "id": found.to_string(), "props": boxed })));
+                }
+                if !inputs.is_empty() {
+                    out.push((i, json!({ "op": "set", "id": found.to_string(), "props": inputs })));
+                }
+            }
+            _ => out.push((i, it)),
+        }
+    }
+    (out, bound)
 }
 
 /// One intent as the element `<edit>` would hold.
@@ -223,7 +310,8 @@ fn prop(v: &serde_json::Value) -> Result<String, String> {
 }
 
 /// Plan an edit's top-level elements, however they were read.
-fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact: bool, svg: Option<SvgImport>, math: Option<MathImport>) -> Result<Plan, Failure> {
+/// `bound`: aliases that name nodes the document has already (`upsert`).
+fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact: bool, svg: Option<SvgImport>, math: Option<MathImport>, bound: &BTreeMap<String, NodeId>) -> Result<Plan, Failure> {
     let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     // `$__…` is the planner's own (an unnamed place or node it must name).
     fn own_names(els: &[El]) -> Option<String> {
@@ -234,6 +322,23 @@ fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact:
     }
     let verbs: Vec<String> = children.iter().map(describe).collect();
     let mut p = Planner { store, svg, math, verbs: &verbs, scratch: store.scratch(), ops: Vec::new(), op_verb: Vec::new(), summary: Vec::new(), nodes: BTreeMap::new(), places: BTreeMap::new(), pending: Vec::new() };
+    {
+        let doc = store.tree();
+        for (alias, &id) in bound {
+            let name = alias.trim_start_matches('$').to_owned();
+            match doc.ty_of(id) {
+                Some(t) if t.name() == "use" => {
+                    let entity = crate::expand::use_entity(doc, id);
+                    let definition = entity.and_then(|e| crate::expand::linked_definition(doc, e)).unwrap_or(id);
+                    p.places.insert(name, Named { definition, entity, picture: id });
+                }
+                Some(t) => {
+                    p.nodes.insert(name, (id, t));
+                }
+                None => {}
+            }
+        }
+    }
     for (i, el) in children.iter().enumerate() {
         if !VERBS.contains(&el.name.as_str()) && TypeId::lookup(&el.name).is_none() {
             return Err(Failure::Errors(vec![p.error(i, "parse", format!("<{}> is not a verb or a node type; verbs: {}", el.name, VERBS.join(", ")))]));

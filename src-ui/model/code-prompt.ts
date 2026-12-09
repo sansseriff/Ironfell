@@ -73,6 +73,9 @@ interface Ref { id?: string; out(name?: string): Out }  // id is set by commit()
 interface Out {}               // a live value, used as an input
 
 interface Tx {
+  // A name is a node's identity: create*, place and createNode with the name a node in the same parent
+  // already has (same type; for place, the same part) update that node instead of making another,
+  // so running a script again never stacks copies. Give each node you make a stable name.
   createComposition(name: string, dims?: '2d' | '3d'): Ref;
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */

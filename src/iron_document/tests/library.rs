@@ -87,3 +87,55 @@ fn a_button_writes_its_target_and_a_clock_runs_and_pauses() {
     let playing = expand::use_entity(store.tree(), k).expect("the clock's entity");
     assert_eq!(store.tree().leaf(playing, "args.playing".parse().unwrap()).and_then(|s| s.constant()).cloned(), Some(Value::Bool(false)));
 }
+
+/// Idempotent creation (bitter-lesson `BL-5`): a script run twice updates
+/// what it made the first time instead of stacking copies, and its later
+/// intents read the nodes it found.
+#[test]
+fn a_script_run_twice_updates_its_nodes_instead_of_stacking_copies() {
+    let (mut store, c) = page();
+    let script = |n: i32, label: &str| json!([
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$n", "props": { "name": "n", "value": n } },
+        { "op": "create", "type": "code_model", "in": c.to_string(), "id": "$m", "props": { "name": "M", "model": "code:js", "source": "function run(i){ return { data: { v: i.n } } }", "initial": { "bind": "record(scene: list())" }, "input": { "bind": "record(n: $n.let.value)" } } },
+        { "op": "create", "type": "group", "in": c.to_string(), "id": "$s", "props": { "name": "M scene", "repeat.each": { "bind": "get($m, 'scene', list())" } },
+          "children": [{ "type": "rect", "props": { "name": "cell", "w": 4, "h": 4 } }] },
+        { "op": "place", "def": "std:button", "in": c.to_string(), "id": "$b", "props": { "name": "go", "x": 0, "y": 0, "label": label, "target": { "bind": "$n.node" }, "verb": "step", "by": 1 } },
+    ]);
+    let first = apply(&mut store, script(2, "Next"));
+    crate::kernels::settle(&mut store);
+    let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
+    assert!(errors.is_empty(), "first run: {errors:?}");
+    let count = |s: &Store| s.tree().children(c).iter().filter(|c| !c.is_expanded()).count();
+    let before = count(&store);
+    let again = apply(&mut store, script(7, "More"));
+    crate::kernels::settle(&mut store);
+    assert_eq!(count(&store), before, "no copies");
+    for k in ["$n", "$m", "$s", "$b"] {
+        assert_eq!(first[k], again[k], "{k} names the same node");
+    }
+    assert_eq!(num(&store, first["$n"], "let.value"), Value::Number(7.0));
+    let entity = expand::use_entity(store.tree(), first["$b"]).unwrap();
+    assert_eq!(store.tree().leaf(entity, "args.label".parse().unwrap()).and_then(|s| s.constant()).cloned(), Some(Value::Str("More".into())));
+    // The template is the first run's: kept, not doubled.
+    assert_eq!(store.tree().children(first["$s"]).iter().filter(|c| !c.is_expanded()).count(), 1);
+    let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    // Two nodes of one name: each run's k-th updates the k-th.
+    let twins = |v: i32| json!([
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$a", "props": { "name": "twin", "value": v } },
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$b", "props": { "name": "twin", "value": v + 1 } },
+    ]);
+    let t1 = apply(&mut store, twins(1));
+    let t2 = apply(&mut store, twins(10));
+    assert_eq!((t1["$a"], t1["$b"]), (t2["$a"], t2["$b"]));
+    assert_ne!(t2["$a"], t2["$b"]);
+    assert_eq!(num(&store, t2["$b"], "let.value"), Value::Number(11.0));
+    // Another name is another node; an error names the caller's intent.
+    let other = apply(&mut store, json!([{ "op": "create", "type": "let", "in": c.to_string(), "id": "$o", "props": { "name": "other", "value": 1 } }]));
+    assert_ne!(other["$o"], first["$n"]);
+    let Err(edit::Failure::Errors(es)) = edit::plan_intents(&store, &json!([
+        { "op": "place", "def": "std:button", "in": c.to_string(), "id": "$b", "props": { "name": "go", "x": 1, "label": "Again" } },
+        { "op": "set", "id": first["$n"].to_string(), "props": { "nope": 3 } },
+    ])) else { panic!("planned") };
+    assert_eq!(es[0].op, Some(1), "{es:?}");
+}

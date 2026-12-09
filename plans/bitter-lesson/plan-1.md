@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** Next: `BL-5`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** `BL-5` in progress (idempotent creation done). Next: the rest of `BL-5`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -633,6 +633,20 @@ interaction on kernel-drawn items, where a frame of lag shows.
   `spatial_query`) reports redlines, and the agent's prompt says to remove them once
   acted on.
 - **Budget:** +400 net lines.
+- **Progress** (built in this order, one commit each: idempotent creation, redlines,
+  `std:field`, event ports and actions, strokes; the order inside the item is free).
+  - **Idempotent creation, done 2026-12-09.** `edit::upsert`, run by
+    `plan_intents` before planning: a `create` or `place` whose parent the document
+    has, naming a sibling of the same type (a place: the same part), becomes a `set`
+    on it (a place's box on its picture, its inputs on its entity; a create's
+    children, a template, are left as they are), and its alias is pre-bound in the
+    planner so later intents read it as they would a node just made. The k-th node of
+    a name in a script updates the k-th sibling of that name. Errors and `op_verb` still
+    name the caller's intents. The prompt's `Tx` says a name is a node's identity.
+    Found: `code-tools.ts` already promised this for `place`, and nothing did it.
+    Test: `library::a_script_run_twice_updates_its_nodes_instead_of_stacking_copies`;
+    in the page, a script run twice keeps its ids and redraws (3 dots, then 5).
+    +161 net.
 
 ### BL-6: Scene items for data-heavy and 3D work
 

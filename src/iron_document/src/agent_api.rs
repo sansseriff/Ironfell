@@ -156,7 +156,7 @@ pub fn page_of(doc: Tree<'_>, id: NodeId) -> Option<NodeId> {
 }
 
 /// `std:<key>` or the definition's id, for an instance or a placed picture.
-fn instance_of(doc: Tree<'_>, id: NodeId) -> Option<String> {
+pub(crate) fn instance_of(doc: Tree<'_>, id: NodeId) -> Option<String> {
     let entity = match doc.ty_of(id)?.name() {
         "use" => crate::expand::use_entity(doc, id)?,
         "entity" => id,

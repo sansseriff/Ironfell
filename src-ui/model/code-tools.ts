@@ -426,7 +426,8 @@ export function makeCodeTools(host: CodeHost) {
     /** Place a library component (`iron.library.list()`; its inputs from
      *  `iron.library.describe(def)`). An input is a constant, a node (a button's
      *  target), or another node's live value: `model.out('x')`, `slider.out('value')`.
-     *  A second place with the same name in the same parent replaces the first. */
+     *  A second place with the same name of the same part in the same parent
+     *  updates the first (`edit::upsert`): its box and inputs, keeping its id. */
     place(def: string, parent: NodeRef, o: { x: number; y: number; w?: number; h?: number; name?: string; inputs?: Record<string, unknown> } = { x: 0, y: 0 }) {
       const label = o.inputs?.label;
       const name = o.name ?? (typeof label === 'string' && label ? label : def.replace(/^std:/, ''));

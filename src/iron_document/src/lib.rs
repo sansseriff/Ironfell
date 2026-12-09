@@ -3524,7 +3524,52 @@ impl StoreCore {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &[]);
             self.settle(SettleMode::Live { clusters: true });
         }
-        due
+        self.chain_code_models(due)
+    }
+
+    /// A batch of code model requests with the chains they start
+    /// (bitter-lesson `BL-4`): each code model whose input links to the
+    /// data of one in the batch is asked too, after it, so the host runs the
+    /// whole chain in one round trip and every answer is published together.
+    /// Each request carries its links; upstream models come first.
+    fn chain_code_models(&mut self, mut due: Vec<query::Request>) -> Vec<query::Request> {
+        if !due.iter().any(|r| query::is_code(&r.model)) {
+            return due;
+        }
+        let doc = Tree::of(&self.docs);
+        let input = LeafPath::new(facet::FacetKind::Query, "input").expect("declared leaf");
+        let links_of = |n: NodeId| -> Vec<query::Link> { doc.leaf(n, input).and_then(|s| s.expr()).map(query::links).unwrap_or_default() };
+        let code: Vec<(NodeId, Vec<query::Link>)> = self.owner_index.live_queries.iter().copied().filter(|&q| doc.is_live(q)).map(|q| (q, links_of(q))).filter(|(_, l)| !l.is_empty()).collect();
+        // Downstream of the batch, breadth first.
+        let mut asked: BTreeSet<NodeId> = due.iter().map(|r| r.node).collect();
+        let mut frontier: Vec<NodeId> = asked.iter().copied().collect();
+        let mut extra = Vec::new();
+        while let Some(up) = frontier.pop() {
+            for (q, links) in &code {
+                if !asked.contains(q) && links.iter().any(|l| l.node == up) {
+                    asked.insert(*q);
+                    frontier.push(*q);
+                    extra.push(*q);
+                }
+            }
+        }
+        for q in extra {
+            if let Some(r) = self.queries.ask_again(q) {
+                due.push(r);
+            }
+        }
+        for r in &mut due {
+            if query::is_code(&r.model) {
+                r.links = links_of(r.node);
+            }
+        }
+        // Upstream first: a request after every batch member it links to.
+        let mut ordered: Vec<query::Request> = Vec::with_capacity(due.len());
+        while !due.is_empty() {
+            let ready = due.iter().position(|r| !r.links.iter().any(|l| l.node != r.node && due.iter().any(|o| o.node == l.node))).unwrap_or(0);
+            ordered.push(due.remove(ready));
+        }
+        ordered
     }
 
     /// The host's answer to a request. False when a newer request has

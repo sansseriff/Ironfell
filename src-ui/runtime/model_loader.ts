@@ -11,69 +11,108 @@
  * Model data never crosses the UI thread.
  */
 
-export type QueryRequest = { node: string; seq: number; model: string; source?: string; input: unknown };
+export type QueryRequest = { node: string; seq: number; model: string; source?: string; input: unknown; links?: { field: string; node: string; path: string[] }[] };
 
 /** How long a Model may take before the query fails. */
 const TIMEOUT_MS = 60_000;
-/** How long a code model's program may run before it is stopped. */
+/** How long one code model's program may run before it is stopped. */
 const CODE_TIMEOUT_MS = 250;
 
 /**
- * Code models (`code:js`, plans/specs/code-model-experiment.md §2.4): the
- * request's `source` runs in a sandboxed worker of its own. A newer request
- * for a node supersedes an older one; one that overruns is stopped by
- * replacing the worker, and fails.
+ * Code models (`code:js`, plans/specs/code-model-experiment.md §2.4) run in
+ * one sandboxed worker. Each frame's code requests go as **one** batch
+ * (bitter-lesson `BL-4`), upstream first with their links, so a chain of
+ * models answers in one round trip. The worker answers each model as it
+ * finishes; a newer batch for a node supersedes an older one. A model that
+ * overruns is stopped by replacing the worker: it alone fails, named, and
+ * the models still waiting are sent again to the new worker.
  */
 class CodeRunner {
   private worker: Worker | null = null;
   private next = 0;
-  private waiting = new Map<number, { r: QueryRequest; timer: ReturnType<typeof setTimeout> }>();
-  /** The newest request id per node: older answers are dropped. */
+  /** Each batch's jobs not answered yet, in order. */
+  private batches = new Map<number, QueryRequest[]>();
+  /** The newest batch per node: older answers are dropped. */
   private newest = new Map<string, number>();
+  /** The job running now, and its deadline. */
+  private running: { batch: number; node: string } | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void) {}
 
   private spawn(): Worker {
     if (this.worker) return this.worker;
     const w = new Worker(new URL('./code_model_worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<{ id: number; ok: boolean; payload: unknown }>) => {
-      const job = this.waiting.get(e.data.id);
-      if (!job) return;
-      clearTimeout(job.timer);
-      this.waiting.delete(e.data.id);
-      if (this.newest.get(job.r.node) !== e.data.id) return;
-      this.answer(job.r.node, job.r.seq, e.data.ok, e.data.payload);
+    w.onmessage = (e: MessageEvent<{ batch: number; started?: string; result?: { node: string; ok: boolean; payload: unknown } }>) => {
+      const { batch, started, result } = e.data;
+      this.stopTimer();
+      if (started !== undefined) {
+        this.running = { batch, node: started };
+        this.timer = setTimeout(() => this.overrun(), CODE_TIMEOUT_MS);
+        return;
+      }
+      this.running = null;
+      const jobs = this.batches.get(batch);
+      const i = jobs?.findIndex((j) => j.node === result!.node) ?? -1;
+      if (!jobs || i < 0) return;
+      const [job] = jobs.splice(i, 1);
+      if (!jobs.length) this.batches.delete(batch);
+      this.deliver(batch, job, result!.ok, result!.payload);
     };
     w.onerror = (e) => {
       e.preventDefault();
-      this.fail(`the code model's sandbox failed: ${e.message}`);
+      this.restart((job) => job.node === this.running?.node ? `the code model's sandbox failed: ${e.message}` : null);
     };
     this.worker = w;
     return w;
   }
 
-  /** Stop the worker and fail everything it held. */
-  private fail(message: string) {
-    this.worker?.terminate();
-    this.worker = null;
-    for (const [id, job] of this.waiting) {
-      clearTimeout(job.timer);
-      if (this.newest.get(job.r.node) === id) this.answer(job.r.node, job.r.seq, false, message);
-    }
-    this.waiting.clear();
+  private stopTimer() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
   }
 
-  run(r: QueryRequest) {
+  private deliver(batch: number, job: QueryRequest, ok: boolean, payload: unknown) {
+    if (this.newest.get(job.node) === batch) this.answer(job.node, job.seq, ok, payload);
+  }
+
+  private overrun() {
+    this.restart((job) => job.node === this.running?.node
+      ? `the code model ran longer than ${CODE_TIMEOUT_MS} ms and was stopped (an endless loop, or too much work per run)`
+      : null);
+  }
+
+  /** Replace the worker: `failed` names the jobs that fail (with why); the
+   *  rest still waiting go to the new worker, in order. */
+  private restart(failed: (job: QueryRequest) => string | null) {
+    this.stopTimer();
+    this.worker?.terminate();
+    this.worker = null;
+    const again: QueryRequest[] = [];
+    for (const [id, jobs] of this.batches) {
+      for (const job of jobs) {
+        if (this.newest.get(job.node) !== id) continue;
+        const why = failed(job);
+        if (why === null) again.push(job);
+        else this.deliver(id, job, false, why);
+      }
+    }
+    this.batches.clear();
+    this.running = null;
+    this.run(again);
+  }
+
+  run(jobs: QueryRequest[]) {
+    if (!jobs.length) return;
     const id = ++this.next;
-    this.newest.set(r.node, id);
-    const timer = setTimeout(() => this.fail(`the code model ran longer than ${CODE_TIMEOUT_MS} ms and was stopped (an endless loop, or too much work per run)`), CODE_TIMEOUT_MS);
-    this.waiting.set(id, { r, timer });
-    this.spawn().postMessage({ id, node: r.node, source: r.source ?? '', input: r.input });
+    for (const j of jobs) this.newest.set(j.node, id);
+    this.batches.set(id, [...jobs]);
+    this.spawn().postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [] })) });
   }
 
   dispose() {
-    for (const job of this.waiting.values()) clearTimeout(job.timer);
-    this.waiting.clear();
+    this.stopTimer();
+    this.batches.clear();
     this.worker?.terminate();
     this.worker = null;
   }
@@ -88,10 +127,8 @@ export class ModelLoader {
   }
 
   request(requests: QueryRequest[]) {
-    for (const r of requests) {
-      if (r.model.startsWith('code:')) this.code.run(r);
-      else void this.run(r);
-    }
+    this.code.run(requests.filter((r) => r.model.startsWith('code:')));
+    for (const r of requests) if (!r.model.startsWith('code:')) void this.run(r);
   }
 
   /** Abort everything in flight (the engine is going away). */

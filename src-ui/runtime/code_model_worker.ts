@@ -1,13 +1,22 @@
 /**
  * The sandbox a code model's program runs in (plans/specs/code-model-experiment.md
  * §2.4): a module worker with no DOM, network or storage. It compiles each
- * source once, runs `run(inputs, ui)` on each request, and answers plain
- * JSON: `{ data, scene }`, the scene flattened and normalised into the
- * records the scene group's template draws (`scene.ts` says their shape).
+ * source once, runs `run(inputs, ui, state)` for each job of a batch in
+ * order, and answers plain JSON: `{ data, scene }`, the scene flattened and
+ * normalised into the records the scene group's template draws (`scene.ts`
+ * says their shape).
+ *
+ * The kernel runtime (bitter-lesson `BL-4`): a batch is upstream first, and a
+ * job's links name which inputs read an upstream model's `data`, so a model
+ * downstream of one that just ran reads its new data in the same batch. A
+ * model with no declared `state` is memoised on its input; one that declares
+ * `state` keeps it between runs and gets a fresh one when its source or an
+ * input named in `resetOn` changes.
  */
 import { normaliseScene, ui } from '../model/scene';
 
-type Request = { id: number; node: string; source: string; input: unknown };
+type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[] };
+type Batch = { batch: number; jobs: Job[] };
 
 const send = postMessage.bind(globalThis);
 const steer = (name: string, instead: string) => () => {
@@ -23,25 +32,29 @@ for (const name of ['setInterval', 'setTimeout', 'requestAnimationFrame']) {
 (globalThis as any).window = new Proxy({}, { get: steer('window', 'return scene items from run(); there is no DOM') });
 (globalThis as any).document = new Proxy({}, { get: steer('document', 'return scene items from run(); there is no DOM') });
 
-type Program = (inputs: unknown, ui: unknown) => unknown;
-const compiled = new Map<string, Program>();
+type Run = (inputs: unknown, ui: unknown, state: unknown) => unknown;
+type Model = { run: Run; state?: unknown; resetOn?: string[] };
+const compiled = new Map<string, Model>();
 
-function compile(source: string): Program {
+function compile(source: string): Model {
   const hit = compiled.get(source);
   if (hit) return hit;
   // `export default defineModel({ run })`, `export default function run`, or a bare `function run`.
   const body = source
-    .replace(/export\s+default\s+defineModel\s*\(/, '__model = defineModel(')
     .replace(/export\s+default\s+function\s*(\w*)\s*\(/, (_m, n) => `__model = function ${n || 'run'}(`)
     .replace(/export\s+default\s+/, '__model = ')
     .replace(/^\s*export\s+/gm, '');
-  const factory = new Function('defineModel', `"use strict"; let __model; ${body}\n; return __model ?? (typeof run === 'function' ? run : undefined);`);
-  const made = factory((m: { run: Program }) => m) as Program | { run: Program } | undefined;
-  const run = typeof made === 'function' ? made : made?.run;
-  if (typeof run !== 'function') throw new Error('a code model defines run(inputs, ui): function run(inputs, ui) { return { data, scene } }');
+  // `defineModel(…)` registers the model wherever it is called, exported or not.
+  const factory = new Function(`"use strict"; let __model; const defineModel = (m) => (__model = m); ${body}\n; return __model ?? (typeof run === 'function' ? run : undefined);`);
+  const made = factory() as Run | Model | undefined;
+  const model = typeof made === 'function' ? { run: made } : made;
+  if (typeof model?.run !== 'function') throw new Error('a code model defines run(inputs, ui): function run(inputs, ui) { return { data, scene } }');
+  if (model.resetOn !== undefined && !(Array.isArray(model.resetOn) && model.resetOn.every((k) => typeof k === 'string'))) {
+    throw new Error("resetOn lists input names: defineModel({ state, resetOn: ['seed'], run })");
+  }
   if (compiled.size > 64) compiled.clear();
-  compiled.set(source, run);
-  return run;
+  compiled.set(source, model);
+  return model;
 }
 
 /** The inputs as the program sees them: `_kinds` marks the overrides
@@ -57,19 +70,70 @@ function inputsOf(input: unknown): Record<string, unknown> {
   return out;
 }
 
-self.onmessage = (e: MessageEvent<Request>) => {
-  const { id, source, input } = e.data;
+/** Per node: the last answer of a stateless model, keyed by source and
+ *  input; the state of a stateful one, and what resets it. */
+const memo = new Map<string, { key: string; payload: unknown }>();
+const states = new Map<string, { source: string; reset: string; state: unknown }>();
+
+function freshState(model: Model): unknown {
+  const s = typeof model.state === 'function' ? (model.state as () => unknown)() : model.state;
+  return s === undefined ? {} : structuredClone(s);
+}
+
+function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; payload: unknown } {
   const started = performance.now();
-  try {
-    const inputs = inputsOf(input);
-    const result = compile(source)(inputs, ui) as { data?: unknown; scene?: unknown } | undefined;
-    const data = result && typeof result === 'object' && ('data' in result || 'scene' in result) ? (result.data ?? {}) : (result ?? {});
-    const { scene, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs));
-    // Through JSON: what Rust reads, and an early error for what is not data.
-    const payload = JSON.parse(JSON.stringify({ data, scene, ms: performance.now() - started, warnings }));
-    send({ id, ok: true, payload });
-  } catch (error) {
-    const message = error instanceof Error ? `${error.name}: ${error.message}${error.stack ? `\n${error.stack.split('\n').slice(1, 3).join('\n')}` : ''}` : String(error);
-    send({ id, ok: false, payload: message });
+  const model = compile(job.source);
+  const stateful = model.state !== undefined;
+  const key = JSON.stringify(inputs);
+  if (!stateful) {
+    states.delete(job.node);
+    const hit = memo.get(job.node);
+    if (hit && hit.key === job.source + '\u0000' + key) return { ok: true, payload: hit.payload };
+  }
+  let state: unknown;
+  if (stateful) {
+    const reset = JSON.stringify((model.resetOn ?? []).map((k) => inputs[k]));
+    let held = states.get(job.node);
+    if (!held || held.source !== job.source || held.reset !== reset) {
+      held = { source: job.source, reset, state: freshState(model) };
+      states.set(job.node, held);
+    }
+    state = held.state;
+  }
+  const result = model.run(inputs, ui, state) as { data?: unknown; scene?: unknown } | undefined;
+  const data = result && typeof result === 'object' && ('data' in result || 'scene' in result) ? (result.data ?? {}) : (result ?? {});
+  const { scene, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs));
+  // Through JSON: what Rust reads, and an early error for what is not data.
+  const payload = JSON.parse(JSON.stringify({ data, scene, ms: performance.now() - started, warnings }));
+  if (stateful) memo.delete(job.node);
+  else memo.set(job.node, { key: job.source + '\u0000' + key, payload });
+  return { ok: true, payload };
+}
+
+/** The value at `path` in an upstream model's data. */
+function at(data: unknown, path: string[]): unknown {
+  let v = data;
+  for (const k of path) v = v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
+  return v;
+}
+
+self.onmessage = (e: MessageEvent<Batch>) => {
+  const { batch, jobs } = e.data;
+  /** The data of each model that ran in this batch, for the links downstream. */
+  const fresh = new Map<string, unknown>();
+  for (const job of jobs) {
+    send({ batch, started: job.node });
+    let result: { node: string; ok: boolean; payload: unknown };
+    try {
+      const inputs = inputsOf(job.input);
+      for (const l of job.links) if (fresh.has(l.node)) inputs[l.field] = at(fresh.get(l.node), l.path);
+      const r = runJob(job, inputs);
+      fresh.set(job.node, (r.payload as { data: unknown }).data);
+      result = { node: job.node, ...r };
+    } catch (error) {
+      const message = error instanceof Error ? `${error.name}: ${error.message}${error.stack ? `\n${error.stack.split('\n').slice(1, 3).join('\n')}` : ''}` : String(error);
+      result = { node: job.node, ok: false, payload: message };
+    }
+    send({ batch, result });
   }
 };

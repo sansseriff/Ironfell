@@ -94,6 +94,9 @@ pub struct QueryRequest {
     /// A code model's program (`code:js`); empty for a URL.
     pub source: String,
     pub input: serde_json::Value,
+    /// Input fields that are another code model's data in the same batch
+    /// (`BL-4`): `{field, node, path}`.
+    pub links: Vec<serde_json::Value>,
 }
 
 #[derive(Resource, Default)]

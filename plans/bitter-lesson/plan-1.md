@@ -4,7 +4,7 @@
 council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08**
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
-they replace, user decision 2026-12-08). `BL-4` next. Budget overages are accepted (user,
+they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** `BL-3` next. Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
 
@@ -394,6 +394,35 @@ and XML than it adds.
 - **Budget:** +400 net lines.
 - **Later plans:** a "solve" tier (long jobs with progress, Python through Pyodide or a
   native process) is out of scope here.
+- **Done 2026-12-08, +217 net lines without tests** (+252 with them), within budget.
+  - **Batching** (`Queries::ask_again`, `Document::chain_code_models` in `lib.rs`):
+    when a code model is asked, every code model downstream of it (breadth first
+    through `owner_index.live_queries`) is asked in the same frame, and the batch is
+    ordered upstream first. Each request carries its **links** (`query::links`): the
+    input fields that read another model's `data` (`record(k: get(#a.query.value,
+    'data', …))`, as `tx.out` writes them), with the path inside it. `CodeRunner`
+    sends the frame's code requests as one worker message; the worker runs them in
+    order and substitutes an upstream model's fresh `data` into the linked inputs,
+    so a chain answers in one round trip (a two-deep chain answered 24–48 ms after
+    the commit in the page). Each model is still answered and published on its own.
+  - **Memoisation:** a model without declared state is not rerun when its source
+    and inputs equal its last run (per node, in the worker).
+  - **Declared state:** `defineModel({ state, resetOn, run(inputs, ui, state) })`.
+    `state` is a value or a factory; the worker keeps it per node and starts it
+    fresh when the source or an input named in `resetOn` changes. Never in the
+    document. A bare `defineModel(…)` now registers the model (not only
+    `export default`).
+  - **Overruns:** the 250 ms timer runs per model (the worker reports each start).
+    An overrun stops the worker and fails only that model, named; the models still
+    waiting in its batch go to a fresh worker (about 285 ms in all). Before, one
+    endless loop failed every model in flight.
+  - **Prompt:** CODE MODELS documents chains rerunning together, memoisation and
+    `state`/`resetOn`. The branch's prompt had no `globalThis` example left to delete.
+  - **Not done, left for later:** a worker pool (one worker still); the capability
+    object (`@frame`, `@theme`, `@units` contexts, `emit`, actions) beyond
+    `run(inputs, ui, state)`; compiling per definition rather than per source text
+    (the same thing until `BL-3` makes kernels per definition); snapshots of state
+    into the document on request.
 
 ### BL-5: Interaction from the red team
 

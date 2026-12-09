@@ -39,6 +39,51 @@ pub struct Request {
     /// Empty for a Model named by a URL.
     pub source: String,
     pub input: Value,
+    /// Input fields that are another code model's data (bitter-lesson
+    /// `BL-4`): when that model runs in the same batch, the host uses its
+    /// new answer for the field instead of the value sent, so a chain of
+    /// code models runs in one round trip.
+    pub links: Vec<Link>,
+}
+
+/// `field` of a code model's input is `node`'s data, at `path` inside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub field: String,
+    pub node: NodeId,
+    pub path: Vec<String>,
+}
+
+/// The links in a code model's input formula, as the SDK writes it:
+/// `record(k: get(#a.query.value, 'data', …), j: get(get(#a.query.value, 'data', …), 'x', …))`.
+pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
+    use crate::expr::Expr;
+    let data_of = |e: &Expr| match e {
+        Expr::Call(f, args) if f == "get" && args.len() >= 2 => match (&args[0], &args[1]) {
+            (Expr::Ref(l), Expr::Lit(Value::Str(k))) if l.path.facet == FacetKind::Query && l.path.field == "value" && k == "data" => Some(l.node),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Expr::Call(f, args) = input else { return Vec::new() };
+    if f != "record" || args.len() % 2 != 0 {
+        return Vec::new();
+    }
+    args.chunks(2)
+        .filter_map(|p| {
+            let Expr::Lit(Value::Str(field)) = &p[0] else { return None };
+            if let Some(node) = data_of(&p[1]) {
+                return Some(Link { field: field.clone(), node, path: Vec::new() });
+            }
+            match &p[1] {
+                Expr::Call(g, a) if g == "get" && a.len() >= 2 => match (data_of(&a[0]), &a[1]) {
+                    (Some(node), Expr::Lit(Value::Str(k))) => Some(Link { field: field.clone(), node, path: vec![k.clone()] }),
+                    _ => None,
+                },
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// What a request asks: the model, its source, its input.
@@ -124,7 +169,7 @@ impl Queries {
                 self.seq += 1;
                 st.pending = Some(self.seq);
                 st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone() });
+                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new() });
             }
             st.waiting = st.pending.is_some() || (st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted(n));
             if st.waiting {
@@ -154,6 +199,24 @@ impl Queries {
             }
         }
         (out, due)
+    }
+
+    /// Ask code model `n` again with the input it has now, as part of a
+    /// batch an upstream model's run makes stale (`BL-4`): its answer is
+    /// published with the upstream's, in the same round trip. `None` when it
+    /// has asked nothing yet.
+    pub fn ask_again(&mut self, n: NodeId) -> Option<Request> {
+        let st = self.states.get_mut(&n)?;
+        let (model, source, input) = st.seen.clone()?;
+        if !is_code(&model) {
+            return None;
+        }
+        self.seq += 1;
+        st.pending = Some(self.seq);
+        st.asked = st.seen.clone();
+        st.waiting = true;
+        self.waiting.insert(n);
+        Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new() })
     }
 
     /// The queries the next advance visits.

@@ -106,6 +106,11 @@ interface Tx {
 // function of inputs, under ~50 ms. No DOM, timers or network (animate with a clock input). inputs holds each
 // input's value: a number, text, an overrides record ({} when empty), or another
 // model's data. data: plain JSON others can read (iron.get(id).data, or as an input).
+// A chain of models (one's data feeding another's input) reruns together, upstream first.
+// A model that runs the same inputs again is not rerun. For memory between runs (a
+// simulation stepped by a clock input), declare it instead of using globals:
+//   defineModel({ state: () => ({ pos: [] }), resetOn: ['seed'], run(inputs, ui, state) { ... } })
+// state is yours to mutate; it starts fresh when the source or an input in resetOn changes.
 // scene: keyed items, drawn natively by Iron, in composition px (3D: mesh3d only):
 
 type SceneItem =

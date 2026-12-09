@@ -103,3 +103,38 @@ fn a_code_model_is_busy_from_an_input_change_until_its_answer_is_published() {
     store.advance_queries(0.3);
     assert!(!store.query_busy(m));
 }
+
+/// Kernel batching (bitter-lesson `BL-4`): a code model reading another's
+/// data is asked in the same batch as it, after it, with the link that lets
+/// the host feed it the new answer: a chain costs one round trip.
+#[test]
+fn a_chain_of_code_models_is_asked_in_one_batch_upstream_first() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="2d"/>
+      <let in="$c" id="$p" name="p" value="1"/>
+      <code_model in="$c" id="$a" name="a" model="code:js" source="a" debounce="0" input="{= record(p: $p)}"/>
+      <code_model in="$c" id="$b" name="b" model="code:js" source="b" debounce="0" input="{= record(a: get($a, 'data', 0), x: get(get($a, 'data', record()), 'x', 0))}"/>
+    </edit>"##).unwrap();
+    let (a, b, p) = (named(&store, "a"), named(&store, "b"), named(&store, "p"));
+    let answer = |v: serde_json::Value| Ok(query::from_plain(&serde_json::json!({ "data": v, "scene": [] })));
+    let first = store.advance_queries(0.0);
+    for r in &first {
+        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 1 }))));
+    }
+    store.advance_queries(0.1);
+    for r in store.advance_queries(0.2) {
+        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 1 }))));
+    }
+    store.advance_queries(0.3);
+    // The upstream input changes: both are asked, a first, b linked to it.
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="2"/></edit>"#)).unwrap();
+    let batch = store.advance_queries(0.4);
+    assert_eq!(batch.iter().map(|r| r.node).collect::<Vec<_>>(), vec![a, b], "upstream first");
+    assert_eq!(batch[1].links.iter().map(|l| (l.field.as_str(), l.node, l.path.clone())).collect::<Vec<_>>(), vec![("a", a, vec![]), ("x", a, vec!["x".to_owned()])]);
+    for r in &batch {
+        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 2 }))));
+    }
+    store.advance_queries(0.5);
+    assert_eq!(query::to_plain(&store.resolved(b, path("query.value")).unwrap())["data"]["x"], serde_json::json!(2.0), "b's answer is published with a's");
+}

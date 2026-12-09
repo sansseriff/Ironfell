@@ -6,6 +6,40 @@
 
 ---
 
+## 0. The floor's scope (bitter-lesson `BL-7`, 2026-12-09)
+
+The VM stays; what it is for narrowed. Since the bitter-lesson crusade
+([`bitter-lesson/README.md`](../bitter-lesson/README.md)), a formula is the right tool
+only when:
+- a person's drag must reverse through it (handle inversion);
+- it must follow the cursor in the same frame;
+- it is wiring (`= #m.value.minClearance`), a theme token, an animation curve or a
+  machine pose.
+
+Anything that is an algorithm is code (a code model, or a component kernel): loops,
+searches, fits, layout, scales, ticks, path generation, statistics, colormaps, solvers.
+**Never add a floor function whose job is to avoid code.** §2.3's additions predate
+the rule; most were added so a demo could stay in XML.
+
+**Audit of `expr.rs`'s function list** (uses counted in `std/*.xml` and the gallery,
+`src/document_bridge/gallery/*.xml`):
+
+| Verdict | Functions | Uses |
+|---|---|---|
+| **Keep: arithmetic, units, wiring** | `abs` `floor` `ceil` `round` `min` `max` `clamp` `lerp` `scale` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `sqrt` `pow` `hypot` `log10` `ln` `exp` `sinc` `sig` `isnan` `kind` `iferror` `deref` `where` `get` `record` `list` `merge` `concat` `len` `at` `first` `last` `fmt` `sci` `str` `unit_of` `in_unit` | everywhere |
+| **Keep: theme, animation** | `rgb` `hsl` `mix` `ease` | everywhere |
+| **Keep while a shell needs it in the same frame** | `range` `series` `sample` (`std:plot` samples a function over three views' width so a pan shows curve at once), `interp` (its cursor read-out), `map` `filter` `flat_map` (its auto range over every series, mark and line, which its out ports need without the kernel) | `std:plot` |
+| **Algorithm: path generation** | `points` `polygon` `bezier` `along` `along_band` `grid` `dist_seg` `path_len` `path_at` `path_tangent` | `bezier` `along` `along_band`: `std:signal_fiber`; `points` `polygon`: interference, fourier, kepler, oscillator; the rest none |
+| **Algorithm: colormap** | `spectrum` | blackbody, interference (43) |
+| **Algorithm: statistics, numeric kernels** | `sum` `mean` `cumsum` `diff` `dot` `integrate` `window` `blur` `step` | `sum` (7), `step` (4) in the gallery; the rest none |
+| **Algorithm: searches, solvers** | `minimize` `maximize` `solve_root` `argmin` `argmax` `min_by` `max_by` `find` `sort_by` `unique` | none |
+| **Algorithm: loops written as formulas** | `fold` `any` `all` `zip` `enumerate` `slice` `reverse` `fill` `flatten` | none |
+
+The algorithm rows are Plan 2's deletion list
+([`plan-1.md`](../bitter-lesson/plan-1.md) §5, item 11): the unused ones go outright,
+and the gallery documents and `std:signal_fiber` that use the rest become code models
+or kernels first. Other machinery that exists to avoid code is listed there too.
+
 ## 1. Design Decisions
 
 ### 1.1 Register bytecode VM (not Rust closures, not embedded JS)

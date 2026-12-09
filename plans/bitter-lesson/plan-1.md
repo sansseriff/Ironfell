@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. **`BL-9` built 2026-12-09.** Next: `BL-7`; 
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. **`BL-9` built 2026-12-09.** **`BL-7` done 2026-12-09** (the rule in the prompt and `formula-vm.md` §0; the audit staged as Plan 2 item 11). Next: `BL-8`, after checking in with the user; 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -836,6 +836,9 @@ interaction on kernel-drawn items, where a frame of lag shows.
 
 - The rule in [`README.md`](README.md) goes into the agent's prompt (code mode) and
   into [`specs/formula-vm.md`](../specs/formula-vm.md) as the floor's scope.
+  **Done 2026-12-09:** `formula-vm.md` §0 (the rule and the audit table); the code-mode
+  prompt's FORMULA OR CODE rule (`code-prompt.ts`). The audit's algorithm rows are
+  §5 item 11.
 - **Audit** the floor's function list (`expr.rs`) against the rule. List every other
   function that exists only so a component avoids code; that list is the input to
   plan 2.
@@ -921,7 +924,7 @@ interaction on kernel-drawn items, where a frame of lag shows.
    5. ~~`BL-3` follow-ups 2–5~~: scales, heatmap, kernel parts through overrides, the
       library preview (done 2026-12-09; image staged for Plan 2).
    6. ~~`BL-9`~~ (done 2026-12-09).
-   7. `BL-7`.
+   7. ~~`BL-7`~~ (done 2026-12-09).
 5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging);
    check in with the user before it starts.
 
@@ -1001,3 +1004,18 @@ immediately once `BL-8` exits:
 10. **Colour images in a raster (from `BL-3` follow-up 3):** RGB(A) cells, so a plot or a
     code model can show a photo or a rendered image, not only values through a colour
     map. No client yet.
+
+11. **Delete the floor functions that avoid code (from `BL-7`):** the audit in
+    [`specs/formula-vm.md`](../specs/formula-vm.md) §0 lists them by family. Go
+    outright, with no uses: `fold` `any` `all` `zip` `enumerate` `slice` `reverse`
+    `fill` `flatten` `minimize` `maximize` `solve_root` `argmin` `argmax` `min_by`
+    `max_by` `find` `sort_by` `unique` `mean` `cumsum` `diff` `dot` `integrate`
+    `window` `blur` `grid` `dist_seg` `path_len` `path_at` `path_tangent`. Rewrite
+    their users as code first, then delete: `spectrum` (blackbody, interference),
+    `sum` and `step` (gallery), `points` and `polygon` (interference, fourier, kepler,
+    oscillator), `bezier` `along` `along_band` (`std:signal_fiber`). Keep `range`,
+    `series`, `sample`, `interp`, `map`, `filter` and `flat_map` while `std:plot`'s
+    shell needs them in the same frame. Other machinery found avoiding code: the
+    plot shell's auto range (min and max over every series, mark and line in
+    formulas, so its out ports read without the kernel), a candidate for a kernel
+    that answers the ranges too.

@@ -237,7 +237,8 @@ for (const a of [...d.annotations, ...d.outstanding]) tx3.delete(a.id);
 await tx3.commit('remove crossed dots');
 `;
 
-export const CODE_RULE = `Never invent XML tags or formula syntax. Write TypeScript scripts with the iron_run tool and plain JavaScript in code model sources. Keep separate concerns in separate small code models wired through params. Always look at the result with iron_capture before finishing a turn, and fix what looks wrong.`;
+export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.
+Never invent XML tags or formula syntax. Write TypeScript scripts with the iron_run tool and plain JavaScript in code model sources. Keep separate concerns in separate small code models wired through params. Always look at the result with iron_capture before finishing a turn, and fix what looks wrong.`;
 
 /** The system prompt for an agent driving Iron in code mode. */
 export function codePrompt(): string {

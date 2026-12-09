@@ -457,6 +457,7 @@ static TYPES: &[TypeSpec] = &[
             (K::Transform3d, false),
             (K::Size, false),
             (K::EmbedCamera, false),
+            (K::Orbit, false),
             (K::Frame, false),
             (K::Name, false),
             (K::Affords, false), (K::Interaction, false), (K::ContextOf, false),

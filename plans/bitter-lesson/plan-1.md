@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). `BL-6` in progress (typed paths, raster, `polyline3` and glass done; orbit camera waits on the user). Next: the rest of `BL-6`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). Next: `BL-3` follow-ups 2–5; 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -769,9 +769,22 @@ interaction on kernel-drawn items, where a frame of lag shows.
     `glass: true`. In the page: a glass lens, a block and nine rays in an embedded 3D
     bench. Lines are 1 px, and the embed's scaled texture greys the thinnest. No Rust
     test (rendering only). +95 net.
-  - **Not built yet: the orbit camera** (waiting on the user's choice of gesture: a drag
-    inside a 3D embed moves the embed today) **and the item cap** for instanced items
-    (rasters and 3D lines already sit apart from the 5000).
+  - **Orbit camera, done 2026-12-09** (gesture: the user's choice, double-click enters).
+    An `orbit` facet on embeds (`yaw`, `pitch`, `zoom`; NaN yaw and pitch: the default
+    direction), leaves another embed can bind to share the view. The derived view
+    (`scene3d::sync_embed_cameras`) looks from the orbit's direction and divides its
+    distance by the zoom; `EmbedView` now carries its embed. In the select tool, a
+    double-click on a 3D embed's empty space enters it (`SelectTool::orbiting`); there a
+    drag orbits (`Gesture::Orbit`, previewed, one undo step "orbit"; the facet is added on
+    the first drag) and the wheel zooms (previewed, committed once it rests, as the
+    plot's; scrolling up zooms in); Esc or a press elsewhere leaves. In the page: drag
+    yaw 0 → 1.6, pitch 0.57 → 0.17, wheel zoom 1 → 1.82, Cmd+Z puts the zoom back. No
+    on-canvas cue shows the embed is entered yet. +100 net.
+  - **Item cap:** rasters (64, up to 4096² cells) and 3D lines (2000) sit apart from the
+    5000 items. Instanced meshes (thousands of one shape) are not built: no client yet;
+    staged as Plan 2 item 9 (§5).
+  - **Budget:** about +510 net for the item against +450; over, accepted under the user's
+    budget rule.
 
 ### BL-7: Formula versus code, written down and enforced
 
@@ -833,8 +846,8 @@ interaction on kernel-drawn items, where a frame of lag shows.
    built one at a time):
    1. ~~`BL-11` step 3~~ (done 2026-12-09; step 4 is staged for Plan 2, §5 item 4).
    2. ~~`BL-3` follow-up 1: one bad input blanks the plot~~ (done 2026-12-09).
-   3. `BL-5`.
-   4. `BL-6`.
+   3. ~~`BL-5`~~ (done 2026-12-09; event out ports staged for Plan 2).
+   4. ~~`BL-6`~~ (done 2026-12-09; instanced meshes staged for Plan 2).
    5. `BL-3` follow-ups 2–5: scales, heatmap and image (on `BL-6`'s raster item),
       kernel parts through overrides, the library preview.
    6. `BL-9`.
@@ -912,3 +925,6 @@ immediately once `BL-8` exits:
    report a picked point to a code model's action. `BL-5` built the actions and their
    callers (a button, a stroke) but no routing between components; the first client
    that needs it (a plot pick driving a model) decides its shape.
+9. **Instanced meshes (from `BL-6`):** a code model's thousands of one shape (particles,
+   a crystal lattice) drawn as one instanced mesh, apart from the 5000-item cap, as
+   rasters and 3D lines already are. No client yet.

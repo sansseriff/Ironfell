@@ -249,6 +249,8 @@ pub struct EmbedView {
     /// The visible part, window px: the embed's bounds clipped to the panel
     /// and to enclosing embeds.
     pub clip: kurbo::Rect,
+    /// The embed node itself (its `orbit`).
+    pub embed: NodeId,
     pub source: NodeId,
     pub camera: Option<NodeId>,
     pub layer: usize,
@@ -338,7 +340,7 @@ fn collect(
             let s = to_window.determinant().abs().sqrt().max(1e-6);
             let size = UVec2::new(((w * s).ceil() as u32).clamp(1, 4096), ((h * s).ceil() as u32).clamp(1, 4096));
             let to_texture = kurbo::Affine::scale_non_uniform(size.x as f64 / w, size.y as f64 / h) * to_window.inverse();
-            found.push(EmbedView { key, panel: view.panel.clone(), size, to_texture, clip: visible, source, camera, layer: layers.of(Some(source)), open: open_through(source) });
+            found.push(EmbedView { key, panel: view.panel.clone(), size, to_texture, clip: visible, embed: id, source, camera, layer: layers.of(Some(source)), open: open_through(source) });
         }
     }
 }

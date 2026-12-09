@@ -600,6 +600,9 @@ pub struct SelectTool {
     /// A node a double-click entered whose context says entering edits its
     /// words (`affords.enter="edit"`), and where: the text tool starts there.
     pub(crate) enter_edit: Option<(NodeId, Option<Point>)>,
+    /// A 3D embed a double-click entered (bitter-lesson BL-6): a drag on it
+    /// orbits its view and the wheel zooms, until Esc or a press elsewhere.
+    pub(crate) orbiting: Option<NodeId>,
     /// The last press, whatever it began, so a double-click on a selected
     /// shape edits it even on its box's grips.
     last_press: Option<(f64, Vec2)>,
@@ -699,6 +702,9 @@ enum Gesture {
     /// (`drag: { action }`, bitter-lesson BL-5): each move sends the new
     /// point to the action, the release the whole path, with modifiers.
     Stroke { view: PanelView, model: NodeId, action: String, points: Vec<[f64; 2]> },
+    /// A drag on the entered 3D embed: its `orbit` turns and tilts,
+    /// previewed, one undo step on release.
+    Orbit { view: PanelView, embed: NodeId, last: Vec2 },
     /// A trim by one of a node's `ends` (`affords.grips`): its own x and
     /// width, through their bindings (a timeline bar's clip start and
     /// duration, timeline.md §6).
@@ -908,7 +914,7 @@ impl SelectTool {
 
     /// Whether the selection is being dragged (moved, driven, reordered).
     pub(crate) fn dragging(&self) -> bool {
-        matches!(self.gesture, Gesture::Edit(_) | Gesture::Sequence(_) | Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Stroke { .. })
+        matches!(self.gesture, Gesture::Edit(_) | Gesture::Sequence(_) | Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Stroke { .. } | Gesture::Orbit { .. })
     }
 }
 
@@ -2428,11 +2434,13 @@ pub fn select_tool_system(
                         }
                     }
                     Gesture::Sequence(_) => store.0.set_layout_preview(None),
-                    Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } => store.0.cancel_gesture(),
+                    Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Orbit { .. } => store.0.cancel_gesture(),
                     _ => {}
                 }
                 tool.marquee = None;
             }
+            // Esc leaves an entered 3D embed's orbit, keeping it selected.
+            "escape" if tool.orbiting.is_some() => tool.orbiting = None,
             // Esc leaves editing a path, keeping it selected.
             "escape" if edit.reach.is_some() => *edit = PathEdit::default(),
             // Enter edits a lone node's points where its context says editing
@@ -3197,6 +3205,24 @@ pub fn select_tool_system(
             }
 
             let top = top_hit(&hits);
+            // The entered 3D embed (BL-6): a press on it orbits; anywhere else leaves it.
+            if let Some(embed) = tool.orbiting {
+                if let Some((chain, Source::Embed3d)) = &top
+                    && chain.as_slice() == [embed]
+                {
+                    // An orbit is written on the embed's `orbit`, added first if it has none.
+                    if !geo.doc().facets_of(embed).any(|f| f.kind() == iron_document::facet::FacetKind::Orbit) {
+                        let mut orbit = iron_document::facet::Orbit::default();
+                        orbit.yaw = iron_document::Slot::Const(Value::Number(0.0));
+                        orbit.pitch = iron_document::Slot::Const(Value::Number(crate::bevy_app::scene3d::DEFAULT_PITCH as f64));
+                        pending.0.push(TransactionInput { label: "orbit".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::AddFacet { id: embed, facet: iron_document::facet::LeafStruct::wrap(orbit) }], exact: false });
+                    }
+                    store.0.begin_gesture(&[embed]);
+                    tool.gesture = Gesture::Orbit { view: view.clone(), embed, last: pointer.screen };
+                    break 'press;
+                }
+                tool.orbiting = None;
+            }
             let shift = mods(MOD_SHIFT);
             let deep = mods(MOD_META) || mods(MOD_CTRL);
             let here: Vec<&Reach> = reaches.iter().filter(|r| r.panel == view.panel).collect();
@@ -3282,6 +3308,13 @@ pub fn select_tool_system(
             }
             // A double-click on a selected node enters it.
             let dbl = tool.last_click.is_some_and(|(t, p, id)| now - t <= tol.double_click && p.distance(pointer.screen) <= DOUBLE_CLICK.1 && id == chain[k]);
+            // A 3D embed, entered: its view orbits (BL-6).
+            if dbl && matches!(source, Source::Embed3d) && chain.len() == 1 && nest::embed_3d(&store.0, chain[0]).is_some() {
+                tool.last_click = None;
+                tool.orbiting = Some(chain[0]);
+                set_selection(&mut sel, tool, vec![Reach { panel: view.panel.clone(), chain: chain.clone() }]);
+                break 'press;
+            }
             if dbl && sel.selected.contains(&chain[k]) && cx.values(&chain, k).is(Field::ENTER, "open") {
                 // Its context says entering opens it: the shell opens what
                 // it stands for (a timeline band, its transition).
@@ -3450,6 +3483,7 @@ pub fn select_tool_system(
         Gesture::Drive(d) => follow(&mut d.view),
         Gesture::Action { view, .. } => follow(view),
         Gesture::Stroke { view, .. } => follow(view),
+        Gesture::Orbit { view, .. } => follow(view),
         Gesture::Ends(e) => follow(&mut e.view),
         Gesture::Edit(m) => m.view_mut().is_some_and(follow),
         _ => false,
@@ -3666,6 +3700,20 @@ pub fn select_tool_system(
                         Err(why) => warn!("drag on {node}: {why}"),
                     }
                     *last = at;
+                }
+            }
+            Gesture::Orbit { embed, last, .. } => {
+                let d = pointer.screen - *last;
+                if d != Vec2::ZERO {
+                    *last = pointer.screen;
+                    let read = |f: &str| store.0.resolved(*embed, format!("orbit.{f}").parse().expect("declared leaf")).and_then(|v| v.as_f64()).filter(|x| x.is_finite());
+                    let yaw = read("yaw").unwrap_or(0.0) - d.x as f64 * 0.01;
+                    let pitch = (read("pitch").unwrap_or(crate::bevy_app::scene3d::DEFAULT_PITCH as f64) + d.y as f64 * 0.01).clamp(-1.5, 1.5);
+                    for (f, v) in [("yaw", yaw), ("pitch", pitch)] {
+                        if let Err(why) = store.0.preview_target(*embed, format!("orbit.{f}").parse().expect("declared leaf"), Value::Number(v)) {
+                            info!("{embed} cannot orbit: {why}");
+                        }
+                    }
                 }
             }
             Gesture::Stroke { view, model, action, points } => {
@@ -3919,6 +3967,7 @@ pub fn select_tool_system(
             Gesture::Marquee { .. } | Gesture::PathMarquee { .. } => tool.marquee = None,
             Gesture::Drive(d) => gestures.0.push(GestureRequest::Commit(d.label)),
             Gesture::Stroke { model, action, points, .. } => stroke_call(&mut store.0, model, &action, "end", &points, &mods, false),
+            Gesture::Orbit { .. } => gestures.0.push(GestureRequest::Commit("orbit".into())),
             Gesture::Action { label, .. } => gestures.0.push(GestureRequest::Commit(if label.is_empty() { "drag".into() } else { label })),
             Gesture::Ends(e) => gestures.0.push(GestureRequest::Commit(e.label)),
             // Dropped where it started: nothing to write.
@@ -5108,6 +5157,31 @@ pub fn navigate_views(
     {
         gestures.0.push(GestureRequest::Commit(name.clone()));
         *wheeling = None;
+    }
+    // The wheel over the entered 3D embed zooms its view (BL-6), committed once it rests.
+    if !taken
+        && scroll.delta != Vec2::ZERO
+        && !tool.pressing()
+        && let Some(embed) = tool.orbiting
+        && hits.embed_chain.as_slice() == [embed]
+        && store.0.tree().facets_of(embed).any(|f| f.kind() == iron_document::facet::FacetKind::Orbit)
+    {
+        let px = match scroll.unit {
+            bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y * 16.0,
+            bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y,
+        };
+        let leaf: iron_document::LeafPath = "orbit.zoom".parse().expect("declared leaf");
+        let zoom = store.0.resolved(embed, leaf).and_then(|v| v.as_f64()).filter(|x| x.is_finite() && *x > 0.0).unwrap_or(1.0);
+        if wheeling.is_none() {
+            store.0.begin_gesture(&[embed]);
+        }
+        match store.0.preview_target(embed, leaf, Value::Number((zoom * (-px as f64 * 0.002).exp()).clamp(0.05, 50.0))) {
+            Ok(()) => {
+                *wheeling = Some((now, "zoom".into()));
+                taken = true;
+            }
+            Err(why) => info!("{embed} cannot zoom: {why}"),
+        }
     }
     let under = if taken { None } else { under };
     // The timeline (timeline.md §6) navigates time on its axis, so text

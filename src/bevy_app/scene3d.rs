@@ -291,6 +291,8 @@ pub(crate) struct EmbedCam {
 
 /// The direction the derived default view looks from.
 const DEFAULT_VIEW_FROM: Vec3 = Vec3::new(0.0, 0.55, 0.85);
+/// `DEFAULT_VIEW_FROM`'s tilt, radians: an orbit starts there.
+pub(crate) const DEFAULT_PITCH: f32 = 0.5743;
 const DEFAULT_FOV: f32 = 0.8;
 /// The derived view's dead zone: content whose bounding sphere stays within
 /// this fraction of the framed one, in radius and in centre (relative to
@@ -433,8 +435,18 @@ pub(crate) fn sync_embed_cameras(
                 let (centre, radius) = shown;
                 let half_v = DEFAULT_FOV * 0.5;
                 let half_h = (half_v.tan() * aspect).atan();
-                let dist = radius / half_v.min(half_h).sin() * 1.1;
-                let posed = Transform::from_translation(centre + DEFAULT_VIEW_FROM.normalize() * dist).looking_at(centre, Vec3::Y);
+                // The embed's orbit (BL-6): a turn and tilt about the centre, and a zoom.
+                let orbit = |f: &str| format!("orbit.{f}").parse().ok().and_then(|p| store.0.resolved(view.embed, p)).and_then(|v| v.as_f64()).filter(|x| x.is_finite());
+                let from = match (orbit("yaw"), orbit("pitch")) {
+                    (None, None) => DEFAULT_VIEW_FROM.normalize(),
+                    (yaw, pitch) => {
+                        let (yaw, pitch) = (yaw.unwrap_or(0.0) as f32, pitch.unwrap_or(DEFAULT_PITCH as f64).clamp(-1.5, 1.5) as f32);
+                        Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos())
+                    }
+                };
+                let zoom = orbit("zoom").unwrap_or(1.0).clamp(0.05, 50.0) as f32;
+                let dist = radius / half_v.min(half_h).sin() * 1.1 / zoom;
+                let posed = Transform::from_translation(centre + from * dist).looking_at(centre, Vec3::Y);
                 if *transform != posed {
                     *transform = posed;
                 }

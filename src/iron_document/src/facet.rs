@@ -884,6 +884,17 @@ facets! {
     /// Absent: a derived default view framing all of its content.
     EmbedCamera / "embed_camera" => EmbedCamera { camera: Ref = Value::Ref(crate::id::NodeId::from_raw(0)) }
 
+    /// Where a 3D embed's derived view looks from (bitter-lesson BL-6): a
+    /// turn about the content's centre (`yaw`, radians about up), a tilt
+    /// above it (`pitch`), and `zoom` (2 is twice as close). NaN: the
+    /// default direction. Written by orbiting the entered embed, one undo
+    /// step a drag; leaves others may bind to share the view.
+    Orbit / "orbit" => Orbit {
+        yaw: Number = Value::Number(f64::NAN),
+        pitch: Number = Value::Number(f64::NAN),
+        zoom: Number = Value::Number(1.0),
+    }
+
     /// A manual bounding box for an embed, in the embedded composition's own
     /// space, as corners (names no other facet uses, so a bare `x` on
     /// an embed still means its position). Absent: the bounds of everything

@@ -138,12 +138,22 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<Handle> 
 }
 
 /// The leaf a code model's input `name` reads, for the scene group `scene`
-/// that draws it: the code model is what the group's `repeat.each` reads,
-/// and its `query.input` is `record(name: #leaf, …)`.
+/// that draws it.
 fn input_leaf(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId, name: &str) -> Option<Leaf> {
+    input_source(doc, reactive, model_of_scene(doc, reactive, scene)?, name)
+}
+
+/// The code model a scene group draws: what its `repeat.each` reads.
+pub fn model_of_scene(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId) -> Option<crate::id::NodeId> {
     let each = Leaf { node: scene, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()? };
     let each = reactive.expr_of(each).or_else(|| doc.leaf(each.node, each.path).and_then(|s| s.expr()))?;
-    let model = each.deps().into_iter().find(|d| d.path.facet == crate::facet::FacetKind::Query)?.node;
+    Some(each.deps().into_iter().find(|d| d.path.facet == crate::facet::FacetKind::Query)?.node)
+}
+
+/// The leaf a code model's input `name` reads: its `query.input` is
+/// `record(name: #leaf, …)`. None for an input computed from others (a code
+/// model's data), which no write can reach.
+pub fn input_source(doc: Tree<'_>, reactive: &Reactive, model: crate::id::NodeId, name: &str) -> Option<Leaf> {
     let input = Leaf { node: model, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Query, "input").ok()? };
     let input = reactive.expr_of(input).or_else(|| doc.leaf(input.node, input.path).and_then(|s| s.expr()))?;
     let Expr::Call(f, args) = input else { return None };
@@ -151,7 +161,7 @@ fn input_leaf(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId, name
         return None;
     }
     args.chunks(2).find_map(|p| match p {
-        [Expr::Lit(Value::Str(k)), Expr::Ref(l)] if k == name => Some(*l),
+        [Expr::Lit(Value::Str(k) | Value::Enum(k)), Expr::Ref(l)] if k == name => Some(*l),
         _ => None,
     })
 }

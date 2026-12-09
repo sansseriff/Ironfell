@@ -16,7 +16,7 @@
 import { normaliseScene, ui } from '../model/scene';
 import { write } from './answer_buffer';
 
-type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[] };
+type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
 type Batch = { batch: number; jobs: Job[] };
 
 const send = postMessage.bind(globalThis);
@@ -34,7 +34,8 @@ for (const name of ['setInterval', 'setTimeout', 'requestAnimationFrame']) {
 (globalThis as any).document = new Proxy({}, { get: steer('document', 'return scene items from run(); there is no DOM') });
 
 type Run = (inputs: unknown, ui: unknown, state: unknown) => unknown;
-type Model = { run: Run; state?: unknown; resetOn?: string[] };
+type Action = (args: unknown, inputs: unknown, state: unknown) => unknown;
+type Model = { run: Run; state?: unknown; resetOn?: string[]; actions?: Record<string, Action> };
 const compiled = new Map<string, Model>();
 
 function compile(source: string): Model {
@@ -52,6 +53,9 @@ function compile(source: string): Model {
   if (typeof model?.run !== 'function') throw new Error('a code model defines run(inputs, ui): function run(inputs, ui) { return { data, scene } }');
   if (model.resetOn !== undefined && !(Array.isArray(model.resetOn) && model.resetOn.every((k) => typeof k === 'string'))) {
     throw new Error("resetOn lists input names: defineModel({ state, resetOn: ['seed'], run })");
+  }
+  if (model.actions !== undefined && !(typeof model.actions === 'object' && model.actions && Object.values(model.actions).every((a) => typeof a === 'function'))) {
+    throw new Error('actions maps names to functions: defineModel({ actions: { paint(args, inputs, state) { … } }, run })');
   }
   if (compiled.size > 64) compiled.clear();
   compiled.set(source, model);
@@ -86,11 +90,6 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   const model = compile(job.source);
   const stateful = model.state !== undefined;
   const key = JSON.stringify(inputs);
-  if (!stateful) {
-    states.delete(job.node);
-    const hit = memo.get(job.node);
-    if (hit && hit.key === job.source + '\u0000' + key) return { ok: true, payload: hit.payload };
-  }
   let state: unknown;
   if (stateful) {
     const reset = JSON.stringify((model.resetOn ?? []).map((k) => inputs[k]));
@@ -101,6 +100,23 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
     }
     state = held.state;
   }
+  // An action (bitter-lesson BL-5) changes the model's state, and may set
+  // inputs (`set`), which the engine writes as one undo step; then the model
+  // runs again, so what it draws follows.
+  let writes: unknown;
+  if (job.action) {
+    const act = model.actions?.[job.action.name];
+    if (!act) throw new Error(`the model has no action ${JSON.stringify(job.action.name)}; it has ${Object.keys(model.actions ?? {}).join(', ') || 'none'} (defineModel({ actions: { ${job.action.name}(args, inputs, state) { … } }, run }))`);
+    const r = act(job.action.args, inputs, state) as { set?: unknown } | undefined;
+    if (!job.action.preview && r && typeof r === 'object' && r.set && typeof r.set === 'object') writes = JSON.parse(JSON.stringify(r.set));
+    memo.delete(job.node);
+  }
+  const extra = job.action ? { action: job.action.name, ...(writes ? { writes } : {}) } : {};
+  if (!stateful) {
+    states.delete(job.node);
+    const hit = memo.get(job.node);
+    if (hit && hit.key === job.source + '\u0000' + key) return { ok: true, payload: { ...(hit.payload as object), ...extra } };
+  }
   const result = model.run(inputs, ui, state) as { data?: unknown; scene?: unknown } | undefined;
   const data = result && typeof result === 'object' && ('data' in result || 'scene' in result) ? (result.data ?? {}) : (result ?? {});
   const { scene, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs));
@@ -108,7 +124,7 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   const payload = JSON.parse(JSON.stringify({ data, scene, ms: performance.now() - started, warnings }));
   if (stateful) memo.delete(job.node);
   else memo.set(job.node, { key: job.source + '\u0000' + key, payload });
-  return { ok: true, payload };
+  return { ok: true, payload: { ...payload, ...extra } };
 }
 
 /** The value at `path` in an upstream model's data. */

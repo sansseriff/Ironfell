@@ -97,6 +97,9 @@ pub struct QueryRequest {
     /// Input fields that are another code model's data in the same batch
     /// (`BL-4`): `{field, node, path}`.
     pub links: Vec<serde_json::Value>,
+    /// A call to one of the model's actions (`BL-5`): `{name, args, preview}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<serde_json::Value>,
 }
 
 #[derive(Resource, Default)]

@@ -695,6 +695,10 @@ enum Gesture {
     /// `drag`, reactivity.md §13): each move's writes are previewed, the
     /// release commits them as one step named `label`.
     Action { view: PanelView, node: NodeId, last: Point, label: String },
+    /// A stroke over a code model's scene item whose drag names an action
+    /// (`drag: { action }`, bitter-lesson BL-5): each move sends the new
+    /// point to the action, the release the whole path, with modifiers.
+    Stroke { view: PanelView, model: NodeId, action: String, points: Vec<[f64; 2]> },
     /// A trim by one of a node's `ends` (`affords.grips`): its own x and
     /// width, through their bindings (a timeline bar's clip start and
     /// duration, timeline.md §6).
@@ -772,6 +776,16 @@ enum Control {
     /// `affords.activate="edit"` (a `std:field`'s entry): a click types into
     /// `chain[..=upto]`'s last node.
     Edit { upto: usize },
+    /// A code model's scene item whose drag names an action: a stroke.
+    Stroke { model: NodeId, action: String },
+}
+
+/// Send a stroke's points to its code model's action (bitter-lesson BL-5).
+fn stroke_call(store: &mut iron_document::Store, model: NodeId, action: &str, phase: &str, points: &[[f64; 2]], mods: &dyn Fn(u8) -> bool, preview: bool) {
+    let args = serde_json::json!({ "phase": phase, "points": points, "shift": mods(MOD_SHIFT), "alt": mods(MOD_ALT), "meta": mods(MOD_META) });
+    if let Err(why) = store.call_action(model, action, args, preview) {
+        warn!("stroke on {model}: {why}");
+    }
 }
 
 fn control_at(geo: &Geo, view: &PanelView, chain: &[NodeId], k: usize, start: Point) -> Option<Control> {
@@ -781,6 +795,15 @@ fn control_at(geo: &Geo, view: &PanelView, chain: &[NodeId], k: usize, start: Po
         && ["click", "press", "release", "drag"].iter().any(|e| geo.store.handlers(node, e).is_some())
     {
         return Some(Control::Fire { node });
+    }
+    // A scene item that strokes: its repeat copy's record names the action.
+    if let Some(stroke) = chain.iter().rev().find_map(|&n| {
+        let item = geo.store.resolved(n, "item.value".parse().ok()?)?;
+        let action = item.field("drag")?.field("action")?.as_str()?.to_owned();
+        let scene = geo.doc().live(n)?.parent?;
+        Some(Control::Stroke { model: iron_document::handle::model_of_scene(geo.doc(), geo.store.reactive(), scene)?, action })
+    }) {
+        return Some(stroke);
     }
     let cx = geo.contexts();
     for j in (k..chain.len()).rev() {
@@ -885,7 +908,7 @@ impl SelectTool {
 
     /// Whether the selection is being dragged (moved, driven, reordered).
     pub(crate) fn dragging(&self) -> bool {
-        matches!(self.gesture, Gesture::Edit(_) | Gesture::Sequence(_) | Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. })
+        matches!(self.gesture, Gesture::Edit(_) | Gesture::Sequence(_) | Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Stroke { .. })
     }
 }
 
@@ -3221,6 +3244,13 @@ pub fn select_tool_system(
                         tool.gesture = Gesture::Press { panel: view.panel.clone(), start: pointer.screen, then: AfterPress::Fire { node } };
                         break 'press;
                     }
+                    Control::Stroke { model, action } => {
+                        let p = view.affine().inverse() * screen;
+                        let p = [(p.x * 100.0).round() / 100.0, (p.y * 100.0).round() / 100.0];
+                        stroke_call(&mut store.0, model, &action, "move", &[p], &mods, true);
+                        tool.gesture = Gesture::Stroke { view: view.clone(), model, action, points: vec![p] };
+                        break 'press;
+                    }
                     Control::Edit { upto } => {
                         // All its words selected, to type over (the text tool starts it).
                         set_selection(&mut sel, tool, vec![Reach { panel: view.panel.clone(), chain: chain[..=upto].to_vec() }]);
@@ -3419,6 +3449,7 @@ pub fn select_tool_system(
         Gesture::Sequence(q) => follow(&mut q.view),
         Gesture::Drive(d) => follow(&mut d.view),
         Gesture::Action { view, .. } => follow(view),
+        Gesture::Stroke { view, .. } => follow(view),
         Gesture::Ends(e) => follow(&mut e.view),
         Gesture::Edit(m) => m.view_mut().is_some_and(follow),
         _ => false,
@@ -3635,6 +3666,14 @@ pub fn select_tool_system(
                         Err(why) => warn!("drag on {node}: {why}"),
                     }
                     *last = at;
+                }
+            }
+            Gesture::Stroke { view, model, action, points } => {
+                let at = view.affine().inverse() * screen;
+                let p = [(at.x * 100.0).round() / 100.0, (at.y * 100.0).round() / 100.0];
+                if points.last() != Some(&p) {
+                    points.push(p);
+                    stroke_call(&mut store.0, *model, action, "move", &[p], &mods, true);
                 }
             }
             Gesture::Drive(d) => {
@@ -3879,6 +3918,7 @@ pub fn select_tool_system(
             }
             Gesture::Marquee { .. } | Gesture::PathMarquee { .. } => tool.marquee = None,
             Gesture::Drive(d) => gestures.0.push(GestureRequest::Commit(d.label)),
+            Gesture::Stroke { model, action, points, .. } => stroke_call(&mut store.0, model, &action, "end", &points, &mods, false),
             Gesture::Action { label, .. } => gestures.0.push(GestureRequest::Commit(if label.is_empty() { "drag".into() } else { label })),
             Gesture::Ends(e) => gestures.0.push(GestureRequest::Commit(e.label)),
             // Dropped where it started: nothing to write.

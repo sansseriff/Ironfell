@@ -44,6 +44,20 @@ pub struct Request {
     /// new answer for the field instead of the value sent, so a chain of
     /// code models runs in one round trip.
     pub links: Vec<Link>,
+    /// A call to one of the model's actions (bitter-lesson `BL-5`), run
+    /// before the model runs again on the same input.
+    pub action: Option<Action>,
+}
+
+/// A code model's action, called by a press or a stroke (`BL-5`): the host
+/// runs `actions[name](args, inputs, state)`, then the model, and answers
+/// with what it draws now and the inputs the action set (`writes`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub name: String,
+    pub args: serde_json::Value,
+    /// A stroke's move: what it sets is not written (its end is).
+    pub preview: bool,
 }
 
 /// `field` of a code model's input is `node`'s data, at `path` inside it.
@@ -190,7 +204,7 @@ impl Queries {
                 self.seq += 1;
                 st.pending = Some(self.seq);
                 st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new() });
+                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
             }
             st.waiting = st.pending.is_some() || (st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted(n));
             if st.waiting {
@@ -244,7 +258,15 @@ impl Queries {
         st.asked = st.seen.clone();
         st.waiting = true;
         self.waiting.insert(n);
-        Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new() })
+        Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new(), action: None })
+    }
+
+    /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
+    /// `None` when it has asked nothing yet.
+    pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
+        let mut r = self.ask_again(n)?;
+        r.action = Some(action);
+        Some(r)
     }
 
     /// The queries the next advance visits.
@@ -286,6 +308,15 @@ impl Queries {
             Err(e) => st.error = Some(e),
         }
         true
+    }
+
+    /// Show `why` as the query's error (an action's write was refused), its
+    /// value kept.
+    pub fn fail(&mut self, node: NodeId, why: String) {
+        if let Some(st) = self.states.get_mut(&node) {
+            st.error = Some(why);
+            self.dirty.insert(node);
+        }
     }
 
     /// The latencies recorded since the last take (see `lags`), and how many

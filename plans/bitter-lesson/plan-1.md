@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** `BL-5` in progress (idempotent creation, redlines and `std:field` done). Next: the rest of `BL-5`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). Next: `BL-6`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -669,6 +669,32 @@ interaction on kernel-drawn items, where a frame of lag shows.
     Tests: `library::typing_into_a_field_writes_the_param_it_shows` (number and text,
     one undo step); in the page, click, type 7.5, Enter: the param and a code model
     reading it follow, Cmd+Z restores. Not done: Tab to the next field.
+  - **Code-model actions and strokes, done 2026-12-09.** `defineModel({ actions: { name(args,
+    inputs, state) } })`: an action mutates the model's state and may return
+    `set: { input: value }`. A call is a query request with an `action`
+    (`Queries::act`, `Store::call_action`, sent with the queries); the worker runs the
+    action, then the model, and answers with what it draws and `writes`;
+    `motion::take_answer` (both answer paths) writes them through the inputs' sources
+    (`handle::input_source`, `Store::apply_action_writes`) as one transaction, or shows
+    why not as the model's error. Callers: the `on` facet's new `model`, `action`,
+    `args` (so `std:button` gained those inputs), and a scene item with
+    `drag: { action }`, which a press turns into a stroke (`select.rs`
+    `Gesture::Stroke`): each move sends its new point (`phase: 'move'`, a preview whose
+    `set` is ignored), the release all of them (`phase: 'end'`, its `set` one undo
+    step), with shift, alt and meta. The prompt says to call an action instead of
+    bumping a counter param. `emit`'s queue, never drained, is capped at 256.
+    Undo covers what actions write to inputs, not the model's state (painted spins stay
+    on undo; Quench's T goes back). Tests:
+    `library::a_button_calls_a_code_model_action_whose_writes_are_one_undo_step`; in the
+    page, an Ising-like lattice: a stroke paints 9 cells, a Shift-stroke clears 3,
+    Quench randomises and sets T 1.5, Cmd+Z puts T back.
+  - **Not built: event out ports** (`clicked`, `picked(series, i)`, `cursor_moved(x)`
+    as ports another node's handler listens to). Actions cover both red-team checks
+    (Task 4's Quench and paint) without a routing layer; a plot that reports a picked
+    point to a model is the first client that needs one. Staged as Plan 2 item 8 (§5).
+  - **Budget:** about +590 net for the item (idempotent creation 161, redlines 22,
+    field 94, actions and strokes about 310) against +400; over, accepted under the
+    user's budget rule.
 
 ### BL-6: Scene items for data-heavy and 3D work
 
@@ -819,3 +845,8 @@ immediately once `BL-8` exits:
 7. **Optional narrow TSX A/B test:** only if Round 2 (`BL-8`) shows genuine nesting
    friction with `ui.stack` / `ui.grid`, run a precompiled TSX vs. `ui.*` A/B on the
    exact same scene schema.
+8. **Event out ports (from `BL-5`):** `clicked`, `picked(series, i)`, `cursor_moved(x)` as
+   out ports of kind `event` that another node's `on` handler listens to, so a plot can
+   report a picked point to a code model's action. `BL-5` built the actions and their
+   callers (a button, a stroke) but no routing between components; the first client
+   that needs it (a plot pick driving a model) decides its shape.

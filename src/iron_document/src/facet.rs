@@ -530,10 +530,15 @@ facets! {
     /// only, so a click finds it in its own root (`EN-18`). The
     /// writes are its own `write` facet and its `set` children, all
     /// computed before any is applied; one firing is one undo step.
-    /// `emit` names an event for the host, queued when it fires.
+    /// `emit` names an event for the host, queued when it fires. `action`
+    /// names an action of the code model `model` to call with `args`
+    /// (bitter-lesson `BL-5`).
     On / "on" => On {
         event: Enum = Value::Enum("click".to_owned()) => ["click", "press", "release", "enter", "leave", "drag", "wheel"],
         emit: Str = Value::Str(String::new()),
+        model: Any = Value::Number(f64::NAN),
+        action: Str = Value::Str(String::new()),
+        args: Any = Value::Number(f64::NAN),
         // What a `drag` or `wheel` carries, published as it happens: how
         // far the pointer moved since the last event (document px), where
         // it is in the listening node's space, and the wheel (px).

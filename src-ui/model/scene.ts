@@ -17,8 +17,12 @@ export interface Interactive {
   name?: string;
   /** Anything to read back later (iron.query({ hasMeta })), e.g. { net: 'S3', row: 2 }. */
   meta?: Record<string, unknown>;
-  /** A native drag: Iron previews it live and commits one undo step on release. */
-  drag?: {
+  /** A native drag: Iron previews it live and commits one undo step on release.
+   *  Or a stroke, { action: 'paint' }: the pointer's path goes to the model's action
+   *  paint(args, inputs, state) as it moves, args { phase: 'move' | 'end', points: [x, y][]
+   *  (new ones on a move, all at the end), shift, alt, meta }; what the end's action
+   *  returns as set: { input: value } is one undo step. */
+  drag?: { action: string } | {
     axis?: 'x' | 'y' | 'xy';
     /** What the drag writes: ui.override('overrides', key, 'y') or ui.input('pitch'). */
     drives: DragTarget | { x: DragTarget; y: DragTarget };
@@ -293,7 +297,11 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       rec.fill = fade(rec.fill, op); rec.stroke = fade(rec.stroke, op); rec.tcolor = fade(rec.tcolor, op);
       if (it.meta !== undefined) rec.meta = it.meta;
       if (it.name) (rec as any).name = it.name;
-      if (it.drag) {
+      if (it.drag && 'action' in it.drag) {
+        // A stroke: the pointer's path goes to the model's action (BL-5), not to a value.
+        rec.drag = { action: it.drag.action };
+        rec.inert = false;
+      } else if (it.drag) {
         const g = it.drag;
         const axis = g.axis ?? (g.drives && 'x' in (g.drives as object) && 'y' in (g.drives as object) ? 'xy' : 'y');
         const both = axis === 'xy';

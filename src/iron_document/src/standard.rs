@@ -29,8 +29,8 @@ pub struct Entry {
 pub const ENTRIES: &[Entry] = &[
     Entry { key: "slider", name: "Slider", about: "a level the person drags between min and max; out: value (level × unit)",
         example: "const gap = tx.place('std:slider', page, { x: 40, y: 60, w: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, readout: true, suffix: ' px' } });\n// a code model reads it: inputs: { gap: gap.out('value') }" },
-    Entry { key: "button", name: "Button", about: "a press that sets, toggles or steps one value (target's prop), one undo step",
-        example: "tx.place('std:button', page, { x: 40, y: 100, inputs: { label: 'Reset drags', target: overrides, to: '{}' } });\ntx.place('std:button', page, { x: 170, y: 100, inputs: { label: 'Next', target: n, verb: 'step', by: 1 } });" },
+    Entry { key: "button", name: "Button", about: "a press that sets, toggles or steps one value (target's prop), and/or calls a code model's action; one undo step",
+        example: "tx.place('std:button', page, { x: 40, y: 100, inputs: { label: 'Reset drags', target: overrides, to: '{}' } });\ntx.place('std:button', page, { x: 170, y: 100, inputs: { label: 'Next', target: n, verb: 'step', by: 1 } });\ntx.place('std:button', page, { x: 300, y: 100, inputs: { label: 'Quench', model: sim, action: 'quench' } });" },
     Entry { key: "clock", name: "Clock", about: "seconds since placed, advancing while playing; pressing it plays or pauses; out: seconds",
         example: "const clock = tx.place('std:clock', page, { x: 40, y: 140, inputs: { playing: true } });\n// animate a code model: inputs: { t: clock.out('seconds') }" },
     Entry { key: "field", name: "Field", about: "a value the person types: a click types into it, Enter commits (one undo step) through what value is bound to",

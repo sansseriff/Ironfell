@@ -168,3 +168,36 @@ fn typing_into_a_field_writes_the_param_it_shows() {
     store.set_through_handle(g, content, Value::Str("N-SF11".into()), "type", Actor::Human, 0).unwrap();
     assert_eq!(num(&store, a["$w"], "let.value"), Value::Str("N-SF11".into()));
 }
+
+/// Code-model actions (bitter-lesson `BL-5`): a button calls one, the call
+/// goes out with the model's input, and what the action sets is written to
+/// the inputs' sources as one undo step.
+#[test]
+fn a_button_calls_a_code_model_action_whose_writes_are_one_undo_step() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$t", "props": { "name": "T", "value": 2.5 } },
+        { "op": "create", "type": "code_model", "in": c.to_string(), "id": "$m", "props": { "name": "sim", "model": "code:js", "initial": { "bind": "record(scene: list())" },
+          "source": "defineModel({ state: () => ({}), actions: { quench() { return { set: { T: 1.5 } } } }, run(i) { return { data: { t: i.T } } } })",
+          "input": { "bind": "record(T: $t.let.value)" } } },
+        { "op": "place", "def": "std:button", "in": c.to_string(), "id": "$b", "props": { "name": "q", "x": 0, "y": 0, "label": "Quench", "model": { "bind": "$m.node" }, "action": "quench" } },
+    ]));
+    crate::kernels::settle(&mut store);
+    let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(store.take_action_requests().is_empty());
+    store.fire_at(a["$b"], "click", Actor::Human, 0).unwrap();
+    let calls = store.take_action_requests();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let call = &calls[0];
+    assert_eq!((call.node, call.action.as_ref().map(|x| (x.name.as_str(), x.preview))), (a["$m"], Some(("quench", false))));
+    // The host's answer: what the action set, written through the input.
+    assert!(store.resolve_query(call.node, call.seq, Ok(Value::record("record", Vec::<(&str, Value)>::new()))));
+    store.apply_action_writes(a["$m"], &json!({ "T": 1.5 }), "quench", Actor::Human, 0).unwrap().expect("a write");
+    assert_eq!(num(&store, a["$t"], "let.value"), Value::Number(1.5));
+    store.undo(0).unwrap();
+    assert_eq!(num(&store, a["$t"], "let.value"), Value::Number(2.5), "one undo step");
+    // An input no write reaches is refused, by name.
+    let why = store.apply_action_writes(a["$m"], &json!({ "nope": 1 }), "quench", Actor::Human, 0).unwrap_err();
+    assert!(why.contains("set nope"), "{why}");
+}

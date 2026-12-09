@@ -64,7 +64,11 @@ fn send(events: &crate::host_events::HostEvents, due: Vec<iron_document::query::
     if due.is_empty() {
         return;
     }
-    let requests = due.into_iter().map(|r| crate::host_events::QueryRequest { node: r.node.to_string(), seq: r.seq, model: r.model, source: r.source, input: iron_document::query::to_plain(&r.input), links: r.links.iter().map(|l| serde_json::json!({"field": l.field, "node": l.node.to_string(), "path": l.path})).collect() }).collect();
+    let requests = due.into_iter().map(|r| crate::host_events::QueryRequest {
+        node: r.node.to_string(), seq: r.seq, model: r.model, source: r.source, input: iron_document::query::to_plain(&r.input),
+        links: r.links.iter().map(|l| serde_json::json!({"field": l.field, "node": l.node.to_string(), "path": l.path})).collect(),
+        action: r.action.map(|a| serde_json::json!({"name": a.name, "args": a.args, "preview": a.preview})),
+    }).collect();
     let event = crate::host_events::EngineEvent::Queries { requests };
     // Send early (bitter-lesson BL-11 step 3): in the browser the requests
     // leave now, not after the frame, so the code worker computes while the
@@ -76,6 +80,23 @@ fn send(events: &crate::host_events::HostEvents, due: Vec<iron_document::query::
     }
     #[cfg(not(target_arch = "wasm32"))]
     events.push(event);
+}
+
+/// A code model's answer, resolved: its value, and what an action it ran
+/// set (`writes`, bitter-lesson BL-5), applied as one undo step. Whether
+/// the answer was the one waited for.
+pub fn take_answer(store: &mut iron_document::Store, node: NodeId, seq: u64, ok: bool, mut payload: serde_json::Value) -> bool {
+    let writes = payload.as_object_mut().and_then(|p| p.remove("writes"));
+    let action = payload.as_object_mut().and_then(|p| p.remove("action")).and_then(|a| a.as_str().map(str::to_owned));
+    let result = if ok { Ok(iron_document::query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
+    let taken = store.resolve_query(node, seq, result);
+    if taken && let Some(writes) = writes {
+        let label = action.unwrap_or_else(|| "action".to_owned());
+        if let Err(why) = store.apply_action_writes(node, &writes, &label, iron_document::Actor::Human, 0) {
+            store.fail_query(node, why);
+        }
+    }
+    taken
 }
 
 /// Collect late (bitter-lesson BL-11 step 3): the code models' answers that
@@ -97,8 +118,7 @@ fn collect(store: &mut iron_document::Store) -> bool {
         let mut taken = false;
         for (node, seq, ok, payload) in answers {
             let Ok(node) = node.parse::<NodeId>() else { continue };
-            let result = if ok { Ok(iron_document::query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
-            taken |= store.resolve_query(node, seq, result);
+            taken |= take_answer(store, node, seq, ok, payload);
         }
         taken
     }
@@ -119,7 +139,8 @@ pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Re
         return;
     }
     let now = time.elapsed_secs_f64();
-    let (due, mut published) = store.bypass_change_detection().0.ask_queries(now);
+    let (mut due, mut published) = store.bypass_change_detection().0.ask_queries(now);
+    due.extend(store.bypass_change_detection().0.take_action_requests());
     send(&events, due);
     if collect(&mut store.bypass_change_detection().0) {
         let (due, more) = store.bypass_change_detection().0.ask_queries(now);

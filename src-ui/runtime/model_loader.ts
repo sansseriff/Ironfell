@@ -14,7 +14,7 @@
 
 import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, type Answer } from './answer_buffer';
 
-export type QueryRequest = { node: string; seq: number; model: string; source?: string; input: unknown; links?: { field: string; node: string; path: string[] }[] };
+export type QueryRequest = { node: string; seq: number; model: string; source?: string; input: unknown; links?: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
 
 /** How long a Model may take before the query fails. */
 const TIMEOUT_MS = 60_000;
@@ -171,7 +171,7 @@ class CodeRunner {
     const id = ++this.next;
     for (const j of jobs) this.newest.set(j.node, id);
     this.batches.set(id, [...jobs]);
-    this.spawn().postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [] })) });
+    this.spawn().postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
   }
 
   dispose() {

@@ -1,6 +1,7 @@
 <!-- std:button: a press that writes one value, as one undo step: sets
      target's prop (a param's let.value by default) to `to`, toggles it, or
-     steps it by `by`. An unwired button does nothing. -->
+     steps it by `by`; and/or calls the code model `model`'s action `action`
+     with `args` (bitter-lesson BL-5). An unwired button does nothing. -->
 <definition name="button">
   <port_spec id="$label" name="label" kind="value" dir="in" datatype="text" show="pin" group="Button" signal="Button"/>
   <port_spec id="$target" name="target" kind="value" dir="in" datatype="node | auto" show="pin" group="Action" signal="NaN"/>
@@ -8,11 +9,15 @@
   <port_spec id="$verb" name="verb" kind="value" dir="in" datatype="choice(set|toggle|step)" show="auto" group="Action" signal="set"/>
   <port_spec id="$to" name="to" kind="value" dir="in" datatype="any" show="auto" group="Action" signal="0"/>
   <port_spec id="$by" name="by" kind="value" dir="in" datatype="number" show="settings" group="Action" signal="1"/>
+  <port_spec id="$model" name="model" kind="value" dir="in" datatype="node | auto" show="auto" group="Action" signal="NaN"/>
+  <port_spec id="$action" name="action" kind="value" dir="in" datatype="text" show="auto" group="Action" signal=""/>
+  <port_spec id="$args" name="args" kind="value" dir="in" datatype="any" show="settings" group="Action" signal="NaN"/>
   <template id="$T" notation="free" size.w="120" size.h="30">
     <rect name="button" x="0" y="0" w="{= $T.size.w}" h="{= $T.size.h}" corners.tl="6" corners.tr="6" corners.br="6" corners.bl="6"
       fill.color="@surface" stroke.color="@axis" stroke.width="1"/>
     <text name="label" x="0" y="{= $T.size.h / 2 - 9}" size.w="{= $T.size.w}" size.h="18" text.sizing="fixed" font.align="center"
       content="{= $label}" font.size="14" font.weight="500" fill.color="@ink"/>
-    <on name="press" event="click" write.target="{= isnan($target) ? #0 : $target}" write.prop="{= $prop}" write.verb="{= $verb}" write.to="{= $to}" write.by="{= $by}"/>
+    <on name="press" event="click" write.target="{= isnan($target) ? #0 : $target}" write.prop="{= $prop}" write.verb="{= $verb}" write.to="{= $to}" write.by="{= $by}"
+      model="{= $model}" action="{= $action}" args="{= $args}"/>
   </template>
 </definition>

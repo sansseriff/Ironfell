@@ -679,8 +679,11 @@ pub struct StoreCore {
     /// initial value (reactivity.md §5.1): published over the constant,
     /// never saved, dropped with their node.
     session_state: BTreeMap<Leaf, Value>,
-    /// Events actions emitted for the host (`take_emitted`).
+    /// Events actions emitted for the host (`take_emitted`); the newest
+    /// `EMITTED_KEPT`, as no host drains them yet.
     emitted: Vec<(NodeId, String)>,
+    /// Calls to code models' actions not yet sent (`take_action_requests`, `BL-5`).
+    action_requests: Vec<query::Request>,
     /// Repeats that asked for more items than `repeat.max` allows.
     /// Repeats whose inputs read their own items' layout, so that they did
     /// not come to rest (decision D6), as of the last `resolve_physics`.
@@ -853,6 +856,7 @@ impl StoreCore {
             item_shown: self.item_shown.clone(),
             session_state: self.session_state.clone(),
             emitted: Vec::new(),
+            action_requests: Vec::new(),
             truncated: self.truncated.clone(),
             feedback: self.feedback.clone(),
             pending: Changes::default(),
@@ -1027,6 +1031,7 @@ impl StoreCore {
             glide_nodes: BTreeMap::new(),
             session_state: BTreeMap::new(),
             emitted: Vec::new(),
+            action_requests: Vec::new(),
             truncated: Vec::new(),
             feedback: Vec::new(),
             pending: Changes::default(),
@@ -2788,6 +2793,7 @@ impl StoreCore {
     /// history. `Ok(None)` when nothing listens or nothing changes the
     /// document.
     pub fn fire_at(&mut self, listens: NodeId, event: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
+        self.call_listeners(listens, event)?;
         let Some((writes, session, label, emits)) = self.action_writes(listens, event)? else { return Ok(None) };
         let mut ops: Vec<Op> = Vec::new();
         for (leaf, value) in writes {
@@ -2807,7 +2813,7 @@ impl StoreCore {
         for (leaf, value) in session {
             self.set_state(leaf, value)?;
         }
-        self.emitted.extend(emits);
+        self.emit(emits);
         Ok(applied)
     }
 
@@ -2837,8 +2843,72 @@ impl StoreCore {
         for (leaf, value) in session {
             self.set_state(leaf, value)?;
         }
-        self.emitted.extend(emits);
+        self.emit(emits);
         Ok(Some(label.unwrap_or_else(|| event.to_owned())))
+    }
+
+    fn emit(&mut self, emits: Vec<(NodeId, String)>) {
+        const EMITTED_KEPT: usize = 256;
+        self.emitted.extend(emits);
+        let over = self.emitted.len().saturating_sub(EMITTED_KEPT);
+        self.emitted.drain(..over);
+    }
+
+    /// The code-model actions the `on` nodes listening on `listens` for
+    /// `event` name (`model`, `action`, `args`), called (bitter-lesson `BL-5`).
+    fn call_listeners(&mut self, listens: NodeId, event: &str) -> Result<(), String> {
+        let Some((_, ons)) = self.handlers(listens, event) else { return Ok(()) };
+        let doc = Tree::of(&self.docs);
+        let on = |n: NodeId, f: &str| self.reactive.read(doc, Leaf { node: n, path: LeafPath::new(facet::FacetKind::On, f).expect("declared leaf") });
+        let calls: Vec<(NodeId, String, serde_json::Value)> = ons
+            .into_iter()
+            .filter_map(|n| {
+                let name = on(n, "action").and_then(|v| v.as_str().map(str::to_owned)).filter(|a| !a.is_empty())?;
+                let Some(Value::Ref(model)) = on(n, "model") else { return None };
+                Some((model, name, on(n, "args").map_or(serde_json::Value::Null, |v| query::to_plain(&v))))
+            })
+            .collect();
+        for (model, name, args) in calls {
+            self.call_action(model, &name, args, false)?;
+        }
+        Ok(())
+    }
+
+    /// Call code model `model`'s action `name` with `args` (bitter-lesson
+    /// `BL-5`): the request goes out with the next queries
+    /// (`take_action_requests`); the answer brings what the model draws
+    /// after it, and the inputs it set, applied by `apply_action_writes`.
+    /// `preview`: a stroke's move, whose writes are not applied.
+    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
+        let request = self.queries.act(model, query::Action { name: name.to_owned(), args, preview }).ok_or_else(|| format!("{model} is not a code model that has run yet"))?;
+        self.action_requests.push(request);
+        Ok(())
+    }
+
+    /// The action calls made since the last take, to send to the host.
+    pub fn take_action_requests(&mut self) -> Vec<query::Request> {
+        std::mem::take(&mut self.action_requests)
+    }
+
+    /// What an action set (`{input: value}`), written to the leaves those
+    /// inputs read (a param, a slider's level, overrides), through their
+    /// handles, as one transaction: one undo step (bitter-lesson `BL-5`).
+    pub fn apply_action_writes(&mut self, model: NodeId, writes: &serde_json::Value, label: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
+        let Some(fields) = writes.as_object().filter(|f| !f.is_empty()) else { return Ok(None) };
+        let doc = Tree::of(&self.docs);
+        let mut ops = Vec::new();
+        for (name, v) in fields {
+            let source = handle::input_source(doc, &self.reactive, model, name)
+                .ok_or_else(|| format!("{label}: set {name}, which is not an input read from a param, slider or overrides"))?;
+            let (leaf, value) = handle::resolve_target(doc, &self.reactive, source, query::from_plain(v))?;
+            if self.reactive.read(doc, leaf).as_ref() != Some(&value) {
+                ops.push(Op::Set { id: leaf.node, path: leaf.path, slot: Slot::Const(value) });
+            }
+        }
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        self.apply(TransactionInput { label: label.to_owned(), actor, ts, idempotency_key: None, ops, exact: false }).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
     }
 
     /// Where `node` or something above it listens for `event`.
@@ -3592,6 +3662,12 @@ impl StoreCore {
     /// `advance_queries`.
     pub fn resolve_query(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
         self.queries.resolve(node, seq, result)
+    }
+
+    /// Show `why` as query `node`'s error, its value kept (an action's write
+    /// was refused).
+    pub fn fail_query(&mut self, node: NodeId, why: String) {
+        self.queries.fail(node, why);
     }
 
     /// The queries with a request unanswered or still to send.

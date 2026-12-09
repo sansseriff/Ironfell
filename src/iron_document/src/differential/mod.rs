@@ -431,6 +431,22 @@ impl Store {
         self.call("ask_queries", |s| s.ask_queries(now))
     }
 
+    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
+        self.call("call_action", |s| s.call_action(model, name, args.clone(), preview))
+    }
+
+    pub fn take_action_requests(&mut self) -> Vec<query::Request> {
+        self.call("take_action_requests", |s| s.take_action_requests())
+    }
+
+    pub fn apply_action_writes(&mut self, model: NodeId, writes: &serde_json::Value, label: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
+        self.call("apply_action_writes", |s| s.apply_action_writes(model, writes, label, actor, ts))
+    }
+
+    pub fn fail_query(&mut self, node: NodeId, why: String) {
+        self.call("fail_query", |s| s.fail_query(node, why.clone()))
+    }
+
     pub fn take_query_lags(&mut self) -> Vec<(NodeId, u64)> {
         self.call("take_query_lags", |s| s.take_query_lags())
     }

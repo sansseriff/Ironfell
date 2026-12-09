@@ -2808,8 +2808,7 @@ const INSPECTOR_OPTIONAL: &[&str] = &["fill", "stroke", "corners", "arc", "shado
 pub fn query_result(app: &mut WorkerApp, node: String, seq: u64, ok: bool, payload: serde_json::Value) -> Result<String, String> {
     let node = node.parse::<iron_document::NodeId>().map_err(|e| e.to_string())?;
     let mut store = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>().ok_or("document bridge not installed")?;
-    let result = if ok { Ok(iron_document::query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
-    let taken = store.bypass_change_detection().0.resolve_query(node, seq, result);
+    let taken = crate::document_bridge::motion::take_answer(&mut store.bypass_change_detection().0, node, seq, ok, payload);
     // An answer is published at the next frame: an idle engine must run one
     // (bitter-lesson BL-11), or it shows only when something else wakes it.
     if taken && let Some(mut active) = app.world_mut().get_resource_mut::<ActivityControl>() {

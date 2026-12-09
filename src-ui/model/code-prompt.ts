@@ -119,6 +119,12 @@ interface Tx {
 // simulation stepped by a clock input), declare it instead of using globals:
 //   defineModel({ state: () => ({ pos: [] }), resetOn: ['seed'], run(inputs, ui, state) { ... } })
 // state is yours to mutate; it starts fresh when the source or an input in resetOn changes.
+// Actions: what a press or a stroke does to the model, called with the inputs and state as they are:
+//   defineModel({ state, actions: { quench(args, inputs, state) { randomize(state); return { set: { T: 1.5 } } } }, run })
+// An action mutates state and may return set: { inputName: value } (an input read from a param, slider or
+// overrides), written as one undo step; then run reruns. Call one from a std:button
+// (inputs: { model: m, action: 'quench' }) or a stroke over a scene item (drag: { action: 'paint' }).
+// Never bump a counter param to signal a model: call an action.
 // scene: keyed items, drawn natively by Iron, in composition px (3D: mesh3d only):
 
 type SceneItem =
@@ -139,7 +145,10 @@ interface Paint { fill?: string; stroke?: string; strokeWidth?: number; dash?: s
 interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
   inert?: boolean;                  // default: items without a drag let presses through to what is under them; false makes one selectable
-  drag?: {                          // a native drag: live preview, snaps, one undo step on release
+  drag?: { action: string }         // a stroke (painting): action(args, inputs, state) gets args { phase: 'move' (the new
+                                    // points [x, y][] as the pointer moves) | 'end' (all of them), points, shift, alt, meta };
+                                    // the end's set is one undo step
+    | {                             // a native drag: live preview, snaps, one undo step on release
     axis?: 'x' | 'y' | 'xy';
     drives: DragTarget | { x: DragTarget; y: DragTarget };  // what the drag writes
     value?: number | { x: number; y: number };  // the driven field's current value (default: the item's px position)

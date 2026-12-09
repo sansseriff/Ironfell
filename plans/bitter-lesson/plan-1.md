@@ -710,6 +710,34 @@ interaction on kernel-drawn items, where a frame of lag shows.
     style).
 - **Item cap.** Raised for raster and instanced items only.
 - **Budget:** +450 net lines.
+- **Implementation notes (surveyed 2026-12-09):**
+  - **Order:** typed paths and the `mesh3d` opacity bug first (small), then the raster
+    item, then `polyline3`, glass, the orbit camera, the cap.
+  - **Typed arrays do not survive the worker:** `code_model_worker.ts` sends
+    `JSON.parse(JSON.stringify(…))`, which makes a `Float32Array` `{"0": …}`, a record
+    in Rust. `normaliseScene` must `Array.from` them; a plain number array becomes a
+    `Value::Series` (`query::from_plain`).
+  - **A Series on `path.d` draws nothing, silently:** `graph.rs` `as_leaf_kind` turns a
+    string into `Geometry` and passes anything else through. One arm there (interleaved
+    x, y → polyline, as `series.rs` `points`/`polygon` build) gives typed paths; and
+    `scene.ts` `bounds()` reads `d` as text.
+  - **Bug: `mesh3d` `opacity` is never applied** (`scene.ts` fades `fill` by the group's
+    opacity only; the 3D template binds no `op`). Alpha in `fill.color` already blends
+    (`materialize.rs` `assign_mesh_materials`); no transmission or roughness yet.
+  - **Raster:** a new node type (registry, facet, `materialize.rs` type lists and
+    `Shape2d`, `nest.rs` `draw_shape`, `geom.rs` `local_bounds`, `render.rs` `node()`);
+    its `Image` made like `materialize.rs` `uv_debug_texture` (`Rgba8UnormSrgb`, or the
+    hybrid renderer's convert pass shifts colours), published in a resource keyed by node
+    as `EmbedImages` is, drawn with `DrawCmd::Texture`. The sampler is hard-coded linear
+    (`hybrid.rs`): a heatmap needs nearest. Hit test: `contains_local` on the box; the
+    cell is `floor(local / cell)` (no sub-node payload in `Hit2D`). Every repeat copy
+    instantiates every template child, so rasters get their own repeat group in
+    `createCodeModel`, not a child of each item's.
+  - **3D lines:** none exist; gizmos do not mark embed cameras dirty. A `LineStrip` mesh on
+    a `Doc3d` entity does (1 px wide on WebGPU).
+  - **Orbit camera:** none; embeds copy a camera node's pose (`embed_camera`) or
+    auto-frame. Reuse the plot's pattern (view lets written by `on` drag and wheel,
+    `plot.xml`), with a camera node bound to yaw, pitch and distance lets.
 
 ### BL-7: Formula versus code, written down and enforced
 

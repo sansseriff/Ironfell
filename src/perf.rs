@@ -57,6 +57,10 @@ pub enum Phase {
     /// traces, accumulators, queries, presence and the playhead, and the
     /// gate that pauses hidden compositions. Every frame.
     Advance,
+    /// `motion::collect` (bitter-lesson BL-11 step 3): waiting inside the
+    /// frame for code models' answers, and taking them. Only frames with a
+    /// code model's request out.
+    KernelWait,
     /// One whole frame on the worker (`WorkerApp::frame`), main world and,
     /// when it renders, extraction and rendering. CPU only: the GPU's share
     /// shows in frames per second.
@@ -67,7 +71,7 @@ pub enum Phase {
 }
 
 impl Phase {
-    const ALL: [Phase; 17] = [
+    const ALL: [Phase; 18] = [
         Phase::Sync,
         Phase::GestureReconcile,
         Phase::DisplayList,
@@ -83,6 +87,7 @@ impl Phase {
         Phase::Produce,
         Phase::Action,
         Phase::Advance,
+        Phase::KernelWait,
         Phase::Frame,
         Phase::ChangedFrame,
     ];
@@ -104,6 +109,7 @@ impl Phase {
             Phase::Produce => "produce",
             Phase::Action => "action",
             Phase::Advance => "advance",
+            Phase::KernelWait => "kernel_wait",
             Phase::Frame => "frame",
             Phase::ChangedFrame => "changed_frame",
         }

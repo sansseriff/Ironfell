@@ -11,6 +11,14 @@ import type { UiEvent, UiRequest } from './protocol';
 import { installWasmEvents } from './wasm_events';
 
 type BrowserMode = 'main' | 'worker';
+
+/**
+ * How far into a tick the engine may wait for code models' answers, so
+ * they are drawn in the frame that asked (bitter-lesson BL-11 step 3). A
+ * fast kernel answers in a millisecond or two; the cap keeps a slow one
+ * from making the tick miss its vsync (it is then drawn the next frame).
+ */
+const KERNEL_WAIT_MS = 8;
 type Canvas = HTMLCanvasElement | OffscreenCanvas;
 
 export class BrowserRuntime {
@@ -31,13 +39,16 @@ export class BrowserRuntime {
     families => this.emit({ ty: 'fontsLoaded', families }),
   );
 
+  /** When the running tick started (`performance.now()`), for the kernel wait's deadline. */
+  private tickStart = -Infinity;
   private models = new ModelLoader((node, seq, ok, payload) => {
     if (this.disposed || this.appHandle === 0n) return;
     this.engine.document_call(this.appHandle, 'query_result', JSON.stringify([node, seq, ok, payload]));
   });
 
   constructor(private readonly mode: BrowserMode) {
-    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), requests => this.models.request(requests));
+    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), requests => this.models.request(requests),
+      () => this.models.collect(this.tickStart + KERNEL_WAIT_MS));
   }
 
   async postMessage(data: UiRequest, _transfer?: Transferable[]): Promise<void> {
@@ -288,6 +299,7 @@ export class BrowserRuntime {
   private tick(timestamp: number, input = false): void {
     try {
       const start = performance.now();
+      this.tickStart = start;
       this.hold?.begin();
       if (this.tickBusy > 0) while (performance.now() < start + this.tickBusy) { /* a heavier tick */ }
       if (this.mode === 'worker') {

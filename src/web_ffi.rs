@@ -17,6 +17,12 @@ extern "C" {
     /// Any other event, as its JSON (`ty` names it): the host posts it on.
     #[wasm_bindgen(js_namespace = rustBridge)]
     pub(crate) fn send_event_from_worker(event: String);
+
+    /// The code models' answers ready now, waiting up to the frame's budget
+    /// for the ones still out (bitter-lesson BL-11 step 3), as JSON
+    /// `[[node, seq, ok, payload], ...]`. Must not call back into the engine.
+    #[wasm_bindgen(js_namespace = rustBridge)]
+    pub(crate) fn collect_queries() -> String;
 }
 
 #[wasm_bindgen]

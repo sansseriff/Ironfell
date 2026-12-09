@@ -1,0 +1,80 @@
+/**
+ * The code worker's answers, written into shared memory (bitter-lesson BL-11
+ * step 3) so the engine worker can wait for them inside a frame: a blocked
+ * worker cannot receive messages, but it can `Atomics.wait` on this buffer.
+ *
+ * Layout: Int32 [0] lock (0 free, 1 held), [1] bytes used, [2] a counter
+ * bumped and notified on each write; then the records, each a u32 length
+ * and that many bytes of UTF-8 JSON. The code worker appends; the engine
+ * worker drains (reads every record and empties the area). An answer that
+ * does not fit goes as a normal message instead.
+ */
+const LOCK = 0, USED = 1, COUNT = 2;
+const HEADER = 16;
+export const ANSWER_BYTES = 4 << 20;
+
+export type Answer = { batch: number; result: { node: string; ok: boolean; payload: unknown } };
+
+function lock(h: Int32Array) {
+  while (Atomics.compareExchange(h, LOCK, 0, 1) !== 0) { /* the other side holds it for a copy */ }
+}
+function unlock(h: Int32Array) {
+  Atomics.store(h, LOCK, 0);
+}
+
+/** Whether this thread may block on the buffer: a worker, cross-origin isolated. */
+export function canWait(): boolean {
+  return typeof SharedArrayBuffer !== 'undefined'
+    && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true
+    && typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== 'undefined';
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** The code worker's side: append `answer`; false if it does not fit. */
+export function write(buffer: SharedArrayBuffer, answer: Answer): boolean {
+  const h = new Int32Array(buffer, 0, 3);
+  // Encoded apart: `encodeInto` refuses a shared view in some browsers.
+  const bytes = encoder.encode(JSON.stringify(answer));
+  lock(h);
+  const used = h[USED];
+  const fits = HEADER + used + 4 + bytes.length <= buffer.byteLength;
+  if (fits) {
+    new DataView(buffer).setUint32(HEADER + used, bytes.length, true);
+    new Uint8Array(buffer, HEADER + used + 4, bytes.length).set(bytes);
+    h[USED] = used + 4 + bytes.length;
+  }
+  unlock(h);
+  if (fits) {
+    Atomics.add(h, COUNT, 1);
+    Atomics.notify(h, COUNT);
+  }
+  return fits;
+}
+
+/** The engine worker's side: every answer written so far, in order. */
+export function drain(buffer: SharedArrayBuffer): Answer[] {
+  const h = new Int32Array(buffer, 0, 3);
+  lock(h);
+  const used = h[USED];
+  // Copied out: `TextDecoder` refuses a shared view in some browsers.
+  const copy = used ? new Uint8Array(buffer, HEADER, used).slice() : null;
+  h[USED] = 0;
+  unlock(h);
+  const out: Answer[] = [];
+  if (!copy) return out;
+  const view = new DataView(copy.buffer);
+  for (let at = 0; at < copy.length;) {
+    const n = view.getUint32(at, true);
+    out.push(JSON.parse(decoder.decode(copy.subarray(at + 4, at + 4 + n))));
+    at += 4 + n;
+  }
+  return out;
+}
+
+/** The write counter, to wait on: `Atomics.wait(counter(b), 2, seen, ms)`. */
+export function counter(buffer: SharedArrayBuffer): Int32Array {
+  return new Int32Array(buffer, 0, 3);
+}
+export const COUNTER_INDEX = COUNT;

@@ -2,7 +2,8 @@
  * The web host's Model service (plans/specs/reactivity.md §8, tier 1 of
  * plans/specs/model-interop.md): the engine asks (`EngineEvent` `queries`),
  * and this carries each request out and answers with the `query_result`
- * command. Nothing waits on it: the query shows `pending` until then.
+ * command. Nothing waits on it: the query shows `pending` until then (code
+ * models' answers may also be collected inside the frame, `CodeRunner.collect`).
  *
  * A Model is a URL. The request is a POST of the query's input as JSON; the
  * answer is the response's JSON, whatever its shape (an array of numbers
@@ -10,6 +11,8 @@
  * aborts the one in flight. Runs where the engine runs (the worker), so
  * Model data never crosses the UI thread.
  */
+
+import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, type Answer } from './answer_buffer';
 
 export type QueryRequest = { node: string; seq: number; model: string; source?: string; input: unknown; links?: { field: string; node: string; path: string[] }[] };
 
@@ -26,9 +29,15 @@ const CODE_TIMEOUT_MS = 250;
  * finishes; a newer batch for a node supersedes an older one. A model that
  * overruns is stopped by replacing the worker: it alone fails, named, and
  * the models still waiting are sent again to the new worker.
+ *
+ * Where the engine worker may block (`canWait`), the answers come through a
+ * shared buffer (`answer_buffer.ts`, `BL-11` step 3), so the engine can
+ * `collect` them inside the frame that asked; a message pokes it to drain
+ * them between frames.
  */
 class CodeRunner {
   private worker: Worker | null = null;
+  private shared: SharedArrayBuffer | null = null;
   private next = 0;
   /** Each batch's jobs not answered yet, in order. */
   private batches = new Map<number, QueryRequest[]>();
@@ -37,27 +46,29 @@ class CodeRunner {
   /** The job running now, and its deadline. */
   private running: { batch: number; node: string } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** While `collect` runs: the answers it hands back, instead of `answer`. */
+  private sink: [string, number, boolean, unknown][] | null = null;
 
   constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void) {}
 
   private spawn(): Worker {
     if (this.worker) return this.worker;
     const w = new Worker(new URL('./code_model_worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<{ batch: number; started?: string; result?: { node: string; ok: boolean; payload: unknown } }>) => {
+    // A new buffer per worker: one stopped mid-write may hold the old one's lock.
+    this.shared = canWait() ? new SharedArrayBuffer(ANSWER_BYTES) : null;
+    if (this.shared) w.postMessage({ shared: this.shared });
+    w.onmessage = (e: MessageEvent<{ batch: number; started?: string; poke?: true; result?: Answer['result'] }>) => {
       const { batch, started, result } = e.data;
-      this.stopTimer();
       if (started !== undefined) {
+        // Already answered through the buffer: it has finished.
+        if (!this.batches.get(batch)?.some((j) => j.node === started)) return;
+        this.stopTimer();
         this.running = { batch, node: started };
         this.timer = setTimeout(() => this.overrun(), CODE_TIMEOUT_MS);
         return;
       }
-      this.running = null;
-      const jobs = this.batches.get(batch);
-      const i = jobs?.findIndex((j) => j.node === result!.node) ?? -1;
-      if (!jobs || i < 0) return;
-      const [job] = jobs.splice(i, 1);
-      if (!jobs.length) this.batches.delete(batch);
-      this.deliver(batch, job, result!.ok, result!.payload);
+      this.drain();
+      if (result) this.take(batch, result);
     };
     w.onerror = (e) => {
       e.preventDefault();
@@ -67,13 +78,64 @@ class CodeRunner {
     return w;
   }
 
+  private drain() {
+    if (this.shared) for (const a of drain(this.shared)) this.take(a.batch, a.result);
+  }
+
+  /** A job's answer, once: later copies and superseded batches are dropped. */
+  private take(batch: number, result: Answer['result']) {
+    const jobs = this.batches.get(batch);
+    const i = jobs?.findIndex((j) => j.node === result.node) ?? -1;
+    if (!jobs || i < 0) return;
+    if (this.running?.batch === batch && this.running.node === result.node) {
+      this.stopTimer();
+      this.running = null;
+    }
+    const [job] = jobs.splice(i, 1);
+    if (!jobs.length) this.batches.delete(batch);
+    this.deliver(batch, job, result.ok, result.payload);
+  }
+
   private stopTimer() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
 
   private deliver(batch: number, job: QueryRequest, ok: boolean, payload: unknown) {
-    if (this.newest.get(job.node) === batch) this.answer(job.node, job.seq, ok, payload);
+    if (this.newest.get(job.node) !== batch) return;
+    if (this.sink) this.sink.push([job.node, job.seq, ok, payload]);
+    else this.answer(job.node, job.seq, ok, payload);
+  }
+
+  /** Jobs whose answer is still wanted. */
+  private waiting(): boolean {
+    for (const [id, jobs] of this.batches) for (const j of jobs) if (this.newest.get(j.node) === id) return true;
+    return false;
+  }
+
+  /**
+   * The answers ready now, waiting until `until` (`performance.now()` ms)
+   * for the rest (`BL-11` step 3). Returns `[node, seq, ok, payload]` for
+   * the engine to resolve itself: it is mid-frame, so nothing here calls it.
+   */
+  collect(until: number): [string, number, boolean, unknown][] {
+    const out: [string, number, boolean, unknown][] = [];
+    if (!this.shared) return out;
+    const count = counter(this.shared);
+    this.sink = out;
+    try {
+      for (;;) {
+        const seen = Atomics.load(count, COUNTER_INDEX);
+        this.drain();
+        if (!this.waiting()) break;
+        const left = until - performance.now();
+        if (left <= 0) break;
+        Atomics.wait(count, COUNTER_INDEX, seen, left);
+      }
+    } finally {
+      this.sink = null;
+    }
+    return out;
   }
 
   private overrun() {
@@ -86,8 +148,10 @@ class CodeRunner {
    *  rest still waiting go to the new worker, in order. */
   private restart(failed: (job: QueryRequest) => string | null) {
     this.stopTimer();
+    this.drain();
     this.worker?.terminate();
     this.worker = null;
+    this.shared = null;
     const again: QueryRequest[] = [];
     for (const [id, jobs] of this.batches) {
       for (const job of jobs) {
@@ -115,6 +179,7 @@ class CodeRunner {
     this.batches.clear();
     this.worker?.terminate();
     this.worker = null;
+    this.shared = null;
   }
 }
 
@@ -124,6 +189,11 @@ export class ModelLoader {
 
   constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void) {
     this.code = new CodeRunner(answer);
+  }
+
+  /** The code models' answers for the engine's frame (`CodeRunner.collect`). */
+  collect(until: number): [string, number, boolean, unknown][] {
+    return this.code.collect(until);
   }
 
   request(requests: QueryRequest[]) {

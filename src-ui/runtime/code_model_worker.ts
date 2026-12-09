@@ -14,6 +14,7 @@
  * input named in `resetOn` changes.
  */
 import { normaliseScene, ui } from '../model/scene';
+import { write } from './answer_buffer';
 
 type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[] };
 type Batch = { batch: number; jobs: Job[] };
@@ -117,7 +118,11 @@ function at(data: unknown, path: string[]): unknown {
   return v;
 }
 
-self.onmessage = (e: MessageEvent<Batch>) => {
+/** Where answers go first, when the engine can wait for them (`BL-11` step 3). */
+let shared: SharedArrayBuffer | null = null;
+
+self.onmessage = (e: MessageEvent<Batch | { shared: SharedArrayBuffer }>) => {
+  if ('shared' in e.data) { shared = e.data.shared; return; }
   const { batch, jobs } = e.data;
   /** The data of each model that ran in this batch, for the links downstream. */
   const fresh = new Map<string, unknown>();
@@ -134,6 +139,8 @@ self.onmessage = (e: MessageEvent<Batch>) => {
       const message = error instanceof Error ? `${error.name}: ${error.message}${error.stack ? `\n${error.stack.split('\n').slice(1, 3).join('\n')}` : ''}` : String(error);
       result = { node: job.node, ok: false, payload: message };
     }
-    send({ batch, result });
+    // Through the buffer when it fits (a message pokes the engine to drain it), else as a message.
+    if (shared && write(shared, { batch, result })) send({ batch, poke: true });
+    else send({ batch, result });
   }
 };

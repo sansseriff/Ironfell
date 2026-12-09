@@ -803,9 +803,14 @@ The demo has no problems: `cargo test -p iron_document --target aarch64-apple-da
 (about 40 s; `URL=` for another server) builds a chain of code models, a `std:slider` and
 a `std:plot` on the open page, changes inputs through the engine and by a mouse drag, and
 prints a histogram per model of frames from the input's change to its answer being drawn
-(the engine counts it, `query_lags`), plus how many requests were made in the input's own
-frame after the tools. Expected today: `1 frame` for every model on both paths, and every
-drag request asked after the tools (step 3 of BL-11 aims for `0 frames`).
+(the engine counts it, `query_lags`), how many requests were made in the input's own
+frame after the tools, and the `kernel_wait` perf phase (time the engine waited inside
+frames for answers) against whole frames. Expected (2026-12-09, worker mode): `0 frames`
+for every model on both paths, all 82 drag requests asked after the tools, `kernel wait`
+p50 about 0.1 ms for `tx` and 0.3 ms for `drag` (a max of 8 ms in `setup` is the first
+run compiling, at the cap). With `URL=…&runtime=main`: `1 frame` and no wait (the main
+thread cannot block). Two page errors are old and expected: `ERR_CONNECTION_REFUSED`
+and `Engine message failed theme … engine is not attached`.
 
 Tests that place a `std:plot` run its JS kernel (`std/plot.js`) through `bun`
 (`tests/run-kernels.ts`, called by `tests/kernels.rs` `settle`), so `bun` must be on

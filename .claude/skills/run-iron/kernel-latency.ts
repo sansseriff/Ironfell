@@ -53,8 +53,17 @@ try {
     // Asked after the tools, in the frame the input changed (a drag's).
     console.log(`${phase.padEnd(5)} asked in the input's own frame, after the tools: ${late} request(s)`);
   };
+  // What waiting for answers inside the frame costs (BL-11 step 3): the
+  // engine's \`kernel_wait\` phase, against its whole frames, since the last reset.
+  const timings = async (phase: string) => {
+    const t = (await h.eval(`return await window.__iron.call('timings', [true])`)) as any;
+    const p = t.phases ?? t;
+    const f = (x: any) => `n=${x.n} p50 ${x.p50} p95 ${x.p95} max ${x.max} ms`;
+    console.log(`${phase.padEnd(5)} kernel wait ${f(p.kernel_wait)}; frame ${f(p.frame)}`);
+  };
   await Bun.sleep(800);
   const first = await take();
+  await timings("setup");
   if (process.env.DEBUG) console.log("ids", ids, "first", first);
 
   // tx: set the param at random points in the frame.
@@ -66,6 +75,7 @@ try {
   const txLags = await take();
   if (process.env.DEBUG) console.log("tx raw", txLags);
   report("tx", txLags);
+  await timings("tx");
 
   // drag: the slider's track, in the viewer (the composition at 1:1 from its corner).
   const r = (await h.eval(`return JSON.parse(JSON.stringify(document.querySelector('[data-panel-id="viewer"]').getBoundingClientRect()))`)) as any;
@@ -75,6 +85,7 @@ try {
   await h.mouse([{ t: "up" }, { t: "wait", ms: 400 }]);
   if (process.env.SHOT) await h.shot(process.env.SHOT);
   report("drag", await take());
+  await timings("drag");
   if (h.errors.length) console.log("page errors:", h.errors.slice(0, 5));
 } finally {
   await h.browser.close();

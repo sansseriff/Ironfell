@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–2 built 2026-12-08.** Next: `BL-11` step 3;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). Next: `BL-3` follow-up 1;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -564,6 +564,39 @@ interaction on kernel-drawn items, where a frame of lag shows.
     drag; a two-model chain; the plot kernel): 1 frame, 30/30 and 41/41, and every drag
     request made in the drag's own frame. Native routing shares the fix; not measured
     in the native app.
+- **Step 3 done 2026-12-09.**
+  - **Send early:** in the browser `motion::send` hands the requests to the host at
+    once (`send_event_from_worker`), from `advance` in PreUpdate or from the
+    after-the-tools pass, instead of queueing them for the end-of-frame flush. Native
+    still queues them (`HostEvents`).
+  - **Collect late:** `motion::ask_queries` (PostUpdate, before `GestureSystems`'
+    sync) then calls `rustBridge.collect_queries()` when a query is pending: the
+    engine worker drains the code worker's answers from a shared buffer
+    (`answer_buffer.ts`: a lock, length-prefixed JSON records, a counter to
+    `Atomics.wait` on), waiting until 8 ms into the tick (`KERNEL_WAIT_MS` in
+    `browser_runtime.ts`), and returns them as JSON; Rust resolves them
+    (`resolve_query`) and publishes (`Store::ask_queries` again) before the sync, so
+    they are drawn this frame. JS never calls back into the engine mid-frame.
+  - **Between frames** the code worker posts a `poke` per answer written, and the
+    engine worker drains on it and answers through `query_result` as before; an
+    answer too big for the 4 MB area goes as the message itself. A `started` message
+    for a job already answered through the buffer is ignored, so the overrun timer
+    is never armed for a finished job. Each new code worker gets a new buffer (a
+    stopped one may hold the lock).
+  - **Main-thread mode** (`?runtime=main`, where `Atomics.wait` throws) has no buffer:
+    steps 1–2's single frame.
+  - **Measured** (`kernel-latency.ts`, which now also prints the new `kernel_wait`
+    perf phase): worker mode, **0 frames** for every model on both paths (tx A, B
+    30/30; drag C and the plot kernel 41/41). The wait costs p50 0.08 ms / max 0.16
+    ms per frame for engine-call changes (the request left in PreUpdate, so the
+    answer is usually there by the collect point) and p50 0.32 ms / max 0.47 ms for
+    drags (asked just before it, so the whole round trip including the plot kernel).
+    Only a first run, which compiles the source, reached the 8 ms cap. Frames p50
+    1.9–2.6 ms. `?runtime=main`: 1 frame, no wait. An endless-loop model beside a
+    normal one: it fails with the overrun message, the other answers.
+  - **Budget:** step 3 +243 net (runtime ~+150, the rest comments, the harness's
+    timing readout, docs), so `BL-11` is about +513 against +400. Over; accepted
+    under the user's budget rule (status line).
 
 ### BL-5: Interaction from the red team
 
@@ -662,7 +695,7 @@ interaction on kernel-drawn items, where a frame of lag shows.
    showed, before `BL-5` builds interaction on kernel-drawn items.
 4. **Then, one at a time** (revised 2026-12-09; these were "in parallel", but items are
    built one at a time):
-   1. `BL-11` step 3 (step 4 is staged for Plan 2, §5 item 4).
+   1. ~~`BL-11` step 3~~ (done 2026-12-09; step 4 is staged for Plan 2, §5 item 4).
    2. `BL-3` follow-up 1: one bad input blanks the plot (a bug in shipped work).
    3. `BL-5`.
    4. `BL-6`.

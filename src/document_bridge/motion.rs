@@ -65,19 +65,67 @@ fn send(events: &crate::host_events::HostEvents, due: Vec<iron_document::query::
         return;
     }
     let requests = due.into_iter().map(|r| crate::host_events::QueryRequest { node: r.node.to_string(), seq: r.seq, model: r.model, source: r.source, input: iron_document::query::to_plain(&r.input), links: r.links.iter().map(|l| serde_json::json!({"field": l.field, "node": l.node.to_string(), "path": l.path})).collect() }).collect();
-    events.push(crate::host_events::EngineEvent::Queries { requests });
+    let event = crate::host_events::EngineEvent::Queries { requests };
+    // Send early (bitter-lesson BL-11 step 3): in the browser the requests
+    // leave now, not after the frame, so the code worker computes while the
+    // engine goes on with the frame; `collect` picks the answers up.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = events;
+        crate::web_ffi::send_event_from_worker(serde_json::to_string(&event).expect("engine event is serializable"));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    events.push(event);
+}
+
+/// Collect late (bitter-lesson BL-11 step 3): the code models' answers that
+/// arrived since the requests went out, waiting for the rest as long as the
+/// frame's budget allows (the browser's engine worker blocks on a shared
+/// buffer the code worker writes; the host decides how long). What it
+/// returns is resolved here and published before the gesture's document sync,
+/// so it is drawn this frame. A late answer comes the usual way
+/// (`query_result`) and is drawn the next. Native: nothing to collect yet
+/// (Plan 2 item 4).
+fn collect(store: &mut iron_document::Store) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if store.pending_queries().is_empty() {
+            return false;
+        }
+        let _t = crate::perf::span(crate::perf::Phase::KernelWait);
+        let answers: Vec<(String, u64, bool, serde_json::Value)> = serde_json::from_str(&crate::web_ffi::collect_queries()).unwrap_or_default();
+        let mut taken = false;
+        for (node, seq, ok, payload) in answers {
+            let Ok(node) = node.parse::<NodeId>() else { continue };
+            let result = if ok { Ok(iron_document::query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
+            taken |= store.resolve_query(node, seq, result);
+        }
+        taken
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = store;
+        false
+    }
 }
 
 /// The queries again, after the tools (bitter-lesson BL-11): a drag is
 /// written in PostUpdate, after `advance`, so without this a code model
-/// reading it is asked a frame later than the drag is drawn. Runs before the
-/// gesture's document sync, so what it publishes is drawn this frame.
+/// reading it is asked a frame later than the drag is drawn. Then the
+/// answers are collected (`collect`). Runs before the gesture's document
+/// sync, so what it publishes is drawn this frame.
 pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<crate::host_events::HostEvents>) {
     if !store.0.motion_enabled() {
         return;
     }
-    let (due, published) = store.bypass_change_detection().0.ask_queries(time.elapsed_secs_f64());
+    let now = time.elapsed_secs_f64();
+    let (due, mut published) = store.bypass_change_detection().0.ask_queries(now);
     send(&events, due);
+    if collect(&mut store.bypass_change_detection().0) {
+        let (due, more) = store.bypass_change_detection().0.ask_queries(now);
+        send(&events, due);
+        published |= more;
+    }
     if published {
         store.set_changed();
     }

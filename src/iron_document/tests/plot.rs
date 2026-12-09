@@ -362,3 +362,19 @@ fn a_hidden_plot_s_transition_holds_part_way() {
         assert!(close, "{wall} s, {local} s on the page's clock: {:?} against {:?}", pose(&store), pose(&reference));
     }
 }
+
+/// BL-3 follow-up 1: one bad input does not blank the plot. A cursor in
+/// another unit than xs fails `y_at_cursor`, which says why; the kernel
+/// still gets the rest and draws the curve, without the cursor.
+#[test]
+fn a_cursor_in_the_wrong_unit_loses_only_the_cursor() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"xs="{= series(1, 2, 3)}" ys="{= series(1, 4, 9)}" cursor="{= 2 m}""#);
+    let errs = errors(&store, e, u);
+    assert!(errs.iter().any(|m| m.contains("interp: x is m")), "the failure shows on the port: {errs:#?}");
+    assert_eq!(anchors(&store, series_1(&store, u)), 3, "the curve is still drawn");
+    assert_eq!(text(&store, part(&store, u, "cursor value")), "");
+    // Fixing the cursor brings it back.
+    let fixed = place(&mut store, r#"xs="{= series(1, 2, 3)}" ys="{= series(1, 4, 9)}" cursor="2""#);
+    assert_eq!(text(&store, part(&store, fixed.1, "cursor value")), "4");
+}

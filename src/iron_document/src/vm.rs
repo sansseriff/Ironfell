@@ -77,6 +77,10 @@ enum Op {
     GetCapField { dst: u16, cap: u16, field: &'static str },
     MakeRecord { dst: u16, shape: u16, base: u16 },
     MakeClosure { dst: u16, func: u16 },
+    /// `iferror(value, fallback)`: run `func` (the value, compiled as a
+    /// function of nothing) into `dst` and jump to `end`; on any error, go on
+    /// to the fallback's code, which writes `dst`.
+    Try { dst: u16, func: u16, end: u32 },
     Jump { target: u32 },
     JumpIfFalse { cond: u16, target: u32 },
     CallMath1 { func: Math1, dst: u16, a: u16 },
@@ -551,6 +555,24 @@ impl Compiler {
     }
 
     fn compile_call(&mut self, name: &str, args: &[Expr], dst: u16) -> Result<(), EvalError> {
+        if name == "iferror" {
+            if args.len() != 2 {
+                return Err(EvalError::Arity { func: "iferror".to_owned(), expected: 2, got: args.len() });
+            }
+            // The value as a closure, so its errors (a failed read included)
+            // stop at the `Try` instead of the whole formula.
+            let saved = self.cur().next_reg;
+            self.compile_into(&Expr::Lambda(Vec::new(), Box::new(args[0].clone())), dst)?;
+            let Some(Op::MakeClosure { func, .. }) = self.cur().code.pop() else { unreachable!("a lambda compiles to MakeClosure") };
+            let at = self.cur().code.len();
+            self.cur().code.push(Op::Try { dst, func, end: 0 });
+            self.cur().next_reg = saved;
+            self.compile_into(&args[1], dst)?;
+            self.cur().next_reg = saved;
+            let end = as_u32(self.cur().code.len(), "instructions")?;
+            self.cur().code[at] = Op::Try { dst, func, end };
+            return Ok(());
+        }
         if name == "record"
             && args.len() % 2 == 0
             && args.chunks(2).all(|p| matches!(&p[0], Expr::Lit(Value::Str(_) | Value::Enum(_))))
@@ -734,6 +756,24 @@ impl<'a> Vm<'a> {
         (self.read)(leaf).ok_or(EvalError::Unresolved(leaf))
     }
 
+    fn make_closure(&mut self, program: &Arc<Program>, func: u16, captures: &[Value], base: usize) -> Result<Value, EvalError> {
+        let proto = &program.funcs[func as usize];
+        let mut cap_vals = Vec::with_capacity(proto.captures.len());
+        for c in proto.captures.iter() {
+            let v = match c.from {
+                CaptureFrom::Local(r) => self.regs[base + r as usize].clone(),
+                CaptureFrom::Capture(ci) => captures[ci as usize].clone(),
+                CaptureFrom::Leaf(li) => {
+                    let l = program.leaves[li as usize];
+                    (self.read)(l).ok_or(EvalError::Unresolved(l))?
+                }
+                CaptureFrom::Token(ti) => self.resolve_token(&program.tokens[ti as usize])?,
+            };
+            cap_vals.push(v);
+        }
+        Ok(Value::Fn(Arc::new(Closure { program: program.clone(), func, captures: cap_vals.into() })))
+    }
+
     fn exec_frame(&mut self, program: &Arc<Program>, func_idx: usize, captures: &[Value], base: usize) -> Result<Value, EvalError> {
         let code = &program.funcs[func_idx].code;
         let mut pc: usize = 0;
@@ -813,21 +853,19 @@ impl<'a> Vm<'a> {
                     self.regs[base + dst as usize] = Value::record_with_shape(rec_shape.clone(), vals);
                 }
                 Op::MakeClosure { dst, func } => {
-                    let proto = &program.funcs[func as usize];
-                    let mut cap_vals = Vec::with_capacity(proto.captures.len());
-                    for c in proto.captures.iter() {
-                        let v = match c.from {
-                            CaptureFrom::Local(r) => self.regs[base + r as usize].clone(),
-                            CaptureFrom::Capture(ci) => captures[ci as usize].clone(),
-                            CaptureFrom::Leaf(li) => {
-                                let l = program.leaves[li as usize];
-                                (self.read)(l).ok_or(EvalError::Unresolved(l))?
-                            }
-                            CaptureFrom::Token(ti) => self.resolve_token(&program.tokens[ti as usize])?,
-                        };
-                        cap_vals.push(v);
+                    let c = self.make_closure(program, func, captures, base)?;
+                    self.regs[base + dst as usize] = c;
+                }
+                Op::Try { dst, func, end } => {
+                    let r = self.make_closure(program, func, captures, base).and_then(|c| match &c {
+                        Value::Fn(c) => self.call_closure(c, &[]),
+                        _ => unreachable!("make_closure makes a function"),
+                    });
+                    if let Ok(v) = r {
+                        self.regs[base + dst as usize] = v;
+                        pc = end as usize;
+                        continue;
                     }
-                    self.regs[base + dst as usize] = Value::Fn(Arc::new(Closure { program: program.clone(), func, captures: cap_vals.into() }));
                 }
                 Op::Jump { target } => {
                     pc = target as usize;

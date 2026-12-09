@@ -403,3 +403,18 @@ fn geometry_list_and_work_edge_cases() {
     assert!(ev("with(e = fill(list(), 20000), map(range(0, 1, 300), i => flatten(e)))").unwrap_err().contains("too much work"));
     assert!(ev("with(s = range(0, 1, 20000), map(range(0, 1, 300), i => -s))").unwrap_err().contains("too much work"));
 }
+
+#[test]
+fn iferror_falls_back_on_any_failure_and_only_then() {
+    assert_eq!(num("iferror(1 + 2, 9)"), 3.0);
+    assert_eq!(num("iferror(1 m + 2 s, 9)"), 9.0);
+    assert_eq!(num("iferror(nope(1), 9)"), 9.0);
+    // A failed read: the leaf has no value.
+    let e = Expr::parse("iferror(#4.let.value * 2, -1) + 1").unwrap();
+    assert_eq!(e.eval(&|_| None).unwrap(), Value::Number(0.0));
+    assert_eq!(e.eval(&|_| Some(Value::Number(5.0))).unwrap(), Value::Number(11.0));
+    // Inside a function, and nested.
+    assert_eq!(num("sum(map(series(1, 2), x => iferror(x + 1 m, x * 10)))"), 30.0);
+    assert_eq!(num("iferror(iferror(1 m + 1 s, 2 m + 2 s), 7)"), 7.0);
+    assert!(ev("iferror(1)").is_err());
+}

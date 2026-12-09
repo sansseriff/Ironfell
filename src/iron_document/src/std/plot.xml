@@ -112,9 +112,11 @@
     <let id="$ly1" name="shown y hi" value="{= in_unit($y_hi, $y_unit)}"/>
     <let id="$shown" name="series shown" value="{= min($reveal, $ch_series)}"/>
 
-    <!-- The kernel: everything drawn inside the axes, as code. -->
+    <!-- The kernel: everything drawn inside the axes, as code. An extra that
+         fails (a cursor in another unit than xs, a bad mark) reaches it as
+         none, so it draws the rest; the failure shows on that port. -->
     <code_model id="$k" name="kernel" model="code:js" source="kernel:plot" debounce="0" initial="{= record(data: record())}"
-      input="{= record(xs: $px1, ys: $py1, series: $series, marks: $marks, lines: $lines, style: $style, color: $color, x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: $grid, cursor: $cursor, y_at: $y_at)}"/>
+      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0))}"/>
     <let id="$kd" name="drawn" value="{= kind($k) == 'record' ? get($k, 'data', record()) : record()}"/>
     <!-- What the kernel drew is for the view it was given; until it answers
          for this one, a transform carries it to the live view (a pan moves at

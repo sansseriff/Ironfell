@@ -151,7 +151,8 @@ ${p.standard}
   trim.end="{= ease('easy_ease', window(#p, 0.3, 0.6))}". Clip keys take the same
   names in easing.
   log10 ln exp, sinc(x) = sin(x)/x, sig(x, n) n significant
-  figures, isnan(x), kind(v), concat(s1, s2, …), unit_of(x), in_unit(x, 'nm').
+  figures, isnan(x), kind(v), concat(s1, s2, …), unit_of(x), in_unit(x, 'nm'),
+  iferror(value, fallback) (fallback when value fails, a failed input included).
   Functions & 1D solvers: x => body or (x, y) => body is a function value; map(s, f),
   sample(f, a, b, n), minimize(f, lo, hi[, n]) and maximize(f, lo, hi[, n]) (n-point coarse
   scan, default 17, then local golden-section refinement; return record(x, value)),

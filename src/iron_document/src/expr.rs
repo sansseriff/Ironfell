@@ -792,7 +792,7 @@ pub mod floor {
         "spectrum", "points", "polygon", "bezier", "along", "along_band", "blur", "isnan", "kind", "concat", "unit_of", "in_unit", "sig",
         "ease", "window", "list", "record", "get", "merge", "filter", "flat_map", "flatten", "fold", "min_by", "max_by", "argmin", "argmax", "any", "all", "find",
         "slice", "reverse", "sort_by", "zip", "enumerate", "unique", "fill", "cumsum", "diff", "dot", "integrate", "minimize", "maximize", "solve_root",
-        "grid", "dist_seg", "path_len", "path_at", "path_tangent", "deref",
+        "grid", "dist_seg", "path_len", "path_at", "path_tangent", "deref", "iferror",
     ];
 
     #[inline]

@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). Next: `BL-3` follow-up 1;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** Next: `BL-5`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -417,6 +417,18 @@ and XML than it adds.
      by `kernel-latency.ts`) leaves the plot empty where the old plot lost only its
      cursor. The shell should give the kernel what evaluates and report the rest on
      the port, not withhold everything.
+     **Done 2026-12-09.** A query whose input fails still asks nothing (on purpose: a
+     code model keeps its last answer rather than run on half its inputs); the shell
+     chooses instead, with a new formula function, `iferror(value, fallback)` (the VM
+     runs `value` as a function of nothing, so any error in it, a failed read
+     included, stops there; wiring, not an algorithm). `plot.xml` wraps the kernel's
+     extras (series, marks, lines, style, color, grid, cursor, `y_at`): one that fails
+     reaches the kernel as none, and its own port still shows the error. Test:
+     `plot::a_cursor_in_the_wrong_unit_loses_only_the_cursor` (fails on the old shell:
+     no series drawn). Found on the way: `like(xs)` accepts any unit when xs is plain
+     (deliberate, for function plots), so such a cursor draws its line at its SI
+     magnitude; only `y_at_cursor` (`interp`, strict) fails, so the line has no
+     value label.
   2. Log, symlog, time and categorical scales (the view's pan and zoom in the scale's
      space).
   3. Heatmap and image, on `BL-6`'s raster item.
@@ -696,7 +708,7 @@ interaction on kernel-drawn items, where a frame of lag shows.
 4. **Then, one at a time** (revised 2026-12-09; these were "in parallel", but items are
    built one at a time):
    1. ~~`BL-11` step 3~~ (done 2026-12-09; step 4 is staged for Plan 2, §5 item 4).
-   2. `BL-3` follow-up 1: one bad input blanks the plot (a bug in shipped work).
+   2. ~~`BL-3` follow-up 1: one bad input blanks the plot~~ (done 2026-12-09).
    3. `BL-5`.
    4. `BL-6`.
    5. `BL-3` follow-ups 2–5: scales, heatmap and image (on `BL-6`'s raster item),

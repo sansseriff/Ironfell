@@ -1,7 +1,9 @@
 <script lang="ts" module>
   export type Property = { mixed?: boolean; mixedColor?: boolean; mixedAlpha?: boolean; nodes?: string[]; leaf: string; field: string; kind: string | null; text: string | null; full?: string | null; bind: string | null; edit: string; via: string | null; why: string | null; options?: string[] | null; key?: "none" | "animated" | "on"; error?: string | null;
     /** A component input's declared type (types-and-units.md §3.1). */
-    datatype?: string | null; auto?: boolean; unit?: string | null; show?: string | null; group?: string | null };
+    datatype?: string | null; auto?: boolean; unit?: string | null; show?: string | null; group?: string | null;
+    /** A `list(record(…))` input's fields and items (ListField). */
+    list?: { fields: { name: string; datatype: string; options: string[] | null; optional: boolean }[]; items: Record<string, string>[] } | null };
 </script>
 
 <script lang="ts">

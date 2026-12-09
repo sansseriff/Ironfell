@@ -1989,6 +1989,13 @@ fn inspect_component(store: &iron_document::Store, id: iron_document::NodeId) ->
                 "unit": input_unit(store, entity, &input.ty),
                 "show": port_text(doc, input.spec, "show"),
                 "group": port_text(doc, input.spec, "group"),
+                // A list of records (BL-2): its fields and each item's, for a repeatable group.
+                "list": input.ty.list_fields().map(|fields| serde_json::json!({
+                    "fields": fields.iter().map(|f| serde_json::json!({"name": f.name, "datatype": f.ty.to_string(), "options": f.ty.options(), "optional": f.default.is_some()})).collect::<Vec<_>>(),
+                    "items": value.as_ref().and_then(|v| input.ty.check(v, &|_| None).ok()).and_then(|v| v.elements()).unwrap_or_default().iter()
+                        .map(|item| fields.iter().map(|f| (f.name.clone(), serde_json::Value::String(item.field(&f.name).map(|x| match x { iron_document::Value::Number(n) if n.is_nan() => "auto".to_owned(), iron_document::Value::Str(t) => t.clone(), x => x.edit_text() }).unwrap_or_default()))).collect::<serde_json::Map<_, _>>())
+                        .collect::<Vec<_>>(),
+                })),
             }))
         })
         .collect();
@@ -2314,6 +2321,31 @@ pub fn document_inspect_patch(app: &mut WorkerApp, node: String, patch: String) 
     let result = run();
     if let Some(mut activity) = app.world_mut().get_resource_mut::<ActivityControl>() { activity.remaining_frames = 10; }
     result.unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error})).to_string()
+}
+
+/// Edit one entity's `list(record(…))` argument (BL-2): add, remove, move
+/// or set one field of an item (`types::ListEdit`), checked against the
+/// port's type, as one undo step. A list written as a formula is edited as
+/// its formula instead.
+pub fn document_inspect_list(app: &mut WorkerApp, node: String, input: String, edit: String) -> String {
+    let mut run = || -> Result<(), String> {
+        let edit: iron_document::types::ListEdit = serde_json::from_str(&edit).map_err(|e| e.to_string())?;
+        let entity: iron_document::NodeId = node.parse().map_err(|_| format!("{node:?} is not a node"))?;
+        let mut store = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>().ok_or("no store")?;
+        let doc = store.0.tree();
+        let def = doc.get::<iron_document::facet::Instance>(entity).and_then(|i| i.def.constant()).and_then(|v| v.as_ref()).ok_or("not a component")?;
+        let spec = iron_document::definition::inputs_of(doc, def)?.into_iter().find(|i| i.name == input).ok_or_else(|| format!("no input {input}"))?;
+        let path: iron_document::LeafPath = format!("args.{input}").parse().map_err(|_| "bad input name")?;
+        let slot = doc.leaf(entity, path).ok_or_else(|| format!("no argument {input}"))?;
+        let current = slot.constant().cloned().ok_or("this list is a formula: edit the formula")?;
+        let next = spec.ty.edit_list(&current, &edit)?;
+        let op = iron_document::Op::Set { id: entity, path, slot: iron_document::Slot::Const(next) };
+        store.0.apply(iron_document::TransactionInput { label: format!("edit {input}"), actor: iron_document::Actor::Human, ts: crate::host_services::unix_millis(), idempotency_key: None, ops: vec![op], exact: false })
+            .map(|_| ()).map_err(|es| es.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+    };
+    let result = run();
+    if let Some(mut activity) = app.world_mut().get_resource_mut::<ActivityControl>() { activity.remaining_frames = 10; }
+    match result { Ok(()) => serde_json::json!({"ok": true}), Err(e) => serde_json::json!({"ok": false, "error": e}) }.to_string()
 }
 
 pub fn document_inspect_scrub(app: &mut WorkerApp, node: String, leaf: String, phase: String, token: u32, value: f64, options: Option<String>) -> String {

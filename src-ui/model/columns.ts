@@ -1,5 +1,5 @@
 /** Columns of numbers pasted from a spreadsheet or a CSV file, for a
- *  component's series inputs (std:plot's xs, ys, ys2, …).
+ *  component's series inputs (std:plot's xs and ys, then its `series` list).
  *
  *  Rows are lines; cells split on tabs, else commas or semicolons, else
  *  spaces. A first row with any non-numeric cell is a header, and a header
@@ -34,10 +34,18 @@ export function seriesText(values: number[], unit: string | null): string {
   return [...values.map((v) => (Number.isNaN(v) ? "NaN" : String(v))), ...(unit ? [unit] : [])].join(" ");
 }
 
+/** A column as a formula: `series(1 nm, 2 nm, 0 / 0 * 1 nm)`. */
+function seriesFormula(values: number[], unit: string | null): string {
+  const u = unit ? ` ${unit}` : "";
+  return `series(${values.map((v) => (Number.isNaN(v) ? (unit ? `0 / 0 * 1${u}` : "0 / 0") : `${v}${u}`)).join(", ")})`;
+}
+
 /** The edits that put `cols` into a component's inputs: columns in order
- *  into its series inputs (one column alone is y against its index), and
- *  headers into `x_label`/`y_label` where the component has them. */
-export function columnEdits(cols: Columns, inputs: { field: string; kind: string | null; text?: string | null }[]): Record<string, string> {
+ *  into its series inputs (one column alone is y against its index), the
+ *  columns left over into a list of series records (`list(record(ys: …))`,
+ *  std:plot's `series`), and headers into `x_label`/`y_label` where the
+ *  component has them. */
+export function columnEdits(cols: Columns, inputs: { field: string; kind: string | null; text?: string | null; datatype?: string | null }[]): Record<string, string> {
   const series = inputs.filter((i) => i.kind === "series").map((i) => i.field);
   const names = new Set(inputs.map((i) => i.field));
   const out: Record<string, string> = {};
@@ -50,6 +58,15 @@ export function columnEdits(cols: Columns, inputs: { field: string; kind: string
   // Series inputs past the pasted columns are emptied, so old data goes.
   const filled = new Set(inputs.filter((i) => i.kind === "series" && i.text && i.text !== "series()").map((i) => i.field));
   series.slice(lists.length).filter((s) => filled.has(s)).forEach((s) => (out[`args.${s}`] = "=series()"));
+  // More columns: one record each in the series list, labelled by its header.
+  const more = inputs.find((i) => /^list\(record\(ys:/.test(i.datatype ?? ""));
+  if (more) {
+    const rest = lists.slice(series.length).map((values, i) => {
+      const k = series.length + i;
+      return `record(ys: ${seriesFormula(values, units[k])}${headers[k] ? `, label: '${headers[k]!.replace(/'/g, "")}'` : ""})`;
+    });
+    if (rest.length || (more.text && more.text !== "[]" && more.text !== "list()")) out[`args.${more.field}`] = `=list(${rest.join(", ")})`;
+  }
   if (headers[0] && names.has("x_label")) out["args.x_label"] = headers[0];
   if (headers[1] && names.has("y_label")) out["args.y_label"] = headers[1];
   return out;

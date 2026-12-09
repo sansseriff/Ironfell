@@ -407,13 +407,24 @@ fn isnan(args: &[Value]) -> Result<Value, EvalError> {
     Ok(Value::Bool(v.as_quantity().is_some_and(|(x, _)| x.is_nan())))
 }
 
-/// `concat(a, b, …)`: series joined end to end; empty ones are skipped
-/// whatever their unit.
+/// `concat(a, b, …)`: series (or lists of numbers) joined end to end;
+/// empty ones are skipped whatever their unit.
 fn concat(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
     let mut data = Vec::new();
     let mut dim = None;
     let mut cost = 0usize;
     for a in args {
+        let packed;
+        let a = match a {
+            Value::List(items) => {
+                packed = crate::list::gather(items.to_vec(), true);
+                if !items.is_empty() && !matches!(packed, Value::Series { .. }) {
+                    return err("concat: a list joins only if it holds numbers of one unit");
+                }
+                if items.is_empty() { continue } else { &packed }
+            }
+            a => a,
+        };
         let (d, u) = series_of("concat", a)?;
         if d.is_empty() {
             continue;

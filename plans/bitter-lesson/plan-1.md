@@ -2,7 +2,10 @@
 
 **Status:** Drafted 2026-12-08; revised 2026-12-08 after two 3-member architecture
 council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08**
-(see its "Done" note); `BL-2` next. Crusade rules:
+and **`BL-2` built 2026-12-08** (see their "Done" notes); `BL-1` next, which also
+builds `std:button` and `std:clock` (moved from `BL-5`: `BL-1` deletes the helpers
+they replace, user decision 2026-12-08). Budget overages are accepted (user,
+2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
 
 **Branch & required reading (start here):**
@@ -260,6 +263,31 @@ Rust RPC surface before `BL-1`, `BL-5`, and `BL-9` build on top of it.
   `marks_x`, `marks_y`, `marks_label`, `hlines` and `vlines` ports; and their
   coercion lets in `plot.xml`.
 - **Budget:** +300 net lines.
+- **Done 2026-12-08, +~390 net lines without tests** (+437 with them).
+  - `types.rs`: `list(T)` and `record(field: T = default, …)` parse, print, check
+    (recursively; one value is a list of one; a left-out field takes its default;
+    an unknown or missing one is an error naming it), connect (`feeds`) and print as
+    TypeScript (`Type::typescript`, for `BL-1`'s generated APIs). `ListEdit` (add,
+    remove, move, set one field from text) edits a constant list and re-checks it.
+  - `std:plot`: `series: list(record(ys, color, style, label))`,
+    `marks: list(record(x: like(xs), y: like(ys), label, color))`,
+    `lines: list(record(axis, at, label, style))`, each drawn by one repeat. Deleted:
+    `ys2`, `ys3`, `color2`, `color3`, `style2`, `style3`, `marks_x`, `marks_y`,
+    `marks_label`, `marks_color`, `hlines`, `vlines`, their coercion lets and the two
+    copied series paths. Reference lines gained labels. `concat` takes a list of
+    numbers (the y range gathers the lists); `BL-3` deletes this XML anyway.
+  - The eight gallery pages that used the old ports moved to the lists (enzyme's
+    guides are now labelled); `manifest.ts`'s plot text and `columns.ts` (pasted
+    columns past `ys` go into `series`) follow.
+  - Inspector: `ListField.svelte`, a repeatable group with add, remove and reorder,
+    over a new `inspect_list` RPC (one undo step, checked against the port's type). A
+    list written as a formula stays a formula field.
+  - Schema 24: documents carry their own copy of the old plot.
+  - Over budget because of the inspector group and its RPC (~170 lines).
+  - Verified: `types::` unit tests, `plot::` (11, two new), the gallery's
+    no-binding-errors test, plain and differential suites, `smoke.txt`,
+    `plot-view.txt`, and in the app: list ports drawn, `inspect_list` edits and a
+    refused colour, the inspector's rows, the enzyme page captured.
 
 ### BL-3: The plot as shell plus kernel (pilot of component kernels)
 

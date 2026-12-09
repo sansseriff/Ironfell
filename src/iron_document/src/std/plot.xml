@@ -1,4 +1,4 @@
-<!-- std:plot (plans/specs/plot.md §4): up to three series against x, or a
+<!-- std:plot (plans/specs/plot.md §4): series against x, or a
      function sampled at the plot's width, in a box of its own that reflows
      when resized. Built only from nodes and floor functions: inputs and
      outputs are ports, shared values are lets, every mark is a path drawn
@@ -11,8 +11,6 @@
     signal="0.0 0.25 0.5 0.75 1.0 1.25 1.5 1.75 2.0 2.25 2.5 2.75 3.0 3.25 3.5 3.75 4.0 4.25 4.5 4.75 5.0 5.25 5.5 5.75 6.0 6.25 6.5 6.75 7.0 7.25 7.5 7.75 8.0 8.25 8.5 8.75 9.0 9.25 9.5 9.75 10.0"/>
   <port_spec id="$ys" name="ys" kind="value" dir="in" datatype="series" show="pin" group="Data"
     signal="0.0 0.30373591260877675 0.5475953047966606 0.7124096172476398 0.788894718781072 0.7776569899337605 0.6881902831541621 0.5370620712754023 0.34555090329079907 0.13702829322499951 -0.06562366632424375 -0.24229903733410313 -0.3774540710718614 -0.46125806855163254 -0.49005215726951645 -0.4661350628109074 -0.396961765299273 -0.2938926258101869 -0.1706633139044982 -0.04175812844547702 0.07913822100255291 0.18045996544934179 0.2537380045860618 0.29416882164488245 0.300755475970278 0.2760470183514113 0.22554111629762041 0.15684285391136576 0.07868868735408886 -5.208380586692441e-05 -0.07129436884343508 -0.12848710257942791 -0.1671352816122037 -0.18506266374769423 -0.1824130220880661 -0.16141470571218977 -0.125955039264916 -0.0810260565358325 -0.032110331267410884 0.015424766915096326 0.05686342493562173"/>
-  <port_spec id="$ys2" name="ys2" kind="value" dir="in" datatype="series" show="auto" group="Data" signal="[]"/>
-  <port_spec id="$ys3" name="ys3" kind="value" dir="in" datatype="series" show="auto" group="Data" signal="[]"/>
   <port_spec id="$f" name="f" kind="value" dir="in" datatype="fn(1) | auto" show="pin" group="Data" signal="NaN"/>
   <port_spec id="$style" name="style" kind="value" dir="in" datatype="choice(line|smooth|dashed|scatter|area|bars|line+markers)" show="auto" group="Look" signal="line"/>
   <port_spec id="$x_min" name="x_min" kind="value" dir="in" datatype="like(xs) | auto" show="auto" group="Axes" signal="NaN"/>
@@ -27,20 +25,13 @@
   <!-- Colours default to the theme's series tokens, a style per series to
        the first's: NaN is `auto`. -->
   <port_spec id="$color" name="color" kind="value" dir="in" datatype="color | auto" show="settings" group="Look" signal="NaN"/>
-  <port_spec id="$color2" name="color2" kind="value" dir="in" datatype="color | auto" show="settings" group="Look" signal="NaN"/>
-  <port_spec id="$color3" name="color3" kind="value" dir="in" datatype="color | auto" show="settings" group="Look" signal="NaN"/>
-  <port_spec id="$style2" name="style2" kind="value" dir="in" datatype="choice(line|smooth|dashed|scatter|area|bars|line+markers) | auto" show="settings" group="Look" signal="NaN"/>
-  <port_spec id="$style3" name="style3" kind="value" dir="in" datatype="choice(line|smooth|dashed|scatter|area|bars|line+markers) | auto" show="settings" group="Look" signal="NaN"/>
-  <!-- Marks in the data's coordinates: points (each with a label from
-       marks_label, a list or one text) and dashed reference lines across
-       the plot at each y of hlines and each x of vlines. They pan, zoom and
-       clip with the curve. -->
-  <port_spec id="$marks_x" name="marks_x" kind="value" dir="in" datatype="any" show="auto" group="Marks" signal="[]"/>
-  <port_spec id="$marks_y" name="marks_y" kind="value" dir="in" datatype="any" show="auto" group="Marks" signal="[]"/>
-  <port_spec id="$marks_label" name="marks_label" kind="value" dir="in" datatype="any" show="settings" group="Marks" signal=""/>
-  <port_spec id="$marks_color" name="marks_color" kind="value" dir="in" datatype="color | auto" show="settings" group="Marks" signal="NaN"/>
-  <port_spec id="$hlines" name="hlines" kind="value" dir="in" datatype="any" show="auto" group="Marks" signal="[]"/>
-  <port_spec id="$vlines" name="vlines" kind="value" dir="in" datatype="any" show="auto" group="Marks" signal="[]"/>
+  <!-- More series on xs, more marks and reference lines: lists of records
+       (plans/bitter-lesson/plan-1.md, BL-2). A series' colour defaults to the
+       next theme series token, its style to the first's. Marks and lines are
+       in the data's coordinates: they pan, zoom and clip with the curve. -->
+  <port_spec id="$series" name="series" kind="value" dir="in" datatype="list(record(ys: series, color: color | auto = auto, style: choice(line|smooth|dashed|scatter|area|bars|line+markers) | auto = auto, label: text = ''))" show="auto" group="Data" signal="[]"/>
+  <port_spec id="$marks" name="marks" kind="value" dir="in" datatype="list(record(x: like(xs), y: like(ys), label: text = '', color: color | auto = auto))" show="auto" group="Marks" signal="[]"/>
+  <port_spec id="$lines" name="lines" kind="value" dir="in" datatype="list(record(axis: choice(x|y), at: any, label: text = '', style: choice(dashed|solid) = 'dashed'))" show="auto" group="Marks" signal="[]"/>
   <port_spec id="$reveal" name="reveal" kind="value" dir="in" datatype="number" show="auto" group="Motion" signal="1"/>
   <port_spec name="vis" kind="value" dir="in" datatype="choice(hidden|shown)" show="auto" group="Motion" signal="shown"/>
 
@@ -50,12 +41,8 @@
   <!-- The range before any panning or zooming: the inputs, or auto. -->
   <let id="$bx0" name="base x lo" value="{= isnan($x_min) ? ($is_fn ? 0 : (len($xs) == 0 ? 0 : min($xs))) : $x_min}"/>
   <let id="$bx1" name="base x hi" value="{= isnan($x_max) ? ($is_fn ? 10 : (len($xs) == 0 ? 1 : max($xs))) : $x_max}"/>
-  <!-- Marks as series: one value is a series of one. -->
-  <let id="$mxs" name="marks x" value="{= kind($marks_x) == 'series' ? $marks_x : series($marks_x)}"/>
-  <let id="$mys" name="marks y" value="{= kind($marks_y) == 'series' ? $marks_y : series($marks_y)}"/>
-  <let id="$hls" name="h lines" value="{= kind($hlines) == 'series' ? $hlines : series($hlines)}"/>
-  <let id="$vls" name="v lines" value="{= kind($vlines) == 'series' ? $vlines : series($vlines)}"/>
-  <let id="$ys_all" name="all ys" value="{= concat($is_fn ? sample($f, $bx0, $bx1, 200) : $ys, $ys2, $ys3, $mys, $hls)}"/>
+  <!-- Every y the range should hold: the series, the marks, the horizontal lines. -->
+  <let id="$ys_all" name="all ys" value="{= concat($is_fn ? sample($f, $bx0, $bx1, 200) : $ys, flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)))}"/>
   <let id="$by0" name="base y lo" value="{= isnan($y_min) ? (len($ys_all) == 0 ? 0 : nice_lo(min($ys_all), max($ys_all), 5)) : $y_min}"/>
   <let id="$by1" name="base y hi" value="{= isnan($y_max) ? (len($ys_all) == 0 ? 1 : nice_hi(min($ys_all), max($ys_all), 5)) : $y_max}"/>
   <!-- The view (reactivity.md §13): state the picture's drag and wheel
@@ -123,12 +110,7 @@
          auto); bars and areas stand on y = 0 where it is in view, else the
          nearer edge. -->
     <let id="$c1" name="colour 1" value="{= kind($color) == 'color' ? $color : @series-1}"/>
-    <let id="$c2" name="colour 2" value="{= kind($color2) == 'color' ? $color2 : @series-2}"/>
-    <let id="$c3" name="colour 3" value="{= kind($color3) == 'color' ? $color3 : @series-3}"/>
     <let id="$st1" name="style 1" value="{= $style}"/>
-    <let id="$st2" name="style 2" value="{= kind($style2) == 'number' ? $style : $style2}"/>
-    <let id="$st3" name="style 3" value="{= kind($style3) == 'number' ? $style : $style3}"/>
-    <let id="$mc" name="marks colour" value="{= kind($marks_color) == 'color' ? $marks_color : @ink}"/>
     <let id="$base" name="baseline" value="{= clamp($yp($y_lo * 0), 0, $ah)}"/>
     <let id="$shown" name="series shown" value="{= min($reveal, $ch_series)}"/>
 
@@ -154,30 +136,45 @@
       <path name="grid" x="0" y="0" d="{= $grid ? segments($xp($xt), 0, $xp($xt), $ah) + segments(0, $yp($yt), $aw, $yp($yt)) : ''}"
         stroke.color="@grid" stroke.width="1" fill.opacity="0" appearance.opacity="{= $ch_ticks}"/>
       <!-- One path per series, drawn by its style; drawn on by trim. -->
-      <path name="series 3" x="0" y="0"
-        d="{= len($ys3) == 0 ? '' : ($st3 == 'scatter' ? circles($xp($xs), $yp($ys3), 3) : ($st3 == 'smooth' ? smooth($xp($xs), $yp($ys3)) : ($st3 == 'area' ? area($xp($xs), $yp($ys3), $base) : ($st3 == 'bars' ? bars($xp($xs), $yp($ys3), $base, max(1, $aw / max(1, len($ys3)) * 0.7)) : points($xp($xs), $yp($ys3)) + ($st3 == 'line+markers' ? circles($xp($xs), $yp($ys3), 3) : '')))))}"
-        stroke.color="{= $st3 == 'scatter' || $st3 == 'bars' ? rgb(0, 0, 0, 0) : $c3}" stroke.width="2" stroke.dash="{= $st3 == 'dashed' ? '7 5' : ''}"
-        fill.color="{= $c3}" fill.opacity="{= $st3 == 'scatter' || $st3 == 'bars' ? $shown : ($st3 == 'area' ? 0.18 * $shown : 0)}"
-        trim.end="{= $shown}" trim.mode="individually"/>
-      <path name="series 2" x="0" y="0"
-        d="{= len($ys2) == 0 ? '' : ($st2 == 'scatter' ? circles($xp($xs), $yp($ys2), 3) : ($st2 == 'smooth' ? smooth($xp($xs), $yp($ys2)) : ($st2 == 'area' ? area($xp($xs), $yp($ys2), $base) : ($st2 == 'bars' ? bars($xp($xs), $yp($ys2), $base, max(1, $aw / max(1, len($ys2)) * 0.7)) : points($xp($xs), $yp($ys2)) + ($st2 == 'line+markers' ? circles($xp($xs), $yp($ys2), 3) : '')))))}"
-        stroke.color="{= $st2 == 'scatter' || $st2 == 'bars' ? rgb(0, 0, 0, 0) : $c2}" stroke.width="2" stroke.dash="{= $st2 == 'dashed' ? '7 5' : ''}"
-        fill.color="{= $c2}" fill.opacity="{= $st2 == 'scatter' || $st2 == 'bars' ? $shown : ($st2 == 'area' ? 0.18 * $shown : 0)}"
-        trim.end="{= $shown}" trim.mode="individually"/>
+      <!-- More series, under the first: one path each, by its style. -->
+      <group id="$sr" name="more series" repeat.each="{= $series}">
+        <!-- The template itself reads no item: an empty record stands in. -->
+        <let id="$si" name="series item" value="{= kind($sr.repeat.item) == 'record' ? $sr.repeat.item : record(ys: series())}"/>
+        <let id="$sy" name="ys" value="{= get($si, 'ys', series())}"/>
+        <let id="$sc" name="colour" value="{= kind(get($si, 'color', 0)) == 'color' ? get($si, 'color', 0) : at(list(@series-2, @series-3, @series-4, @series-5), $sr.repeat.index % 4)}"/>
+        <let id="$ss" name="style" value="{= kind(get($si, 'style', 0)) == 'number' ? $style : get($si, 'style', $style)}"/>
+        <path name="series" x="0" y="0"
+          d="{= len($sy) == 0 ? '' : ($ss == 'scatter' ? circles($xp($xs), $yp($sy), 3) : ($ss == 'smooth' ? smooth($xp($xs), $yp($sy)) : ($ss == 'area' ? area($xp($xs), $yp($sy), $base) : ($ss == 'bars' ? bars($xp($xs), $yp($sy), $base, max(1, $aw / max(1, len($sy)) * 0.7)) : points($xp($xs), $yp($sy)) + ($ss == 'line+markers' ? circles($xp($xs), $yp($sy), 3) : '')))))}"
+          stroke.color="{= $ss == 'scatter' || $ss == 'bars' ? rgb(0, 0, 0, 0) : $sc}" stroke.width="2" stroke.dash="{= $ss == 'dashed' ? '7 5' : ''}"
+          fill.color="{= $sc}" fill.opacity="{= $ss == 'scatter' || $ss == 'bars' ? $shown : ($ss == 'area' ? 0.18 * $shown : 0)}"
+          trim.end="{= $shown}" trim.mode="individually"/>
+      </group>
       <path name="series 1" x="0" y="0"
         d="{= len($py1) == 0 ? '' : ($st1 == 'scatter' ? circles($xp($px1), $yp($py1), 3) : ($st1 == 'smooth' ? smooth($xp($px1), $yp($py1)) : ($st1 == 'area' ? area($xp($px1), $yp($py1), $base) : ($st1 == 'bars' ? bars($xp($px1), $yp($py1), $base, max(1, $aw / max(1, len($py1)) * 0.7)) : points($xp($px1), $yp($py1)) + ($st1 == 'line+markers' ? circles($xp($px1), $yp($py1), 3) : '')))))}"
         stroke.color="{= $st1 == 'scatter' || $st1 == 'bars' ? rgb(0, 0, 0, 0) : $c1}" stroke.width="2" stroke.dash="{= $st1 == 'dashed' ? '7 5' : ''}"
         fill.color="{= $c1}" fill.opacity="{= $st1 == 'scatter' || $st1 == 'bars' ? $shown : ($st1 == 'area' ? 0.18 * $shown : 0)}"
         trim.end="{= $shown}" trim.mode="individually"/>
-      <path name="reference lines" x="0" y="0" d="{= segments(0, $yp($hls), $aw, $yp($hls)) + segments($xp($vls), 0, $xp($vls), $ah)}"
-        stroke.color="@muted" stroke.width="1" stroke.dash="6 4" fill.opacity="0" appearance.opacity="{= $ch_series}"/>
-      <path name="marks" x="0" y="0" d="{= circles($xp($mxs), $yp($mys), 5)}"
-        stroke.color="{= $mc}" stroke.width="2" fill.color="@surface" appearance.opacity="{= $ch_series}"/>
-      <group id="$mk" name="mark labels" repeat.count="{= min(len($mxs), len($mys))}">
-        <let id="$mx" name="mark x" value="{= $mk.repeat.index < len($mxs) ? $xp(at($mxs, $mk.repeat.index)) : 0 / 0}"/>
-        <let id="$my" name="mark y" value="{= $mk.repeat.index < len($mys) ? $yp(at($mys, $mk.repeat.index)) : 0 / 0}"/>
-        <text name="mark label" x="{= isnan($mx) ? 0 : $mx + 8}" y="{= isnan($my) ? 0 : $my - 19}"
-          content="{= isnan($mx) || isnan($my) ? '' : (kind($marks_label) == 'list' ? str(at($marks_label, $mk.repeat.index)) : ($mk.repeat.index == 0 ? str($marks_label) : ''))}"
+      <!-- Reference lines across the plot, each at an x or a y, labelled at its end. -->
+      <group id="$rl" name="reference lines" repeat.each="{= $lines}">
+        <!-- The template itself reads no item: an empty record stands in. -->
+        <let id="$li" name="line item" value="{= kind($rl.repeat.item) == 'record' ? $rl.repeat.item : record(axis: 'y', at: $y_lo)}"/>
+        <let id="$lv" name="vertical" value="{= get($li, 'axis', 'y') == 'x'}"/>
+        <let id="$lp" name="at px" value="{= $lv ? $xp(get($li, 'at', 0)) : $yp(get($li, 'at', 0))}"/>
+        <path name="line" x="0" y="0" d="{= $lv ? segments(series($lp), 0, series($lp), $ah) : segments(0, series($lp), $aw, series($lp))}"
+          stroke.color="@muted" stroke.width="1" stroke.dash="{= get($li, 'style', 'dashed') == 'dashed' ? '6 4' : ''}" fill.opacity="0" appearance.opacity="{= $ch_series}"/>
+        <text name="line label" x="{= $lv ? $lp + 4 : $aw - 124}" y="{= $lv ? 4 : $lp - 16}" size.w="120" size.h="14" text.sizing="fixed"
+          content="{= get($li, 'label', '')}" font.size="10" font.align="{= $lv ? 'left' : 'right'}" fill.color="@muted" appearance.opacity="{= $ch_series}"/>
+      </group>
+      <!-- Marked points: a ring and a label each. -->
+      <group id="$mk" name="marks" repeat.each="{= $marks}">
+        <!-- The template itself reads no item: an empty record stands in. -->
+        <let id="$mi" name="mark item" value="{= kind($mk.repeat.item) == 'record' ? $mk.repeat.item : record(x: $x_lo, y: $y_lo)}"/>
+        <let id="$mx" name="mark x" value="{= $xp(get($mi, 'x', 0))}"/>
+        <let id="$my" name="mark y" value="{= $yp(get($mi, 'y', 0))}"/>
+        <let id="$mc" name="mark colour" value="{= kind(get($mi, 'color', 0)) == 'color' ? get($mi, 'color', 0) : @ink}"/>
+        <path name="mark" x="0" y="0" d="{= circles(series($mx), series($my), 5)}"
+          stroke.color="{= $mc}" stroke.width="2" fill.color="@surface" appearance.opacity="{= $ch_series}"/>
+        <text name="mark label" x="{= $mx + 8}" y="{= $my - 19}" content="{= get($mi, 'label', '')}"
           font.size="11" font.weight="600" fill.color="{= $mc}" appearance.opacity="{= $ch_series}"/>
       </group>
       <path name="cursor" x="0" y="0" d="{= isnan($cursor) ? '' : segments($xp($cursor), 0, $xp($cursor), $ah)}"

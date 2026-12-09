@@ -93,7 +93,7 @@ fn a_default_plot_draws_its_sample_with_ticks_and_no_errors() {
     let (e, u) = place(&mut store, "");
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
     assert_eq!(anchors(&store, part(&store, u, "series 1")), 41);
-    assert_eq!(anchors(&store, part(&store, u, "series 2")), 0, "an empty series draws nothing");
+    assert!(store.tree().descendants(u).iter().all(|n| !n.to_string().contains("/~") || store.tree().get::<Name>(*n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) != Some("series")), "no more series, no copies");
     assert!(anchors(&store, part(&store, u, "grid")) > 4);
     // One label per tick, from the repeat: no empty slots.
     let xs = labels(&store, u, "x tick");
@@ -232,7 +232,7 @@ fn wide_plots_label_every_tick_bars_stand_on_zero_and_empty_data_is_fine() {
 #[test]
 fn the_plot_follows_the_theme_and_styles_each_series() {
     let (mut store, _) = desk();
-    let (e, u) = place(&mut store, r#"ys2="{= range(0, 1, 41)}" style2="scatter""#);
+    let (e, u) = place(&mut store, r#"series="{= list(record(ys: range(0, 1, 41), style: 'scatter'))}""#);
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
     assert!(palette::tokens(store.tree()).contains_key("series-1"));
     let colour = |s: &Store, part_name: &str, leaf: &str| s.resolved(part(s, u, part_name), path(leaf));
@@ -242,29 +242,40 @@ fn the_plot_follows_the_theme_and_styles_each_series() {
     assert_ne!(light.0, dark.0, "the frame's surface");
     assert_ne!(light.1, dark.1, "the series' colour");
     assert!(errors(&store, e, u).is_empty());
-    // Series 2 is scatter: dots, no line.
-    assert_eq!(colour(&store, "series 2", "stroke.color"), Some(Value::Color([0.0, 0.0, 0.0, 0.0])));
+    // The second series is scatter: dots, no line.
+    assert_eq!(colour(&store, "series", "stroke.color"), Some(Value::Color([0.0, 0.0, 0.0, 0.0])));
     assert_ne!(colour(&store, "series 1", "stroke.color"), Some(Value::Color([0.0, 0.0, 0.0, 0.0])));
 }
 
 /// Marks in the data's coordinates (plot.md §4.2): points with labels and
-/// dashed reference lines, drawn in the clipped area and counted in the
-/// auto range; a series may be dashed.
+/// reference lines, each a record in a list (bitter-lesson BL-2), drawn in
+/// the clipped area and counted in the auto range; a series may be dashed.
 #[test]
 fn marks_label_points_and_reference_lines_in_data_coordinates() {
     let (mut store, _) = desk();
-    let (e, u) = place(&mut store, r#"xs="0 1 2 3 4" ys="0 1 4 9 16" style="dashed" marks_x="{= series(2, 3)}" marks_y="{= series(4, 9)}" marks_label="{= list('peak', 'next')}" hlines="20" vlines="{= series(1)}""#);
+    let (e, u) = place(&mut store, r#"xs="0 1 2 3 4" ys="0 1 4 9 16" style="dashed" marks="{= list(record(x: 2, y: 4, label: 'peak'), record(x: 3, y: 9, label: 'next'))}" lines="{= list(record(axis: 'y', at: 20, label: 'limit'), record(axis: 'x', at: 1))}""#);
     assert!(errors(&store, e, u).is_empty(), "{:?}", errors(&store, e, u));
-    // Path data resolves to geometry: count its contours.
-    let contours = |name: &str| format!("{:?}", store.resolved(part(&store, u, name), path("path.d")));
-    assert!(contours("marks").contains("(2 contours"), "two marks: {}", contours("marks"));
-    assert!(contours("reference lines").contains("(2 contours"), "one h, one v: {}", contours("reference lines"));
+    let doc = store.tree();
+    let named = |name: &str| doc.descendants(u).into_iter().filter(|n| n.to_string().contains("/~")).filter(|&n| doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).count();
+    assert_eq!(named("mark"), 2, "a ring per mark");
+    assert_eq!(named("line"), 2, "one h, one v");
     let dash = store.resolved(part(&store, u, "series 1"), path("stroke.dash")).unwrap();
     assert_eq!(dash.as_str(), Some("7 5"));
     // The reference line at 20 is in view: the y range reaches it.
     let y_hi = store.resolved(store.tree().children(e).iter().copied().find(|&p| store.tree().get::<Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some("y_hi")).unwrap(), path("port.signal")).unwrap();
     assert!(y_hi.as_f64().unwrap() >= 20.0, "{y_hi:?}");
     assert_eq!(labels(&store, u, "mark label"), vec!["peak", "next"]);
+    assert_eq!(labels(&store, u, "line label"), vec!["limit", ""]);
+}
+
+/// The plot's list ports are typed (BL-2): a style the series type does
+/// not list is an error on the port, naming it.
+#[test]
+fn a_plot_refuses_a_series_its_type_does_not_take() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"series="{= list(record(ys: range(0, 1, 41), style: 'wiggly'))}""#);
+    let errs = errors(&store, e, u).join("\n");
+    assert!(errs.contains("series") && errs.contains("wiggly"), "{errs}");
 }
 
 /// Component verbs as an edit (edit.rs): its ops and its summary lines.

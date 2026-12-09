@@ -33,6 +33,67 @@ pub enum Base {
     Text,
     /// A function of this many arguments.
     Fn(usize),
+    /// An ordered run of values of one type (`list(record(…))`). One value
+    /// is taken as a list of one.
+    List(Box<Type>),
+    /// Named fields, each typed, with a default when it may be left out.
+    Record(Vec<Field>),
+}
+
+/// A record type's field: `color: color | auto = auto`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub ty: Type,
+    /// What a value that leaves the field out takes; `None`: required.
+    pub default: Option<Value>,
+}
+
+/// `text` split at `sep` outside parentheses and quotes.
+fn split_top(text: &str, sep: char) -> Vec<&str> {
+    let (mut depth, mut quote, mut start, mut out) = (0i32, None::<char>, 0usize, Vec::new());
+    for (i, c) in text.char_indices() {
+        match c {
+            '\'' | '"' if quote.is_none() => quote = Some(c),
+            c if Some(c) == quote => quote = None,
+            '(' if quote.is_none() => depth += 1,
+            ')' if quote.is_none() => depth -= 1,
+            c if c == sep && depth == 0 && quote.is_none() => {
+                out.push(&text[start..i]);
+                start = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    out.push(&text[start..]);
+    out
+}
+
+/// A field's default as written: `auto`, a number, a quoted or bare word,
+/// or a colour, taken as the field's type takes it.
+fn parse_default(text: &str, ty: &Type) -> Result<Value, String> {
+    ty.check(&literal(text), &|_| None).map_err(|e| format!("default {}: {e}", text.trim()))
+}
+
+/// A literal as written in a type: `auto`, a number, a quoted or bare word,
+/// a colour, `[]`.
+fn literal(text: &str) -> Value {
+    let t = text.trim();
+    if t == "auto" {
+        Value::Number(f64::NAN)
+    } else if let Ok(x) = t.parse::<f64>() {
+        Value::Number(x)
+    } else if let Some(q) = t.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')).or_else(|| t.strip_prefix('"').and_then(|r| r.strip_suffix('"'))) {
+        Value::Str(q.to_owned())
+    } else if t == "true" || t == "false" {
+        Value::Bool(t == "true")
+    } else if let Some(c) = crate::compose::hex_color(t) {
+        c
+    } else if t == "[]" {
+        Value::list(Vec::new())
+    } else {
+        Value::Str(t.to_owned())
+    }
 }
 
 /// A declared type: a base, and whether `auto` (stored as NaN) is allowed.
@@ -109,6 +170,34 @@ impl Type {
         };
         let inner = |name: &str| body.strip_prefix(name).and_then(|r| r.trim().strip_prefix('(')).and_then(|r| r.strip_suffix(')')).map(str::trim);
         let base = match body {
+            _ if inner("list").is_some() => Base::List(Box::new(Type::parse(inner("list").expect("checked"))?)),
+            _ if inner("record").is_some() => {
+                let mut fields: Vec<Field> = Vec::new();
+                for part in split_top(inner("record").expect("checked"), ',').into_iter().map(str::trim).filter(|p| !p.is_empty()) {
+                    let (name, rest) = part.split_once(':').ok_or_else(|| format!("record field {part:?}: write name: type (= default)"))?;
+                    let name = name.trim();
+                    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                        return Err(format!("record field {name:?}: a name is letters, digits and _"));
+                    }
+                    if fields.iter().any(|f| f.name == name) {
+                        return Err(format!("record field {name} is given twice"));
+                    }
+                    let (ty, default) = match split_top(rest, '=').as_slice() {
+                        [ty] => (Type::parse(ty)?, None),
+                        [ty, d] => {
+                            let ty = Type::parse(ty)?;
+                            let d = parse_default(d, &ty).map_err(|e| format!("record field {name}: {e}"))?;
+                            (ty, Some(d))
+                        }
+                        _ => return Err(format!("record field {name}: one = default at most")),
+                    };
+                    fields.push(Field { name: name.to_owned(), ty, default });
+                }
+                if fields.is_empty() {
+                    return Err("record() needs at least one field: record(x: number)".into());
+                }
+                Base::Record(fields)
+            }
             "any" => Base::Any,
             "number" => Base::Number,
             "bool" => Base::Bool,
@@ -238,7 +327,54 @@ impl Type {
                 Value::Fn(c) => Err(format!("expects a function of {n}, got one of {}", c.arity())),
                 _ => Err(want()),
             },
+            Base::List(item) => {
+                let items = match v {
+                    Value::List(_) | Value::Series { .. } => v.elements().expect("a list"),
+                    // One value is a list of one.
+                    v => vec![v.clone()],
+                };
+                let checked = items.iter().enumerate().map(|(i, x)| item.check(x, other).map_err(|e| format!("item {i}: {e}"))).collect::<Result<Vec<_>, _>>()?;
+                Ok(Value::list(checked))
+            }
+            Base::Record(fields) => {
+                let Value::Record { shape, .. } = v else { return Err(want()) };
+                if let Some(extra) = shape.keys().iter().find(|k| !fields.iter().any(|f| f.name == **k)) {
+                    return Err(format!("has no field {extra}; fields: {}", fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")));
+                }
+                let mut out = Vec::with_capacity(fields.len());
+                for f in fields {
+                    let x = match (v.field(&f.name), &f.default) {
+                        (Some(x), _) => f.ty.check(x, other).map_err(|e| format!("{}: {e}", f.name))?,
+                        (None, Some(d)) => d.clone(),
+                        (None, None) => return Err(format!("needs field {} ({})", f.name, f.ty)),
+                    };
+                    out.push((f.name.clone(), x));
+                }
+                Ok(Value::record("record", out))
+            }
         }
+    }
+
+    /// The type as TypeScript, for generated component APIs (`BL-1`):
+    /// `list(record(…))` is an array of an interface whose defaulted fields
+    /// are optional.
+    pub fn typescript(&self) -> String {
+        let base = match &self.base {
+            Base::Any | Base::Like(_) => "any".to_owned(),
+            Base::Number | Base::Quantity { .. } => "number".to_owned(),
+            Base::Series(_) => "number[]".to_owned(),
+            Base::Choice(o) => o.iter().map(|x| format!("'{x}'")).collect::<Vec<_>>().join(" | "),
+            Base::Bool => "boolean".to_owned(),
+            Base::Color | Base::Text => "string".to_owned(),
+            Base::Fn(n) => format!("({}) => number", (0..*n).map(|i| format!("x{i}: number")).collect::<Vec<_>>().join(", ")),
+            Base::List(item) => match &item.base {
+                Base::Choice(_) => format!("({})[]", item.typescript()),
+                _ if item.auto => format!("({})[]", item.typescript()),
+                _ => format!("{}[]", item.typescript()),
+            },
+            Base::Record(fields) => format!("{{ {} }}", fields.iter().map(|f| format!("{}{}: {}", f.name, if f.default.is_some() { "?" } else { "" }, f.ty.typescript())).collect::<Vec<_>>().join("; ")),
+        };
+        if self.auto { format!("{base} | 'auto'") } else { base }
     }
 
     /// Whether an out port of type `self` may feed an in port of type
@@ -254,6 +390,12 @@ impl Type {
             (Choice(a), Choice(b)) => a.iter().all(|o| b.contains(o)),
             (Choice(_), Text) => true,
             (Fn(a), Fn(b)) => a == b,
+            (List(a), List(b)) => a.feeds(b).is_ok(),
+            // Every field the input needs, of a type that fits.
+            (Record(a), Record(b)) => b.iter().all(|f| match a.iter().find(|g| g.name == f.name) {
+                Some(g) => g.ty.feeds(&f.ty).is_ok(),
+                None => f.default.is_some(),
+            }),
             (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
         };
         if ok { Ok(()) } else { Err(format!("{into} cannot take {self}")) }
@@ -271,9 +413,94 @@ impl Type {
             Value::Bool(_) => Base::Bool,
             Value::Color(_) => Base::Color,
             Value::Fn(c) => Base::Fn(c.arity()),
+            Value::List(_) => Base::List(Box::new(Type::ANY)),
             _ => Base::Any,
         };
         Type { base, auto: false }
+    }
+}
+
+/// An edit to a `list(record(…))` value, as the inspector's repeatable
+/// group makes it (bitter-lesson `BL-2`).
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(tag = "verb", rename_all = "snake_case")]
+pub enum ListEdit {
+    /// Append a record of the fields' defaults (required ones empty or 0).
+    Add,
+    Remove { index: usize },
+    /// Move item `index` to `to`.
+    Move { index: usize, to: usize },
+    /// Set one field of one item from text, as the field's type reads it.
+    Set { index: usize, field: String, text: String },
+}
+
+impl Type {
+    /// The fields of a `list(record(…))`, for the inspector's rows.
+    pub fn list_fields(&self) -> Option<&[Field]> {
+        match &self.base {
+            Base::List(item) => match &item.base {
+                Base::Record(fields) => Some(fields),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `current` (a `list(record(…))` constant) with `edit` made, checked.
+    pub fn edit_list(&self, current: &Value, edit: &ListEdit) -> Result<Value, String> {
+        let fields = self.list_fields().ok_or_else(|| format!("{self} is not a list of records"))?;
+        let none = |_: &str| None;
+        let mut items = self.check(current, &none)?.elements().unwrap_or_default();
+        let at = |i: usize, n: usize| if i < n { Ok(i) } else { Err(format!("no item {i}; the list has {n}")) };
+        match edit {
+            ListEdit::Add => {
+                let blank = |t: &Type| match &t.base {
+                    Base::Series(_) => Value::series(Vec::new(), Dim::NONE),
+                    Base::Text => Value::Str(String::new()),
+                    Base::Choice(o) => Value::Enum(o[0].clone()),
+                    Base::Bool => Value::Bool(false),
+                    Base::List(_) => Value::list(Vec::new()),
+                    _ => Value::Number(0.0),
+                };
+                items.push(Value::record("record", fields.iter().map(|f| (f.name.clone(), f.default.clone().unwrap_or_else(|| blank(&f.ty))))));
+            }
+            ListEdit::Remove { index } => {
+                items.remove(at(*index, items.len())?);
+            }
+            ListEdit::Move { index, to } => {
+                let item = items.remove(at(*index, items.len())?);
+                items.insert((*to).min(items.len()), item);
+            }
+            ListEdit::Set { index, field, text } => {
+                let i = at(*index, items.len())?;
+                let f = fields.iter().find(|f| f.name == *field).ok_or_else(|| format!("no field {field}"))?;
+                let t = text.trim();
+                let v = if t.is_empty() {
+                    f.default.clone().ok_or_else(|| format!("{field} is required"))?
+                } else if let Some(Ok(series)) = Value::parse_series(t) {
+                    series
+                } else {
+                    match crate::expr::Expr::parse(t).ok().and_then(|e| e.eval(&|_| None).ok()) {
+                        Some(v) => v,
+                        None => literal(t),
+                    }
+                };
+                let v = f.ty.check(&v, &none).map_err(|e| format!("{field}: {e}"))?;
+                let fields_now: Vec<(String, Value)> = fields.iter().map(|g| (g.name.clone(), if g.name == *field { v.clone() } else { items[i].field(&g.name).cloned().unwrap_or(Value::Number(0.0)) })).collect();
+                items[i] = Value::record("record", fields_now);
+            }
+        }
+        self.check(&Value::list(items), &none)
+    }
+}
+
+/// A field's default as the grammar writes it.
+fn default_text(v: &Value) -> String {
+    match v {
+        Value::Number(x) if x.is_nan() => "auto".into(),
+        Value::Str(s) => format!("'{s}'"),
+        Value::List(l) if l.is_empty() => "[]".into(),
+        v => v.to_string(),
     }
 }
 
@@ -301,6 +528,20 @@ impl fmt::Display for Type {
             Base::Color => f.write_str("color")?,
             Base::Text => f.write_str("text")?,
             Base::Fn(n) => write!(f, "fn({n})")?,
+            Base::List(t) => write!(f, "list({t})")?,
+            Base::Record(fields) => {
+                f.write_str("record(")?;
+                for (i, x) in fields.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{}: {}", x.name, x.ty)?;
+                    if let Some(d) = &x.default {
+                        write!(f, " = {}", default_text(d))?;
+                    }
+                }
+                f.write_str(")")?;
+            }
         }
         if self.auto {
             f.write_str(" | auto")?;
@@ -319,7 +560,8 @@ mod tests {
 
     #[test]
     fn the_grammar_round_trips() {
-        for t in ["nm", "length", "length in nm", "choice(hidden|shown)", "like(xs) | auto", "fn(1) | auto", "series(length)", "bool", "text", "color", "number", "any", "series"] {
+        for t in ["nm", "length", "length in nm", "choice(hidden|shown)", "like(xs) | auto", "fn(1) | auto", "series(length)", "bool", "text", "color", "number", "any", "series",
+            "list(number)", "list(record(ys: series, color: color | auto = auto, style: choice(line|dashed) | auto = auto, label: text = ''))", "record(x: number, y: number = 0)"] {
             let ty = Type::parse(t).unwrap_or_else(|e| panic!("{t}: {e}"));
             assert_eq!(Type::parse(&ty.to_string()).unwrap(), ty, "{t} → {ty}");
         }
@@ -348,6 +590,40 @@ mod tests {
     }
 
     #[test]
+    fn lists_and_records_check_their_items_and_fill_defaults() {
+        let none = |_: &str| None;
+        let t = Type::parse("list(record(ys: series, style: choice(line|dashed) | auto = auto, label: text = ''))").unwrap();
+        let one = Value::record("record", [("ys", Value::series(vec![1.0, 2.0], Dim::NONE))]);
+        let got = t.check(&one, &none).unwrap();
+        let first = &got.elements().unwrap()[0];
+        assert!(first.field("style").unwrap().as_f64().unwrap().is_nan(), "a default fills a field left out");
+        assert_eq!(first.field("label"), Some(&Value::Str(String::new())));
+        let bad = Value::list(vec![Value::record("record", [("ys", Value::series(vec![1.0], Dim::NONE)), ("style", Value::Str("wiggly".into()))])]);
+        assert!(t.check(&bad, &none).unwrap_err().contains("item 0: style"));
+        let extra = Value::record("record", [("ys", Value::series(vec![1.0], Dim::NONE)), ("colour", Value::Str("red".into()))]);
+        assert!(t.check(&extra, &none).unwrap_err().contains("no field colour"));
+        assert!(t.check(&Value::record("record", [("label", Value::Str("a".into()))]), &none).unwrap_err().contains("needs field ys"));
+        assert_eq!(t.typescript(), "{ ys: number[]; style?: 'line' | 'dashed' | 'auto'; label?: string }[]");
+    }
+
+    #[test]
+    fn a_list_of_records_is_edited_item_by_item() {
+        let t = Type::parse("list(record(x: number, label: text = '', style: choice(dashed|solid) = 'dashed'))").unwrap();
+        let empty = Value::list(Vec::new());
+        let one = t.edit_list(&empty, &ListEdit::Add).unwrap();
+        let two = t.edit_list(&one, &ListEdit::Add).unwrap();
+        let set = t.edit_list(&two, &ListEdit::Set { index: 1, field: "x".into(), text: "2 * 3".into() }).unwrap();
+        let set = t.edit_list(&set, &ListEdit::Set { index: 1, field: "label".into(), text: "peak".into() }).unwrap();
+        assert_eq!(set.elements().unwrap()[1].field("x"), Some(&Value::Number(6.0)));
+        assert!(t.edit_list(&set, &ListEdit::Set { index: 0, field: "style".into(), text: "wiggly".into() }).unwrap_err().contains("style"));
+        let moved = t.edit_list(&set, &ListEdit::Move { index: 1, to: 0 }).unwrap();
+        assert_eq!(moved.elements().unwrap()[0].field("label"), Some(&Value::Str("peak".into())));
+        let gone = t.edit_list(&moved, &ListEdit::Remove { index: 0 }).unwrap();
+        assert_eq!(gone.len(), Some(1));
+        assert!(t.edit_list(&gone, &ListEdit::Remove { index: 3 }).is_err());
+    }
+
+    #[test]
     fn connections_are_gradual() {
         let t = |s: &str| Type::parse(s).unwrap();
         assert!(Type::ANY.feeds(&t("nm")).is_ok(), "loose into typed: checked on arrival");
@@ -356,6 +632,8 @@ mod tests {
         assert!(t("s").feeds(&t("length")).is_err());
         assert!(t("choice(a)").feeds(&t("choice(a|b)")).is_ok());
         assert!(t("choice(a|c)").feeds(&t("choice(a|b)")).is_err());
+        assert!(t("list(record(x: number))").feeds(&t("list(record(x: number, y: number = 0))")).is_ok(), "a defaulted field may be missing");
+        assert!(t("list(record(y: number))").feeds(&t("list(record(x: number))")).is_err());
     }
 }
 

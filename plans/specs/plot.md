@@ -225,29 +225,27 @@ too) stays possible for unsized templates and is not what a plot wants.
 |---|---|---|---|
 | `xs` | series | `range(0, 10, 11)` | x samples |
 | `ys` | series | a parabola over the default `xs` | the first series |
-| `ys2`, `ys3` | series | empty | further series on the same `xs`; empty hides them |
+| `series` | `list(record(ys, color, style, label))` | empty | further series on the same `xs` (bitter-lesson BL-2, replacing `ys2`, `ys3`, `color2`, `color3`, `style2`, `style3`); `color` defaults to the next theme series token, `style` to the first's |
 | `style` | enum `line \| smooth \| dashed \| scatter \| area \| bars \| line+markers` | `line` | how series are drawn (`line+markers`: hollow circles on the line, built after the council review; `dashed`: the line, dashed, 2026-11-14) |
 | `x_min`, `x_max`, `y_min`, `y_max` | number or quantity | auto | the axes' range; auto is `nice_lo/nice_hi` of the data (§10 Q3 on how "auto" is spelt) |
 | `x_scale`, `y_scale` | enum `linear \| log` | `linear` | |
 | `x_label`, `y_label`, `title` | text | from the series' unit (`λ (nm)`), empty | |
 | `cursor` | number, NaN = none | none | a vertical marker at x with a dot at `interp(xs, ys, cursor)` and its value |
 | `grid` | bool | true | |
-| `color`, `color2`, `color3` | colour | the palette (§6) | |
+| `color` | colour | the palette (§6) | the first series' |
 | `f` | function | none | instead of `ys`: sampled at one point per 2 px over the x range (§1.4) |
 | `reveal` | number 0..1 | 1 | the draw-on fraction (sets the series' dash offset), driven by the machine (§8) |
 | out `y_at_cursor` | as `ys` | | what the dot reads, for other components to use |
-| `marks_x`, `marks_y` | a value or a series each | none | ringed points in the data's coordinates (2026-11-14) |
-| `marks_label` | text, or a list of texts | none | a label beside each mark |
-| `marks_color` | colour | `@ink` | the marks' and labels' colour |
-| `hlines`, `vlines` | a value or a series each | none | dashed reference lines across the area at each y (`hlines`) and x (`vlines`) |
+| `marks` | `list(record(x, y, label, color))` | empty | ringed, labelled points in the data's coordinates (2026-11-14; a list since BL-2); colour defaults to `@ink` |
+| `lines` | `list(record(axis, at, label, style))` | empty | reference lines across the area at an x (`axis: 'x'`) or a y, labelled, `dashed` or `solid` |
 
 Marks and reference lines are drawn in the clipped area, after the series, so they pan,
-zoom and clip with the curve; `marks_y` and `hlines` count in the automatic y range.
+zoom and clip with the curve; the marks' y and horizontal lines count in the automatic y range.
 They replace marks placed outside the plot by hand, which had to copy the plot's
 margins to turn data into pixels (the demo's wave packet did, demo.md §5): an output
 port cannot do that mapping for them, since a port belongs to the instance and the
-mapping depends on each picture's box. A `<place>` argument of series kind takes one
-value as a series of one (`hlines="20"`).
+mapping depends on each picture's box. A list argument takes one record as a list of
+one.
 
 `xs` and `ys` are in ports, so they can be **wired**: a model component's output series
 feeds a plot through an ordinary connection, and the plot redraws live.

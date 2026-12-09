@@ -16,6 +16,7 @@
   import { controlState, commandFailure } from "../../runtime/commands.svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import PropertyField, { type Property } from "../../lib/ui/PropertyField.svelte";
+  import ListField from "../../lib/ui/ListField.svelte";
   import ClipboardPaste from "@lucide/svelte/icons/clipboard-paste";
   import PenLine from "@lucide/svelte/icons/pen-line";
   import { columnEdits, parseColumns } from "../../model/columns";
@@ -546,7 +547,7 @@
                 <div class="input-group states-head"><span class="ui-subheading">State</span><span class="grow"></span><Button small variant="outline" onclick={() => machines.open(machines.view!.def, undefined, undefined, inspected?.component?.name ?? null)}>Edit states…</Button></div>
                 {#if run?.transition && run.from && run.to}{@const tn = machines.view?.machines[0]?.transitions.find((x) => x.id === run.transition)}<div class="hint running" role="status">{tn?.name && tn.from === run.from && tn.to === run.to && tn.name !== `${tn.from} to ${tn.to}` && tn.name !== "change" ? tn.name : `${run.from} → ${run.to}`} · {Math.round((run.progress ?? 0) * 100)}%</div>{/if}
               {:else if g.name}<div class="ui-subheading input-group">{g.name}</div>{/if}
-              <div class="property-grid" class:state-only={g.name === "States" && hasStates}>{#each g.inputs as f (f.leaf)}<PropertyField field={f} node={inspected.component.entity} onSet={setInput} onRefresh={refresh} onError={(e) => setError = e} />{/each}</div>
+              <div class="property-grid" class:state-only={g.name === "States" && hasStates}>{#each g.inputs as f (f.leaf)}{#if f.list && !f.bind}<ListField node={inspected.component.entity} input={f.field} label={f.field.replaceAll("_", " ")} list={f.list} locked={f.edit === "locked"} onRefresh={refresh} onError={(e) => setError = e} />{:else}<PropertyField field={f} node={inspected.component.entity} onSet={setInput} onRefresh={refresh} onError={(e) => setError = e} />{/if}{/each}</div>
               {#if g.name === "States" && hasStates}
                 {@const sf = g.inputs.find((f) => f.group === "States")}
                 {@const anim = !!sf?.key && sf.key !== "none"}

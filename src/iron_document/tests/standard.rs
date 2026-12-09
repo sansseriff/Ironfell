@@ -82,10 +82,10 @@ fn the_library_recolours_its_cards_for_the_theme() {
     // Each card's fill and edge, each label's ink, and the previews' dark
     // ink and light surfaces: the Readout's figure, the Laser's body, the
     // dial's face, rim, track, needle, hub, reading and two scale labels
-    // (its ticks are @muted, the same in both), eleven of the Plot's baked
-    // tokens (its reference lines and marks among them), and the energy
+    // (its ticks are @muted, the same in both), nine of the Plot's baked
+    // tokens (its reference lines and marks are lists, empty here), and the energy
     // meter's face, rim, label and reading.
-    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 11 + 2 + 4);
+    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 9 + 2 + 4);
     store.apply_session(dark).unwrap();
     assert!(standard::library_theme_ops(store.tree(), false).is_empty());
 }

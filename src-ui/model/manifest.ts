@@ -120,19 +120,19 @@ ${p.standard}
     <edit><place def="std:plot" in="#C" x="40" y="300" w="480" h="280" title="Screen"
       xs="{= range(-15, 15, 241)}" ys="{= pow(cos(pi * $self.xs / #F.port.signal), 2)}"
       style="area" x_label="y (mm)"/></edit>
-  xs/ys are series (ys2, ys3 more series on the same xs), or f="{= x => …}" with
-  x_min/x_max (sampled at the plot's width). $self.k reads this entity's argument k.
-  style line|smooth|dashed|scatter|area|bars|line+markers (style2, style3 for the other
-  series, default the same); color color2 color3 default to @series-1..3; x_min x_max y_min y_max cursor are
-  in the data's unit (y_min="0 mW" for mW data) or auto; cursor
-  marks an x and outputs y_at_cursor; reveal 0..1 draws the series on; axis titles
-  default to the data's units; outputs x_lo x_hi y_lo y_hi are the ranges in use.
+  xs/ys are series, or f="{= x => …}" with x_min/x_max (sampled at the plot's width).
+  $self.k reads this entity's argument k. More series on the same xs:
+  series="{= list(record(ys: …, color: @muted, style: 'dashed', label: 'target'))}"
+  (color and style default to the next theme series and the first's style).
+  style line|smooth|dashed|scatter|area|bars|line+markers; color defaults to @series-1;
+  x_min x_max y_min y_max cursor are in the data's unit (y_min="0 mW" for mW data) or
+  auto; cursor marks an x and outputs y_at_cursor; reveal 0..1 draws the series on;
+  axis titles default to the data's units; outputs x_lo x_hi y_lo y_hi are the ranges in use.
   Mark points and levels in the data's own coordinates, never by computing pixels:
-  marks_x marks_y (a value or a series each) draw ringed points, labelled by
-  marks_label (one text, or a list: {= list('peak', 'crest')}) in marks_color (default
-  @ink); hlines (y values) and vlines (x values) draw dashed reference lines across the
-  plot (a V_max, a critical angle, t = τ). They pan, zoom and clip with the curve, and
-  hlines and marks_y count in the automatic y range.
+  marks="{= list(record(x: 2, y: 4, label: 'peak', color: @series-2))}" draws ringed,
+  labelled points; lines="{= list(record(axis: 'y', at: 20, label: 'V_max'))}" draws
+  reference lines across the plot (axis 'x' or 'y'; style 'dashed' or 'solid'). They
+  pan, zoom and clip with the curve, and count in the automatic y range.
   vis="hidden" or "shown" plays its disappear or appear (axes, ticks, then the curve).`,
   },
   data: {

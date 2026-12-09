@@ -79,6 +79,7 @@ export type DocumentCommand =
   | { op: 'spatial_query'; query_json: string }
   | { op: 'tx_apply'; request_json: string }
   | { op: 'settled'; nodes: (string)[] }
+  | { op: 'inspect_list'; node: string; input: string; edit: string }
   | { op: 'leaf_json'; nodes: (string)[]; leaf: string }
   | { op: 'inspect'; node: string }
   | { op: 'connections'; node: string }
@@ -184,6 +185,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'spatial_query': return { fn: command.op, args: [command.query_json] };
     case 'tx_apply': return { fn: command.op, args: [command.request_json] };
     case 'settled': return { fn: command.op, args: [command.nodes] };
+    case 'inspect_list': return { fn: command.op, args: [command.node, command.input, command.edit] };
     case 'leaf_json': return { fn: command.op, args: [command.nodes, command.leaf] };
     case 'inspect': return { fn: command.op, args: [command.node] };
     case 'connections': return { fn: command.op, args: [command.node] };

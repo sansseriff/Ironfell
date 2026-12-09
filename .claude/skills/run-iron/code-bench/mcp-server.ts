@@ -96,7 +96,7 @@ const IRON: Tool[] = [
   },
   {
     name: "iron_human_delta",
-    description: "What the person changed since your last turn: param changes, overrides entries written by drags, shapes they drew (annotations) with the scene items each covers, deletions, selection. Same as `await iron.humanDelta()`.",
+    description: "What the person changed since your last turn: param changes, overrides entries written by drags, shapes they drew (annotations) with the scene item each marks (target) and every item it covers, marks from earlier turns still on the page (outstanding: delete them once acted on), deletions, selection. Same as `await iron.humanDelta()`.",
     inputSchema: { type: "object", properties: {} },
     run: async () => ({ content: [text(await evalPage(`return await window.__iron.code.humanDelta()`))] }),
   },

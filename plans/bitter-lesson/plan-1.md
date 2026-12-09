@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** `BL-5` in progress (idempotent creation done). Next: the rest of `BL-5`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** `BL-5` in progress (idempotent creation and redlines done). Next: the rest of `BL-5`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -647,6 +647,16 @@ interaction on kernel-drawn items, where a frame of lag shows.
     Test: `library::a_script_run_twice_updates_its_nodes_instead_of_stacking_copies`;
     in the page, a script run twice keeps its ids and redraws (3 dots, then 5).
     +161 net.
+  - **Redline lifecycle, done 2026-12-09.** `humanDelta` gives each mark a `target`
+    (the scene item centred under it, nearest its centre) and sorts `covers` the same
+    way (Task 1's X matched 18 items, the package among them); it remembers the marks
+    it has reported and lists those still on the page as `outstanding` on later turns
+    (they used to drop out after one). The prompt calls marks instructions, not
+    design, and IDIOM 3 deletes `annotations` and `outstanding` in the commit that acts
+    on them; the MCP tool's description and Task 1's human check (`target`) follow.
+    Checked in the page: an X over one of five dots on a trace targets that dot, is
+    outstanding the next turn, and is gone once deleted. Kept in the page's memory, so
+    a reload forgets what was reported (the log does not say who drew what).
 
 ### BL-6: Scene items for data-heavy and 3D work
 

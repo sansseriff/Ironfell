@@ -331,9 +331,9 @@ async function groundDragAndMarks(arm: Arm, h: PageHost, dir: string, mem: Memor
     const strokes = [];
     for (const v of marked) strokes.push(...await ironX(h, v.bounds));
     const delta = (await h.eval(`return await __iron.code.humanDelta()`)) as any;
-    const covered = new Set((delta.annotations as any[]).flatMap((a) => a.covers.map((c: any) => c.key)));
+    const targets = new Set((delta.annotations as any[]).map((a) => a.target).filter(Boolean));
     check("red X marks drawn", strokes.length === 2 * marked.length, `${strokes.length} pen strokes over ${marked.map((m) => m.key).join(", ")}`);
-    check("marks resolve to the vias (humanDelta)", marked.every((m) => covered.has(m.key)), `covers: ${[...covered].join(", ") || "none"}`);
+    check("marks resolve to the vias (humanDelta)", marked.every((m) => targets.has(m.key)), `targets: ${[...targets].join(", ") || "none"}`);
     mem.marked = marked.map((m) => m.key);
     await h.shot(join(dir, `human-marks.png`));
   } else {

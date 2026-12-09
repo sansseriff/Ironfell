@@ -62,11 +62,16 @@ interface Index {
 interface HumanDelta {
   paramChanges: { id: string; name: string; before: unknown; after: unknown }[];  // sliders and params
   overrideChanges: { id: string; name: string; entries: Record<string, { before: unknown; after: unknown }> }[];  // drags
-  annotations: { id: string; type: 'path' | 'rect' | 'ellipse' | 'text'; bounds: [number, number, number, number]; stroke?: any;
-                 covers: { id: string; model: string; key: string; kind: string; meta?: any }[] }[];  // shapes they drew, and the scene items under each
+  // Shapes they drew (redlines, notes): instructions to you, not part of the design. target: the key of
+  // the scene item the mark is centred on (or null); covers: every item under it, nearest the centre first.
+  annotations: Annotation[];
+  outstanding: Annotation[];  // marks from earlier turns still on the page: act on them if not done, then delete them
   deleted: { id: string; type: string }[];
   selection: string[];
 }
+
+interface Annotation { id: string; type: 'path' | 'rect' | 'ellipse' | 'text'; bounds: [number, number, number, number]; stroke?: any; content?: string;
+  target: string | null; covers: { id: string; model: string; key: string; kind: string; meta?: any }[] }
 
 type NodeRef = Ref | string;   // a Ref from this tx, or an id "#12"
 interface Ref { id?: string; out(name?: string): Out }  // id is set by commit(); out: a placed part's output, a model's data field, a param's value
@@ -187,10 +192,11 @@ console.log(await tx2.commit('bigger dots'));
 
 // ---- IDIOM 3: act on what the person did -------------------------------------
 const d = await iron.humanDelta();
-// d.overrideChanges: their drags; d.annotations[i].covers: the scene items under a shape they drew
-const crossed = d.annotations.flatMap(a => a.covers.map(c => c.key));
+// d.overrideChanges: their drags; d.annotations[i].target: the scene item a shape they drew marks
+const crossed = d.annotations.map(a => a.target).filter(Boolean);
 const tx3 = await iron.tx();
-for (const a of d.annotations) tx3.delete(a.id);           // remove their marks once handled
+// Always remove marks once acted on, in the same commit: a mark left behind reads as unfinished work.
+for (const a of [...d.annotations, ...d.outstanding]) tx3.delete(a.id);
 // …then setCodeModel with a source that leaves out the crossed keys (e.g. a 'removed' param or list in the source)
 await tx3.commit('remove crossed dots');
 `;

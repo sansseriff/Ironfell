@@ -145,6 +145,8 @@ const sceneModel = (n: NodeDto) => {
 
 export function makeCodeTools(host: CodeHost) {
   let baseline: number | null = null;
+  /** Marks reported by an earlier `humanDelta`, by id, until they are deleted (`outstanding`). */
+  const reported = new Map<string, any>();
   let logs: string[] = [];
 
   const json = (q: object) => JSON.stringify(q);
@@ -314,7 +316,7 @@ export function makeCodeTools(host: CodeHost) {
     });
     const groups = new Set((await sceneGroups()).values());
     const marks = c.created.filter((m) => SHAPES.has(m.type) && !groups.has(m.parent));
-    const annotations = [];
+    const annotations: any[] = [];
     if (marks.length) {
       const [box, items] = await Promise.all([bounds(marks.map((m) => m.id)), sceneItems()]);
       const byId = new Map(items.map((s) => [s.id, s]));
@@ -324,13 +326,27 @@ export function makeCodeTools(host: CodeHost) {
         // What lies under it (Rust's spatial index), as scene items: a hit inside an item is that item.
         const hits = b && m.page ? await inRect(m.page, b) : [];
         const under = [...new Set(hits.map((h) => /^(.*?\/~[^/]+)/.exec(h.id)?.[1]).filter((i): i is string => !!i && byId.has(i)))].map((i) => byId.get(i)!);
+        // Nearest the mark's centre first: an X over a via names the via before the traces its box also touches.
+        const centre = (r: Box) => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
+        const away = (r: Box) => { const [a, c] = [centre(b!), centre(r)]; return Math.hypot(a[0] - c[0], a[1] - c[1]); };
+        const inside = (r: Box) => { const [x, y] = centre(r); return x >= b![0] && x <= b![2] && y >= b![1] && y <= b![3]; };
         const covers = b ? under.map((s) => ({ s, k: overlap(b, s.bounds) })).filter(({ k }) => k > 0.25)
+          .sort((p, q) => Number(inside(q.s.bounds)) - Number(inside(p.s.bounds)) || away(p.s.bounds) - away(q.s.bounds))
           .map(({ s, k }) => ({ id: s.id, model: s.model, key: s.key, kind: s.kind, meta: s.meta, overlap: Math.round(k * 100) / 100 })) : [];
+        const target = b ? under.filter((s) => inside(s.bounds) && overlap(b, s.bounds) > 0.25).sort((p, q) => away(p.bounds) - away(q.bounds))[0]?.key ?? null : null;
         const d = detail.get(m.id);
-        annotations.push({ id: m.id, type: m.type, composition: m.page ?? null, bounds: b, stroke: d?.leaves?.['stroke.color']?.resolved, fill: d?.leaves?.['fill.color']?.resolved, content: d?.leaves?.['text.content']?.resolved, covers });
+        annotations.push({ id: m.id, type: m.type, composition: m.page ?? null, bounds: b, stroke: d?.leaves?.['stroke.color']?.resolved, fill: d?.leaves?.['fill.color']?.resolved, content: d?.leaves?.['text.content']?.resolved, target, covers });
       }
     }
-    return { sinceVersion: c.since, version: c.version, ...(c.gap ? { gap: true } : {}), paramChanges, overrideChanges, annotations, deleted: c.deleted, selection: host.selection() };
+    // Marks from earlier turns still on the page: they were reported once and not removed.
+    const gone = new Set(c.deleted.map((d: { id: string }) => d.id));
+    const earlier = [...reported.keys()].filter((id) => !gone.has(id) && !annotations.some((a) => a.id === id));
+    const still = earlier.length ? await bounds(earlier) : {};
+    const outstanding = earlier.filter((id) => still[id]).map((id) => ({ ...reported.get(id), bounds: still[id] }));
+    for (const id of earlier) if (!still[id]) reported.delete(id);
+    for (const id of gone) reported.delete(id);
+    for (const a of annotations) reported.set(a.id, a);
+    return { sinceVersion: c.since, version: c.version, ...(c.gap ? { gap: true } : {}), paramChanges, overrideChanges, annotations, outstanding, deleted: c.deleted, selection: host.selection() };
   }
 
   /** The person's changes are measured from here (the harness calls this after each agent turn). */

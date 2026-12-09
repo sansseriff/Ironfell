@@ -128,6 +128,9 @@ ${p.standard}
   x_min x_max y_min y_max cursor are in the data's unit (y_min="0 mW" for mW data) or
   auto; cursor marks an x and outputs y_at_cursor; reveal 0..1 draws the series on;
   axis titles default to the data's units; outputs x_lo x_hi y_lo y_hi are the ranges in use.
+  x_scale linear|log|symlog|time|category, y_scale linear|log|symlog: log shows positive
+  values only; time reads x as seconds since 1970 (UTC); category puts xs (or, with xs
+  empty, one slot per name) at 0, 1, 2… labelled by categories="{= list('a', 'b')}".
   Mark points and levels in the data's own coordinates, never by computing pixels:
   marks="{= list(record(x: 2, y: 4, label: 'peak', color: @series-2))}" draws ringed,
   labelled points; lines="{= list(record(axis: 'y', at: 20, label: 'V_max'))}" draws

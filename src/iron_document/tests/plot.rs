@@ -437,3 +437,75 @@ fn the_library_preview_keeps_the_kernel_s_current_answer() {
     let curve = curve.expect("a series path in the library");
     assert!(contour::geometry(&lib, curve).anchor_count() > 10, "the preview's curve is drawn");
 }
+
+/// A port's value (an entity's out or in port), by name.
+fn port_value(store: &Store, e: NodeId, name: &str) -> Value {
+    let doc = store.tree();
+    let p = doc.children(e).iter().copied().find(|&c| doc.get::<Name>(c).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
+    store.resolved(p, path("port.signal")).unwrap()
+}
+
+/// The x positions (plot-area px) of the first series' anchors.
+fn xs_drawn(store: &Store, u: NodeId) -> Vec<f64> {
+    let mut xs = Vec::new();
+    contour::geometry(store, series_1(store, u)).map_anchors(|a| {
+        xs.push(a.at.x);
+        a
+    });
+    xs
+}
+
+/// BL-3 follow-up 2: a log axis spaces decades evenly and ticks them; the
+/// view zooms in the scale's space, so its ends stay powers of ten apart.
+#[test]
+fn a_log_axis_spaces_decades_evenly_and_zooms_in_log_space() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"xs="{= series(1, 10, 100, 1000)}" ys="{= series(1, 2, 3, 4)}" x_scale="log""#);
+    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
+    assert_eq!(labels(&store, u, "x tick"), ["1", "10", "100", "1000"]);
+    let xs = xs_drawn(&store, u);
+    assert_eq!(xs.len(), 4, "{xs:?}");
+    assert!(xs.windows(2).all(|w| ((w[1] - w[0]) - (xs[1] - xs[0])).abs() < 0.2), "even: {xs:?}");
+    assert_eq!((port_value(&store, e, "x_lo"), port_value(&store, e, "x_hi")), (Value::Number(1.0), Value::Number(1000.0)));
+    // Zoomed 2× about the middle: 10^0.75 to 10^2.25.
+    let doc = store.tree();
+    let zoom = doc.descendants(e).into_iter().find(|&n| doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some("zoom") && doc.get::<facet::Let>(n).is_some()).expect("the view's zoom");
+    apply(&mut store, "zoom", vec![Op::Set { id: zoom, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }]);
+    let lo = port_value(&store, e, "x_lo").as_f64().unwrap();
+    let hi = port_value(&store, e, "x_hi").as_f64().unwrap();
+    assert!((lo - 10f64.powf(0.75)).abs() < 1e-9 && (hi - 10f64.powf(2.25)).abs() < 1e-9, "{lo} {hi}");
+    // A decade and a half: 2 and 5 between the decades.
+    assert_eq!(labels(&store, u, "x tick"), ["10", "20", "50", "100"]);
+}
+
+/// Log y drops what it cannot show (a zero is a gap, not an error); symlog
+/// takes both signs and ticks zero.
+#[test]
+fn log_y_skips_non_positive_values_and_symlog_takes_both_signs() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"xs="{= series(0, 1, 2, 3)}" ys="{= series(0.01, 0, 10, 1000)}" y_scale="log""#);
+    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
+    assert_eq!(xs_drawn(&store, u).len(), 3, "the zero is a gap");
+    let ys = labels(&store, u, "y tick");
+    assert!(ys.contains(&"1".to_owned()) && ys.iter().all(|t| t.starts_with('1') || t.starts_with("0.")), "{ys:?}");
+    let (e, u) = place(&mut store, r#"xs="{= series(0, 1, 2, 3)}" ys="{= series(-500, -1, 3, 800)}" y_scale="symlog""#);
+    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
+    let ys = labels(&store, u, "y tick");
+    assert!(ys.contains(&"0".to_owned()) && ys.contains(&"-100".to_owned()) && ys.contains(&"100".to_owned()), "{ys:?}");
+}
+
+/// Time reads x as seconds since 1970 and ticks on the calendar; category
+/// stands each name at a whole number, bars as wide as its slot allows.
+#[test]
+fn time_ticks_on_the_calendar_and_categories_label_their_slots() {
+    let (mut store, _) = desk();
+    // 2026-01-01T00:00Z to 2026-01-02T00:00Z.
+    let (e, u) = place(&mut store, r#"xs="{= range(1767225600, 1767312000, 25)}" ys="{= range(0, 1, 25)}" x_scale="time""#);
+    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
+    assert_eq!(labels(&store, u, "x tick"), ["Jan 1", "06:00", "12:00", "18:00", "Jan 2"]);
+    assert_eq!(text(&store, part(&store, u, "x title")), "", "no unit title for time");
+    let (e, u) = place(&mut store, r#"xs="{= list()}" ys="{= series(3, 5, 2)}" categories="{= list('north', 'east', 'south')}" x_scale="category" style="bars""#);
+    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
+    assert_eq!(labels(&store, u, "x tick"), ["north", "east", "south"]);
+    assert_eq!((port_value(&store, e, "x_lo"), port_value(&store, e, "x_hi")), (Value::Number(-0.5), Value::Number(2.5)));
+}

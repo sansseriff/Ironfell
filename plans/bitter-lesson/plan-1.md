@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 3 (heatmap) and 5 (preview) done 2026-12-09. Next: `BL-3` follow-ups 2 and 4; 
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap) and 5 (preview) done 2026-12-09. Next: `BL-3` follow-up 4; 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -430,7 +430,23 @@ and XML than it adds.
      magnitude; only `y_at_cursor` (`interp`, strict) fails, so the line has no
      value label.
   2. Log, symlog, time and categorical scales (the view's pan and zoom in the scale's
-     space).
+     space). **Done 2026-12-09.** Ports `x_scale` (linear, log, symlog, time, category),
+     `y_scale` (linear, log, symlog) and `categories` (a list of names). The shell keeps
+     the base range and the view in the scale's space: a plain number in the axis's
+     unit, through `log10` or `sign·log10(1 + |v|)` (wiring: the view's pan and zoom
+     reverse through it, and the outputs `x_lo`… map back). A linear axis keeps its exact
+     old formulas. The kernel applies the same transform to every point and generates
+     each scale's ticks as code: whole decades (with 2 and 5 over a decade and a half or
+     less, round numbers under one), zero and ± decades for symlog, calendar steps for
+     time (seconds since 1970, UTC: seconds to years, labelled at the step's grain), and
+     one slot per name for category (bars as wide as a slot allows; xs default to 0, 1,
+     2… when empty). Values a log axis cannot place are gaps, not errors. Found on the
+     way: a script's `xs: []` binds `list()`, which a series port refused, so the
+     library's heatmap example never worked; an empty list is now an empty series
+     (`types.rs`). Tests: `plot::a_log_axis_spaces_decades_evenly_and_zooms_in_log_space`,
+     `log_y_skips_non_positive_values_and_symlog_takes_both_signs`,
+     `time_ticks_on_the_calendar_and_categories_label_their_slots`. Not built: a symlog
+     threshold other than one unit, time on y, dates in local time.
   3. Heatmap and image, on `BL-6`'s raster item. **Heatmap done 2026-12-09:** a
      `heatmap` port, `record(z, cols, x0, x1, y0, y1, colormap)`; the shell binds `z`
      to a `raster` inside the drawn group (the data never round-trips through the
@@ -863,8 +879,9 @@ interaction on kernel-drawn items, where a frame of lag shows.
    2. ~~`BL-3` follow-up 1: one bad input blanks the plot~~ (done 2026-12-09).
    3. ~~`BL-5`~~ (done 2026-12-09; event out ports staged for Plan 2).
    4. ~~`BL-6`~~ (done 2026-12-09; instanced meshes staged for Plan 2).
-   5. `BL-3` follow-ups 2–5: scales, heatmap and image (on `BL-6`'s raster item),
-      kernel parts through overrides, the library preview.
+   5. `BL-3` follow-ups 2–5: ~~scales~~, ~~heatmap~~ and image (on `BL-6`'s raster
+      item; image staged for Plan 2), kernel parts through overrides, ~~the library
+      preview~~ (done 2026-12-09; follow-up 4 remains).
    6. `BL-9`.
    7. `BL-7`.
 5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging);

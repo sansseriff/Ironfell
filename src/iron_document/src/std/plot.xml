@@ -21,6 +21,14 @@
   <port_spec id="$x_label" name="x_label" kind="value" dir="in" datatype="text" show="settings" group="Labels" signal=""/>
   <port_spec id="$y_label" name="y_label" kind="value" dir="in" datatype="text" show="settings" group="Labels" signal=""/>
   <port_spec id="$title" name="title" kind="value" dir="in" datatype="text" show="settings" group="Labels" signal=""/>
+  <!-- Scales (BL-3 follow-up 2): how each axis spaces its values. The
+       view pans and zooms in the scale's space; log draws positive values
+       only, symlog is linear within one (SI) unit of zero, time reads x as
+       seconds since 1970 (UTC), category puts xs at 0, 1, 2… and labels
+       them with `categories`. -->
+  <port_spec id="$x_scale" name="x_scale" kind="value" dir="in" datatype="choice(linear|log|symlog|time|category)" show="auto" group="Axes" signal="linear"/>
+  <port_spec id="$y_scale" name="y_scale" kind="value" dir="in" datatype="choice(linear|log|symlog)" show="auto" group="Axes" signal="linear"/>
+  <port_spec id="$categories" name="categories" kind="value" dir="in" datatype="list(text)" show="auto" group="Axes" signal="[]"/>
   <port_spec id="$cursor" name="cursor" kind="value" dir="in" datatype="like(xs) | auto" show="pin" group="Axes" signal="NaN"/>
   <port_spec id="$grid" name="grid" kind="value" dir="in" datatype="bool" show="settings" group="Look" signal="true"/>
   <!-- Colours default to the theme's series tokens, a style per series to
@@ -43,20 +51,50 @@
   <!-- Every series' values, for the y range: a function sampled at a fixed
        count (outputs do not see a picture's box). -->
   <let id="$is_fn" name="is function" value="{= kind($f) == 'function'}"/>
+  <!-- The scales: a value's place along its axis (from its magnitude in
+       the axis's unit, plain), and back. The view's ends are kept in this
+       space too, so its pan and zoom are. -->
+  <let id="$xk" name="x scale kind" value="{= iferror($x_scale, 'linear')}"/>
+  <let id="$yk" name="y scale kind" value="{= iferror($y_scale, 'linear')}"/>
+  <let id="$xT" name="x to scale" value="{= m => $xk == 'log' ? log10(m) : ($xk == 'symlog' ? (m &lt; 0 ? -1 : 1) * log10(1 + abs(m)) : m)}"/>
+  <let id="$xTi" name="x from scale" value="{= t => $xk == 'log' ? pow(10, t) : ($xk == 'symlog' ? (t &lt; 0 ? -1 : 1) * (pow(10, abs(t)) - 1) : t)}"/>
+  <let id="$yT" name="y to scale" value="{= m => $yk == 'log' ? log10(m) : ($yk == 'symlog' ? (m &lt; 0 ? -1 : 1) * log10(1 + abs(m)) : m)}"/>
+  <let id="$yTi" name="y from scale" value="{= t => $yk == 'log' ? pow(10, t) : ($yk == 'symlog' ? (t &lt; 0 ? -1 : 1) * (pow(10, abs(t)) - 1) : t)}"/>
+  <!-- Categories with no xs stand at 0, 1, 2…; a log axis ranges over
+       positive values only. -->
+  <let id="$xv" name="xs" value="{= $xk == 'category' &amp;&amp; len($xs) == 0 &amp;&amp; len(iferror($categories, list())) &gt; 0 ? range(0, len($categories) - 1, len($categories)) : $xs}"/>
+  <let id="$xd" name="ranged xs" value="{= $xk == 'log' ? filter($xv, x => x &gt; x * 0) : $xv}"/>
   <!-- The range before any panning or zooming: the inputs, or auto. -->
   <let id="$hm" name="has heatmap" value="{= kind($heatmap) == 'record'}"/>
   <let id="$hx0" name="heatmap x lo" value="{= $hm ? min(get($heatmap, 'x0', 0), get($heatmap, 'x1', 1)) : 0 / 0}"/>
   <let id="$hx1" name="heatmap x hi" value="{= $hm ? max(get($heatmap, 'x0', 0), get($heatmap, 'x1', 1)) : 0 / 0}"/>
-  <let id="$bx0" name="base x lo" value="{= isnan($x_min) ? ($is_fn ? 0 : (len($xs) == 0 ? ($hm ? $hx0 : 0) : ($hm ? min(min($xs), $hx0) : min($xs)))) : $x_min}"/>
-  <let id="$bx1" name="base x hi" value="{= isnan($x_max) ? ($is_fn ? 10 : (len($xs) == 0 ? ($hm ? $hx1 : 1) : ($hm ? max(max($xs), $hx1) : max($xs)))) : $x_max}"/>
+  <let id="$bx0" name="base x lo" value="{= isnan($x_min) ? ($is_fn ? ($xk == 'log' ? 1 : 0) : (len($xd) == 0 ? ($hm ? $hx0 : 0) : with(v = $hm ? min(min($xd), $hx0) : min($xd), $xk == 'category' ? v - 0.5 : v))) : $x_min}"/>
+  <let id="$bx1" name="base x hi" value="{= isnan($x_max) ? ($is_fn ? ($xk == 'log' ? 1000 : 10) : (len($xd) == 0 ? ($hm ? $hx1 : 1) : with(v = $hm ? max(max($xd), $hx1) : max($xd), $xk == 'category' ? v + 0.5 : v))) : $x_max}"/>
+  <!-- x's unit, and one of it (to take a plain number back to a value);
+       a linear axis needs neither. -->
+  <let id="$xlin" name="x is linear" value="{= $xk != 'log' &amp;&amp; $xk != 'symlog'}"/>
+  <let id="$xu" name="x unit" value="{= unit_of(abs($bx1) &gt; abs($bx0) ? $bx1 : $bx0)}"/>
+  <let id="$xone" name="one x unit" value="{= with(q = abs($bx1) &gt; abs($bx0) ? $bx1 : $bx0, q / in_unit(q, $xu))}"/>
+  <let id="$tx0" name="scaled x lo" value="{= $xT(in_unit($bx0, $xu))}"/>
+  <let id="$tx1" name="scaled x hi" value="{= $xT(in_unit($bx1, $xu))}"/>
   <!-- Every y the range should hold: the series, the marks, the horizontal
-       lines; auto pads it by a twentieth each way. -->
-  <let id="$ys_all" name="all ys" value="{= concat($is_fn ? sample($f, $bx0, $bx1, 200) : $ys, flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)), $hm ? list(get($heatmap, 'y0', 0), get($heatmap, 'y1', 1)) : list())}"/>
-  <let id="$ylo" name="least y" value="{= len($ys_all) == 0 ? 0 : min($ys_all)}"/>
-  <let id="$yhi" name="most y" value="{= len($ys_all) == 0 ? 1 : max($ys_all)}"/>
-  <let id="$ypad" name="y margin" value="{= $yhi > $ylo ? ($yhi - $ylo) * 0.05 : (abs($ylo) > 0 ? abs($ylo) * 0.5 : $ylo * 0 + 1)}"/>
-  <let id="$by0" name="base y lo" value="{= isnan($y_min) ? $ylo - $ypad : $y_min}"/>
-  <let id="$by1" name="base y hi" value="{= isnan($y_max) ? $yhi + $ypad : $y_max}"/>
+       lines; auto pads it by a twentieth each way (in the scale's space). -->
+  <let id="$ys_raw" name="all ys" value="{= concat($is_fn ? ($xk == 'linear' ? sample($f, $bx0, $bx1, 200) : map(range($tx0, $tx1, 200), t => $f($xTi(t) * $xone))) : $ys, flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)), $hm ? list(get($heatmap, 'y0', 0), get($heatmap, 'y1', 1)) : list())}"/>
+  <let id="$ys_all" name="ranged ys" value="{= $yk == 'log' ? filter($ys_raw, y => y &gt; y * 0) : $ys_raw}"/>
+  <let id="$ylo" name="least y" value="{= len($ys_all) == 0 ? ($yk == 'log' ? 1 : 0) : min($ys_all)}"/>
+  <let id="$yhi" name="most y" value="{= len($ys_all) == 0 ? ($yk == 'log' ? 10 : 1) : max($ys_all)}"/>
+  <let id="$ylin" name="y is linear" value="{= $yk != 'log' &amp;&amp; $yk != 'symlog'}"/>
+  <let id="$yu" name="y unit" value="{= unit_of(abs($yhi) &gt; abs($ylo) ? $yhi : $ylo)}"/>
+  <let id="$yone" name="one y unit" value="{= with(q = abs($yhi) &gt; abs($ylo) ? $yhi : $ylo, q / in_unit(q, $yu))}"/>
+  <let id="$tylo" name="scaled least y" value="{= $yT(in_unit($ylo, $yu))}"/>
+  <let id="$tyhi" name="scaled most y" value="{= $yT(in_unit($yhi, $yu))}"/>
+  <let id="$ypad" name="y margin" value="{= $tyhi &gt; $tylo ? ($tyhi - $tylo) * 0.05 : (abs($tylo) &gt; 0 ? abs($tylo) * 0.5 : 1)}"/>
+  <!-- A linear axis's base range, as values (exact, in any unit). -->
+  <let id="$byp" name="y value margin" value="{= $yhi &gt; $ylo ? ($yhi - $ylo) * 0.05 : (abs($ylo) &gt; 0 ? abs($ylo) * 0.5 : $ylo * 0 + 1)}"/>
+  <let id="$by0" name="base y lo" value="{= isnan($y_min) ? $ylo - $byp : $y_min}"/>
+  <let id="$by1" name="base y hi" value="{= isnan($y_max) ? $yhi + $byp : $y_max}"/>
+  <let id="$ty0" name="scaled y lo" value="{= isnan($y_min) ? $tylo - $ypad : $yT(in_unit($y_min, $yu))}"/>
+  <let id="$ty1" name="scaled y hi" value="{= isnan($y_max) ? $tyhi + $ypad : $yT(in_unit($y_max, $yu))}"/>
   <!-- The view (reactivity.md §13): state the picture's drag and wheel
        actions write. `zoom` magnifies about the view's centre, which is a
        fraction of the base range (0.5 is its middle). At 1, 0.5, 0.5 the
@@ -64,13 +102,18 @@
   <let id="$vz" name="zoom" value="1"/>
   <let id="$vcx" name="centre x" value="0.5"/>
   <let id="$vcy" name="centre y" value="0.5"/>
+  <!-- The view's ends in the scale's space. -->
+  <let id="$vx0" name="view x lo" value="{= $tx0 + ($tx1 - $tx0) * ($vcx - 0.5 / $vz)}"/>
+  <let id="$vx1" name="view x hi" value="{= $tx0 + ($tx1 - $tx0) * ($vcx + 0.5 / $vz)}"/>
+  <let id="$vy0" name="view y lo" value="{= $ty0 + ($ty1 - $ty0) * ($vcy - 0.5 / $vz)}"/>
+  <let id="$vy1" name="view y hi" value="{= $ty0 + ($ty1 - $ty0) * ($vcy + 0.5 / $vz)}"/>
 
   <!-- Outputs: the ranges in use, and the curve's value at the cursor. -->
-  <port_spec id="$x_lo" name="x_lo" kind="value" dir="out" signal="{= $bx0 + ($bx1 - $bx0) * ($vcx - 0.5 / $vz)}"/>
-  <port_spec id="$x_hi" name="x_hi" kind="value" dir="out" signal="{= $bx0 + ($bx1 - $bx0) * ($vcx + 0.5 / $vz)}"/>
-  <port_spec id="$y_lo" name="y_lo" kind="value" dir="out" signal="{= $by0 + ($by1 - $by0) * ($vcy - 0.5 / $vz)}"/>
-  <port_spec id="$y_hi" name="y_hi" kind="value" dir="out" signal="{= $by0 + ($by1 - $by0) * ($vcy + 0.5 / $vz)}"/>
-  <port_spec id="$y_at" name="y_at_cursor" kind="value" dir="out" signal="{= isnan($cursor) ? 0 / 0 : ($is_fn ? $f($cursor) : interp($xs, $ys, $cursor))}"/>
+  <port_spec id="$x_lo" name="x_lo" kind="value" dir="out" signal="{= $xlin ? $bx0 + ($bx1 - $bx0) * ($vcx - 0.5 / $vz) : $xTi($vx0) * $xone}"/>
+  <port_spec id="$x_hi" name="x_hi" kind="value" dir="out" signal="{= $xlin ? $bx0 + ($bx1 - $bx0) * ($vcx + 0.5 / $vz) : $xTi($vx1) * $xone}"/>
+  <port_spec id="$y_lo" name="y_lo" kind="value" dir="out" signal="{= $ylin ? $by0 + ($by1 - $by0) * ($vcy - 0.5 / $vz) : $yTi($vy0) * $yone}"/>
+  <port_spec id="$y_hi" name="y_hi" kind="value" dir="out" signal="{= $ylin ? $by0 + ($by1 - $by0) * ($vcy + 0.5 / $vz) : $yTi($vy1) * $yone}"/>
+  <port_spec id="$y_at" name="y_at_cursor" kind="value" dir="out" signal="{= isnan($cursor) ? 0 / 0 : ($is_fn ? $f($cursor) : interp($xv, $ys, $cursor))}"/>
 
   <!-- The vis machine (plans/specs/machines.md): appear draws the plot on
        in order, frame, axes, ticks, then the curve; disappear takes it away
@@ -109,8 +152,8 @@
     <!-- Series 1: the data, or the function sampled every 2 px across three
          views' widths, so a pan has curve to show before the kernel answers. -->
     <let id="$samples" name="samples" value="{= clamp(floor($aw / 2), 2, 2000)}"/>
-    <let id="$px1" name="xs 1" value="{= $is_fn ? range(2 * $x_lo - $x_hi, 2 * $x_hi - $x_lo, 3 * $samples - 2) : $xs}"/>
-    <let id="$py1" name="ys 1" value="{= $is_fn ? sample($f, 2 * $x_lo - $x_hi, 2 * $x_hi - $x_lo, 3 * $samples - 2) : $ys}"/>
+    <let id="$px1" name="xs 1" value="{= $is_fn ? ($xk == 'linear' ? range(2 * $x_lo - $x_hi, 2 * $x_hi - $x_lo, 3 * $samples - 2) : map(range(2 * $vx0 - $vx1, 2 * $vx1 - $vx0, 3 * $samples - 2), t => $xTi(t) * $xone)) : $xv}"/>
+    <let id="$py1" name="ys 1" value="{= $is_fn ? ($xk == 'linear' ? sample($f, 2 * $x_lo - $x_hi, 2 * $x_hi - $x_lo, 3 * $samples - 2) : map($px1, x => $f(x))) : $ys}"/>
     <let id="$x_unit" name="x unit" value="{= unit_of($px1)}"/>
     <let id="$y_unit" name="y unit" value="{= unit_of($py1)}"/>
     <let id="$lx0" name="shown x lo" value="{= in_unit($x_lo, $x_unit)}"/>
@@ -123,21 +166,21 @@
          fails (a cursor in another unit than xs, a bad mark) reaches it as
          none, so it draws the rest; the failure shows on that port. -->
     <code_model id="$k" name="kernel" model="code:js" source="kernel:plot" debounce="0" initial="{= record(data: record())}"
-      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), heat: iferror($hm ? record(x0: get($heatmap, 'x0', 0), x1: get($heatmap, 'x1', 1), y0: get($heatmap, 'y0', 0), y1: get($heatmap, 'y1', 1)) : 0 / 0, 0 / 0))}"/>
+      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), heat: iferror($hm ? record(x0: get($heatmap, 'x0', 0), x1: get($heatmap, 'x1', 1), y0: get($heatmap, 'y0', 0), y1: get($heatmap, 'y1', 1)) : 0 / 0, 0 / 0))}"/>
     <let id="$kd" name="drawn" value="{= kind($k) == 'record' ? get($k, 'data', record()) : record()}"/>
     <!-- What the kernel drew is for the view it was given; until it answers
          for this one, a transform carries it to the live view (a pan moves at
          once; a zoom re-densifies its ticks on the answer). -->
     <let id="$kv" name="drawn view" value="{= get($kd, 'view', record())}"/>
-    <let id="$dx0" name="drawn x lo" value="{= get($kv, 'x0', $lx0)}"/>
-    <let id="$dx1" name="drawn x hi" value="{= get($kv, 'x1', $lx1)}"/>
-    <let id="$dy0" name="drawn y lo" value="{= get($kv, 'y0', $ly0)}"/>
-    <let id="$dy1" name="drawn y hi" value="{= get($kv, 'y1', $ly1)}"/>
+    <let id="$dx0" name="drawn x lo" value="{= get($kv, 'x0', $vx0)}"/>
+    <let id="$dx1" name="drawn x hi" value="{= get($kv, 'x1', $vx1)}"/>
+    <let id="$dy0" name="drawn y lo" value="{= get($kv, 'y0', $vy0)}"/>
+    <let id="$dy1" name="drawn y hi" value="{= get($kv, 'y1', $vy1)}"/>
     <!-- A range of no width (one sample) has nothing to carry: no transform. -->
-    <let id="$gsx" name="drawn x scale" value="{= with(v = ($dx1 - $dx0) / ($lx1 - $lx0) * $aw / get($kv, 'w', $aw), isnan(v) || abs(v) &gt; 1e6 ? 1 : v)}"/>
-    <let id="$gtx" name="drawn x shift" value="{= with(v = ($dx0 - $lx0) / ($lx1 - $lx0) * $aw, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
-    <let id="$gsy" name="drawn y scale" value="{= with(v = ($dy1 - $dy0) / ($ly1 - $ly0) * $ah / get($kv, 'h', $ah), isnan(v) || abs(v) &gt; 1e6 ? 1 : v)}"/>
-    <let id="$gty" name="drawn y shift" value="{= with(v = $ah - ($dy0 - $ly0) / ($ly1 - $ly0) * $ah - get($kv, 'h', $ah) * $gsy, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
+    <let id="$gsx" name="drawn x scale" value="{= with(v = ($dx1 - $dx0) / ($vx1 - $vx0) * $aw / get($kv, 'w', $aw), isnan(v) || abs(v) &gt; 1e6 ? 1 : v)}"/>
+    <let id="$gtx" name="drawn x shift" value="{= with(v = ($dx0 - $vx0) / ($vx1 - $vx0) * $aw, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
+    <let id="$gsy" name="drawn y scale" value="{= with(v = ($dy1 - $dy0) / ($vy1 - $vy0) * $ah / get($kv, 'h', $ah), isnan(v) || abs(v) &gt; 1e6 ? 1 : v)}"/>
+    <let id="$gty" name="drawn y shift" value="{= with(v = $ah - ($dy0 - $vy0) / ($vy1 - $vy0) * $ah - get($kv, 'h', $ah) * $gsy, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
     <let id="$c1" name="colour 1" value="{= kind($color) == 'color' ? $color : @series-1}"/>
 
     <rect name="frame" x="0" y="0" w="{= $w}" h="{= $h}" corners.tl="6" corners.tr="6" corners.br="6" corners.bl="6"
@@ -232,7 +275,7 @@
     </group>
 
     <!-- Axis titles: the label given, else the data's unit. -->
-    <text name="x title" x="{= 54 + $aw / 2 - 120}" y="{= $h - 18}" content="{= $x_label != '' ? $x_label : $x_unit}"
+    <text name="x title" x="{= 54 + $aw / 2 - 120}" y="{= $h - 18}" content="{= $x_label != '' ? $x_label : ($xk == 'time' || $xk == 'category' ? '' : $x_unit)}"
       size.w="240" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>
     <text name="y title" x="4" y="{= $top + $ah / 2 + 120}" rot="-1.570796327" content="{= $y_label != '' ? $y_label : $y_unit}"
       size.w="240" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>

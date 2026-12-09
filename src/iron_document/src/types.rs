@@ -301,6 +301,8 @@ impl Type {
             }
             Base::Series(dim) => match v.as_series() {
                 Some((_, d)) if dim.is_none_or(|w| w == d) => Ok(v.clone()),
+                // An empty list (a script's `[]`) is an empty series.
+                _ if matches!(v, Value::List(l) if l.is_empty()) => Ok(Value::series(Vec::new(), dim.unwrap_or(Dim::NONE))),
                 _ => Err(want()),
             },
             Base::Choice(opts) => match v.as_str() {

@@ -7,50 +7,155 @@
 // (a native transform) until the next answer.
 //
 // Values arrive in SI; `x_shown`/`y_shown` are the view's ends in the units
-// the axes show, so ticks fall on round numbers of those units.
+// the axes show, so ticks fall on round numbers of those units. Each axis has
+// a scale (linear, log, symlog, time, category; BL-3 follow-up 2), and the
+// view's ends in its space (`x_view`/`y_view`), which it echoes.
 function run(i) {
   const W = Math.max(1, i.w), H = Math.max(1, i.h);
   const [x0, x1] = i.x, [y0, y1] = i.y;
   const [u0, u1] = i.x_shown, [v0, v1] = i.y_shown;
-  const X = (x) => ((x - x0) / (x1 - x0 || 1)) * W;
-  const Y = (y) => H - ((y - y0) / (y1 - y0 || 1)) * H;
-  // Shown units to SI, and back (affine: a unit may have an offset).
+  const ok = (n) => typeof n === 'number' && Number.isFinite(n);
+  const xk = i.x_scale ?? 'linear', yk = i.y_scale ?? 'linear';
+  // A scale: a value's place along its axis, from its magnitude in the
+  // axis's unit (`x_plain`: the view's ends in it), and back. The shell's
+  // own formulas, `$xT`/`$xTi`, must agree; the view's ends come in it.
+  const scale = (k) => k === 'log' ? [Math.log10, (t) => Math.pow(10, t)]
+    : k === 'symlog' ? [(m) => Math.sign(m) * Math.log10(1 + Math.abs(m)), (t) => Math.sign(t) * (Math.pow(10, Math.abs(t)) - 1)]
+    : [(m) => m, (t) => t];
+  const [Tx] = scale(xk), [Ty] = scale(yk);
+  const [p0, p1] = i.x_plain ?? [x0, x1], [q0, q1] = i.y_plain ?? [y0, y1];
+  const Px = (x) => p0 + ((x - x0) / (x1 - x0 || 1)) * (p1 - p0), Pxi = (p) => x0 + ((p - p0) / (p1 - p0 || 1)) * (x1 - x0);
+  const Py = (y) => q0 + ((y - y0) / (y1 - y0 || 1)) * (q1 - q0), Pyi = (q) => y0 + ((q - q0) / (q1 - q0 || 1)) * (y1 - y0);
+  const [t0, t1] = i.x_view ?? [Tx(p0), Tx(p1)], [s0, s1] = i.y_view ?? [Ty(q0), Ty(q1)];
+  const X = (x) => ((Tx(Px(x)) - t0) / (t1 - t0 || 1)) * W;
+  const Y = (y) => H - ((Ty(Py(y)) - s0) / (s1 - s0 || 1)) * H;
+  // A value the axis can place (a log axis cannot place zero).
+  const okX = (x) => ok(x) && ok(X(x)), okY = (y) => ok(y) && ok(Y(y));
+  // SI to the units the axes show, and back (affine: a unit may have an offset).
   const fromX = (u) => x0 + ((u - u0) / (u1 - u0 || 1)) * (x1 - x0);
   const fromY = (v) => y0 + ((v - v0) / (v1 - v0 || 1)) * (y1 - y0);
   const shownY = (y) => v0 + ((y - y0) / (y1 - y0 || 1)) * (v1 - v0);
   const r1 = (n) => Math.round(n * 10) / 10;
-  const ok = (n) => typeof n === 'number' && Number.isFinite(n);
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
-  // Ticks: about one per 70 px across and 40 px up, on 1, 2 or 5 times a
-  // power of ten. The grid runs a view's width past each side, so a pan
-  // shows lines before the next answer; labels are the view's own.
-  const axis = (lo, hi, count) => {
-    const span = hi - lo;
-    if (!(span > 0)) return { step: 1, all: [], shown: [] };
-    const raw = span / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
-    const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw * 0.999) ?? 10 * mag;
-    const all = [];
-    for (let k = Math.ceil((lo - span) / step); k * step <= hi + span + step * 1e-9; k++) all.push(k * step);
-    const eps = step * 1e-9;
-    return { step, all, shown: all.filter((t) => t >= lo - eps && t <= hi + eps) };
-  };
+  // Ticks: about one per 70 px across and 40 px up. Each axis's ticks run a
+  // view's width past each side (in the scale's space), so a pan shows grid
+  // lines before the next answer; labels are for the view's own. A tick is
+  // an SI value and its label.
   const label = (t, step) => {
     if (Math.abs(t) < step * 1e-9) return '0';
     if (Math.abs(t) >= 1e6 || Math.abs(t) < 1e-4) return t.toExponential(Math.max(0, Math.min(6, Math.round(-Math.log10(step / Math.abs(t)))))).replace(/\.?0+e/, 'e');
     const d = Math.max(0, Math.min(12, -Math.floor(Math.log10(step) + 1e-9)));
     return String(+t.toFixed(d));
   };
-  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
-  const tx = axis(u0, u1, clamp(Math.floor(W / 70), 2, 8));
-  const ty = axis(v0, v1, clamp(Math.floor(H / 40), 2, 8));
-  const xpx = (u) => r1(X(fromX(u))), ypx = (v) => r1(Y(fromY(v)));
+  const plain = (v) => (Math.abs(v) >= 1e6 || (v !== 0 && Math.abs(v) < 1e-4) ? v.toExponential().replace(/\.?0+e/, 'e') : String(+v.toPrecision(6)));
+  // Linear: 1, 2 or 5 times a power of ten, in the shown units.
+  const linear = (lo, hi, count, from) => {
+    const span = hi - lo;
+    if (!(span > 0)) return [];
+    const raw = span / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw * 0.999) ?? 10 * mag;
+    const out = [];
+    for (let k = Math.ceil((lo - span) / step); k * step <= hi + span + step * 1e-9 && out.length < 400; k++) out.push([from(k * step), label(k * step, step)]);
+    return out;
+  };
+  // Log: whole decades (every few when there are many), with 2 and 5 when
+  // there are few. Symlog: zero and ± decades, thinned to fit.
+  const decades = (lo, hi, count, Pi) => {
+    const span = hi - lo, a = Math.floor(lo - span), b = Math.ceil(hi + span), every = Math.max(1, Math.ceil(span / count));
+    const out = [];
+    for (let e = Math.floor(a / every) * every; e <= b && out.length < 400; e += every) {
+      const v = Math.pow(10, e);
+      out.push([Pi(v), plain(v)]);
+      if (span * 2 <= count) for (const m of [2, 5]) out.push([Pi(m * v), plain(m * v)]);
+    }
+    return out;
+  };
+  const symlog = (lo, hi, count, Pi, T) => {
+    // Zero, then ± every few decades, as far out as a view past each side;
+    // a decade too close to zero to label is left out.
+    const span = hi - lo, every = Math.max(1, Math.ceil(span / count)), gap = span / count;
+    const reach = Math.max(Math.abs(lo), Math.abs(hi)) + span;
+    const out = [];
+    if (lo - span <= 0 && hi + span >= 0) out.push([Pi(0), '0']);
+    for (let e = 0; T(Math.pow(10, e)) <= reach && e < 300; e += every) {
+      const v = Math.pow(10, e);
+      if (T(v) < gap * 0.6) continue;
+      for (const s of [-v, v]) if (T(s) >= lo - span && T(s) <= hi + span) out.push([Pi(s), plain(s)]);
+    }
+    return out;
+  };
+  // Time: seconds since 1970 (UTC), on round seconds, minutes, hours, days,
+  // months or years, labelled at the step's grain.
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const time = (lo, hi, count) => {
+    const span = hi - lo;
+    if (!(span > 0)) return [];
+    const raw = span / count;
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmt = (s, grain) => {
+      const d = new Date(s * 1000);
+      if (grain === 'year') return String(d.getUTCFullYear());
+      if (grain === 'month') return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+      if (grain === 'day') return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+      const hm = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+      if (grain === 'minute') return d.getUTCHours() === 0 && d.getUTCMinutes() === 0 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` : hm;
+      return `${hm}:${pad(d.getUTCSeconds())}`;
+    };
+    const fixed = [[1, 'second'], [2, 'second'], [5, 'second'], [10, 'second'], [15, 'second'], [30, 'second'], [60, 'minute'], [120, 'minute'], [300, 'minute'], [600, 'minute'], [900, 'minute'], [1800, 'minute'], [3600, 'minute'], [10800, 'minute'], [21600, 'minute'], [43200, 'minute'], [86400, 'day'], [172800, 'day'], [604800, 'day'], [1209600, 'day']];
+    const pick = fixed.find(([s]) => s >= raw * 0.999);
+    const out = [];
+    if (pick) {
+      const [step, grain] = pick;
+      for (let k = Math.ceil((lo - span) / step); k * step <= hi + span && out.length < 400; k++) out.push([k * step, fmt(k * step, grain)]);
+      return out;
+    }
+    // Months and years step on the calendar.
+    const months = [1, 3, 6, 12, 24, 60, 120, 240, 600, 1200].find((m) => m * 2629746 >= raw * 0.999) ?? 1200;
+    const first = new Date((lo - span) * 1000);
+    let m = first.getUTCFullYear() * 12 + first.getUTCMonth();
+    m = Math.ceil(m / months) * months;
+    for (; out.length < 400; m += months) {
+      const s = Date.UTC(Math.floor(m / 12), m % 12, 1) / 1000;
+      if (s > hi + span) break;
+      out.push([s, fmt(s, months >= 12 ? 'year' : 'month')]);
+    }
+    return out;
+  };
+  // Category: one per whole number, labelled from the list, every few when
+  // they crowd.
+  const category = (lo, hi, count) => {
+    const span = hi - lo, every = Math.max(1, Math.ceil(span / Math.max(1, count * 1.5)));
+    const out = [];
+    for (let k = Math.ceil((lo - span) / every) * every; k <= hi + span && out.length < 400; k += every) {
+      const name = (i.categories ?? [])[k];
+      if (k >= 0 && typeof name === 'string') out.push([k, name]);
+    }
+    return out;
+  };
+  // Ticks as SI values and their labels; null for linear's. Log and symlog
+  // tick the plain values (`[a, b]` is the view in the scale's space).
+  const ticksFor = (k, [a, b], [lo, hi], count, Pi, T) => {
+    // Under a decade, round numbers read better than 2 and 5.
+    if (k === 'log') return b - a < 1 ? null : decades(a, b, count, Pi);
+    if (k === 'symlog') return symlog(a, b, count, Pi, T);
+    if (k === 'time') return time(lo, hi, count);
+    if (k === 'category') return category(lo, hi, count);
+    return null;
+  };
+  const xCount = clamp(Math.floor(W / 70), 2, 8), yCount = clamp(Math.floor(H / 40), 2, 8);
+  const xAll = ticksFor(xk, [t0, t1], [x0, x1], xCount, Pxi, Tx) ?? linear(u0, u1, xCount, fromX);
+  const yAll = ticksFor(yk, [s0, s1], [y0, y1], yCount, Pyi, Ty) ?? linear(v0, v1, yCount, fromY);
+  const xpx = (x) => r1(X(x)), ypx = (y) => r1(Y(y));
+  const inX = (x) => { const p = X(x); return ok(p) && p >= -0.01 && p <= W + 0.01; };
+  const inY = (y) => { const p = Y(y); return ok(p) && p >= -0.01 && p <= H + 0.01; };
   let grid = '';
   if (i.grid) {
-    for (const u of tx.all) grid += `M ${xpx(u)} ${-H} L ${xpx(u)} ${2 * H} `;
-    for (const v of ty.all) grid += `M ${-W} ${ypx(v)} L ${2 * W} ${ypx(v)} `;
+    for (const [x] of xAll) if (okX(x)) grid += `M ${xpx(x)} ${-H} L ${xpx(x)} ${2 * H} `;
+    for (const [y] of yAll) if (okY(y)) grid += `M ${-W} ${ypx(y)} L ${2 * W} ${ypx(y)} `;
   }
-  const xTicks = tx.shown.map((u, k) => ({ key: `x${k}`, x: xpx(u), text: label(u, tx.step) }));
-  const yTicks = ty.shown.map((v, k) => ({ key: `y${k}`, y: ypx(v), text: label(v, ty.step) }));
+  const xTicks = xAll.filter(([x]) => inX(x)).map(([x, text], k) => ({ key: `x${k}`, x: xpx(x), text }));
+  const yTicks = yAll.filter(([y]) => inY(y)).map(([y, text], k) => ({ key: `y${k}`, y: ypx(y), text }));
   const xMarks = xTicks.map((t) => `M ${t.x} ${H} L ${t.x} ${H + 4}`).join(' ');
   const yMarks = yTicks.map((t) => `M -4 ${t.y} L 0 ${t.y}`).join(' ');
 
@@ -100,7 +205,7 @@ function run(i) {
     }
     return d;
   };
-  const base = r1(clamp(Y(0), 0, H));
+  const base = r1(clamp(okY(0) ? Y(0) : H, 0, H));
   const xs = i.xs ?? [];
   const all = [{ ys: i.ys ?? [], style: i.style, color: i.color, label: '', tone: 0 }]
     .concat((i.series ?? []).map((s, k) => ({ ys: s.ys ?? [], style: typeof s.style === 'string' && s.style !== 'auto' ? s.style : i.style, color: s.color, label: s.label ?? '', tone: 1 + (k % 4) })));
@@ -108,13 +213,13 @@ function run(i) {
   const paths = all.map((s, k) => {
     const n = Math.min(xs.length, s.ys.length);
     const pts = [];
-    for (let j = 0; j < n; j++) pts.push(ok(xs[j]) && ok(s.ys[j]) ? [X(xs[j]), Y(s.ys[j])] : null);
+    for (let j = 0; j < n; j++) pts.push(okX(xs[j]) && okY(s.ys[j]) ? [X(xs[j]), Y(s.ys[j])] : null);
     const kept = s.style === 'scatter' || s.style === 'bars' ? pts.filter(Boolean) : runs(pts).flatMap((r) => [...lttb(r, Math.max(3, Math.ceil(W * 2))), null]);
     for (const p of kept) if (p) dots.push(p);
     let d = '';
     if (s.style === 'scatter') d = kept.map((p) => ring(p[0], p[1], 3)).join('');
     else if (s.style === 'bars') {
-      const bw = Math.max(1, (W / Math.max(1, n)) * 0.7);
+      const bw = Math.max(1, (xk === 'category' ? Math.abs(X(1) - X(0)) : W / Math.max(1, n)) * 0.7);
       d = kept.map((p) => {
         // At least 1 px tall, standing on the baseline.
         const tip = r1(Math.abs(p[1] - base) < 1 ? base + (p[1] < base ? -1 : 1) : p[1]), [a, b] = [r1(p[0] - bw / 2), r1(p[0] + bw / 2)];
@@ -136,10 +241,10 @@ function run(i) {
   // The first drawn on top, as before: more series under it.
   paths.push(paths.shift());
 
-  const marks = (i.marks ?? []).filter((m) => ok(m.x) && ok(m.y)).map((m, k) => ({
+  const marks = (i.marks ?? []).filter((m) => okX(m.x) && okY(m.y)).map((m, k) => ({
     key: `m${k}`, x: r1(X(m.x)), y: r1(Y(m.y)), d: ring(0, 0, 5), label: m.label ?? '', color: hex(m.color),
   }));
-  const lines = (i.lines ?? []).filter((l) => ok(l.at)).map((l, k) => {
+  const lines = (i.lines ?? []).filter((l) => (l.axis === 'x' ? okX : okY)(l.at)).map((l, k) => {
     const v = l.axis === 'x', p = r1(v ? X(l.at) : Y(l.at));
     return {
       key: `l${k}`, d: v ? `M ${p} ${-H} L ${p} ${2 * H}` : `M ${-W} ${p} L ${2 * W} ${p}`, dash: l.style === 'solid' ? '' : '6 4',
@@ -147,10 +252,10 @@ function run(i) {
     };
   });
   let cursor = { d: '', dot: '', text: '', tx: 0, ty: 0 };
-  if (ok(i.cursor)) {
+  if (okX(i.cursor)) {
     const cx = r1(X(i.cursor));
     cursor.d = `M ${cx} ${-H} L ${cx} ${2 * H}`;
-    if (ok(i.y_at)) {
+    if (okY(i.y_at)) {
       const cy = r1(Y(i.y_at)), shown = shownY(i.y_at);
       cursor = { ...cursor, dot: ring(cx, cy, 4), text: String(+shown.toPrecision(3)) + (i.y_unit ? ` ${i.y_unit}` : ''), tx: cx + 6, ty: cy - 20 };
     }
@@ -172,14 +277,14 @@ function run(i) {
   // raster, bound to the data directly; this places it, its bottom edge at y0.
   let heat = null;
   const hm = i.heat;
-  if (hm && [hm.x0, hm.x1, hm.y0, hm.y1].every(ok)) {
+  if (hm && okX(hm.x0) && okX(hm.x1) && okY(hm.y0) && okY(hm.y1)) {
     const [a, b] = [X(hm.x0), X(hm.x1)], [c, d] = [Y(hm.y0), Y(hm.y1)];
     heat = { x: r1(Math.min(a, b)), y: r1(Math.max(c, d)), w: r1(Math.abs(b - a)), h: r1(Math.abs(d - c)) };
   }
 
   return {
     data: {
-      view: { x0: u0, x1: u1, y0: v0, y1: v1, w: W, h: H },
+      view: { x0: t0, x1: t1, y0: s0, y1: s1, w: W, h: H },
       grid, xTicks, yTicks, xMarks, yMarks, paths, marks, lines, cursor, legend, heat,
     },
   };

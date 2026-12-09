@@ -201,12 +201,22 @@ pub fn handle(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Handle {
     // player publishes it, but an edit to it is the state's (machine.rs
     // `record`), so it is free like an authored one.
     let posed = |l: Leaf| reactive.signal(l).is_some_and(|s| s.producer == ProducerId::MACHINES);
-    if let Expr::Ref(source) = expr
-        && (!reactive.is_driven(*source) || posed(*source))
-        && reactive.expr_of(*source).is_none()
-        && doc.leaf(source.node, source.path).and_then(|s| s.constant()).is_some_and(|v| !matches!(v.kind(), ValueKind::Number | ValueKind::Quantity))
-    {
-        return Handle::Alias { source: *source };
+    // Through a chain of plain references too (a component's part bound to
+    // its input, bound to the entity's argument).
+    if let Expr::Ref(first) = expr {
+        let mut source = *first;
+        for _ in 0..8 {
+            match reactive.expr_of(source).or_else(|| doc.leaf(source.node, source.path).and_then(|s| s.expr())) {
+                Some(Expr::Ref(next)) => source = *next,
+                _ => break,
+            }
+        }
+        if (!reactive.is_driven(source) || posed(source))
+            && reactive.expr_of(source).is_none()
+            && doc.leaf(source.node, source.path).and_then(|s| s.constant()).is_some_and(|v| !matches!(v.kind(), ValueKind::Number | ValueKind::Quantity))
+        {
+            return Handle::Alias { source };
+        }
     }
     let inlined = inline(doc, reactive, expr);
     // Words that show a number (`fmt(x, "mW", 2)`, `str(x)`) invert through

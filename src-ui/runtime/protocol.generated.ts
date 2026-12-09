@@ -80,6 +80,8 @@ export type DocumentCommand =
   | { op: 'tx_apply'; request_json: string }
   | { op: 'settled'; nodes: (string)[] }
   | { op: 'inspect_list'; node: string; input: string; edit: string }
+  | { op: 'library_list' }
+  | { op: 'library_describe'; name: string }
   | { op: 'leaf_json'; nodes: (string)[]; leaf: string }
   | { op: 'inspect'; node: string }
   | { op: 'connections'; node: string }
@@ -186,6 +188,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'tx_apply': return { fn: command.op, args: [command.request_json] };
     case 'settled': return { fn: command.op, args: [command.nodes] };
     case 'inspect_list': return { fn: command.op, args: [command.node, command.input, command.edit] };
+    case 'library_list': return { fn: command.op, args: [] };
+    case 'library_describe': return { fn: command.op, args: [command.name] };
     case 'leaf_json': return { fn: command.op, args: [command.nodes, command.leaf] };
     case 'inspect': return { fn: command.op, args: [command.node] };
     case 'connections': return { fn: command.op, args: [command.node] };

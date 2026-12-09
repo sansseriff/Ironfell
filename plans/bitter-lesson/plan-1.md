@@ -2,9 +2,9 @@
 
 **Status:** Drafted 2026-12-08; revised 2026-12-08 after two 3-member architecture
 council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08**
-and **`BL-2` built 2026-12-08** (see their "Done" notes); `BL-1` next, which also
-builds `std:button` and `std:clock` (moved from `BL-5`: `BL-1` deletes the helpers
-they replace, user decision 2026-12-08). Budget overages are accepted (user,
+**`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
+`std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
+they replace, user decision 2026-12-08). `BL-4` next. Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
 
@@ -245,6 +245,39 @@ Rust RPC surface before `BL-1`, `BL-5`, and `BL-9` build on top of it.
   in `code-tools.ts` and their prompt text. They become `std:slider` (exists), `std:button`
   (new, `BL-5`) and `std:clock` (new), placed through `tx.place`.
 - **Budget:** +250 net lines.
+- **Done 2026-12-08, +~350 net lines without tests** (+441 with them).
+  - Rust `library.rs`: `catalogue` (the standard parts with a one-line `about`, then
+    the document's own definitions) and `describe` (TypeScript from the port specs:
+    `Type::typescript` for declared ports, the default's type otherwise; settings
+    ports under `// advanced`; outputs; the entry's `example`). RPCs `library_list`,
+    `library_describe`; MCP tool `iron_library`.
+  - New `std:button` (`label`, `target: node | auto`, `prop`, `verb: set | toggle |
+    step`, `to: any`, `by`; one `<on click>` whose write reads them) and `std:clock`
+    (`playing`, out `seconds`; an accumulator, pressing it toggles `playing`).
+    `std:slider` gained `label`, `readout`, `suffix`, `step`, `digits`; its `unit` is a
+    declared `any`.
+  - Engine changes they needed: a `node` type (a reference; `"#12"` as text
+    coerces); `$name.node` in a formula is the node itself; a declared `any` input
+    takes any value (an undeclared one keeps its default's kind) and parses its text
+    as such; `set` on a placed picture with input names sets its entity; an alias
+    handle follows a chain of plain references (a part bound to its input bound to
+    the entity's argument), so a press can toggle a component's input; a colour
+    type takes `'#rrggbb'` text.
+  - SDK: `iron.library.list()` / `describe(name)`; `tx.place(def, parent, {x, y, w, h,
+    name, inputs})`, inputs as constants, nodes, JS arrays (series or lists) and
+    objects (records), or live values `ref.out(name)` / `tx.out(id, name)`; code
+    models take `Out` inputs. `index()` lists placed parts and placed sliders;
+    `humanDelta()` reports a component's input changes (`gap.level`). The prompt's
+    IDIOM 1 places a slider and a button. Deleted: `createSlider`, `createButton`,
+    `createClock` and their prompt text.
+  - Validation: inputs are checked against the port types by the planner and
+    `validate_entity`, errors naming the port (`place std:button "Reset": to: …`).
+  - Not done: idempotent creation by name (still `BL-5`).
+  - Verified: `tests/library.rs` (catalogue, describe, a button stepping and
+    resetting, a clock running and pausing), plain and differential suites,
+    `smoke.txt`, `slider.ts`, and in the app: IDIOM 1 placed and settled, a dot drag
+    reset by a real click on the placed button, a real slider drag reported by
+    `humanDelta`.
 
 ### BL-2: Structured port types
 
@@ -366,7 +399,8 @@ and XML than it adds.
 
 - **`std:field`.** A typed text or number field bound to a `let`. Its commit goes
   through the same undo path as a drag. Task 3's prescription table is the test.
-- **`std:button` and event ports.**
+- **`std:button` and event ports.** (`std:button` itself was built in `BL-1`; this
+  item adds event ports and actions to it.)
   - Out ports of kind `event` (`clicked`, `picked(series, i)`, `cursor_moved(x)`).
   - A handler can write a value, step one, or call a code model or kernel **action**
     (`{ model, action, args }`), run once as one undo step.

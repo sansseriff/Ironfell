@@ -185,6 +185,7 @@ fn arg_slot(kind: ValueKind, raw: &str, entity: NodeId) -> Result<Slot, String> 
         }),
         ValueKind::Str => Value::Str(raw.to_owned()),
         ValueKind::Quantity => Value::parse_quantity(t)?,
+        ValueKind::Ref => Value::Ref(t.parse().map_err(|_| format!("{raw:?}: expected a node, #id"))?),
         _ => Value::parse_quantity(t).or_else(|_| t.parse::<f64>().map(Value::Number)).unwrap_or_else(|_| Value::Str(raw.to_owned())),
     };
     Ok(Slot::Const(v))
@@ -370,6 +371,9 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
             Base::Text => Some(ValueKind::Str),
             Base::Bool => Some(ValueKind::Bool),
             Base::Series(_) => Some(ValueKind::Series),
+            Base::Node => Some(ValueKind::Ref),
+            // Declared `any`: the text says what it is, not the default.
+            Base::Any if input.declared => Some(ValueKind::Any),
             Base::Quantity { .. } | Base::Like(_) if Value::parse_quantity(v.trim()).is_ok() => Some(ValueKind::Quantity),
             _ => None,
         };

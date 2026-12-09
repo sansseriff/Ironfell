@@ -37,6 +37,13 @@ pub struct NodeDto {
     /// The composition it is on, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// What a placed picture or an entity is an instance of: `std:<key>`,
+    /// or its definition's id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub def: Option<String>,
+    /// A placed picture's entity, whose `args.*` are its inputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
     /// Its children, in order, when the read went into them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<String>>,
@@ -148,6 +155,18 @@ pub fn page_of(doc: Tree<'_>, id: NodeId) -> Option<NodeId> {
     std::iter::successors(Some(id), |n| doc.parent_of(*n)).find(|n| doc.ty_of(*n) == Some(composition))
 }
 
+/// `std:<key>` or the definition's id, for an instance or a placed picture.
+fn instance_of(doc: Tree<'_>, id: NodeId) -> Option<String> {
+    let entity = match doc.ty_of(id)?.name() {
+        "use" => crate::expand::use_entity(doc, id)?,
+        "entity" => id,
+        _ => return None,
+    };
+    let def = crate::expand::linked_definition(doc, entity)?;
+    let std = doc.get::<crate::facet::Import>(def).and_then(|i| i.source.constant()).and_then(|v| v.as_str()).filter(|s| s.starts_with("std:")).map(str::to_owned);
+    Some(std.unwrap_or_else(|| def.to_string()))
+}
+
 fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, leaves: &Leaves, authored_only: bool) -> Option<NodeDto> {
     let doc = store.tree();
     let node = doc.live(id)?;
@@ -160,6 +179,8 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
         name: name(doc, id),
         parent: doc.parent_of(id).map(|p| p.to_string()),
         page: page_of(doc, id).map(|p| p.to_string()),
+        def: instance_of(doc, id),
+        entity: (node.ty.name() == "use").then(|| crate::expand::use_entity(doc, id)).flatten().map(|e| e.to_string()),
         children: go_in.then(|| kids.iter().filter(shown).map(ToString::to_string).collect()),
         child_count: kids.len() - derived_count,
         derived_count,

@@ -1,0 +1,17 @@
+<!-- std:clock: seconds since it was placed, advancing while `playing`;
+     pressing it plays or pauses (one undo step). Wire `seconds` into what
+     animates. -->
+<definition name="clock">
+  <port_spec id="$playing" name="playing" kind="value" dir="in" datatype="bool" show="pin" group="Clock" signal="true"/>
+  <accumulate id="$t" name="time" initial="0" next="{= $playing ? $t + $t.accumulate.dt : $t}"/>
+  <port_spec name="seconds" kind="value" dir="out" signal="{= $t}"/>
+  <template id="$T" notation="free" size.w="120" size.h="30">
+    <!-- Bound to the input, so the press's toggle writes the input. -->
+    <let id="$p" name="playing" value="{= $playing}"/>
+    <rect name="clock" x="0" y="0" w="{= $T.size.w}" h="{= $T.size.h}" corners.tl="6" corners.tr="6" corners.br="6" corners.bl="6"
+      fill.color="@surface" stroke.color="@axis" stroke.width="1"/>
+    <text name="reading" x="0" y="{= $T.size.h / 2 - 9}" size.w="{= $T.size.w}" size.h="18" text.sizing="fixed" font.align="center"
+      content="{= ($playing ? 'pause · ' : 'play · ') + fmt($t, '', 1) + ' s'}" font.size="14" font.tabular="true" fill.color="@ink"/>
+    <on name="play or pause" event="click" write.target="$p" write.prop="let.value" write.verb="toggle"/>
+  </template>
+</definition>

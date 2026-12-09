@@ -15,22 +15,36 @@ use crate::order::OrderKey;
 use crate::registry::TypeId;
 use crate::value::{Slot, Value};
 
-/// One entry of the Library tab.
+/// One entry of the Library tab, and of the agent's catalogue
+/// (`library::catalogue`, bitter-lesson `BL-1`): its one-line description
+/// and an example placement in the SDK's terms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entry {
     pub key: &'static str,
     pub name: &'static str,
+    pub about: &'static str,
+    pub example: &'static str,
 }
 
 pub const ENTRIES: &[Entry] = &[
-    Entry { key: "slider", name: "Slider" },
-    Entry { key: "readout", name: "Readout" },
-    Entry { key: "laser", name: "Laser" },
-    Entry { key: "fiber", name: "Fiber" },
-    Entry { key: "signal_fiber", name: "Signal fiber" },
-    Entry { key: "meter", name: "Dial meter" },
-    Entry { key: "energy", name: "Energy meter" },
-    Entry { key: "plot", name: "Plot" },
+    Entry { key: "slider", name: "Slider", about: "a level the person drags between min and max; out: value (level × unit)",
+        example: "const gap = tx.place('std:slider', page, { x: 40, y: 60, w: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, readout: true, suffix: ' px' } });\n// a code model reads it: inputs: { gap: gap.out('value') }" },
+    Entry { key: "button", name: "Button", about: "a press that sets, toggles or steps one value (target's prop), one undo step",
+        example: "tx.place('std:button', page, { x: 40, y: 100, inputs: { label: 'Reset drags', target: overrides, to: '{}' } });\ntx.place('std:button', page, { x: 170, y: 100, inputs: { label: 'Next', target: n, verb: 'step', by: 1 } });" },
+    Entry { key: "clock", name: "Clock", about: "seconds since placed, advancing while playing; pressing it plays or pauses; out: seconds",
+        example: "const clock = tx.place('std:clock', page, { x: 40, y: 140, inputs: { playing: true } });\n// animate a code model: inputs: { t: clock.out('seconds') }" },
+    Entry { key: "readout", name: "Readout", about: "a value as text",
+        example: "tx.place('std:readout', page, { x: 40, y: 180, inputs: { value: model.out('spread') } });" },
+    Entry { key: "laser", name: "Laser", about: "an optical source with power and wavelength; out: optical power",
+        example: "tx.place('std:laser', page, { x: 40, y: 200 });" },
+    Entry { key: "fiber", name: "Fiber", about: "an optical fiber that delays and attenuates what goes in",
+        example: "tx.place('std:fiber', page, { x: 200, y: 200 });" },
+    Entry { key: "signal_fiber", name: "Signal fiber", about: "a fiber drawn as a curve, showing the signal travelling in it",
+        example: "tx.place('std:signal_fiber', page, { x: 200, y: 200 });" },
+    Entry { key: "meter", name: "Dial meter", about: "a dial reading a value in", example: "tx.place('std:meter', page, { x: 40, y: 200, inputs: { value: model.out('power') } });" },
+    Entry { key: "energy", name: "Energy meter", about: "optical energy received since it started", example: "tx.place('std:energy', page, { x: 40, y: 200 });" },
+    Entry { key: "plot", name: "Plot", about: "series against x (or a function), with marks and reference lines in data coordinates; pans and zooms",
+        example: "const plot = tx.place('std:plot', page, { x: 40, y: 300, w: 520, h: 320, inputs: {\n  xs: model.out('t'), ys: model.out('x'), title: 'Displacement', x_label: 't (s)',\n  series: [{ ys: model.out('envelope'), color: '#868e96', style: 'dashed', label: 'envelope' }],\n  marks: [{ x: 2, y: 0.5, label: 'peak' }], lines: [{ axis: 'y', at: 1, label: 'limit' }] } });" },
 ];
 
 /// The name of the session composition the Library tab shows.
@@ -82,6 +96,8 @@ impl Ids {
 fn source(key: &str) -> Option<&'static str> {
     Some(match key {
         "slider" => include_str!("std/slider.xml"),
+        "button" => include_str!("std/button.xml"),
+        "clock" => include_str!("std/clock.xml"),
         "readout" => include_str!("std/readout.xml"),
         "laser" => include_str!("std/laser.xml"),
         "fiber" => include_str!("std/fiber.xml"),
@@ -134,6 +150,19 @@ pub(crate) fn after_last(doc: Tree<'_>, parent: Option<NodeId>) -> OrderKey {
     kids.iter().filter(|c| !c.is_expanded()).filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).max().map_or_else(OrderKey::first, |k| OrderKey::after(&k))
 }
 
+/// Standard definition `key` built alone in a store of its own: what a
+/// reader of its interface looks at without touching the document.
+pub fn scratch_definition(key: &str) -> Result<(crate::StoreCore, NodeId), String> {
+    let mut store = crate::StoreCore::new();
+    let doc = store.tree();
+    let (library, first) = (doc.next_id(), doc.next_id().raw() + 1);
+    let mut ops = vec![Op::Create { id: library, ty: ty("library"), parent: None, order: OrderKey::first(), facets: vec![] }];
+    let (def_ops, def) = definition_ops(key, library, OrderKey::first(), first)?;
+    ops.extend(def_ops);
+    store.apply(crate::TransactionInput { label: "interface".into(), actor: crate::Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }).map_err(|e| format!("std:{key}: {e:?}"))?;
+    Ok((store, def))
+}
+
 /// One port of a standard component, for the model's manifest: its name,
 /// `in` or `out`, its kind, and an input's default as the views print it.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,13 +179,7 @@ pub fn interfaces() -> Vec<(&'static str, Vec<PortInfo>)> {
     ENTRIES
         .iter()
         .map(|e| {
-            let mut store = crate::StoreCore::new();
-            let doc = store.tree();
-            let (library, first) = (doc.next_id(), doc.next_id().raw() + 1);
-            let mut ops = vec![Op::Create { id: library, ty: ty("library"), parent: None, order: OrderKey::first(), facets: vec![] }];
-            let (def_ops, def) = definition_ops(e.key, library, OrderKey::first(), first).expect("standard definition");
-            ops.extend(def_ops);
-            store.apply(crate::TransactionInput { label: "interface".into(), actor: crate::Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }).expect("standard definition applies");
+            let (store, def) = scratch_definition(e.key).expect("standard definition");
             let doc = store.tree();
             let ports = doc
                 .children(def)

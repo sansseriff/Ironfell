@@ -48,6 +48,9 @@ pub struct InputInfo {
     pub default: Value,
     /// Its declared type (`port.datatype`); loose when undeclared.
     pub ty: crate::types::Type,
+    /// Whether `port.datatype` says anything: a declared `any` takes any
+    /// value, where an undeclared input takes its default's kind.
+    pub declared: bool,
 }
 
 fn ty(name: &str) -> TypeId {
@@ -81,8 +84,9 @@ pub fn inputs_of(doc: Tree<'_>, def: NodeId) -> Result<Vec<InputInfo>, String> {
         if out.iter().any(|p: &InputInfo| p.name == name) {
             return Err(format!("definition {def} declares {name:?} twice"));
         }
-        let ty = port.datatype.constant().and_then(|v| v.as_str()).map(crate::types::Type::parse).transpose().map_err(|e| format!("port_spec {child} ({name}): {e}"))?.unwrap_or(crate::types::Type::ANY);
-        out.push(InputInfo { spec: child, name: crate::sym::intern(&name), kind: default.kind(), default, ty });
+        let text = port.datatype.constant().and_then(|v| v.as_str()).unwrap_or("");
+        let ty = crate::types::Type::parse(text).map_err(|e| format!("port_spec {child} ({name}): {e}"))?;
+        out.push(InputInfo { spec: child, name: crate::sym::intern(&name), kind: default.kind(), default, ty, declared: !text.trim().is_empty() });
     }
     Ok(out)
 }
@@ -101,7 +105,7 @@ pub fn validate_entity(doc: Tree<'_>, id: NodeId) -> Result<(), String> {
             return Err(format!("{id}: missing argument {:?} for an in port of {def}", spec.name));
         };
         if let Some(v) = slot.constant() {
-            if spec.ty.is_loose() {
+            if !spec.declared {
                 check_kind(spec, v).map_err(|e| format!("{id}.args.{}: {e}", spec.name))?;
             } else {
                 // Declared: the type decides (types-and-units.md T5, T6);

@@ -1,12 +1,21 @@
-<!-- std:slider: a level between min and max, out as a quantity. -->
+<!-- std:slider: a level between min and max, out as a quantity (`unit`
+     1: a plain number). A label above and the value to the right when
+     given; the track fills the box. -->
 <definition name="slider">
   <port_spec id="$level" name="level" kind="value" dir="in" signal="10"/>
   <port_spec id="$min" name="min" kind="value" dir="in" signal="0"/>
   <port_spec id="$max" name="max" kind="value" dir="in" signal="20"/>
-  <port_spec id="$unit" name="unit" kind="value" dir="in" signal="1 mW"/>
+  <port_spec id="$unit" name="unit" kind="value" dir="in" datatype="any" signal="1 mW"/>
+  <port_spec id="$step" name="step" kind="value" dir="in" datatype="number" show="settings" group="Look" signal="0.1"/>
+  <port_spec id="$label" name="label" kind="value" dir="in" datatype="text" show="auto" group="Look" signal=""/>
+  <port_spec id="$readout" name="readout" kind="value" dir="in" datatype="bool" show="auto" group="Look" signal="false"/>
+  <port_spec id="$suffix" name="suffix" kind="value" dir="in" datatype="text" show="settings" group="Look" signal=""/>
+  <port_spec id="$digits" name="digits" kind="value" dir="in" datatype="number" show="settings" group="Look" signal="2"/>
   <port_spec id="$color" name="color" kind="value" dir="in" datatype="color | auto" show="auto" group="Look" signal="NaN"/>
   <port_spec name="value" kind="value" dir="out" signal="{= $level * $unit}"/>
   <template id="$T" notation="free" size.w="200" size.h="24" context.name="std:input">
-    <slider name="slider" x="0" y="0" size.w="{= $T.size.w}" size.h="{= $T.size.h}" min="{= $min}" max="{= $max}" step="0.1" value="{= $level}" slider.color="{= isnan($color) ? @slider-accent : $color}"/>
+    <slider name="slider" x="0" y="0" size.w="{= $T.size.w}" size.h="{= $T.size.h}" min="{= $min}" max="{= $max}" step="{= $step}" value="{= $level}" slider.color="{= isnan($color) ? @slider-accent : $color}"/>
+    <text name="label" x="0" y="-18" content="{= $label}" font.size="13" fill.color="@ink-2"/>
+    <text name="value" x="{= $T.size.w + 12}" y="{= $T.size.h / 2 - 9}" content="{= $readout ? fmt($level, '', $digits) + $suffix : ''}" font.size="13" font.tabular="true" fill.color="@ink-2"/>
   </template>
 </definition>

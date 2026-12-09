@@ -376,6 +376,13 @@ fn resolve_with(text: &str, names: &Names, strict: bool) -> Result<String, Strin
         let rest = &text[end..];
         if let Some((id, ty)) = names.nodes.get(name) {
             out.push_str(&id.to_string());
+            // `$x.node`: the node itself, a reference (a button's target).
+            if let Some(after) = rest.strip_prefix(".node")
+                && !after.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.')
+            {
+                i = end + 5;
+                continue;
+            }
             if !rest.starts_with('.') {
                 out.push_str(match ty.name() {
                     "let" => ".let.value",

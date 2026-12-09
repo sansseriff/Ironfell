@@ -1646,6 +1646,22 @@ pub fn tx_apply(app: &mut WorkerApp, request_json: String) -> String {
     result.to_string()
 }
 
+/// The component library (bitter-lesson `BL-1`): `[{name, title, about}]`,
+/// the standard parts and the document's own definitions.
+pub fn library_list(app: &mut WorkerApp) -> String {
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else { return "[]".into() };
+    serde_json::to_string(&iron_document::library::catalogue(store.0.tree())).expect("catalogue serialises")
+}
+
+/// One definition's interface as TypeScript: `{"ok", "text"}` or `{"ok": false, "error"}`.
+pub fn library_describe(app: &mut WorkerApp, name: String) -> String {
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    match iron_document::library::describe(&store.0, &name) {
+        Ok(text) => serde_json::json!({"ok": true, "text": text}).to_string(),
+        Err(e) => err_json(e),
+    }
+}
+
 /// Whether code models have answered their newest input: `{"done", "models":
 /// [{id, status, error?, sceneItems, dataKeys, warnings?}]}`. A host waits by
 /// subscribing to it, so it is asked again as the models' leaves change.
@@ -1983,7 +1999,7 @@ fn inspect_component(store: &iron_document::Store, id: iron_document::NodeId) ->
                 "error": store.reactive().errors.get(&iron_document::Leaf { node: entity, path }),
                 "key": key_state(store, iron_document::Leaf { node: entity, path }),
                 // Its declared type (types-and-units.md §3.1): the widget.
-                "datatype": (!input.ty.is_loose()).then(|| input.ty.to_string()),
+                "datatype": input.declared.then(|| input.ty.to_string()),
                 "options": input.ty.options(),
                 "auto": input.ty.auto,
                 "unit": input_unit(store, entity, &input.ty),

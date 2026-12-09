@@ -6,7 +6,7 @@
  *
  *   Arm A  writes index.html in its own empty directory (Read/Write/Edit) and
  *          has `screenshot` (the page as a headless browser shows it).
- *   Arm B  has iron_run / iron_capture / iron_index / iron_human_delta over
+ *   Arm B  has iron_run / iron_capture / iron_index / iron_library / iron_human_delta over
  *          an Iron page (`?new=empty`), and the code-mode prompt (code-prompt.ts).
  *
  * Between turns, automated human steps act on each arm's page with the real

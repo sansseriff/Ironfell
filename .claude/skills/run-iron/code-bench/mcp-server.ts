@@ -7,7 +7,7 @@
  *   bun mcp-server.ts --mode html --host http://localhost:5198 --dir <arm dir>
  *
  * iron: iron_run (a TypeScript script against the `iron` SDK), iron_capture,
- *       iron_index, iron_human_delta.
+ *       iron_index, iron_library, iron_human_delta.
  * html: screenshot (loads <dir>/index.html fresh, returns a PNG and the
  *       console's errors).
  *
@@ -84,6 +84,15 @@ const IRON: Tool[] = [
     description: "The document outline as JSON: compositions, params, sliders, overrides records, code models (status, error, data keys, scene item counts), other nodes, selection. Same as `await iron.index()`.",
     inputSchema: { type: "object", properties: {} },
     run: async () => ({ content: [text(await evalPage(`return await window.__iron.code.index()`))] }),
+  },
+  {
+    name: "iron_library",
+    description: "The component library: with no name, every part you can place (std:slider, std:button, std:clock, std:plot, …) with one line each; with a name, its inputs and outputs as TypeScript and an example tx.place call. Same as `iron.library.list()` / `iron.library.describe(name)`.",
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "A part to describe, e.g. std:plot." } } },
+    run: async ({ name }) => {
+      const r = await evalPage(name ? `return await window.__iron.code.library.describe(${JSON.stringify(name)})` : `return await window.__iron.code.library.list()`);
+      return { content: [text(r)] };
+    },
   },
   {
     name: "iron_human_delta",

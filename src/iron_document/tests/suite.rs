@@ -8,6 +8,7 @@
 
 mod agent_api;
 mod analysis;
+mod library;
 mod anchors;
 mod appearance;
 mod atomicity;

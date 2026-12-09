@@ -84,8 +84,9 @@ fn the_library_recolours_its_cards_for_the_theme() {
     // dial's face, rim, track, needle, hub, reading and two scale labels
     // (its ticks are @muted, the same in both), nine of the Plot's baked
     // tokens (its reference lines and marks are lists, empty here), and the energy
-    // meter's face, rim, label and reading.
-    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 9 + 2 + 4);
+    // meter's face, rim, label and reading, the button's and the clock's
+    // face, edge and text, and the slider's label and value.
+    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 9 + 2 + 4 + 3 + 3 + 2);
     store.apply_session(dark).unwrap();
     assert!(standard::library_theme_ops(store.tree(), false).is_empty());
 }

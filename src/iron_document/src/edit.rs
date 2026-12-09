@@ -857,6 +857,23 @@ impl Planner<'_, '_> {
             "set" | "add" => {
                 let id = self.node(el.need("id").map_err(|e| fail(self, "parse", e))?).map_err(|e| fail(self, "parse", e))?;
                 let ty = self.scratch.tree().live(id).map(|n| n.ty).ok_or_else(|| fail(self, "unknown_node", format!("no node {} (deleted earlier in this edit)", el.attr("id").unwrap_or(""))))?;
+                // A placed picture's arguments are its entity's: `set` on
+                // the picture with an input's name sets the entity.
+                if ty.name() == "use"
+                    && let Some(entity) = crate::expand::use_entity(self.scratch.tree(), id)
+                    && let Some(def) = crate::expand::linked_definition(self.scratch.tree(), entity)
+                    && let Ok(inputs) = crate::definition::inputs_of(self.scratch.tree(), def)
+                    && !el.attrs.is_empty()
+                    && el.attrs.iter().filter(|(k, _)| k != "id").all(|(k, _)| inputs.iter().any(|i| i.name == k.as_str() || k.strip_prefix("args.") == Some(i.name)))
+                {
+                    let mut fwd = el.clone();
+                    for (k, v) in fwd.attrs.iter_mut() {
+                        if k == "id" {
+                            *v = entity.to_string();
+                        }
+                    }
+                    return self.verb(i, &fwd);
+                }
                 let mut pairs: Vec<(String, String)> = Vec::new();
                 let skip: &[&str] = if el.attr("path").is_some() { &["id", "type", "path", "value", "bind"] } else { &["id", "type"] };
                 if let Some(path) = el.attr("path") {

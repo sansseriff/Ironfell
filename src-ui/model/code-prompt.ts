@@ -14,6 +14,10 @@ export const IRON_D_TS = String.raw`// ---- iron.d.ts --------------------------
 
 declare const iron: {
   index(): Promise<Index>;                    // the outline (also the iron_index tool)
+  library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts…
+    list(): Promise<{ name: string; title: string; about: string }[]>;
+    describe(name: string): Promise<string>;  // its inputs and outputs as TypeScript, and an example
+  };
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
                                               // nodes, and code models' scene items (type 'scene': id, model, key, meta, bounds)
@@ -47,7 +51,8 @@ interface Index {
   compositions: { id: string; name: string; dims: '2d' | '3d'; children: number }[];
   clocks: { id: string; name: string; seconds: number }[];
   params: { id: string; name: string; value: unknown }[];
-  sliders: { id: string; name: string; value: number; min: number; max: number }[];
+  sliders: { id: string; name: string; value: number; min: number; max: number }[];   // native and placed std:slider
+  placed: { id: string; def: string; name: string; entity: string; inputs: Record<string, unknown> }[];   // other placed parts
   overrides: { id: string; name: string; entries: Record<string, Record<string, number>> }[];
   codeModels: { id: string; name: string; composition: string; inputs: Record<string, string>; status: 'ready' | 'error' | 'pending'; error?: string; dataKeys: string[]; sceneItems: number }[];
   otherNodes: { id: string; type: string; name?: string; parent: string }[];   // text, shapes, buttons, annotations…
@@ -64,23 +69,22 @@ interface HumanDelta {
 }
 
 type NodeRef = Ref | string;   // a Ref from this tx, or an id "#12"
-interface Ref { id?: string }  // id is set by commit()
+interface Ref { id?: string; out(name?: string): Out }  // id is set by commit(); out: a placed part's output, a model's data field, a param's value
+interface Out {}               // a live value, used as an input
 
 interface Tx {
   createComposition(name: string, dims?: '2d' | '3d'): Ref;
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
-  /** A native slider at x, y (track w px wide, 20 px tall), with its label above and live value to its right. */
-  /** A clock input for animation: seconds, advancing every frame while clock.playing (a param) is true. */
-  createClock(parent: NodeRef, o: { name: string; playing?: boolean }): Ref & { playing: Ref };
-  createSlider(parent: NodeRef, o: { name: string; label?: string; x: number; y: number; w?: number; min: number; max: number; value: number; step?: number; digits?: number; unit?: string }): Ref;
-  /** A native button; its click is one undo step. reset clears an overrides record. */
-  createButton(parent: NodeRef, o: { label: string; x: number; y: number; w?: number; h?: number;
-    onClick: { reset: NodeRef } | { set: [NodeRef, number | string | boolean] } | { toggle: NodeRef } | { step: [NodeRef, number] } }): Ref;
+  /** Place a library part (std:slider, std:button, std:clock, std:plot…; iron.library.describe(def) gives its inputs).
+   *  An input is a constant, an array or object (list, record), a node (a button's target), or another
+   *  node's live value: model.out('x'), placed.out('value'). Returns a Ref whose .out(port) reads its outputs. */
+  place(def: string, parent: NodeRef, o: { x: number; y: number; w?: number; h?: number; name?: string; inputs?: Record<string, unknown> }): Ref;
+  out(node: NodeRef, name?: string): Out;     // a live value of an existing node, as ref.out(name)
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data). */
-  createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef>; source: string }): Ref;
-  setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef> }): void;
+  createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
+  setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }): void;
   setParam(id: NodeRef, value: number | string | boolean): void;   // a param or a slider
   setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries ({} clears)
   /** Show a 3D composition inside a 2D one. */
@@ -146,10 +150,11 @@ export const IDIOMS = String.raw`// ---- IDIOM 1: params, sliders, an overrides 
 const idx = await iron.index();
 const page = idx.compositions.find(c => c.dims === '2d')!.id;
 const tx = await iron.tx();
-const gap = tx.createSlider(page, { name: 'gap', x: 40, y: 50, min: 10, max: 60, value: 30, unit: 'px' });
+// Parts from the library (iron.library.list(); describe one for its inputs): place them, don't draw them.
+const gap = tx.place('std:slider', page, { x: 40, y: 60, w: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, step: 1, readout: true, suffix: ' px' } });
 const n = tx.createParam(page, 'count', 6);
 const ov = tx.createOverrides(page, 'dot overrides');
-const model = tx.createCodeModel(page, { name: 'dots', inputs: { gap, n, ov }, source: ${'`'}
+const model = tx.createCodeModel(page, { name: 'dots', inputs: { gap: gap.out('value'), n, ov }, source: ${'`'}
 function run({ gap, n, ov }, ui) {
   const scene = [], ys = [];
   for (let i = 0; i < n; i++) {
@@ -159,10 +164,10 @@ function run({ gap, n, ov }, ui) {
       drag: { axis: 'y', drives: ui.override('ov', key, 'y'), value: y, snap: [y0] } }));   // ITEM 2: draggable with a detent
   }
   const spread = Math.max(...ys) - Math.min(...ys);
-  scene.push(ui.text({ key: 'readout', x: 80, y: 140, content: 'spread ' + ui.fmt(spread, 1) + ' px', size: 16, fill: spread > 20 ? 'red' : '#222' }));
+  scene.push(ui.text({ key: 'readout', x: 80, y: 150, content: 'spread ' + ui.fmt(spread, 1) + ' px', size: 16, fill: spread > 20 ? 'red' : '#222' }));
   return { data: { spread }, scene };
 }${'`'} });
-tx.createButton(page, { label: 'Reset drags', x: 40, y: 90, onClick: { reset: ov } });
+tx.place('std:button', page, { x: 40, y: 88, inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
 console.log(await tx.commit('dots study'));   // check status / error, then capture to look
 
 // ---- IDIOM 2: change a model: read its source, edit, set (one undo step) ------
@@ -191,7 +196,7 @@ export function codePrompt(): string {
 TOOLS
 - iron_run: run a TypeScript script against the \`iron\` SDK below. Top-level await; console.log and the returned value come back.
 - iron_capture: a PNG of a composition as rendered.
-- iron_index / iron_human_delta: shortcuts for iron.index() / iron.humanDelta().
+- iron_index / iron_library / iron_human_delta: shortcuts for iron.index() / iron.library.list() and describe(name) / iron.humanDelta().
 
 ${IRON_D_TS}
 ${IDIOMS}

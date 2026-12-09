@@ -33,6 +33,8 @@ pub enum Base {
     Text,
     /// A function of this many arguments.
     Fn(usize),
+    /// A node of the document (a reference: a button's target).
+    Node,
     /// An ordered run of values of one type (`list(record(…))`). One value
     /// is taken as a list of one.
     List(Box<Type>),
@@ -203,6 +205,7 @@ impl Type {
             "bool" => Base::Bool,
             "color" | "colour" => Base::Color,
             "text" => Base::Text,
+            "node" => Base::Node,
             "series" => Base::Series(None),
             _ if inner("series").is_some() => {
                 let d = inner("series").expect("checked");
@@ -315,6 +318,8 @@ impl Type {
             },
             Base::Color => match v {
                 Value::Color(_) => Ok(v.clone()),
+                // `'#868e96'` as text, as a script writes it.
+                Value::Str(s) => crate::compose::hex_color(s.trim()).ok_or_else(want),
                 _ => Err(want()),
             },
             Base::Text => match v {
@@ -325,6 +330,12 @@ impl Type {
             Base::Fn(n) => match v {
                 Value::Fn(c) if c.arity() == *n => Ok(v.clone()),
                 Value::Fn(c) => Err(format!("expects a function of {n}, got one of {}", c.arity())),
+                _ => Err(want()),
+            },
+            Base::Node => match v {
+                Value::Ref(_) => Ok(v.clone()),
+                // An id as text (`"#12"`), as an edit writes it.
+                Value::Str(s) => s.trim().parse().map(Value::Ref).map_err(|_| want()),
                 _ => Err(want()),
             },
             Base::List(item) => {
@@ -367,6 +378,7 @@ impl Type {
             Base::Bool => "boolean".to_owned(),
             Base::Color | Base::Text => "string".to_owned(),
             Base::Fn(n) => format!("({}) => number", (0..*n).map(|i| format!("x{i}: number")).collect::<Vec<_>>().join(", ")),
+            Base::Node => "NodeRef".to_owned(),
             Base::List(item) => match &item.base {
                 Base::Choice(_) => format!("({})[]", item.typescript()),
                 _ if item.auto => format!("({})[]", item.typescript()),
@@ -528,6 +540,7 @@ impl fmt::Display for Type {
             Base::Color => f.write_str("color")?,
             Base::Text => f.write_str("text")?,
             Base::Fn(n) => write!(f, "fn({n})")?,
+            Base::Node => f.write_str("node")?,
             Base::List(t) => write!(f, "list({t})")?,
             Base::Record(fields) => {
                 f.write_str("record(")?;
@@ -561,7 +574,7 @@ mod tests {
     #[test]
     fn the_grammar_round_trips() {
         for t in ["nm", "length", "length in nm", "choice(hidden|shown)", "like(xs) | auto", "fn(1) | auto", "series(length)", "bool", "text", "color", "number", "any", "series",
-            "list(number)", "list(record(ys: series, color: color | auto = auto, style: choice(line|dashed) | auto = auto, label: text = ''))", "record(x: number, y: number = 0)"] {
+            "node | auto", "list(number)", "list(record(ys: series, color: color | auto = auto, style: choice(line|dashed) | auto = auto, label: text = ''))", "record(x: number, y: number = 0)"] {
             let ty = Type::parse(t).unwrap_or_else(|e| panic!("{t}: {e}"));
             assert_eq!(Type::parse(&ty.to_string()).unwrap(), ty, "{t} → {ty}");
         }

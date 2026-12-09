@@ -350,7 +350,8 @@ group (`affords.style="select: through"`, so items select directly); an item's
 `drag` writes a field of an overrides `let` through `Handle::Entry` (`handle.rs`).
 `window.__iron.code` is the agent SDK (`src-ui/model/code-tools.ts`): `index()`,
 `run(script)`, `capture(source)`, `humanDelta()`, `mark()`, `sceneItems()`, `tree()`,
-`find()`. It reads and writes only through the typed RPCs of bitter-lesson `BL-10`
+`find()`, `library.list()` / `library.describe(name)` (scripts place parts with
+`tx.place('std:slider', …)`; BL-1). It reads and writes only through the typed RPCs of bitter-lesson `BL-10`
 (`doc_tree`, `doc_find`, `doc_changes`, `spatial_query`, `tx_apply`, `settled`;
 `iron_document::agent_api`), never `save` or `<edit>` markup.
 

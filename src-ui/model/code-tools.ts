@@ -29,6 +29,8 @@ export interface CodeHost {
 type Leaf = { authored: unknown; resolved: unknown };
 interface NodeDto {
   id: string; type: string; name?: string; parent: string | null; page?: string;
+  /** A placed picture's or entity's definition (`std:<key>` or an id), and a picture's entity. */
+  def?: string; entity?: string;
   children?: string[]; childCount: number; derivedCount: number;
   leaves?: Record<string, Leaf>; bounds?: Box | null;
 }
@@ -96,14 +98,40 @@ function linked(a: TreeAnswer, root?: string): Tree {
   return Object.assign(top, { truncated: a.truncated, total: a.total, nodes: [...all.values()] }) as Tree;
 }
 
+/** A live value another node reads: a placed component's output port, a code
+ *  model's data field, a param's value. As an input it becomes a binding. */
+export class Out {
+  constructor(readonly formula: string) {}
+}
+
 /** A node a transaction makes: `$alias` until committed, then its `#id`. */
 export class Ref {
   id?: string;
+  /** Its live value as an input elsewhere: a placed component's output port by
+   *  name, a code model's data field (all of its data without one), a param's value. */
+  out: (name?: string) => Out = () => { throw new Error('out() is for nodes a transaction made; use tx.out(id, name)'); };
   constructor(readonly alias: string, readonly type: string, readonly dims?: '2d' | '3d') {}
   toString() { return this.id ?? this.alias; }
   toJSON() { return this.toString(); }
 }
 type NodeRef = Ref | string;
+
+/** A script value as a formula: arrays of numbers are series, other arrays
+ *  lists, objects records, a Ref the node itself, an Out its binding. */
+function formula(v: unknown): string {
+  if (v instanceof Out) return v.formula;
+  if (v instanceof Ref) return v.id ?? `${v.alias}.node`;
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '0 / 0';
+  if (typeof v === 'boolean') return String(v);
+  if (typeof v === 'string') return /^#[\w/~]+$/.test(v) && !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v) ? v : `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  if (Array.isArray(v)) return v.length && v.every((x) => typeof x === 'number') ? `series(${v.map(formula).join(', ')})` : `list(${v.map(formula).join(', ')})`;
+  if (v && typeof v === 'object') {
+    const entries = Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined);
+    if (entries.some(([k]) => !/^[A-Za-z_]\w*$/.test(k))) throw new Error(`record field names are identifiers: ${entries.map(([k]) => k).join(', ')}`);
+    return `record(${entries.map(([k, x]) => `${k}: ${formula(x)}`).join(', ')})`;
+  }
+  throw new Error(`cannot use ${JSON.stringify(v)} as an input`);
+}
 type Intent = Record<string, unknown>;
 /** A formula, for a prop. */
 const bind = (formula: string) => ({ bind: formula });
@@ -140,6 +168,11 @@ export function makeCodeTools(host: CodeHost) {
   async function find(q: { in?: string; type?: string; name?: string; def?: string } & ReadOptions = {}): Promise<TreeNode[]> {
     return linked(await readFind(q)).nodes;
   }
+  /** The component library: what can be placed, and each one's inputs and outputs as TypeScript. */
+  const library = {
+    list: (): Promise<{ name: string; title: string; about: string }[]> => host.call('library_list', []),
+    async describe(name: string): Promise<string> { return (await rpc<{ text: string }>('library_describe', [name])).text; },
+  };
   /** What drives a node and what it drives (bindings, producers, relations), and why each leaf has its value. */
   const connections = (id: string) => host.call('connections', [id]);
   const drivenBy = async (id: string) => (await connections(id))?.driven_by ?? [];
@@ -172,8 +205,12 @@ export function makeCodeTools(host: CodeHost) {
       readFind({ type: 'slider', leaves: ['slider.value', 'slider.min', 'slider.max'] }), readFind({ type: 'code_model', leaves: ['query.input', 'query.source'] }),
       readFind({ type: 'accumulate', leaves: ['accumulate.value'] }), sceneGroups(),
     ]);
+    // Placed library components, and each one's inputs (its entity's args).
+    const [uses, entities] = await Promise.all([readFind({ type: 'use' }), readFind({ type: 'entity', leaves: ['args'] })]);
+    const argsOf = new Map(entities.nodes.map((e) => [e.id, Object.fromEntries(Object.entries(e.leaves ?? {}).map(([k, l]) => [k.replace(/^args\./, ''), l.resolved]))]));
+    const placed = uses.nodes.filter((u) => u.def).map((u) => ({ id: u.id, def: u.def!, name: u.name ?? '', composition: u.page ?? null, entity: u.entity ?? null, inputs: (u.entity && argsOf.get(u.entity)) || {} }));
     const scene = new Set(groups.values());
-    const known = new Set(['let', 'slider', 'code_model', 'accumulate', 'library', 'model', 'palette', 'narrative']);
+    const known = new Set(['let', 'slider', 'code_model', 'accumulate', 'library', 'model', 'palette', 'narrative', 'use']);
     const st = new Map((await status(models.nodes.map((m) => m.id))).map((s) => [s.id, s]));
     const dims = (c: NodeDto) => (c.leaves?.['composition.dims']?.resolved as '2d' | '3d') ?? '2d';
     // Each composition's own children, one level: what else is on the page.
@@ -186,7 +223,11 @@ export function makeCodeTools(host: CodeHost) {
       compositions: comps.nodes.map((c) => ({ id: c.id, name: c.name ?? '', dims: dims(c), children: c.childCount - pages.find((p) => p.nodes[0]?.id === c.id)!.nodes.filter((n) => scene.has(n.id)).length })),
       clocks: clocks.nodes.map((n) => ({ id: n.id, name: n.name ?? '', seconds: value(n, 'accumulate.value') })),
       params: lets.nodes.filter((n) => !isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, value: value(n, 'let.value') })),
-      sliders: sliders.nodes.map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, value: value(n, 'slider.value'), min: value(n, 'slider.min'), max: value(n, 'slider.max') })),
+      sliders: [
+        ...sliders.nodes.filter((n) => n.page).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, value: value(n, 'slider.value'), min: value(n, 'slider.min'), max: value(n, 'slider.max') })),
+        ...placed.filter((p) => p.def === 'std:slider').map((p) => ({ id: p.id, name: p.name, composition: p.composition, value: p.inputs.level, min: p.inputs.min, max: p.inputs.max })),
+      ],
+      placed: placed.filter((p) => p.def !== 'std:slider').slice(0, 60),
       overrides: lets.nodes.filter((n) => isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, entries: value(n, 'let.value') === '{}' ? {} : value(n, 'let.value') })),
       codeModels: models.nodes.map((m) => {
         const s = st.get(m.id) ?? {};
@@ -260,7 +301,9 @@ export function makeCodeTools(host: CodeHost) {
   async function humanDelta() {
     const since = baseline ?? await version();
     const c = await rpc<{ since: number; version: number; gap: boolean; leaves: any[]; created: any[]; deleted: any[] }>('doc_changes', [since]);
-    const values = c.leaves.filter((l) => l.leaf === 'let.value' || l.leaf === 'slider.value');
+    // Params and sliders, and a placed component's inputs (a std:slider's drag writes its entity's args.level).
+    const values = c.leaves.filter((l) => l.leaf === 'let.value' || l.leaf === 'slider.value' || (l.type === 'entity' && l.leaf.startsWith('args.')))
+      .map((l) => (l.type === 'entity' ? { ...l, name: `${l.name ?? l.id}.${l.leaf.slice(5)}` } : l));
     const paramChanges = values.filter((l) => !isOverrides(l.before) && !isOverrides(l.after)).map((l) => ({ id: l.id, name: l.name ?? '', before: l.before, after: l.after }));
     const overrideChanges = values.filter((l) => isOverrides(l.before) || isOverrides(l.after)).map((l) => {
       const b = (isOverrides(l.before) && l.before !== '{}' ? l.before : {}) as Record<string, unknown>;
@@ -307,7 +350,12 @@ export function makeCodeTools(host: CodeHost) {
     private n = 0;
     private call = '';
     constructor(private types: Map<string, { type: string; dims: '2d' | '3d' }>) {}
-    private ref(type: string, dims?: '2d' | '3d') { const r = new Ref(`$n${++this.n}`, type, dims); this.refs.push(r); return r; }
+    private ref(type: string, dims?: '2d' | '3d') {
+      const r = new Ref(`$n${++this.n}`, type, dims);
+      r.out = (name?: string) => this.out(r, name);
+      this.refs.push(r);
+      return r;
+    }
     private push(...intents: Intent[]) { for (const i of intents) { this.intents.push(i); this.calls.push(this.call); } }
     private begin(call: string) { this.call = call; }
     private id(r: NodeRef) {
@@ -329,10 +377,10 @@ export function makeCodeTools(host: CodeHost) {
         default: throw new Error(`input ${s} is a ${ty ?? 'missing node'}; inputs are params, overrides, sliders, clocks or other code models`);
       }
     }
-    private inputs(inputs: Record<string, NodeRef>) {
+    private inputs(inputs: Record<string, NodeRef | Out>) {
       const parts = Object.entries(inputs).map(([k, r]) => {
         if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error(`input name "${k}" must be an identifier`);
-        return `${k}: ${this.input(r)}`;
+        return `${k}: ${r instanceof Out ? r.formula : this.input(r)}`;
       });
       return bind(`record(${parts.join(', ')})`);
     }
@@ -358,45 +406,43 @@ export function makeCodeTools(host: CodeHost) {
       this.create(parent, 'let', r, { name, value: '{}' });
       return r;
     }
-    /** A clock: seconds since it was made, advancing while its `playing` param is true (toggle it with a button). */
-    createClock(parent: NodeRef, o: { name: string; playing?: boolean }) {
-      this.begin(`createClock ${JSON.stringify(o.name)}`);
-      const r = this.ref('accumulate') as Ref & { playing?: Ref };
-      const p = this.ref('let');
-      this.create(parent, 'let', p, { name: `${o.name} playing`, value: o.playing ?? true });
-      this.create(parent, 'accumulate', r, { name: o.name, initial: 0, next: bind(`${p.alias} ? ${r.alias}.accumulate.value + ${r.alias}.accumulate.dt : ${r.alias}.accumulate.value`) });
-      r.playing = p;
-      return r;
+    /** The live value of `node` as an input elsewhere (see Ref.out). */
+    out(node: NodeRef, name?: string): Out {
+      const s = this.id(node);
+      switch (this.typeOf(node)) {
+        case 'code_model': {
+          const data = `get(${s}${s.startsWith('$') ? '' : '.query.value'}, 'data', record())`;
+          return new Out(name ? `get(${data}, '${name}', 0)` : data);
+        }
+        case 'use':
+          if (!name) throw new Error(`${s} is a placed component: name the output, out('value')`);
+          return new Out(`${s}.${name}`);
+        case 'let': return new Out(`${s}${s.startsWith('$') ? '' : '.let.value'}`);
+        case 'slider': return new Out(`${s}.slider.value`);
+        case 'accumulate': return new Out(`${s}.accumulate.value`);
+        default: throw new Error(`${s} is a ${this.typeOf(node) ?? 'missing node'}: out() reads placed components, code models and params`);
+      }
     }
-    createSlider(parent: NodeRef, o: { name: string; label?: string; x: number; y: number; w?: number; min: number; max: number; value: number; step?: number; digits?: number; unit?: string }) {
-      this.begin(`createSlider ${JSON.stringify(o.name)}`);
-      const r = this.ref('slider');
-      const w = o.w ?? 200;
-      // The track is centred in a 20 px box at x, y; its label above, its value to the right.
-      this.create(parent, 'text', null, { name: `${o.name} label`, x: o.x, y: o.y - 18, content: o.label ?? o.name, 'font.size': 13, 'fill.color': '#333333' });
-      this.create(parent, 'slider', r, { name: o.name, x: o.x, y: o.y, 'size.w': w, 'size.h': 20, min: o.min, max: o.max, value: o.value, step: o.step ?? (o.max - o.min) / 100 });
-      this.create(parent, 'text', null, { name: `${o.name} value`, x: o.x + w + 12, y: o.y + 1, content: bind(`fmt(${r.alias}.slider.value, '', ${o.digits ?? 2}) + '${(o.unit ?? '').replace(/'/g, '')}'`), 'font.size': 13, 'fill.color': '#333333', 'font.tabular': true });
-      return r;
-    }
-    createButton(parent: NodeRef, o: { label: string; x: number; y: number; w?: number; h?: number; onClick: { reset: NodeRef } | { set: [NodeRef, number | string | boolean] } | { toggle: NodeRef } | { step: [NodeRef, number] } }) {
-      this.begin(`createButton ${JSON.stringify(o.label)}`);
-      const r = this.ref('group');
-      const w = o.w ?? Math.max(80, o.label.length * 8 + 24), h = o.h ?? 30;
-      const c = o.onClick as any;
-      const write = c.reset ? { 'write.target': this.id(c.reset), 'write.to': '{}' }
-        : c.set ? { 'write.target': this.id(c.set[0]), 'write.prop': this.typeOf(c.set[0]) === 'slider' ? 'slider.value' : 'let.value', 'write.to': c.set[1] }
-          : c.toggle ? { 'write.target': this.id(c.toggle), 'write.verb': 'toggle' }
-            : c.step ? { 'write.target': this.id(c.step[0]), 'write.verb': 'step', 'write.by': c.step[1] } : null;
-      if (!write) throw new Error('onClick is { reset: overrides } | { set: [param, value] } | { toggle: param } | { step: [param, by] }');
-      this.create(parent, 'group', r, { name: o.label, x: o.x, y: o.y }, [
-        { type: 'rect', props: { name: 'button', x: 0, y: 0, w, h, 'corners.tl': 6, 'corners.tr': 6, 'corners.br': 6, 'corners.bl': 6, 'fill.color': '#f1f3f5', 'stroke.color': '#adb5bd', 'stroke.width': 1 } },
-        { type: 'text', props: { name: 'button label', x: 12, y: (h - 18) / 2, content: o.label, 'font.size': 14, 'fill.color': '#212529' } },
-        { type: 'on', props: { name: o.label, event: 'click', ...write } },
-      ]);
-      return r;
+    /** Place a library component (`iron.library.list()`; its inputs from
+     *  `iron.library.describe(def)`). An input is a constant, a node (a button's
+     *  target), or another node's live value: `model.out('x')`, `slider.out('value')`.
+     *  A second place with the same name in the same parent replaces the first. */
+    place(def: string, parent: NodeRef, o: { x: number; y: number; w?: number; h?: number; name?: string; inputs?: Record<string, unknown> } = { x: 0, y: 0 }) {
+      const label = o.inputs?.label;
+      const name = o.name ?? (typeof label === 'string' && label ? label : def.replace(/^std:/, ''));
+      this.begin(`place ${def} ${JSON.stringify(name)}`);
+      const r = this.ref('use');
+      r.out = (port?: string) => this.out(r, port);
+      const props: Record<string, unknown> = { name, x: o.x, y: o.y, w: o.w, h: o.h };
+      for (const [k, v] of Object.entries(o.inputs ?? {})) {
+        if (v === undefined) continue;
+        props[k] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
+      }
+      this.push({ op: 'place', def, in: this.id(parent), id: r.alias, props });
+      return r as Ref & { out: (name?: string) => Out };
     }
     /** A code model: `source` defines run(inputs, ui) returning { data, scene }; its scene is drawn in `parent`'s composition. */
-    createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef>; source: string }) {
+    createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }) {
       this.begin(`createCodeModel ${JSON.stringify(o.name)}`);
       const m = this.ref('code_model');
       const s = this.ref('group');
@@ -418,7 +464,7 @@ export function makeCodeTools(host: CodeHost) {
       this.models.push(m);
       return m;
     }
-    setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef> }) {
+    setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }) {
       this.begin(`setCodeModel ${id}`);
       this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs) } : {}) } });
       this.models.push(id);
@@ -471,7 +517,7 @@ export function makeCodeTools(host: CodeHost) {
   }
   /** `{ formula }` props (the raw escape hatch) as the intent's `{ bind }`. */
   const formulas = (props: Record<string, unknown>) => Object.fromEntries(Object.entries(props).map(([k, v]) =>
-    [k, v instanceof Ref ? v.toString() : v && typeof v === 'object' && 'formula' in (v as object) ? bind((v as { formula: string }).formula) : v]));
+    [k, v instanceof Out ? bind(v.formula) : v instanceof Ref ? (v.id ?? bind(`${v.alias}.node`)) : v && typeof v === 'object' && 'formula' in (v as object) ? bind((v as { formula: string }).formula) : v]));
 
   /** Wait until code models have answered their newest input (`settled`, asked
    *  again as their leaves change), then say how each stands. */
@@ -496,7 +542,7 @@ export function makeCodeTools(host: CodeHost) {
     const out = new Map<string, { type: string; dims: '2d' | '3d' }>();
     const [comps, nodes] = await Promise.all([
       readFind({ type: 'composition', leaves: ['composition.dims'] }),
-      Promise.all(['let', 'slider', 'code_model', 'accumulate'].map((type) => readFind({ type }))),
+      Promise.all(['let', 'slider', 'code_model', 'accumulate', 'use'].map((type) => readFind({ type }))),
     ]);
     const dims = new Map(comps.nodes.map((c) => [c.id, (c.leaves?.['composition.dims']?.resolved as '2d' | '3d') ?? '2d']));
     for (const c of comps.nodes) out.set(c.id, { type: 'composition', dims: dims.get(c.id)! });
@@ -506,7 +552,7 @@ export function makeCodeTools(host: CodeHost) {
 
   const iron = {
     index, get, query, humanDelta,
-    tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
+    library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
     /** The scene items of the code models, with bounds (composition px). */
     sceneItems,
     async tx() { return new Tx(await types()); },
@@ -538,5 +584,5 @@ export function makeCodeTools(host: CodeHost) {
     return { image, is3d, shows3d };
   }
 
-  return { index, run, capture, humanDelta, mark, get, query, sceneItems, tree, find };
+  return { index, run, capture, humanDelta, mark, get, query, sceneItems, tree, find, library };
 }

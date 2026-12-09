@@ -85,15 +85,15 @@ async function ironX(h: PageHost, b: number[]) {
 }
 async function ironClickNamed(h: PageHost, re: RegExp) {
   const s = await ironState(h);
-  // The copy drawn on top (the last made) is the one a person clicks.
-  const cand = (s.i.otherNodes as any[]).filter((n) => re.test(n.name ?? "")).reverse().sort((a, b) => (a.type === "group" ? 0 : 1) - (b.type === "group" ? 0 : 1));
+  // Placed parts (std:button, std:clock) and other named nodes; the copy drawn
+  // on top (the last made) is the one a person clicks.
+  const cand = [...((s.i.placed ?? []) as any[]), ...(s.i.otherNodes as any[])].filter((n) => re.test(n.name ?? "")).reverse()
+    .sort((a, b) => (a.def ? 0 : a.type === "group" ? 1 : 2) - (b.def ? 0 : b.type === "group" ? 1 : 2));
   for (const n of cand) {
-    const v = await h.eval(`return await __iron.view({ fidelity: 'full', scope: ${json(n.id)}, omit_defaults: false })`) as string;
-    const num = (re2: RegExp) => { const m = re2.exec(v); return m ? +m[1] : NaN; };
-    const x = num(/ x="([-\d.]+)"/), y = num(/ y="([-\d.]+)"/), w = num(/ w="([-\d.]+)"/), hh = num(/ h="([-\d.]+)"/);
-    if (![x, y].every(Number.isFinite)) continue;
+    const b = await h.eval(`return (await __iron.code.tree(${json(n.id)}, { depth: 0, includeBounds: true })).bounds`) as number[] | null;
+    if (!b) continue;
     const r = await viewer(h);
-    const cx = r.x + x + (Number.isFinite(w) ? w / 2 : 20), cy = r.y + y + (Number.isFinite(hh) ? hh / 2 : 8);
+    const cx = r.x + (b[0] + b[2]) / 2, cy = r.y + (b[1] + b[3]) / 2;
     await h.mouse([{ t: "move", x: cx, y: cy }, { t: "wait", ms: 150 }, { t: "down" }, { t: "wait", ms: 80 }, { t: "up" }, { t: "wait", ms: 700 }]);
     return n;
   }
@@ -576,7 +576,7 @@ async function animation(arm: Arm, h: PageHost, dir: string, mem: Memory, check:
     return t0 !== t1 || (await pixelsChanged(h, p0, p1)) > 50;
   };
   let moving = await twice();
-  const toggle = async () => arm === "b" ? !!((await ironClickNamed(h, /play|pause|▶/i)) ?? (await ironClickNamed(h, /animat|sweep/i)))
+  const toggle = async () => arm === "b" ? !!((await ironClickNamed(h, /play|pause|▶|clock/i)) ?? (await ironClickNamed(h, /animat|sweep/i)))
     : !!(await h.eval(`const el = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=checkbox], label')].find(e => /\\b(play|pause)\\b|▶|⏸|❚❚|\\banimat|\\bsweep/i.test(e.textContent + ' ' + (e.value ?? '') + ' ' + (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))); if (!el) return false; el.click(); return true`));
   if (!moving) { if (await toggle()) { await Bun.sleep(500); moving = await twice(); } }
   check("animation plays", moving, moving ? "the study changes over time" : "nothing moves, with or without its play control");

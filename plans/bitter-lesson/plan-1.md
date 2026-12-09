@@ -670,6 +670,11 @@ immediately once `BL-8` exits:
    loopback WebSocket against Tauri Channels on macOS WKWebView; migrate native
    `CodeModel` and engine RPC traffic off WKWebView's UI main thread (decommissioning
    Tauri Channels for engine traffic if faster/lower-jitter).
+   **Kernel round trip** (from `BL-11` step 4): measure engine → webview code worker →
+   engine against the per-frame wait budget (`kernel-latency.ts`). If it doesn't fit,
+   run kernels in-process on the native engine's side with an embedded JS engine
+   (JavaScriptCore first, after checking its JIT under the hardened runtime; V8 the
+   heavier option; QuickJS likely too slow) so native reaches zero added frames too.
 5. **Optional narrow TSX A/B test:** only if Round 2 (`BL-8`) shows genuine nesting
    friction with `ui.stack` / `ui.grid`, run a precompiled TSX vs. `ui.*` A/B on the
    exact same scene schema.

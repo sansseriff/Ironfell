@@ -3710,6 +3710,23 @@ fn as_leaf_kind(leaf: Leaf, v: Value) -> Result<Value, crate::expr::EvalError> {
         Value::Str(text) | Value::Enum(text) if leaf.path.kind() == crate::value::ValueKind::Geometry => crate::geometry::Geometry::from_svg_path(&text)
             .map(|g| Value::Geometry(std::sync::Arc::new(g)))
             .map_err(crate::expr::EvalError::Type),
+        // Numbers on a path are its points, x and y interleaved (a code
+        // model's `xy`, bitter-lesson BL-6): one polyline; a NaN pair breaks it.
+        Value::Series { data, .. } if leaf.path.kind() == crate::value::ValueKind::Geometry => {
+            let mut path = kurbo::BezPath::new();
+            let mut open = false;
+            for p in data.chunks_exact(2) {
+                if !(p[0].is_finite() && p[1].is_finite()) {
+                    open = false;
+                } else if open {
+                    path.line_to((p[0], p[1]));
+                } else {
+                    path.move_to((p[0], p[1]));
+                    open = true;
+                }
+            }
+            Ok(Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_bez(&path))))
+        }
         // Text on a choice leaf names the option (`{= 'evenodd'}`), and a
         // choice on a text leaf is its word.
         Value::Str(text) if leaf.path.kind() == crate::value::ValueKind::Enum => Ok(Value::Enum(text)),

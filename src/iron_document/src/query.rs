@@ -367,7 +367,8 @@ pub fn from_plain(j: &serde_json::Value) -> Value {
         J::Bool(b) => Value::Bool(*b),
         J::Number(n) => Value::Number(n.as_f64().unwrap_or(f64::NAN)),
         J::String(s) => Value::Str(s.clone()),
-        J::Array(items) if !items.is_empty() && items.iter().all(|i| i.is_number()) => {
+        // JSON has no NaN: a null among numbers is one (a gap in a path's points).
+        J::Array(items) if items.iter().any(|i| i.is_number()) && items.iter().all(|i| i.is_number() || i.is_null()) => {
             Value::series(items.iter().map(|i| i.as_f64().unwrap_or(f64::NAN)).collect::<Vec<f64>>(), crate::units::Dim::NONE)
         }
         J::Array(items) => Value::list(items.iter().map(from_plain).collect::<Vec<_>>()),

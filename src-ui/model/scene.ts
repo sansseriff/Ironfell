@@ -50,7 +50,7 @@ export type SceneItem =
   | ({ kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number } & Paint & Interactive)
   | ({ kind: 'line'; x1: number; y1: number; x2: number; y2: number } & Paint & Interactive)
   | ({ kind: 'polyline'; points: [number, number][]; closed?: boolean } & Paint & Interactive)
-  | ({ kind: 'path'; d: string; x?: number; y?: number } & Paint & Interactive)
+  | ({ kind: 'path'; d?: string; xy?: ArrayLike<number>; x?: number; y?: number } & Paint & Interactive)
   | ({ kind: 'text'; x: number; y: number; content: string; size?: number; fill?: string; align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom'; weight?: number; family?: string; opacity?: number } & Interactive)
   | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number } & Interactive);
 
@@ -60,7 +60,8 @@ export interface SceneRecord {
   key: string;
   kind: string;
   x: number; y: number;
-  d: string;
+  /** SVG path data, or points as x, y interleaved (a path's `xy`, BL-6). */
+  d: string | number[];
   fill: string; stroke: string; sw: number; dash: string; op: number;
   text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
   /** 3D: position, rotation (radians), scale, colour, primitive. */
@@ -138,11 +139,14 @@ function bounds(rec: SceneRecord): [number, number, number, number] {
   if (rec.kind === 'mesh3d') return [rec.x, rec.y, rec.x, rec.y];
   const wh = (rec as any)._wh as [number, number] | undefined;
   if (wh) { delete (rec as any)._wh; const h = rec.stroke.endsWith('00') ? 0 : rec.sw / 2; return [r(rec.x - h), r(rec.y - h), r(rec.x + wh[0] + h), r(rec.y + wh[1] + h)]; }
-  const k = rec.kind === 'circle' || rec.kind === 'ellipse' ? /A ([\d.]+) ([\d.]+)/.exec(rec.d) : null;
+  const k = typeof rec.d === 'string' && (rec.kind === 'circle' || rec.kind === 'ellipse') ? /A ([\d.]+) ([\d.]+)/.exec(rec.d) : null;
   if (k) return [r(rec.x - +k[1]), r(rec.y - +k[2]), r(rec.x + +k[1]), r(rec.y + +k[2])];
-  const nums = (rec.d.match(/-?\d*\.?\d+(?:e-?\d+)?/gi) ?? []).map(Number);
+  const nums = typeof rec.d === 'string' ? (rec.d.match(/-?\d*\.?\d+(?:e-?\d+)?/gi) ?? []).map(Number) : rec.d;
   let [l, t, rr, b] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let i = 0; i + 1 < nums.length; i += 2) { l = Math.min(l, nums[i]); rr = Math.max(rr, nums[i]); t = Math.min(t, nums[i + 1]); b = Math.max(b, nums[i + 1]); }
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    if (!Number.isFinite(nums[i]) || !Number.isFinite(nums[i + 1])) continue;   // a gap in xy
+    l = Math.min(l, nums[i]); rr = Math.max(rr, nums[i]); t = Math.min(t, nums[i + 1]); b = Math.max(b, nums[i + 1]);
+  }
   if (!Number.isFinite(l)) return [rec.x, rec.y, rec.x, rec.y];
   const h = rec.stroke.endsWith('00') ? 0 : rec.sw / 2;
   return [r(rec.x + l - h), r(rec.y + t - h), r(rec.x + rr + h), r(rec.y + b + h)];
@@ -256,9 +260,14 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
           break;
         }
         case 'path': {
-          if (typeof (it as any).d !== 'string') throw new Error(`${where}: d must be SVG path data`);
+          const xy = (it as any).xy as ArrayLike<number> | undefined;
           rec.x = n((it as any).x); rec.y = n((it as any).y);
-          rec.d = (it as any).d;
+          if (xy !== undefined) {
+            // Points as numbers (a Float32Array too, which JSON would turn into a record): no SVG text.
+            if (typeof xy.length !== 'number' || xy.length < 4 || xy.length % 2) throw new Error(`${where}: xy holds x, y pairs, at least two`);
+            rec.d = Array.from(xy, (v) => (Number.isFinite(v) ? r(v) : NaN));
+          } else if (typeof (it as any).d === 'string') rec.d = (it as any).d;
+          else throw new Error(`${where}: a path needs d (SVG path data) or xy (x, y pairs)`);
           paint('#000000ff', '#00000000');
           break;
         }
@@ -285,7 +294,8 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
           rec.shape = m.shape === 'box' || m.shape === 'plane' ? 'cube' : m.shape;
           rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
           if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];
-          rec.fill = hexColour(m.color, '#b0b0b0ff');
+          // The 3D template draws no separate opacity: it goes in the colour's alpha.
+          rec.fill = fade(hexColour(m.color, '#b0b0b0ff'), n((m as { opacity?: number }).opacity, 1));
           rec.x = rec.p3[0]; rec.y = rec.p3[1];
           break;
         }

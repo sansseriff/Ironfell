@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). Next: `BL-6`;
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). `BL-6` in progress (typed paths done). Next: the rest of `BL-6`;
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -738,6 +738,15 @@ interaction on kernel-drawn items, where a frame of lag shows.
   - **Orbit camera:** none; embeds copy a camera node's pose (`embed_camera`) or
     auto-frame. Reuse the plot's pattern (view lets written by `on` drag and wheel,
     `plot.xml`), with a camera node bound to yaw, pitch and distance lets.
+- **Progress:**
+  - **Typed paths and `mesh3d` opacity, done 2026-12-09.** A path item takes `xy`
+    (numbers or a `Float32Array`, `Array.from`'d in `normaliseScene`); a number series
+    on `path.d` is a polyline (`graph.rs` `as_leaf_kind`), a NaN pair breaking it; a JSON
+    array of numbers and nulls is a series with NaN gaps (`query::from_plain`); scene
+    bounds skip the gaps. `mesh3d` `opacity` goes into its colour's alpha. Test:
+    `code_model::numbers_on_a_path_are_its_points`; in the page, a 2,000-point
+    `Float32Array` wave draws with its gap and right bounds. The 3D opacity checked as
+    the record's colour (`#4dabf766` for 0.4), not drawn. +50 net.
 
 ### BL-7: Formula versus code, written down and enforced
 

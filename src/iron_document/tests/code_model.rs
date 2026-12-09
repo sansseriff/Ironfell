@@ -225,3 +225,24 @@ fn a_change_after_advance_is_asked_in_its_own_frame() {
     store.advance_queries(0.05);
     assert_eq!(store.take_query_lags(), vec![(m, 1)]);
 }
+
+/// Typed paths (bitter-lesson `BL-6`): numbers bound to `path.d` are its
+/// points, x and y interleaved, a NaN (JSON's null) breaking the line.
+#[test]
+fn numbers_on_a_path_are_its_points() {
+    use iron_document::value::ValueKind;
+    let leaf = |v: serde_json::Value| iron_document::query::from_plain(&v);
+    let pts = leaf(serde_json::json!([0, 0, 10, 0, 10, 10, null, null, 20, 20, 30, 20]));
+    assert_eq!(pts.kind(), ValueKind::Series);
+    let mut store = Store::new();
+    let page = crate::page::page(&mut store);
+    let id = store.authored().next_ids(1)[0];
+    let mut path = facet::PathShape::default();
+    path.d = Slot::bound(iron_document::expr::Expr::Lit(pts));
+    store.apply(TransactionInput { label: "p".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false, ops: vec![
+        Op::Create { id, ty: TypeId::lookup("path").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), path.wrap()] },
+    ] }).unwrap();
+    let g = contour::geometry(&store, id);
+    assert_eq!(g.anchor_count(), 5, "two runs: three points and two");
+    assert_eq!(g.bounds().width(), 30.0);
+}

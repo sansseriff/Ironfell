@@ -493,7 +493,21 @@ struct Baked {
     bounds: Option<kurbo::Rect>,
 }
 
-fn bake(key: &str) -> Baked {
+/// A standard component's kernel answer for its library preview (bitter-lesson
+/// BL-3 follow-up 5): a preview is baked in Rust, where no kernel runs, so the
+/// plot's answer for the preview's inputs is kept beside its kernel.
+/// `tests/plot.rs` checks it against the kernel and rewrites it with
+/// `IRON_WRITE_PREVIEW=1`.
+pub fn kernel_preview(key: &str) -> Option<&'static str> {
+    match key {
+        "plot" => Some(include_str!("std/plot.preview.json")),
+        _ => None,
+    }
+}
+
+/// The store a preview is baked in, `key` placed, and the code-model requests
+/// it makes: (store, the placed use, the requests).
+pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Vec<crate::query::Request>)> {
     let mut store = crate::StoreCore::new();
     let ids = store.authored().next_ids(3);
     let mut c = Composition::default();
@@ -503,11 +517,21 @@ fn bake(key: &str) -> Baked {
         Op::Create { id: ids[1], ty: ty("composition"), parent: None, order: OrderKey::after(&OrderKey::first()), facets: vec![named("bake"), c.wrap()] },
         Op::Create { id: ids[2], ty: ty("model"), parent: None, order: OrderKey::after(&OrderKey::after(&OrderKey::first())), facets: vec![] },
     ];
+    store.apply(crate::TransactionInput { label: "bake".into(), actor: crate::Actor::System, ts: 0, idempotency_key: None, ops: setup, exact: false }).ok()?;
+    let u = store.place_standard(key, ids[1], [0.0, 0.0], crate::Actor::System).ok()?;
+    let due = store.advance_queries(0.0).into_iter().filter(|r| crate::query::is_code(&r.model)).collect();
+    Some((store, u, due))
+}
+
+fn bake(key: &str) -> Baked {
     let empty = Baked { nodes: Vec::new(), bounds: None };
-    if store.apply(crate::TransactionInput { label: "bake".into(), actor: crate::Actor::System, ts: 0, idempotency_key: None, ops: setup, exact: false }).is_err() {
-        return empty;
+    let Some((mut store, u, due)) = preview_store(key) else { return empty };
+    if let Some(answer) = kernel_preview(key).and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok()) {
+        for r in due {
+            store.resolve_query(r.node, r.seq, Ok(crate::query::from_plain(&answer)));
+        }
+        store.advance_queries(1.0);
     }
-    let Ok(u) = store.place_standard(key, ids[1], [0.0, 0.0], crate::Actor::System) else { return empty };
     // Accumulators hold a value once stepped: their initial one, for what
     // reads them (the energy meter's reading).
     store.advance_steps(0.0);

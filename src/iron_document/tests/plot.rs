@@ -400,3 +400,40 @@ fn a_heatmap_is_a_raster_over_its_extent() {
     let w = store.resolved(r, path("size.w")).and_then(|v| v.as_f64()).unwrap();
     assert!((w - 290.0).abs() < 0.5, "{w}");
 }
+
+/// BL-3 follow-up 5: the library's plot preview draws its curve from a kept
+/// kernel answer (`std/plot.preview.json`), which must be the kernel's
+/// answer for the preview's inputs. `IRON_WRITE_PREVIEW=1` rewrites it.
+#[test]
+fn the_library_preview_keeps_the_kernel_s_current_answer() {
+    use std::io::Write;
+    let (store, u, due) = standard::preview_store("plot").expect("the plot places");
+    let inside = store.tree().descendants(u);
+    let mine: Vec<&query::Request> = due.iter().filter(|r| inside.contains(&r.node)).collect();
+    assert_eq!(mine.len(), 1, "the placed plot's kernel: {due:?}");
+    let jobs = serde_json::json!([{ "source": mine[0].source, "input": query::to_plain(&mine[0].input) }]);
+    let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
+    let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernel");
+    child.stdin.take().unwrap().write_all(jobs.to_string().as_bytes()).unwrap();
+    let out: Vec<serde_json::Value> = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+    let mut answer = out[0]["payload"].clone();
+    // What varies from run to run is not part of the answer.
+    if let Some(o) = answer.as_object_mut() {
+        o.remove("ms");
+    }
+    let kept: serde_json::Value = serde_json::from_str(standard::kernel_preview("plot").unwrap()).unwrap();
+    if std::env::var_os("IRON_WRITE_PREVIEW").is_some() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/std/plot.preview.json");
+        std::fs::write(file, serde_json::to_string(&answer).unwrap() + "\n").unwrap();
+        return;
+    }
+    assert_eq!(kept, answer, "plot.preview.json is stale: rerun this test with IRON_WRITE_PREVIEW=1");
+    // The library's card draws the curve.
+    let mut lib = Store::new();
+    let first = lib.authored().next_session_ids(1)[0];
+    lib.apply_session(standard::library_ops(first, OrderKey::first())).unwrap();
+    let doc = lib.tree();
+    let curve = doc.live_nodes().map(|n| n.id).find(|&n| doc.get::<facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some("series") && doc.ty_of(n).is_some_and(|t| t.name() == "path"));
+    let curve = curve.expect("a series path in the library");
+    assert!(contour::geometry(&lib, curve).anchor_count() > 10, "the preview's curve is drawn");
+}

@@ -814,7 +814,10 @@ and `Engine message failed theme … engine is not attached`.
 
 Tests that place a `std:plot` run its JS kernel (`std/plot.js`) through `bun`
 (`tests/run-kernels.ts`, called by `tests/kernels.rs` `settle`), so `bun` must be on
-the PATH for the `iron_document` suite.
+the PATH for the `iron_document` suite. The library card's plot preview is baked from a
+kept kernel answer (`std/plot.preview.json`); after a change to `plot.js` or `plot.xml`,
+`plot::the_library_preview_keeps_the_kernel_s_current_answer` fails until you rerun it
+with `IRON_WRITE_PREVIEW=1`, which rewrites the file.
 
 ## Engine event log (DEBUG)
 

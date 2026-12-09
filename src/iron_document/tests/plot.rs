@@ -509,3 +509,62 @@ fn time_ticks_on_the_calendar_and_categories_label_their_slots() {
     assert_eq!(labels(&store, u, "x tick"), ["north", "east", "south"]);
     assert_eq!((port_value(&store, e, "x_lo"), port_value(&store, e, "x_hi")), (Value::Number(-0.5), Value::Number(2.5)));
 }
+
+/// The let named `name` among the plot entity's (its view, its overrides).
+fn let_of(store: &Store, e: NodeId, name: &str) -> NodeId {
+    let doc = store.tree();
+    doc.descendants(e).into_iter().find(|&n| doc.get::<Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name) && doc.get::<facet::Let>(n).is_some()).unwrap_or_else(|| panic!("no let {name}"))
+}
+
+fn at(store: &Store, n: NodeId, p: &str) -> f64 {
+    store.resolved(n, path(p)).and_then(|v| v.as_f64()).unwrap()
+}
+
+/// BL-3 follow-up 4: what the kernel draws is keyed, and a person moves it
+/// through the plot's overrides record (Handle::Entry): the legend stays
+/// where it is put, a mark's label keeps its offset, a series takes a width.
+/// Each drag is one undo step.
+#[test]
+fn a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"xs="0 1 2 3 4" ys="0 1 4 9 16" series="{= list(record(ys: series(16, 9, 4, 1, 0), label: 'falling'))}" marks="{= list(record(x: 2, y: 4, label: 'peak'))}""#);
+    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
+    let ov = let_of(&store, e, "overrides");
+    let label = copies(&store, u, "legend label")[0];
+    let (x0, y0) = (at(&store, label, "transform2d.x"), at(&store, label, "transform2d.y"));
+    assert!(matches!(store.handle(label, path("transform2d.x")), Handle::Entry(_)), "{:?}", store.handle(label, path("transform2d.x")));
+    store.begin_gesture(&[label]);
+    store.preview_target(label, path("transform2d.x"), Value::Number(x0 - 40.0)).unwrap();
+    store.preview_target(label, path("transform2d.y"), Value::Number(y0 + 30.0)).unwrap();
+    let rec = store.resolved(ov, path("let.value")).unwrap();
+    let legend = rec.field("legend").unwrap_or_else(|| panic!("the legend's entry: {rec:?}"));
+    let (lx, ly) = (legend.field("x").and_then(Value::as_f64).unwrap(), legend.field("y").and_then(Value::as_f64).unwrap());
+    let before = store.history().past().len();
+    store.commit_gesture("move legend", Actor::Human, 0).unwrap().unwrap();
+    settle(&mut store);
+    assert_eq!(store.history().past().len(), before + 1, "one undo step");
+    // The kernel draws it there: the label 24 px right of the legend's corner.
+    let label = copies(&store, u, "legend label")[0];
+    assert_eq!((at(&store, label, "transform2d.x"), at(&store, label, "transform2d.y")), (lx + 24.0, ly + 3.0));
+    assert!((at(&store, label, "transform2d.x") - (x0 - 40.0)).abs() < 0.2, "moved with the pointer");
+    // A mark's label keeps its offset from the mark.
+    let ml = copies(&store, u, "mark label")[0];
+    let mx = at(&store, ml, "transform2d.x");
+    store.begin_gesture(&[ml]);
+    store.preview_target(ml, path("transform2d.x"), Value::Number(mx + 12.0)).unwrap();
+    store.commit_gesture("move label", Actor::Human, 0).unwrap().unwrap();
+    settle(&mut store);
+    let rec = store.resolved(ov, path("let.value")).unwrap();
+    assert_eq!(rec.field("m0").and_then(|m| m.field("dx")), Some(&Value::Number(20.0)));
+    assert!(rec.field("legend").is_some(), "the legend's entry stays");
+    assert!((at(&store, copies(&store, u, "mark label")[0], "transform2d.x") - (mx + 12.0)).abs() < 0.2);
+    // Restyled through the record: the first series twice as wide.
+    apply(&mut store, "width", vec![Op::Set { id: ov, path: path("let.value"), slot: Slot::Const(Value::record("record", vec![("s0", Value::record("record", vec![("width", Value::Number(4.0))]))])) }]);
+    assert_eq!(at(&store, series_1(&store, u), "stroke.width"), 4.0);
+    // Undo takes back each step.
+    store.undo(0).unwrap().unwrap();
+    store.undo(0).unwrap().unwrap();
+    store.undo(0).unwrap().unwrap();
+    settle(&mut store);
+    assert_eq!(store.resolved(ov, path("let.value")).unwrap().field("legend"), None);
+}

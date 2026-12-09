@@ -102,6 +102,11 @@
   <let id="$vz" name="zoom" value="1"/>
   <let id="$vcx" name="centre x" value="0.5"/>
   <let id="$vcy" name="centre y" value="0.5"/>
+  <!-- What a person moved or restyled of what the kernel draws (BL-3
+       follow-up 4), by the part's key: `legend` (x, y in the plot area),
+       `m0`… (a mark's label offset dx, dy), `s0`… (a series' width). A drag
+       on a part writes here (Handle::Entry); the kernel draws from it. -->
+  <let id="$ov" name="overrides" value="{}"/>
   <!-- The view's ends in the scale's space. -->
   <let id="$vx0" name="view x lo" value="{= $tx0 + ($tx1 - $tx0) * ($vcx - 0.5 / $vz)}"/>
   <let id="$vx1" name="view x hi" value="{= $tx0 + ($tx1 - $tx0) * ($vcx + 0.5 / $vz)}"/>
@@ -166,7 +171,7 @@
          fails (a cursor in another unit than xs, a bad mark) reaches it as
          none, so it draws the rest; the failure shows on that port. -->
     <code_model id="$k" name="kernel" model="code:js" source="kernel:plot" debounce="0" initial="{= record(data: record())}"
-      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), heat: iferror($hm ? record(x0: get($heatmap, 'x0', 0), x1: get($heatmap, 'x1', 1), y0: get($heatmap, 'y0', 0), y1: get($heatmap, 'y1', 1)) : 0 / 0, 0 / 0))}"/>
+      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), overrides: $ov, heat: iferror($hm ? record(x0: get($heatmap, 'x0', 0), x1: get($heatmap, 'x1', 1), y0: get($heatmap, 'y0', 0), y1: get($heatmap, 'y1', 1)) : 0 / 0, 0 / 0))}"/>
     <let id="$kd" name="drawn" value="{= kind($k) == 'record' ? get($k, 'data', record()) : record()}"/>
     <!-- What the kernel drew is for the view it was given; until it answers
          for this one, a transform carries it to the live view (a pan moves at
@@ -215,10 +220,10 @@
         <!-- One path per series, by its style; drawn on by trim. -->
         <group id="$sr" name="series" repeat.each="{= get($kd, 'paths', list())}">
           <!-- The template itself reads no item: an empty one stands in. -->
-          <let id="$si" name="series item" value="{= kind($sr.repeat.item) == 'record' ? $sr.repeat.item : record(d: '', tone: 0, color: '', stroke: true, fill: 0, dash: '')}"/>
+          <let id="$si" name="series item" value="{= kind($sr.repeat.item) == 'record' ? $sr.repeat.item : record(d: '', tone: 0, color: '', stroke: true, fill: 0, dash: '', width: 2)}"/>
           <let id="$sc" name="colour" value="{= get($si, 'tone', 0) &lt; 0 ? get($si, 'color', '') : (get($si, 'tone', 0) == 0 ? $c1 : at(list(@series-2, @series-3, @series-4, @series-5), get($si, 'tone', 1) - 1))}"/>
           <path name="series" x="0" y="0" d="{= get($si, 'd', '')}"
-            stroke.color="{= get($si, 'stroke', true) ? $sc : rgb(0, 0, 0, 0)}" stroke.width="2" stroke.dash="{= get($si, 'dash', '')}"
+            stroke.color="{= get($si, 'stroke', true) ? $sc : rgb(0, 0, 0, 0)}" stroke.width="{= get($si, 'width', 2)}" stroke.dash="{= get($si, 'dash', '')}"
             fill.color="{= $sc}" fill.opacity="{= get($si, 'fill', 0) * $shown}" trim.end="{= $shown}" trim.mode="individually"/>
         </group>
         <!-- Reference lines across the plot, each at an x or a y, labelled at its end. -->
@@ -228,14 +233,17 @@
           <text name="line label" x="{= get($li, 'lx', 0)}" y="{= get($li, 'ly', 0)}" size.w="120" size.h="14" text.sizing="fixed"
             content="{= get($li, 'label', '')}" font.size="10" font.align="{= get($li, 'align', 'left')}" fill.color="@muted" appearance.opacity="{= $ch_series}"/>
         </group>
-        <!-- Marked points: a ring and a label each. -->
+        <!-- Marked points: a ring each, and its label apart (a person drags
+             the label; the kernel keeps its offset in the overrides). -->
         <group id="$mk" name="marks" repeat.each="{= get($kd, 'marks', list())}">
-          <let id="$mi" name="mark item" value="{= kind($mk.repeat.item) == 'record' ? $mk.repeat.item : record(x: 0, y: 0, d: '', label: '', color: '')}"/>
-          <let id="$mc" name="mark colour" value="{= get($mi, 'color', '') == '' ? @ink : get($mi, 'color', '')}"/>
+          <let id="$mi" name="mark item" value="{= kind($mk.repeat.item) == 'record' ? $mk.repeat.item : record(x: 0, y: 0, d: '', color: '')}"/>
           <path name="mark" x="{= get($mi, 'x', 0)}" y="{= get($mi, 'y', 0)}" d="{= get($mi, 'd', '')}"
-            stroke.color="{= $mc}" stroke.width="2" fill.color="@surface" appearance.opacity="{= $ch_series}"/>
-          <text name="mark label" x="{= get($mi, 'x', 0) + 8}" y="{= get($mi, 'y', 0) - 19}" content="{= get($mi, 'label', '')}"
-            font.size="11" font.weight="600" fill.color="{= $mc}" appearance.opacity="{= $ch_series}"/>
+            stroke.color="{= get($mi, 'color', '') == '' ? @ink : get($mi, 'color', '')}" stroke.width="2" fill.color="@surface" appearance.opacity="{= $ch_series}"/>
+        </group>
+        <group id="$ml" name="mark labels" repeat.each="{= get($kd, 'markLabels', list())}">
+          <let id="$mli" name="mark label item" value="{= kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(x: 0, y: 0, text: '', color: '')}"/>
+          <text name="mark label" x="{= get($mli, 'x', 0)}" y="{= get($mli, 'y', 0)}" content="{= get($mli, 'text', '')}"
+            font.size="11" font.weight="600" fill.color="{= get($mli, 'color', '') == '' ? @ink : get($mli, 'color', '')}" appearance.opacity="{= $ch_series}"/>
         </group>
         <let id="$cu" name="cursor" value="{= get($kd, 'cursor', record())}"/>
         <path name="cursor" x="0" y="0" d="{= get($cu, 'd', '')}" stroke.color="@muted" stroke.width="1" stroke.dash="4 3" fill.opacity="0" appearance.opacity="{= $ch_series}"/>

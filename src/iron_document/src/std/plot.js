@@ -36,6 +36,9 @@ function run(i) {
   const fromY = (v) => y0 + ((v - v0) / (v1 - v0 || 1)) * (y1 - y0);
   const shownY = (y) => v0 + ((y - y0) / (y1 - y0 || 1)) * (v1 - v0);
   const r1 = (n) => Math.round(n * 10) / 10;
+  // What a person moved or restyled, by part key (the shell's `overrides`).
+  const ov = i.overrides && typeof i.overrides === 'object' ? i.overrides : {};
+  const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
   // Ticks: about one per 70 px across and 40 px up. Each axis's ticks run a
@@ -235,15 +238,23 @@ function run(i) {
     return {
       key: `s${k}`, d, tone: color ? -1 : s.tone, color, label: s.label,
       stroke: s.style !== 'scatter' && s.style !== 'bars', fill: s.style === 'scatter' || s.style === 'bars' ? 1 : s.style === 'area' ? 0.18 : 0,
-      dash: s.style === 'dashed' ? '7 5' : '',
+      dash: s.style === 'dashed' ? '7 5' : '', width: num(ov[`s${k}`]?.width, 2),
     };
   });
   // The first drawn on top, as before: more series under it.
   paths.push(paths.shift());
 
-  const marks = (i.marks ?? []).filter((m) => okX(m.x) && okY(m.y)).map((m, k) => ({
-    key: `m${k}`, x: r1(X(m.x)), y: r1(Y(m.y)), d: ring(0, 0, 5), label: m.label ?? '', color: hex(m.color),
-  }));
+  // A mark's label stands up and right of it, or where a person dragged it
+  // (its offset in the overrides, under the mark's key).
+  const placed = () => (i.marks ?? []).map((x, k) => [x, k]).filter(([x]) => okX(x.x) && okY(x.y));
+  const marks = placed().map(([m, k]) => ({ key: `m${k}`, x: r1(X(m.x)), y: r1(Y(m.y)), d: ring(0, 0, 5), color: hex(m.color) }));
+  const markLabels = placed().filter(([m]) => m.label).map(([m, k]) => {
+    const o = ov[`m${k}`] ?? {}, dx = num(o.dx, 8), dy = num(o.dy, -19);
+    return {
+      key: `m${k}`, x: r1(X(m.x) + dx), y: r1(Y(m.y) + dy), text: m.label, color: hex(m.color),
+      drag: { input: 'overrides', key: `m${k}`, fx: 'dx', fy: 'dy', vx: dx, vy: dy },
+    };
+  });
   const lines = (i.lines ?? []).filter((l) => (l.axis === 'x' ? okX : okY)(l.at)).map((l, k) => {
     const v = l.axis === 'x', p = r1(v ? X(l.at) : Y(l.at));
     return {
@@ -269,8 +280,11 @@ function run(i) {
     const bw = 30 + Math.max(...entries.map((e) => e.label.length)) * 6.2, bh = 8 + entries.length * 16;
     const corners = [[W - bw - 8, 8], [8, 8], [W - bw - 8, H - bh - 8], [8, H - bh - 8]];
     const covered = ([cx, cy]) => dots.filter(([px, py]) => px >= cx && px <= cx + bw && py >= cy && py <= cy + bh).length;
-    const [lx, ly] = corners.reduce((best, c) => (covered(c) < covered(best) ? c : best));
-    legend = entries.map((e, k) => ({ key: e.key, x: r1(lx), y: r1(ly + 4 + k * 16), w: r1(bw), text: e.label, tone: e.tone, color: e.color }));
+    // Where a person put it, else the emptiest corner.
+    const auto = corners.reduce((best, c) => (covered(c) < covered(best) ? c : best));
+    const lx = num(ov.legend?.x, auto[0]), ly = num(ov.legend?.y, auto[1]);
+    const drag = { input: 'overrides', key: 'legend', fx: 'x', fy: 'y', vx: lx, vy: ly, minx: 0, maxx: Math.max(0, W - bw), miny: 0, maxy: Math.max(0, H - bh) };
+    legend = entries.map((e, k) => ({ key: e.key, x: r1(lx), y: r1(ly + 4 + k * 16), w: r1(bw), text: e.label, tone: e.tone, color: e.color, drag }));
   }
 
   // The heatmap's box (BL-3 follow-up 3): the shell draws its cells as a
@@ -285,7 +299,7 @@ function run(i) {
   return {
     data: {
       view: { x0: t0, x1: t1, y0: s0, y1: s1, w: W, h: H },
-      grid, xTicks, yTicks, xMarks, yMarks, paths, marks, lines, cursor, legend, heat,
+      grid, xTicks, yTicks, xMarks, yMarks, paths, marks, markLabels, lines, cursor, legend, heat,
     },
   };
 }

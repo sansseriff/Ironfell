@@ -784,6 +784,11 @@ enum Control {
     Edit { upto: usize },
     /// A code model's scene item whose drag names an action: a stroke.
     Stroke { model: NodeId, action: String },
+    /// A part a kernel draws whose item's drag writes an overrides record
+    /// (`std:plot`'s legend, BL-3 follow-up 4): the press takes
+    /// `chain[..=upto]` and moves it (Handle::Entry), ahead of a pan the
+    /// component listens for.
+    Part { upto: usize },
 }
 
 /// Send a stroke's points to its code model's action (bitter-lesson BL-5).
@@ -795,6 +800,11 @@ fn stroke_call(store: &mut iron_document::Store, model: NodeId, action: &str, ph
 }
 
 fn control_at(geo: &Geo, view: &PanelView, chain: &[NodeId], k: usize, start: Point) -> Option<Control> {
+    // A part whose item's drag writes its overrides: moving it is the drag.
+    let writes = |n: NodeId| geo.store.resolved(n, "item.value".parse().ok()?)?.field("drag")?.field("input")?.as_str().map(|_| ());
+    if chain.len() > k + 1 && chain[k..].iter().any(|&n| writes(n).is_some()) {
+        return Some(Control::Part { upto: chain.len() - 1 });
+    }
     // The document's own actions: a press on something that listens.
     if let Some(&node) = chain.last()
         && geo.store.has_actions()
@@ -3265,6 +3275,7 @@ pub fn select_tool_system(
                         tool.gesture = Gesture::Press { panel: view.panel.clone(), start: pointer.screen, then: AfterPress::Activate { id, leaf, kind, step } };
                         break 'press;
                     }
+                    Control::Part { upto } => k = upto,
                     Control::Fire { node } => {
                         tool.fired = Some((node, "press"));
                         tool.gesture = Gesture::Press { panel: view.panel.clone(), start: pointer.screen, then: AfterPress::Fire { node } };

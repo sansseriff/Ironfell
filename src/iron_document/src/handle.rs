@@ -123,7 +123,9 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<Handle> 
         Some(Value::Number(x)) => vec![*x],
         _ => Vec::new(),
     };
-    let at = item.field(axis).and_then(Value::as_f64).unwrap_or(0.0);
+    // Measured from the dragged part itself, which need not stand at the
+    // item's own x (a legend's label, right of its swatch).
+    let at = reactive.read(doc, leaf).and_then(|v| v.as_f64()).or_else(|| item.field(axis).and_then(Value::as_f64)).unwrap_or(0.0);
     Some(Handle::Entry(Box::new(Entry {
         source,
         key,
@@ -143,11 +145,29 @@ fn input_leaf(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId, name
     input_source(doc, reactive, model_of_scene(doc, reactive, scene)?, name)
 }
 
-/// The code model a scene group draws: what its `repeat.each` reads.
+/// The code model a scene group draws: what its `repeat.each` reads,
+/// directly or through lets (a component's kernel: `std:plot`'s legend
+/// repeats `get($kd, 'legend', …)`, `$kd` the kernel's data).
 pub fn model_of_scene(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId) -> Option<crate::id::NodeId> {
-    let each = Leaf { node: scene, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()? };
-    let each = reactive.expr_of(each).or_else(|| doc.leaf(each.node, each.path).and_then(|s| s.expr()))?;
-    Some(each.deps().into_iter().find(|d| d.path.facet == crate::facet::FacetKind::Query)?.node)
+    let expr = |l: Leaf| reactive.expr_of(l).or_else(|| doc.leaf(l.node, l.path).and_then(|s| s.expr()));
+    let mut todo = vec![Leaf { node: scene, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()? }];
+    for _ in 0..8 {
+        let mut next = Vec::new();
+        for l in todo {
+            for d in expr(l).map(|e| e.deps()).unwrap_or_default() {
+                match d.path.facet {
+                    crate::facet::FacetKind::Query => return Some(d.node),
+                    crate::facet::FacetKind::Let => next.push(d),
+                    _ => {}
+                }
+            }
+        }
+        if next.is_empty() {
+            return None;
+        }
+        todo = next;
+    }
+    None
 }
 
 /// The leaf a code model's input `name` reads: its `query.input` is

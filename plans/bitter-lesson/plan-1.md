@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap) and 5 (preview) done 2026-12-09. Next: `BL-3` follow-up 4; 
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. Next: `BL-9`; 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -457,6 +457,21 @@ and XML than it adds.
      by a map; a grayscale image is a heatmap with `colormap: 'gray'`. A colour image
      needs RGB cells in the raster; no client yet, staged as Plan 2 item 10 (§5).
   4. A kernel part dragged or restyled through the overrides record (`Handle::Entry`).
+     **Done 2026-12-09.** The plot has an `overrides` let (a constant record, so a
+     gesture can commit it) passed to the kernel. The kernel keys what it draws and
+     reads it: `legend` (x, y in the plot area; else the emptiest corner), `m0`… (a mark
+     label's offset dx, dy; labels are now their own repeat, so the ring stays put) and
+     `s0`… (a series' `width`). Legend and mark-label items carry a `drag` record naming
+     the field, so the existing `Handle::Entry` path writes them, one undo step a drag.
+     Three engine changes made that reach a component's parts: `model_of_scene` follows
+     lets to the code model (the plot's repeats read `get($kd, …)`); an Entry measures
+     from the dragged part's own value, not the item's x (a legend label is 24 px right
+     of its swatch); and the select tool's `Control::Part` gives a press on such a part
+     to the part, ahead of the plot area's pan. Test:
+     `plot::a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides`; in
+     the page, a mouse drag moves the legend and does not pan. Restyle is numbers only
+     (an Entry writes numbers); colours stay on the `series` port. No inspector UI
+     for the record beyond the let itself.
   5. The library card's plot preview, baked without a kernel, shows no curve. **Done
      2026-12-09:** the kernel's answer for the preview's inputs is kept beside it
      (`std/plot.preview.json`, `standard::kernel_preview`) and resolved into the bake
@@ -879,9 +894,8 @@ interaction on kernel-drawn items, where a frame of lag shows.
    2. ~~`BL-3` follow-up 1: one bad input blanks the plot~~ (done 2026-12-09).
    3. ~~`BL-5`~~ (done 2026-12-09; event out ports staged for Plan 2).
    4. ~~`BL-6`~~ (done 2026-12-09; instanced meshes staged for Plan 2).
-   5. `BL-3` follow-ups 2–5: ~~scales~~, ~~heatmap~~ and image (on `BL-6`'s raster
-      item; image staged for Plan 2), kernel parts through overrides, ~~the library
-      preview~~ (done 2026-12-09; follow-up 4 remains).
+   5. ~~`BL-3` follow-ups 2–5~~: scales, heatmap, kernel parts through overrides, the
+      library preview (done 2026-12-09; image staged for Plan 2).
    6. `BL-9`.
    7. `BL-7`.
 5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging);

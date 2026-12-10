@@ -42,18 +42,18 @@ export interface Interactive {
   inert?: boolean;
 }
 
-type Paint = { fill?: string; stroke?: string; strokeWidth?: number; dash?: string; opacity?: number };
+type Paint = { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number };
 
 export type SceneItem =
   | ({ kind: 'group'; x?: number; y?: number; opacity?: number; children?: SceneItem[] } & Interactive)
-  | ({ kind: 'rect'; x: number; y: number; w: number; h: number; rx?: number } & Paint & Interactive)
+  | ({ kind: 'rect'; x: number; y: number; width: number; height: number; rx?: number; borderRadius?: number } & Paint & Interactive)
   | ({ kind: 'circle'; cx: number; cy: number; r: number } & Paint & Interactive)
   | ({ kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number } & Paint & Interactive)
   | ({ kind: 'line'; x1: number; y1: number; x2: number; y2: number } & Paint & Interactive)
   | ({ kind: 'polyline'; points: [number, number][]; closed?: boolean } & Paint & Interactive)
   | ({ kind: 'path'; d?: string; xy?: ArrayLike<number>; x?: number; y?: number } & Paint & Interactive)
-  | ({ kind: 'text'; x: number; y: number; content: string; size?: number; fill?: string; align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom'; weight?: number; family?: string; opacity?: number } & Interactive)
-  | ({ kind: 'raster'; x: number; y: number; w?: number; h?: number; cols: number; rows: number; values: ArrayLike<number>;
+  | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
+  | ({ kind: 'raster'; x: number; y: number; width?: number; height?: number; cols: number; rows: number; values: ArrayLike<number>;
        colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
   | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean } & Interactive)
   | ({ kind: 'polyline3'; points: [number, number, number][]; color?: string; opacity?: number } & Interactive);
@@ -88,32 +88,35 @@ export const ui = {
   override: (input: string, key: string, field: string): DragTarget => ({ input, key, field }),
   /** A drag target: the number input named `input` itself. */
   input: (input: string): DragTarget => ({ input }),
-  /** A text's box before drawing it (BL-15): { w, h, ascent, lines }, as Iron will lay it out. */
-  measure: (content: string, o: { size?: number; weight?: number } = {}) => measureText(content, o),
+  /** A text's box before drawing it (BL-15): { width, height, ascent, lines }, as Iron will lay it out. */
+  measure: (content: string, o: { fontSize?: number; fontWeight?: number } = {}) => measureText(content, o),
   /** Text items placed so none overlaps another or an `avoid` box: each tries right of its anchor, then
    *  left, above, below and the corners, `gap` px off (then further out), inside `within` when given. */
   labels: (items: LabelSpec[], o: { avoid?: Box[]; gap?: number; within?: Box } = {}): SceneItem[] => placeLabels(items, o),
   /** Formats a number: fmt(0.1234, 3) is "0.123". */
   fmt: (x: number, digits = 3) => (Number.isFinite(x) ? x.toFixed(digits) : '–'),
   /** Where items of `sizes` (widths in a row, heights in a column) start, `gap` apart from x, y. */
-  stack: (o: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; sizes: number[] }): { x: number; y: number }[] => {
+  stack: (o: { x?: number; y?: number; flexDirection?: 'row' | 'column'; gap?: number; sizes: number[] }): { x: number; y: number }[] => {
+    if ('dir' in o) throw new Error('ui.stack: use flexDirection, not dir');
+    const dir = o.flexDirection ?? (o as Record<string, unknown>)['flex-direction'];
     let at = 0;
     return o.sizes.map((size) => {
-      const p = o.dir === 'row' ? { x: (o.x ?? 0) + at, y: o.y ?? 0 } : { x: o.x ?? 0, y: (o.y ?? 0) + at };
+      const p = dir === 'row' ? { x: (o.x ?? 0) + at, y: o.y ?? 0 } : { x: o.x ?? 0, y: (o.y ?? 0) + at };
       at += size + (o.gap ?? 16);
       return p;
     });
   },
-  /** n cells of a grid w wide, `columns` across, row by row from x, y: each { x, y, w, h } (h: square unless given). */
-  grid: (o: { x?: number; y?: number; w: number; columns: number; n: number; gap?: number; h?: number }): { x: number; y: number; w: number; h: number }[] => {
+  /** n cells of a grid `width` wide, `columns` across, row by row from x, y: each { x, y, width, height } (`height`: square unless given). */
+  grid: (o: { x?: number; y?: number; width: number; columns: number; n: number; gap?: number; height?: number }): { x: number; y: number; width: number; height: number }[] => {
+    if ('w' in o || 'h' in o) throw new Error('ui.grid: use width / height, not w / h');
     const cols = Math.max(1, Math.round(o.columns)), gap = o.gap ?? 16;
-    const cw = (o.w - gap * (cols - 1)) / cols, ch = o.h ?? cw;
-    return Array.from({ length: Math.max(0, o.n) }, (_, k) => ({ x: (o.x ?? 0) + (k % cols) * (cw + gap), y: (o.y ?? 0) + Math.floor(k / cols) * (ch + gap), w: cw, h: ch }));
+    const cw = (o.width - gap * (cols - 1)) / cols, ch = o.height ?? cw;
+    return Array.from({ length: Math.max(0, o.n) }, (_, k) => ({ x: (o.x ?? 0) + (k % cols) * (cw + gap), y: (o.y ?? 0) + Math.floor(k / cols) * (ch + gap), width: cw, height: ch }));
   },
 };
 
 type Box = [number, number, number, number];
-type LabelSpec = { key: string; x: number; y: number; content: string; size?: number; weight?: number; fill?: string; meta?: Record<string, unknown> };
+type LabelSpec = { key: string; x: number; y: number; content: string; fontSize?: number; fontWeight?: number; fill?: string; meta?: Record<string, unknown> };
 
 /** `ui.labels`: greedy, in the order given; a label that fits nowhere takes the place it overlaps least. */
 function placeLabels(items: LabelSpec[], o: { avoid?: Box[]; gap?: number; within?: Box }): SceneItem[] {
@@ -122,26 +125,30 @@ function placeLabels(items: LabelSpec[], o: { avoid?: Box[]; gap?: number; withi
   const area = (a: Box, b: Box) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
   const outside = (b: Box) => (o.within ? Math.max(0, o.within[0] - b[0]) + Math.max(0, b[2] - o.within[2]) + Math.max(0, o.within[1] - b[1]) + Math.max(0, b[3] - o.within[3]) : 0);
   return items.map((it) => {
-    const size = it.size ?? 12;
-    const m = measureText(it.content, { size, weight: it.weight });
+    const raw = it as Record<string, unknown>;
+    if ('size' in raw) throw new Error(`ui.labels "${it.key}": use fontSize, not size`);
+    if ('weight' in raw) throw new Error(`ui.labels "${it.key}": use fontWeight, not weight`);
+    const fontSize = (it.fontSize ?? raw['font-size'] ?? 12) as number;
+    const fontWeight = (it.fontWeight ?? raw['font-weight']) as number | undefined;
+    const m = measureText(it.content, { fontSize, fontWeight });
     const { x, y } = it;
     // Eight places around the anchor, then the same further out (a leader-less second and third ring).
     const spots: [number, number][] = [0, 1, 2].flatMap((ring) => {
-      const g = gap + ring * m.h;
+      const g = gap + ring * m.height;
       return [
-        [x + g, y - m.h / 2], [x - g - m.w, y - m.h / 2], [x - m.w / 2, y - g - m.h], [x - m.w / 2, y + g],
-        [x + g, y - g - m.h], [x - g - m.w, y - g - m.h], [x + g, y + g], [x - g - m.w, y + g],
+        [x + g, y - m.height / 2], [x - g - m.width, y - m.height / 2], [x - m.width / 2, y - g - m.height], [x - m.width / 2, y + g],
+        [x + g, y - g - m.height], [x - g - m.width, y - g - m.height], [x + g, y + g], [x - g - m.width, y + g],
       ] as [number, number][];
     });
     let best = spots[0], cost = Infinity;
     for (const [sx, sy] of spots) {
-      const b: Box = [sx, sy, sx + m.w, sy + m.h];
-      const c = taken.reduce((t, a) => t + area(a, b), 0) + outside(b) * m.h;
+      const b: Box = [sx, sy, sx + m.width, sy + m.height];
+      const c = taken.reduce((t, a) => t + area(a, b), 0) + outside(b) * m.height;
       if (c < cost) { best = [sx, sy]; cost = c; }
       if (c === 0) break;
     }
-    taken.push([best[0], best[1], best[0] + m.w, best[1] + m.h]);
-    return ui.text({ key: it.key, x: r(best[0]), y: r(best[1]), content: it.content, size, baseline: 'top', ...(it.weight ? { weight: it.weight } : {}), ...(it.fill ? { fill: it.fill } : {}), ...(it.meta ? { meta: it.meta } : {}) });
+    taken.push([best[0], best[1], best[0] + m.width, best[1] + m.height]);
+    return ui.text({ key: it.key, x: r(best[0]), y: r(best[1]), content: it.content, fontSize, dominantBaseline: 'hanging', ...(fontWeight ? { fontWeight } : {}), ...(it.fill ? { fill: it.fill } : {}), ...(it.meta ? { meta: it.meta } : {}) });
   });
 }
 
@@ -261,11 +268,17 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
     if (!inputs.includes(t.input)) throw new Error(`${where}: drag.drives names input "${t.input}", which is not one of this model's inputs (${inputs.join(', ') || 'none'})`);
     return { input: t.input, key: t.key ?? '', field: t.field ?? (t.key ? 'v' : 'value') };
   };
+  /** Accept CSS/SVG kebab-case spellings (`font-size`, `stroke-width`, …) as their camelCase form. */
+  const kebab = (raw: Record<string, unknown>) => {
+    const o: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw)) o[k.includes('-') ? k.replace(/-([a-z])/g, (_, c) => c.toUpperCase()) : k] = v;
+    return o;
+  };
   const walk = (items: unknown[], ox: number, oy: number, op: number) => {
     for (const raw of items) {
       if (raw === null || raw === undefined || raw === false) continue;
-      const it = raw as SceneItem & Record<string, unknown>;
-      if (typeof it !== 'object' || typeof it.kind !== 'string') throw new Error(`scene item ${JSON.stringify(raw)?.slice(0, 80)} has no kind`);
+      if (typeof raw !== 'object' || typeof (raw as { kind?: unknown }).kind !== 'string') throw new Error(`scene item ${JSON.stringify(raw)?.slice(0, 80)} has no kind`);
+      const it = kebab(raw as Record<string, unknown>) as SceneItem & Record<string, unknown>;
       const key = it.key === undefined || it.key === null ? '' : String(it.key);
       if (!key) throw new Error(`a ${it.kind} has no key: every scene item needs a stable, unique key`);
       const where = `${it.kind} "${key}"`;
@@ -274,6 +287,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       const id = itemId(key);
       if (ids.has(id)) throw new Error(`the keys "${ids.get(id)}" and "${key}" name one item (${id}); use letters, digits, _ and - in keys`);
       ids.set(id, key);
+      if ('dash' in it) throw new Error(`${where}: use strokeDasharray, not dash`);
       if (it.kind === 'group') {
         walk((it as any).children ?? [], ox + n((it as any).x), oy + n((it as any).y), op * n((it as any).opacity, 1));
         continue;
@@ -287,6 +301,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       }
       if (it.kind === 'raster') {
         const g = it as any;
+        if ('w' in g || 'h' in g) throw new Error(`${where}: use width / height, not w / h`);
         const cols = Math.floor(n(g.cols)), rows = Math.floor(n(g.rows));
         if (!(cols >= 1 && rows >= 1 && cols <= 4096 && rows <= 4096)) throw new Error(`${where}: cols and rows are whole numbers from 1 to 4096`);
         if (!g.values || typeof g.values.length !== 'number' || g.values.length !== cols * rows) throw new Error(`${where}: values holds cols × rows = ${cols * rows} numbers, row by row`);
@@ -294,7 +309,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
         const map = typeof g.colormap === 'string' ? g.colormap : 'viridis';
         if (!['viridis', 'magma', 'gray', 'rdbu'].includes(map)) throw new Error(`${where}: colormap is viridis, magma, gray or rdbu (or give palette: colours)`);
         const rec: RasterRecord = {
-          id, key, x: r(n(g.x) + ox), y: r(n(g.y) + oy), w: n(g.w, cols), h: n(g.h, rows), cols, rows,
+          id, key, x: r(n(g.x) + ox), y: r(n(g.y) + oy), w: n(g.width, cols), h: n(g.height, rows), cols, rows,
           // A Float32Array too (JSON would make it a record); NaN (a clear cell) goes as null.
           values: Array.from(g.values as ArrayLike<number>, (v) => (Number.isFinite(v) ? v : NaN)),
           colormap: map, palette, lo: Number.isFinite(g.lo) ? g.lo : null, hi: Number.isFinite(g.hi) ? g.hi : null,
@@ -310,7 +325,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
         rec.fill = hexColour(p.fill, defFill);
         rec.stroke = hexColour(p.stroke, defStroke);
         rec.sw = n(p.strokeWidth, 1);
-        rec.dash = typeof p.dash === 'string' ? p.dash.replace(/,/g, ' ') : Array.isArray(p.dash) ? (p.dash as number[]).join(' ') : '';
+        rec.dash = typeof p.strokeDasharray === 'string' ? p.strokeDasharray.replace(/,/g, ' ') : Array.isArray(p.strokeDasharray) ? (p.strokeDasharray as number[]).join(' ') : '';
       };
       const num = (k: string) => {
         const v = (it as any)[k];
@@ -333,10 +348,11 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
           break;
         }
         case 'rect': {
-          let w = num('w'), h = num('h'), x = num('x'), y = num('y');
+          if ('w' in it || 'h' in it) throw new Error(`${where}: use width / height, not w / h`);
+          let w = num('width'), h = num('height'), x = num('x'), y = num('y');
           if (w < 0) { x += w; w = -w; }
           if (h < 0) { y += h; h = -h; }
-          const k = Math.min(n((it as any).rx), w / 2, h / 2);
+          const k = Math.min(n((it as any).borderRadius ?? (it as any).rx), w / 2, h / 2);
           rec.x = x; rec.y = y;
           (rec as any)._wh = [w, h];
           rec.d = k > 0
@@ -372,19 +388,24 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
           break;
         }
         case 'text': {
+          for (const [old, want] of [['size', 'fontSize'], ['weight', 'fontWeight'], ['family', 'fontFamily'], ['align', 'textAnchor / textAlign'], ['baseline', 'dominantBaseline']]) {
+            if (old in it) throw new Error(`${where}: use ${want}, not ${old}`);
+          }
           const t = it as Extract<SceneItem, { kind: 'text' }>;
           rec.x = num('x'); rec.y = num('y');
           rec.text = String(t.content ?? '');
-          rec.size = n(t.size, 14);
-          rec.weight = n(t.weight, 400);
-          rec.family = typeof t.family === 'string' ? t.family : 'Inter';
+          rec.size = n(t.fontSize, 14);
+          rec.weight = n(t.fontWeight, 400);
+          rec.family = typeof t.fontFamily === 'string' ? t.fontFamily : 'Inter';
           rec.tcolor = hexColour(t.fill, '#111111ff');
           // Iron places a text by its top left: measured (BL-15), so an anchor and its bounds match the drawing.
-          const m = measureText(rec.text, { size: rec.size, weight: rec.weight });
-          rec.tx = rec.x - (t.align === 'center' ? m.w / 2 : t.align === 'right' ? m.w : 0);
-          const base = t.baseline ?? 'alphabetic';
-          rec.ty = rec.y - (base === 'top' ? 0 : base === 'middle' ? m.h / 2 : base === 'bottom' ? m.h : m.ascent);
-          (rec as any)._wh = [m.w, m.h];
+          const m = measureText(rec.text, { fontSize: rec.size, fontWeight: rec.weight });
+          const centered = t.textAnchor === 'middle' || t.textAlign === 'center';
+          const right = t.textAnchor === 'end' || t.textAlign === 'right';
+          rec.tx = rec.x - (centered ? m.width / 2 : right ? m.width : 0);
+          const base = t.dominantBaseline ?? 'alphabetic';
+          rec.ty = rec.y - (base === 'hanging' || base === 'top' ? 0 : base === 'middle' ? m.height / 2 : base === 'text-after-edge' || base === 'bottom' ? m.height : m.ascent);
+          (rec as any)._wh = [m.width, m.height];
           break;
         }
         case 'mesh3d': {

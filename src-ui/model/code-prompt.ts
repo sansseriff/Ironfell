@@ -79,7 +79,12 @@ interface Annotation { id: string; type: 'path' | 'rect' | 'ellipse' | 'text'; b
 type NodeRef = Ref | string;   // a Ref from this tx, or an id "#12"
 interface Ref { id?: string; out(name?: string): Out }  // id is set by commit(); out: a placed part's output, a model's data field, a param's value
 interface Out {}               // a live value, used as an input
-type Fill = boolean | 'w' | 'h' | 'both';   // in a stack or grid: take the room left across (true), down, or both
+type Padding = number | [number, number] | [number, number, number, number];
+type Align = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'stretch';
+type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-between';
+// Per-element CSS/SVG properties (no cascade; kebab-case spellings like 'font-size' and 'align-items' work too).
+interface LayoutItem { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string }
+interface BoxOpts extends LayoutItem { x?: number; y?: number; width?: number; height?: number; name?: string }
 
 interface Tx {
   // Creation is write-once: create*, place and createNode with the name a node in the same parent already
@@ -94,12 +99,11 @@ interface Tx {
    *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
    *  An input is a constant, an array or object (list, record), a node (a button's target), or another
    *  node's live value: model.out('x'), placed.out('value'). Returns a Ref whose .out(port) reads its outputs. */
-  place(def: string, parent: NodeRef, o: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; name?: string; inputs?: Record<string, unknown> }): Ref;
-  /** Lay parts out instead of placing each by hand: a stack (row or column) or a grid places what is
-   *  put in it (place, embed, createNode with it as parent) in order, gap apart, and ignores their x, y.
-   *  Give it a width (w) and a child fill: true to share the room left; stacks and grids nest. */
-  stack(parent: NodeRef, o?: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; pad?: number; align?: 'start' | 'center' | 'end' | 'stretch'; w?: number; h?: number; name?: string }): Ref;
-  grid(parent: NodeRef, o: { x?: number; y?: number; columns: number | string; gap?: number; pad?: number; w?: number; name?: string }): Ref;
+  place(def: string, parent: NodeRef, o?: BoxOpts & { inputs?: Record<string, unknown> }): Ref;
+  /** Lay parts out with flexbox (row or column) or CSS grid: children are placed in order, `gap` apart,
+   *  ignoring their x, y. Give a container `width` and a child `flexGrow: 1` to share the room left; nest freely. */
+  stack(parent: NodeRef, o?: BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
+  grid(parent: NodeRef, o: BoxOpts & { gridTemplateColumns: number | string; gridTemplateRows?: string; gap?: number; rowGap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
   out(node: NodeRef, name?: string): Out;     // a live value of an existing node, as ref.out(name)
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data). */
   createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
@@ -108,11 +112,12 @@ interface Tx {
   setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries ({} clears)
   /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content on a
    *  plain background, lit; view picks the camera the person orbits from (default 'iso'). */
-  embed(parent: NodeRef, source: NodeRef, o?: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; view?: 'iso' | 'front' | 'side' | 'top'; name?: string }): Ref;
-  // Unrestricted: any node type and leaf (rect, ellipse, path, text, group…; leaves like x, y, w, h,
-  // 'fill.color': '#rrggbb', 'stroke.color', 'stroke.width', content, 'font.size').
+  embed(parent: NodeRef, source: NodeRef, o?: BoxOpts & { view?: 'iso' | 'front' | 'side' | 'top' }): Ref;
+  // Primitives (rect, ellipse, path, text, group…) using CSS/SVG props: x, y, width, height, fill, stroke,
+  // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,
+  // gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
-  set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs by name and its box, set(part, { level: 47, w: 300 })
+  set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
   reparent(id: NodeRef, parent: NodeRef): void;
   /** Applies everything atomically. Code models touched are run once and reported (status, error, sceneItems, dataKeys).
@@ -127,7 +132,7 @@ interface Tx {
 // ---- CODE MODELS ------------------------------------------------------------
 // source is plain JavaScript (no TypeScript, no imports) defining
 //   function run(inputs, ui) { ...; return { data, scene, size? } }
-// Return size: [w, h] (or { w, h }) when placed inside a tx.stack or tx.grid so the layout allocates the room the model needs.
+// Return size: [width, height] (or { width, height }) when placed inside a tx.stack or tx.grid so the layout allocates the room the model needs.
 // It reruns whenever an input changes (a slider drag, a via drag): keep it a pure
 // function of inputs, under ~50 ms. No DOM, timers or network (animate with a clock input). inputs holds each
 // input's value: a number, text, an overrides record ({} when empty), or another
@@ -148,14 +153,14 @@ interface Tx {
 type SceneItem =
   | { kind: 'circle'; key: string; cx: number; cy: number; r: number } & Paint & Interactive
   | { kind: 'ellipse'; key: string; cx: number; cy: number; rx: number; ry: number } & Paint & Interactive
-  | { kind: 'rect'; key: string; x: number; y: number; w: number; h: number; rx?: number } & Paint & Interactive
+  | { kind: 'rect'; key: string; x: number; y: number; width: number; height: number; rx?: number; borderRadius?: number } & Paint & Interactive
   | { kind: 'line'; key: string; x1: number; y1: number; x2: number; y2: number } & Paint & Interactive
   | { kind: 'polyline'; key: string; points: [number, number][]; closed?: boolean } & Paint & Interactive
   | { kind: 'path'; key: string; d: string; x?: number; y?: number } & Paint & Interactive   // SVG path data, offset by x, y
   | { kind: 'path'; key: string; xy: number[] | Float32Array; x?: number; y?: number } & Paint & Interactive   // points x0, y0, x1, y1…: a long curve without SVG text (NaN breaks it)
-  | { kind: 'text'; key: string; x: number; y: number; content: string; size?: number; fill?: string; weight?: number;
-      align?: 'left' | 'center' | 'right'; baseline?: 'top' | 'middle' | 'alphabetic' | 'bottom' } & Interactive
-  | { kind: 'raster'; key: string; x: number; y: number; w?: number; h?: number; cols: number; rows: number;
+  | { kind: 'text'; key: string; x: number; y: number; content: string; fontSize?: number; fill?: string; fontWeight?: number; fontFamily?: string;
+      textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'middle' | 'alphabetic' | 'text-after-edge' } & Interactive
+  | { kind: 'raster'; key: string; x: number; y: number; width?: number; height?: number; cols: number; rows: number;
       values: number[] | Float32Array; colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive
       // a grid drawn as one image: a lattice, a heatmap; values row by row, coloured by palette (spread lo–hi) or colormap,
       // NaN clear; up to 4096 cells a side and 64 rasters, apart from the 5000 items. Never one rect per cell.
@@ -167,7 +172,7 @@ type SceneItem =
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
       // a line through 3D points (a ray; NaN breaks it), at most 2000
 
-interface Paint { fill?: string; stroke?: string; strokeWidth?: number; dash?: string; opacity?: number }  // any CSS colour; dash "6 3"
+interface Paint { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number }  // any CSS colour; strokeDasharray "6 3"
 interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
   inert?: boolean;                  // the person can select any item and Delete it; true lets presses through a shape to what is under it.
@@ -192,13 +197,13 @@ declare const ui: {
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself
   fmt(x: number, digits?: number): string;
-  measure(content: string, o?: { size?: number; weight?: number }): { w: number; h: number; ascent: number; lines: number };  // as Iron will draw it
+  measure(content: string, o?: { fontSize?: number; fontWeight?: number }): { width: number; height: number; ascent: number; lines: number };  // as Iron will draw it
   /** Text items that overlap neither each other nor the avoid boxes: each sits right, left, above or below its
    *  anchor point. Use it for labels on a drawing (pins, vias, curve ends) instead of hand-picked offsets. */
-  labels(items: { key: string; x: number; y: number; content: string; size?: number; weight?: number; fill?: string }[],
+  labels(items: { key: string; x: number; y: number; content: string; fontSize?: number; fontWeight?: number; fill?: string }[],
     o?: { avoid?: [number, number, number, number][]; gap?: number; within?: [number, number, number, number] }): SceneItem[];
-  stack(o: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; sizes: number[] }): { x: number; y: number }[];  // where each item starts
-  grid(o: { x?: number; y?: number; w: number; columns: number; n: number; gap?: number; h?: number }): { x: number; y: number; w: number; h: number }[];  // n cells
+  stack(o: { x?: number; y?: number; flexDirection?: 'row' | 'column'; gap?: number; sizes: number[] }): { x: number; y: number }[];  // where each item starts
+  grid(o: { x?: number; y?: number; width: number; columns: number; n: number; gap?: number; height?: number }): { x: number; y: number; width: number; height: number }[];  // n cells
 };
 `;
 
@@ -209,7 +214,7 @@ const tx = await iron.tx();
 // Parts from the library (iron.library.list(); describe one for its inputs): place them, don't draw them,
 // into a stack or grid, which places them: no hand-picked x, y for each.
 const controls = tx.stack(page, { x: 40, y: 40, name: 'controls' });
-const gap = tx.place('std:slider', controls, { w: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, step: 1, readout: true, suffix: ' px' } });
+const gap = tx.place('std:slider', controls, { width: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, step: 1, readout: true, suffix: ' px' } });
 const n = tx.createParam(page, 'count', 6);
 const ov = tx.createOverrides(page, 'dot overrides');
 const model = tx.createCodeModel(page, { name: 'dots', inputs: { gap: gap.out('value'), n, ov }, source: ${'`'}
@@ -222,7 +227,7 @@ function run({ gap, n, ov }, ui) {
       drag: { axis: 'y', drives: ui.override('ov', key, 'y'), value: y, snap: [y0] } }));   // ITEM 2: draggable with a detent
   }
   const spread = Math.max(...ys) - Math.min(...ys);
-  scene.push(ui.text({ key: 'readout', x: 80, y: 150, content: 'spread ' + ui.fmt(spread, 1) + ' px', size: 16, fill: spread > 20 ? 'red' : '#222' }));
+  scene.push(ui.text({ key: 'readout', x: 80, y: 150, content: 'spread ' + ui.fmt(spread, 1) + ' px', fontSize: 16, fill: spread > 20 ? 'red' : '#222' }));
   return { data: { spread }, scene };
 }${'`'} });
 tx.place('std:button', controls, { inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
@@ -233,7 +238,7 @@ console.log(await tx.commit('dots study'));   // check status / error, then capt
 // the same in the drawing, the legend and the readout.
 const C = { dots: '#1c7ed6', limit: '#e8590c' };
 const result = tx.stack(page, { x: 600, y: 40, name: 'result' });
-tx.place('std:readout', result, { inputs: { label: 'Spread (px)', value: model.out('spread'), size: 'headline', color: C.dots, reference: 20, reference_label: 'limit' } });
+tx.place('std:readout', result, { inputs: { label: 'Spread (px)', value: model.out('spread'), fontSize: 28, color: C.dots, reference: 20, reference_label: 'limit' } });
 tx.place('std:legend', result, { inputs: { entries: [{ label: 'dots', color: C.dots, style: 'dot' }, { label: 'limit', color: C.limit, style: 'dashed' }] } });
 
 // ---- IDIOM 3: change a model: read its source, edit, set (one undo step) ------

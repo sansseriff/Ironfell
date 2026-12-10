@@ -11,12 +11,15 @@ type Face = { advances: Record<string, number>; fallback: number; kern: Record<s
 const faces = table.weights as unknown as Record<string, Face>;
 const weights = Object.keys(faces).map(Number);
 
-export interface TextBox { w: number; h: number; ascent: number; lines: number }
+export interface TextBox { width: number; height: number; ascent: number; lines: number }
 
-/** A text's box at `size` px: its widest line by its lines' height, and the first baseline's depth. */
-export function measureText(text: string, o: { size?: number; weight?: number } = {}): TextBox {
-  const size = o.size ?? 14;
-  const want = o.weight ?? 400;
+/** A text's box at `fontSize` px: its widest line by its lines' height, and the first baseline's depth. */
+export function measureText(text: string, o: { fontSize?: number; fontWeight?: number; 'font-size'?: number; 'font-weight'?: number } = {}): TextBox {
+  const raw = o as Record<string, unknown>;
+  if ('size' in raw) throw new Error('ui.measure: use fontSize, not size');
+  if ('weight' in raw) throw new Error('ui.measure: use fontWeight, not weight');
+  const size = (o.fontSize ?? o['font-size'] ?? 14) as number;
+  const want = (o.fontWeight ?? o['font-weight'] ?? 400) as number;
   const face = faces[String(weights.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a)))];
   const lines = String(text).split('\n');
   let w = 0;
@@ -27,5 +30,5 @@ export function measureText(text: string, o: { size?: number; weight?: number } 
     w = Math.max(w, em * size);
   }
   const r = (x: number) => Math.round(x * 100) / 100;
-  return { w: r(w), h: r(lines.length * table.line * size), ascent: r(table.ascent * size), lines: lines.length };
+  return { width: r(w), height: r(lines.length * table.line * size), ascent: r(table.ascent * size), lines: lines.length };
 }

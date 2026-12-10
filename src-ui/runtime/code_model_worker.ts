@@ -123,8 +123,8 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   const rawSize = result && typeof result === 'object' ? result.size : undefined;
   const size = Array.isArray(rawSize) && rawSize.length >= 2 && Number.isFinite(rawSize[0]) && Number.isFinite(rawSize[1]) && rawSize[0] > 0 && rawSize[1] > 0
     ? { w: Number(rawSize[0]), h: Number(rawSize[1]) }
-    : rawSize && typeof rawSize === 'object' && Number.isFinite((rawSize as any).w) && Number.isFinite((rawSize as any).h) && (rawSize as any).w > 0 && (rawSize as any).h > 0
-      ? { w: Number((rawSize as any).w), h: Number((rawSize as any).h) }
+    : rawSize && typeof rawSize === 'object' && Number.isFinite((rawSize as any).width) && Number.isFinite((rawSize as any).height) && (rawSize as any).width > 0 && (rawSize as any).height > 0
+      ? { w: Number((rawSize as any).width), h: Number((rawSize as any).height) }
       : undefined;
   // Through JSON: what Rust reads, and an early error for what is not data.
   const payload = JSON.parse(JSON.stringify({ data, scene, rasters, lines, ...(size ? { size } : {}), ms: performance.now() - started, warnings }));

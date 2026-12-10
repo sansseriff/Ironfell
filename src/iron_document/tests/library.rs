@@ -144,10 +144,10 @@ fn a_placed_part_s_inputs_are_set_by_name() {
 fn a_readout_takes_a_size() {
     let (mut store, c) = page();
     let a = apply(&mut store, json!([
-        { "op": "place", "def": "std:readout", "in": c.to_string(), "id": "$r", "props": { "name": "f", "w": 300, "label": "f3dB", "value": 3, "size": "headline" } },
+        { "op": "place", "def": "std:readout", "in": c.to_string(), "id": "$r", "props": { "name": "f", "w": 300, "label": "f3dB", "value": 3, "fontSize": 28 } },
         { "op": "create", "type": "group", "in": c.to_string(), "id": "$col", "props": { "name": "col", "x": 0, "y": 100, "layout.mode": "stack_y", "layout.gap": 8 } },
         { "op": "place", "def": "std:readout", "in": "$col", "id": "$small", "props": { "name": "small", "value": 42 } },
-        { "op": "place", "def": "std:readout", "in": "$col", "id": "$big", "props": { "name": "big", "label": "Cascade A -3 dB frequency (Hz)", "value": 309.2, "size": "headline", "reference": 1592 } },
+        { "op": "place", "def": "std:readout", "in": "$col", "id": "$big", "props": { "name": "big", "label": "Cascade A -3 dB frequency (Hz)", "value": 309.2, "fontSize": 28, "reference": 1592 } },
     ]));
     crate::kernels::settle(&mut store);
     let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
@@ -248,7 +248,7 @@ fn annotation_parts_place_and_draw() {
     let (mut store, c) = page();
     let a = apply(&mut store, json!([
         { "op": "create", "type": "group", "in": c.to_string(), "id": "$col", "props": { "name": "col", "x": 40, "y": 40, "layout.mode": "stack_y", "layout.gap": 16 } },
-        { "op": "place", "def": "std:readout", "in": "$col", "id": "$r", "props": { "name": "r", "x": 0, "y": 0, "label": "Spread", "value": 12.5, "size": "headline", "reference": 20, "reference_label": "limit" } },
+        { "op": "place", "def": "std:readout", "in": "$col", "id": "$r", "props": { "name": "r", "x": 0, "y": 0, "label": "Spread", "value": 12.5, "fontSize": 28, "reference": 20, "reference_label": "limit" } },
         { "op": "place", "def": "std:dimension", "in": "$col", "id": "$d", "props": { "name": "d", "x": 0, "y": 0, "w": 240, "value": { "bind": "3 mm" } } },
         { "op": "place", "def": "std:legend", "in": "$col", "id": "$l", "props": { "name": "l", "x": 0, "y": 0, "entries": { "bind": "list(record(label: 'measured', color: '#1c7ed6'), record(label: 'model', color: '#868e96', style: 'dashed'))" } } },
         { "op": "place", "def": "std:callout", "in": c.to_string(), "id": "$k", "props": { "name": "k", "x": 300, "y": 200, "text": "focus", "dx": -60 } },

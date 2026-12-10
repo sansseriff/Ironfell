@@ -14,8 +14,8 @@ const answers = jobs.map(({ source, input }) => {
     const raw = out.size;
     const size = Array.isArray(raw) && raw.length >= 2 && Number.isFinite(raw[0]) && Number.isFinite(raw[1]) && raw[0] > 0 && raw[1] > 0
       ? { w: Number(raw[0]), h: Number(raw[1]) }
-      : raw && typeof raw === 'object' && Number.isFinite((raw as any).w) && Number.isFinite((raw as any).h) && (raw as any).w > 0 && (raw as any).h > 0
-        ? { w: Number((raw as any).w), h: Number((raw as any).h) }
+      : raw && typeof raw === 'object' && Number.isFinite((raw as any).width) && Number.isFinite((raw as any).height) && (raw as any).width > 0 && (raw as any).height > 0
+        ? { w: Number((raw as any).width), h: Number((raw as any).height) }
         : undefined;
     return { ok: true, payload: JSON.parse(JSON.stringify({ data: out.data ?? {}, scene: out.scene ?? [], ...(size ? { size } : {}) })) };
   } catch (e) {

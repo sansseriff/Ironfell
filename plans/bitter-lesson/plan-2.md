@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-18`
-done 2026-12-10; next `BL-19`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-19`
+done 2026-12-10; next `BL-20`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -302,6 +302,37 @@ HTML's agent has nothing like this, so it is a place Iron can lead.
 Opus judged this the biggest bitter-lesson gain available now, whatever the syntax.
 
 **Budget:** +200 lines.
+
+**Done 2026-12-10, +172 net lines** (budget +200).
+- **`tx.*` (`code-tools.ts`, `code-prompt.ts`):** `tx.stack`, `tx.grid`, `tx.place`,
+  `tx.embed`, `tx.createNode` and `tx.set` use CSS/SVG property names (`width`, `height`,
+  `flexDirection`, `gap`, `rowGap`, `padding` with 1/2/4-value shorthand, `alignItems`,
+  `justifyContent`, `gridTemplateColumns`, `gridTemplateRows`, `flexGrow` axis-aware from
+  parent layout, `alignSelf`, `position: 'absolute'`, `gridColumn`, `gridRow`, `fill`,
+  `stroke`, `strokeWidth`, `strokeDasharray`, `borderRadius`, `fontSize`, `fontWeight`,
+  `fontFamily`, `textAlign`, `opacity`), accepting kebab-case CSS spellings too (`'font-size'`,
+  `'align-items'`, `'border-radius'`, `'flex-grow'`). Deleted Iron's old option names (`w`,
+  `h`, `pad`, `dir`, `align`, `columns`, `fill: true`) and threw explicit errors naming the
+  CSS replacement. Also fixed `createCodeModel`'s `scene` group missing `Transform2d` (`x: 0,
+  y: 0`) so stacks/grids position it as a second/later sibling.
+- **`ui.*` and `SceneItem` (`scene.ts`, `text-measure.ts`, `code_model_worker.ts`,
+  `run-kernels.ts`, `plot.js`):** `rect`/`raster` use `width`/`height` and `borderRadius`/`rx`,
+  `Paint` uses `strokeDasharray` (deleting `dash`), `text` uses `fontSize`, `fontWeight`,
+  `fontFamily`, `textAnchor`/`textAlign` and `dominantBaseline` (deleting `size`, `weight`,
+  `family`, `align`, `baseline`), `ui.measure` takes `{ fontSize, fontWeight }` and returns
+  `{ width, height, ascent, lines }`, `ui.stack`/`ui.grid` use `flexDirection`/`width`/`height`,
+  and kernel `size` objects use `{ width, height }`.
+- **Library ports (`readout.xml`, `dimension.xml`, `standard.rs`):** `std:readout` replaces
+  `size: 'body' | 'headline'` with CSS `fontSize: number` (default `14`, bold `>= 20`),
+  `std:dimension` replaces `dir` with `orientation`, and all `standard.rs` examples use
+  CSS/SVG names.
+- **Checked:**
+  - `tests/scene-text.test.ts` (CSS/SVG mapping, kebab-case normalization, and rejection of
+    deleted Iron names), `iron_document` differential suite (648/648), JS tests (121/121),
+    `smoke.txt` (6/6), and a live browser probe checking `tx.stack` (`padding: [12, 16]`,
+    `flexDirection`, `alignItems`), `tx.createNode` (`borderRadius`, `strokeWidth`,
+    `strokeDasharray`, `fontSize`), `std:readout` (`fontSize: 28`), kernel `size: { width,
+    height }`, and `std:plot` (`flexGrow: 1`).
 
 ### BL-20: Components in code mode
 

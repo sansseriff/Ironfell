@@ -1,20 +1,20 @@
-// Text measured before it is drawn (bitter-lesson BL-15): `ui.measure` and
-// `ui.labels` in a code model, and a text item's anchor and bounds.
+// Text measured before it is drawn (BL-15) and CSS/SVG property names (BL-19).
 import { expect, test } from 'bun:test';
+import { cssProps } from '../src-ui/model/code-tools';
 import { normaliseScene, ui } from '../src-ui/model/scene';
 
 test('measure agrees with the engine layout', () => {
   // iron_text's layout: "0.075" is 262.9 px wide at 100 px, Inter 400 (tests/metrics.rs).
-  expect(Math.abs(ui.measure('0.075', { size: 100 }).w - 262.9)).toBeLessThan(262.9 * 0.02);
-  const two = ui.measure('a\nlonger line', { size: 10 });
+  expect(Math.abs(ui.measure('0.075', { fontSize: 100 }).width - 262.9)).toBeLessThan(262.9 * 0.02);
+  const two = ui.measure('a\nlonger line', { fontSize: 10 });
   expect(two.lines).toBe(2);
-  expect(two.w).toBe(ui.measure('longer line', { size: 10 }).w);
-  expect(ui.measure('W', { size: 20, weight: 700 }).w).toBeGreaterThan(ui.measure('W', { size: 20 }).w);
+  expect(two.width).toBe(ui.measure('longer line', { fontSize: 10 }).width);
+  expect(ui.measure('W', { fontSize: 20, fontWeight: 700 }).width).toBeGreaterThan(ui.measure('W', { fontSize: 20 }).width);
 });
 
 test('a centred text is centred on its anchor by its measured width', () => {
-  const { scene } = normaliseScene([ui.text({ key: 't', x: 100, y: 50, content: 'Cascade −3 dB', size: 16, align: 'center', baseline: 'top' })], []);
-  const w = ui.measure('Cascade −3 dB', { size: 16 }).w;
+  const { scene } = normaliseScene([ui.text({ key: 't', x: 100, y: 50, content: 'Cascade −3 dB', fontSize: 16, textAnchor: 'middle', dominantBaseline: 'hanging' })], []);
+  const w = ui.measure('Cascade −3 dB', { fontSize: 16 }).width;
   expect(scene[0].bb[0]).toBeCloseTo(100 - w / 2, 1);
   expect(scene[0].bb[2]).toBeCloseTo(100 + w / 2, 1);
 });
@@ -30,4 +30,24 @@ test('labels overlap neither each other nor what they avoid', () => {
     expect(hit(boxes[i], avoid[0])).toBe(false);
     for (let j = i + 1; j < boxes.length; j++) expect(hit(boxes[i], boxes[j])).toBe(false);
   }
+});
+
+test('CSS and SVG property names map cleanly and old Iron names are rejected', () => {
+  const { scene } = normaliseScene([
+    { kind: 'rect', key: 'r', x: 0, y: 0, width: 120, height: 40, 'border-radius': 8, fill: '#fff', stroke: '#222', 'stroke-width': 2, 'stroke-dasharray': '6 3' } as any,
+    { kind: 'text', key: 't', x: 10, y: 10, content: 'hi', 'font-size': 18, 'font-weight': 600, 'text-anchor': 'end', 'dominant-baseline': 'middle' } as any,
+  ], []);
+  expect(scene[0].sw).toBe(2);
+  expect(scene[0].dash).toBe('6 3');
+  expect(scene[1].size).toBe(18);
+  expect(scene[1].weight).toBe(600);
+  expect(() => normaliseScene([{ kind: 'rect', key: 'r', x: 0, y: 0, w: 10, h: 10 } as any], [])).toThrow(/width/);
+  expect(() => normaliseScene([{ kind: 'text', key: 't', x: 0, y: 0, content: 'x', size: 14 } as any], [])).toThrow(/fontSize/);
+  expect(cssProps({ width: 200, 'border-radius': 6, 'font-size': 16, 'align-items': 'flex-end', padding: [8, 12], 'flex-grow': 1, 'grid-column': '1 / span 2' }, { parentLayout: 'row' })).toEqual({
+    'size.w': 200, 'corners.tl': 6, 'corners.tr': 6, 'corners.br': 6, 'corners.bl': 6,
+    'font.size': 16, 'layout.align': 'end', 'layout.pad_t': 8, 'layout.pad_r': 12, 'layout.pad_b': 8, 'layout.pad_l': 12,
+    'layout_item.w': 'fill', 'layout_item.column': 1, 'layout_item.span_x': 2,
+  });
+  expect(cssProps({ width: 300, 'font-size': 24, level: 5 }, { isUse: true })).toEqual({ 'size.w': 300, fontSize: 24, level: 5 });
+  expect(() => cssProps({ pad: 8 })).toThrow(/padding/);
 });

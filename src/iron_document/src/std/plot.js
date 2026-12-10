@@ -12,7 +12,7 @@
 // view's ends in its space (`x_view`/`y_view`), which it echoes.
 function run(i, ui) {
   const boxW = Math.max(1, i.w), boxH = Math.max(1, i.h);
-  const textW = (t, size) => (ui?.measure ? ui.measure(String(t), { size }).w : String(t).length * size * 0.58);
+  const textW = (t, fontSize) => (ui?.measure ? ui.measure(String(t), { fontSize }).width : String(t).length * fontSize * 0.58);
   const snap4 = (n) => Math.ceil(n / 4) * 4;
   const mt = i.has_title ? 30 : 14;
   const mb = i.x_title ? 40 : 26;

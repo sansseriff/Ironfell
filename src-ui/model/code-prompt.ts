@@ -91,6 +91,7 @@ interface Tx {
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Place a library part (std:slider, std:field, std:button, std:clock, std:plot…; iron.library.describe(def) gives its inputs).
+   *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
    *  An input is a constant, an array or object (list, record), a node (a button's target), or another
    *  node's live value: model.out('x'), placed.out('value'). Returns a Ref whose .out(port) reads its outputs. */
   place(def: string, parent: NodeRef, o: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; name?: string; inputs?: Record<string, unknown> }): Ref;
@@ -105,8 +106,8 @@ interface Tx {
   setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }): void;
   setParam(id: NodeRef, value: number | string | boolean): void;   // a param, or a placed std:slider's level
   setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries ({} clears)
-  /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content over a
-   *  ruled ground, lit; view picks the camera the person orbits from (default 'iso'). */
+  /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content on a
+   *  plain background, lit; view picks the camera the person orbits from (default 'iso'). */
   embed(parent: NodeRef, source: NodeRef, o?: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; view?: 'iso' | 'front' | 'side' | 'top'; name?: string }): Ref;
   // Unrestricted: any node type and leaf (rect, ellipse, path, text, group…; leaves like x, y, w, h,
   // 'fill.color': '#rrggbb', 'stroke.color', 'stroke.width', content, 'font.size').

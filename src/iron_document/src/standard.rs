@@ -34,8 +34,8 @@ pub const ENTRIES: &[Entry] = &[
         example: "const gap = tx.place('std:slider', col, { w: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, readout: true, suffix: ' px' } });\n// a code model reads it: inputs: { gap: gap.out('value') }" },
     Entry { key: "button", name: "Button", about: "a press that sets, toggles or steps one value (target's prop), and/or calls a code model's action; one undo step",
         example: "const row = tx.stack(col, { dir: 'row', gap: 10 });\ntx.place('std:button', row, { inputs: { label: 'Reset drags', target: overrides, to: '{}' } });\ntx.place('std:button', row, { inputs: { label: 'Next', target: n, verb: 'step', by: 1 } });\ntx.place('std:button', row, { inputs: { label: 'Quench', model: sim, action: 'quench' } });" },
-    Entry { key: "clock", name: "Clock", about: "seconds since placed, advancing while playing; pressing it plays or pauses; out: seconds",
-        example: "const clock = tx.place('std:clock', col, { inputs: { playing: true } });\n// animate a code model: inputs: { t: clock.out('seconds') }" },
+    Entry { key: "clock", name: "Clock", about: "seconds since placed, advancing while playing (headless by default; show: true for a Play/Pause button); out: seconds",
+        example: "const clock = tx.place('std:clock', page, { inputs: { playing: true } });\n// animate a code model: inputs: { t: clock.out('seconds') }" },
     Entry { key: "field", name: "Field", about: "a value the person types: a click types into it, Enter commits (one undo step) through what value is bound to",
         example: "const n = tx.createParam(page, 'n', 12);\ntx.place('std:field', col, { w: 180, inputs: { label: 'thickness', value: n.out() } });" },
     Entry { key: "readout", name: "Readout", about: "a value as text, labelled, at body size or as a headline, with a reference value to read it against",
@@ -534,6 +534,11 @@ pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Vec<crate::
     ];
     store.apply(crate::TransactionInput { label: "bake".into(), actor: crate::Actor::System, ts: 0, idempotency_key: None, ops: setup, exact: false }).ok()?;
     let u = store.place_standard(key, ids[1], [0.0, 0.0], crate::Actor::System).ok()?;
+    if key == "clock"
+        && let Some(e) = crate::expand::use_entity(store.tree(), u)
+    {
+        let _ = store.apply(crate::TransactionInput { label: "show preview".into(), actor: crate::Actor::System, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: e, path: "args.show".parse().unwrap(), slot: Slot::Const(Value::Bool(true)) }], exact: false });
+    }
     let due = store.advance_queries(0.0).into_iter().filter(|r| crate::query::is_code(&r.model)).collect();
     Some((store, u, due))
 }

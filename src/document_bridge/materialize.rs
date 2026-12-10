@@ -311,14 +311,25 @@ pub struct LinePoints(pub Vec<[f32; 3]>);
 pub struct MeshMaterials(HashMap<([u32; 4], Look), Handle<StandardMaterial>>);
 
 /// A `line3`'s mesh from its points: a line list, one segment between each
-/// two finite neighbours, so a NaN point breaks it.
-pub(super) fn build_line_meshes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, lines: Query<(Entity, &LinePoints), Changed<LinePoints>>) {
-    for (e, LinePoints(points)) in &lines {
+/// two finite neighbours, so a NaN point breaks it. Also updates `CurrentVolume`
+/// so 3D cameras frame polylines alongside meshes (`BL-18`).
+pub(super) fn build_line_meshes(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    lines: Query<(Entity, &LinePoints, &Transform), Or<(Changed<LinePoints>, Changed<Transform>)>>,
+) {
+    for (e, LinePoints(points), transform) in &lines {
         let ok = |p: &[f32; 3]| p.iter().all(|x| x.is_finite());
         let segments: Vec<[f32; 3]> = points.windows(2).filter(|w| ok(&w[0]) && ok(&w[1])).flat_map(|w| [w[0], w[1]]).collect();
+        let bounds = segments.iter().map(|&p| transform.transform_point(Vec3::from_array(p))).fold(None::<(Vec3, Vec3)>, |acc, p| Some(match acc { Some((a, b)) => (a.min(p), b.max(p)), None => (p, p) }));
         let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::LineList, RenderAssetUsages::RENDER_WORLD);
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, segments);
-        commands.entity(e).insert(Mesh3d(meshes.add(mesh)));
+        let mut ec = commands.entity(e);
+        ec.insert(Mesh3d(meshes.add(mesh)));
+        match bounds {
+            Some((lo, hi)) => { ec.insert(crate::bevy_app::scene3d::CurrentVolume(bevy::shape::Aabb3d { min: lo.into(), max: hi.into() })); }
+            None => { ec.remove::<crate::bevy_app::scene3d::CurrentVolume>(); }
+        }
     }
 }
 

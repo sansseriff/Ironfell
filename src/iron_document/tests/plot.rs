@@ -463,7 +463,7 @@ fn a_log_axis_spaces_decades_evenly_and_zooms_in_log_space() {
     let (mut store, _) = desk();
     let (e, u) = place(&mut store, r#"xs="{= series(1, 10, 100, 1000)}" ys="{= series(1, 2, 3, 4)}" x_scale="log""#);
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
-    assert_eq!(labels(&store, u, "x tick"), ["1", "10", "100", "1000"]);
+    assert_eq!(labels(&store, u, "x tick"), ["1", "10", "100", "1k"]);
     let xs = xs_drawn(&store, u);
     assert_eq!(xs.len(), 4, "{xs:?}");
     assert!(xs.windows(2).all(|w| ((w[1] - w[0]) - (xs[1] - xs[0])).abs() < 0.2), "even: {xs:?}");
@@ -580,7 +580,25 @@ fn gutters_size_to_their_tick_labels() {
     let ml = |u: NodeId| store.resolved(part(&store, u, "area"), path("transform2d.x")).and_then(|v| v.as_f64()).unwrap();
     let aw = |u: NodeId| store.resolved(part(&store, u, "plot area"), path("size.w")).and_then(|v| v.as_f64()).unwrap();
     assert!(ml(narrow) < 50.0, "narrow ticks shrink the left gutter: {}", ml(narrow));
-    assert!(ml(wide) > 64.0, "wide ticks + y_label widen the left gutter: {}", ml(wide));
+    assert!(ml(wide) > 56.0, "wide ticks + y_label widen the left gutter: {}", ml(wide));
     let mr_wide = 360.0 - ml(wide) - aw(wide);
-    assert!(mr_wide > 16.0, "wide rightmost x tick expands the right margin: {mr_wide}");
+    assert!(mr_wide >= 16.0, "rightmost x tick fits inside the right margin: {mr_wide}");
+}
+
+/// BL-18: every axis gets at least three ticks, log axes format with SI
+/// suffixes (1k, 10k, 1M) and never emit raw `1e+6`.
+#[test]
+fn plots_get_at_least_three_ticks_and_formatted_log_labels() {
+    let (mut store, _) = desk();
+    // Short plot with an awkward range (-0.1..0.6) still gets ≥ 3 y ticks.
+    let (_, short) = place(&mut store, r#"w="240" h="120" xs="0 1" ys="-0.1 0.6""#);
+    assert!(labels(&store, short, "x tick").len() >= 3, "{:?}", labels(&store, short, "x tick"));
+    assert!(labels(&store, short, "y tick").len() >= 3, "{:?}", labels(&store, short, "y tick"));
+    // Wide log range formats cleanly with k / M and never emits 1e+6.
+    let (_, log) = place(&mut store, r#"w="520" h="240" xs="10 1000000" ys="0.00001 0.01" x_scale="log" y_scale="log""#);
+    let xs = labels(&store, log, "x tick");
+    let ys = labels(&store, log, "y tick");
+    assert_eq!(xs, ["10", "100", "1k", "10k", "100k", "1M"]);
+    assert!(ys.iter().all(|t| !t.contains("e+") && !t.contains("e-")), "no raw scientific notation: {ys:?}");
+    assert!(ys.contains(&"10µ".to_owned()) && ys.contains(&"100µ".to_owned()), "{ys:?}");
 }

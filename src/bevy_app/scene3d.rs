@@ -10,6 +10,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 #[derive(Component, Debug)]
 pub(crate) struct PanelCamera {
     pub panel: String,
+    pub framed: bool,
 }
 
 /// A marker component for our shapes so we can query them separately from the ground plane
@@ -38,14 +39,10 @@ impl Deref for CurrentVolume {
     }
 }
 
-/// Lights and ground, on the scenery layer every 3D panel renders. Content
-/// (the torus) is a document node, materialised by `document_bridge`, and
-/// cameras come and go with panels (`sync_panel_cameras`).
-pub(crate) fn setup_3d_scene(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+/// Lights on the scenery layer every 3D panel renders (`BL-18`: plain
+/// background, no ruled ground floor competing with the model). Content is
+/// materialised by `document_bridge`, and cameras come and go with panels.
+pub(crate) fn setup_3d_scene(mut commands: Commands) {
     // Lights
     commands.spawn((
         PointLight {
@@ -65,38 +62,65 @@ pub(crate) fn setup_3d_scene(
         },
         Transform::from_xyz(-8.0, 9.0, -10.0),
     ));
+}
 
-    // Ground, ruled every unit and every fifth darker (bitter-lesson BL-9:
-    // a sense of scale and of up for whatever the embed shows).
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(50.0, 50.0).subdivisions(10))),
-        MeshMaterial3d(materials.add(Color::srgb(0.8, 0.8, 0.8))),
-    ));
-    for (every, shade) in [(1, 0.68), (5, 0.55)] {
-        let mut points = Vec::new();
-        for k in (-25..=25).filter(|k| k % every == 0) {
-            let k = k as f32;
-            points.extend([[k, 0.002, -25.0], [k, 0.002, 25.0], [-25.0, 0.002, k], [25.0, 0.002, k]]);
-        }
-        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::LineList, bevy::asset::RenderAssetUsages::RENDER_WORLD);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
-        commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(shade, shade, shade), unlit: true, ..default() })),
-        ));
-    }
+/// Exact fit of an axis-aligned box `(lo, hi)` into a perspective camera
+/// looking from `from` (unit vector), with a 12% margin (`BL-18`).
+fn fit_camera(lo: Vec3, hi: Vec3, from: Vec3, fov: f32, aspect: f32, zoom: f32) -> Transform {
+    let centre = (lo + hi) * 0.5;
+    let half = ((hi - lo) * 0.5).max(Vec3::splat(0.1));
+    let forward = (-from).normalize_or(Vec3::NEG_Z);
+    let up_ref = if forward.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+    let right = forward.cross(up_ref).normalize_or(Vec3::X);
+    let up = right.cross(forward).normalize_or(Vec3::Y);
+    let rx = right.x.abs() * half.x + right.y.abs() * half.y + right.z.abs() * half.z;
+    let ry = up.x.abs() * half.x + up.y.abs() * half.y + up.z.abs() * half.z;
+    let rz = forward.x.abs() * half.x + forward.y.abs() * half.y + forward.z.abs() * half.z;
+    let half_v = fov * 0.5;
+    let half_h = (half_v.tan() * aspect.max(1e-3)).atan();
+    let dist = (ry / half_v.tan()).max(rx / half_h.tan()) * 1.12 / zoom + rz;
+    Transform::from_translation(centre + from * dist).looking_at(centre, up_ref)
+}
 
+/// Axis-aligned bounds of every 3D volume (meshes, lines) and embedded 2D
+/// plane in composition `source`.
+fn scene_bounds(
+    store: &iron_document::Store,
+    map: &crate::document_bridge::NodeMap,
+    source: iron_document::NodeId,
+    volumes: &Query<(&CurrentVolume, &crate::document_bridge::InComposition)>,
+    planes: &Query<(&GlobalTransform, &crate::document_bridge::planes::EmbedPlane, &crate::document_bridge::InComposition), Without<EmbedCam>>,
+) -> Option<(Vec3, Vec3)> {
+    let own: Vec<Entity> = store.tree().descendants(source).into_iter().filter_map(|n| map.entity(n)).collect();
+    let plane_corners = own.iter().filter_map(|&e| planes.get(e).ok()).filter(|(_, _, within)| within.0 == Some(source)).flat_map(|(gt, plane, _)| {
+        let (w, h) = ((plane.region.width() / crate::document_bridge::planes::PX_PER_UNIT) as f32, (plane.region.height() / crate::document_bridge::planes::PX_PER_UNIT) as f32);
+        [Vec3::ZERO, Vec3::new(w, 0.0, 0.0), Vec3::new(w, -h, 0.0), Vec3::new(0.0, -h, 0.0)].map(|c| {
+            let p = gt.transform_point(c);
+            (p, p)
+        })
+    });
+    own.iter()
+        .filter_map(|&e| volumes.get(e).ok())
+        .filter(|(_, within)| within.0 == Some(source))
+        .map(|(v, _)| (Vec3::from(v.min), Vec3::from(v.max)))
+        .chain(plane_corners)
+        .reduce(|(a0, a1), (b0, b1)| (a0.min(b0), a1.max(b1)))
 }
 
 /// One `Camera3d` per 3D composition panel: spawned when the panel appears,
 /// its viewport and layers kept equal to the panel's, despawned with it.
 /// The first camera gets the free-look controller (one at a time: the
 /// controller drives a single camera).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_panel_cameras(
     mut commands: Commands,
     views: Res<crate::document_bridge::PanelViews>,
+    store: Res<crate::document_bridge::DocumentStore>,
+    map: Res<crate::document_bridge::NodeMap>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut cameras: Query<(Entity, &PanelCamera, &mut Camera, &mut RenderLayers, Option<&mut ScreenRect>)>,
+    volumes: Query<(&CurrentVolume, &crate::document_bridge::InComposition)>,
+    planes: Query<(&GlobalTransform, &crate::document_bridge::planes::EmbedPlane, &crate::document_bridge::InComposition), Without<EmbedCam>>,
+    mut cameras: Query<(Entity, &mut PanelCamera, &mut Camera, &mut RenderLayers, &mut Transform, Option<&mut CameraController>, Option<&mut ScreenRect>)>,
     others: Query<&Camera, Without<PanelCamera>>,
     controlled: Query<(), With<CameraController>>,
 ) {
@@ -128,10 +152,21 @@ pub(crate) fn sync_panel_cameras(
             ..default()
         };
         let layers = RenderLayers::from_layers(&[0, view.layer]);
-        if let Some((_, _, mut camera, mut current, screen)) = cameras.iter_mut().find(|(_, pc, ..)| pc.panel == view.panel) {
+        if let Some((_, mut pc, mut camera, mut current, mut transform, controller, screen)) = cameras.iter_mut().find(|(_, pc, ..)| pc.panel == view.panel) {
             place(&mut camera, screen, &viewport);
             if *current != layers {
                 *current = layers;
+            }
+            // Frame the composition to fit on first draw (`BL-18`).
+            if !pc.framed
+                && let Some(source) = view.composition
+                && let Some((lo, hi)) = scene_bounds(&store.0, &map, source, &volumes, &planes)
+            {
+                *transform = fit_camera(lo, hi, DEFAULT_VIEW_FROM.normalize(), 60.0_f32.to_radians(), w as f32 / h as f32, 1.0);
+                if let Some(mut c) = controller {
+                    c.initialized = false;
+                }
+                pc.framed = true;
             }
             continue;
         }
@@ -144,7 +179,7 @@ pub(crate) fn sync_panel_cameras(
             // background camera (order -10) clears the window once.
             Camera { order: free_order(&mut used), ..default() },
             ScreenRect::of(&viewport),
-            PanelCamera { panel: view.panel.clone() },
+            PanelCamera { panel: view.panel.clone(), framed: false },
             layers,
             Projection::Perspective(PerspectiveProjection {
                 fov: 60.0_f32.to_radians(),
@@ -299,8 +334,8 @@ fn free_order(used: &mut Vec<isize>) -> isize {
 #[derive(Component, Debug)]
 pub(crate) struct EmbedCam {
     pub key: String,
-    framed: Option<(Vec3, f32)>,
-    shown: Option<(Vec3, f32)>,
+    framed: Option<(Vec3, Vec3)>,
+    shown: Option<(Vec3, Vec3)>,
 }
 
 /// The direction the derived default view looks from.
@@ -407,48 +442,30 @@ pub(crate) fn sync_embed_cameras(
             // the dead zone (`FRAME_SLACK`) keeps the framing; past it, the
             // view eases to the new one (`FRAME_EASE`).
             None => {
-                // Meshes, and the corners of planes (2D compositions in it):
-                // the shown composition's own nodes (`EN-18`), never a pass
-                // over every 3D entity.
-                let doc = store.0.tree();
-                let own: Vec<Entity> = doc.descendants(view.source).into_iter().filter_map(|n| map.entity(n)).collect();
-                let plane_corners = own.iter().filter_map(|&e| planes.get(e).ok()).filter(|(_, _, within)| within.0 == Some(view.source)).flat_map(|(gt, plane, _)| {
-                    let (w, h) = ((plane.region.width() / crate::document_bridge::planes::PX_PER_UNIT) as f32, (plane.region.height() / crate::document_bridge::planes::PX_PER_UNIT) as f32);
-                    [Vec3::ZERO, Vec3::new(w, 0.0, 0.0), Vec3::new(w, -h, 0.0), Vec3::new(0.0, -h, 0.0)].map(|c| {
-                        let p = gt.transform_point(c);
-                        (p, p)
-                    })
-                });
-                let bounds = own
-                    .iter()
-                    .filter_map(|&e| volumes.get(e).ok())
-                    .filter(|(_, within)| within.0 == Some(view.source))
-                    .map(|(v, _)| (Vec3::from(v.min), Vec3::from(v.max)))
-                    .chain(plane_corners)
-                    .reduce(|(a0, a1), (b0, b1)| (a0.min(b0), a1.max(b1)));
-                let (centre, radius) = match bounds {
-                    Some((lo, hi)) => ((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(0.25)),
-                    None => (Vec3::ZERO, 2.0),
-                };
+                // Fit the exact axis-aligned box of every 3D volume (meshes,
+                // lines) and embedded plane in the composition (`BL-18`).
+                let (lo, hi) = scene_bounds(&store.0, &map, view.source, &volumes, &planes).unwrap_or((Vec3::splat(-1.0), Vec3::splat(1.0)));
                 let target = match cam.framed {
-                    Some((c0, r0)) if (radius / r0 - 1.0).abs() <= FRAME_SLACK && centre.distance(c0) <= FRAME_SLACK * r0 => (c0, r0),
-                    _ => (centre, radius),
+                    Some((l0, h0)) => {
+                        let (c0, r0) = ((l0 + h0) * 0.5, ((h0 - l0) * 0.5).length().max(0.25));
+                        let (c, r) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(0.25));
+                        if (r / r0 - 1.0).abs() <= FRAME_SLACK && c.distance(c0) <= FRAME_SLACK * r0 { (l0, h0) } else { (lo, hi) }
+                    }
+                    None => (lo, hi),
                 };
                 cam.framed = Some(target);
                 // The first framing is immediate; later ones ease, and land
                 // exactly once close, so a settled view stops re-rendering.
                 let shown = match cam.shown {
-                    Some((c, r)) => {
+                    Some((l, h)) => {
                         let k = 1.0 - (-time.delta_secs() / FRAME_EASE).exp();
-                        let (c, r) = (c.lerp(target.0, k), r + (target.1 - r) * k);
-                        if c.distance(target.0) < 1e-3 * target.1 && (r - target.1).abs() < 1e-3 * target.1 { target } else { (c, r) }
+                        let (l, h) = (l.lerp(target.0, k), h.lerp(target.1, k));
+                        let r = ((target.1 - target.0) * 0.5).length().max(0.25);
+                        if l.distance(target.0) < 1e-3 * r && h.distance(target.1) < 1e-3 * r { target } else { (l, h) }
                     }
                     None => target,
                 };
                 cam.shown = Some(shown);
-                let (centre, radius) = shown;
-                let half_v = DEFAULT_FOV * 0.5;
-                let half_h = (half_v.tan() * aspect).atan();
                 // The embed's orbit (BL-6): a turn and tilt about the centre, and a zoom.
                 let orbit = |f: &str| format!("orbit.{f}").parse().ok().and_then(|p| store.0.resolved(view.embed, p)).and_then(|v| v.as_f64()).filter(|x| x.is_finite());
                 let from = match (orbit("yaw"), orbit("pitch")) {
@@ -459,8 +476,7 @@ pub(crate) fn sync_embed_cameras(
                     }
                 };
                 let zoom = orbit("zoom").unwrap_or(1.0).clamp(0.05, 50.0) as f32;
-                let dist = radius / half_v.min(half_h).sin() * 1.1 / zoom;
-                let posed = Transform::from_translation(centre + from * dist).looking_at(centre, Vec3::Y);
+                let posed = fit_camera(shown.0, shown.1, from, DEFAULT_FOV, aspect, zoom);
                 if *transform != posed {
                     *transform = posed;
                 }

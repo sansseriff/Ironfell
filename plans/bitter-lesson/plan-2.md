@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-17`
-done 2026-12-10; next `BL-18`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-18`
+done 2026-12-10; next `BL-19`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -266,6 +266,30 @@ HTML's agent has nothing like this, so it is a place Iron can lead.
   study.
 
 **Budget:** +150 lines, with the ruled floor deleted.
+
+**Done 2026-12-10, +85 net lines** (budget +150).
+- **3D frames to fit on a plain background (`scene3d.rs`, `materialize.rs`):** deleted the
+  grey `Plane3d` ground and `BL-9`'s ruled grid from `setup_3d_scene`; added exact
+  AABB-projection `fit_camera` (12% margin) used by both 3D embeds (`sync_embed_cameras`)
+  and 3D panel cameras on first draw (`sync_panel_cameras`); `build_line_meshes` now
+  publishes `CurrentVolume` so `line3` ray bundles are framed alongside meshes.
+- **Readable plots (`plot.js`, `plot.preview.json`):** every linear and log axis produces at
+  least 3 visible ticks (stepping linear tick size down or adding `[2, 5]` decades when
+  needed), and formatted SI labels (`1k`, `10k`, `100k`, `1M`, `10µ`) replace raw
+  scientific notation like `1e+6`.
+- **No stray chrome (`clock.xml`, `button.xml`, `standard.rs`, `layout.rs`,
+  `benchmark-code-model.ts`):** `std:clock` defaults to headless (`show: false`, `0 × 0`,
+  `context.name="std:input"`, with `preview_store` setting `show: true` for the library
+  card); `layout::content_bounds` skips unexpanded `when.is="false"` templates; `std:button`
+  declares `context.name="std:input"` so clicking operates without selecting; benchmark
+  capture clears selection (`Escape`) and parks the pointer before taking `turn-*.png`.
+- **Checked:**
+  - `plot::plots_get_at_least_three_ticks_and_formatted_log_labels` and updated
+    `plot::log_scale_plots_positive_points_and_places_decade_ticks`.
+  - Live browser probe: clean 3D embed without ground/grid framing meshes and `line3` rays,
+    log Bode plot with `10..1M` SI labels and 3+ ticks, invisible headless clock, and
+    button click incrementing counter with empty selection.
+  - `iron_document` differential suite (648/648), JS tests (120/120), `smoke.txt` (6/6).
 
 ### BL-19: SVG and CSS property names
 

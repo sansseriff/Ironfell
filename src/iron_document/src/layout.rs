@@ -162,9 +162,9 @@ fn content_bounds(store: &dyn Reads, id: NodeId) -> Option<Rect> {
     }
     let read = |l: Leaf| store.resolved(l.node, l.path);
     let mut out: Option<Rect> = None;
-    let is_repeat = store.tree().has(id, FacetKind::Repeat);
+    let is_repeat = store.tree().has(id, FacetKind::Repeat) || store.tree().has(id, FacetKind::When);
     for &c in store.tree().children(id).iter() {
-        // A repeat's unexpanded children are its template, not drawn.
+        // A repeat or `when`'s unexpanded children are its template, not drawn.
         if is_repeat && !c.is_expanded() {
             continue;
         }

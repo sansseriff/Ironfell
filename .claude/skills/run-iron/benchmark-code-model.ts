@@ -182,6 +182,8 @@ async function record(arm: "a" | "b", turn: number) {
     await h.shot(join(dir, `turn-${turn}.png`));
   } else {
     await h.eval(`await __iron.code.mark()`);
+    // Clear any stray canvas selection/focus outline left by a prior human step (BL-18).
+    await h.mouse([{ t: "key", key: "Escape" }, { t: "move", x: 1, y: 1 }, { t: "wait", ms: 120 }]);
     await h.shot(join(dir, `turn-${turn}.png`)); // the viewer alone (PageHost.ironStudy)
     const saved = await h.eval(`return await __iron.save()`) as string;
     writeFileSync(join(dir, `turn-${turn}.json`), saved);

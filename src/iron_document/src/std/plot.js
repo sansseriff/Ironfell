@@ -48,36 +48,64 @@ function run(i, ui) {
   const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
-  // Ticks: about one per 70 px across and 40 px up. Each axis's ticks run a
-  // view's width past each side (in the scale's space), so a pan shows grid
-  // lines before the next answer; labels are for the view's own. A tick is
-  // an SI value and its label.
+  // Ticks: about one per 70 px across and 40 px up, at least three per axis,
+  // with SI-formatted labels (1k, 10k, 1M) instead of raw `1e+6` (`BL-18`).
+  const SI = [[1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
+  const fmtSI = (v, step) => {
+    const av = Math.abs(v);
+    for (const [k, s] of SI) {
+      if (av >= k * 0.999999) {
+        const scaled = v / k;
+        const d = step ? Math.max(0, Math.min(6, -Math.floor(Math.log10(step / k) + 1e-9))) : 6;
+        return `${+scaled.toFixed(d)}${s}`;
+      }
+    }
+    const e = Math.floor(Math.log10(av)), m = v / Math.pow(10, e);
+    return Math.abs(Math.abs(m) - 1) < 1e-6 ? `${v < 0 ? '-' : ''}10^${e}` : `${+m.toPrecision(3)}×10^${e}`;
+  };
   const label = (t, step) => {
     if (Math.abs(t) < step * 1e-9) return '0';
-    if (Math.abs(t) >= 1e6 || Math.abs(t) < 1e-4) return t.toExponential(Math.max(0, Math.min(6, Math.round(-Math.log10(step / Math.abs(t)))))).replace(/\.?0+e/, 'e');
+    const av = Math.abs(t);
+    if (av >= 1e4 || (av >= 1e3 && step >= 100) || av < 1e-3) return fmtSI(t, step);
     const d = Math.max(0, Math.min(12, -Math.floor(Math.log10(step) + 1e-9)));
     return String(+t.toFixed(d));
   };
-  const plain = (v) => (Math.abs(v) >= 1e6 || (v !== 0 && Math.abs(v) < 1e-4) ? v.toExponential().replace(/\.?0+e/, 'e') : String(+v.toPrecision(6)));
-  // Linear: 1, 2 or 5 times a power of ten, in the shown units.
+  const plain = (v) => {
+    if (v === 0) return '0';
+    const av = Math.abs(v);
+    if (av >= 1e3 || av < 1e-3) return fmtSI(v, 0);
+    return String(+v.toPrecision(6));
+  };
+  // Linear: 1, 2, 2.5 or 5 times a power of ten, stepping down if fewer than
+  // three ticks land inside the visible range (`BL-18`).
   const linear = (lo, hi, count, from) => {
     const span = hi - lo;
     if (!(span > 0)) return [];
-    const raw = span / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
-    const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw * 0.999) ?? 10 * mag;
+    const raw = span / Math.max(3, count), mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const steps = [0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].map((m) => m * mag);
+    let idx = steps.findIndex((s) => s >= raw * 0.999);
+    if (idx < 0) idx = steps.length - 1;
+    let step = steps[idx];
+    while (idx > 0) {
+      const nVis = Math.floor(hi / step + 1e-9) - Math.ceil(lo / step - 1e-9) + 1;
+      if (nVis >= 3) break;
+      step = steps[--idx];
+    }
     const out = [];
     for (let k = Math.ceil((lo - span) / step); k * step <= hi + span + step * 1e-9 && out.length < 400; k++) out.push([from(k * step), label(k * step, step)]);
     return out;
   };
   // Log: whole decades (every few when there are many), with 2 and 5 when
-  // there are few. Symlog: zero and ± decades, thinned to fit.
+  // there are few (or fewer than 3 decades visible). Symlog: zero and ± decades.
   const decades = (lo, hi, count, Pi) => {
-    const span = hi - lo, a = Math.floor(lo - span), b = Math.ceil(hi + span), every = Math.max(1, Math.ceil(span / count));
+    const span = hi - lo, a = Math.floor(lo - span), b = Math.ceil(hi + span), every = Math.max(1, Math.ceil(span / Math.max(3, count)));
+    const visDecades = Math.floor(hi + 1e-9) - Math.ceil(lo - 1e-9) + 1;
+    const sub = span * 2 <= count || visDecades < 3;
     const out = [];
     for (let e = Math.floor(a / every) * every; e <= b && out.length < 400; e += every) {
       const v = Math.pow(10, e);
       out.push([Pi(v), plain(v)]);
-      if (span * 2 <= count) for (const m of [2, 5]) out.push([Pi(m * v), plain(m * v)]);
+      if (sub) for (const m of [2, 5]) out.push([Pi(m * v), plain(m * v)]);
     }
     return out;
   };
@@ -156,7 +184,7 @@ function run(i, ui) {
   // Ticks and dynamic gutters (`BL-17`): measure the widest y-tick label to
   // size the left gutter, then pass 2 once if the right x-tick overhang moves
   // the right margin by more than 2 px.
-  const yCount = clamp(Math.floor(H / 40), 2, 8);
+  const yCount = clamp(Math.floor(H / 40), 3, 8);
   const yAll = ticksFor(yk, [s0, s1], [y0, y1], yCount, Pyi, Ty) ?? linear(v0, v1, yCount, fromY);
   const ypx = (y) => r1(Y(y));
   const inY = (y) => { const p = Y(y); return ok(p) && p >= -0.01 && p <= H + 0.01; };
@@ -171,7 +199,7 @@ function run(i, ui) {
   const inX = (x) => { const p = X(x); return ok(p) && p >= -0.01 && p <= W + 0.01; };
   for (let pass = 0; pass < 2; pass++) {
     W = Math.max(1, boxW - ml - mr);
-    const xCount = clamp(Math.floor(W / 70), 2, 8);
+    const xCount = clamp(Math.floor(W / 70), 3, 8);
     xAll = ticksFor(xk, [t0, t1], [x0, x1], xCount, Pxi, Tx) ?? linear(u0, u1, xCount, fromX);
     xTicks = xAll.filter(([x]) => inX(x)).map(([x, text]) => ({ key: tickKey('x', x), x: xpx(x), text }));
     const overR = xTicks.reduce((m, t) => Math.max(m, t.x + textW(t.text, 10) / 2 - W), 0);

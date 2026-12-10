@@ -1587,6 +1587,9 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
         return err_json("document bridge not installed");
     };
     let roots: Vec<_> = store.0.tree().children(comp).iter().copied().collect();
+    if let Some(view) = nums("report").filter(|v| v.len() == 2) {
+        return layout_report(&store.0, scene, &roots, kurbo::Rect::new(0.0, 0.0, view[0], view[1])).to_string();
+    }
     let (point, rect, radius) = match (nums("rect"), nums("point")) {
         (Some(r), _) if r.len() == 4 => (None, kurbo::Rect::new(r[0], r[1], r[2], r[3]), None),
         (_, Some(p)) if p.len() == 2 => {
@@ -1608,6 +1611,99 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
         .map(|(h, b)| serde_json::json!({"id": h.to_string(), "bounds": [b.x0, b.y0, b.x1, b.y1]}))
         .collect();
     serde_json::Value::Array(hits).to_string()
+}
+
+/// What a page's layout gets wrong, from the spatial index (bitter-lesson
+/// `BL-16`), for the agent after each commit: texts that overlap, what runs
+/// past the view's edge, and the largest empty part of the view. The agent
+/// learns of a collision without spotting it in a screenshot.
+fn layout_report(store: &iron_document::Store, scene: &crate::document_bridge::SpatialScene, roots: &[iron_document::NodeId], view: kurbo::Rect) -> serde_json::Value {
+    use serde_json::json;
+    let doc = store.tree();
+    let all: Vec<(iron_document::NodeId, kurbo::Rect)> = scene
+        .candidates(roots, None, kurbo::Rect::new(-1e7, -1e7, 1e7, 1e7))
+        .into_iter()
+        .filter_map(|h| Some((h, scene.bounds(h)?.geometry)))
+        .filter(|(_, b)| b.width() > 0.5 && b.height() > 0.5)
+        .collect();
+    let content = |id: iron_document::NodeId| store.resolved(id, "text.content".parse().expect("declared")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let texts: Vec<&(iron_document::NodeId, kurbo::Rect)> = all.iter().filter(|(id, _)| doc.ty_of(*id).is_some_and(|t| t.name() == "text") && !content(*id).trim().is_empty()).collect();
+    let r1 = |x: f64| (x * 10.0).round() / 10.0;
+    let rect = |b: kurbo::Rect| json!([r1(b.x0), r1(b.y0), r1(b.x1), r1(b.y1)]);
+    // Texts overlapping by a fifth of the smaller or more: a sweep along x.
+    let mut by_x = texts.clone();
+    by_x.sort_by(|a, b| a.1.x0.total_cmp(&b.1.x0));
+    let mut overlaps = Vec::new();
+    let mut count = 0;
+    for (i, (a, ab)) in by_x.iter().enumerate() {
+        for (b, bb) in by_x[i + 1..].iter().take_while(|(_, bb)| bb.x0 < ab.x1) {
+            let meet = ab.intersect(*bb);
+            if meet.width() <= 0.0 || meet.height() <= 0.0 || meet.area() < 0.2 * ab.area().min(bb.area()) {
+                continue;
+            }
+            count += 1;
+            if overlaps.len() < 12 {
+                overlaps.push(json!({ "texts": [content(*a), content(*b)], "ids": [a.to_string(), b.to_string()], "at": rect(meet) }));
+            }
+        }
+    }
+    // Past the view: by side, the furthest reach and a few of what reaches it.
+    let mut past = Vec::new();
+    for (side, out) in [
+        ("right", Box::new(|b: &kurbo::Rect| b.x1 - view.x1) as Box<dyn Fn(&kurbo::Rect) -> f64>),
+        ("bottom", Box::new(|b: &kurbo::Rect| b.y1 - view.y1)),
+        ("left", Box::new(|b: &kurbo::Rect| view.x0 - b.x0)),
+        ("top", Box::new(|b: &kurbo::Rect| view.y0 - b.y0)),
+    ] {
+        let over: Vec<_> = all.iter().filter(|(_, b)| out(b) > 1.0).collect();
+        if let Some(most) = over.iter().map(|(_, b)| out(b)).reduce(f64::max) {
+            let examples: Vec<String> = over.iter().take(4).map(|(id, _)| match content(*id) { t if !t.is_empty() => format!("{id} \"{t}\""), _ => id.to_string() }).collect();
+            past.push(json!({ "side": side, "by": r1(most), "items": over.len(), "examples": examples }));
+        }
+    }
+    // The largest empty rectangle of a 32 × 20 grid over the view.
+    let (cols, rows) = (32usize, 20usize);
+    let (cw, ch) = (view.width() / cols as f64, view.height() / rows as f64);
+    let mut full = vec![false; cols * rows];
+    for (_, b) in &all {
+        let c0 = ((b.x0 - view.x0) / cw).floor().max(0.0) as usize;
+        let c1 = (((b.x1 - view.x0) / cw).ceil() as usize).min(cols);
+        let r0 = ((b.y0 - view.y0) / ch).floor().max(0.0) as usize;
+        let r1 = (((b.y1 - view.y0) / ch).ceil() as usize).min(rows);
+        for r in r0..r1 {
+            for c in c0..c1 {
+                full[r * cols + c] = true;
+            }
+        }
+    }
+    let mut best = (0usize, kurbo::Rect::ZERO);
+    let mut height = vec![0usize; cols];
+    for r in 0..rows {
+        for c in 0..cols {
+            height[c] = if full[r * cols + c] { 0 } else { height[c] + 1 };
+        }
+        for c in 0..cols {
+            let mut h = usize::MAX;
+            for c2 in c..cols {
+                h = h.min(height[c2]);
+                if h == 0 {
+                    break;
+                }
+                let area = h * (c2 - c + 1);
+                if area > best.0 {
+                    let (x0, y0) = (view.x0 + c as f64 * cw, view.y0 + (r + 1 - h) as f64 * ch);
+                    best = (area, kurbo::Rect::new(x0, y0, x0 + (c2 - c + 1) as f64 * cw, view.y0 + (r + 1) as f64 * ch));
+                }
+            }
+        }
+    }
+    let share = best.0 as f64 / (cols * rows) as f64;
+    json!({
+        "view": rect(view),
+        "overlappingTexts": overlaps, "overlapCount": count,
+        "pastEdge": past,
+        "largestEmpty": (share >= 0.15).then(|| json!({ "rect": rect(best.1), "share": (share * 100.0).round() / 100.0 })),
+    })
 }
 
 /// Typed intents as one transaction (`edit::plan_intents`), planned and

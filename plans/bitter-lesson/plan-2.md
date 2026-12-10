@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
 **Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-15`
-done 2026-12-10; next `BL-16`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+done 2026-12-10; `BL-16` in progress (see its section). Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -200,6 +200,39 @@ it needed in round 2. **Budget:** +250 lines.
 HTML's agent has nothing like this, so it is a place Iron can lead.
 
 **Budget:** +250 lines.
+
+**In progress 2026-12-10** (committed as work in progress, about +150 lines so far).
+- **Built:**
+  - `engine_api::layout_report`, reached as `spatial_query` with `{ in: page, report:
+    [w, h] }`, so no new RPC. From the spatial index it lists:
+    - texts overlapping by a fifth of the smaller or more (an x sweep; 12 examples and
+      a count);
+    - what runs past each edge of the view (how far, how many, examples);
+    - the largest empty rectangle of a 32 × 20 grid, when it covers 15% or more of the
+      view.
+  - `code-tools.ts` `layoutReport()` runs it for each 2D page after every successful
+    `tx.commit()`, at `VIEW` = 1600 × 1000. It returns `layout` only for pages with a
+    finding. The prompt declares `commit`'s `layout`.
+- **Wrong, found by running it on round 2's saved Task 5 turn 2 and Task 1 turn 5:**
+  1. **System compositions are reported.** The document's `library` and `timeline` pages
+     are included, so a large empty region or 6,400 px past the edge is reported
+     for them. Report only the pages the person sees. `iron.index().compositions` lists
+     them too, so that needs a filter, for example skipping library content
+     (`expand::in_library`) or the timeline's own page.
+  2. **A rotated, fixed-box text gives false overlaps.** `std:plot`'s y-axis title
+     ("|H| (dB)") has a fixed box as tall as the axis, and its `geometry` bounds are
+     that box, so it "overlaps" every tick label. Use the laid-out text's own extent
+     (`iron_text` layout width and height, placed by align and valign inside the box,
+     then rotated), not the box.
+  3. **Text clipped by its container is not checked yet.** Iron doesn't clip, so this
+     means a text running past its placed part's box. It needs the part's box in page
+     space; the spatial index's group bounds are the content's union, not the box.
+- **Still to check once fixed:**
+  - a script that overlaps two labels gets them reported;
+  - Task 5 turn 2 reports its real collisions and nothing from the plot's own axis
+    title;
+  - the bench smoke.
+- **Not yet recorded** in the roadmap's Status table.
 
 ### BL-17: Kernels that size their content
 

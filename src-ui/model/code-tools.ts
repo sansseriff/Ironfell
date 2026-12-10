@@ -36,6 +36,8 @@ interface NodeDto {
 }
 interface TreeAnswer { version: number; nodes: NodeDto[]; truncated: boolean; total: number }
 type Box = [number, number, number, number];
+/** The person's view of a page at 1:1, px (the code-mode prompt says the same). */
+const VIEW: [number, number] = [1600, 1000];
 type LeafFilter = boolean | string[];
 interface ReadOptions { depth?: number; includeDerived?: boolean; includeBounds?: boolean; leaves?: LeafFilter; authoredOnly?: boolean; limit?: number }
 
@@ -595,8 +597,22 @@ export function makeCodeTools(host: CodeHost) {
       this.intents = [];
       this.calls = [];
       const models = await settle(this.models.map((m) => m.toString()).filter((m) => m.startsWith('#')));
-      return { ok: true, version: r.version, codeModels: models };
+      const layout = await layoutReport();
+      return { ok: true, version: r.version, codeModels: models, ...(layout ? { layout } : {}) };
     }
+  }
+
+  /** What each 2D page's layout gets wrong, as the person's view shows it (BL-16): overlapping
+   *  texts, what runs past the view's edge, a large empty part of the view. Only pages with a finding. */
+  async function layoutReport(): Promise<Record<string, unknown> | null> {
+    const comps = (await readFind({ type: 'composition', leaves: ['composition.dims'] })).nodes
+      .filter((c) => c.leaves?.['composition.dims']?.resolved !== '3d' && c.childCount > 0);
+    const out: Record<string, unknown> = {};
+    for (const c of comps) {
+      const r = await rpc<any>('spatial_query', [json({ in: c.id, report: VIEW })]);
+      if (r.overlapCount || r.pastEdge?.length || r.largestEmpty) out[`${c.name ?? c.id} (${c.id})`] = r;
+    }
+    return Object.keys(out).length ? out : null;
   }
   /** `{ formula }` props (the raw escape hatch) as the intent's `{ bind }`. */
   const formulas = (props: Record<string, unknown>) => Object.fromEntries(Object.entries(props).map(([k, v]) =>

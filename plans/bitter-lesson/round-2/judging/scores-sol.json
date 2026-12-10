@@ -1,0 +1,378 @@
+{
+  "judge": "sol",
+  "pairs": {
+    "10": {
+      "left": {
+        "legibility": 3,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": 2,
+        "requests_visible": 5,
+        "toolkit_limits": [
+          "The 3D viewport's dense gray grid and low-contrast shading look like renderer defaults."
+        ],
+        "author_choices": [
+          "The mostly open 2D bench gives the radius handles room, and the spot chart has a wavelength legend and scale.",
+          "Two play controls sit in an unexplained blue outline. The 3D lenses occupy a small area and are hard to separate.",
+          "The optimizer states what it changes and reports the current RMS in its idle state."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 5,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The paired views give the detector and translucent lens volumes clear depth, and the 3D bundle shows the wavelength colors.",
+          "Focus plots, per-wavelength numbers and the RMS and focal-length cards support interpretation.",
+          "The 2D fan's wavelength colors merge at the displayed scale, and some lower-panel text is dense."
+        ]
+      },
+      "preferred": "right",
+      "margin": 3,
+      "reason": "The right makes the glass volumes, stop and detector easy to distinguish in the 3D view. Its grouped controls and wavelength-specific focus readouts also make better use of the available space."
+    },
+    "11": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Staggered radius labels identify each lens surface, and the wide plot gives the ray fan and detector useful scale.",
+          "RMS, focal lengths and per-wavelength values sit next to the spot and focus plots.",
+          "The focus panel is dense, and the 2D ray colors mostly merge at this scale."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The large spot diagram and top-line RMS and EFL values are easy to locate.",
+          "The optimization control labels its action and gives an explicit idle value.",
+          "The status line below the spot diagram runs past the right edge, and the controls and prescription are widely separated."
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "The left connects the bench to more precise focus and wavelength readouts, with useful annotations on the full-width ray diagram. The right has a clear idle optimization readout and a large spot chart, but clips its detector reference text."
+    },
+    "01": {
+      "left": {
+        "legibility": 3,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 3,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Red clearance values and dashed amber override halos distinguish the two thresholds.",
+          "The callout lists individual via IDs and before/after values. Repeated labels crowd the board diagrams, with some text cut off at their right edges.",
+          "Separate row tables make clear which variant each row belongs to."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Board labels and path colors make it easy to follow signals, grounds and the minimum gap.",
+          "The pitch comparison plot shows both minima, their delta and the rule threshold.",
+          "The amber callout gives the closest signal clearance and explains why the current scan produced no overrides.",
+          "The bottom of the legend and model panel extends past the captured viewport."
+        ]
+      },
+      "preferred": "left",
+      "margin": 1,
+      "reason": "Both sides make the two-board comparison clear. The left also shows the requested highlighted vias and a detailed before/after record in the captured state, at the cost of busier board graphics."
+    },
+    "02": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Prominent red global clearance and a callout identify the failing pad–via pair.",
+          "Dashed rings and a table note locate the two removed vias. The starred ground-via offset remains visible.",
+          "Repeated clearance labels compete with the traces, and the optimizer plot legend crosses a curve."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Pad IDs, route colors and an in-diagram minimum marker make individual paths easy to trace.",
+          "Row cards show individual via offsets, clearance and the limiting pair. The reset control reports the retained override count.",
+          "The large blank band above the board leaves less room for the lower sidebar table, which continues below the frame."
+        ]
+      },
+      "preferred": "right",
+      "margin": 2,
+      "reason": "Individual IDs, a marked minimum gap and row-level limiting pairs make the routing easier to inspect. The left makes its clearance violation especially easy to spot, while labels around the signal vias are crowded."
+    },
+    "03": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 4,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The inspection leader identifies V1 and gives its clearance and offset. Both mounting rings have readable 2D annotations.",
+          "The 3D view labels the mid-thickness ground plane and shows plated pins and the housing against a quiet background.",
+          "The plot distinguishes the current pitch from the minimum passing pitch and labels the clearance rule."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": 3,
+        "requests_visible": 5,
+        "toolkit_limits": [
+          "The gray perspective grid and hazy shading look like viewport defaults and visually compete with the board."
+        ],
+        "author_choices": [
+          "The 2D inspection leader and blue drag targets stand out, and ring and stack-up dimensions are written below the board.",
+          "The side readouts and legend give the simpler clearance plot a clear reference.",
+          "The 3D board uses a small portion of the viewport, making the internal plane and thermal details harder to distinguish."
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "Both sides show the 1.8 mm board, inspection callout and mounting-hole rings. The left makes the internal plane and thermal features easier to locate in 3D, and ties the pitch marker to an exact clearance on the plot."
+    },
+    "04": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 5,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Large solid 3D model with distinct board faces, housing, pins and a thickness dimension.",
+          "The 2D clearance marker and threshold plot connect the geometry to the current numerical clearance.",
+          "The bottom explanatory line of the derived-geometry panel is partly clipped."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": 3,
+        "requests_visible": 5,
+        "toolkit_limits": [
+          "The busy ground grid and low-contrast 3D shading look like viewport defaults."
+        ],
+        "author_choices": [
+          "Blue via handles, a dashed housing outline and a purple clearance marker give the top view clear visual roles.",
+          "The plot labels its axes and current-pitch line, with the exact clearance in a separate readout.",
+          "The translucent housing helps expose internal elements, though the assembly is small in the view."
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "The left makes the board thickness, housing and pins easier to distinguish in 3D. Its clearance plot also labels the value directly at the current-pitch marker."
+    },
+    "05": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The large two-color lattice has a keyed spin legend and a clear critical-temperature tick.",
+          "Plot headings give the formulas, and each dashed Onsager reference is labeled on the plot.",
+          "Light tick labels and grid lines make the plots less readable at a glance."
+        ]
+      },
+      "right": {
+        "legibility": 5,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Temperature and field tracks carry readable ranges, with a distinct critical-temperature marker and a shortcut to reach it.",
+          "Separate live readouts and color-coded plot titles clarify what is changing.",
+          "Dashed Onsager reference lines give numeric values and state the conditions for comparison."
+        ]
+      },
+      "preferred": "right",
+      "margin": 1,
+      "reason": "The right groups slider ranges, current values and theoretical references where they are easy to read. The left still offers a strong lattice legend and useful formulas in the plot titles."
+    },
+    "06": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Distinct play, quench and sweep buttons make the actions easy to find. Paint instructions and brush radius sit under the lattice.",
+          "The sweep panel includes an idle prompt, progress space, critical markers and an exact heat-capacity reference curve.",
+          "The sweep plots use compact symbolic headings and omit an explicit temperature-axis label."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The sweep control states the 21 steps and the equilibration and measurement schedule.",
+          "The four plots use a simple two-by-two layout, and the bottom pair labels temperature and units.",
+          "Sweep status and current simulation metrics have less visual prominence, and pale ticks reduce contrast."
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "The left gives the sweep a clear idle state and an exact heat-capacity reference before any samples appear. It also keeps paint controls and live status near the elements they affect."
+    },
+    "07": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The schematic uses three stage tints, and the explanation tells readers why the unloaded traces coincide.",
+          "The loaded curve is distinct, but it leaves the y-axis range before 1 MHz and its cutoff label crosses the coincident curves.",
+          "The cutoff is shown both in kHz and in Hz, without a visible ABCD readout."
+        ]
+      },
+      "right": {
+        "legibility": 5,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Stage colors and line styles carry from the schematic to the legend and matrix table.",
+          "The graph labels both the cascade and stage cutoffs, and the readouts quantify the effect of loading.",
+          "The loaded trace leaves the visible y-axis range, with its 1 MHz value provided numerically."
+        ]
+      },
+      "preferred": "right",
+      "margin": 2,
+      "reason": "The right puts the stage matrices, cutoff markers and loading comparison in a single readable layout. Its separate legend also explains which unloaded curves coincide without obscuring the plot."
+    },
+    "08": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "Red and blue distinguish the cascades, and the overridden capacitor is labeled directly on the second schematic.",
+          "The translucent envelope has a clear legend entry, and the percentage delta and histogram are visible.",
+          "The tolerance section sits at the bottom edge, while explanatory text is detached from the histogram."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The aligned controls, schematics and plots make the cascades easy to compare, with the override labeled in two places.",
+          "The tolerance section groups the histogram, mean and nominal markers, spread statistics and resample control.",
+          "The tolerance envelope is narrow and close in hue to the nominal curve, so it takes a closer look to distinguish."
+        ]
+      },
+      "preferred": "right",
+      "margin": 2,
+      "reason": "The right keeps the tolerance settings, distribution and resample control together and makes the cutoff changes easy to compare. The left gives the two cascades more distinct colors and shows the key tolerance outputs."
+    },
+    "09": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 5,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 5,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "The editable prescription groups radii, thickness and glass, with EFL and BFL immediately alongside.",
+          "Wavelength colors link the legend, spot diagram and focus plots. The 2D fan largely blends into green at this scale.",
+          "The large 3D view makes the translucent lenses, stop, converging bundle and solid detector easy to distinguish."
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": 2,
+        "requests_visible": 5,
+        "toolkit_limits": [
+          "The dense perspective grid and gray shading look like viewport defaults and obscure fine geometry."
+        ],
+        "author_choices": [
+          "Large RMS and EFL numbers, a wavelength-keyed spot plot and visible prescription inputs provide clear entry points.",
+          "Visible optimizer status explains the idle state and gives current RMS.",
+          "The 3D lens train is small and low contrast, and the two play controls take a moment to distinguish."
+        ]
+      },
+      "preferred": "left",
+      "margin": 3,
+      "reason": "The left makes the prescribed geometry easy to read and shows the glass surfaces, ray bundle and detector clearly in 3D. The right offers editable prescription values and a clear idle optimization readout, though its small 3D model is difficult to inspect."
+    }
+  },
+  "overall": "The strongest views put labels at the relevant feature, especially clearance gaps, cutoff frequencies and current-pitch markers. Consistent palettes and line styles help across views, though coincident RC responses and overlapping optical rays still need clear labels. The readable 3D views give the model enough room and use restrained backgrounds so translucent glass and PCB layers remain visible. Idle sweep and optimization states are easiest to interpret when the current value, procedure or reference is already in view."
+}

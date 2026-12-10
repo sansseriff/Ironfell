@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. **`BL-9` built 2026-12-09.** **`BL-7` done 2026-12-09** (the rule in the prompt and `formula-vm.md` §0; the audit staged as Plan 2 item 11). Next: `BL-8`, after checking in with the user; 
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. **`BL-9` built 2026-12-09.** **`BL-7` done 2026-12-09** (the rule in the prompt and `formula-vm.md` §0; the audit staged as Plan 2 item 11). **`BL-8` run 2026-12-09** ([`round-2/`](round-2/README.md)): the exit is met on checks, typed RPCs, the plot's floor functions and Task 4's cost; Task 3's cost is a tie at 1.09×; blind visual parity is missed (HTML 21 of 22). Plan 2 starts from items 12–15 in §5; 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -903,6 +903,36 @@ interaction on kernel-drawn items, where a frame of lag shows.
   where a kernel reads another kernel's output. That task seeds plan 2.
 - Record the results here and in the roadmap.
 
+**Done 2026-12-09** ([`round-2/`](round-2/README.md)):
+- **The exit is partly met:**
+  - functional checks: met (Iron 44/46, HTML 37/41);
+  - typed RPCs: met;
+  - no plot-only floor functions: met;
+  - cost on Task 4: met (0.90×);
+  - cost on Task 3: a tie, at 1.09×, inside the ±20% noise.
+- **Blind visual parity was missed, by more than in round 1:** HTML won 21 of 22
+  judgments. The judges blamed:
+  - `BL-9`'s ruled 3D ground and grey falloff, which they read as viewport defaults;
+  - small 3D framing;
+  - sparse plot ticks;
+  - text collisions nothing in Iron prevents.
+- **Task 5 (composition) showed code mode cannot define a component.** The agent
+  hand-copied four code models per cascade: 1.44× cost and 5.3× tokens. Kernels reading
+  kernels worked.
+- **The round found and fixed a product bug:** a button could not reset overrides a drag
+  had stored as a formula (`Store::fire_at`).
+- **Harness fixes:**
+  - one visible-and-on-top button finder;
+  - labels matched on Arm B;
+  - slider tracks taken from drawn bounds;
+  - text nodes joined with spaces;
+  - only a page's own overrides checked;
+  - per-turn cost kept as `sessionCostUsd`.
+
+  Still open: the red-X focus click becomes a pen point.
+
+The losses feed Plan 2 items 12–15 (§5).
+
 ## 3. Order and dependencies
 
 1. **`BL-10` first** (scoped TS DOM, spatial, provenance, `tx_apply`, `settled`,
@@ -926,7 +956,7 @@ interaction on kernel-drawn items, where a frame of lag shows.
    6. ~~`BL-9`~~ (done 2026-12-09).
    7. ~~`BL-7`~~ (done 2026-12-09).
 5. **`BL-8` last** (re-run Tasks 1–4 + 1 new composition task + blind visual judging);
-   check in with the user before it starts.
+   check in with the user before it starts. Done 2026-12-09.
 
 Expected net change: under +2,000 lines for the whole plan once `BL-3`'s deletions land
 (`BL-10`'s +450 is offset in Plan 2 when the legacy XML agent path is deleted after
@@ -1019,3 +1049,20 @@ immediately once `BL-8` exits:
     plot shell's auto range (min and max over every series, mark and line in
     formulas, so its out ports read without the kernel), a candidate for a kernel
     that answers the ranges too.
+
+12. **Components defined in code mode (from `BL-8` Task 5):** the agent could not make
+    the RC stage or the cascade reusable, so it copied four code models per cascade by
+    hand (1.44× cost, 5.3× tokens). Add `tx.defineComponent`: ports, kernels and child
+    parts declared once, placed many times, with per-instance overrides. Composition is
+    the boundary Iron is meant to own.
+13. **3D presentation defaults (from `BL-8`):** both judges called `BL-9`'s ruled ground
+    and grey falloff "viewport defaults" in nearly every 3D pair. Remove the grid by
+    default, frame the model to fill the embed (fit on first draw), use a light, plain
+    background and keep translucent glass legible.
+14. **Text that knows its size (from `BL-8`):** captions collided, readouts were
+    clipped and labels piled onto vias in every Iron task. Give scene text a measured
+    box the kernel can read, and a label-placement helper (`ui.labels`, avoiding the
+    scene's items and each other), so the author can see a collision and avoid it.
+15. **Plot ticks on short plots (from `BL-8`):** Task 2's plot showed a single y label.
+    Keep at least three ticks per axis whatever the plot's height, and give log axes
+    formatted labels (1k, 10k).

@@ -71,6 +71,10 @@ fn a_button_writes_its_target_and_a_clock_runs_and_pauses() {
     ]));
     store.fire_at(a2["$r"], "click", Actor::Human, 0).unwrap().expect("the press writes");
     assert_eq!(num(&store, a2["$ov"], "let.value"), Value::Str("{}".into()));
+    // Overrides a drag wrote are a record formula: the reset replaces it too.
+    apply(&mut store, json!([{ "op": "set", "id": a2["$ov"].to_string(), "props": { "value": "{= record(G1: record(dy: 0.4))}" } }]));
+    store.fire_at(a2["$r"], "click", Actor::Human, 0).unwrap().expect("the press writes");
+    assert_eq!(num(&store, a2["$ov"], "let.value"), Value::Str("{}".into()), "a bound record is reset");
     // An id as text is a node too.
     apply(&mut store, json!([{ "op": "set", "id": b.to_string(), "props": { "target": n.to_string() } }]));
     store.fire_at(b, "click", Actor::Human, 0).unwrap().expect("the press writes");

@@ -1,0 +1,57 @@
+{
+ "01": {
+  "task": "task1",
+  "turn": 5,
+  "left": "B"
+ },
+ "02": {
+  "task": "task1",
+  "turn": 3,
+  "left": "B"
+ },
+ "03": {
+  "task": "task2",
+  "turn": 3,
+  "left": "A"
+ },
+ "04": {
+  "task": "task2",
+  "turn": 1,
+  "left": "A"
+ },
+ "05": {
+  "task": "task4",
+  "turn": 1,
+  "left": "B"
+ },
+ "06": {
+  "task": "task4",
+  "turn": 3,
+  "left": "A"
+ },
+ "07": {
+  "task": "task5",
+  "turn": 1,
+  "left": "B"
+ },
+ "08": {
+  "task": "task5",
+  "turn": 3,
+  "left": "B"
+ },
+ "09": {
+  "task": "task3",
+  "turn": 5,
+  "left": "A"
+ },
+ "10": {
+  "task": "task3",
+  "turn": 4,
+  "left": "B"
+ },
+ "11": {
+  "task": "task3",
+  "turn": 2,
+  "left": "A"
+ }
+}

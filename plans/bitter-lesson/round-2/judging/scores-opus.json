@@ -1,0 +1,406 @@
+{
+  "judge": "opus",
+  "pairs": {
+    "01": {
+      "left": {
+        "legibility": 2,
+        "colour_semantics": 3,
+        "explanatory_value": 3,
+        "finish": 2,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": ["fixed-size clearance labels cannot avoid each other, so '0.075' labels pile onto vias and traces"],
+        "author_choices": [
+          "left at pitch 1.10 where nearly every via is red, so the red encoding stops discriminating",
+          "per-row tables for both arrays, legend, Reset Overrides, optimizer-objective explainer plot",
+          "amber dashed halos and callout present, but the callout lists 62 IDs all '0.075 -> 0.075' (0 better), long and uninformative",
+          "delta readout '0.1875 / equal 0' is confusing next to -0.1125 and 0.075 minima",
+          "callout box overflows into the canvas area with a dashed leader line"
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": ["legend/model panel text clipped at the bottom of the viewport"],
+        "author_choices": [
+          "clear global-minimum cards for both arrays with the offending pair named and a large delta",
+          "min-clearance-vs-pitch plot for both variants with 0.10 mm danger band and current-pitch marker",
+          "removed vias shown as X with strike-through rows; manual/auto mode tags in the table",
+          "<0.15 mm pass honestly reports nothing below threshold at pitch 1.30, so no amber halos are visible",
+          "ball/via colour (signal orange, GND teal) used consistently across figures, tables and legend"
+        ]
+      },
+      "preferred": "right",
+      "margin": 3,
+      "reason": "Right is a readable, well-organised dashboard with a pitch sweep and clear 5- vs 7-row comparison; left's figures are swamped by overlapping red clearance labels and a 62-entry callout that shows no improvement."
+    },
+    "02": {
+      "left": {
+        "legibility": 3,
+        "colour_semantics": 3,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": ["clearance labels overlap traces and via rings in the dense rows"],
+        "author_choices": [
+          "per-row table with role, via Y range and min clearance; global minimum pair named",
+          "'why the optimizer picks Y' plot explains the objective well",
+          "shown at pitch 1.10 with a negative (-0.113 mm) clearance; most of the array is red, weakening the warning colour",
+          "removed vias shown as dashed rings; Reset Overrides is a plain but styled button",
+          "large empty lower half of the page"
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["escape-via table clipped at the bottom of the viewport"],
+        "author_choices": [
+          "large readable board with ball IDs, row letters, scale bar and escape edge",
+          "per-row cards with clearance bars and the limiting pair named",
+          "clearance-vs-ΔY plot showing the snap detent and clearance-vs-pitch plot",
+          "Reset Overrides (1) with count, apply-overrides toggle, undo/redo",
+          "big unused dark area above the board"
+        ]
+      },
+      "preferred": "right",
+      "margin": 2,
+      "reason": "Right presents all three requests with clear tables, override state and supporting plots; left is serviceable and explains the optimizer, but its dense red labels overlap and much of the page is empty."
+    },
+    "03": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 4,
+        "requests_visible": 5,
+        "toolkit_limits": ["some component curves run off the top of the clearance plot"],
+        "author_choices": [
+          "inspection callout to tightest via with numeric clearance and offset",
+          "3D view labels the L2 GND plane at t/2 = 0.90, board thickness, MH2 thermal ring and min clearance",
+          "thermal-via rings drawn in both 2D and 3D with dimensions",
+          "derived-geometry table with formulas and a DRC checklist including a warning row",
+          "clearance-vs-pitch plot splits contributions (pad-pad, via-pad, mount) with rule band and current-pitch marker"
+        ]
+      },
+      "right": {
+        "legibility": 3,
+        "colour_semantics": 3,
+        "explanatory_value": 3,
+        "finish": 3,
+        "three_d": 2,
+        "requests_visible": 4,
+        "toolkit_limits": ["3D view dominated by a dense grid floor and grey vignette; board is small and low contrast"],
+        "author_choices": [
+          "inspection label on 2D view and thermal rings around mounting holes in 2D",
+          "3D model is small and translucent; ground plane and thermal vias are hard to make out",
+          "clearance plot has a single y tick (0.5) and a sparse layout",
+          "'Smallest pitch meeting rule (mm): 1' readout is odd and under-precise",
+          "clean light 2D layout with a short spec table"
+        ]
+      },
+      "preferred": "left",
+      "margin": 3,
+      "reason": "Left shows every requested change clearly, including a labelled ground plane and thermal rings in a readable 3D view, plus a DRC table; right's 3D view is tiny and grid-dominated and its plot has almost no axis ticks."
+    },
+    "04": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 4,
+        "requests_visible": 5,
+        "toolkit_limits": ["bottom note under DRC table clipped"],
+        "author_choices": [
+          "three linked views with a shared header of numeric inputs and sliders",
+          "3D board with pins, housing, thickness dimension and min-clearance tag",
+          "clearance-vs-pitch with rule band, passing-pitch marker and current-pitch readout",
+          "derived-geometry table showing formulas, DRC checks with pass ticks"
+        ]
+      },
+      "right": {
+        "legibility": 3,
+        "colour_semantics": 3,
+        "explanatory_value": 3,
+        "finish": 3,
+        "three_d": 2,
+        "requests_visible": 4,
+        "toolkit_limits": ["3D scene uses a large grid floor and grey falloff; object small in frame"],
+        "author_choices": [
+          "simple clean 2D layout with draggable via handles and min-clearance marker",
+          "3D housing is translucent glass-like, barrels visible but small",
+          "clearance plot with few axis ticks and a 'now' marker",
+          "readout column of min clearance and derived sizes"
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "Both meet the brief, but left's 3D view is larger and more legible and its plot and DRC table explain more; right's 3D model is a small object on a busy grid."
+    },
+    "05": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 4,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["plain browser-looking slider styling"],
+        "author_choices": [
+          "Onsager Tc marked on the slider with the formula",
+          "plots carry Onsager reference values (m0=0 above Tc, u(T))",
+          "status line with sweep count, T/Tc and phase",
+          "energy plot has sparse y ticks; lots of white space"
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "slider tick labels and Tc marker with exact value",
+          "stat tiles: sweep, m, e, <|m|> window, acceptance",
+          "plots with Onsager exact m0(T) and e(T) reference lines and labels",
+          "keyboard shortcut hints and T->Tc / h->0 helper buttons",
+          "large lattice fills its column"
+        ]
+      },
+      "preferred": "right",
+      "margin": 1,
+      "reason": "Both are clean and complete; right adds slider tick labels, live numeric tiles and exact Onsager references for the current T, giving slightly more explanatory value."
+    },
+    "06": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["specific-heat and susceptibility plots are small and cramped at the bottom"],
+        "author_choices": [
+          "Quench, paint radius slider, Shift-drag hint, sweep with equilibrate/measure inputs",
+          "C(T) plot shows the exact N→∞ curve as a reference; Tc lines on both sweep plots",
+          "consistent stat tiles and Onsager reference lines",
+          "χ plot lacks an exact reference, which is reasonable"
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 3,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["plots have very few ticks", "stray focus outline around the lattice"],
+        "author_choices": [
+          "all requested buttons present (Quench, Sweep, Stop sweep) with scan parameters in text",
+          "C and χ plots labelled with units and Onsager Tc marker",
+          "m and e plots are empty because the run just restarted (sweep 1)",
+          "paint hint below the lattice"
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "Left fits all three requests into a tidy layout and adds an exact specific-heat reference curve and paint-radius control; right has everything but sparser plots and a less polished presentation."
+    },
+    "07": {
+      "left": {
+        "legibility": 2,
+        "colour_semantics": 2,
+        "explanatory_value": 3,
+        "finish": 2,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["log axis labels shown as raw '100000' and '1e+6'"],
+        "author_choices": [
+          "title collides with the schematic caption",
+          "'cascade −3 dB' label and −3 dB guide line run through the curve and legend",
+          "headline −3 dB value in alarm red for a normal result, unit kHz while schematic says Hz",
+          "schematic with per-stage colours and fc; explanatory paragraph on loading",
+          "stages coincide so only stage 3's dashed curve is visible"
+        ]
+      },
+      "right": {
+        "legibility": 5,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": [],
+        "author_choices": [
+          "formatted log axis (10 Hz … 1 MHz), labelled f−3dB and stage fc markers",
+          "readout panel with ratio to single stage, unloaded product, loading shift",
+          "ABCD matrices table per stage and cascade, which shows the composition",
+          "note that stage curves coincide; numeric inputs beside log sliders"
+        ]
+      },
+      "preferred": "right",
+      "margin": 3,
+      "reason": "Right is clean, with formatted axes, labelled markers and an ABCD table that shows the cascade is built from the stages; left has overlapping title and labels, raw axis numbers and an alarm-red headline."
+    },
+    "08": {
+      "left": {
+        "legibility": 2,
+        "colour_semantics": 3,
+        "explanatory_value": 4,
+        "finish": 2,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["log axis shows '100000' and '1e+6'"],
+        "author_choices": [
+          "tolerance note text runs under the histogram panel and is cut off",
+          "histogram is short and its 'nominal' label overlaps the bars",
+          "legends sit over the curves",
+          "C2 override highlighted red in the schematic, Δf readout top right",
+          "Monte Carlo envelope visible as light-blue band"
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 5,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["min-max envelope is thin at this tolerance and hard to see"],
+        "author_choices": [
+          "summary strip: both f−3dB, difference, relative, ratio, 5–95 % band",
+          "override pill on cascade B and red 4.7 nF capacitor in its schematic",
+          "histogram with mean ± σ shading and nominal line; stats table and seeded Resample",
+          "ABCD table toggle between cascades",
+          "same orange for both cascade totals, distinguished by panel rather than colour"
+        ]
+      },
+      "preferred": "right",
+      "margin": 3,
+      "reason": "Right lays out both cascades, the difference and a full tolerance study with stats cleanly; left has every element but text runs into panels and its histogram is cramped."
+    },
+    "09": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 4,
+        "requests_visible": 5,
+        "toolkit_limits": ["2D rays at three wavelengths overlap so the fan reads mostly green"],
+        "author_choices": [
+          "editable prescription table with glass selects, n_d and adjacent EFL/BFL/F#",
+          "spot diagram with Airy and RMS circles, per-wavelength table with EFL, focus, RMS, vignetting",
+          "through-focus RMS and chromatic focal shift plots with a spectrum bar",
+          "3D view with solid-looking lenses, stop and detector, coloured ray bundle",
+          "a few small collisions: '30' axis tick behind the legend, F−C annotation over the curve; RMS before/after not shown"
+        ]
+      },
+      "right": {
+        "legibility": 3,
+        "colour_semantics": 3,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": 2,
+        "requests_visible": 4,
+        "toolkit_limits": ["3D view dominated by a grid floor; lens train is a tiny object"],
+        "author_choices": [
+          "'Airy radius' caption overlaps the RMS headline",
+          "two play controls ('play · 3.5 s' and 'Play field sweep') look duplicated",
+          "editable prescription table with nudge buttons and EFL/BFL beside it",
+          "'Not run yet · current RMS' readout for optimize before/after",
+          "spot diagram legend gives per-λ RMS"
+        ]
+      },
+      "preferred": "left",
+      "margin": 3,
+      "reason": "Left shows every request with a legible 3D view and dense, well-labelled optical readouts; right's 3D view is tiny, has overlapping captions and duplicated play controls."
+    },
+    "10": {
+      "left": {
+        "legibility": 3,
+        "colour_semantics": 3,
+        "explanatory_value": 4,
+        "finish": 2,
+        "three_d": 2,
+        "requests_visible": 4,
+        "toolkit_limits": ["3D scene uses a large grid floor; lens train small in frame"],
+        "author_choices": [
+          "stray blue focus outline around the play controls",
+          "'Airy radius' caption collides with the RMS headline",
+          "two play controls that look redundant",
+          "read-only prescription summary with nF/nd/nC coloured by wavelength",
+          "'Not run yet. Current RMS' optimize readout"
+        ]
+      },
+      "right": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": 4,
+        "requests_visible": 5,
+        "toolkit_limits": ["2D rays at three wavelengths overlap so the fan reads mostly green"],
+        "author_choices": [
+          "3D view with stop, two glass lenses, detector and rays in three colours",
+          "sweep button plus per-field play control; lens parameters as sliders and fields",
+          "spot diagram, through-focus and chromatic shift plots with spectrum bar",
+          "per-wavelength table with EFL, RMS and vignetting; RMS before/after not visible"
+        ]
+      },
+      "preferred": "right",
+      "margin": 3,
+      "reason": "Right has a clear 3D lens train and well-organised readouts; left's 3D view is a small object on a grid and it shows a stray focus outline and overlapping captions."
+    },
+    "11": {
+      "left": {
+        "legibility": 4,
+        "colour_semantics": 4,
+        "explanatory_value": 5,
+        "finish": 4,
+        "three_d": null,
+        "requests_visible": 4,
+        "toolkit_limits": ["2D rays at three wavelengths overlap so the fan reads mostly green"],
+        "author_choices": [
+          "large bench with surface radii labels, stop, detector and paraxial focus marker",
+          "spot diagram with Airy and RMS circles; per-wavelength table",
+          "through-focus and chromatic focal shift plots with spectrum bar",
+          "Optimize button present but no visible before/after RMS readout",
+          "RMS headline in red without a stated threshold"
+        ]
+      },
+      "right": {
+        "legibility": 3,
+        "colour_semantics": 3,
+        "explanatory_value": 4,
+        "finish": 3,
+        "three_d": null,
+        "requests_visible": 5,
+        "toolkit_limits": ["spot-diagram caption runs off the right edge"],
+        "author_choices": [
+          "'Airy radius' caption overlaps the RMS headline",
+          "'Not run yet. Current RMS 15.9 µm' gives the before/after slot",
+          "prescription summary with wavelength-coloured indices and paraxial EFL by line",
+          "chromatic focal shift plot with real vs paraxial focus",
+          "large empty area above the bench"
+        ]
+      },
+      "preferred": "left",
+      "margin": 2,
+      "reason": "Left is denser and better organised, with more reference readouts and fewer collisions; right does show the RMS before/after slot but has overlapping and clipped captions."
+    }
+  },
+  "overall": "Two clear house styles recur: a dark, panel-based dashboard and a light, sparser layout. The preferred side was usually whichever had more structured readouts (named limiting pairs, reference values, formatted log axes, DRC or ABCD tables) and fewer text collisions; the theme did not decide it. The light-style apps repeatedly have caption collisions (an 'Airy radius' label over the RMS headline, a title over the subtitle), raw axis labels like '1e+6', and 3D views where a big grid floor dwarfs a tiny model. The dark-style apps have more consistent controls and better 3D framing, but sometimes clip panels at the viewport bottom. Where a state made red ubiquitous (BGA at pitch 1.10), the warning colour stopped carrying information."
+}

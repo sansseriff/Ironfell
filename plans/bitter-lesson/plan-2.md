@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-15`
-done 2026-12-10; `BL-16` in progress (see its section). Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-16`
+done 2026-12-10; next `BL-17`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -201,38 +201,37 @@ HTML's agent has nothing like this, so it is a place Iron can lead.
 
 **Budget:** +250 lines.
 
-**In progress 2026-12-10** (committed as work in progress, about +150 lines so far).
-- **Built:**
-  - `engine_api::layout_report`, reached as `spatial_query` with `{ in: page, report:
-    [w, h] }`, so no new RPC. From the spatial index it lists:
-    - texts overlapping by a fifth of the smaller or more (an x sweep; 12 examples and
-      a count);
-    - what runs past each edge of the view (how far, how many, examples);
-    - the largest empty rectangle of a 32 × 20 grid, when it covers 15% or more of the
-      view.
-  - `code-tools.ts` `layoutReport()` runs it for each 2D page after every successful
-    `tx.commit()`, at `VIEW` = 1600 × 1000. It returns `layout` only for pages with a
-    finding. The prompt declares `commit`'s `layout`.
-- **Wrong, found by running it on round 2's saved Task 5 turn 2 and Task 1 turn 5:**
-  1. **System compositions are reported.** The document's `library` and `timeline` pages
-     are included, so a large empty region or 6,400 px past the edge is reported
-     for them. Report only the pages the person sees. `iron.index().compositions` lists
-     them too, so that needs a filter, for example skipping library content
-     (`expand::in_library`) or the timeline's own page.
-  2. **A rotated, fixed-box text gives false overlaps.** `std:plot`'s y-axis title
-     ("|H| (dB)") has a fixed box as tall as the axis, and its `geometry` bounds are
-     that box, so it "overlaps" every tick label. Use the laid-out text's own extent
-     (`iron_text` layout width and height, placed by align and valign inside the box,
-     then rotated), not the box.
-  3. **Text clipped by its container is not checked yet.** Iron doesn't clip, so this
-     means a text running past its placed part's box. It needs the part's box in page
-     space; the spatial index's group bounds are the content's union, not the box.
-- **Still to check once fixed:**
-  - a script that overlaps two labels gets them reported;
-  - Task 5 turn 2 reports its real collisions and nothing from the plot's own axis
-    title;
-  - the bench smoke.
-- **Not yet recorded** in the roadmap's Status table.
+**Done 2026-12-10, +221 net lines** (budget +250).
+- **`engine_api::layout_report`**, reached as `spatial_query` with `{ in: page, report: [w, h] }`
+  (no new RPC). From the spatial index, `iron_text::measure` and `ClipFrame`, it lists:
+  - `overlappingTexts` / `overlapCount`: texts whose laid-out glyph ink rects (measured by
+    `iron_document::text::measure` + `outline.bounding_box()` with `offset`, mapped by
+    `world_affine` and intersected with ancestor `group_clip`) overlap by a fifth of the
+    smaller or more; fixed-box rotated titles (`|H| (dB)`) and right-aligned ticks no longer
+    give false overlaps;
+  - `clippedTexts` / `clippedCount`: texts whose ink extends more than 2 px past an
+    enclosing `group_clip`, a placed part's (`use`) `size.w`/`size.h` box (when the text
+    intersects that box, so `std:slider`'s external label/readout do not false-positive), or
+    a fixed-size layout group's fixed axis;
+  - `pastEdge`: visible (post-`group_clip`) items running past each side of the view;
+  - `largestEmpty`: the largest empty rectangle on a 32 × 20 grid when ≥ 15% of the view.
+- **Session pages hidden from agent reads** (`agent_api.rs`): `agent_tree`, `agent_find` and
+  `node_dto` skip `is_session()` nodes, so `library` and `timeline` disappear from both
+  `iron.index().compositions` and `layoutReport()` (unit test in `tests/agent_api.rs`).
+- **`code-tools.ts` `layoutReport()`** runs it for each non-empty 2D page after every
+  successful `tx.commit()` at `VIEW` = 1600 × 1000, returning `layout` only for pages with a
+  finding. `code-prompt.ts` documents `clippedTexts`/`clippedCount`.
+- **Checked:**
+  - Live probe: two overlapping labels reported with exact box; a `std:button` and
+    `std:readout` with overflowing text reported in `clippedTexts`; a `std:slider` with
+    label and readout produced no false clips; an out-of-bounds rect reported in `pastEdge`.
+  - Round 2's saved Task 5 turn 2 and Task 1 turn 5: only `main` reported, zero false
+    overlaps from plot axis titles, zero false `pastEdge` from clipped plot grids, and real
+    clipping caught (`"optimum 0.623 mm"` clipped 31 px by the plot area in Task 1,
+    `"top copper..."` overflowing the left column by 11.7 px, and Task 5's slider readouts
+    overflowing their fixed column by 64.1 px).
+  - `iron_document` differential suite (645/645), JS tests (120/120), `smoke.txt` (6/6).
+  - Paid bench smoke not run yet.
 
 ### BL-17: Kernels that size their content
 

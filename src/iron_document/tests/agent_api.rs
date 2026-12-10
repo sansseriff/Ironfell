@@ -121,3 +121,18 @@ fn changes_since_a_version_come_from_the_log() {
     apply(&mut store, Actor::Human, json!([{ "op": "set", "id": a["$s"].to_string(), "props": { "value": 0.4 } }]));
     assert!(store.agent_changes(since).leaves.iter().all(|l| l.leaf != "slider.value"));
 }
+
+#[test]
+fn session_compositions_are_hidden_from_agent_reads() {
+    let (mut store, a) = desk();
+    let sess = store.authored().next_session_ids(1)[0];
+    let mut c = facet::Composition::default();
+    c.dims = Slot::Const(Value::Enum("2d".into()));
+    let mut nm = facet::Name::default();
+    nm.text = Slot::Const(Value::Str("library".into()));
+    store.apply_session(vec![Op::Create { id: sess, ty: TypeId::lookup("composition").unwrap(), parent: None, order: OrderKey::first(), facets: vec![nm.wrap(), c.wrap()] }]).unwrap();
+    let found = store.agent_find(&FindQuery { ty: Some("composition".into()), ..Default::default() }).unwrap();
+    assert_eq!(found.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(), vec![a["$c"].to_string()]);
+    let tree = store.agent_tree(&TreeQuery { depth: Some(0), ..Default::default() }).unwrap();
+    assert!(tree.nodes.iter().all(|n| n.id != sess.to_string()));
+}

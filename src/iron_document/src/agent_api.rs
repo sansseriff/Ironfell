@@ -171,8 +171,9 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
     let doc = store.tree();
     let node = doc.live(id)?;
     let kids = doc.children(id);
-    let derived_count = kids.iter().filter(|c| c.is_expanded()).count();
-    let shown = |c: &&NodeId| include_derived || !c.is_expanded();
+    let session_count = kids.iter().filter(|c| c.is_session()).count();
+    let derived_count = kids.iter().filter(|c| !c.is_session() && c.is_expanded()).count();
+    let shown = |c: &&NodeId| !c.is_session() && (include_derived || !c.is_expanded());
     let mut out = NodeDto {
         id: id.to_string(),
         ty: node.ty.name().to_owned(),
@@ -182,7 +183,7 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
         def: instance_of(doc, id),
         entity: (node.ty.name() == "use").then(|| crate::expand::use_entity(doc, id)).flatten().map(|e| e.to_string()),
         children: go_in.then(|| kids.iter().filter(shown).map(ToString::to_string).collect()),
-        child_count: kids.len() - derived_count,
+        child_count: kids.len() - session_count - derived_count,
         derived_count,
         leaves: BTreeMap::new(),
     };
@@ -230,7 +231,7 @@ impl StoreCore {
                 }
                 vec![id]
             }
-            None => doc.roots().to_vec(),
+            None => doc.roots().iter().copied().filter(|r| !r.is_session()).collect(),
         };
         let limit = q.limit.unwrap_or(LIMIT);
         let (mut nodes, mut total) = (Vec::new(), 0usize);
@@ -245,7 +246,7 @@ impl StoreCore {
             }
             if go_in {
                 let kids = doc.children(id);
-                stack.extend(kids.iter().rev().filter(|c| q.include_derived || !c.is_expanded()).map(|c| (*c, depth + 1)));
+                stack.extend(kids.iter().rev().filter(|c| !c.is_session() && (q.include_derived || !c.is_expanded())).map(|c| (*c, depth + 1)));
             }
         }
         Ok(TreeAnswer { version: self.authored().version().0, truncated: total > nodes.len(), nodes, total })
@@ -274,7 +275,7 @@ impl StoreCore {
         let limit = q.limit.unwrap_or(LIMIT);
         let (mut nodes, mut total) = (Vec::new(), 0usize);
         for id in candidates {
-            if (!q.include_derived && id.is_expanded()) || within == Some(id) || !doc.is_live(id) {
+            if id.is_session() || (!q.include_derived && id.is_expanded()) || within == Some(id) || !doc.is_live(id) {
                 continue;
             }
             if let Some(t) = ty

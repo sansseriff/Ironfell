@@ -1614,24 +1614,71 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
 }
 
 /// What a page's layout gets wrong, from the spatial index (bitter-lesson
-/// `BL-16`), for the agent after each commit: texts that overlap, what runs
-/// past the view's edge, and the largest empty part of the view. The agent
-/// learns of a collision without spotting it in a screenshot.
+/// `BL-16`), for the agent after each commit: texts that overlap, texts
+/// running past their container, what runs past the view's edge, and the
+/// largest empty part of the view.
 fn layout_report(store: &iron_document::Store, scene: &crate::document_bridge::SpatialScene, roots: &[iron_document::NodeId], view: kurbo::Rect) -> serde_json::Value {
+    use iron_document::facet::FacetKind;
+    use kurbo::Shape;
     use serde_json::json;
     let doc = store.tree();
-    let all: Vec<(iron_document::NodeId, kurbo::Rect)> = scene
-        .candidates(roots, None, kurbo::Rect::new(-1e7, -1e7, 1e7, 1e7))
-        .into_iter()
-        .filter_map(|h| Some((h, scene.bounds(h)?.geometry)))
-        .filter(|(_, b)| b.width() > 0.5 && b.height() > 0.5)
-        .collect();
+    let num = |id: iron_document::NodeId, leaf: &str, d: f64| store.resolved(id, leaf.parse().expect("declared")).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d);
+    let word = |id: iron_document::NodeId, leaf: &str| store.resolved(id, leaf.parse().expect("declared")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let world_of = |id: iron_document::NodeId| scene.world_affine(id).unwrap_or_else(|| kurbo::Affine::new(store.world_affine(id).0));
+    let clip_of = |id: iron_document::NodeId| -> Option<kurbo::Rect> {
+        let mut clip: Option<kurbo::Rect> = None;
+        let mut at = doc.parent_of(id);
+        while let Some(anc) = at {
+            if let Some(f) = iron_document::appearance::ClipFrame::read(store, anc) {
+                let r = world_of(anc).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, f.w, f.h));
+                clip = Some(match clip { Some(c) => c.intersect(r), None => r });
+            }
+            at = doc.parent_of(anc);
+        }
+        clip
+    };
+    let text_ink = |id: iron_document::NodeId| -> Option<kurbo::Rect> {
+        if num(id, "appearance.opacity", 1.0) <= 0.01 || num(id, "fill.opacity", 1.0) <= 0.01 {
+            return None;
+        }
+        let m = iron_document::text::measure(store, id);
+        let local = if !m.layout.outline.elements().is_empty() {
+            m.layout.outline.bounding_box() + m.offset
+        } else {
+            let runs = m.layout.run_placements();
+            if runs.is_empty() { return None; }
+            let x0 = runs.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+            let x1 = runs.iter().map(|r| r.x + r.advance).fold(f64::NEG_INFINITY, f64::max);
+            kurbo::Rect::new(x0, 0.0, x1, m.layout.height) + m.offset
+        };
+        let r = world_of(id).transform_rect_bbox(local);
+        (r.width() > 0.5 && r.height() > 0.5).then_some(r)
+    };
     let content = |id: iron_document::NodeId| store.resolved(id, "text.content".parse().expect("declared")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-    let texts: Vec<&(iron_document::NodeId, kurbo::Rect)> = all.iter().filter(|(id, _)| doc.ty_of(*id).is_some_and(|t| t.name() == "text") && !content(*id).trim().is_empty()).collect();
+    let mut all = Vec::new();
+    let mut texts: Vec<(iron_document::NodeId, kurbo::Rect, kurbo::Rect)> = Vec::new();
+    for h in scene.candidates(roots, None, kurbo::Rect::new(-1e7, -1e7, 1e7, 1e7)) {
+        let Some(b) = scene.bounds(h).map(|x| x.geometry) else { continue };
+        let clip = clip_of(h);
+        let is_text = doc.ty_of(h).is_some_and(|t| t.name() == "text");
+        let base = if is_text {
+            if content(h).trim().is_empty() { continue; }
+            let Some(ink) = text_ink(h) else { continue };
+            let vis = match clip { Some(c) => ink.intersect(c), None => ink };
+            texts.push((h, ink, vis));
+            ink
+        } else {
+            b
+        };
+        let vis = match clip { Some(c) => base.intersect(c), None => base };
+        if vis.width() > 0.5 && vis.height() > 0.5 {
+            all.push((h, vis));
+        }
+    }
     let r1 = |x: f64| (x * 10.0).round() / 10.0;
     let rect = |b: kurbo::Rect| json!([r1(b.x0), r1(b.y0), r1(b.x1), r1(b.y1)]);
     // Texts overlapping by a fifth of the smaller or more: a sweep along x.
-    let mut by_x = texts.clone();
+    let mut by_x: Vec<(iron_document::NodeId, kurbo::Rect)> = texts.iter().filter(|(_, _, v)| v.width() > 0.5 && v.height() > 0.5).map(|(id, _, v)| (*id, *v)).collect();
     by_x.sort_by(|a, b| a.1.x0.total_cmp(&b.1.x0));
     let mut overlaps = Vec::new();
     let mut count = 0;
@@ -1645,6 +1692,45 @@ fn layout_report(store: &iron_document::Store, scene: &crate::document_bridge::S
             if overlaps.len() < 12 {
                 overlaps.push(json!({ "texts": [content(*a), content(*b)], "ids": [a.to_string(), b.to_string()], "at": rect(meet) }));
             }
+        }
+    }
+    // Texts running past their container: a clip frame, a placed part's box, or a fixed-size layout group.
+    let mut clipped = Vec::new();
+    let mut clipped_count = 0;
+    for &(id, ink, _) in &texts {
+        let mut at = doc.parent_of(id);
+        while let Some(anc) = at {
+            let ty = doc.ty_of(anc).map_or("", |t| t.name());
+            if ty == "composition" { break; }
+            let bounds = if let Some(f) = iron_document::appearance::ClipFrame::read(store, anc) {
+                Some((world_of(anc).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, f.w, f.h)), true, true, false))
+            } else if ty == "use" && doc.has(anc, FacetKind::Size) {
+                let (w, h) = (num(anc, "size.w", 0.0), num(anc, "size.h", 0.0));
+                (w > 0.5 && h > 0.5).then(|| (world_of(anc).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, w, h)), true, true, true))
+            } else if ty == "group" && doc.has(anc, FacetKind::Layout) {
+                let (fw, fh) = (word(anc, "layout.sizing_w") == "fixed", word(anc, "layout.sizing_h") == "fixed");
+                let (w, h) = (num(anc, "size.w", 0.0), num(anc, "size.h", 0.0));
+                ((fw && w > 0.5) || (fh && h > 0.5)).then(|| (world_of(anc).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, w.max(1.0), h.max(1.0))), fw, fh, false))
+            } else {
+                None
+            };
+            if let Some((cb, chk_x, chk_y, must_meet)) = bounds {
+                let meets = !must_meet || { let m = ink.intersect(cb); m.width() > 0.0 && m.height() > 0.0 };
+                if meets {
+                    let sides = [
+                        (chk_x, "left", cb.x0 - ink.x0), (chk_x, "right", ink.x1 - cb.x1),
+                        (chk_y, "top", cb.y0 - ink.y0), (chk_y, "bottom", ink.y1 - cb.y1),
+                    ];
+                    if let Some((_, side, by)) = sides.into_iter().filter(|(on, _, d)| *on && *d > 2.0).max_by(|a, b| a.2.total_cmp(&b.2)) {
+                        clipped_count += 1;
+                        if clipped.len() < 12 {
+                            clipped.push(json!({ "text": content(id), "id": id.to_string(), "container": anc.to_string(), "side": side, "by": r1(by) }));
+                        }
+                        break;
+                    }
+                }
+            }
+            at = doc.parent_of(anc);
         }
     }
     // Past the view: by side, the furthest reach and a few of what reaches it.
@@ -1701,6 +1787,7 @@ fn layout_report(store: &iron_document::Store, scene: &crate::document_bridge::S
     json!({
         "view": rect(view),
         "overlappingTexts": overlaps, "overlapCount": count,
+        "clippedTexts": clipped, "clippedCount": clipped_count,
         "pastEdge": past,
         "largestEmpty": (share >= 0.15).then(|| json!({ "rect": rect(best.1), "share": (share * 100.0).round() / 100.0 })),
     })

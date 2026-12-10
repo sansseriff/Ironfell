@@ -115,10 +115,11 @@ interface Tx {
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
   reparent(id: NodeRef, parent: NodeRef): void;
   /** Applies everything atomically. Code models touched are run once and reported (status, error, sceneItems, dataKeys).
-   *  layout, per 2D page with a problem: texts that overlap (with where), what runs past the view's 1600 × 1000
-   *  edge, and a large empty part of the view. Fix these before finishing a turn. */
+   *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
+   *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
   commit(label?: string): Promise<{ ok: boolean; errors?: string[]; codeModels?: { id: string; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
+      clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;
 }
 

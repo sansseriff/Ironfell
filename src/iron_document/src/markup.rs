@@ -375,6 +375,33 @@ fn resolve_with(text: &str, names: &Names, strict: bool) -> Result<String, Strin
         let name = &text[start..end];
         let rest = &text[end..];
         if let Some((id, ty)) = names.nodes.get(name) {
+            // `$entity/$spec` or `$entity/#spec` -> expanded port NodeId (`BL-20`).
+            if let Some(after_slash) = rest.strip_prefix('/') {
+                if let Some(after_d) = after_slash.strip_prefix('$') {
+                    let n2 = word(after_d);
+                    if n2 > 0 && let Some((id2, _)) = names.nodes.get(&after_d[..n2]) && let Some(exp) = NodeId::expanded(*id, *id2) {
+                        out.push_str(&exp.to_string());
+                        i = end + 2 + n2;
+                        continue;
+                    }
+                } else if after_slash.starts_with('#') {
+                    let n2 = 1 + after_slash[1..].find(|c: char| !(c.is_alphanumeric() || c == '/' || c == '~')).unwrap_or(after_slash.len() - 1);
+                    if let Ok(id2) = after_slash[..n2].parse::<NodeId>() && let Some(exp) = NodeId::expanded(*id, id2) {
+                        out.push_str(&exp.to_string());
+                        i = end + 1 + n2;
+                        continue;
+                    }
+                }
+            }
+            // `$entity.port`: single-dot port lookup on an existing entity.
+            if ty.name() == "entity" && let (Some(doc), Some(after_dot)) = (names.doc, rest.strip_prefix('.')) {
+                let n = word(after_dot);
+                if n > 0 && !after_dot[n..].starts_with('.') && let Some(port) = instance_port(doc, *id, &after_dot[..n]) {
+                    out.push_str(&format!("{port}.port.signal"));
+                    i = end + 1 + n;
+                    continue;
+                }
+            }
             out.push_str(&id.to_string());
             // `$x.node`: the node itself, a reference (a button's target).
             if let Some(after) = rest.strip_prefix(".node")

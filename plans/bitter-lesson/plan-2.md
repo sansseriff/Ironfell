@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-19`
-done 2026-12-10; next `BL-20`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-20`
+done 2026-12-10; next `BL-21`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -345,6 +345,14 @@ Task 5 is the test: a stage and a cascade defined once, a second cascade with on
 overridden.
 
 **Budget:** +500 lines.
+
+**Done 2026-12-10, +492 net production lines** (+87 test lines, budget +500).
+- **Component slots (`facet.rs`, `registry.rs`, `template.rs`, `views.rs`, `tree.rs`, `agent_api.rs`, `compose.rs`, `edit.rs`):** added `Slot` (`slot.name`, default `"default"`) facet; `Template` indexes slot groups in picture templates; `VirtualViews`/`Tree` project authored non-override children of a `use` into the matching derived slot group (inheriting its world transform, clipping and Taffy layout reactively), while `agent_tree` (`includeDerived: false`) and write-once/sibling-ordering checks still see them under the `use`. Same-transaction child creation and placement under a newly placed `use` are supported (`edit.rs`, `compose.rs`).
+- **`tx.defineComponent` and per-instance overrides (`code-tools.ts`, `code-prompt.ts`, `edit.rs`, `markup.rs`, `expand.rs`, `expand_oracle.rs`, `layout.rs`, `engine_api.rs`):** `code_model` allowed in definition bodies (with body `code_model` sizing in `layout::kernel_size` and derived kernel settling in `engine_api::settled`); `tx.defineComponent(name, { width, height, inputs, outputs, kernel, slots, build })` creates reusable document definitions with typed ports, optional JS kernel, child parts, and slots; `tx.place` accepts definitions by `Ref` or name and takes `overrides: { childPart: { port: value } }` (and `tx.override(part, childPart, props)` patches or creates per-instance `<override>` nodes via `op: "override"`).
+- **Checked:**
+  - `library::component_slots_project_authored_children_into_template_layout` and `library::cascade_of_stages_defined_once_and_overridden_per_instance` (Task 5 pattern: `Stage` + `Cascade` defined once, placed twice, `s2.R` overridden on `Cascade B` only, plus undo).
+  - Live browser probe: `Stage`, `Cascade`, `Cascade A` (`318.31 Hz`), `Cascade B` (`238.73 Hz` with `s2.R = 2000`), and slotted `Card` stacking two `std:readout`s — all 6 derived kernels settled in one `tx.commit()` with 0 overlaps and 0 clips.
+  - `iron_document` differential suite (650/650), JS tests (121/121), `smoke.txt` (6/6).
 
 ### BL-21: Parts the agent can read and extend
 

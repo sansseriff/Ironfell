@@ -156,6 +156,8 @@ pub(crate) struct Template {
     refs: HashMap<NodeId, Ref>,
     /// A collection's items are ordered after this key.
     pub(crate) after: OrderKey,
+    /// Slot groups declared inside a picture template (`slot.name` -> node index, `BL-20`).
+    pub(crate) slots: BTreeMap<String, usize>,
     /// Monotonic revision assigned when compiled into [`TemplateCache`], tying
     /// sub-templates to their exact outer template instance.
     pub(crate) rev: u64,
@@ -269,9 +271,15 @@ impl Template {
         let mut rel_nodes = Vec::new();
         let mut rewrite_nodes = Vec::new();
         let mut target_index: HashMap<NodeId, Vec<usize>> = HashMap::new();
+        let mut slots: BTreeMap<String, usize> = BTreeMap::new();
+        let is_picture = matches!(source, Source::Picture(_));
         for (i, n) in nodes.iter_mut().enumerate() {
             local_index.insert(n.local, i);
             target_index.entry(n.target).or_default().push(i);
+            if is_picture && n.ty.name() == "group" && let Some(Facet::Slot(s)) = n.facet(FacetKind::Slot) {
+                let name = s.name.constant().and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("default");
+                slots.entry(name.to_owned()).or_insert(i);
+            }
             n.facet_rewrites.clear();
             n.facet_rewrites.reserve(n.facets.len());
             let mut node_has_rewrite = n.arg.is_some();
@@ -340,6 +348,7 @@ impl Template {
             rels,
             refs,
             after,
+            slots,
             rev: 0,
         }
     }
@@ -354,7 +363,7 @@ impl Template {
             let Some(node) = doc.live(child).filter(|_| !child.is_session()) else { continue };
             let ty = match node.ty.name() {
                 "port_spec" => port,
-                "equation" | "entity" | "connection" | "channel" | "machine" | "let" | "trace" | "accumulate" | "query" => node.ty,
+                "equation" | "entity" | "connection" | "channel" | "machine" | "let" | "trace" | "accumulate" | "query" | "code_model" => node.ty,
                 _ => continue,
             };
             let mut t = TNode::new(child, def, ty, node.order.clone(), doc.facets_of(child).cloned().collect());

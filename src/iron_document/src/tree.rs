@@ -781,7 +781,14 @@ impl<'a> Tree<'a> {
         if id.is_expanded() {
             self.views.and_then(|v| v.parent_of(id))
         } else {
-            self.doc.node(id).and_then(|n| n.parent)
+            let raw = self.doc.node(id).and_then(|n| n.parent);
+            if let Some(views) = self.views
+                && let Some(slot) = views.slot_target(self.doc, id)
+            {
+                self.note(crate::structure::Key::Facet(id, FacetKind::Slot));
+                return Some(slot);
+            }
+            raw
         }
     }
 
@@ -811,7 +818,14 @@ impl<'a> Tree<'a> {
         if id.is_expanded() {
             self.views.and_then(|v| v.node(id)).map(Cow::Owned)
         } else {
-            self.doc.node(id).map(Cow::Borrowed)
+            let n = self.doc.node(id)?;
+            if let Some(slot) = self.views.and_then(|v| v.slot_target(self.doc, id)) {
+                self.note(crate::structure::Key::Facet(id, FacetKind::Slot));
+                let mut owned = n.clone();
+                owned.parent = Some(slot);
+                return Some(Cow::Owned(owned));
+            }
+            Some(Cow::Borrowed(n))
         }
     }
 
@@ -820,7 +834,14 @@ impl<'a> Tree<'a> {
         if id.is_expanded() {
             self.views.and_then(|v| v.node(id)).map(Cow::Owned)
         } else {
-            self.doc.live(id).map(Cow::Borrowed)
+            let n = self.doc.live(id)?;
+            if let Some(slot) = self.views.and_then(|v| v.slot_target(self.doc, id)) {
+                self.note(crate::structure::Key::Facet(id, FacetKind::Slot));
+                let mut owned = n.clone();
+                owned.parent = Some(slot);
+                return Some(Cow::Owned(owned));
+            }
+            Some(Cow::Borrowed(n))
         }
     }
 
@@ -919,7 +940,15 @@ impl<'a> Tree<'a> {
     pub fn children(self, id: NodeId) -> Cow<'a, [NodeId]> {
         self.note(crate::structure::Key::Children(id));
         if id.is_expanded() {
-            let derived = self.views.map(|v| v.derived_children(id)).unwrap_or_default();
+            let Some(views) = self.views else { return Cow::Owned(Vec::new()) };
+            let mut derived = views.derived_children(id);
+            if let Some((owner, _)) = views.slot_info(id) {
+                self.note(crate::structure::Key::Children(owner));
+                for &c in self.doc.children(owner) {
+                    self.note(crate::structure::Key::Facet(c, FacetKind::Slot));
+                }
+                derived.extend(views.slotted_children(self.doc, id));
+            }
             return Cow::Owned(derived);
         }
         let mine = self.doc.children(id);
@@ -931,6 +960,11 @@ impl<'a> Tree<'a> {
         if mine.is_empty() {
             return Cow::Owned(derived);
         }
+        // Authored children projected into a derived slot live under that slot group, not directly under `use`.
+        let unslotted: Vec<NodeId> = mine.iter().copied().filter(|&c| views.slot_target(self.doc, c).is_none()).collect();
+        if unslotted.is_empty() {
+            return Cow::Owned(derived);
+        }
         let key = |n: &NodeId| {
             let ord = if n.is_expanded() {
                 views.order_of(*n).expect("derived child exists")
@@ -939,8 +973,8 @@ impl<'a> Tree<'a> {
             };
             (ord, *n)
         };
-        let mut out = Vec::with_capacity(mine.len() + derived.len());
-        let (mut a, mut b) = (mine.iter().peekable(), derived.iter().peekable());
+        let mut out = Vec::with_capacity(unslotted.len() + derived.len());
+        let (mut a, mut b) = (unslotted.iter().peekable(), derived.iter().peekable());
         while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
             if key(x) <= key(y) {
                 out.push(**x);

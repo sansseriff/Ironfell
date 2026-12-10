@@ -83,8 +83,18 @@ type Padding = number | [number, number] | [number, number, number, number];
 type Align = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'stretch';
 type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-between';
 // Per-element CSS/SVG properties (no cascade; kebab-case spellings like 'font-size' and 'align-items' work too).
-interface LayoutItem { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string }
+interface LayoutItem { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string; slot?: string }
 interface BoxOpts extends LayoutItem { x?: number; y?: number; width?: number; height?: number; name?: string }
+interface ComponentSpec {
+  width?: number; height?: number;
+  inputs?: Record<string, { type?: string; default: unknown } | number | string | boolean>;
+  outputs?: Record<string, string>;
+  kernel?: string;                // JS kernel: function run(inputs, ui) { return { data, scene?, size? } }; output ports bind to data[name]
+  slots?: string[];               // named slot groups ('default', 'header'…) that receive authored children of each placed instance
+  build?: (c: { in(name: string): Out; size: { width: Out; height: Out }; stack: any; grid: any; slot(parentOrName?: Ref | string, name?: string): Ref;
+    node(parent: Ref, type: string, props?: Record<string, unknown>): Ref; place(def: string | Ref, parent: Ref, o?: BoxOpts & { inputs?: Record<string, unknown> }): Ref;
+    kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref; output(name: string, value: Out): void }) => void;
+}
 
 interface Tx {
   // Creation is write-once: create*, place and createNode with the name a node in the same parent already
@@ -95,11 +105,14 @@ interface Tx {
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
-  /** Place a library part (std:slider, std:field, std:button, std:clock, std:plot…; iron.library.describe(def) gives its inputs).
+  /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
+  defineComponent(name: string, spec: ComponentSpec): Ref;
+  /** Place a library or defined component (std:slider, std:plot, or a Ref/name from defineComponent).
    *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
-   *  An input is a constant, an array or object (list, record), a node (a button's target), or another
-   *  node's live value: model.out('x'), placed.out('value'). Returns a Ref whose .out(port) reads its outputs. */
-  place(def: string, parent: NodeRef, o?: BoxOpts & { inputs?: Record<string, unknown> }): Ref;
+   *  overrides: per-instance overrides of a child part's port, e.g. { s2: { R: 2200 } }. Returns a Ref whose .out(port) reads its outputs. */
+  place(def: string | Ref, parent: NodeRef, o?: BoxOpts & { inputs?: Record<string, unknown>; overrides?: Record<string, Record<string, unknown>> }): Ref;
+  /** Override a child part's input port (or template leaf) on one placed instance without touching the definition or other instances. */
+  override(of: NodeRef, part: string, props: Record<string, unknown>): void;
   /** Lay parts out with flexbox (row or column) or CSS grid: children are placed in order, `gap` apart,
    *  ignoring their x, y. Give a container `width` and a child `flexGrow: 1` to share the room left; nest freely. */
   stack(parent: NodeRef, o?: BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;

@@ -1859,12 +1859,33 @@ pub fn query_lags(app: &mut WorkerApp) -> String {
 }
 
 pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
-    let ids: Vec<(String, iron_document::NodeId)> = nodes.into_iter().filter_map(|n| n.parse().ok().map(|id| (n, id))).collect();
+    let raw_ids: Vec<iron_document::NodeId> = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
-    store.0.pull_nodes(&ids.iter().map(|(_, id)| *id).collect::<Vec<_>>());
+    store.0.pull_nodes(&raw_ids);
+    // Expand placed component `use` ids to every derived `code_model` inside their picture or entity (`BL-20`).
+    let mut ids: Vec<iron_document::NodeId> = Vec::new();
+    {
+        let doc = store.0.tree();
+        for id in raw_ids {
+            if doc.ty_of(id).is_some_and(|t| t.name() == "use") {
+                for d in doc.descendants(id) {
+                    if doc.ty_of(d).is_some_and(|t| t.name() == "code_model") && !ids.contains(&d) { ids.push(d); }
+                }
+                if let Some(e) = iron_document::expand::use_entity(doc, id) {
+                    for d in doc.descendants(e) {
+                        if doc.ty_of(d).is_some_and(|t| t.name() == "code_model") && !ids.contains(&d) { ids.push(d); }
+                    }
+                }
+            } else if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    store.0.pull_nodes(&ids);
     let leaf = |id, path: &str| path.parse::<iron_document::LeafPath>().ok().and_then(|p| store.0.resolved(id, p)).map_or(serde_json::Value::Null, |v| iron_document::query::to_plain(&v));
     let mut done = true;
-    let models: Vec<serde_json::Value> = ids.iter().map(|(n, id)| {
+    let models: Vec<serde_json::Value> = ids.iter().map(|id| {
+        let n = id.to_string();
         let status = leaf(*id, "query.status");
         let value = leaf(*id, "query.value");
         let error = leaf(*id, "query.error");

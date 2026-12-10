@@ -138,7 +138,7 @@ pub(crate) fn is_body(doc: Tree<'_>, def: NodeId, node: NodeId) -> bool {
         n.parent == Some(def)
             && matches!(
                 n.ty.name(),
-                "port_spec" | "equation" | "entity" | "connection" | "channel" | "machine" | "let" | "trace" | "accumulate" | "query"
+                "port_spec" | "equation" | "entity" | "connection" | "channel" | "machine" | "let" | "trace" | "accumulate" | "query" | "code_model"
             )
     })
 }

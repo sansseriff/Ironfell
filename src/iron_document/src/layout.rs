@@ -192,7 +192,12 @@ fn kernel_size(store: &dyn Reads, id: NodeId) -> Option<[f64; 2]> {
             if !is_scene { return None; }
             expr.deps().into_iter().map(|l| l.node).find(|&n| doc.live(n).is_some_and(|x| x.ty.name() == "code_model"))?
         }
-        "use" => doc.children(id).iter().copied().find(|&c| doc.live(c).is_some_and(|x| x.ty.name() == "code_model"))?,
+        "use" => doc
+            .children(id)
+            .iter()
+            .copied()
+            .find(|&c| doc.live(c).is_some_and(|x| x.ty.name() == "code_model"))
+            .or_else(|| crate::expand::use_entity(doc, id).and_then(|e| doc.children(e).iter().copied().find(|&c| doc.live(c).is_some_and(|x| x.ty.name() == "code_model"))))?,
         _ => return None,
     };
     let val = store.resolved(model, path("query.value"))?;

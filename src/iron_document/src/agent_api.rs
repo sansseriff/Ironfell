@@ -171,19 +171,31 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
     let doc = store.tree();
     let node = doc.live(id)?;
     let kids = doc.children(id);
-    let session_count = kids.iter().filter(|c| c.is_session()).count();
+    let authored_kids = if id.is_expanded() { &[][..] } else { doc.authored_children(id) };
+    let session_count = authored_kids.iter().filter(|c| c.is_session()).count();
     let derived_count = kids.iter().filter(|c| !c.is_session() && c.is_expanded()).count();
-    let shown = |c: &&NodeId| !c.is_session() && (include_derived || !c.is_expanded());
+    let parent = if !include_derived && !id.is_expanded() {
+        store.authored().live(id).and_then(|n| n.parent)
+    } else {
+        doc.parent_of(id)
+    };
+    let shown_children = || {
+        if include_derived {
+            kids.iter().filter(|c| !c.is_session()).map(ToString::to_string).collect()
+        } else {
+            authored_kids.iter().filter(|c| !c.is_session()).map(ToString::to_string).collect()
+        }
+    };
     let mut out = NodeDto {
         id: id.to_string(),
         ty: node.ty.name().to_owned(),
         name: name(doc, id),
-        parent: doc.parent_of(id).map(|p| p.to_string()),
+        parent: parent.map(|p| p.to_string()),
         page: page_of(doc, id).map(|p| p.to_string()),
         def: instance_of(doc, id),
         entity: (node.ty.name() == "use").then(|| crate::expand::use_entity(doc, id)).flatten().map(|e| e.to_string()),
-        children: go_in.then(|| kids.iter().filter(shown).map(ToString::to_string).collect()),
-        child_count: kids.len() - session_count - derived_count,
+        children: go_in.then(shown_children),
+        child_count: authored_kids.len() - session_count,
         derived_count,
         leaves: BTreeMap::new(),
     };
@@ -245,8 +257,13 @@ impl StoreCore {
                 nodes.push(dto);
             }
             if go_in {
-                let kids = doc.children(id);
-                stack.extend(kids.iter().rev().filter(|c| !c.is_session() && (q.include_derived || !c.is_expanded())).map(|c| (*c, depth + 1)));
+                if q.include_derived {
+                    let kids = doc.children(id);
+                    stack.extend(kids.iter().rev().filter(|c| !c.is_session()).map(|c| (*c, depth + 1)));
+                } else {
+                    let kids = doc.authored_children(id);
+                    stack.extend(kids.iter().rev().filter(|c| !c.is_session()).map(|c| (*c, depth + 1)));
+                }
             }
         }
         Ok(TreeAnswer { version: self.authored().version().0, truncated: total > nodes.len(), nodes, total })

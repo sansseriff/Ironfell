@@ -268,3 +268,90 @@ fn annotation_parts_place_and_draw() {
     assert_eq!(texts(a["$k"]), ["focus"]);
     assert_eq!(texts(a["$b"]), ["tolerance"]);
 }
+
+/// Component slots (`BL-20`): authored children of a placed `use` project into
+/// matching template slot groups (default and named), inheriting their transform
+/// and Taffy layout, while `agent_tree` still reports them under the `use`.
+#[test]
+fn component_slots_project_authored_children_into_template_layout() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "create", "type": "library", "id": "$lib", "props": { "name": "library" } },
+        { "op": "create", "type": "definition", "in": "$lib", "id": "$card", "props": { "name": "Card" }, "children": [
+            { "type": "template", "id": "$t", "props": { "notation": "free" }, "children": [
+                { "type": "group", "id": "$hdr", "props": { "name": "header", "x": 12, "y": 8, "slot.name": "header" } },
+                { "type": "group", "id": "$body", "props": { "name": "body", "x": 12, "y": 40, "layout.mode": "stack_y", "layout.gap": 10, "slot.name": "default" } },
+            ] },
+        ] },
+        { "op": "place", "def": "$card", "in": c.to_string(), "id": "$u", "props": { "name": "card", "x": 100, "y": 50 } },
+        { "op": "create", "type": "rect", "in": "$u", "id": "$h", "props": { "name": "badge", "x": 0, "y": 0, "w": 80, "h": 20, "slot.name": "header" } },
+        { "op": "create", "type": "rect", "in": "$u", "id": "$r1", "props": { "name": "first", "x": 0, "y": 0, "w": 60, "h": 30 } },
+        { "op": "create", "type": "rect", "in": "$u", "id": "$r2", "props": { "name": "second", "x": 0, "y": 0, "w": 60, "h": 25 } },
+    ]));
+    let (u, h, r1, r2) = (a["$u"], a["$h"], a["$r1"], a["$r2"]);
+    let read = |l: Leaf| store.resolved(l.node, l.path);
+    // Projected into header (100+12, 50+8) and body stack (100+12, 50+40 + 0 / + 30 + 10).
+    let at = |n: NodeId| geom::world_affine(store.tree(), &read, n).apply([0.0, 0.0]);
+    assert_eq!(at(h), [112.0, 58.0]);
+    assert_eq!(at(r1), [112.0, 90.0]);
+    assert_eq!(at(r2), [112.0, 130.0]);
+    // Authored agent_tree still reports children directly under the placed use.
+    let tree = store.agent_tree(&agent_api::TreeQuery { scope: Some(u.to_string()), depth: Some(1), ..Default::default() }).unwrap();
+    assert_eq!(tree.nodes[0].child_count, 3);
+    assert_eq!(tree.nodes[1].parent.as_deref(), Some(u.to_string().as_str()));
+    // Moving `r2` into the `header` slot updates its world position reactively.
+    apply(&mut store, json!([{ "op": "set", "id": r2.to_string(), "props": { "slot.name": "header" } }]));
+    assert_eq!(geom::world_affine(store.tree(), &|l: Leaf| store.resolved(l.node, l.path), r2).apply([0.0, 0.0]), [112.0, 58.0]);
+}
+
+/// Task 5 pattern (`BL-20`): `Stage` (with a JS kernel) and `Cascade` (composing
+/// two stages) defined once, placed twice, with one stage's input port overridden
+/// in the second cascade only; undo restores parity.
+#[test]
+fn cascade_of_stages_defined_once_and_overridden_per_instance() {
+    let (mut store, c) = page();
+    let stage_js = "function run({ R, C }) { return { data: { fc: 1 / (2 * Math.PI * R * C) }, scene: [] }; }";
+    let sum_js = "function run({ a, b }) { return { data: { total: a + b }, scene: [] }; }";
+    let a = apply(&mut store, json!([
+        { "op": "create", "type": "library", "id": "$lib", "props": { "name": "library" } },
+        { "op": "create", "type": "definition", "in": "$lib", "id": "$Stage", "props": { "name": "Stage" }, "children": [
+            { "type": "port_spec", "id": "$R", "props": { "name": "R", "kind": "value", "dir": "in", "datatype": "number", "signal": 1000 } },
+            { "type": "port_spec", "id": "$C", "props": { "name": "C", "kind": "value", "dir": "in", "datatype": "number", "signal": 1e-6 } },
+            { "type": "code_model", "id": "$sk", "props": { "name": "kernel", "model": "code:js", "debounce": 0, "source": stage_js, "initial": { "bind": "record(data: record())" }, "input": { "bind": "record(R: $R, C: $C)" } } },
+            { "type": "port_spec", "id": "$fc", "props": { "name": "fc", "kind": "value", "dir": "out", "datatype": "number", "signal": { "bind": "get(get($sk, 'data', record()), 'fc', 0)" } } },
+            { "type": "template", "props": { "notation": "free" }, "children": [{ "type": "rect", "props": { "name": "box", "x": 0, "y": 0, "w": 80, "h": 40 } }] },
+        ] },
+        { "op": "create", "type": "definition", "in": "$lib", "id": "$Cascade", "props": { "name": "Cascade" }, "children": [
+            { "type": "port_spec", "id": "$cR", "props": { "name": "R", "kind": "value", "dir": "in", "datatype": "number", "signal": 1000 } },
+            { "type": "entity", "id": "$s1", "props": { "name": "s1", "instance.def": "$Stage", "instance.mode": "linked", "args.R": { "bind": "$cR" }, "args.C": 1e-6 } },
+            { "type": "entity", "id": "$s2", "props": { "name": "s2", "instance.def": "$Stage", "instance.mode": "linked", "args.R": { "bind": "$cR" }, "args.C": 1e-6 } },
+            { "type": "code_model", "id": "$ck", "props": { "name": "sum", "model": "code:js", "debounce": 0, "source": sum_js, "initial": { "bind": "record(data: record())" }, "input": { "bind": "record(a: $s1/$fc.port.signal, b: $s2/$fc.port.signal)" } } },
+            { "type": "port_spec", "id": "$tot", "props": { "name": "total", "kind": "value", "dir": "out", "datatype": "number", "signal": { "bind": "get(get($ck, 'data', record()), 'total', 0)" } } },
+            { "type": "template", "props": { "notation": "free" }, "children": [
+                { "type": "use", "id": "$u1", "props": { "name": "s1", "notation": "free", "x": 0, "y": 0 } },
+                { "type": "use", "id": "$u2", "props": { "name": "s2", "notation": "free", "x": 90, "y": 0 } },
+            ] },
+        ] },
+        { "op": "link", "from": "$u1", "to": "$s1", "rel": "figures" },
+        { "op": "link", "from": "$u2", "to": "$s2", "rel": "figures" },
+        { "op": "place", "def": "Cascade", "in": c.to_string(), "id": "$casA", "props": { "name": "Cascade A", "x": 0, "y": 0, "R": 1000 } },
+        { "op": "place", "def": "Cascade", "in": c.to_string(), "id": "$casB", "props": { "name": "Cascade B", "x": 0, "y": 80, "R": 1000 } },
+        { "op": "override", "of": "$casB", "part": "s2", "props": { "R": 2000 } },
+    ]));
+    crate::kernels::settle(&mut store);
+    let out_of = |store: &Store, u: NodeId| {
+        let e = expand::use_entity(store.tree(), u).unwrap();
+        let port = NodeId::expanded(e, a["$tot"]).unwrap();
+        store.resolved(port, "port.signal".parse().unwrap()).and_then(|v| v.as_f64()).unwrap()
+    };
+    let fc1 = 1.0 / (2.0 * std::f64::consts::PI * 1000.0 * 1e-6);
+    assert!((out_of(&store, a["$casA"]) - 2.0 * fc1).abs() < 1e-6, "Cascade A: two 1 kΩ stages");
+    assert!((out_of(&store, a["$casB"]) - 1.5 * fc1).abs() < 1e-6, "Cascade B: s2 overridden to 2 kΩ");
+    // Updating the override in a separate transaction and undoing it restores 1.5 * fc1.
+    apply(&mut store, json!([{ "op": "override", "of": a["$casB"].to_string(), "part": "s2", "props": { "R": 4000 } }]));
+    crate::kernels::settle(&mut store);
+    assert!((out_of(&store, a["$casB"]) - 1.25 * fc1).abs() < 1e-6);
+    let _ = store.undo(0).unwrap();
+    crate::kernels::settle(&mut store);
+    assert!((out_of(&store, a["$casB"]) - 1.5 * fc1).abs() < 1e-6);
+}

@@ -205,7 +205,7 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
     let doc = store.tree();
     let parent = {
         let raw = el.need("in")?;
-        if raw.starts_with('#') { node(doc, raw, aliases, |_| None, "node")? } else { crate::parts::sheet_named(doc, raw)? }
+        if raw.starts_with('#') || raw.starts_with('$') { node(doc, raw, aliases, |n| Some(n.picture), "picture")? } else { crate::parts::sheet_named(doc, raw)? }
     };
     let comp = composition::composition_of(doc, parent).ok_or_else(|| format!("{parent} is not in a composition"))?;
     if composition::dims(doc, comp) == Some(Dims::Three) {
@@ -266,7 +266,15 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
                 }
             }
         } else {
-            let d = node(doc, raw, aliases, |n| Some(n.definition), "definition")?;
+            let d = if !raw.starts_with('#') && !raw.starts_with('$') {
+                let def_ty = ty("definition");
+                let tree = Tree::authored_only(&scratch);
+                tree.nodes_of_type(def_ty)
+                    .find(|&id| !id.is_session() && name_of(tree, id).as_deref() == Some(raw))
+                    .ok_or_else(|| format!("no component {raw:?}; iron.library.list() names them"))?
+            } else {
+                node(doc, raw, aliases, |n| Some(n.definition), "definition")?
+            };
             if doc.live(d).is_none_or(|n| n.ty.name() != "definition") {
                 return Err(format!("{raw} is not a definition"));
             }
@@ -360,6 +368,13 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
     if has_item && let Some(Op::Create { facets, .. }) = inst.iter_mut().find(|op| matches!(op, Op::Create { id, .. } if *id == picture)) {
         facets.push(item);
     }
+    if let Some(slot_name) = el.attr("slot.name")
+        && let Some(Op::Create { facets, .. }) = inst.iter_mut().find(|op| matches!(op, Op::Create { id, .. } if *id == picture))
+    {
+        let mut s = FacetKind::Slot.default_facet();
+        s.set("name", Slot::Const(Value::Str(slot_name.to_owned()))).map_err(|e| format!("slot.name={slot_name:?}: {e}"))?;
+        facets.push(s);
+    }
     // Nothing reads the scratch after this, and the plan's own apply checks
     // these ops: added, not applied to a copy of the document (`EN-9`).
     ops.extend(inst);
@@ -368,7 +383,7 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
     let inputs = definition::inputs_of(Tree::authored_only(&scratch), def)?;
     let mut sets = Vec::new();
     for (k, v) in &el.attrs {
-        if PLACE_ATTRS.contains(&k.as_str()) || k.starts_with("layout_item.") || (matches!(k.as_str(), "w" | "h") && !input_names.contains(&k.as_str())) {
+        if PLACE_ATTRS.contains(&k.as_str()) || k.starts_with("layout_item.") || k == "slot.name" || (matches!(k.as_str(), "w" | "h") && !input_names.contains(&k.as_str())) {
             continue;
         }
         let name = k.strip_prefix("args.").unwrap_or(k);

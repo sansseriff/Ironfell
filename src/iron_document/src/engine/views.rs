@@ -448,6 +448,35 @@ impl VirtualViews {
         out.into_iter().map(|(_, n)| n).collect()
     }
 
+    fn wanted_slot(authored: &crate::document::Document, id: NodeId) -> &str {
+        authored.facet(id, FacetKind::Slot).and_then(|f| match f {
+            Facet::Slot(s) => s.name.constant().and_then(|v| v.as_str()).filter(|s| !s.is_empty()),
+            _ => None,
+        }).unwrap_or("default")
+    }
+
+    /// The derived slot group `child` (an authored child of a `use`) projects into (`BL-20`).
+    pub(crate) fn slot_target(&self, authored: &crate::document::Document, child: NodeId) -> Option<NodeId> {
+        let node = (!child.is_expanded()).then(|| authored.live(child)).flatten().filter(|n| n.ty.name() != "override")?;
+        let owner = node.parent.filter(|&p| authored.live(p).is_some_and(|n| n.ty.name() == "use"))?;
+        let view = self.views.get(&owner).filter(|v| !v.template.slots.is_empty())?;
+        let &idx = view.template.slots.get(Self::wanted_slot(authored, child))?;
+        (idx < view.limit).then(|| view.node_id(idx))
+    }
+
+    /// If `slot_node` is a derived slot group, returns `(owner_use, slot_name)`.
+    pub(crate) fn slot_info(&self, slot_node: NodeId) -> Option<(NodeId, &str)> {
+        let (owner, local) = slot_node.expanded_parts()?;
+        let view = self.views.get(&owner).filter(|v| !v.template.slots.is_empty())?;
+        view.template.slots.iter().find_map(|(n, &i)| (i < view.limit && view.template.nodes[i].local == local).then_some((owner, n.as_str())))
+    }
+
+    /// Authored children of `owner` projected into derived slot group `slot_node`.
+    pub(crate) fn slotted_children(&self, authored: &crate::document::Document, slot_node: NodeId) -> Vec<NodeId> {
+        let Some((owner, name)) = self.slot_info(slot_node) else { return Vec::new() };
+        authored.children(owner).iter().copied().filter(|&c| authored.live(c).is_some_and(|n| n.ty.name() != "override") && Self::wanted_slot(authored, c) == name).collect()
+    }
+
     /// Every bound slot on live virtual nodes of `kind`, sorted by `NodeId`.
     pub(crate) fn bound_slots_of(&self, kind: FacetKind) -> Vec<(Leaf, &std::sync::Arc<Expr>)> {
         let mut out = Vec::new();

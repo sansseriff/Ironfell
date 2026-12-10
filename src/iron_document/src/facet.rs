@@ -323,6 +323,14 @@ facets! {
         span_y: Number = Value::Number(1.0),
     }
 
+    /// Component slot (bitter-lesson `BL-20`): on a `group` inside a
+    /// component's template, declares a named slot (default `"default"`) that
+    /// receives authored children of each placed `use`; on an authored child
+    /// of a `use`, chooses which slot receives it (default `"default"`).
+    Slot / "slot" => SlotFacet {
+        name: Str = Value::Str("default".to_owned()),
+    }
+
     /// A table (plans/specs/layout-and-tables.md §3): its cells are its
     /// `text` children in reading order, flowing into `columns` (one track
     /// per column, as `layout.columns`: `auto`, a length, `1fr`); a cell's

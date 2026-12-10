@@ -61,7 +61,7 @@ pub use math_edit::{MathPath, valid_key as valid_math_part_key};
 
 /// The verbs; any other top-level element is a node.
 pub const VERBS: &[&str] = &[
-    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap", "promote",
+    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "set-override", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap", "promote",
 ];
 
 /// The verbs that only write ops, which may be planned together.
@@ -199,12 +199,16 @@ fn existing_names(store: &StoreCore, list: &[serde_json::Value]) -> Vec<VerbErro
             None => None,
         };
         let siblings: Vec<NodeId> = match parent {
-            Some(p) => doc.children(p).to_vec(),
+            Some(p) => doc.authored_children(p).to_vec(),
             None => doc.roots().to_vec(),
         };
         let same = |c: NodeId| match text("op") {
             Some("create") => doc.ty_of(c).is_some_and(|t| Some(t.name()) == text("type")),
-            Some("place") => doc.ty_of(c).is_some_and(|t| t.name() == "use") && crate::agent_api::instance_of(doc, c).as_deref() == text("def"),
+            Some("place") => doc.ty_of(c).is_some_and(|t| t.name() == "use") && {
+                let got = crate::agent_api::instance_of(doc, c);
+                let want = text("def");
+                got.as_deref() == want || got.and_then(|g| g.parse::<NodeId>().ok()).and_then(name_of).as_deref() == want
+            },
             _ => false,
         };
         if let Some(&found) = siblings.iter().find(|&&c| !c.is_expanded() && name_of(c).as_deref() == Some(name) && same(c)) {
@@ -233,7 +237,8 @@ fn intent(v: &serde_json::Value, top: bool) -> Result<El, String> {
         "reparent" => (op.to_owned(), &["id", "in", "after", "first"]),
         "place" => (op.to_owned(), &["def", "in", "id"]),
         "link" => (op.to_owned(), &["from", "to", "rel"]),
-        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link")),
+        "override" => ("set-override".to_owned(), &["of", "part"]),
+        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override")),
     };
     let mut attrs = Vec::new();
     for k in keys {
@@ -471,7 +476,7 @@ impl Planner<'_, '_> {
     fn keys(&self, parent: Option<NodeId>, after: Option<&str>, first: bool, count: usize, planned: &[(NodeId, OrderKey)], gone: &[NodeId]) -> Result<Vec<OrderKey>, String> {
         let doc = self.scratch.tree();
         let siblings: Vec<NodeId> = match parent {
-            Some(p) if doc.live(p).is_some() => doc.children(p).to_vec(),
+            Some(p) if doc.live(p).is_some() => doc.authored_children(p).to_vec(),
             Some(_) => Vec::new(),
             None => doc.roots().to_vec(),
         };
@@ -504,7 +509,7 @@ impl Planner<'_, '_> {
         let doc = self.scratch.tree();
         let keys: Vec<OrderKey> = ids.iter().filter_map(|&id| doc.live(id)).map(|n| n.order.clone()).collect();
         let Some(start) = keys.iter().min().cloned() else { return Ok(Vec::new()) };
-        let others: Vec<OrderKey> = doc.children(parent).iter().filter(|c| !c.is_expanded() && !ids.contains(c)).filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).collect();
+        let others: Vec<OrderKey> = doc.authored_children(parent).iter().filter(|c| !ids.contains(c)).filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).collect();
         let mut lo = others.iter().filter(|k| **k < start).max().cloned();
         let hi = others.iter().filter(|k| **k > start).min().cloned();
         let mut ops = Vec::new();
@@ -658,14 +663,32 @@ impl Planner<'_, '_> {
         lifted.extend(top);
         lifted.sort_by_key(|p| p.verb);
 
-        // Ids for every node first, so any may name another.
+        // Trees whose `in=` targets a `<place>` made in this edit wait until
+        // after `compose_els` places it (`BL-20` slotted children in one tx).
+        let mut after_aliases: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut before_trees = Vec::new();
+        let mut after_trees = Vec::new();
+        for (verb, el) in trees {
+            let needs_place = el.attr("in").and_then(|s| s.strip_prefix('$')).is_some_and(|n| place_names.iter().any(|p| p == n) || after_aliases.contains(n));
+            if needs_place {
+                fn collect_aliases(e: &El, out: &mut std::collections::BTreeSet<String>) {
+                    if let Some(a) = e.attr("id").and_then(|s| s.strip_prefix('$')) { out.insert(a.to_owned()); }
+                    for c in &e.children { collect_aliases(c, out); }
+                }
+                collect_aliases(&el, &mut after_aliases);
+                after_trees.push((verb, el));
+            } else {
+                before_trees.push((verb, el));
+            }
+        }
+        // Ids for every pre-place node first, so any may name another.
         let mut next = self.scratch.authored().next_id().raw();
         let mut ids = Vec::new();
         // A clip given in= might need its page's timeline made: an id kept
         // for that just before the clip's own, so ids rise in the order the
         // nodes are made (`EN-20`).
         let mut timeline_ids: BTreeMap<usize, NodeId> = BTreeMap::new();
-        for (verb, el) in &trees {
+        for (verb, el) in &before_trees {
             if el.name == "clip" && el.attr("in").is_some() {
                 timeline_ids.insert(*verb, NodeId::from_raw(next));
                 next += 1;
@@ -686,7 +709,7 @@ impl Planner<'_, '_> {
             Place(String),
         }
         let mut appended: Vec<(usize, Top)> = Vec::new();
-        for (verb, el) in &trees {
+        for (verb, el) in &before_trees {
             let verb = *verb;
             let parent = match el.attr("in") {
                 // Only a page, the model, the library, the palette, the
@@ -802,6 +825,31 @@ impl Planner<'_, '_> {
                 self.places.insert(alias.trim_start_matches('$').to_owned(), named);
             }
         }
+        if !after_trees.is_empty() {
+            let mut next = self.scratch.authored().next_id().raw();
+            let mut post_ids = Vec::new();
+            for (verb, el) in &after_trees {
+                markup::number(std::slice::from_ref(el), &mut next, &mut self.nodes, &mut post_ids).map_err(|e| one(self, *verb, e))?;
+            }
+            let mut post_ids = post_ids.into_iter();
+            let mut post: Vec<(Op, usize)> = Vec::new();
+            for (verb, el) in &after_trees {
+                let verb = *verb;
+                let raw = el.attr("in").expect("deferred tree has in=");
+                let parent = Some(self.node(raw).map_err(|e| one(self, verb, format!("in=\"{raw}\": {e}")))?);
+                let planned: Vec<(NodeId, OrderKey)> = post.iter().filter_map(|(op, _)| match op {
+                    Op::Create { id, parent: p, order, .. } if *p == parent => Some((*id, order.clone())),
+                    _ => None,
+                }).collect();
+                let order = self.keys(parent, el.attr("after"), el.attr("first").is_some_and(|f| f != "false"), 1, &planned, &[]).map_err(|e| one(self, verb, e))?.remove(0);
+                let names = self.names();
+                let mut ops = Vec::new();
+                markup::emit(el, parent, order, &mut post_ids, &names, &mut ops).map_err(|e| one(self, verb, e))?;
+                post.extend(ops.into_iter().map(|op| (op, verb)));
+            }
+            let (ops, op_verb): (Vec<Op>, Vec<usize>) = post.into_iter().unzip();
+            self.push_each(ops, op_verb)?;
+        }
 
         // Siblings back in markup order: a mark written after a plot paints
         // over it.
@@ -827,7 +875,7 @@ impl Planner<'_, '_> {
                     None => continue,
                 },
             };
-            let Some(parent) = self.scratch.tree().live(id).and_then(|n| n.parent) else { continue };
+            let Some(parent) = self.scratch.authored().live(id).and_then(|n| n.parent) else { continue };
             match groups.iter_mut().find(|g| g.0 == parent) {
                 Some(g) => {
                     g.1 |= place;
@@ -1059,6 +1107,73 @@ impl Planner<'_, '_> {
                 let raw = el.need("id").map_err(|e| fail(self, "parse", e))?;
                 let id: RelationId = raw.parse().map_err(|_| fail(self, "parse", format!("{raw:?} is not a relation id (r…)")))?;
                 self.hold(i, vec![Op::Unlink { id }]);
+                Ok(())
+            }
+            "set-override" => {
+                let f = |p: &Self, m: String| fail(p, "override", m);
+                let of_raw = el.need("of").map_err(|e| f(self, e))?;
+                let of_id = self.node(of_raw).map_err(|e| f(self, e))?;
+                let part = el.need("part").map_err(|e| f(self, e))?;
+                let doc = self.scratch.tree();
+                let of_ty = doc.live(of_id).ok_or_else(|| f(self, format!("no node {of_raw}")))?.ty.name();
+                let (use_id, entity) = match of_ty {
+                    "use" => (Some(of_id), crate::expand::use_entity(doc, of_id).ok_or_else(|| f(self, format!("{of_raw} figures no entity")))?),
+                    "entity" => (None, of_id),
+                    other => return Err(f(self, format!("{of_raw} is a {other}, not a placed component"))),
+                };
+                let mut cur_def = crate::expand::linked_definition(doc, entity).ok_or_else(|| f(self, format!("{of_raw} is not a linked instance")))?;
+                let name_of = |n: NodeId| doc.get::<crate::facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str().map(str::to_owned));
+                let (mut steps, mut is_ent, mut target_ty) = (Vec::new(), true, TypeId::lookup("entity").expect("registered"));
+                for seg in part.split('/').filter(|s| !s.is_empty()) {
+                    if let Some(&e) = doc.children(cur_def).iter().find(|&&c| doc.ty_of(c).is_some_and(|t| t.name() == "entity") && name_of(c).as_deref() == Some(seg)) {
+                        steps.push(e);
+                        cur_def = crate::expand::linked_definition(doc, e).ok_or_else(|| f(self, format!("child part {seg:?} is not a linked instance")))?;
+                    } else if let Some(n) = crate::definition::template_of(doc, cur_def, "free").and_then(|t| doc.descendants(t).into_iter().find(|&c| !c.is_expanded() && name_of(c).as_deref() == Some(seg))) {
+                        steps.push(n);
+                        is_ent = false;
+                        target_ty = doc.ty_of(n).expect("live");
+                        break;
+                    } else {
+                        let avail: Vec<String> = doc.children(cur_def).iter().filter(|&&c| doc.ty_of(c).is_some_and(|t| t.name() == "entity")).filter_map(|&c| name_of(c)).collect();
+                        return Err(f(self, format!("component has no child part {seg:?} (parts: {})", if avail.is_empty() { "none".into() } else { avail.join(", ") })));
+                    }
+                }
+                let target = NodeId::from_path(&steps).ok_or_else(|| f(self, format!("empty part path {part:?}")))?;
+                let owner = if is_ent { entity } else { use_id.ok_or_else(|| f(self, "template part override needs a placed use".into()))? };
+                let inputs = if is_ent { crate::definition::inputs_of(doc, cur_def).map_err(|e| f(self, e))? } else { Vec::new() };
+                let names = self.names();
+                let mut ops = Vec::new();
+                let mut next_id = self.scratch.authored().next_id().raw();
+                let mut after = doc.authored_children(owner).iter().filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).max();
+                for (k, raw) in el.attrs.iter().filter(|(k, _)| !matches!(k.as_str(), "of" | "part")) {
+                    let (leaf_str, kind) = if is_ent {
+                        let p = k.strip_prefix("args.").unwrap_or(k);
+                        let spec = inputs.iter().find(|i| i.name == p).ok_or_else(|| f(self, format!("part {part:?} has no input {p:?} (inputs: {})", inputs.iter().map(|i| i.name).collect::<Vec<_>>().join(", "))))?;
+                        (format!("args.{p}"), spec.kind)
+                    } else {
+                        let (fk, field) = markup::leaf(target_ty, k).map_err(|e| f(self, e))?;
+                        (format!("{}.{field}", fk.name()), markup::kind_of(fk, &field))
+                    };
+                    let Slot::Const(val) = markup::slot(kind, raw, &names).map_err(|e| f(self, format!("{k}=\"{raw}\": {e}")))? else {
+                        return Err(f(self, format!("{k}: an override value must be a constant")));
+                    };
+                    let existing = doc.authored_children(owner).iter().copied().find(|&c| {
+                        doc.get::<crate::facet::Override>(c).is_some_and(|o| o.target.constant() == Some(&Value::Ref(target)) && o.leaf.constant().and_then(|v| v.as_str()) == Some(leaf_str.as_str()))
+                    });
+                    if let Some(ov_id) = existing {
+                        ops.push(Op::Set { id: ov_id, path: LeafPath::new(crate::FacetKind::Override, "value").expect("declared"), slot: Slot::Const(val) });
+                    } else {
+                        let id = NodeId::from_raw(next_id);
+                        next_id += 1;
+                        let order = after.as_ref().map_or_else(OrderKey::first, OrderKey::after);
+                        after = Some(order.clone());
+                        let mut ov = crate::facet::Override::default();
+                        (ov.target, ov.leaf, ov.value) = (Slot::Const(Value::Ref(target)), Slot::Const(Value::Str(leaf_str)), Slot::Const(val));
+                        ops.push(Op::Create { id, ty: TypeId::lookup("override").expect("registered"), parent: Some(owner), order, facets: vec![crate::LeafStruct::wrap(ov)] });
+                    }
+                }
+                drop(names);
+                self.push(i, ops).map_err(Failure::Errors)?;
                 Ok(())
             }
             "circuit" => {

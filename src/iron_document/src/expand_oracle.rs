@@ -382,7 +382,7 @@ fn want_entity(doc: Tree<'_>, entity: NodeId, def: NodeId, out: &mut Wanted) {
         let Some(node) = doc.live(child).filter(|_| !child.is_session()) else { continue };
         let ty = match node.ty.name() {
             "port_spec" => port,
-            "equation" | "entity" | "connection" | "channel" | "machine" | "let" | "trace" | "accumulate" | "query" => node.ty,
+            "equation" | "entity" | "connection" | "channel" | "machine" | "let" | "trace" | "accumulate" | "query" | "code_model" => node.ty,
             _ => continue,
         };
         let Some(id) = NodeId::expanded(entity, child) else { continue };

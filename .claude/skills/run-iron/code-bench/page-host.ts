@@ -31,6 +31,8 @@ export class PageHost {
   page!: Page;
   logs: string[] = [];
   errors: string[] = [];
+  /** Set by ironStudy: shots without a clip show only this element (the viewer). */
+  studyPanel = "";
 
   static async launch(opts: { url?: string; size?: string; gpu?: boolean } = {}): Promise<PageHost> {
     const h = new PageHost();
@@ -61,6 +63,28 @@ export class PageHost {
     if (ready) await this.page.waitForFunction(ready, null, { timeout: 120_000 });
   }
 
+  /**
+   * Iron as the benchmark's person sees it, on equal terms with the HTML arm's
+   * 1600×1000 window (BL-12): the window grows until the viewer panel itself is
+   * `w`×`h`, and the overlays drawn over the study (the tools toolbar, the
+   * composition settings button) are hidden. Tools stay on their keys. Shots
+   * then show the viewer alone, as the HTML arm's show its page.
+   */
+  async ironStudy(w = 1600, h = 1000) {
+    this.studyPanel = '[data-panel-id="viewer"]';
+    await this.page.addStyleTag({ content: `[role="toolbar"][aria-label="Tools"], .settings.canvas-ui { display: none !important; }` });
+    const rect = () => this.page.evaluate(() => { const r = document.querySelector('[data-panel-id="viewer"]')!.getBoundingClientRect(); return [r.width, r.height]; });
+    for (let i = 0; i < 4; i++) {
+      const [vw, vh] = await rect();
+      if (Math.abs(vw - w) <= 2 && Math.abs(vh - h) <= 2) return; // panels split by ratio round to a pixel or two
+      const s = this.page.viewportSize()!;
+      await this.page.setViewportSize({ width: Math.round(s.width + w - vw), height: Math.round(s.height + h - vh) });
+      await this.page.waitForTimeout(400);
+    }
+    const [vw, vh] = await rect();
+    if (Math.abs(vw - w) > 2 || Math.abs(vh - h) > 2) throw new Error(`viewer is ${vw}×${vh}, not ${w}×${h}`);
+  }
+
   /** Evaluate an expression or a function body (async allowed) in the page. */
   async eval(js: string): Promise<unknown> {
     const body = /\breturn\b/.test(js) || /;\s*\S/.test(js.trim().replace(/;\s*$/, "")) ? js : `return (${js});`;
@@ -68,6 +92,7 @@ export class PageHost {
   }
 
   async shot(path: string, clip?: { x: number; y: number; width: number; height: number }, fullPage = false) {
+    if (!clip && !fullPage && this.studyPanel) clip = (await this.page.locator(this.studyPanel).boundingBox()) ?? undefined;
     await this.page.screenshot({ path, fullPage, ...(clip ? { clip } : {}) });
     return path;
   }

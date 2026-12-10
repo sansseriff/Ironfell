@@ -7,8 +7,8 @@
 
 export const IRON_D_TS = String.raw`// ---- iron.d.ts ------------------------------------------------------------
 // A document is a tree of nodes with ids like "#12". A composition is a page:
-// 2D (px, origin top left, y down; the person's view shows about x 0..1500,
-// y 0..900 at 1:1) or 3D. Durable state changes only through tx.commit():
+// 2D (px, origin top left, y down; the person's view shows about x 0..1600,
+// y 0..1000 at 1:1) or 3D. Durable state changes only through tx.commit():
 // one transaction, one undo step for the person (Cmd+Z). Their drags and
 // clicks are undo steps too.
 

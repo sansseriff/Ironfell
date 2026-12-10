@@ -65,7 +65,7 @@ You build the study as ONE self-contained web page, index.html, in your working 
 
 ${codePrompt()}
 
-The person's window shows the composition named "main" at 1:1 in an area about 1500×780 px from its top left; keep the study inside it.`,
+The person's window shows the composition named "main" at 1:1 in an area 1600×1000 px from its top left (the same window the HTML arm gets); keep the study inside it.`,
 };
 
 /** One agent turn through the CLI, resuming the arm's session. */
@@ -162,6 +162,7 @@ async function startHosts() {
       if (ok) break;
       await Bun.sleep(1000);
     }
+    await hosts.b.ironStudy();
     if (state.next > 0) {
       const snap = join(OUT, "arm-b", "latest.json");
       if (existsSync(snap)) await hosts.b.eval(`return await __iron.load(${JSON.stringify(readFileSync(snap, "utf8"))})`);
@@ -181,8 +182,7 @@ async function record(arm: "a" | "b", turn: number) {
     await h.shot(join(dir, `turn-${turn}.png`));
   } else {
     await h.eval(`await __iron.code.mark()`);
-    const rect = await h.eval(`JSON.parse(JSON.stringify(document.querySelector('[data-panel-id="viewer"]').getBoundingClientRect()))`) as any;
-    await h.shot(join(dir, `turn-${turn}.png`), { x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    await h.shot(join(dir, `turn-${turn}.png`)); // the viewer alone (PageHost.ironStudy)
     const saved = await h.eval(`return await __iron.save()`) as string;
     writeFileSync(join(dir, `turn-${turn}.json`), saved);
     writeFileSync(join(dir, "latest.json"), saved);

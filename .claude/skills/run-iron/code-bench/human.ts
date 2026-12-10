@@ -83,7 +83,9 @@ async function ironX(h: PageHost, b: number[]) {
   const [l, t, rr, bt] = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
   const before = new Set(((await ironState(h)).i.otherNodes as any[]).map((n) => n.id));
   for (const [p, q] of [[[l, t], [rr, bt]], [[rr, t], [l, bt]]]) {
-    await h.mouse([{ t: "click", x: r.x + r.width - 30, y: r.y + r.height - 30 }, { t: "key", key: "Escape" }, { t: "key", key: "p" }, { t: "wait", ms: 250 },
+    // The wait keeps the focus click out of the pen's frame: a click and the
+    // tool key landing in one frame made the click the stroke's first point.
+    await h.mouse([{ t: "click", x: r.x + r.width - 30, y: r.y + r.height - 30 }, { t: "wait", ms: 200 }, { t: "key", key: "Escape" }, { t: "key", key: "p" }, { t: "wait", ms: 250 },
       { t: "pclick", x: r.x + p[0], y: r.y + p[1] }, { t: "pclick", x: r.x + q[0], y: r.y + q[1] }, { t: "key", key: "Enter" }, { t: "wait", ms: 250 }, { t: "key", key: "Escape" }, { t: "key", key: "v" }]);
   }
   const made = ((await ironState(h)).i.otherNodes as any[]).filter((n) => n.type === "path" && !before.has(n.id)).map((n) => n.id);

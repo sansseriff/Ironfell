@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. Nothing
-is built yet. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`
+done 2026-12-10; next `BL-13`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -58,6 +58,19 @@ budget (the crusade's rule, `AGENTS.md`).
   stroke.
 
 **Done when:** a smoke run shows equal areas and clean marks. **Budget:** +80 lines.
+
+**Done 2026-12-10, +27 net lines.**
+- `PageHost.ironStudy()` (`code-bench/page-host.ts`) grows Iron's window until the viewer
+  panel is 1600×1000 (within the panels' 1 px rounding), and hides the tools toolbar and
+  the composition settings button; tools stay on their keys. Every Arm B shot is then the
+  viewer alone, so `record()` and the MCP server's 3D view drop their own clipping. The
+  benchmark and `replay.ts` both call it. The prompts say 1600×1000.
+- The red-X tail: `ironX`'s focus click and the pen key landed in one frame, and the pen
+  tool (`pen.rs`) read that frame's press and release as its first point. A 200 ms wait
+  fixes the harness. A person can't click and type within one frame, so the app is
+  unchanged.
+- Checked with `replay.ts` on round 2's Task 1, turn 2, step `t1h2`: a 1600×999 shot, two
+  clean X's, and `humanDelta` targets the two marked vias (round 2 got `tf_n2`).
 
 ### BL-13: Placed parts behave predictably
 

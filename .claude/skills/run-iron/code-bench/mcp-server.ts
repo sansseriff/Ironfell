@@ -67,9 +67,8 @@ const IRON: Tool[] = [
         if (c.image) out.push({ type: "image", data: c.image.data, mimeType: c.image.mediaType ?? "image/png" });
         if (c.is3d || c.shows3d) {
           // 3D draws only in the live view: a screenshot of the person's viewer (the main 2D page).
-          const rect = await evalPage(`return JSON.parse(JSON.stringify(document.querySelector('[data-panel-id="viewer"]').getBoundingClientRect()))`);
           const path = `/tmp/iron-view-${process.pid}.png`;
-          await post("/shot", { path, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } });
+          await post("/shot", { path }); // the host clips to the viewer (PageHost.ironStudy)
           out.push(text(c.is3d ? "A 3D composition is seen through an embed in a 2D page; this is the person's live view of the main page:" : "3D views are blank in the picture above; this is the person's live view, with them drawn:"));
           out.push({ type: "image", data: readFileSync(path).toString("base64"), mimeType: "image/png" });
         }

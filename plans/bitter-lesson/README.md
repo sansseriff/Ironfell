@@ -82,6 +82,7 @@ Large gross churn is expected. Large net growth is not.
 | Plan | Keys | State |
 |---|---|---|
 | [`plan-1.md`](plan-1.md): the TS DOM/intent RPC, component boundary, kernels and the plot pilot | `BL-1`–`BL-10` | Drafted 2026-12-08; revised 2026-12-08 (`BL-10` first, council boundaries, Plan 2 staged) |
+| [`plan-2.md`](plan-2.md): show the agent what it draws (measured text, layout reports, content-sized kernels, components, forkable parts), then test a Svelte-syntax dialect | `BL-12`–`BL-23` | Drafted 2026-12-09 from round 2 and two syntax councils |
 
 ## Architectural direction (council-reviewed 2026-12-08)
 
@@ -93,7 +94,12 @@ Large gross churn is expected. Large net growth is not.
 - **Strict capability split:** `iron.*` DOM/spatial/provenance APIs are available only in
   agent scripts and modal tools, never inside live reactive `CodeModel` / kernel
   `run(inputs, ui)` functions. No JSX/TSX or browser-DOM layer in Plan 1.
-- **Plan 2 follows `BL-8`:** delete the legacy XML agent path (`manifest.ts`, `reply.rs`,
-  `view.rs`, XML `<edit>` parsing), add typed RPC codegen + a sandboxed `iron_run`
-  worker, promote the MCP server, and benchmark a native `TCP_NODELAY` loopback WebSocket
-  transport against Tauri Channels.
+- **Plan 2 ([`plan-2.md`](plan-2.md), drafted 2026-12-09, after round 2):**
+  - **Phase A** fixes what round 2 measured: the agent can't see how what it draws will
+    look (measured text, layout problem reports, content-sized kernels, defaults), can't
+    extend parts (components, readable and forkable parts) and can't edit predictably.
+  - **Phase B** tests a Svelte-syntax dialect cheaply.
+  - **Round 3** decides whether to adopt the dialect.
+
+  The legacy XML deletion, codegen, the MCP server and native transport from plan 1 §5
+  are deferred there.

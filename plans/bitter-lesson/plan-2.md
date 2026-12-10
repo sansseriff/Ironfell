@@ -1,0 +1,307 @@
+# Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
+
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. Nothing
+is built yet. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+
+**Branch and reading.** Work on `code-model-experiment`. Before starting, read:
+- [`round-2/README.md`](round-2/README.md): the numbers;
+- [`round-2/3-why.md`](round-2/3-why.md): why Iron lost, and the React decision
+  re-examined;
+- the blind critiques, [`round-2/judging/critique-opus.md`](round-2/judging/critique-opus.md)
+  and [`critique-sol.md`](round-2/judging/critique-sol.md);
+- [`plan-1.md`](plan-1.md) §1.5 and §5.
+
+The council's answers are in `.agents/council/syntax/`, which is gitignored. §4 below
+summarises them.
+
+## 1. Why this plan
+
+Round 2 (`BL-8`):
+- **Iron met parity or better on cost and checks.**
+- **It lost blind visual judging 21 of 22** to a standalone HTML page from the same model.
+- **The transcripts show where the losses came from.** Iron's agent rarely made syntax
+  errors. It spent its calls on two things:
+  - **guessing how things would look,** which a browser tells an HTML author for free:
+    text size, layout, what fits;
+  - **probing what Iron's parts can do,** for example 14 calls in a scratch page to learn
+    that `std:plot` can't fill between two curves.
+- **Code mode can't define components,** so Task 5 copied code models by hand: 5.3× the
+  tokens.
+
+**Two lessons shape this plan:**
+- **Iron must give the agent the feedback the browser gives:** measured text, layout that
+  sizes to content, a report of what collides, and parts it can read and extend.
+- **The syntax question is now open.** A council (Opus, Sol and Gemini Neon, two rounds)
+  judged a Svelte-syntax dialect for Iron "viable with changes". It would be parsed with
+  `svelte/compiler`'s `parse()` only, and lowered to Iron's transactional intents. But:
+  - none of them could say it beats an improved `tx.*`;
+  - all three said the syntax gives nothing unless the engine work in phase A lands
+    first.
+
+**So this plan:**
+1. **Phase A:** fixes the measured losses, which is useful whatever the syntax, and
+   gives a fair baseline.
+2. **Phase B:** tests the Svelte idea cheaply.
+3. **Phase C:** runs round 3 and decides.
+
+## 2. Phase A: what to fix first, whatever the syntax
+
+Built in order, one at a time. Each item deletes what it replaces, and carries its own
+budget (the crusade's rule, `AGENTS.md`).
+
+### BL-12: A fair benchmark
+
+- **Equal canvas.** Both arms see the same visible area. Today HTML gets 1600×1000 and
+  Iron is told to stay inside about 1500×780.
+- **No toolbar in shots.** Iron's drawing toolbar is hidden in screenshots and captures.
+- **Clean red-X marks.** The harness's focus click no longer becomes a point of the pen
+  stroke.
+
+**Done when:** a smoke run shows equal areas and clean marks. **Budget:** +80 lines.
+
+### BL-13: Placed parts behave predictably
+
+These are the code-mode SDK gaps that cost calls in four of round 2's five tasks:
+- A placed part's input can be set after placing it: `tx.set(part, { level: 47 })`.
+  Today `setParam` and `set('inputs.level')` both fail, and the agent hunts for the
+  hidden entity.
+- `std:readout` takes a size.
+- Re-placing a part in the same parent updates it instead of duplicating it.
+- A transaction may refer to a node created later in the same transaction.
+- **Rerunning an old script can't undo a person's edits.** Today create-or-update by
+  name lets a rerun silently revert a person's restyles. A write-once creation must
+  refuse an existing name and say "read it and patch it". Surgical `set`, `delete` and
+  `reparent` stay for edits.
+
+**Done when:** each case has a test, and Task 5's turn 1 script runs without the workarounds
+it needed in round 2. **Budget:** +250 lines.
+
+### BL-14: Anything drawn can be selected and deleted; keys are stable
+
+- **Every drawn item can be selected.** Drawn items without a drag become selectable
+  (they are click-through today).
+- **Delete works on drawn items.** It writes `overrides[key] = { deleted: true }`. Iron
+  skips that key when drawing, as one undo step that survives reruns, and `humanDelta`
+  reports it. Today Delete silently does nothing.
+- **Plot keys follow meaning.** Ticks are keyed by value, not visible index
+  (`plot.js:160`), so an override can't move to another tick after a zoom. Series and
+  marks keep durable ids.
+- **Item ids can't collide.** `itemId` (`scene.ts`) must not give two keys the same id.
+  Sol reproduced a collision. Use a reversible encoding, or refuse the collision.
+
+**Budget:** +200 lines.
+
+### BL-15: Text that knows its size
+
+(Was plan 1 §5 item 14.)
+- **Measured text.** A text item gets a box measured by Parley, the engine that lays it
+  out.
+- **Kernels can measure before placing:** `ui.measure(text, font)`. It must give the same
+  answer as the drawing.
+- **A label-placement helper** keeps labels off each other and off the scene's shapes.
+
+**Budget:** +350 lines.
+
+### BL-16: Iron reports layout problems
+
+- After each commit, Iron reports problems in the transaction's result, from the laid-out
+  bounds and spatial index it already has:
+  - overlapping text;
+  - text clipped by its container;
+  - content past a panel's or the page's edge;
+  - large empty regions.
+- The agent learns about collisions without having to spot them in a screenshot.
+
+HTML's agent has nothing like this, so it is a place Iron can lead.
+
+**Budget:** +250 lines.
+
+### BL-17: Kernels that size their content
+
+- A kernel may return the size it needs, for example a tick gutter as wide as its widest
+  label.
+- Taffy lays out with that size, and runs a second pass if it changed: at most two passes,
+  with hysteresis.
+- This replaces hand-picked margins such as `plot.xml`'s 54/16/30/40. Opus named this
+  cycle as the hardest problem.
+
+**Budget:** +300 lines, with `plot.xml`'s margin formulas deleted.
+
+### BL-18: Defaults that look right
+
+(Was plan 1 §5 items 13 and 15.)
+- **3D frames to fit.** A 3D view fits its model on first draw, on a plain background,
+  without `BL-9`'s ruled floor, which the judges called "viewport defaults" in nearly
+  every 3D pair.
+- **Plots stay readable.** Every axis gets at least three ticks, log axes get formatted
+  labels (1k, 10k), and there are no raw tick labels like `1e+6`.
+- **No stray chrome.** The global clock widget and focus outlines no longer show in a
+  study.
+
+**Budget:** +150 lines, with the ruled floor deleted.
+
+### BL-19: SVG and CSS property names
+
+- `tx.*`, `ui.*` and library ports use the names models already know: `gap`, `padding`,
+  `align-items`, `flex-grow`, `border-radius`, `font-size`, `fill`, `stroke`.
+- Taffy and Parley already implement their behaviour, so these are per-element properties
+  with no cascade.
+- Iron's own names are deleted, not aliased (`AGENTS.md`: no compatibility shims).
+
+Opus judged this the biggest bitter-lesson gain available now, whatever the syntax.
+
+**Budget:** +200 lines.
+
+### BL-20: Components in code mode
+
+(Was plan 1 §5 item 12.)
+- **`tx.defineComponent`.** Typed ports, a kernel, and child parts declared once. Placed
+  many times, with per-instance overrides of a child's port.
+- **Component slots,** which Iron lacks today.
+
+Task 5 is the test: a stage and a cascade defined once, a second cascade with one stage
+overridden.
+
+**Budget:** +500 lines.
+
+### BL-21: Parts the agent can read and extend
+
+- **`describe` returns source.** `iron.library.describe` returns a part's source, not
+  just its interface.
+- **`fork`.** `tx.fork(part, name)` copies a part into the document, where the agent
+  edits it. The copy keeps ports, overrides, pan and zoom, and undo.
+- **The plot gets open children, Recharts-style:** `Line`, `Area` (a range band), `Axis`,
+  `Legend` and `Grid` as child components.
+  - In version 1, the plot owns the data, and children name its columns. This avoids
+    children feeding the plot's auto-range.
+  - Needs `BL-20`'s slots.
+
+The test: Task 5's fill-between band takes a few calls, not 14.
+
+**Budget:** +400 lines, with the closed plot's band and heatmap-style workarounds
+deleted.
+
+## 3. Phase B: test the Svelte idea cheaply
+
+### BL-22: Three syntax experiments
+
+Run after phase A, so the baseline is the improved `tx.*`. All three are paid, so
+**check in with the user before each**.
+
+1. **Formula meaning** (E1). Evaluate every existing formula in the corpus both ways:
+   Iron's Rust evaluator, and as a JavaScript expression. List where they differ:
+   - series broadcasting (`*` on series);
+   - units;
+   - `&&`/`||` on non-booleans;
+   - `==` on structures;
+   - `[a, b]` as a vector.
+
+   Decide each difference: change Iron's meaning, respell, or refuse.
+
+   This is Opus's biggest risk. If `pitch * 2` means different things in the two tiers,
+   the "two-world trap" moves into expressions.
+
+   **Cost:** about a day; no model calls.
+2. **Read, edit, write** (E2). Print real documents in the Svelte dialect, parse them
+   back, and apply patches by id. Check the document is unchanged, including after a
+   person's reparent, a restyle inside a component, a deleted drawn item and a formula.
+   - Patches only; a missing child never deletes; staleness is checked per leaf.
+   - Records what can't be spelled. Opus lists state machines, timeline clips,
+     constraints, schematics, tables, narratives and contexts.
+
+   **Cost:** about a day; no model calls.
+3. **Authoring** (E3). Tasks 1 and 5, abbreviated, n = 2–3 per arm. Identical
+   capabilities in every arm; only the syntax differs:
+   - improved `tx.*`;
+   - TSX;
+   - the Svelte dialect, with `style:` directives and tiered expressions.
+
+   Between turns, the harness moves a panel, restyles a series and deletes a drawn item.
+   Measure calls, tokens, first-pass correctness, calls spent nudging layout, and edits
+   preserved.
+
+   **Cost:** about $25–60.
+
+**What decides it:**
+- **The Svelte dialect goes ahead only if all of these hold:**
+  - E3 shows it clearly cheaper than improved `tx.*` (25% or more fewer calls) with no rise
+    in errors;
+  - E1's differences are resolvable;
+  - E2's round trip holds for everything the agent needs to read.
+- **A tie keeps `tx.*`.**
+
+**Questions the experiments settle:**
+- **Automatic versus named JavaScript.** Should Iron decide where each expression runs
+  (Opus and Neon), or should JavaScript work be named explicitly (Sol)?
+- **CSS and tokens.** Is `style:` with CSS names enough, or do models keep reaching for
+  `<style>` blocks or Tailwind classes? No cascade and no `<style>` blocks in any case.
+  Theme tokens are spelled as `var(--ink)`.
+
+## 4. Phase C: round 3 and the decision
+
+### BL-23: Round 3
+
+- Re-run the five tasks on both arms, with the fair harness (`BL-12`) and blind judging.
+- **Iron exits Plan 2 if:**
+  - it reaches blind visual parity or better;
+  - its cost stays at or below HTML's;
+  - its checks stay at parity or better.
+- **If `BL-22` chose the Svelte dialect,** round 3 runs on it, and Plan 3 stages the
+  migration. The council's order: reads, then authoring, then respelling formulas (with a
+  schema bump), then component definitions. Each stage deletes the XML it replaces.
+
+Check in before running; it is paid and long.
+
+### The council's design, if the dialect goes ahead
+
+**What all three agreed:**
+- **JSON stays the stored form.** The dialect is for authoring, component definitions and
+  reading. It is not a lossless spelling of the whole document; today's XML isn't either
+  (no test round-trips `view.rs` and `markup.rs`).
+- **Svelte's parser only.** It works standalone: 300–520 KB minified, about 4 ms for a
+  300-element document. Svelte's compiler output and runtime are never used. Library parts
+  compile at build time.
+- **The rune mapping:**
+  - `$props` → ports;
+  - `$state` → persistent, undoable leaves;
+  - `$derived` → bound values;
+  - `bind:` → Iron's reversible two-way binding;
+  - keyed `{#each}` → repeats, with keys required;
+  - `{#if}` → conditional parts;
+  - event handlers → actions;
+  - no `$effect`, stores or lifecycle.
+- **Expressions run in one of two places.** The subset Iron's Rust formulas handle runs
+  there, same-frame and reversible for drags. Everything else runs as JavaScript, grouped
+  into one kernel per component instance. Reads show which is which.
+- **Styling is per element:** `style:` directives with CSS names, laid out by Taffy. No
+  cascade.
+- **Writes are patches by id.** Deletes are explicit, and staleness is checked per leaf.
+  Never reconcile.
+
+**Cost estimate:** about +1,000 to +2,600 net lines beyond the legacy XML deletion. It
+would need its own budget in Plan 3.
+
+## 5. Carried over from plan 1 §5
+
+| Plan 1 §5 item | Disposition |
+|---|---|
+| 1. Legacy XML deletion | The legacy agent mode (`manifest.ts`, `reply.rs`) can go any time. `view.rs`'s XML views and `edit.rs`'s XML parsing wait for `BL-23`'s decision, because the dialect may replace them. |
+| 2. Protocol codegen, sandboxed `iron_run` | Deferred. |
+| 3. First-class MCP server | Deferred. |
+| 4. Native transport and kernel round trip | Deferred. Native kernels run one to two frames late (`motion.rs` has no bounded wait), so simple library parts stay in Rust either way. |
+| 5. More std parts as shell plus kernel | Deferred to after `BL-21`, which sets the pattern. |
+| 6. The rest of the kernel runtime | Deferred. |
+| 7. TSX A/B | Superseded by `BL-22`. |
+| 8. Event out ports | Deferred. |
+| 9. Instanced meshes | Deferred. |
+| 10. Colour rasters | Deferred. |
+| 11. Deleting floor functions | Deferred to `BL-22` E1. If formulas are respelled as JavaScript, deleting and respelling are one change. |
+| 12–15 | Folded into `BL-20`, `BL-18`, `BL-15` and `BL-18`. |
+
+## 6. Order and budget
+
+`BL-12` → `BL-13` → `BL-14` → `BL-15` → `BL-16` → `BL-17` → `BL-18` → `BL-19` → `BL-20` →
+`BL-21`, then `BL-22` (check in first), then `BL-23` (check in first).
+
+Phase A totals about +2,700 lines before deletions. Check in if an item exceeds its budget
+or adds a parallel mechanism without deleting the old one.

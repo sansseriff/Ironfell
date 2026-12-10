@@ -5,7 +5,7 @@ council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08*
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built
 `std:button` and `std:clock`, moved from `BL-5` because `BL-1` deletes the helpers
 they replace, user decision 2026-12-08). **`BL-4` built 2026-12-08.** **`BL-3` built 2026-12-08** (core; scales and heatmap
-deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. **`BL-9` built 2026-12-09.** **`BL-7` done 2026-12-09** (the rule in the prompt and `formula-vm.md` §0; the audit staged as Plan 2 item 11). **`BL-8` run 2026-12-09** ([`round-2/`](round-2/README.md)): the exit is met on checks, typed RPCs, the plot's floor functions and Task 4's cost; Task 3's cost is a tie at 1.09×; blind visual parity is missed (HTML 21 of 22). Plan 2 starts from items 12–15 in §5; 
+deferred, see its note). **`BL-11` steps 1–3 built 2026-12-08/09** (step 4 staged for Plan 2). **`BL-3` follow-up 1 done 2026-12-09.** **`BL-5` built 2026-12-09** (event out ports staged for Plan 2). **`BL-6` built 2026-12-09** (instanced meshes staged for Plan 2). `BL-3` follow-ups 2 (scales), 3 (heatmap), 4 (overrides) and 5 (preview) done 2026-12-09. **`BL-9` built 2026-12-09.** **`BL-7` done 2026-12-09** (the rule in the prompt and `formula-vm.md` §0; the audit staged as Plan 2 item 11). **`BL-8` run 2026-12-09** ([`round-2/`](round-2/README.md)): the exit is met on checks, typed RPCs, the plot's floor functions and Task 4's cost; Task 3's cost is a tie at 1.09×; blind visual parity is missed (HTML 21 of 22). Plan 2 is [`plan-2.md`](plan-2.md) (drafted 2026-12-09), which takes up §5 (its §5 says what happened to each item); 
 the full order is §3. Plot features may grow past budgets (user, 2026-12-08). Budget overages are accepted (user,
 2026-12-08). Crusade rules:
 [`README.md`](README.md). Keys: `BL-1`–`BL-10`.
@@ -931,7 +931,7 @@ interaction on kernel-drawn items, where a frame of lag shows.
 
   Still open: the red-X focus click becomes a pen point.
 
-The losses feed Plan 2 items 12–15 (§5).
+The losses feed [`plan-2.md`](plan-2.md).
 
 ## 3. Order and dependencies
 
@@ -987,6 +987,8 @@ Expected net change: under +2,000 lines for the whole plan once `BL-3`'s deletio
   only its ports.
 
 ## 5. Staged for Plan 2 (explicitly out of scope for Plan 1)
+
+**Superseded by [`plan-2.md`](plan-2.md)** (2026-12-09), whose §5 gives each item below its disposition.
 
 Keep Plan 1 focused on passing `BL-8` without scope creep. The following work follows
 immediately once `BL-8` exits:

@@ -38,7 +38,9 @@ async function ironState(h: PageHost) {
     for (const it of items) if (it.kind === 'mesh3d') it.bounds = poses[it.model + ':' + it.key] ?? it.bounds;
     return { i, items, data }`) as Promise<{ i: any; items: any[]; data: Record<string, unknown> }>;
 }
-const ovOf = (s: { i: any }) => json(s.i.overrides.map((o: any) => o.entries));
+// The study's overrides: lets on a page (a library part's own record-valued lets have no page).
+const pageOverrides = (s: { i: any }) => (s.i.overrides as any[]).filter((o) => o.composition);
+const ovOf = (s: { i: any }) => json(pageOverrides(s).map((o: any) => o.entries));
 const named = (re: RegExp) => (x: any) => re.test(`${x.key ?? ""} ${x.name ?? ""} ${json(x.meta ?? {})}`);
 async function ironSlider(h: PageHost, re: RegExp) {
   const s = await ironState(h);
@@ -109,7 +111,9 @@ async function ironClickNamed(h: PageHost, re: RegExp) {
 
 const A_LIB = `
 const text = el => [el.id, el.getAttribute('class'), el.getAttribute('name'), el.getAttribute('aria-label'), el.title, ...[...el.attributes].filter(a => a.name.startsWith('data-')).map(a => a.name + '=' + a.value)].join(' ');
-const labelOf = el => { const l = el.id && document.querySelector('label[for="' + el.id + '"]'); let s = (l?.textContent ?? '') + ' ' + text(el); let p = el.parentElement; for (let i = 0; i < 3 && p; i++, p = p.parentElement) s += ' ' + (p.textContent ?? '').slice(0, 80); return s; };
+// Text nodes joined by spaces: <label>R</label><span>kΩ</span> reads "R kΩ", not "RkΩ".
+const words = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); const out = []; while (w.nextNode()) out.push(w.currentNode.nodeValue.trim()); return out.filter(Boolean).join(' '); };
+const labelOf = el => { const l = el.id && document.querySelector('label[for="' + el.id + '"]'); let s = (l?.textContent ?? '') + ' ' + text(el); let p = el.parentElement; for (let i = 0; i < 3 && p; i++, p = p.parentElement) s += ' ' + words(p).slice(0, 80); return s; };
 const box = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
 const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
 const shapes = () => [...document.querySelectorAll('svg circle, svg ellipse, svg rect, svg path, svg g, svg use, [data-key], [data-id]')].filter(visible);
@@ -383,7 +387,7 @@ async function afterTurn3(arm: Arm, h: PageHost, dir: string, mem: Memory, check
     const btn = await ironClickNamed(h, /reset/i);
     if (!btn) { check("Reset Overrides clicks", false, "no node named like reset"); return; }
     const s1 = await ironState(h);
-    const cleared = s1.i.overrides.every((o: any) => Object.keys(o.entries ?? {}).length === 0);
+    const cleared = pageOverrides(s1).every((o: any) => Object.keys(o.entries ?? {}).length === 0);
     check("Reset Overrides clears drags", cleared && before !== ovOf(s1), `overrides ${before} → ${ovOf(s1)}`);
     await h.shot(join(dir, `human-reset.png`));
     await ironKey(h, "Meta+z");

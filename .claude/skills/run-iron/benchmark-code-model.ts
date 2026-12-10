@@ -43,6 +43,8 @@ export type TurnMetrics = {
   step: number; turn: number; prompt: string; ms: number; ok: boolean; error?: string;
   calls: number; toolCalls: number; toolErrors: number; tools: Record<string, number>;
   input: number; cacheWrite: number; cacheRead: number; output: number; thinking: number; costUsd: number;
+  /** The CLI's total_cost_usd: the session's running total since a resumed session carries it (2026-12). */
+  sessionCostUsd?: number;
   linesWritten: number; reply: string;
 };
 type ArmState = { session?: string; turns: TurnMetrics[]; checks: Check[]; notes: string[] };
@@ -122,7 +124,9 @@ async function agentTurn(arm: "a" | "b", step: number, turn: number, prompt: str
       m.ok = !e.is_error;
       m.reply = e.result ?? "";
       m.calls = e.num_turns ?? 0;
-      m.costUsd = e.total_cost_usd ?? 0;
+      // total_cost_usd is the session's running total: this turn's cost is the change since the last turn.
+      m.sessionCostUsd = e.total_cost_usd ?? 0;
+      m.costUsd = Math.max(0, m.sessionCostUsd - (s.turns.at(-1)?.sessionCostUsd ?? 0));
       const u = e.usage ?? {};
       m.input = u.input_tokens ?? 0; m.cacheWrite = u.cache_creation_input_tokens ?? 0; m.cacheRead = u.cache_read_input_tokens ?? 0;
       m.output = u.output_tokens ?? 0; m.thinking = u.output_tokens_details?.thinking_tokens ?? 0;

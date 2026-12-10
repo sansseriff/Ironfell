@@ -17,7 +17,7 @@ export function summarise(state: RunState, out: string) {
   // The CLI's total_cost_usd is the session's running total: each turn's own cost is the difference.
   for (const a of arms) {
     let prev = 0;
-    for (const t of state.arms[a].turns) { const total = (t as any).sessionCost ?? t.costUsd; (t as any).sessionCost = total; t.costUsd = Math.max(0, total - prev); prev = total; }
+    for (const t of state.arms[a].turns) { const total = (t as any).sessionCostUsd ?? (t as any).sessionCost ?? t.costUsd; (t as any).sessionCost = total; t.costUsd = Math.max(0, total - prev); prev = total; }
   }
   const tot = (a: string) => {
     const ts = state.arms[a].turns;

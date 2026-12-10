@@ -1,0 +1,19 @@
+<!-- std:plot_legend (BL-21): an in-plot legend child positioned in a corner of std:plot. -->
+<definition name="plot_legend">
+  <port_spec id="$frame" name="frame" kind="value" dir="in" datatype="any" show="settings" group="Data" signal="NaN"/>
+  <port_spec id="$entries" name="entries" kind="value" dir="in" datatype="list(record(label: text, color: color, style: choice(line|dashed|dot|area) = 'line'))" show="pin" group="Legend" signal="[]"/>
+  <port_spec id="$position" name="position" kind="value" dir="in" datatype="choice(top-right|top-left|bottom-right|bottom-left)" show="auto" group="Legend" signal="top-right"/>
+  <template id="$T" notation="free" size.w="300" size.h="200">
+    <code_model id="$k" name="kernel" model="code:js" source="kernel:plot_layer" debounce="0" initial="{= record(data: record(items: list()))}"
+      input="{= record(kind: 'legend', frame: $frame, entries: $entries, position: $position, w: $T.size.w, h: $T.size.h)}"/>
+    <let id="$d" name="drawn" value="{= get($k, 'data', record())}"/>
+    <rect name="bg" x="{= get($d, 'bx', 0)}" y="{= get($d, 'by', 0)}" w="{= get($d, 'bw', 0)}" h="{= get($d, 'bh', 0)}"
+      corners.tl="4" corners.tr="4" corners.br="4" corners.bl="4" fill.color="@surface" fill.opacity="0.9" stroke.color="@grid" stroke.width="{= get($d, 'bh', 0) > 0 ? 1 : 0}"/>
+    <group id="$r" name="rows" repeat.each="{= get($d, 'items', list())}">
+      <let id="$it" name="row" value="{= kind($r.repeat.item) == 'record' ? $r.repeat.item : record(x: 0, y: 0, text: '', color: '#1c7ed6', dash: '', isArea: false)}"/>
+      <rect name="swatch" x="{= get($it, 'x', 0)}" y="{= get($it, 'y', 0) + (get($it, 'isArea', false) ? 2 : 5)}" w="14" h="{= get($it, 'isArea', false) ? 9 : 3}"
+        fill.color="{= get($it, 'color', '#1c7ed6')}" fill.opacity="{= get($it, 'isArea', false) ? 0.35 : 1}"/>
+      <text name="label" x="{= get($it, 'x', 0) + 20}" y="{= get($it, 'y', 0)}" content="{= get($it, 'text', '')}" font.size="11" fill.color="@ink"/>
+    </group>
+  </template>
+</definition>

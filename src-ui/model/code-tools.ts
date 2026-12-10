@@ -287,6 +287,7 @@ type Intent = Record<string, unknown>;
 const bind = (formula: string) => ({ bind: formula });
 
 const SHAPES = new Set(['path', 'rect', 'ellipse', 'text']);
+const PLOT_LAYERS = new Set(['std:plot_line', 'std:plot_area', 'std:plot_grid', 'std:plot_axis', 'std:plot_legend']);
 /** A scene group repeats `get(#model, 'scene', list())`: its model, from the binding the SDK wrote. */
 const sceneModel = (n: NodeDto) => {
   const each = n.leaves?.['repeat.each']?.authored as { bind?: string } | undefined;
@@ -526,6 +527,7 @@ export function makeCodeTools(host: CodeHost) {
     private n = 0;
     private call = '';
     private libraryId: string | Ref | null = null;
+    private plotCols = new Map<string, { props: Record<string, unknown>; cols: string[] }>();
     private defs: Map<string, { id: string; inDefaults: Record<string, unknown>; outSpecs: Record<string, string> }>;
     constructor(
       private types: Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>,
@@ -622,9 +624,11 @@ export function makeCodeTools(host: CodeHost) {
       const defLabel = def instanceof Ref ? (def.defName ?? def.alias) : def.replace(/^std:/, '');
       const opts = normKeys(o as Record<string, unknown>);
       checkRemoved(`place ${defLabel}`, opts, [['w', 'width'], ['h', 'height'], ['fill', 'flexGrow']]);
-      const inputs = (opts.inputs ?? {}) as Record<string, unknown>;
-      const label = inputs.label;
-      const name = (opts.name as string | undefined) ?? (typeof label === 'string' && label ? label : defLabel);
+      const inputs: Record<string, unknown> = { ...((opts.inputs ?? {}) as Record<string, unknown>) };
+      const isLayer = PLOT_LAYERS.has(defRef) && this.typeOf(parent) === 'use';
+      if (isLayer && !('frame' in inputs)) inputs.frame = this.out(parent, 'frame');
+      const hint = inputs.label ?? inputs.dataKey ?? (inputs.high ? `${inputs.low ?? 0}-${inputs.high}` : undefined) ?? inputs.axis;
+      const name = (opts.name as string | undefined) ?? (typeof hint === 'string' && hint ? hint : defLabel);
       this.begin(`place ${defLabel} ${JSON.stringify(name)}`);
       const r = this.ref('use');
       r.out = (port?: string) => this.out(r, port);
@@ -632,6 +636,7 @@ export function makeCodeTools(host: CodeHost) {
         name, x: opts.x ?? 0, y: opts.y ?? 0,
         ...(opts.width !== undefined ? { w: opts.width } : {}),
         ...(opts.height !== undefined ? { h: opts.height } : {}),
+        ...(isLayer ? { 'layout_item.column': 1, 'layout_item.row': 1, 'layout_item.w': 'fill', 'layout_item.h': 'fill' } : {}),
         ...layoutItemProps(opts, this.layoutOf(parent)),
       };
       for (const [rawKey, v] of Object.entries(inputs)) {
@@ -639,12 +644,32 @@ export function makeCodeTools(host: CodeHost) {
         const k = camel(rawKey);
         props[k] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
       }
+      if (defRef === 'std:plot' && 'data' in inputs && !('columns' in inputs)) this.plotCols.set(r.alias, { props, cols: [] });
+      if (isLayer) {
+        const host = this.plotCols.get(this.id(parent));
+        if (host) {
+          for (const k of ['dataKey', 'low', 'high']) {
+            const col = inputs[k];
+            if (typeof col === 'string' && col && !host.cols.includes(col)) host.cols.push(col);
+          }
+          if (host.cols.length) host.props.columns = bind(formula(host.cols));
+        }
+      }
       this.push({ op: 'place', def: defRef, in: this.id(parent), id: r.alias, props });
       if (o.overrides) {
         for (const [part, patch] of Object.entries(o.overrides)) this.override(r, part, patch);
       }
       this.models.push(r);
       return r as Ref & { out: (name?: string) => Out };
+    }
+    /** Copy a library or placed component into the document's library under `name` so it can be edited
+     *  (`BL-21`). Forking a placed instance rebinds it to the copy while keeping ports, overrides and undo. */
+    fork(part: string | Ref, name: string) {
+      this.begin(`fork ${part} -> ${JSON.stringify(name)}`);
+      const r = this.ref('definition');
+      r.defName = name;
+      this.push({ op: 'fork', of: part instanceof Ref ? part.toString() : part, name, id: r.alias });
+      return r;
     }
     /** Override a child part's input port or template leaf on one placed component instance (`BL-20`). */
     override(of: NodeRef, part: string, props: Record<string, unknown>) {

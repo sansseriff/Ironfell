@@ -41,6 +41,7 @@ fn describe_writes_typescript_from_the_port_specs() {
     assert!(common.contains("  xs?:") && advanced.contains("  title?:"), "{plot}");
     assert!(plot.contains("interface PlotOutputs"), "{plot}");
     assert!(plot.contains("tx.place('std:plot'"), "an example: {plot}");
+    assert!(plot.contains("// --- source (plot.xml) ---") && plot.contains("// --- kernel (plot.js) ---"), "returns source: {plot}");
     let button = library::describe(&store, "std:button").unwrap();
     assert!(button.contains("target?: NodeRef | 'auto';") && button.contains("verb?: 'set' | 'toggle' | 'step';"), "{button}");
     assert!(library::describe(&store, "std:nope").is_err());
@@ -252,7 +253,6 @@ fn annotation_parts_place_and_draw() {
         { "op": "place", "def": "std:dimension", "in": "$col", "id": "$d", "props": { "name": "d", "x": 0, "y": 0, "w": 240, "value": { "bind": "3 mm" } } },
         { "op": "place", "def": "std:legend", "in": "$col", "id": "$l", "props": { "name": "l", "x": 0, "y": 0, "entries": { "bind": "list(record(label: 'measured', color: '#1c7ed6'), record(label: 'model', color: '#868e96', style: 'dashed'))" } } },
         { "op": "place", "def": "std:callout", "in": c.to_string(), "id": "$k", "props": { "name": "k", "x": 300, "y": 200, "text": "focus", "dx": -60 } },
-        { "op": "place", "def": "std:band", "in": c.to_string(), "id": "$b", "props": { "name": "b", "x": 300, "y": 300, "w": 300, "h": 30, "label": "tolerance" } },
     ]));
     let errs: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
     assert!(errs.is_empty(), "{errs:#?}");
@@ -266,7 +266,6 @@ fn annotation_parts_place_and_draw() {
     assert_eq!(texts(a["$d"]), ["3 mm"]);
     assert_eq!(texts(a["$l"]), ["measured", "model"]);
     assert_eq!(texts(a["$k"]), ["focus"]);
-    assert_eq!(texts(a["$b"]), ["tolerance"]);
 }
 
 /// Component slots (`BL-20`): authored children of a placed `use` project into
@@ -354,4 +353,31 @@ fn cascade_of_stages_defined_once_and_overridden_per_instance() {
     let _ = store.undo(0).unwrap();
     crate::kernels::settle(&mut store);
     assert!((out_of(&store, a["$casB"]) - 1.5 * fc1).abs() < 1e-6);
+}
+
+/// `tx.fork` (`BL-21`): copies a placed part's definition into the document
+/// library under a new name, rebinds the instance while preserving ports,
+/// overrides, and undo, and `describe` returns the forked part's source.
+#[test]
+fn fork_copies_a_part_and_keeps_ports_overrides_and_undo() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "place", "def": "std:readout", "in": c.to_string(), "id": "$r", "props": { "name": "r", "x": 10, "y": 20, "label": "Gain", "value": 42, "fontSize": 24 } },
+    ]));
+    let u = a["$r"];
+    let entity = expand::use_entity(store.tree(), u).unwrap();
+    let orig_def = expand::linked_definition(store.tree(), entity).unwrap();
+    // Override the label's colour on the placed instance before forking.
+    apply(&mut store, json!([{ "op": "override", "of": u.to_string(), "part": "label", "props": { "fill.color": "#e8590c" } }]));
+    let f = apply(&mut store, json!([{ "op": "fork", "of": u.to_string(), "name": "GainCard", "id": "$def" }]));
+    let forked = f["$def"];
+    assert_ne!(forked, orig_def);
+    assert_eq!(expand::linked_definition(store.tree(), entity), Some(forked));
+    // Ports and remapped override survive the fork.
+    assert_eq!(store.resolved(entity, "args.value".parse().unwrap()), Some(Value::Number(42.0)));
+    let desc = library::describe(&store, "GainCard").unwrap();
+    assert!(desc.contains("GainCardInputs") && desc.contains("// --- source ---"), "{desc}");
+    // Undo restores the original std:readout definition.
+    let _ = store.undo(0).unwrap();
+    assert_eq!(expand::linked_definition(store.tree(), entity), Some(orig_def));
 }

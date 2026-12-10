@@ -61,7 +61,7 @@ pub use math_edit::{MathPath, valid_key as valid_math_part_key};
 
 /// The verbs; any other top-level element is a node.
 pub const VERBS: &[&str] = &[
-    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "set-override", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap", "promote",
+    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "set-override", "fork-component", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap", "promote",
 ];
 
 /// The verbs that only write ops, which may be planned together.
@@ -238,7 +238,8 @@ fn intent(v: &serde_json::Value, top: bool) -> Result<El, String> {
         "place" => (op.to_owned(), &["def", "in", "id"]),
         "link" => (op.to_owned(), &["from", "to", "rel"]),
         "override" => ("set-override".to_owned(), &["of", "part"]),
-        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override")),
+        "fork" => ("fork-component".to_owned(), &["of", "name", "id"]),
+        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork")),
     };
     let mut attrs = Vec::new();
     for k in keys {
@@ -1173,6 +1174,114 @@ impl Planner<'_, '_> {
                     }
                 }
                 drop(names);
+                self.push(i, ops).map_err(Failure::Errors)?;
+                Ok(())
+            }
+            "fork-component" => {
+                let f = |p: &Self, m: String| fail(p, "fork", m);
+                let of_raw = el.need("of").map_err(|e| f(self, e))?;
+                let new_name = el.need("name").map_err(|e| f(self, e))?;
+                let def_ty = TypeId::lookup("definition").expect("registered");
+                let mut ops = Vec::new();
+                let mut next_id = self.scratch.authored().next_id().raw();
+                let mut next_rel = self.scratch.authored().next_relation_id().raw();
+                let lib = match crate::standard::root_of(self.scratch.tree(), "library") {
+                    Some(l) => l,
+                    None => {
+                        let l = NodeId::from_raw(next_id);
+                        next_id += 1;
+                        let order = crate::standard::after_last(self.scratch.tree(), None);
+                        ops.push(Op::Create { id: l, ty: TypeId::lookup("library").expect("registered"), parent: None, order, facets: vec![] });
+                        l
+                    }
+                };
+                let order = if ops.is_empty() { crate::standard::after_last(self.scratch.tree(), Some(lib)) } else { OrderKey::first() };
+                let set_name = |facets: &mut Vec<crate::Facet>| {
+                    facets.retain(|x| x.kind() != crate::FacetKind::Import && x.kind() != crate::FacetKind::Name);
+                    let mut nm = crate::facet::Name::default();
+                    nm.text = Slot::Const(Value::Str(new_name.to_owned()));
+                    facets.push(crate::LeafStruct::wrap(nm));
+                };
+                let new_def = if let Some(key) = of_raw.strip_prefix("std:") {
+                    let (mut def_ops, d) = crate::standard::definition_ops(key, lib, order, next_id).map_err(|e| f(self, e))?;
+                    if let Some(Op::Create { facets, .. }) = def_ops.first_mut() { set_name(facets); }
+                    ops.extend(def_ops);
+                    d
+                } else {
+                    let doc = self.scratch.tree();
+                    let of_id = if of_raw.starts_with('#') || of_raw.starts_with('$') {
+                        self.node(of_raw).map_err(|e| f(self, e))?
+                    } else {
+                        let name_of = |n: NodeId| doc.get::<crate::facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str().map(str::to_owned));
+                        doc.nodes_of_type(def_ty).find(|&d| !d.is_session() && name_of(d).as_deref() == Some(of_raw)).ok_or_else(|| f(self, format!("no component {of_raw:?}")))?
+                    };
+                    let (old_def, rebind) = match doc.live(of_id).ok_or_else(|| f(self, format!("no node {of_raw}")))?.ty.name() {
+                        "definition" => (of_id, None),
+                        "use" => {
+                            let e = crate::expand::use_entity(doc, of_id).ok_or_else(|| f(self, format!("{of_raw} figures no entity")))?;
+                            (crate::expand::linked_definition(doc, e).ok_or_else(|| f(self, format!("{of_raw} is not a linked instance")))?, Some((e, Some(of_id))))
+                        }
+                        "entity" => (crate::expand::linked_definition(doc, of_id).ok_or_else(|| f(self, format!("{of_raw} is not a linked instance")))?, Some((of_id, None))),
+                        other => return Err(f(self, format!("{of_raw} is a {other}, not a component or placed instance"))),
+                    };
+                    let mut src_nodes = vec![old_def];
+                    let mut stack: Vec<NodeId> = doc.authored_children(old_def).iter().rev().copied().collect();
+                    while let Some(n) = stack.pop() {
+                        src_nodes.push(n);
+                        stack.extend(doc.authored_children(n).iter().rev().copied());
+                    }
+                    let mut map = BTreeMap::new();
+                    for &n in &src_nodes { map.insert(n, NodeId::from_raw(next_id)); next_id += 1; }
+                    let remap = |id: NodeId| -> NodeId {
+                        let steps: Vec<NodeId> = id.path().into_iter().map(|s| map.get(&s).copied().unwrap_or(s)).collect();
+                        NodeId::from_path(&steps).unwrap_or(id)
+                    };
+                    for &old in &src_nodes {
+                        let node = doc.live(old).expect("live");
+                        let new_id = map[&old];
+                        let parent = if old == old_def { Some(lib) } else { node.parent.map(&remap) };
+                        let ord = if old == old_def { order.clone() } else { node.order.clone() };
+                        let mut facets: Vec<crate::Facet> = doc.facets_of(old).cloned().map(|mut fc| {
+                            for field in fc.field_names() {
+                                match fc.get(field) {
+                                    Some(Slot::Bound(e)) => { let _ = fc.set(field, Slot::bound(e.map_refs(&|l| crate::Leaf { node: remap(l.node), path: l.path }))); }
+                                    Some(Slot::Const(Value::Ref(r))) => { let _ = fc.set(field, Slot::Const(Value::Ref(remap(*r)))); }
+                                    _ => {}
+                                }
+                            }
+                            fc
+                        }).collect();
+                        if old == old_def { set_name(&mut facets); }
+                        ops.push(Op::Create { id: new_id, ty: node.ty, parent, order: ord, facets });
+                    }
+                    for &old in &src_nodes {
+                        for rel in doc.relations_from(old).filter(|r| !r.id.is_expanded() && map.contains_key(&r.to)) {
+                            let id = RelationId::from_raw(next_rel);
+                            next_rel += 1;
+                            ops.push(Op::Link { rel: Relation { id, from: map[&rel.from], to: map[&rel.to], rel: rel.rel, data: rel.data.clone() } });
+                        }
+                    }
+                    if let Some((entity, use_opt)) = rebind {
+                        let new_d = map[&old_def];
+                        ops.push(Op::Set { id: entity, path: LeafPath::new(crate::FacetKind::Instance, "def").expect("declared"), slot: Slot::Const(Value::Ref(new_d)) });
+                        for owner in std::iter::once(entity).chain(use_opt) {
+                            for &c in doc.authored_children(owner) {
+                                if let Some(ov) = doc.get::<crate::facet::Override>(c)
+                                    && let Some(t) = ov.target.constant().and_then(|v| v.as_ref())
+                                {
+                                    let rt = remap(t);
+                                    if rt != t {
+                                        ops.push(Op::Set { id: c, path: LeafPath::new(crate::FacetKind::Override, "target").expect("declared"), slot: Slot::Const(Value::Ref(rt)) });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    map[&old_def]
+                };
+                if let Some(alias) = el.attr("id").and_then(|s| s.strip_prefix('$')) {
+                    self.nodes.insert(alias.to_owned(), (new_def, def_ty));
+                }
                 self.push(i, ops).map_err(Failure::Errors)?;
                 Ok(())
             }

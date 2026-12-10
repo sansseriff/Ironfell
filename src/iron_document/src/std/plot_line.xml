@@ -1,0 +1,18 @@
+<!-- std:plot_line (BL-21): a line series inside std:plot, reading a named column from the plot's data. -->
+<definition name="plot_line">
+  <port_spec id="$frame" name="frame" kind="value" dir="in" datatype="any" show="settings" group="Data" signal="NaN"/>
+  <port_spec id="$dataKey" name="dataKey" kind="value" dir="in" datatype="text" show="pin" group="Data" signal=""/>
+  <port_spec id="$xKey" name="xKey" kind="value" dir="in" datatype="text" show="auto" group="Data" signal=""/>
+  <port_spec id="$stroke" name="stroke" kind="value" dir="in" datatype="color | auto" show="auto" group="Look" signal="NaN"/>
+  <port_spec id="$strokeWidth" name="strokeWidth" kind="value" dir="in" datatype="number" show="auto" group="Look" signal="2"/>
+  <port_spec id="$strokeDasharray" name="strokeDasharray" kind="value" dir="in" datatype="text" show="auto" group="Look" signal=""/>
+  <port_spec id="$smooth" name="smooth" kind="value" dir="in" datatype="bool" show="auto" group="Look" signal="false"/>
+  <port_spec id="$opacity" name="opacity" kind="value" dir="in" datatype="number" show="auto" group="Look" signal="1"/>
+  <template id="$T" notation="free" size.w="300" size.h="200">
+    <code_model id="$k" name="kernel" model="code:js" source="kernel:plot_layer" debounce="0" initial="{= record(data: record(d: ''))}"
+      input="{= record(kind: 'line', frame: $frame, y: $dataKey, x: $xKey, smooth: $smooth, w: $T.size.w, h: $T.size.h)}"/>
+    <path name="line" x="0" y="0" d="{= get(get($k, 'data', record()), 'd', '')}" fill.opacity="0"
+      stroke.color="{= kind($stroke) == 'color' ? $stroke : @series-1}" stroke.width="{= $strokeWidth}" stroke.dash="{= $strokeDasharray}"
+      appearance.opacity="{= $opacity}" affords.style="select: inert"/>
+  </template>
+</definition>

@@ -120,5 +120,33 @@ pub fn describe(store: &StoreCore, name: &str) -> Result<String, String> {
         out.push_str(&format!("interface {pascal}Outputs {{ {} }}  // read one: placed.out('name')\n", outs.iter().map(|p| format!("{}: {}", p.name, if p.ty == "any" { "number" } else { &p.ty })).collect::<Vec<_>>().join("; ")));
     }
     out.push_str(&format!("// {}\n", entry.map_or_else(|| format!("tx.place('{name}', page, {{ x, y, inputs: {{ … }} }});"), |e| e.example.replace('\n', "\n// "))));
+    // Include source so the agent can read and extend parts without probing (`BL-21`).
+    if let Some(key) = name.strip_prefix("std:")
+        && let Some(xml) = crate::standard::source(key)
+    {
+        out.push_str(&format!("\n// --- source ({key}.xml) ---\n{xml}"));
+        if let Some(kname) = xml.split("source=\"kernel:").nth(1).and_then(|s| s.split('"').next())
+            && let Some(js) = crate::standard::kernel(kname)
+        {
+            out.push_str(&format!("\n// --- kernel ({kname}.js) ---\n{js}"));
+        }
+    } else {
+        let q = crate::view::ViewQuery {
+            relation: crate::view::ViewRelation::Tree, scope: Some(def), fidelity: crate::view::Fidelity::Full,
+            depth: None, expand: Vec::new(), omit_defaults: true, connections: Vec::new(),
+        };
+        if let Ok(xml) = crate::view::render_tree(doc, store.reactive(), &crate::view::By::default(), &q) {
+            out.push_str(&format!("\n// --- source ---\n{xml}"));
+        }
+        for d in doc.descendants(def) {
+            if let Some(q) = doc.get::<crate::facet::Query>(d)
+                && let Some(src) = q.source.constant().and_then(|v| v.as_str())
+                && !src.is_empty()
+            {
+                let kname = text(doc, d).unwrap_or_else(|| d.to_string());
+                out.push_str(&format!("\n// --- kernel ({kname}, {d}) ---\n{src}\n"));
+            }
+        }
+    }
     Ok(out)
 }

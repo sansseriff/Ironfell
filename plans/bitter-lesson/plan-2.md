@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-20`
-done 2026-12-10; next `BL-21`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. Phase A
+(`BL-12`–`BL-21`) done 2026-12-10; next `BL-22` (check in before paid runs). Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -370,6 +370,15 @@ The test: Task 5's fill-between band takes a few calls, not 14.
 
 **Budget:** +400 lines, with the closed plot's band and heatmap-style workarounds
 deleted.
+
+**Done 2026-12-10, +360 net production lines** (budget +400; +43 test lines; deleted `std/band.xml` and `std:plot`'s closed `heatmap` workaround).
+- **`describe` returns source (`library.rs`, `standard.rs`):** `iron.library.describe(name)` now appends the component's XML definition and any JS kernel source (both for `std:*` parts and document definitions) after its TypeScript interface and example.
+- **`tx.fork(part, name)` (`edit.rs`, `code-tools.ts`, `code-prompt.ts`):** added `op: "fork"` (`fork-component` verb) that deep-copies a `std:*` definition, a document definition, or a placed `use`/`entity` into `<library>` under `name`, strips `Import`, rebinds the placed instance's `instance.def`, and remaps `<override>` targets while keeping ports, overrides, pan/zoom and single-step undo.
+- **Recharts-style open plot children (`plot.xml`, `plot.js`, `plot_layer.js`, `plot_line.xml`, `plot_area.xml`, `plot_grid.xml`, `plot_axis.xml`, `plot_legend.xml`, `standard.rs`, `code-tools.ts`):** `std:plot` accepts `data` (a record of named columns), `xKey`, and `columns` (auto-populated by `tx.place` from open children's `dataKey`/`low`/`high`), publishes a live `frame` output port (`data`, `xs`, scales, live pan/zoom view bounds), and projects open children into a 1×1 CSS grid `layers` slot (`slot.name="default"`) filling the exact live plot area (`aw × ah`). Five child parts share `kernel:plot_layer`: `std:plot_area` (fill-between range band or baseline 0), `std:plot_line`, `std:plot_axis`, `std:plot_grid`, and `std:plot_legend`; `tx.place` auto-wires `frame: plot.out('frame')` and 1×1 grid placement. Deleted `std/band.xml` and `std:plot`'s closed `heatmap` workaround; `plot.preview.json` regenerated.
+- **Checked:**
+  - `library::describe_writes_typescript_from_the_port_specs`, `library::fork_copies_a_part_and_keeps_ports_overrides_and_undo`, `plot::open_plot_children_draw_area_band_lines_axis_grid_and_legend`.
+  - Live browser probe: `describe('std:plot')` returns both `plot.xml` and `plot.js`; a 6-line Bode plot (`std:plot` + `std:plot_area` fill-between band + two `std:plot_line`s + `std:plot_axis` `-3 dB` + `std:plot_legend`) settled all 7 kernels with 0 errors, 0 overlaps and 0 clips (visually verified via screenshot); `tx.fork(plot, 'CustomPlot')` forked and rebound the live plot preserving its ports.
+  - `iron_document` differential suite (651/651 + 103 unit), JS tests (121/121), full wasm build (`webgpu` + `webgl2`), `smoke.txt` (6/6).
 
 ## 3. Phase B: test the Svelte idea cheaply
 

@@ -379,27 +379,43 @@ fn a_cursor_in_the_wrong_unit_loses_only_the_cursor() {
     assert_eq!(text(&store, part(&store, fixed.1, "cursor value")), "4");
 }
 
-/// BL-3 follow-up 3: a heatmap under the curves, its cells a raster bound to
-/// the data, placed by the kernel over its extent, which the range holds.
+/// BL-21: Recharts-style open plot children (`std:plot_area`, `std:plot_line`,
+/// `std:plot_axis`, `std:plot_grid`, `std:plot_legend`) project into the plot's
+/// `layers` slot, read its live `frame` (data columns, scales, pan/zoom), and
+/// draw a fill-between range band and curves in exact plot-area px.
 #[test]
-fn a_heatmap_is_a_raster_over_its_extent() {
-    let (mut store, _) = desk();
-    let (e, u) = place(&mut store, r#"xs="{= series()}" ys="{= series()}" heatmap="{= record(z: series(0, 1, 2, 3, 4, 5), cols: 3, x0: 0, x1: 3, y0: 0, y1: 2, colormap: 'magma')}""#);
-    assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
-    let r = part(&store, u, "heatmap");
-    let (cols, rows, px) = raster::rgba(&store, r).expect("cells");
-    assert_eq!((cols, rows), (3, 2));
-    assert_eq!(&px[0..4], &[0, 0, 4, 255], "magma's low end");
-    // The x range is the heatmap's; the box spans the plot area's width.
-    let port = |name: &str| {
-        let doc = store.tree();
-        let p = doc.children(e).iter().copied().find(|&c| doc.get::<facet::Name>(c).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
-        store.resolved(p, path("port.signal")).and_then(|v| v.as_f64()).unwrap()
-    };
-    assert_eq!((port("x_lo"), port("x_hi")), (0.0, 3.0));
-    let w = store.resolved(r, path("size.w")).and_then(|v| v.as_f64()).unwrap();
-    let aw = store.resolved(part(&store, u, "plot area"), path("size.w")).and_then(|v| v.as_f64()).unwrap();
-    assert!((w - aw).abs() < 0.5 && aw > 290.0, "{w} vs {aw}");
+fn open_plot_children_draw_area_band_lines_axis_grid_and_legend() {
+    let (mut store, c) = desk();
+    let plan = edit::plan_intents(
+        &store,
+        &serde_json::json!([
+            { "op": "place", "def": "std:plot", "in": c.to_string(), "id": "$p", "props": {
+                "name": "bode", "x": 40, "y": 40, "w": 520, "h": 320, "x_scale": "log",
+                "data": { "bind": "record(f: series(10, 100, 1000, 10000), a: series(0, -1, -10, -30), b: series(0, -3, -18, -40))" },
+                "xKey": "f", "columns": { "bind": "list('a', 'b')" },
+            } },
+            { "op": "place", "def": "std:plot_area", "in": "$p", "id": "$band", "props": { "name": "delta", "frame": { "bind": "$p.frame" }, "low": "b", "high": "a", "fill": "#1c7ed6", "opacity": 0.2, "layout_item.column": 1, "layout_item.row": 1, "layout_item.w": "fill", "layout_item.h": "fill" } },
+            { "op": "place", "def": "std:plot_line", "in": "$p", "id": "$la", "props": { "name": "a", "frame": { "bind": "$p.frame" }, "dataKey": "a", "stroke": "#1c7ed6", "layout_item.column": 1, "layout_item.row": 1, "layout_item.w": "fill", "layout_item.h": "fill" } },
+            { "op": "place", "def": "std:plot_axis", "in": "$p", "id": "$ax", "props": { "name": "cut", "frame": { "bind": "$p.frame" }, "axis": "y", "at": -3, "label": "-3 dB", "layout_item.column": 1, "layout_item.row": 1, "layout_item.w": "fill", "layout_item.h": "fill" } },
+            { "op": "place", "def": "std:plot_legend", "in": "$p", "id": "$lg", "props": { "name": "leg", "frame": { "bind": "$p.frame" }, "entries": { "bind": "list(record(label: 'A', color: '#1c7ed6'), record(label: 'B', color: '#e8590c', style: 'dashed'))" }, "layout_item.column": 1, "layout_item.row": 1, "layout_item.w": "fill", "layout_item.h": "fill" } },
+        ]),
+    )
+    .unwrap_or_else(|e| panic!("{}", e.message()));
+    store.apply(tx("open plot", plan.ops)).unwrap();
+    crate::kernels::settle(&mut store);
+    let (p, band, la, ax, lg) = (plan.aliases["$p"], plan.aliases["$band"], plan.aliases["$la"], plan.aliases["$ax"], plan.aliases["$lg"]);
+    let errs: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
+    assert!(errs.is_empty(), "{errs:#?}");
+    // Plot area width propagated through the 1x1 grid layers slot into the band.
+    let aw = store.resolved(part(&store, p, "plot area"), path("size.w")).and_then(|v| v.as_f64()).unwrap();
+    let bw = store.resolved(band, path("size.w")).and_then(|v| v.as_f64()).unwrap();
+    assert!((aw - bw).abs() < 0.5 && bw > 400.0, "band matches plot area width: {bw} vs {aw}");
+    let band_g = contour::geometry(&store, part(&store, band, "band"));
+    assert_eq!(band_g.anchor_count(), 7, "closed 4-point range band polygon (shared f=10 origin)");
+    assert!(band_g.contours().first().is_some_and(|c| c.closed), "band contour is closed");
+    assert_eq!(anchors(&store, part(&store, la, "line")), 4, "4-point line series");
+    assert_eq!(anchors(&store, part(&store, ax, "line")), 2, "horizontal -3 dB reference axis");
+    assert_eq!(labels(&store, lg, "label"), vec!["A", "B"]);
 }
 
 /// BL-3 follow-up 5: the library's plot preview draws its curve from a kept

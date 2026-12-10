@@ -48,14 +48,22 @@ pub const ENTRIES: &[Entry] = &[
         example: "tx.place('std:signal_fiber', col);" },
     Entry { key: "meter", name: "Dial meter", about: "a dial reading a value in", example: "tx.place('std:meter', col, { inputs: { value: model.out('power') } });" },
     Entry { key: "energy", name: "Energy meter", about: "optical energy received since it started", example: "tx.place('std:energy', col);" },
-    Entry { key: "plot", name: "Plot", about: "series against x (or a function), with marks and reference lines in data coordinates, over an optional heatmap, on linear, log, symlog, time or category scales; pans and zooms",
-        example: "const plot = tx.place('std:plot', col, { width: 520, height: 320, inputs: {\n  xs: model.out('t'), ys: model.out('x'), title: 'Displacement', x_label: 't (s)',\n  series: [{ ys: model.out('envelope'), color: '#868e96', style: 'dashed', label: 'envelope' }],\n  marks: [{ x: 2, y: 0.5, label: 'peak' }], lines: [{ axis: 'y', at: 1, label: 'limit' }] } });\n// a heatmap (z row by row from y0 up, cols across): inputs: { xs: [], ys: [], heatmap: { z: model.out('z'), cols: 64, x0: 0, x1: 1, y0: 0, y1: 1, colormap: 'magma' } }\n// scales: x_scale: 'log' | 'symlog' | 'time' (seconds since 1970) | 'category' (with categories: ['a', 'b']), y_scale: 'log' | 'symlog'" },
+    Entry { key: "plot", name: "Plot", about: "axes, pan and zoom over data columns; place open Recharts-style children (std:plot_area, std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid) inside it, or pass xs/ys directly",
+        example: "const plot = tx.place('std:plot', col, { width: 520, height: 320, inputs: { data: model.out(), xKey: 'f', x_scale: 'log', title: 'Bode Magnitude', y_label: 'dB' } });\ntx.place('std:plot_area', plot, { inputs: { low: 'magA', high: 'magB', fill: '#1c7ed6', opacity: 0.2 } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '#1c7ed6' } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magB', stroke: '#e8590c', strokeDasharray: '6 3' } });\ntx.place('std:plot_axis', plot, { inputs: { axis: 'y', at: -3, label: '-3 dB' } });\ntx.place('std:plot_legend', plot, { inputs: { entries: [{ label: 'Cascade A', color: '#1c7ed6' }, { label: 'Cascade B', color: '#e8590c', style: 'dashed' }] } });" },
+    Entry { key: "plot_line", name: "Plot Line", about: "line series child inside std:plot naming a y column (`dataKey`) of the plot's data",
+        example: "tx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '#1c7ed6', strokeWidth: 2 } });" },
+    Entry { key: "plot_area", name: "Plot Area", about: "fill-between range band child inside std:plot (`low` to `high` columns, or baseline 0)",
+        example: "tx.place('std:plot_area', plot, { inputs: { low: 'magA', high: 'magB', fill: '#1c7ed6', opacity: 0.2 } });" },
+    Entry { key: "plot_grid", name: "Plot Grid", about: "customisable gridlines child inside std:plot",
+        example: "tx.place('std:plot_grid', plot, { inputs: { strokeDasharray: '3 3' } });" },
+    Entry { key: "plot_axis", name: "Plot Axis", about: "labelled reference axis/line child in data coordinates inside std:plot",
+        example: "tx.place('std:plot_axis', plot, { inputs: { axis: 'y', at: -3, label: '-3 dB' } });" },
+    Entry { key: "plot_legend", name: "Plot Legend", about: "in-plot corner legend child inside std:plot",
+        example: "tx.place('std:plot_legend', plot, { inputs: { entries: [{ label: 'A', color: '#1c7ed6' }], position: 'top-right' } });" },
     Entry { key: "dimension", name: "Dimension", about: "a dimension line, ticked at both ends, with its value or label: horizontal along width, vertical along height",
         example: "tx.place('std:dimension', col, { width: 240, inputs: { value: model.out('gap'), label: '' } });\n// vertical: { width: 24, height: 120, inputs: { value: ..., orientation: 'vertical' } }" },
     Entry { key: "callout", name: "Callout", about: "a note joined by a leader to the point it is placed at, dx, dy away",
         example: "tx.place('std:callout', page, { x: 320, y: 180, inputs: { text: 'focus', dx: 60, dy: -40 } });" },
-    Entry { key: "band", name: "Band", about: "a reference envelope or limit band filling its box, tinted, edges dashed, labelled",
-        example: "tx.place('std:band', page, { x: 60, y: 120, width: 400, height: 30, inputs: { label: 'tolerance', color: '#2f9e44' } });" },
     Entry { key: "legend", name: "Legend", about: "a key, one row per entry: a swatch (line, dashed, dot or area) in its colour and a label",
         example: "tx.place('std:legend', col, { inputs: { entries: [{ label: 'measured', color: '#1c7ed6' }, { label: 'model', color: '#868e96', style: 'dashed' }] } });" },
 ];
@@ -106,7 +114,7 @@ impl Ids {
 
 /// Each standard component's markup (markup.rs): definitions as data, read
 /// at startup like the node types. Nothing here knows what one draws.
-fn source(key: &str) -> Option<&'static str> {
+pub(crate) fn source(key: &str) -> Option<&'static str> {
     Some(match key {
         "slider" => include_str!("std/slider.xml"),
         "button" => include_str!("std/button.xml"),
@@ -115,7 +123,6 @@ fn source(key: &str) -> Option<&'static str> {
         "readout" => include_str!("std/readout.xml"),
         "dimension" => include_str!("std/dimension.xml"),
         "callout" => include_str!("std/callout.xml"),
-        "band" => include_str!("std/band.xml"),
         "legend" => include_str!("std/legend.xml"),
         "laser" => include_str!("std/laser.xml"),
         "fiber" => include_str!("std/fiber.xml"),
@@ -123,14 +130,20 @@ fn source(key: &str) -> Option<&'static str> {
         "meter" => include_str!("std/meter.xml"),
         "energy" => include_str!("std/energy.xml"),
         "plot" => include_str!("std/plot.xml"),
+        "plot_line" => include_str!("std/plot_line.xml"),
+        "plot_area" => include_str!("std/plot_area.xml"),
+        "plot_grid" => include_str!("std/plot_grid.xml"),
+        "plot_axis" => include_str!("std/plot_axis.xml"),
+        "plot_legend" => include_str!("std/plot_legend.xml"),
         _ => return None,
     })
 }
 
-/// A standard kernel's code (plot.js): what a `kernel:<name>` source is.
-fn kernel(name: &str) -> Option<&'static str> {
+/// A standard kernel's code (plot.js, plot_layer.js): what a `kernel:<name>` source is.
+pub(crate) fn kernel(name: &str) -> Option<&'static str> {
     Some(match name {
         "plot" => include_str!("std/plot.js"),
+        "plot_layer" => include_str!("std/plot_layer.js"),
         _ => return None,
     })
 }

@@ -1,0 +1,18 @@
+<!-- std:plot_axis (BL-21): a labelled reference line in data coordinates inside std:plot. -->
+<definition name="plot_axis">
+  <port_spec id="$frame" name="frame" kind="value" dir="in" datatype="any" show="settings" group="Data" signal="NaN"/>
+  <port_spec id="$axis" name="axis" kind="value" dir="in" datatype="choice(x|y)" show="pin" group="Axis" signal="y"/>
+  <port_spec id="$at" name="at" kind="value" dir="in" datatype="number" show="pin" group="Axis" signal="0"/>
+  <port_spec id="$label" name="label" kind="value" dir="in" datatype="text" show="auto" group="Axis" signal=""/>
+  <port_spec id="$stroke" name="stroke" kind="value" dir="in" datatype="color | auto" show="auto" group="Look" signal="NaN"/>
+  <port_spec id="$strokeDasharray" name="strokeDasharray" kind="value" dir="in" datatype="text" show="auto" group="Look" signal=""/>
+  <template id="$T" notation="free" size.w="300" size.h="200">
+    <code_model id="$k" name="kernel" model="code:js" source="kernel:plot_layer" debounce="0" initial="{= record(data: record())}"
+      input="{= record(kind: 'axis', frame: $frame, axis: $axis, at: $at, label: $label, w: $T.size.w, h: $T.size.h)}"/>
+    <let id="$d" name="drawn" value="{= get($k, 'data', record())}"/>
+    <let id="$c" name="colour" value="{= kind($stroke) == 'color' ? $stroke : @muted}"/>
+    <path name="line" x="0" y="0" d="{= get($d, 'd', '')}" fill.opacity="0" stroke.color="{= $c}" stroke.width="1" stroke.dash="{= $strokeDasharray == '' ? '5 4' : ($strokeDasharray == 'none' ? '' : $strokeDasharray)}" affords.style="select: inert"/>
+    <text name="label" x="{= get($d, 'lx', 0)}" y="{= get($d, 'ly', 0)}" size.w="120" size.h="14" text.sizing="fixed"
+      content="{= get($d, 'text', '')}" font.size="10" font.align="{= get($d, 'align', 'left')}" fill.color="{= $c}"/>
+  </template>
+</definition>

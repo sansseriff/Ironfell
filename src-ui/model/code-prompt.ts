@@ -16,7 +16,7 @@ declare const iron: {
   index(): Promise<Index>;                    // the outline (also the iron_index tool)
   library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts…
     list(): Promise<{ name: string; title: string; about: string }[]>;
-    describe(name: string): Promise<string>;  // its inputs and outputs as TypeScript, and an example
+    describe(name: string): Promise<string>;  // its inputs, outputs, example, AND full template/kernel source
   };
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
@@ -107,7 +107,11 @@ interface Tx {
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
   defineComponent(name: string, spec: ComponentSpec): Ref;
+  /** Copy a library or placed part into the document's library under `name` so you can edit its template or kernel.
+   *  Forking a placed instance rebinds it to the copy while keeping its ports, overrides, pan/zoom and undo. */
+  fork(part: string | Ref, name: string): Ref;
   /** Place a library or defined component (std:slider, std:plot, or a Ref/name from defineComponent).
+   *  std:plot accepts open Recharts-style children placed inside it: std:plot_area (fill-between band), std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid.
    *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
    *  overrides: per-instance overrides of a child part's port, e.g. { s2: { R: 2200 } }. Returns a Ref whose .out(port) reads its outputs. */
   place(def: string | Ref, parent: NodeRef, o?: BoxOpts & { inputs?: Record<string, unknown>; overrides?: Record<string, Record<string, unknown>> }): Ref;

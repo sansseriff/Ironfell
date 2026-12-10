@@ -341,20 +341,11 @@ function run(i, ui) {
     legend = entries.map((e, k) => ({ key: e.key, x: r1(lx), y: r1(ly + 4 + k * 16), w: r1(bw), text: e.label, tone: e.tone, color: e.color, drag }));
   }
 
-  // The heatmap's box (BL-3 follow-up 3): the shell draws its cells as a
-  // raster, bound to the data directly; this places it, its bottom edge at y0.
-  let heat = null;
-  const hm = i.heat;
-  if (hm && okX(hm.x0) && okX(hm.x1) && okY(hm.y0) && okY(hm.y1)) {
-    const [a, b] = [X(hm.x0), X(hm.x1)], [c, d] = [Y(hm.y0), Y(hm.y1)];
-    heat = { x: r1(Math.min(a, b)), y: r1(Math.max(c, d)), w: r1(Math.abs(b - a)), h: r1(Math.abs(d - c)) };
-  }
-
   return {
     data: {
       view: { x0: t0, x1: t1, y0: s0, y1: s1, w: W, h: H },
       ml, mt, aw: W, ah: H, yw, xw,
-      grid, xTicks, yTicks, xMarks, yMarks, paths, marks, markLabels, lines, cursor, legend, heat,
+      grid, xTicks, yTicks, xMarks, yMarks, paths, marks, markLabels, lines, cursor, legend,
     },
   };
 }

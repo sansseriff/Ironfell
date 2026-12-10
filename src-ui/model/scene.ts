@@ -9,6 +9,7 @@
  *
  * Generic 2D/3D primitives only: nothing here knows any domain.
  */
+import { measureText } from './text-measure';
 
 export type DragTarget = { input: string; key?: string; field?: string };
 
@@ -87,6 +88,11 @@ export const ui = {
   override: (input: string, key: string, field: string): DragTarget => ({ input, key, field }),
   /** A drag target: the number input named `input` itself. */
   input: (input: string): DragTarget => ({ input }),
+  /** A text's box before drawing it (BL-15): { w, h, ascent, lines }, as Iron will lay it out. */
+  measure: (content: string, o: { size?: number; weight?: number } = {}) => measureText(content, o),
+  /** Text items placed so none overlaps another or an `avoid` box: each tries right of its anchor, then
+   *  left, above, below and the corners, `gap` px off (then further out), inside `within` when given. */
+  labels: (items: LabelSpec[], o: { avoid?: Box[]; gap?: number; within?: Box } = {}): SceneItem[] => placeLabels(items, o),
   /** Formats a number: fmt(0.1234, 3) is "0.123". */
   fmt: (x: number, digits = 3) => (Number.isFinite(x) ? x.toFixed(digits) : '–'),
   /** Where items of `sizes` (widths in a row, heights in a column) start, `gap` apart from x, y. */
@@ -105,6 +111,39 @@ export const ui = {
     return Array.from({ length: Math.max(0, o.n) }, (_, k) => ({ x: (o.x ?? 0) + (k % cols) * (cw + gap), y: (o.y ?? 0) + Math.floor(k / cols) * (ch + gap), w: cw, h: ch }));
   },
 };
+
+type Box = [number, number, number, number];
+type LabelSpec = { key: string; x: number; y: number; content: string; size?: number; weight?: number; fill?: string; meta?: Record<string, unknown> };
+
+/** `ui.labels`: greedy, in the order given; a label that fits nowhere takes the place it overlaps least. */
+function placeLabels(items: LabelSpec[], o: { avoid?: Box[]; gap?: number; within?: Box }): SceneItem[] {
+  const gap = o.gap ?? 4;
+  const taken: Box[] = [...(o.avoid ?? [])];
+  const area = (a: Box, b: Box) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const outside = (b: Box) => (o.within ? Math.max(0, o.within[0] - b[0]) + Math.max(0, b[2] - o.within[2]) + Math.max(0, o.within[1] - b[1]) + Math.max(0, b[3] - o.within[3]) : 0);
+  return items.map((it) => {
+    const size = it.size ?? 12;
+    const m = measureText(it.content, { size, weight: it.weight });
+    const { x, y } = it;
+    // Eight places around the anchor, then the same further out (a leader-less second and third ring).
+    const spots: [number, number][] = [0, 1, 2].flatMap((ring) => {
+      const g = gap + ring * m.h;
+      return [
+        [x + g, y - m.h / 2], [x - g - m.w, y - m.h / 2], [x - m.w / 2, y - g - m.h], [x - m.w / 2, y + g],
+        [x + g, y - g - m.h], [x - g - m.w, y - g - m.h], [x + g, y + g], [x - g - m.w, y + g],
+      ] as [number, number][];
+    });
+    let best = spots[0], cost = Infinity;
+    for (const [sx, sy] of spots) {
+      const b: Box = [sx, sy, sx + m.w, sy + m.h];
+      const c = taken.reduce((t, a) => t + area(a, b), 0) + outside(b) * m.h;
+      if (c < cost) { best = [sx, sy]; cost = c; }
+      if (c === 0) break;
+    }
+    taken.push([best[0], best[1], best[0] + m.w, best[1] + m.h]);
+    return ui.text({ key: it.key, x: r(best[0]), y: r(best[1]), content: it.content, size, baseline: 'top', ...(it.weight ? { weight: it.weight } : {}), ...(it.fill ? { fill: it.fill } : {}), ...(it.meta ? { meta: it.meta } : {}) });
+  });
+}
 
 const n = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const r = (x: number) => Math.round(x * 1000) / 1000;
@@ -151,11 +190,11 @@ function cssColour(c: string): string | null {
   return got.startsWith('#') ? hexColour(got) : hexColour(got.replace(/^rgba?/, 'rgba'));
 }
 
-/** An item's bounds: its outline's points (control points for curves), or a text's estimated box. */
+/** An item's bounds: its outline's points (control points for curves), or a text's measured box. */
 function bounds(rec: SceneRecord): [number, number, number, number] {
-  if (rec.kind === 'text') return [rec.tx, rec.ty, r(rec.tx + rec.text.length * rec.size * 0.56), r(rec.ty + rec.size * 1.25)];
-  if (rec.kind === 'mesh3d') return [rec.x, rec.y, rec.x, rec.y];
   const wh = (rec as any)._wh as [number, number] | undefined;
+  if (rec.kind === 'text') { delete (rec as any)._wh; return [r(rec.tx), r(rec.ty), r(rec.tx + wh![0]), r(rec.ty + wh![1])]; }
+  if (rec.kind === 'mesh3d') return [rec.x, rec.y, rec.x, rec.y];
   if (wh) { delete (rec as any)._wh; const h = rec.stroke.endsWith('00') ? 0 : rec.sw / 2; return [r(rec.x - h), r(rec.y - h), r(rec.x + wh[0] + h), r(rec.y + wh[1] + h)]; }
   const k = typeof rec.d === 'string' && (rec.kind === 'circle' || rec.kind === 'ellipse') ? /A ([\d.]+) ([\d.]+)/.exec(rec.d) : null;
   if (k) return [r(rec.x - +k[1]), r(rec.y - +k[2]), r(rec.x + +k[1]), r(rec.y + +k[2])];
@@ -340,12 +379,12 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
           rec.weight = n(t.weight, 400);
           rec.family = typeof t.family === 'string' ? t.family : 'Inter';
           rec.tcolor = hexColour(t.fill, '#111111ff');
-          // Iron places a text by its top left; estimate the width for an anchor.
-          const w = rec.text.length * rec.size * 0.56;
-          rec.tx = rec.x - (t.align === 'center' ? w / 2 : t.align === 'right' ? w : 0);
+          // Iron places a text by its top left: measured (BL-15), so an anchor and its bounds match the drawing.
+          const m = measureText(rec.text, { size: rec.size, weight: rec.weight });
+          rec.tx = rec.x - (t.align === 'center' ? m.w / 2 : t.align === 'right' ? m.w : 0);
           const base = t.baseline ?? 'alphabetic';
-          rec.ty = rec.y - (base === 'top' ? 0 : base === 'middle' ? rec.size * 0.62 : base === 'bottom' ? rec.size * 1.22 : rec.size * 0.95);
-          rec.inert = it.inert ?? !it.drag;
+          rec.ty = rec.y - (base === 'top' ? 0 : base === 'middle' ? m.h / 2 : base === 'bottom' ? m.h : m.ascent);
+          (rec as any)._wh = [m.w, m.h];
           break;
         }
         case 'mesh3d': {

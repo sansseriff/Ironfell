@@ -19,6 +19,7 @@
 //! arrives the [`TextEngine::generation`] moves and the store re-measures.
 
 pub mod catalog;
+pub mod metrics;
 mod color;
 mod outline;
 pub mod runs;

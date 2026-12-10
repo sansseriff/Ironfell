@@ -185,6 +185,11 @@ declare const ui: {
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself
   fmt(x: number, digits?: number): string;
+  measure(content: string, o?: { size?: number; weight?: number }): { w: number; h: number; ascent: number; lines: number };  // as Iron will draw it
+  /** Text items that overlap neither each other nor the avoid boxes: each sits right, left, above or below its
+   *  anchor point. Use it for labels on a drawing (pins, vias, curve ends) instead of hand-picked offsets. */
+  labels(items: { key: string; x: number; y: number; content: string; size?: number; weight?: number; fill?: string }[],
+    o?: { avoid?: [number, number, number, number][]; gap?: number; within?: [number, number, number, number] }): SceneItem[];
   stack(o: { x?: number; y?: number; dir?: 'row' | 'column'; gap?: number; sizes: number[] }): { x: number; y: number }[];  // where each item starts
   grid(o: { x?: number; y?: number; w: number; columns: number; n: number; gap?: number; h?: number }): { x: number; y: number; w: number; h: number }[];  // n cells
 };

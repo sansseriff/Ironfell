@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-14`
-done 2026-12-10; next `BL-15`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-15`
+done 2026-12-10; next `BL-16`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -166,6 +166,26 @@ it needed in round 2. **Budget:** +250 lines.
 - **A label-placement helper** keeps labels off each other and off the scene's shapes.
 
 **Budget:** +350 lines.
+
+**Done 2026-12-10, about +240 lines** (plus a generated 77 KB table).
+- **The table.** `iron_text::metrics` measures Inter's advances (Latin, Greek and the
+  symbols labels use) and the kerning of printable ASCII pairs, at four weights, with
+  the same Parley layout the canvas draws with. The `text_metrics` bin writes them to
+  `src-ui/model/text-metrics.json`.
+- **Its tests** (`iron_text/tests/metrics.rs`): the kept file is current, and summed
+  advances plus kerning stay within 2% of Parley for round 2's labels. Without
+  kerning, "0.075" was 3.7% off.
+- **`ui.measure(content, { size, weight })`** gives `{ w, h, ascent, lines }`
+  (`text-measure.ts`). A code model runs in a worker with no font stack, so a table
+  replaces a round trip to the engine.
+- **A text item's anchor and bounds use it.** `align: 'center' | 'right'`, the
+  baselines and `bb` used to guess 0.56 em a character. Checked in the live app: a
+  centred "0.075", a right-aligned label and a bold title sit where measured.
+- **`ui.labels(items, { avoid, within })`** places each label right, left, above or below
+  its anchor, then in two rings further out. Each label keeps off earlier labels and
+  the `avoid` boxes; one with no free place takes the place it overlaps least.
+- Tests: `tests/scene-text.test.ts`. The prompt declares both helpers.
+- **Not done:** fonts other than Inter are measured as Inter.
 
 ### BL-16: Iron reports layout problems
 

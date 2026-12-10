@@ -1,7 +1,8 @@
 // Runs code models for the Rust tests (src/iron_document/tests/plot.rs):
 // stdin is a JSON array of { source, input }, stdout the answers, in order,
-// as the web host's worker gives them ({ ok, payload: { data, scene } }).
+// as the web host's worker gives them ({ ok, payload: { data, scene, size? } }).
 // Kernels draw data, not scene items, so the scene is passed through as is.
+import { ui } from '../src-ui/model/scene';
 const jobs = (await Bun.stdin.json()) as { source: string; input: Record<string, unknown> }[];
 const answers = jobs.map(({ source, input }) => {
   try {
@@ -9,8 +10,14 @@ const answers = jobs.map(({ source, input }) => {
     const defineModel = (m: unknown) => (model = m);
     const run = new Function('defineModel', `"use strict"; ${source}\n; return typeof run === 'function' ? run : undefined;`)(defineModel) ?? (model as { run?: unknown })?.run;
     if (typeof run !== 'function') throw new Error('no run()');
-    const out = run(input, {}, {}) ?? {};
-    return { ok: true, payload: JSON.parse(JSON.stringify({ data: out.data ?? {}, scene: out.scene ?? [] })) };
+    const out = (run(input, ui, {}) ?? {}) as { data?: unknown; scene?: unknown; size?: unknown };
+    const raw = out.size;
+    const size = Array.isArray(raw) && raw.length >= 2 && Number.isFinite(raw[0]) && Number.isFinite(raw[1]) && raw[0] > 0 && raw[1] > 0
+      ? { w: Number(raw[0]), h: Number(raw[1]) }
+      : raw && typeof raw === 'object' && Number.isFinite((raw as any).w) && Number.isFinite((raw as any).h) && (raw as any).w > 0 && (raw as any).h > 0
+        ? { w: Number((raw as any).w), h: Number((raw as any).h) }
+        : undefined;
+    return { ok: true, payload: JSON.parse(JSON.stringify({ data: out.data ?? {}, scene: out.scene ?? [], ...(size ? { size } : {}) })) };
   } catch (e) {
     return { ok: false, payload: String(e) };
   }

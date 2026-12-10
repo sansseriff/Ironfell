@@ -884,6 +884,7 @@ fn a_plot_s_new_tick_writes_nothing_outside_it() {
 fn the_plot_pans_by_drag_and_zooms_by_wheel() {
     let (mut store, comp, _) = sheet(r#"<group name="spare"/>"#);
     let plot = store.place_standard("plot", comp, [0.0, 0.0], Actor::Human).unwrap();
+    crate::kernels::settle(&mut store);
     let e = expand::use_entity(store.tree(), plot).unwrap();
     let out = |s: &Store, name: &str| {
         let p = s.tree().children(e).iter().copied().find(|&p| s.tree().get::<Name>(p).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
@@ -891,10 +892,11 @@ fn the_plot_pans_by_drag_and_zooms_by_wheel() {
     };
     assert_eq!((out(&store, "x_lo"), out(&store, "x_hi")), (0.0, 10.0));
     let area = named(&store, plot, "plot area")[0];
+    let aw = store.resolved(area, path("size.w")).unwrap().as_f64().unwrap();
     let history = store.history().past().len();
-    // The area is 290 px wide (360 less the margins): half of it is 5 units.
+    // Half the plot area's width is 5 units.
     store.pointer_action(area, "drag", [-100.0, 0.0, 0.0, 0.0, 0.0]).unwrap().unwrap();
-    store.pointer_action(area, "drag", [-45.0, 0.0, 0.0, 0.0, 0.0]).unwrap().unwrap();
+    store.pointer_action(area, "drag", [-(aw / 2.0 - 100.0), 0.0, 0.0, 0.0, 0.0]).unwrap().unwrap();
     assert!((out(&store, "x_lo") - 5.0).abs() < 1e-9 && (out(&store, "x_hi") - 15.0).abs() < 1e-9, "{} {}", out(&store, "x_lo"), out(&store, "x_hi"));
     store.commit_gesture("pan plot", Actor::Human, 0).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(store.history().past().len(), history + 1);

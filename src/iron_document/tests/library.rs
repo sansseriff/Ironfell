@@ -138,18 +138,26 @@ fn a_placed_part_s_inputs_are_set_by_name() {
     assert!(es[0].message.contains("level: 3"), "says how: {}", es[0].message);
 }
 
-/// `std:readout` takes a size, as the other parts do (bitter-lesson `BL-13`).
+/// `std:readout` takes an explicit size when given (`BL-13`) and sizes to its
+/// measured content inside a layout when omitted (`BL-17`).
 #[test]
 fn a_readout_takes_a_size() {
     let (mut store, c) = page();
     let a = apply(&mut store, json!([
         { "op": "place", "def": "std:readout", "in": c.to_string(), "id": "$r", "props": { "name": "f", "w": 300, "label": "f3dB", "value": 3, "size": "headline" } },
+        { "op": "create", "type": "group", "in": c.to_string(), "id": "$col", "props": { "name": "col", "x": 0, "y": 100, "layout.mode": "stack_y", "layout.gap": 8 } },
+        { "op": "place", "def": "std:readout", "in": "$col", "id": "$small", "props": { "name": "small", "value": 42 } },
+        { "op": "place", "def": "std:readout", "in": "$col", "id": "$big", "props": { "name": "big", "label": "Cascade A -3 dB frequency (Hz)", "value": 309.2, "size": "headline", "reference": 1592 } },
     ]));
     crate::kernels::settle(&mut store);
     let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(num(&store, a["$r"], "size.w"), Value::Number(300.0));
-    assert_eq!(num(&store, a["$r"], "size.h"), Value::Number(68.0));
+    assert_eq!(num(&store, a["$r"], "size.h"), Value::Number(0.0));
+    let (sw, sh) = (num(&store, a["$small"], "size.w").as_f64().unwrap(), num(&store, a["$small"], "size.h").as_f64().unwrap());
+    let (bw, bh) = (num(&store, a["$big"], "size.w").as_f64().unwrap(), num(&store, a["$big"], "size.h").as_f64().unwrap());
+    assert!(sw > 0.0 && sh > 0.0 && sh < 30.0, "compact body readout: {sw} x {sh}");
+    assert!(bw > 160.0 && bh > sh + 30.0, "wide headline readout sizes to content: {bw} x {bh}");
 }
 
 /// `std:field` (bitter-lesson `BL-5`): its entry shows the value it is bound

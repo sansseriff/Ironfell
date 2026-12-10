@@ -10,8 +10,15 @@
 // the axes show, so ticks fall on round numbers of those units. Each axis has
 // a scale (linear, log, symlog, time, category; BL-3 follow-up 2), and the
 // view's ends in its space (`x_view`/`y_view`), which it echoes.
-function run(i) {
-  const W = Math.max(1, i.w), H = Math.max(1, i.h);
+function run(i, ui) {
+  const boxW = Math.max(1, i.w), boxH = Math.max(1, i.h);
+  const textW = (t, size) => (ui?.measure ? ui.measure(String(t), { size }).w : String(t).length * size * 0.58);
+  const snap4 = (n) => Math.ceil(n / 4) * 4;
+  const mt = i.has_title ? 30 : 14;
+  const mb = i.x_title ? 40 : 26;
+  const yTitleW = i.y_title ? 20 : 6;
+  const H = Math.max(1, boxH - mt - mb);
+  let W = Math.max(1, boxW - (yTitleW + 32) - 16);
   const [x0, x1] = i.x, [y0, y1] = i.y;
   const [u0, u1] = i.x_shown, [v0, v1] = i.y_shown;
   const ok = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -146,22 +153,38 @@ function run(i) {
     if (k === 'category') return category(lo, hi, count);
     return null;
   };
-  const xCount = clamp(Math.floor(W / 70), 2, 8), yCount = clamp(Math.floor(H / 40), 2, 8);
-  const xAll = ticksFor(xk, [t0, t1], [x0, x1], xCount, Pxi, Tx) ?? linear(u0, u1, xCount, fromX);
+  // Ticks and dynamic gutters (`BL-17`): measure the widest y-tick label to
+  // size the left gutter, then pass 2 once if the right x-tick overhang moves
+  // the right margin by more than 2 px.
+  const yCount = clamp(Math.floor(H / 40), 2, 8);
   const yAll = ticksFor(yk, [s0, s1], [y0, y1], yCount, Pyi, Ty) ?? linear(v0, v1, yCount, fromY);
-  const xpx = (x) => r1(X(x)), ypx = (y) => r1(Y(y));
-  const inX = (x) => { const p = X(x); return ok(p) && p >= -0.01 && p <= W + 0.01; };
+  const ypx = (y) => r1(Y(y));
   const inY = (y) => { const p = Y(y); return ok(p) && p >= -0.01 && p <= H + 0.01; };
+  const tickKey = (axis, v) => `${axis}${String(+v.toPrecision(12)).replace('.', 'p').replace('-', 'n').replace('+', '')}`;
+  const yTicks = yAll.filter(([y]) => inY(y)).map(([y, text]) => ({ key: tickKey('y', y), y: ypx(y), text }));
+  const maxYW = Math.max(16, ...yTicks.map((t) => textW(t.text, 10)));
+  const yw = Math.ceil(maxYW + 4);
+  const ml = clamp(snap4(yTitleW + yw + 10), yTitleW + 20, Math.max(yTitleW + 20, boxW * 0.45));
+  let mr = 16;
+  let xAll = [], xTicks = [];
+  const xpx = (x) => r1(X(x));
+  const inX = (x) => { const p = X(x); return ok(p) && p >= -0.01 && p <= W + 0.01; };
+  for (let pass = 0; pass < 2; pass++) {
+    W = Math.max(1, boxW - ml - mr);
+    const xCount = clamp(Math.floor(W / 70), 2, 8);
+    xAll = ticksFor(xk, [t0, t1], [x0, x1], xCount, Pxi, Tx) ?? linear(u0, u1, xCount, fromX);
+    xTicks = xAll.filter(([x]) => inX(x)).map(([x, text]) => ({ key: tickKey('x', x), x: xpx(x), text }));
+    const overR = xTicks.reduce((m, t) => Math.max(m, t.x + textW(t.text, 10) / 2 - W), 0);
+    const nextMr = clamp(snap4(Math.max(14, overR + 6)), 14, Math.max(14, boxW * 0.25));
+    if (Math.abs(nextMr - mr) <= 2) break;
+    mr = nextMr;
+  }
+  const xw = Math.max(40, Math.ceil(Math.max(0, ...xTicks.map((t) => textW(t.text, 10))) + 8));
   let grid = '';
   if (i.grid) {
     for (const [x] of xAll) if (okX(x)) grid += `M ${xpx(x)} ${-H} L ${xpx(x)} ${2 * H} `;
     for (const [y] of yAll) if (okY(y)) grid += `M ${-W} ${ypx(y)} L ${2 * W} ${ypx(y)} `;
   }
-  // Keyed by value, not position (BL-14): after a zoom, an override or a
-  // deletion stays with the tick it was made on.
-  const tickKey = (axis, v) => `${axis}${String(+v.toPrecision(12)).replace('.', 'p').replace('-', 'n').replace('+', '')}`;
-  const xTicks = xAll.filter(([x]) => inX(x)).map(([x, text]) => ({ key: tickKey('x', x), x: xpx(x), text }));
-  const yTicks = yAll.filter(([y]) => inY(y)).map(([y, text]) => ({ key: tickKey('y', y), y: ypx(y), text }));
   const xMarks = xTicks.map((t) => `M ${t.x} ${H} L ${t.x} ${H + 4}`).join(' ');
   const yMarks = yTicks.map((t) => `M -4 ${t.y} L 0 ${t.y}`).join(' ');
 
@@ -280,7 +303,7 @@ function run(i) {
   const entries = paths.filter((p) => p.label);
   let legend = [];
   if (entries.length) {
-    const bw = 30 + Math.max(...entries.map((e) => e.label.length)) * 6.2, bh = 8 + entries.length * 16;
+    const bw = r1(30 + Math.max(...entries.map((e) => textW(e.label, 11)))), bh = 8 + entries.length * 16;
     const corners = [[W - bw - 8, 8], [8, 8], [W - bw - 8, H - bh - 8], [8, H - bh - 8]];
     const covered = ([cx, cy]) => dots.filter(([px, py]) => px >= cx && px <= cx + bw && py >= cy && py <= cy + bh).length;
     // Where a person put it, else the emptiest corner.
@@ -302,6 +325,7 @@ function run(i) {
   return {
     data: {
       view: { x0: t0, x1: t1, y0: s0, y1: s1, w: W, h: H },
+      ml, mt, aw: W, ah: H, yw, xw,
       grid, xTicks, yTicks, xMarks, yMarks, paths, marks, markLabels, lines, cursor, legend, heat,
     },
   };

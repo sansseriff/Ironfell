@@ -145,18 +145,16 @@
     </transition>
   </machine>
 
-  <!-- The picture, 360 by 240 until resized: every part reads the box. -->
+  <!-- The picture, 360 by 240 until resized: every part reads the box; the
+       kernel measures its tick labels and returns the margins and area (`BL-17`). -->
   <template id="$T" notation="free" size.w="360" size.h="240">
-    <!-- The plot area: inside the box less the margins (left 54, right 16,
-         top 14 or 30 under a title, bottom 40). -->
     <let id="$w" name="w" value="{= $T.size.w}"/>
     <let id="$h" name="h" value="{= $T.size.h}"/>
-    <let id="$top" name="top" value="{= $title != '' ? 30 : 14}"/>
-    <let id="$aw" name="area w" value="{= max(1, $w - 70)}"/>
-    <let id="$ah" name="area h" value="{= max(1, $h - $top - 40)}"/>
+    <let id="$x_t" name="x title text" value="{= $x_label != '' ? $x_label : ($xk == 'time' || $xk == 'category' ? '' : $x_unit)}"/>
+    <let id="$y_t" name="y title text" value="{= $y_label != '' ? $y_label : $y_unit}"/>
     <!-- Series 1: the data, or the function sampled every 2 px across three
          views' widths, so a pan has curve to show before the kernel answers. -->
-    <let id="$samples" name="samples" value="{= clamp(floor($aw / 2), 2, 2000)}"/>
+    <let id="$samples" name="samples" value="{= clamp(floor($w / 2), 2, 2000)}"/>
     <let id="$px1" name="xs 1" value="{= $is_fn ? ($xk == 'linear' ? range(2 * $x_lo - $x_hi, 2 * $x_hi - $x_lo, 3 * $samples - 2) : map(range(2 * $vx0 - $vx1, 2 * $vx1 - $vx0, 3 * $samples - 2), t => $xTi(t) * $xone)) : $xv}"/>
     <let id="$py1" name="ys 1" value="{= $is_fn ? ($xk == 'linear' ? sample($f, 2 * $x_lo - $x_hi, 2 * $x_hi - $x_lo, 3 * $samples - 2) : map($px1, x => $f(x))) : $ys}"/>
     <let id="$x_unit" name="x unit" value="{= unit_of($px1)}"/>
@@ -171,8 +169,15 @@
          fails (a cursor in another unit than xs, a bad mark) reaches it as
          none, so it draws the rest; the failure shows on that port. -->
     <code_model id="$k" name="kernel" model="code:js" source="kernel:plot" debounce="0" initial="{= record(data: record())}"
-      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $aw, h: $ah, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), overrides: $ov, heat: iferror($hm ? record(x0: get($heatmap, 'x0', 0), x1: get($heatmap, 'x1', 1), y0: get($heatmap, 'y0', 0), y1: get($heatmap, 'y1', 1)) : 0 / 0, 0 / 0))}"/>
+      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $w, h: $h, has_title: $title != '', x_title: $x_t, y_title: $y_t, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), overrides: $ov, heat: iferror($hm ? record(x0: get($heatmap, 'x0', 0), x1: get($heatmap, 'x1', 1), y0: get($heatmap, 'y0', 0), y1: get($heatmap, 'y1', 1)) : 0 / 0, 0 / 0))}"/>
     <let id="$kd" name="drawn" value="{= kind($k) == 'record' ? get($k, 'data', record()) : record()}"/>
+    <!-- Margins and plot area sized by the kernel from measured tick labels. -->
+    <let id="$pad_l" name="left margin" value="{= get($kd, 'ml', 0)}"/>
+    <let id="$pad_t" name="top margin" value="{= get($kd, 'mt', 0)}"/>
+    <let id="$aw" name="area w" value="{= max(1, get($kd, 'aw', $w))}"/>
+    <let id="$ah" name="area h" value="{= max(1, get($kd, 'ah', $h))}"/>
+    <let id="$yw" name="y tick w" value="{= get($kd, 'yw', 44)}"/>
+    <let id="$xw" name="x tick w" value="{= get($kd, 'xw', 56)}"/>
     <!-- What the kernel drew is for the view it was given; until it answers
          for this one, a transform carries it to the live view (a pan moves at
          once; a zoom re-densifies its ticks on the answer). -->
@@ -193,7 +198,7 @@
     <text name="title" x="14" y="8" content="{= $title}" font.size="13" font.weight="600" fill.color="@ink" appearance.opacity="{= $ch_frame}"/>
 
     <!-- The plot area, clipped: grid, series, marks, lines, cursor. -->
-    <group name="area" x="54" y="{= $top}" group_clip.w="{= $aw}" group_clip.h="{= $ah}">
+    <group name="area" x="{= $pad_l}" y="{= $pad_t}" group_clip.w="{= $aw}" group_clip.h="{= $ah}">
       <!-- Dragging here pans the view and the wheel zooms it about the
            pointer; the margins still move the plot. -->
       <rect name="plot area" x="0" y="0" w="{= $aw}" h="{= $ah}" fill.color="@surface" appearance.opacity="{= $ch_frame}"/>
@@ -260,7 +265,7 @@
     </group>
 
     <!-- Axes, tick marks and labels, unclipped, in the same space. -->
-    <group name="axes" x="54" y="{= $top}">
+    <group name="axes" x="{= $pad_l}" y="{= $pad_t}">
       <path name="axis lines" x="0" y="0" d="{= 'M 0 0 L 0 ' + str($ah) + ' L ' + str($aw) + ' ' + str($ah)}"
         stroke.color="@axis" stroke.width="1" fill.opacity="0" trim.end="{= $ch_axes}"/>
       <!-- The x ticks follow the view across, the y ticks up and down. -->
@@ -268,25 +273,25 @@
         <path name="x tick marks" x="0" y="0" d="{= get($kd, 'xMarks', '')}" stroke.color="@axis" stroke.width="1" fill.opacity="0" trim.end="{= $ch_ticks}"/>
         <group id="$xl" name="x tick labels" repeat.each="{= get($kd, 'xTicks', list())}">
           <let id="$xi" name="x tick item" value="{= kind($xl.repeat.item) == 'record' ? $xl.repeat.item : record(x: 0, text: '')}"/>
-          <text name="x tick" x="{= get($xi, 'x', 0) - 28}" y="{= $ah + 7}" content="{= get($xi, 'text', '')}"
-            size.w="56" size.h="15" text.sizing="fixed" font.size="10" font.weight="400" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_ticks}"/>
+          <text name="x tick" x="{= get($xi, 'x', 0) - $xw / 2}" y="{= $ah + 7}" content="{= get($xi, 'text', '')}"
+            size.w="{= $xw}" size.h="15" text.sizing="fixed" font.size="10" font.weight="400" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_ticks}"/>
         </group>
       </group>
       <group name="y ticks" y="{= $gty}" sy="{= $gsy}">
         <path name="y tick marks" x="0" y="0" d="{= get($kd, 'yMarks', '')}" stroke.color="@axis" stroke.width="1" fill.opacity="0" trim.end="{= $ch_ticks}"/>
         <group id="$yl" name="y tick labels" repeat.each="{= get($kd, 'yTicks', list())}">
           <let id="$yi" name="y tick item" value="{= kind($yl.repeat.item) == 'record' ? $yl.repeat.item : record(y: 0, text: '')}"/>
-          <text name="y tick" x="-50" y="{= get($yi, 'y', 0) - 7}" content="{= get($yi, 'text', '')}"
-            size.w="44" size.h="15" text.sizing="fixed" font.size="10" font.weight="400" font.align="right" fill.color="@muted" appearance.opacity="{= $ch_ticks}"/>
+          <text name="y tick" x="{= -($yw + 6)}" y="{= get($yi, 'y', 0) - 7}" content="{= get($yi, 'text', '')}"
+            size.w="{= $yw}" size.h="15" text.sizing="fixed" font.size="10" font.weight="400" font.align="right" fill.color="@muted" appearance.opacity="{= $ch_ticks}"/>
         </group>
       </group>
     </group>
 
     <!-- Axis titles: the label given, else the data's unit, as long as the
          area (no wider than the frame, so a layout sees the frame). -->
-    <text name="x title" x="54" y="{= $h - 18}" content="{= $x_label != '' ? $x_label : ($xk == 'time' || $xk == 'category' ? '' : $x_unit)}"
+    <text name="x title" x="{= $pad_l}" y="{= $h - 18}" content="{= $x_t}"
       size.w="{= $aw}" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>
-    <text name="y title" x="4" y="{= $top + $ah}" rot="-1.570796327" content="{= $y_label != '' ? $y_label : $y_unit}"
+    <text name="y title" x="4" y="{= $pad_t + $ah}" rot="-1.570796327" content="{= $y_t}"
       size.w="{= $ah}" size.h="16.5" text.sizing="fixed" font.size="11" font.weight="500" font.align="center" fill.color="@muted" appearance.opacity="{= $ch_frame}"/>
   </template>
 </definition>

@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-16`
-done 2026-12-10; next `BL-17`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-17`
+done 2026-12-10; next `BL-18`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -243,6 +243,16 @@ HTML's agent has nothing like this, so it is a place Iron can lead.
   cycle as the hardest problem.
 
 **Budget:** +300 lines, with `plot.xml`'s margin formulas deleted.
+
+**Done 2026-12-10, +229 net lines** (budget +300; +145 production lines, plus tests and regenerated `plot.preview.json`).
+- **Kernels return `size`:** `code_model_worker.ts` and `tests/run-kernels.ts` accept `size: [w, h]` or `{ w, h }` from `run(inputs, ui)` and pass it through as `query.value.size`; `code-prompt.ts` documents it.
+- **Two-pass Taffy layout with hysteresis:** `layout.rs` reads `kernel_size` for a code model's `scene` repeat group or a `use` holding a kernel, and sizes `use` nodes with `size.w`/`size.h == 0` to `kernel_size` or Parley-measured `content_bounds` (skipping empty `auto_width` texts and undrawn repeat templates). `queries_step` immediately emits Pass-2 requests woken by a Pass-1 answer's layout change, and `motion.rs` collects Pass 2 in the same frame. `query.rs` applies 2 px hysteresis and caps kernel-driven layout size changes at 2 passes per authored/gesture epoch so feedback loops cannot oscillate. Auxiliary `rasters`/`lines` repeat groups in `code-tools.ts` are marked `layout_item.absolute` so they do not consume a stack/grid slot.
+- **`std:plot` dynamic gutters (`plot.xml`, `plot.js`):** deleted `plot.xml`'s hardcoded 54/16/30/40/70/-50/44 margin formulas; `plot.xml` passes the outer box `w`/`h` and title flags to `plot.js`, which measures the widest y-tick, rightmost x-tick overhang and legend entries with `ui.measure` (`BL-15`), snaps gutters to 4 px with 2 px hysteresis (at most 2 passes), and returns `ml`, `mt`, `aw`, `ah`, `yw`, `xw`. `plot.preview.json` regenerated.
+- **`std:readout` sizes to content:** `readout.xml` defaults `size.w="0" size.h="0"`, hugging its Parley-measured content in a layout while still accepting explicit `w`/`h`.
+- **Checked:**
+  - `code_model::a_kernel_sizes_itself_in_a_layout_with_hysteresis_and_two_pass_cap`, `plot::gutters_size_to_their_tick_labels`, updated `library::a_readout_takes_a_size`.
+  - Live browser probe: a `260 × 180` kernel-sized card beside a `fill: 'w'` `std:plot` in a `960 px` row gave the plot `684 px` (`960 - 260 - 16`), wide y-tick gutters (`-100000`..`100000`) and right margin (`100000`) fit cleanly, and a headline `std:readout` hugged `186.2 × 66.5` with zero overlaps or clips.
+  - `iron_document` differential suite (647/647), JS tests (120/120), `smoke.txt` (6/6), `plot-view.txt` (5/5).
 
 ### BL-18: Defaults that look right
 

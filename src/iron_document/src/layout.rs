@@ -138,6 +138,7 @@ struct Entry {
     kind: Kind,
     offset: [f64; 2],
     fill: [bool; 2],
+    auto_size: [bool; 2],
 }
 
 /// Whether a node takes part in its parent's layout.
@@ -153,12 +154,20 @@ fn is_item(store: &dyn Reads, id: NodeId) -> bool {
 /// A node's content box in its own local space: its geometry, or for a
 /// group or `use`, its children's, through their transforms.
 fn content_bounds(store: &dyn Reads, id: NodeId) -> Option<Rect> {
+    if store.tree().ty_of(id).is_some_and(|t| t.name() == "text") && sizing(store, id) == Sizing::AutoWidth && text::content(store, id).is_empty() {
+        return None;
+    }
     if let Some(b) = crate::geom::local_bounds(store, id) {
         return Some(b.geometry);
     }
     let read = |l: Leaf| store.resolved(l.node, l.path);
     let mut out: Option<Rect> = None;
+    let is_repeat = store.tree().has(id, FacetKind::Repeat);
     for &c in store.tree().children(id).iter() {
+        // A repeat's unexpanded children are its template, not drawn.
+        if is_repeat && !c.is_expanded() {
+            continue;
+        }
         let Some(r) = content_bounds(store, c) else { continue };
         let a = crate::geom::local_affine(store.tree(), &read, c);
         let pts = [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1]].map(|p| a.apply(p));
@@ -168,6 +177,26 @@ fn content_bounds(store: &dyn Reads, id: NodeId) -> Option<Rect> {
         out = Some(out.map_or(r, |o| o.union(r)));
     }
     out
+}
+
+/// Size reported by a code model kernel (`{ size: { w, h } }`, bitter-lesson
+/// `BL-17`) for a scene repeat group or a placed part holding a kernel.
+fn kernel_size(store: &dyn Reads, id: NodeId) -> Option<[f64; 2]> {
+    let doc = store.tree();
+    let ty = doc.live(id)?.ty.name();
+    let model = match ty {
+        "group" if doc.has(id, FacetKind::Repeat) => {
+            let expr = doc.leaf(id, path("repeat.each"))?.expr()?;
+            // Only the model's `scene` repeat claims its layout size (not its sibling `rasters`/`lines` groups).
+            let is_scene = matches!(expr, crate::expr::Expr::Call(f, args) if f == "get" && matches!(args.get(1), Some(crate::expr::Expr::Lit(Value::Str(k))) if k == "scene"));
+            if !is_scene { return None; }
+            expr.deps().into_iter().map(|l| l.node).find(|&n| doc.live(n).is_some_and(|x| x.ty.name() == "code_model"))?
+        }
+        "use" => doc.children(id).iter().copied().find(|&c| doc.live(c).is_some_and(|x| x.ty.name() == "code_model"))?,
+        _ => return None,
+    };
+    let val = store.resolved(model, path("query.value"))?;
+    crate::query::size_of(&val)
 }
 
 /// A fixed-size item's box under its own rotation and scale (translation
@@ -218,6 +247,7 @@ impl Builder<'_> {
         let mut offset = [0.0, 0.0];
         let mut measured = false;
         let mut container_spec = None;
+        let mut auto_size = [false, false];
         match kind {
             Kind::Table => {
                 let width = num(store, id, "table.width", 0.0);
@@ -280,7 +310,20 @@ impl Builder<'_> {
                 }
             },
             Kind::Rect => {
-                let local = Rect::new(0.0, 0.0, num(store, id, "size.w", 100.0), num(store, id, "size.h", 100.0));
+                let is_use = store.tree().live(id).is_some_and(|n| n.ty.name() == "use");
+                let (mut w, mut h) = (num(store, id, "size.w", 100.0), num(store, id, "size.h", 100.0));
+                if is_use && (w <= 0.0 || h <= 0.0) {
+                    let nat = kernel_size(store, id).or_else(|| content_bounds(store, id).map(|r| [r.x1.max(0.0), r.y1.max(0.0)])).unwrap_or([0.0, 0.0]);
+                    if w <= 0.0 {
+                        w = nat[0];
+                        auto_size[0] = true;
+                    }
+                    if h <= 0.0 {
+                        h = nat[1];
+                        auto_size[1] = true;
+                    }
+                }
+                let local = Rect::new(0.0, 0.0, w, h);
                 let (size, at) = placed_box(store, id, local);
                 (item.w, item.h, offset) = (Dim::Px(size[0] as f32), Dim::Px(size[1] as f32), at);
             }
@@ -291,7 +334,7 @@ impl Builder<'_> {
             }
             Kind::Other => {
                 fills = [false, false];
-                let local = content_bounds(store, id).unwrap_or(Rect::ZERO);
+                let local = kernel_size(store, id).map(|[w, h]| Rect::new(0.0, 0.0, w, h)).or_else(|| content_bounds(store, id)).unwrap_or(Rect::ZERO);
                 let (size, at) = placed_box(store, id, local);
                 (item.w, item.h, offset) = (Dim::Px(size[0] as f32), Dim::Px(size[1] as f32), at);
             }
@@ -304,7 +347,7 @@ impl Builder<'_> {
         }
         let index = self.tree.nodes.len();
         self.tree.nodes.push(Node { key: id.raw(), item, container: container_spec, children: Vec::new(), measured });
-        self.entries.push(Entry { id, kind, offset, fill: fills });
+        self.entries.push(Entry { id, kind, offset, fill: fills, auto_size });
         if kind == Kind::Container && self.tree.nodes[index].container.is_some() {
             let mut kids: Vec<NodeId> = store.tree().children(id).iter().copied().filter(|&c| is_item(store, c)).collect();
             if let Some(p) = store.layout_preview().filter(|p| p.container == id) {
@@ -483,10 +526,10 @@ pub(crate) fn lay_out(store: &dyn Reads, root: NodeId) -> (BTreeMap<Leaf, Value>
                     }
                 }
                 Kind::Rect => {
-                    if e.fill[0] {
+                    if e.fill[0] || e.auto_size[0] {
                         put("size.w", w);
                     }
-                    if e.fill[1] {
+                    if e.fill[1] || e.auto_size[1] {
                         put("size.h", h);
                     }
                 }

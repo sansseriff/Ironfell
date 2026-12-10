@@ -141,9 +141,9 @@ fn a_function_is_sampled_at_the_plot_s_width_and_read_at_the_cursor() {
     let (mut store, _) = desk();
     let (e, u) = place(&mut store, r#"f="{= x => x * x}" x_min="-2" x_max="2" cursor="1.5" style="smooth""#);
     assert!(errors(&store, e, u).is_empty(), "{:#?}", errors(&store, e, u));
-    // 360 px wide, less the margins, at one sample per 2 px, across three
-    // views' widths (a pan shows curve before the kernel answers).
-    assert_eq!(anchors(&store, series_1(&store, u)), 3 * 145 - 2);
+    // 360 px wide, at one sample per 2 px, across three views' widths (a pan
+    // shows curve before the kernel answers).
+    assert_eq!(anchors(&store, series_1(&store, u)), 3 * 180 - 2);
     let port = |name: &str| {
         let doc = store.tree();
         let p = doc.children(e).iter().copied().find(|&c| doc.get::<Name>(c).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some(name)).unwrap();
@@ -156,7 +156,7 @@ fn a_function_is_sampled_at_the_plot_s_width_and_read_at_the_cursor() {
     assert_eq!(text(&store, part(&store, u, "cursor value")), "2.25");
     // Widening resamples.
     apply(&mut store, "wider", vec![Op::Set { id: u, path: path("size.w"), slot: Slot::Const(Value::Number(560.0)) }]);
-    assert_eq!(anchors(&store, series_1(&store, u)), 3 * 245 - 2);
+    assert_eq!(anchors(&store, series_1(&store, u)), 3 * 280 - 2);
 }
 
 /// The plot's vis machine (plans/specs/machines.md): disappear takes it
@@ -398,7 +398,8 @@ fn a_heatmap_is_a_raster_over_its_extent() {
     };
     assert_eq!((port("x_lo"), port("x_hi")), (0.0, 3.0));
     let w = store.resolved(r, path("size.w")).and_then(|v| v.as_f64()).unwrap();
-    assert!((w - 290.0).abs() < 0.5, "{w}");
+    let aw = store.resolved(part(&store, u, "plot area"), path("size.w")).and_then(|v| v.as_f64()).unwrap();
+    assert!((w - aw).abs() < 0.5 && aw > 290.0, "{w} vs {aw}");
 }
 
 /// BL-3 follow-up 5: the library's plot preview draws its curve from a kept
@@ -567,4 +568,19 @@ fn a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides() {
     store.undo(0).unwrap().unwrap();
     settle(&mut store);
     assert_eq!(store.resolved(ov, path("let.value")).unwrap().field("legend"), None);
+}
+
+/// BL-17: `std:plot`'s kernel measures its tick labels and returns the left
+/// and right gutters instead of hard-coded 54/16 margins.
+#[test]
+fn gutters_size_to_their_tick_labels() {
+    let (mut store, _) = desk();
+    let (_, narrow) = place(&mut store, r#"xs="0 1" ys="0 1""#);
+    let (_, wide) = place(&mut store, r#"xs="0 100000" ys="-123456 123456" y_label="Amplitude""#);
+    let ml = |u: NodeId| store.resolved(part(&store, u, "area"), path("transform2d.x")).and_then(|v| v.as_f64()).unwrap();
+    let aw = |u: NodeId| store.resolved(part(&store, u, "plot area"), path("size.w")).and_then(|v| v.as_f64()).unwrap();
+    assert!(ml(narrow) < 50.0, "narrow ticks shrink the left gutter: {}", ml(narrow));
+    assert!(ml(wide) > 64.0, "wide ticks + y_label widen the left gutter: {}", ml(wide));
+    let mr_wide = 360.0 - ml(wide) - aw(wide);
+    assert!(mr_wide > 16.0, "wide rightmost x tick expands the right margin: {mr_wide}");
 }

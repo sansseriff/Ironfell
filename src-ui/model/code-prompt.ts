@@ -125,7 +125,8 @@ interface Tx {
 
 // ---- CODE MODELS ------------------------------------------------------------
 // source is plain JavaScript (no TypeScript, no imports) defining
-//   function run(inputs, ui) { ...; return { data, scene } }
+//   function run(inputs, ui) { ...; return { data, scene, size? } }
+// Return size: [w, h] (or { w, h }) when placed inside a tx.stack or tx.grid so the layout allocates the room the model needs.
 // It reruns whenever an input changes (a slider drag, a via drag): keep it a pure
 // function of inputs, under ~50 ms. No DOM, timers or network (animate with a clock input). inputs holds each
 // input's value: a number, text, an overrides record ({} when empty), or another

@@ -117,11 +117,17 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
     const hit = memo.get(job.node);
     if (hit && hit.key === job.source + '\u0000' + key) return { ok: true, payload: { ...(hit.payload as object), ...extra } };
   }
-  const result = model.run(inputs, ui, state) as { data?: unknown; scene?: unknown } | undefined;
-  const data = result && typeof result === 'object' && ('data' in result || 'scene' in result) ? (result.data ?? {}) : (result ?? {});
+  const result = model.run(inputs, ui, state) as { data?: unknown; scene?: unknown; size?: unknown } | undefined;
+  const data = result && typeof result === 'object' && ('data' in result || 'scene' in result || 'size' in result) ? (result.data ?? {}) : (result ?? {});
   const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs));
+  const rawSize = result && typeof result === 'object' ? result.size : undefined;
+  const size = Array.isArray(rawSize) && rawSize.length >= 2 && Number.isFinite(rawSize[0]) && Number.isFinite(rawSize[1]) && rawSize[0] > 0 && rawSize[1] > 0
+    ? { w: Number(rawSize[0]), h: Number(rawSize[1]) }
+    : rawSize && typeof rawSize === 'object' && Number.isFinite((rawSize as any).w) && Number.isFinite((rawSize as any).h) && (rawSize as any).w > 0 && (rawSize as any).h > 0
+      ? { w: Number((rawSize as any).w), h: Number((rawSize as any).h) }
+      : undefined;
   // Through JSON: what Rust reads, and an early error for what is not data.
-  const payload = JSON.parse(JSON.stringify({ data, scene, rasters, lines, ms: performance.now() - started, warnings }));
+  const payload = JSON.parse(JSON.stringify({ data, scene, rasters, lines, ...(size ? { size } : {}), ms: performance.now() - started, warnings }));
   if (stateful) memo.delete(job.node);
   else memo.set(job.node, { key: job.source + '\u0000' + key, payload });
   return { ok: true, payload: { ...payload, ...extra } };

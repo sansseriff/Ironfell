@@ -1706,7 +1706,7 @@ fn layout_report(store: &iron_document::Store, scene: &crate::document_bridge::S
                 Some((world_of(anc).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, f.w, f.h)), true, true, false))
             } else if ty == "use" && doc.has(anc, FacetKind::Size) {
                 let (w, h) = (num(anc, "size.w", 0.0), num(anc, "size.h", 0.0));
-                (w > 0.5 && h > 0.5).then(|| (world_of(anc).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, w, h)), true, true, true))
+                (w > 0.5 || h > 0.5).then(|| (world_of(anc).transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, w.max(1.0), h.max(1.0))), w > 0.5, h > 0.5, w > 0.5 && h > 0.5))
             } else if ty == "group" && doc.has(anc, FacetKind::Layout) {
                 let (fw, fh) = (word(anc, "layout.sizing_w") == "fixed", word(anc, "layout.sizing_h") == "fixed");
                 let (w, h) = (num(anc, "size.w", 0.0), num(anc, "size.h", 0.0));

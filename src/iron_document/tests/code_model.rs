@@ -119,6 +119,54 @@ fn deleting_a_drawn_item_omits_its_key_until_undone() {
     assert_eq!(items(&store), ["a", "b", "c"]);
 }
 
+/// BL-17: a code model returns `size: { w, h }`, Taffy lays out with it and
+/// resizes a `fill` sibling, while hysteresis (≤ 2 px) and the 2-pass cap per
+/// edit stop oscillation.
+#[test]
+fn a_kernel_sizes_itself_in_a_layout_with_hysteresis_and_two_pass_cap() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="2d"/>
+      <let in="$c" id="$k" name="k" value="1"/>
+      <group in="$c" id="$row" name="row" layout.mode="stack_x" layout.gap="16" layout.sizing_w="fixed" size.w="700">
+        <code_model id="$m" name="panel" model="code:js" source="run()" debounce="0" input="{= record(k: $k, rw: $fill.size.w)}"/>
+        <group id="$s" name="panel scene" repeat.each="{= get($m, 'scene', list())}" repeat.max="100">
+          <path name="shape" d="{= $s.repeat.item.d}"/>
+        </group>
+        <rect id="$fill" name="fill" w="100" h="100" layout_item.w="fill"/>
+      </group>
+    </edit>"##).unwrap();
+    let m = named(&store, "panel");
+    let fill = named(&store, "fill");
+    let k = named(&store, "k");
+    let answer = |w: f64, h: f64| serde_json::json!({ "data": {}, "scene": [], "size": { "w": w, "h": h } });
+    // Pass 1: kernel reports 260 x 140 -> Taffy gives the fill sibling 700 - 16 - 260 = 424.
+    let due = store.advance_queries(0.0);
+    assert_eq!(due.len(), 1);
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&answer(260.0, 140.0)))));
+    let due2 = store.advance_queries(0.1);
+    assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(424.0)));
+    // Because fill.size.w changed, the kernel is asked again (pass 2).
+    assert_eq!(due2.len(), 1);
+    // Hysteresis: a 1.5 px jitter keeps 260, so layout stays at 424 and nothing asks again.
+    assert!(store.resolve_query(m, due2[0].seq, Ok(query::from_plain(&answer(261.5, 140.0)))));
+    assert!(store.advance_queries(0.2).is_empty(), "hysteresis suppressed a third pass");
+    assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(424.0)));
+    // New authored edit bumps the epoch: pass 1 (300) and pass 2 (340) apply, pass 3 (400) is capped at 340.
+    store.apply(TransactionInput { label: "k".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: k, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }], exact: false }).unwrap();
+    let p1 = store.advance_queries(0.3);
+    assert!(store.resolve_query(m, p1[0].seq, Ok(query::from_plain(&answer(300.0, 140.0)))));
+    let p2 = store.advance_queries(0.4);
+    assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(384.0)));
+    assert!(store.resolve_query(m, p2[0].seq, Ok(query::from_plain(&answer(340.0, 140.0)))));
+    let p3 = store.advance_queries(0.5);
+    assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(344.0)));
+    assert_eq!(p3.len(), 1);
+    assert!(store.resolve_query(m, p3[0].seq, Ok(query::from_plain(&answer(400.0, 140.0)))));
+    assert!(store.advance_queries(0.6).is_empty(), "2-pass cap held size at 340");
+    assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(344.0)));
+}
+
 /// The SDK's `settled` (bitter-lesson `BL-10`): a code model is busy from the
 /// commit that changes its input until its answer to that input is published,
 /// though its status leaves still say `ready` until the next frame.

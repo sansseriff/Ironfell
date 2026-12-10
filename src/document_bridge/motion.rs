@@ -144,8 +144,17 @@ pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Re
     send(&events, due);
     if collect(&mut store.bypass_change_detection().0) {
         let (due, more) = store.bypass_change_detection().0.ask_queries(now);
-        send(&events, due);
         published |= more;
+        if !due.is_empty() {
+            // Pass 2 (`BL-17`): a kernel returned a size that changed Taffy layout,
+            // waking a downstream or sibling kernel; collect it in the same frame.
+            send(&events, due);
+            if collect(&mut store.bypass_change_detection().0) {
+                let (due2, more2) = store.bypass_change_detection().0.ask_queries(now);
+                send(&events, due2);
+                published |= more2;
+            }
+        }
     }
     if published {
         store.set_changed();

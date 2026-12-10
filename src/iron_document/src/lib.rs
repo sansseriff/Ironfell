@@ -928,6 +928,7 @@ impl StoreCore {
         r.take();
         self.owners.commit_tx();
         self.docs.commit();
+        self.queries.bump_epoch();
     }
 
     pub fn new() -> StoreCore {
@@ -1974,6 +1975,7 @@ impl StoreCore {
         let leaf = Leaf { node: id, path };
         self.drivers.insert(leaf);
         self.reactive.preview(Tree::of(&self.docs), leaf, value);
+        self.queries.bump_epoch();
         self.sync_clock();
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -1983,6 +1985,7 @@ impl StoreCore {
         let leaf = Leaf { node: id, path };
         self.drivers.remove(&leaf);
         self.reactive.unpreview(Tree::of(&self.docs), leaf);
+        self.queries.bump_epoch();
         let clocked = self.sync_clock();
         self.settle(SettleMode::Live { clusters: clocked });
     }
@@ -3604,7 +3607,7 @@ impl StoreCore {
         if self.reactive.need(Tree::of(&self.docs), &inputs) {
             self.settle(SettleMode::Live { clusters: true });
         }
-        let (values, due) = {
+        let (values, mut due) = {
             let reactive = &self.reactive;
             let doc = Tree::of(&self.docs);
             let read = |l: Leaf| reactive.read(doc, l);
@@ -3615,6 +3618,24 @@ impl StoreCore {
         if published {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &[]);
             self.settle(SettleMode::Live { clusters: true });
+            // Pass 2 (`BL-17`): a published answer (e.g. a kernel's size
+            // moving Taffy layout) may have changed another query's input.
+            let woken2 = self.take_woken(FacetKind::Query);
+            if !woken2.is_empty() {
+                self.queries.touch(woken2);
+                let (v2, d2) = {
+                    let reactive = &self.reactive;
+                    let doc = Tree::of(&self.docs);
+                    let read = |l: Leaf| reactive.read(doc, l);
+                    let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
+                    self.queries.advance(doc, &read, &wanted, now)
+                };
+                if !v2.is_empty() {
+                    self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, v2, &[]);
+                    self.settle(SettleMode::Live { clusters: true });
+                }
+                due.extend(d2);
+            }
         }
         (self.chain_code_models(due), published)
     }

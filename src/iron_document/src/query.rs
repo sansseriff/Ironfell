@@ -128,6 +128,10 @@ struct State {
     /// answer is still to be published (bitter-lesson BL-11's latency count).
     changed_frame: u64,
     lag_open: bool,
+    /// Kernel-reported size (`BL-17`): epoch of the last external change and
+    /// how many layout-changing size updates landed in it (capped at 2).
+    size_epoch: u64,
+    size_passes: u8,
 }
 
 #[derive(Clone, Default)]
@@ -154,6 +158,9 @@ pub struct Queries {
     /// Requests made by a second pass in a frame (`Store::ask_queries`),
     /// until taken: evidence that a late input was asked in its own frame.
     late: u64,
+    /// Bumped on every authored or gesture change, resetting per-query
+    /// size-change budgets (`BL-17`: at most 2 layout passes per change).
+    epoch: u64,
 }
 
 fn leaf(node: NodeId, field: &'static str) -> Leaf {
@@ -293,6 +300,12 @@ impl Queries {
         OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
     }
 
+    /// Note an authored or gesture change so kernel-driven layout sizing may
+    /// take up to two passes again (`BL-17`).
+    pub fn bump_epoch(&mut self) {
+        self.epoch += 1;
+    }
+
     /// The host's answer to request `seq` of `node`. False when it was not
     /// the node's newest request, and so is dropped.
     pub fn resolve(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
@@ -300,7 +313,19 @@ impl Queries {
         st.pending = None;
         self.dirty.insert(node);
         match result {
-            Ok(v) => {
+            Ok(mut v) => {
+                if st.size_epoch != self.epoch {
+                    st.size_epoch = self.epoch;
+                    st.size_passes = 0;
+                }
+                if let Some(next) = size_of(&v) {
+                    match st.value.as_ref().and_then(size_of) {
+                        Some(prev) if ((next[0] - prev[0]).abs() <= 2.0 && (next[1] - prev[1]).abs() <= 2.0) || st.size_passes >= 2 => {
+                            v = with_size(v, prev);
+                        }
+                        _ => st.size_passes += 1,
+                    }
+                }
                 st.value = Some(v);
                 st.answers = st.asked.clone();
                 st.error = None;
@@ -334,6 +359,21 @@ impl Queries {
     pub fn pending(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.waiting.iter().copied()
     }
+}
+
+/// Size reported by a kernel (`{ size: { w, h } }`, bitter-lesson `BL-17`).
+pub fn size_of(v: &Value) -> Option<[f64; 2]> {
+    let s = v.field("size")?;
+    let w = s.field("w")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
+    let h = s.field("h")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
+    Some([w, h])
+}
+
+/// Replace `v`'s `size` field with `keep` (hysteresis / 2-pass cap).
+fn with_size(v: Value, [w, h]: [f64; 2]) -> Value {
+    let Value::Record { shape, vals } = v else { return v };
+    let size = Value::record("record", [("w", Value::Number(w)), ("h", Value::Number(h))]);
+    Value::record(shape.kind(), shape.keys().iter().zip(vals.iter()).map(|(&k, x)| (k, if k == "size" { size.clone() } else { x.clone() })))
 }
 
 /// A value as plain JSON, for a Model that knows nothing of Iron: a

@@ -505,7 +505,7 @@ export function makeCodeTools(host: CodeHost) {
       if (this.dimsOf(parent) === '3d') {
         const g = this.ref('group');
         const li = `${g.alias}.repeat.item`;
-        this.create(parent, 'group', g, { name: `${o.name} lines`, 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000 }, [
+        this.create(parent, 'group', g, { name: `${o.name} lines`, 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000, 'layout_item.absolute': true }, [
           { type: 'line3', props: { name: 'line', 'line3.points': bind(`${li}.points`), 'fill.color': bind(`${li}.color`) } },
         ]);
       }
@@ -514,7 +514,7 @@ export function makeCodeTools(host: CodeHost) {
         const g = this.ref('group');
         const ri = `${g.alias}.repeat.item`;
         const rf = (field: string) => bind(`${ri}.${field}`);
-        this.create(parent, 'group', g, { name: `${o.name} rasters`, 'repeat.each': bind(`get(${m.alias}, 'rasters', list())`), 'repeat.max': 64, 'affords.style': 'select: through' }, [
+        this.create(parent, 'group', g, { name: `${o.name} rasters`, 'repeat.each': bind(`get(${m.alias}, 'rasters', list())`), 'repeat.max': 64, 'affords.style': 'select: through', 'layout_item.absolute': true }, [
           { type: 'raster', props: { name: 'raster', x: rf('x'), y: rf('y'), w: rf('w'), h: rf('h'), 'raster.cols': rf('cols'), 'raster.rows': rf('rows'), 'raster.values': rf('values'),
             // A null (no palette, no lo or hi) arrives as NaN: none.
             'raster.colormap': rf('colormap'), 'raster.palette': rf('palette'), 'raster.lo': rf('lo'), 'raster.hi': rf('hi') } },

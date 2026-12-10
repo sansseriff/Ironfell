@@ -80,6 +80,45 @@ fn a_code_model_asks_its_host_with_its_source_and_draws_its_scene() {
     assert_eq!(store.resolved(ov, path("let.value")), Some(Value::Number(0.0)));
 }
 
+/// A person's Delete on a drawn item (bitter-lesson `BL-14`): its key goes
+/// into the scene group's `repeat.omit`, one undo step, and the item stays
+/// gone when the model answers again.
+#[test]
+fn deleting_a_drawn_item_omits_its_key_until_undone() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let m = named(&store, "solver");
+    let s = named(&store, "solver scene");
+    let answer = |x: f64| serde_json::json!({ "data": {}, "scene": [
+        { "id": "a", "x": x, "y": 20.0, "d": "M 0 0 L 10 0", "fill": "#000000", "stroke": "#000000", "sw": 1.0 },
+        { "id": "b", "x": 40.0, "y": 20.0, "d": "M 0 0 L 10 0", "fill": "#000000", "stroke": "#000000", "sw": 1.0 },
+        { "id": "c", "x": 70.0, "y": 20.0, "d": "M 0 0 L 10 0", "fill": "#000000", "stroke": "#000000", "sw": 1.0 },
+    ]});
+    let due = store.advance_queries(0.0);
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&answer(10.0)))));
+    store.advance_queries(0.1);
+    let items = |st: &Store| st.tree().children(s).iter().filter(|k| k.is_expanded()).map(|k| k.repeat_item().unwrap().1).collect::<Vec<_>>();
+    assert_eq!(items(&store), ["a", "b", "c"]);
+    // The person deletes b's drawn shape and c's copy, in one press.
+    let b_shape = store.tree().children(store.tree().children(s).iter().copied().filter(|k| k.is_expanded()).nth(1).unwrap())[0];
+    let c = NodeId::item_scope(s, "c").unwrap();
+    let before = store.history().past().len();
+    store.apply(TransactionInput { label: "delete".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Delete { id: b_shape }, Op::Delete { id: c }], exact: false }).unwrap();
+    assert_eq!(store.history().past().len(), before + 1, "one undo step");
+    assert_eq!(items(&store), ["a"]);
+    assert_eq!(store.resolved(s, path("repeat.omit")), Some(Value::list(vec![Value::Str("b".into()), Value::Str("c".into())])));
+    // The model answers again: b and c stay gone.
+    let pitch = named(&store, "pitch");
+    store.apply(TransactionInput { label: "pitch".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: pitch, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }], exact: false }).unwrap();
+    let again = store.advance_queries(0.2);
+    assert!(store.resolve_query(m, again[0].seq, Ok(query::from_plain(&answer(12.0)))));
+    store.advance_queries(0.3);
+    assert_eq!(items(&store), ["a"]);
+    store.undo(0).unwrap().unwrap();
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(items(&store), ["a", "b", "c"]);
+}
+
 /// The SDK's `settled` (bitter-lesson `BL-10`): a code model is busy from the
 /// commit that changes its input until its answer to that input is published,
 /// though its status leaves still say `ready` until the next frame.

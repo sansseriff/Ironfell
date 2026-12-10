@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
-**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`
-and `BL-13` done 2026-12-10; next `BL-14`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+**Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`–`BL-14`
+done 2026-12-10; next `BL-15`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -122,6 +122,39 @@ it needed in round 2. **Budget:** +250 lines.
   Sol reproduced a collision. Use a reversible encoding, or refuse the collision.
 
 **Budget:** +200 lines.
+
+**Done 2026-12-10, +137 net lines.**
+- **Where a deletion lives.** Not in an `overrides` record: a repeat now has `omit`, a
+  list of item keys it doesn't make (`facet.rs`, settled with the repeat's other inputs
+  in `settle_repeats`). `expand::translate` turns a Delete aimed at a copy, or any part of
+  one, into a write of its key there: one undo step, for every repeat, whatever the
+  caller (the select tool, an agent's `delete`). The copy stays gone when the code model
+  answers again. This replaces "a copy's structure is the template's: refused", which
+  made Delete do nothing.
+- **What the agent sees.** `sceneItems` leaves deleted items out, and `humanDelta` reports
+  them as `deletedItems: { model, key, restored }`. The prompt says how to bring them back
+  (`repeat.omit` to `[]`).
+- **Every drawn item is selectable.** `inert` defaults to false, and text items are no
+  longer always inert.
+- **A fixed drawn item shadows nothing** (`picking.rs`, `prefer_draggable`). When the
+  topmost hit is a repeat copy no drag moves, anything else under it takes the press
+  first: a draggable item, a slider, a button. Without this, round 2's Task 4 slider lost
+  its press to a code-drawn Onsager tick lying over it, found by `replay.ts`. The cost:
+  a label over a panel's background selects the panel, not the label.
+- **Plot ticks are keyed by value** (`x5`, `y0p5`, `yn1`), so an override or a deletion
+  stays with its tick after a zoom. `plot.preview.json` was regenerated.
+- **Item ids can't collide.** `normaliseScene` refuses two keys that `itemId` maps to one
+  id, naming both.
+- **Checked:**
+  - `code_model.rs` deletes a drawn item and a copy in one press, keeps them gone
+    through a new answer, and undoes it.
+  - `repeat.rs` now expects Delete to omit a copy.
+  - In the live app, a non-draggable rect and a text item were clicked and deleted, and
+    `humanDelta` named both. A draggable dot was dragged by pressing on the label drawn
+    over it, and undo brought everything back.
+  - Round 2's human steps, replayed on the saved turns, all pass: `t1h1`, `t1h2`,
+    `t2h1`, `t3h1`, `t4h1`, `t5h1`.
+  - `gestures.txt` was not run (⏱ 2.5 min).
 
 ### BL-15: Text that knows its size
 

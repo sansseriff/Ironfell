@@ -111,6 +111,7 @@ pub fn pick_document_2d_system(
     let resolver = store.0.resolver();
     out.retain(|h| h.chain.is_empty() || !resolver.values(&h.chain, h.chain.len() - 1).is(iron_document::contexts::Field::SELECT, "inert"));
     sort_hits(&mut out);
+    prefer_draggable(&store.0, &mut out);
     if let Some((k, _, chain)) = walk.embed {
         hits.embed = Some(k);
         hits.embed_chain = chain;
@@ -119,6 +120,24 @@ pub fn pick_document_2d_system(
     cache.overlay.clone_from(&hits.overlay);
     cache.embed.clone_from(&hits.embed);
     cache.chain.clone_from(&hits.embed_chain);
+}
+
+/// A drawn item no drag moves (a repeat's copy whose place its list
+/// decides: a code model's label, a tick) shadows nothing (bitter-lesson
+/// `BL-14`): a slider, a button or a draggable item under it takes the press.
+/// It is selected, and deleted, only where nothing else is under it.
+fn prefer_draggable(store: &iron_document::Store, hits: &mut Vec<crate::Hit2D>) {
+    use iron_document::facet::{FacetKind, LeafPath};
+    let fixed = |h: &crate::Hit2D| {
+        h.chain.last().is_some_and(|&n| n.repeat_item().is_some() && ["x", "y"].iter().all(|f| LeafPath::new(FacetKind::Transform2d, f).is_ok_and(|p| store.handle(n, p).is_locked())))
+    };
+    if !hits.first().is_some_and(|h| !h.background && fixed(h)) {
+        return;
+    }
+    if let Some(i) = hits.iter().position(|h| !h.background && !fixed(h)) {
+        let h = hits.remove(i);
+        hits.insert(0, h);
+    }
 }
 
 /// Topmost first: shapes by painter depth, then embed backgrounds by depth.

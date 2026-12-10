@@ -163,7 +163,7 @@ impl Resolver<'_> {
         // (`Store::settle_repeats`): they depend on what those depend on.
         if self.reactive.driven_by(leaf, crate::graph::ProducerId::ITEMS) {
             let repeat = if leaf.path.facet == FacetKind::Item { leaf.node.repeat_item().map(|(r, ..)| r) } else { Some(leaf.node) };
-            let inputs = [(FacetKind::Repeat, "each"), (FacetKind::Repeat, "count"), (FacetKind::Repeat, "key"), (FacetKind::When, "is")];
+            let inputs = [(FacetKind::Repeat, "each"), (FacetKind::Repeat, "count"), (FacetKind::Repeat, "key"), (FacetKind::Repeat, "omit"), (FacetKind::When, "is")];
             for (facet, field) in inputs {
                 if let (Some(r), Ok(path)) = (repeat, LeafPath::new(facet, field)) {
                     let x = self.leaf(Leaf { node: r, path });

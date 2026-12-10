@@ -276,10 +276,12 @@ export function makeCodeTools(host: CodeHost) {
   async function sceneItems(model?: string): Promise<SceneItemInfo[]> {
     const [groups, models] = await Promise.all([sceneGroups(), model ? readTree({ scope: model, depth: 0 }) : readFind({ type: 'code_model' })]);
     const ms = models.nodes.filter((m) => m.type === 'code_model');
-    const values = await leaves(ms.map((m) => m.id), 'query.value');
+    const [values, omits] = await Promise.all([leaves(ms.map((m) => m.id), 'query.value'), leaves([...groups.values()], 'repeat.omit')]);
     return ms.flatMap((m) => {
       const group = groups.get(m.id);
-      return ((values[m.id]?.scene ?? []) as any[]).map((s) => ({
+      // Items the person deleted are not drawn (BL-14).
+      const omit = new Set(group && Array.isArray(omits[group]) ? (omits[group] as string[]) : []);
+      return ((values[m.id]?.scene ?? []) as any[]).filter((s) => !omit.has(s.id)).map((s) => ({
         id: group ? `${group}/~${s.id}` : s.id, model: m.id, composition: m.page ?? null, key: s.key, kind: s.kind,
         ...(s.name ? { name: s.name } : {}), ...(s.meta ? { meta: s.meta } : {}), bounds: s.bb, drag: !!s.drag,
       }));
@@ -324,7 +326,15 @@ export function makeCodeTools(host: CodeHost) {
       for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) entries[k] = { before: b[k] ?? null, after: a[k] ?? null };
       return { id: l.id, name: l.name ?? '', entries };
     });
-    const groups = new Set((await sceneGroups()).values());
+    const byGroup = new Map([...(await sceneGroups())].map(([m, g]) => [g, m]));
+    const groups = new Set(byGroup.keys());
+    // Drawn items the person deleted (BL-14): their keys in the scene's repeat.omit.
+    const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+    const deletedItems = c.leaves.filter((l) => l.leaf === 'repeat.omit' && byGroup.has(l.id)).flatMap((l) => {
+      const was = new Set(list(l.before)), now = list(l.after);
+      return [...now.filter((k) => !was.has(k)).map((key) => ({ model: byGroup.get(l.id)!, key, restored: false })),
+        ...[...was].filter((k) => !now.includes(k)).map((key) => ({ model: byGroup.get(l.id)!, key, restored: true }))];
+    });
     const marks = c.created.filter((m) => SHAPES.has(m.type) && !groups.has(m.parent));
     const annotations: any[] = [];
     if (marks.length) {
@@ -356,7 +366,7 @@ export function makeCodeTools(host: CodeHost) {
     for (const id of earlier) if (!still[id]) reported.delete(id);
     for (const id of gone) reported.delete(id);
     for (const a of annotations) reported.set(a.id, a);
-    return { sinceVersion: c.since, version: c.version, ...(c.gap ? { gap: true } : {}), paramChanges, overrideChanges, annotations, outstanding, deleted: c.deleted, selection: host.selection() };
+    return { sinceVersion: c.since, version: c.version, ...(c.gap ? { gap: true } : {}), paramChanges, overrideChanges, deletedItems, annotations, outstanding, deleted: c.deleted, selection: host.selection() };
   }
 
   /** The person's changes are measured from here (the harness calls this after each agent turn). */
@@ -484,7 +494,8 @@ export function makeCodeTools(host: CodeHost) {
             'fill.color': f('fill'), 'stroke.color': f('stroke'), 'stroke.width': f('sw'), 'stroke.dash': f('dash'), opacity: f('op'),
             ...(nm === 'decoration' ? { 'affords.style': 'select: inert' } : {}),
           } })),
-          { type: 'text', props: { name: 'label', x: f('tx'), y: f('ty'), content: f('text'), 'font.size': f('size'), 'font.weight': f('weight'), 'fill.color': f('tcolor'), 'affords.style': 'select: inert' } },
+          // Selectable, as a shape is (BL-14); a draggable item under it still takes the press (picking.rs).
+          { type: 'text', props: { name: 'label', x: f('tx'), y: f('ty'), content: f('text'), 'font.size': f('size'), 'font.weight': f('weight'), 'fill.color': f('tcolor') } },
         ];
       // Presses go through the group to the item under them.
       this.create(parent, 'group', s, { name: `${o.name} scene`, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, template);

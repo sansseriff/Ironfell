@@ -62,6 +62,9 @@ interface Index {
 interface HumanDelta {
   paramChanges: { id: string; name: string; before: unknown; after: unknown }[];  // sliders and params
   overrideChanges: { id: string; name: string; entries: Record<string, { before: unknown; after: unknown }> }[];  // drags
+  // Scene items they deleted: Iron no longer draws that key (it is in the scene group's repeat.omit; set it
+  // to [] to bring them back). Your model still computes them: drop them from data too if they matter.
+  deletedItems: { model: string; key: string; restored: boolean }[];
   // Shapes they drew (redlines, notes): instructions to you, not part of the design. target: the key of
   // the scene item the mark is centred on (or null); covers: every item under it, nearest the centre first.
   annotations: Annotation[];
@@ -160,7 +163,8 @@ type SceneItem =
 interface Paint { fill?: string; stroke?: string; strokeWidth?: number; dash?: string; opacity?: number }  // any CSS colour; dash "6 3"
 interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
-  inert?: boolean;                  // default: items without a drag let presses through to what is under them; false makes one selectable
+  inert?: boolean;                  // the person can select any item and Delete it; true lets presses through a shape to what is under it.
+                                    // A draggable item takes the press from fixed items drawn over it.
   drag?: { action: string }         // a stroke (painting): action(args, inputs, state) gets args { phase: 'move' (the new
                                     // points [x, y][] as the pointer moves) | 'end' (all of them), points, shift, alt, meta };
                                     // the end's set is one undo step

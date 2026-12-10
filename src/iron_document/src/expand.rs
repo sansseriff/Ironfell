@@ -328,9 +328,51 @@ pub fn refuse(op: &Op) -> Option<String> {
     })
 }
 
+/// Deleting a repeat's copy, or any part of one, adds its key to the
+/// repeat's `omit` (bitter-lesson `BL-14`): the copy is not made again, as
+/// one undo step, however often its list is remade (a code model's scene).
+/// Several in one transaction make one write per repeat, in place of the first.
+fn omit_deleted_copies(doc: Tree<'_>, reactive: &crate::graph::Reactive, ops: Vec<Op>) -> Vec<Op> {
+    use crate::facet::{FacetKind, LeafPath};
+    let path = LeafPath::new(FacetKind::Repeat, "omit").expect("declared leaf");
+    let copy = |op: &Op| match op {
+        Op::Delete { id } => id.repeat_item().filter(|(r, ..)| doc.has(*r, FacetKind::Repeat)).map(|(r, k, _)| (r, k)),
+        _ => None,
+    };
+    if !ops.iter().any(|op| copy(op).is_some()) {
+        return ops;
+    }
+    let mut omit: BTreeMap<NodeId, Vec<Value>> = BTreeMap::new();
+    let mut out = Vec::with_capacity(ops.len());
+    for op in ops {
+        let Some((r, k)) = copy(&op) else {
+            out.push(op);
+            continue;
+        };
+        let first = !omit.contains_key(&r);
+        let keys = omit.entry(r).or_insert_with(|| reactive.read(doc, crate::Leaf { node: r, path }).and_then(|v| v.elements()).unwrap_or_default());
+        if !keys.iter().any(|v| v.as_str() == Some(k.as_str())) {
+            keys.push(Value::Str(k));
+        }
+        if first {
+            out.push(Op::Set { id: r, path, slot: Slot::Const(Value::Bool(false)) });
+        }
+    }
+    for op in out.iter_mut() {
+        if let Op::Set { id, path: p, slot } = op
+            && *p == path
+            && let Some(keys) = omit.get(id)
+        {
+            *slot = Slot::Const(Value::list(keys.clone()));
+        }
+    }
+    out
+}
+
 /// Translate edits aimed at expanded nodes into authored ones (component-model.md §7).
 pub fn translate(doc: Tree<'_>, reactive: &crate::graph::Reactive, ops: Vec<Op>) -> Result<Vec<Op>, crate::op::ApplyError> {
     use crate::op::{ApplyError, ErrorKind};
+    let ops = omit_deleted_copies(doc, reactive, ops);
     for (i, op) in ops.iter().enumerate() {
         let target = match op {
             Op::Create { id, parent, .. } | Op::Reparent { id, parent, .. } => [Some(*id), *parent].into_iter().flatten().find(|n| n.repeat_item().is_some()),

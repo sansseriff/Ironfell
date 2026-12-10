@@ -157,8 +157,11 @@ function run(i) {
     for (const [x] of xAll) if (okX(x)) grid += `M ${xpx(x)} ${-H} L ${xpx(x)} ${2 * H} `;
     for (const [y] of yAll) if (okY(y)) grid += `M ${-W} ${ypx(y)} L ${2 * W} ${ypx(y)} `;
   }
-  const xTicks = xAll.filter(([x]) => inX(x)).map(([x, text], k) => ({ key: `x${k}`, x: xpx(x), text }));
-  const yTicks = yAll.filter(([y]) => inY(y)).map(([y, text], k) => ({ key: `y${k}`, y: ypx(y), text }));
+  // Keyed by value, not position (BL-14): after a zoom, an override or a
+  // deletion stays with the tick it was made on.
+  const tickKey = (axis, v) => `${axis}${String(+v.toPrecision(12)).replace('.', 'p').replace('-', 'n').replace('+', '')}`;
+  const xTicks = xAll.filter(([x]) => inX(x)).map(([x, text]) => ({ key: tickKey('x', x), x: xpx(x), text }));
+  const yTicks = yAll.filter(([y]) => inY(y)).map(([y, text]) => ({ key: tickKey('y', y), y: ypx(y), text }));
   const xMarks = xTicks.map((t) => `M ${t.x} ${H} L ${t.x} ${H + 4}`).join(' ');
   const yMarks = yTicks.map((t) => `M -4 ${t.y} L 0 ${t.y}`).join(' ');
 

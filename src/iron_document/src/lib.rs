@@ -671,7 +671,7 @@ pub struct StoreCore {
     glide_nodes: BTreeMap<NodeId, Vec<NodeId>>,
     /// Each drawn repeat/conditional's settled inputs (`each`, `count`, `key`,
     /// `when.is`, `max`, `enter_ms`, `exit_ms`), compared before doing work.
-    repeat_inputs: BTreeMap<NodeId, [Option<Value>; 7]>,
+    repeat_inputs: BTreeMap<NodeId, [Option<Value>; 8]>,
     /// Repeats queued to re-settle, per-repeat problems, and published item leaves.
     repeat_dirty: BTreeSet<NodeId>,
     repeat_problems: BTreeMap<NodeId, Vec<expand::Problem>>,
@@ -2399,12 +2399,12 @@ impl StoreCore {
                     changed_repeats.insert(*r);
                 }
             }
-            let inputs: Vec<(NodeId, [Option<Value>; 7])> = here
+            let inputs: Vec<(NodeId, [Option<Value>; 8])> = here
                 .iter()
                 .map(|&r| (r, repeat_inputs_of(Tree::of(&self.docs), &self.reactive, r)))
                 .collect();
             // `Value`'s `==` holds NaN equal to NaN ("no series").
-            let inputs: Vec<(NodeId, [Option<Value>; 7])> = inputs.into_iter().filter(|(r, v)| self.repeat_inputs.get(r) != Some(v) || !self.repeats.contains_key(r)).collect();
+            let inputs: Vec<(NodeId, [Option<Value>; 8])> = inputs.into_iter().filter(|(r, v)| self.repeat_inputs.get(r) != Some(v) || !self.repeats.contains_key(r)).collect();
             if inputs.is_empty() && gone.is_empty() {
                 continue;
             }
@@ -2412,7 +2412,7 @@ impl StoreCore {
             // of its inputs: what it gave last is reused while they hold
             // (reactive-engine handoff §4.4, stage 3b).
             let mut results: Vec<(NodeId, ItemsOf)> = Vec::with_capacity(inputs.len());
-            for (r, [each, count, key, shown, ..]) in &inputs {
+            for (r, [each, count, key, shown, _, _, _, omit]) in &inputs {
                 let r = *r;
                 if self.restless.contains(&r)
                     && let Some((_, got)) = self.item_memo.get(&r)
@@ -2429,7 +2429,7 @@ impl StoreCore {
                 };
                 let (enter_ms, exit_ms) = (timing("enter_ms"), timing("exit_ms"));
                 let max = if is_repeat { self.reactive.read(Tree::of(&self.docs), Leaf { node: r, path: path("max") }).and_then(|v| v.as_f64()).filter(|m| m.is_finite()).unwrap_or(1000.0).clamp(0.0, 10_000.0) as usize } else { 0 };
-                let memo_key = (enter_ms == 0.0 && exit_ms == 0.0).then(|| ItemsKey { inputs: [each.clone(), count.clone(), key.clone()], is_repeat, shown, max });
+                let memo_key = (enter_ms == 0.0 && exit_ms == 0.0).then(|| ItemsKey { inputs: [each.clone(), count.clone(), key.clone(), omit.clone()], is_repeat, shown, max });
                 if let Some(k) = &memo_key
                     && let Some((was, got)) = self.item_memo.get(&r)
                     && was == k
@@ -2470,7 +2470,9 @@ impl StoreCore {
                             (0..elements.len()).map(|k| k.to_string()).collect()
                         }
                     };
-                    let wanted: Vec<(String, Value)> = if shown { keys.into_iter().zip(elements).collect() } else { Vec::new() };
+                    // Copies a person deleted (`repeat.omit`) are not made.
+                    let omitted: Vec<String> = omit.as_ref().and_then(|v| v.elements()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                    let wanted: Vec<(String, Value)> = if shown { keys.into_iter().zip(elements).filter(|(k, _)| !omitted.contains(k)).collect() } else { Vec::new() };
                     let here = wanted.len();
                     // Those leaving come after, keeping the element and index
                     // they had.
@@ -6891,10 +6893,10 @@ fn validate_virtual_embeds(doc: Tree<'_>, vd: &engine::views::ViewDelta) -> Vec<
     out
 }
 
-/// Read a repeat or conditional's 7 settling inputs (`each`, `count`, `key`,
-/// `when.is`, `max`, `enter_ms`, `exit_ms`), picking `enter_ms`/`exit_ms` from
+/// Read a repeat or conditional's 8 settling inputs (`each`, `count`, `key`,
+/// `when.is`, `max`, `enter_ms`, `exit_ms`, `omit`), picking `enter_ms`/`exit_ms` from
 /// `Repeat` when present and `When` otherwise (EN-7; replaces `REPEAT_INPUTS`).
-fn repeat_inputs_of(doc: Tree<'_>, reactive: &graph::Reactive, r: NodeId) -> [Option<Value>; 7] {
+fn repeat_inputs_of(doc: Tree<'_>, reactive: &graph::Reactive, r: NodeId) -> [Option<Value>; 8] {
     let timing_kind = if doc.has(r, FacetKind::Repeat) { FacetKind::Repeat } else { FacetKind::When };
     let get = |k: FacetKind, f: &'static str| reactive.read(doc, Leaf { node: r, path: LeafPath::new(k, f).expect("declared leaf") });
     [
@@ -6905,6 +6907,7 @@ fn repeat_inputs_of(doc: Tree<'_>, reactive: &graph::Reactive, r: NodeId) -> [Op
         get(FacetKind::Repeat, "max"),
         get(timing_kind, "enter_ms"),
         get(timing_kind, "exit_ms"),
+        get(FacetKind::Repeat, "omit"),
     ]
 }
 
@@ -6941,7 +6944,7 @@ impl graph::Native for RepeatNative {
         let has_repeat = doc.has(self.repeat, FacetKind::Repeat);
         let has_when = doc.has(self.repeat, FacetKind::When);
         if has_repeat {
-            for f in ["each", "count", "key", "max", "enter_ms", "exit_ms"] {
+            for f in ["each", "count", "key", "max", "enter_ms", "exit_ms", "omit"] {
                 let _ = cx.read(Leaf { node: self.repeat, path: LeafPath::new(FacetKind::Repeat, f).expect("declared leaf") });
             }
         }
@@ -6967,7 +6970,7 @@ struct ItemsOf {
 /// `count` and `key`, whether it is a repeat, whether it shows, its `max`.
 #[derive(Clone, Debug, PartialEq)]
 struct ItemsKey {
-    inputs: [Option<Value>; 3],
+    inputs: [Option<Value>; 4],
     is_repeat: bool,
     shown: bool,
     max: usize,

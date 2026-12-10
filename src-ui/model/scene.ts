@@ -213,6 +213,8 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
   const lines: LineRecord[] = [];
   const warnings: string[] = [];
   const seen = new Set<string>();
+  /** Item id -> key: two keys may not share an id (`itemId` shortens and hashes odd ones). */
+  const ids = new Map<string, string>();
   if (scene === undefined || scene === null) return { scene: out, rasters, lines, warnings };
   if (!Array.isArray(scene)) throw new Error('scene must be an array of items');
   const target = (t: DragTarget | undefined, where: string) => {
@@ -230,6 +232,9 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       const where = `${it.kind} "${key}"`;
       if (seen.has(key)) throw new Error(`two scene items share the key "${key}": keys are unique across the whole scene (a group does not prefix its children's)`);
       seen.add(key);
+      const id = itemId(key);
+      if (ids.has(id)) throw new Error(`the keys "${ids.get(id)}" and "${key}" name one item (${id}); use letters, digits, _ and - in keys`);
+      ids.set(id, key);
       if (it.kind === 'group') {
         walk((it as any).children ?? [], ox + n((it as any).x), oy + n((it as any).y), op * n((it as any).opacity, 1));
         continue;
@@ -238,7 +243,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
         const pts = (it as any).points as [number, number, number][];
         if (!Array.isArray(pts) || pts.length < 2) throw new Error(`${where}: points must hold at least two [x, y, z]`);
         // A NaN point breaks the line; JSON carries it as null.
-        lines.push({ id: itemId(key), key, points: pts.flatMap((p) => [0, 1, 2].map((k) => (Number.isFinite(p?.[k]) ? r(p[k]) : NaN))), color: fade(hexColour((it as any).color, '#495057ff'), n((it as any).opacity, 1) * op) });
+        lines.push({ id, key, points: pts.flatMap((p) => [0, 1, 2].map((k) => (Number.isFinite(p?.[k]) ? r(p[k]) : NaN))), color: fade(hexColour((it as any).color, '#495057ff'), n((it as any).opacity, 1) * op) });
         continue;
       }
       if (it.kind === 'raster') {
@@ -250,7 +255,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
         const map = typeof g.colormap === 'string' ? g.colormap : 'viridis';
         if (!['viridis', 'magma', 'gray', 'rdbu'].includes(map)) throw new Error(`${where}: colormap is viridis, magma, gray or rdbu (or give palette: colours)`);
         const rec: RasterRecord = {
-          id: itemId(key), key, x: r(n(g.x) + ox), y: r(n(g.y) + oy), w: n(g.w, cols), h: n(g.h, rows), cols, rows,
+          id, key, x: r(n(g.x) + ox), y: r(n(g.y) + oy), w: n(g.w, cols), h: n(g.h, rows), cols, rows,
           // A Float32Array too (JSON would make it a record); NaN (a clear cell) goes as null.
           values: Array.from(g.values as ArrayLike<number>, (v) => (Number.isFinite(v) ? v : NaN)),
           colormap: map, palette, lo: Number.isFinite(g.lo) ? g.lo : null, hi: Number.isFinite(g.hi) ? g.hi : null,
@@ -260,7 +265,7 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
         rasters.push(rec);
         continue;
       }
-      const rec: SceneRecord = { id: itemId(key), key, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: it.inert ?? !it.drag, bb: [0, 0, 0, 0] };
+      const rec: SceneRecord = { id, key, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: it.inert ?? false, bb: [0, 0, 0, 0] };
       const paint = (defFill: string, defStroke: string) => {
         const p = it as Paint;
         rec.fill = hexColour(p.fill, defFill);

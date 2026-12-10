@@ -56,7 +56,7 @@ fn a_repeat_draws_one_copy_per_count_and_settles_with_undo() {
     store.apply(tx("more", vec![Op::Set { id: g, path: path("repeat.count"), slot: Slot::Const(Value::Number(5.0)) }])).unwrap();
     assert_eq!(copies(&store, g), vec![0.0, 20.0, 40.0, 60.0, 80.0]);
     // A copy's value can differ: it is the repeat's override of that item,
-    // one undo step. Its structure is the template's: that is refused.
+    // one undo step. Deleting it omits its key (`repeat.omit`, BL-14).
     let item = items(&store, g)[0];
     let copy = store.tree().children(item)[0];
     store.apply(tx("nudge", vec![Op::Set { id: copy, path: path("transform2d.y"), slot: Slot::Const(Value::Number(5.0)) }])).unwrap();
@@ -65,8 +65,14 @@ fn a_repeat_draws_one_copy_per_count_and_settles_with_undo() {
     assert_eq!(store.resolved(other, path("transform2d.y")), Some(Value::Number(0.0)));
     store.undo(0).unwrap().unwrap();
     assert_eq!(store.resolved(copy, path("transform2d.y")), Some(Value::Number(0.0)));
-    let refused = store.apply(tx("remove", vec![Op::Delete { id: copy }])).unwrap_err();
-    assert!(refused[0].message.contains(&format!("edit its template, {template}")), "{}", refused[0].message);
+    store.apply(tx("remove", vec![Op::Delete { id: copy }])).unwrap();
+    assert_eq!(copies(&store, g).len(), 4, "the copies after it close up");
+    assert!(!items(&store, g).contains(&item));
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(copies(&store, g).len(), 5);
+    // Its structure is the template's: adding to a copy is refused.
+    let refused = store.apply(tx("add", vec![Op::Reparent { id: template, parent: Some(item), order: OrderKey::first() }])).unwrap_err();
+    assert!(refused[0].message.contains(&format!("edit its template, {template}")) || refused[0].message.contains("a copy"), "{}", refused[0].message);
     store.undo(0).unwrap().unwrap();
     assert_eq!(copies(&store, g), vec![0.0, 20.0, 40.0]);
     store.redo(0).unwrap().unwrap();

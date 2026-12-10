@@ -454,11 +454,16 @@ facets! {
     /// item when the list is reordered or grows at the front. Without one:
     /// a node reference is its own key, a record's `id` field is, else the
     /// value when every value is distinct, else the index.
+    ///
+    /// `omit` lists keys of items not made (bitter-lesson `BL-14`): a
+    /// person's Delete on a copy writes its key here, one undo step, and the
+    /// copy stays gone while the list it repeats is remade.
     Repeat / "repeat" => Repeat {
         each: Any = Value::Number(f64::NAN),
         count: Number = Value::Number(0.0),
         max: Number = Value::Number(1000.0),
         key: Any = Value::Number(f64::NAN),
+        omit: Any = Value::list(Vec::new()),
         item: Any = Value::Number(0.0),
         index: Number = Value::Number(0.0),
         // Enter and exit (reactivity.md §13, phase 7): an item that joins

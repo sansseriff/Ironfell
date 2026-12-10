@@ -1,7 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
 **Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. `BL-12`
-done 2026-12-10; next `BL-13`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+and `BL-13` done 2026-12-10; next `BL-14`. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -88,6 +88,25 @@ These are the code-mode SDK gaps that cost calls in four of round 2's five tasks
 
 **Done when:** each case has a test, and Task 5's turn 1 script runs without the workarounds
 it needed in round 2. **Budget:** +250 lines.
+
+**Done 2026-12-10, −30 net lines** (`library.rs`: three new tests, one rewritten).
+- **Write-once creation.** `edit::existing_names` refuses a `create` or `place` that names
+  a sibling of the same type (or part), with its id and "read it and patch it". It
+  replaces `BL-5`'s `upsert`, which turned a rerun into updates, and deletes its alias
+  binding through the planner.
+- **That also fixes two of the other round-2 failures.** The duplicate plot and the
+  "made later in this edit" stacks both came from `upsert`: a stack it bound to an
+  existing node hid that stack's children from it. Neither needed forward references.
+  The SDK's builder makes refs in call order, so a script can't name a later node anyway.
+- **A placed part's inputs set by name.** `set(part, { level: 47, y: 30, w: 300 })` sends
+  inputs to the entity and the box to the picture (`w`/`h` → `size.w`/`size.h`).
+  `set(part, { 'inputs.level': … })` says how to spell it, and `setParam` on a placed
+  slider sets its `level`.
+- **`std:readout` takes a size.** 160 × 68 unless placed with `w` or `h`. A box sized to
+  what it shows waits for `BL-17`.
+- Checked in the live app with Task 5's turn-1 patterns: a sized headline readout, a
+  placed slider set to 47 and then 12 by `set` and `setParam`, a placed plot's input and
+  height set, and a rerun refused with the stack's id.
 
 ### BL-14: Anything drawn can be selected and deleted; keys are stable
 

@@ -79,9 +79,10 @@ interface Out {}               // a live value, used as an input
 type Fill = boolean | 'w' | 'h' | 'both';   // in a stack or grid: take the room left across (true), down, or both
 
 interface Tx {
-  // A name is a node's identity: create*, place and createNode with the name a node in the same parent
-  // already has (same type; for place, the same part) update that node instead of making another,
-  // so running a script again never stacks copies. Give each node you make a stable name.
+  // Creation is write-once: create*, place and createNode with the name a node in the same parent already
+  // has (same type; for place, the same part) are refused with that node's id, so re-running an old script
+  // can neither stack copies nor undo what the person changed since. To change what exists, read it and
+  // patch it: set, setCodeModel, delete. Give each node you make a stable name.
   createComposition(name: string, dims?: '2d' | '3d'): Ref;
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
@@ -99,7 +100,7 @@ interface Tx {
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data). */
   createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
   setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }): void;
-  setParam(id: NodeRef, value: number | string | boolean): void;   // a param or a slider
+  setParam(id: NodeRef, value: number | string | boolean): void;   // a param, or a placed std:slider's level
   setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries ({} clears)
   /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content over a
    *  ruled ground, lit; view picks the camera the person orbits from (default 'iso'). */
@@ -107,7 +108,7 @@ interface Tx {
   // Unrestricted: any node type and leaf (rect, ellipse, path, text, group…; leaves like x, y, w, h,
   // 'fill.color': '#rrggbb', 'stroke.color', 'stroke.width', content, 'font.size').
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
-  set(id: NodeRef, props: Record<string, unknown>): void;
+  set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs by name and its box, set(part, { level: 47, w: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
   reparent(id: NodeRef, parent: NodeRef): void;
   /** Applies everything atomically. Code models touched are run once and reported (status, error, sceneItems, dataKeys). */

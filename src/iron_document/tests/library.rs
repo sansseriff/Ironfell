@@ -95,53 +95,61 @@ fn a_button_writes_its_target_and_a_clock_runs_and_pauses() {
 /// Idempotent creation (bitter-lesson `BL-5`): a script run twice updates
 /// what it made the first time instead of stacking copies, and its later
 /// intents read the nodes it found.
+/// Creation is write-once (bitter-lesson `BL-13`): a rerun of an old
+/// script is refused with the ids it would have collided with, so it can
+/// neither stack copies nor undo what the person changed since.
 #[test]
-fn a_script_run_twice_updates_its_nodes_instead_of_stacking_copies() {
+fn a_script_run_twice_is_refused_with_the_ids_to_patch() {
     let (mut store, c) = page();
     let script = |n: i32, label: &str| json!([
         { "op": "create", "type": "let", "in": c.to_string(), "id": "$n", "props": { "name": "n", "value": n } },
-        { "op": "create", "type": "code_model", "in": c.to_string(), "id": "$m", "props": { "name": "M", "model": "code:js", "source": "function run(i){ return { data: { v: i.n } } }", "initial": { "bind": "record(scene: list())" }, "input": { "bind": "record(n: $n.let.value)" } } },
-        { "op": "create", "type": "group", "in": c.to_string(), "id": "$s", "props": { "name": "M scene", "repeat.each": { "bind": "get($m, 'scene', list())" } },
-          "children": [{ "type": "rect", "props": { "name": "cell", "w": 4, "h": 4 } }] },
-        { "op": "place", "def": "std:button", "in": c.to_string(), "id": "$b", "props": { "name": "go", "x": 0, "y": 0, "label": label, "target": { "bind": "$n.node" }, "verb": "step", "by": 1 } },
+        { "op": "create", "type": "group", "in": c.to_string(), "id": "$col", "props": { "name": "column", "layout.mode": "stack_y" } },
+        { "op": "place", "def": "std:button", "in": "$col", "id": "$b", "props": { "name": "go", "label": label, "target": { "bind": "$n.node" }, "verb": "step", "by": 1 } },
+        { "op": "place", "def": "std:button", "in": c.to_string(), "id": "$b2", "props": { "name": "stop", "label": label } },
     ]);
     let first = apply(&mut store, script(2, "Next"));
-    crate::kernels::settle(&mut store);
-    let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
-    assert!(errors.is_empty(), "first run: {errors:?}");
     let count = |s: &Store| s.tree().children(c).iter().filter(|c| !c.is_expanded()).count();
     let before = count(&store);
-    let again = apply(&mut store, script(7, "More"));
-    crate::kernels::settle(&mut store);
+    let Err(edit::Failure::Errors(es)) = edit::plan_intents(&store, &script(7, "More")) else { panic!("a rerun planned") };
+    assert_eq!(es.iter().map(|e| e.op).collect::<Vec<_>>(), vec![Some(0), Some(1), Some(3)], "{es:?}");
+    assert!(es[0].message.contains(&first["$n"].to_string()) && es[0].message.contains("patch"), "{}", es[0].message);
     assert_eq!(count(&store), before, "no copies");
-    for k in ["$n", "$m", "$s", "$b"] {
-        assert_eq!(first[k], again[k], "{k} names the same node");
-    }
-    assert_eq!(num(&store, first["$n"], "let.value"), Value::Number(7.0));
-    let entity = expand::use_entity(store.tree(), first["$b"]).unwrap();
-    assert_eq!(store.tree().leaf(entity, "args.label".parse().unwrap()).and_then(|s| s.constant()).cloned(), Some(Value::Str("More".into())));
-    // The template is the first run's: kept, not doubled.
-    assert_eq!(store.tree().children(first["$s"]).iter().filter(|c| !c.is_expanded()).count(), 1);
+    assert_eq!(num(&store, first["$n"], "let.value"), Value::Number(2.0), "nothing reverted");
+    // Another name, or another type of the same name, is another node.
+    let other = apply(&mut store, json!([
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$o", "props": { "name": "other", "value": 1 } },
+        { "op": "create", "type": "group", "in": c.to_string(), "id": "$g", "props": { "name": "n" } },
+    ]));
+    assert_ne!(other["$o"], first["$n"]);
+}
+
+/// A placed part's inputs are set by name after placing it, as at the place
+/// (bitter-lesson `BL-13`).
+#[test]
+fn a_placed_part_s_inputs_are_set_by_name() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "place", "def": "std:slider", "in": c.to_string(), "id": "$s", "props": { "name": "R", "level": 10, "min": 1, "max": 100, "unit": 1 } },
+    ]));
+    apply(&mut store, json!([{ "op": "set", "id": a["$s"].to_string(), "props": { "level": 47, "y": 30 } }]));
+    let entity = expand::use_entity(store.tree(), a["$s"]).unwrap();
+    assert_eq!(store.tree().leaf(entity, "args.level".parse().unwrap()).and_then(|s| s.constant()).cloned(), Some(Value::Number(47.0)));
+    let Err(edit::Failure::Errors(es)) = edit::plan_intents(&store, &json!([{ "op": "set", "id": a["$s"].to_string(), "props": { "inputs.level": 3 } }])) else { panic!("planned") };
+    assert!(es[0].message.contains("level: 3"), "says how: {}", es[0].message);
+}
+
+/// `std:readout` takes a size, as the other parts do (bitter-lesson `BL-13`).
+#[test]
+fn a_readout_takes_a_size() {
+    let (mut store, c) = page();
+    let a = apply(&mut store, json!([
+        { "op": "place", "def": "std:readout", "in": c.to_string(), "id": "$r", "props": { "name": "f", "w": 300, "label": "f3dB", "value": 3, "size": "headline" } },
+    ]));
+    crate::kernels::settle(&mut store);
     let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
     assert!(errors.is_empty(), "{errors:?}");
-    // Two nodes of one name: each run's k-th updates the k-th.
-    let twins = |v: i32| json!([
-        { "op": "create", "type": "let", "in": c.to_string(), "id": "$a", "props": { "name": "twin", "value": v } },
-        { "op": "create", "type": "let", "in": c.to_string(), "id": "$b", "props": { "name": "twin", "value": v + 1 } },
-    ]);
-    let t1 = apply(&mut store, twins(1));
-    let t2 = apply(&mut store, twins(10));
-    assert_eq!((t1["$a"], t1["$b"]), (t2["$a"], t2["$b"]));
-    assert_ne!(t2["$a"], t2["$b"]);
-    assert_eq!(num(&store, t2["$b"], "let.value"), Value::Number(11.0));
-    // Another name is another node; an error names the caller's intent.
-    let other = apply(&mut store, json!([{ "op": "create", "type": "let", "in": c.to_string(), "id": "$o", "props": { "name": "other", "value": 1 } }]));
-    assert_ne!(other["$o"], first["$n"]);
-    let Err(edit::Failure::Errors(es)) = edit::plan_intents(&store, &json!([
-        { "op": "place", "def": "std:button", "in": c.to_string(), "id": "$b", "props": { "name": "go", "x": 1, "label": "Again" } },
-        { "op": "set", "id": first["$n"].to_string(), "props": { "nope": 3 } },
-    ])) else { panic!("planned") };
-    assert_eq!(es[0].op, Some(1), "{es:?}");
+    assert_eq!(num(&store, a["$r"], "size.w"), Value::Number(300.0));
+    assert_eq!(num(&store, a["$r"], "size.h"), Value::Number(68.0));
 }
 
 /// `std:field` (bitter-lesson `BL-5`): its entry shows the value it is bound

@@ -453,7 +453,7 @@ export function makeCodeTools(host: CodeHost) {
      *  `iron.library.describe(def)`). An input is a constant, a node (a button's
      *  target), or another node's live value: `model.out('x')`, `slider.out('value')`.
      *  A second place with the same name of the same part in the same parent
-     *  updates the first (`edit::upsert`): its box and inputs, keeping its id. */
+     *  is refused with the first's id (`edit::existing_names`); set patches it. */
     place(def: string, parent: NodeRef, o: { x?: number; y?: number; w?: number; h?: number; fill?: Fill; name?: string; inputs?: Record<string, unknown> } = {}) {
       const label = o.inputs?.label;
       const name = o.name ?? (typeof label === 'string' && label ? label : def.replace(/^std:/, ''));
@@ -517,7 +517,8 @@ export function makeCodeTools(host: CodeHost) {
     }
     setParam(id: NodeRef, value: number | string | boolean) {
       this.begin(`setParam ${id}`);
-      this.push({ op: 'set', id: this.id(id), props: { [this.typeOf(id) === 'slider' ? 'slider.value' : 'let.value']: value } });
+      const ty = this.typeOf(id);
+      this.push({ op: 'set', id: this.id(id), props: { [ty === 'slider' ? 'slider.value' : ty === 'use' ? 'level' : 'let.value']: value } });
     }
     /** Replace an overrides record's entries (`{}` clears it). */
     setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>) {

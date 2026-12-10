@@ -151,7 +151,7 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
     if !root.text.trim().is_empty() {
         return Err(parse(format!("text inside <edit> is not read ({:?}); write prose outside the <edit>", root.text.trim().chars().take(40).collect::<String>())));
     }
-    plan_elements(store, &root.children, expect_version, exact, svg, math, &BTreeMap::new())
+    plan_elements(store, &root.children, expect_version, exact, svg, math)
 }
 
 /// Plan typed intents (bitter-lesson `BL-10`, the agent SDK's `tx_apply`):
@@ -169,95 +169,56 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
 pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Plan, Failure> {
     let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     let list = intents.as_array().ok_or_else(|| parse("intents must be a list".into()))?;
-    let (list, bound) = upsert(store, list);
-    // Errors and verbs name the caller's intents, not the rewritten ones.
-    let origin: Vec<usize> = list.iter().map(|(i, _)| *i).collect();
-    let back = |i: usize| origin.get(i).copied().unwrap_or(i);
-    let els = list.iter().map(|(i, it)| intent(it, true).map_err(|m| Failure::Errors(vec![VerbError { op: Some(*i), kind: "parse".into(), message: m, verb: None }]))).collect::<Result<Vec<_>, _>>()?;
-    let mut plan = plan_elements(store, &els, 0, false, None, None, &bound).map_err(|f| match f {
-        Failure::Errors(es) => Failure::Errors(es.into_iter().map(|mut e| {
-            e.op = e.op.map(back);
-            e
-        }).collect()),
-        f => f,
-    })?;
-    for v in plan.op_verb.iter_mut() {
-        *v = back(*v);
+    let taken = existing_names(store, list);
+    if !taken.is_empty() {
+        return Err(Failure::Errors(taken));
     }
-    Ok(plan)
+    let els = list.iter().enumerate().map(|(i, it)| intent(it, true).map_err(|m| Failure::Errors(vec![VerbError { op: Some(i), kind: "parse".into(), message: m, verb: None }]))).collect::<Result<Vec<_>, _>>()?;
+    plan_elements(store, &els, 0, false, None, None)
 }
 
-/// Idempotent creation (bitter-lesson `BL-5`): a `create` or `place` that
-/// names a node its parent already has (same name and type; for a place, the
-/// same component) updates that node instead, so a script run twice does not
-/// stack copies. Its alias names the node it found (the planner resolves it
-/// as it would a node it made), and its props become a `set` (a place's
-/// inputs on its entity, its box on its picture; a create's children, a
-/// template, stay as they are). Returns the intents to plan, each
-/// with the index of the intent it came from, and the aliases bound this way.
-fn upsert(store: &StoreCore, list: &[serde_json::Value]) -> (Vec<(usize, serde_json::Value)>, BTreeMap<String, NodeId>) {
-    use serde_json::{Value as J, json};
+/// Creation is write-once (bitter-lesson `BL-13`): a `create` or `place`
+/// naming a node its parent already has (same name and type; for a place,
+/// the same component) is refused, with the node's id. Re-running an old
+/// script would otherwise make copies, or, if it updated them, silently undo
+/// what the person changed since. Edits read the node and patch it.
+fn existing_names(store: &StoreCore, list: &[serde_json::Value]) -> Vec<VerbError> {
+    use serde_json::Value as J;
     let doc = store.tree();
-    let mut bound: BTreeMap<String, NodeId> = BTreeMap::new();
-    let mut out = Vec::with_capacity(list.len());
     let name_of = |n: NodeId| doc.get::<crate::facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str().map(str::to_owned));
+    let mut errors = Vec::new();
     for (i, it) in list.iter().enumerate() {
-        let it = it.clone();
-        let o = it.as_object();
-        let text = |k: &str| o.and_then(|o| o.get(k)).and_then(J::as_str);
-        let props = o.and_then(|o| o.get("props")).and_then(J::as_object).cloned().unwrap_or_default();
-        let name = props.get("name").and_then(J::as_str).map(str::to_owned);
-        let alias = text("id").filter(|a| a.starts_with('$')).map(str::to_owned);
-        let parent: Option<Option<NodeId>> = match text("in") {
-            Some(p) if p.starts_with('#') => p.parse().ok().filter(|&n| doc.live(n).is_some()).map(Some),
-            Some(_) => None,
-            None => Some(None),
-        };
-        let (Some(name), Some(alias), Some(parent)) = (name, alias, parent) else {
-            out.push((i, it));
-            continue;
+        let text = |k: &str| it.get(k).and_then(J::as_str);
+        let Some(name) = it.get("props").and_then(|p| p.get("name")).and_then(J::as_str) else { continue };
+        let parent: Option<NodeId> = match text("in") {
+            Some(p) if p.starts_with('#') => match p.parse().ok().filter(|&n| doc.live(n).is_some()) {
+                Some(n) => Some(n),
+                None => continue,
+            },
+            Some(_) => continue, // made in this transaction: nothing there yet
+            None => None,
         };
         let siblings: Vec<NodeId> = match parent {
             Some(p) => doc.children(p).to_vec(),
             None => doc.roots().to_vec(),
         };
-        // Each found node once: a script's k-th node of a name updates the k-th one there.
-        let named = |c: &&NodeId| !c.is_expanded() && !bound.values().any(|b| b == *c) && name_of(**c).as_deref() == Some(name.as_str());
-        match text("op") {
-            Some("create") => {
-                let ty = text("type").unwrap_or("");
-                let Some(&found) = siblings.iter().filter(named).find(|&&c| doc.ty_of(c).is_some_and(|t| t.name() == ty)) else {
-                    out.push((i, it));
-                    continue;
-                };
-                bound.insert(alias, found);
-                // A composition's dims decide its structure: kept as it is.
-                let rest: serde_json::Map<String, J> = props.into_iter().filter(|(k, _)| k != "name" && !(ty == "composition" && k == "dims")).collect();
-                if !rest.is_empty() {
-                    out.push((i, json!({ "op": "set", "id": found.to_string(), "props": rest })));
-                }
-            }
-            Some("place") => {
-                let def = text("def").unwrap_or("");
-                let Some(&found) = siblings.iter().filter(named).find(|&&c| crate::agent_api::instance_of(doc, c).as_deref() == Some(def) && doc.ty_of(c).is_some_and(|t| t.name() == "use")) else {
-                    out.push((i, it));
-                    continue;
-                };
-                bound.insert(alias, found);
-                let (boxed, inputs): (serde_json::Map<String, J>, serde_json::Map<String, J>) =
-                    props.into_iter().filter(|(k, v)| k != "name" && !v.is_null()).partition(|(k, _)| matches!(k.as_str(), "x" | "y" | "w" | "h"));
-                if !boxed.is_empty() {
-                    let boxed: serde_json::Map<String, J> = boxed.into_iter().map(|(k, v)| (match k.as_str() { "w" => "size.w".to_owned(), "h" => "size.h".to_owned(), _ => k }, v)).collect();
-                    out.push((i, json!({ "op": "set", "id": found.to_string(), "props": boxed })));
-                }
-                if !inputs.is_empty() {
-                    out.push((i, json!({ "op": "set", "id": found.to_string(), "props": inputs })));
-                }
-            }
-            _ => out.push((i, it)),
+        let same = |c: NodeId| match text("op") {
+            Some("create") => doc.ty_of(c).is_some_and(|t| Some(t.name()) == text("type")),
+            Some("place") => doc.ty_of(c).is_some_and(|t| t.name() == "use") && crate::agent_api::instance_of(doc, c).as_deref() == text("def"),
+            _ => false,
+        };
+        if let Some(&found) = siblings.iter().find(|&&c| !c.is_expanded() && name_of(c).as_deref() == Some(name) && same(c)) {
+            let what = text("def").or(text("type")).unwrap_or("node");
+            let place = parent.map_or("at the top level".to_owned(), |p| format!("in {p}"));
+            errors.push(VerbError {
+                op: Some(i),
+                kind: "exists".into(),
+                message: format!("{found} ({what} {name:?}) already exists {place}; creation never updates, so a rerun can't undo the person's edits. Read it (iron.get) and patch it (set, setCodeModel, delete), or give a new name"),
+                verb: None,
+            });
         }
     }
-    (out, bound)
+    errors
 }
 
 /// One intent as the element `<edit>` would hold.
@@ -310,8 +271,7 @@ fn prop(v: &serde_json::Value) -> Result<String, String> {
 }
 
 /// Plan an edit's top-level elements, however they were read.
-/// `bound`: aliases that name nodes the document has already (`upsert`).
-fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact: bool, svg: Option<SvgImport>, math: Option<MathImport>, bound: &BTreeMap<String, NodeId>) -> Result<Plan, Failure> {
+fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact: bool, svg: Option<SvgImport>, math: Option<MathImport>) -> Result<Plan, Failure> {
     let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     // `$__…` is the planner's own (an unnamed place or node it must name).
     fn own_names(els: &[El]) -> Option<String> {
@@ -322,23 +282,6 @@ fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact:
     }
     let verbs: Vec<String> = children.iter().map(describe).collect();
     let mut p = Planner { store, svg, math, verbs: &verbs, scratch: store.scratch(), ops: Vec::new(), op_verb: Vec::new(), summary: Vec::new(), nodes: BTreeMap::new(), places: BTreeMap::new(), pending: Vec::new() };
-    {
-        let doc = store.tree();
-        for (alias, &id) in bound {
-            let name = alias.trim_start_matches('$').to_owned();
-            match doc.ty_of(id) {
-                Some(t) if t.name() == "use" => {
-                    let entity = crate::expand::use_entity(doc, id);
-                    let definition = entity.and_then(|e| crate::expand::linked_definition(doc, e)).unwrap_or(id);
-                    p.places.insert(name, Named { definition, entity, picture: id });
-                }
-                Some(t) => {
-                    p.nodes.insert(name, (id, t));
-                }
-                None => {}
-            }
-        }
-    }
     for (i, el) in children.iter().enumerate() {
         if !VERBS.contains(&el.name.as_str()) && TypeId::lookup(&el.name).is_none() {
             return Err(Failure::Errors(vec![p.error(i, "parse", format!("<{}> is not a verb or a node type; verbs: {}", el.name, VERBS.join(", ")))]));
@@ -941,6 +884,77 @@ impl Planner<'_, '_> {
     }
 
     /// One verb, planned and applied to the scratch document.
+    /// `set`/`add`'s leaves on one node.
+    fn set_leaves(&mut self, i: usize, el: &El, id: NodeId, ty: TypeId) -> Result<(), Failure> {
+        let fail = |p: &Self, kind: &str, m: String| Failure::Errors(vec![p.error(i, kind, m)]);
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let skip: &[&str] = if el.attr("path").is_some() { &["id", "type", "path", "value", "bind"] } else { &["id", "type"] };
+        if let Some(path) = el.attr("path") {
+            pairs.push((path.to_owned(), match el.attr("bind") {
+                Some(b) => format!("{{= {b}}}"),
+                None => el.attr("value").unwrap_or("").to_owned(),
+            }));
+        }
+        pairs.extend(markup::leaf_attrs(el, skip).into_iter().map(|(k, v)| (k, v.into_owned())));
+        if pairs.is_empty() {
+            return Err(fail(self, "parse", "nothing to set; give leaf attributes such as x=\"10\", or path=\"size.h\" value=\"10\"".into()));
+        }
+        let names = self.names();
+        let doc = self.scratch.tree();
+        // A facet the node has, or that a verb before this one adds.
+        let has = |kind: crate::facet::FacetKind| {
+            doc.facets_of(id).any(|f| f.kind() == kind)
+                || self.pending.iter().any(|(op, _)| matches!(op, Op::AddFacet { id: n, facet } if *n == id && facet.kind() == kind))
+        };
+        // On an entity, a bare input name is its argument, as on <place>.
+        let inputs: Vec<String> = match ty.name() {
+            "entity" => crate::expand::linked_definition(doc, id)
+                .and_then(|d| crate::definition::inputs_of(doc, d).ok())
+                .map(|v| v.iter().map(|i| i.name.to_owned()).collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let mut ops = Vec::new();
+        let mut added: Vec<crate::facet::Facet> = Vec::new();
+        let mut seen: Vec<(crate::facet::FacetKind, String, String)> = Vec::new();
+        for (k, raw) in &pairs {
+            let k = if !k.contains('.') && markup::leaf(ty, k).is_err() && inputs.contains(k) { format!("args.{k}") } else { k.clone() };
+            let (kind, field) = markup::leaf(ty, &k).map_err(|e| fail(self, "parse", e))?;
+            if let Some((.., first)) = seen.iter().find(|(sk, sf, _)| *sk == kind && *sf == field) {
+                return Err(fail(self, "parse", format!("{first} and {k} name one leaf; give it once")));
+            }
+            seen.push((kind, field.clone(), k.clone()));
+            let slot = markup::slot(markup::kind_of(kind, &field), raw, &names).map_err(|e| fail(self, "parse", format!("{k}=\"{raw}\": {e}")))?;
+            // Setting a field of a facet the node lacks adds the facet
+            // (its type allows it: leaf() checked), as <add> would.
+            if el.name == "set" && has(kind) {
+                ops.push(Op::Set { id, path: LeafPath::new(kind, &field).map_err(|e| fail(self, "parse", format!("{k}: {e:?}")))?, slot });
+            } else {
+                if !added.iter().any(|f| f.kind() == kind) {
+                    added.push(kind.default_facet());
+                }
+                match added.iter_mut().find(|f| f.kind() == kind).expect("added") {
+                    crate::facet::Facet::Args(a) => a.insert(&field, slot),
+                    f => {
+                        f.set(&field, slot).map_err(|e| fail(self, "parse", format!("{k}: {e}")))?;
+                    }
+                }
+            }
+        }
+        drop(names);
+        // A set that added a facet says so in the applied summary
+        // (AF-34): a leaf meant for another facet shows here at once.
+        if el.name == "set" {
+            for f in &added {
+                let by: Vec<&str> = seen.iter().filter(|(k, ..)| *k == f.kind()).map(|(.., shown)| shown.as_str()).collect();
+                self.summary.push(format!("  <facet-added id=\"{id}\" facet=\"{}\" by=\"{}\"/>", f.kind().name(), by.join(" ")));
+            }
+        }
+        ops.extend(added.into_iter().map(|facet| Op::AddFacet { id, facet }));
+        self.hold(i, ops);
+        Ok(())
+    }
+
     fn verb(&mut self, i: usize, el: &El) -> Result<(), Failure> {
         let fail = |p: &Self, kind: &str, m: String| Failure::Errors(vec![p.error(i, kind, m)]);
         // A derived node it names that a resting page has not made yet (an
@@ -963,88 +977,32 @@ impl Planner<'_, '_> {
                 let id = self.node(el.need("id").map_err(|e| fail(self, "parse", e))?).map_err(|e| fail(self, "parse", e))?;
                 let ty = self.scratch.tree().live(id).map(|n| n.ty).ok_or_else(|| fail(self, "unknown_node", format!("no node {} (deleted earlier in this edit)", el.attr("id").unwrap_or(""))))?;
                 // A placed picture's arguments are its entity's: `set` on
-                // the picture with an input's name sets the entity.
+                // the picture with an input's name sets the entity; its box
+                // (x, y, w, h) stays on the picture (bitter-lesson `BL-13`).
                 if ty.name() == "use"
                     && let Some(entity) = crate::expand::use_entity(self.scratch.tree(), id)
                     && let Some(def) = crate::expand::linked_definition(self.scratch.tree(), entity)
                     && let Ok(inputs) = crate::definition::inputs_of(self.scratch.tree(), def)
-                    && !el.attrs.is_empty()
-                    && el.attrs.iter().filter(|(k, _)| k != "id").all(|(k, _)| inputs.iter().any(|i| i.name == k.as_str() || k.strip_prefix("args.") == Some(i.name)))
                 {
-                    let mut fwd = el.clone();
-                    for (k, v) in fwd.attrs.iter_mut() {
-                        if k == "id" {
-                            *v = entity.to_string();
+                    if let Some((k, v)) = el.attrs.iter().find(|(k, _)| k.starts_with("inputs.")) {
+                        let name = &k["inputs.".len()..];
+                        return Err(fail(self, "parse", format!("{k}: set a placed part's input by its name, as at the place: {{ {name}: {v} }}")));
+                    }
+                    let is_input = |k: &str| inputs.iter().any(|i| i.name == k || k.strip_prefix("args.") == Some(i.name));
+                    let (args, rest): (Vec<_>, Vec<_>) = el.attrs.iter().filter(|(k, _)| k != "id").cloned().partition(|(k, _)| is_input(k));
+                    if !args.is_empty() {
+                        let mut fwd = el.clone();
+                        fwd.attrs = std::iter::once(("id".to_owned(), entity.to_string())).chain(args).collect();
+                        self.verb(i, &fwd)?;
+                        if rest.is_empty() {
+                            return Ok(());
                         }
                     }
-                    return self.verb(i, &fwd);
+                    let mut boxed = el.clone();
+                    boxed.attrs = el.attrs.iter().filter(|(k, _)| !is_input(k)).map(|(k, v)| (match k.as_str() { "w" => "size.w".to_owned(), "h" => "size.h".to_owned(), _ => k.clone() }, v.clone())).collect();
+                    return self.set_leaves(i, &boxed, id, ty);
                 }
-                let mut pairs: Vec<(String, String)> = Vec::new();
-                let skip: &[&str] = if el.attr("path").is_some() { &["id", "type", "path", "value", "bind"] } else { &["id", "type"] };
-                if let Some(path) = el.attr("path") {
-                    pairs.push((path.to_owned(), match el.attr("bind") {
-                        Some(b) => format!("{{= {b}}}"),
-                        None => el.attr("value").unwrap_or("").to_owned(),
-                    }));
-                }
-                pairs.extend(markup::leaf_attrs(el, skip).into_iter().map(|(k, v)| (k, v.into_owned())));
-                if pairs.is_empty() {
-                    return Err(fail(self, "parse", "nothing to set; give leaf attributes such as x=\"10\", or path=\"size.h\" value=\"10\"".into()));
-                }
-                let names = self.names();
-                let doc = self.scratch.tree();
-                // A facet the node has, or that a verb before this one adds.
-                let has = |kind: crate::facet::FacetKind| {
-                    doc.facets_of(id).any(|f| f.kind() == kind)
-                        || self.pending.iter().any(|(op, _)| matches!(op, Op::AddFacet { id: n, facet } if *n == id && facet.kind() == kind))
-                };
-                // On an entity, a bare input name is its argument, as on <place>.
-                let inputs: Vec<String> = match ty.name() {
-                    "entity" => crate::expand::linked_definition(doc, id)
-                        .and_then(|d| crate::definition::inputs_of(doc, d).ok())
-                        .map(|v| v.iter().map(|i| i.name.to_owned()).collect())
-                        .unwrap_or_default(),
-                    _ => Vec::new(),
-                };
-                let mut ops = Vec::new();
-                let mut added: Vec<crate::facet::Facet> = Vec::new();
-                let mut seen: Vec<(crate::facet::FacetKind, String, String)> = Vec::new();
-                for (k, raw) in &pairs {
-                    let k = if !k.contains('.') && markup::leaf(ty, k).is_err() && inputs.contains(k) { format!("args.{k}") } else { k.clone() };
-                    let (kind, field) = markup::leaf(ty, &k).map_err(|e| fail(self, "parse", e))?;
-                    if let Some((.., first)) = seen.iter().find(|(sk, sf, _)| *sk == kind && *sf == field) {
-                        return Err(fail(self, "parse", format!("{first} and {k} name one leaf; give it once")));
-                    }
-                    seen.push((kind, field.clone(), k.clone()));
-                    let slot = markup::slot(markup::kind_of(kind, &field), raw, &names).map_err(|e| fail(self, "parse", format!("{k}=\"{raw}\": {e}")))?;
-                    // Setting a field of a facet the node lacks adds the facet
-                    // (its type allows it: leaf() checked), as <add> would.
-                    if el.name == "set" && has(kind) {
-                        ops.push(Op::Set { id, path: LeafPath::new(kind, &field).map_err(|e| fail(self, "parse", format!("{k}: {e:?}")))?, slot });
-                    } else {
-                        if !added.iter().any(|f| f.kind() == kind) {
-                            added.push(kind.default_facet());
-                        }
-                        match added.iter_mut().find(|f| f.kind() == kind).expect("added") {
-                            crate::facet::Facet::Args(a) => a.insert(&field, slot),
-                            f => {
-                                f.set(&field, slot).map_err(|e| fail(self, "parse", format!("{k}: {e}")))?;
-                            }
-                        }
-                    }
-                }
-                drop(names);
-                // A set that added a facet says so in the applied summary
-                // (AF-34): a leaf meant for another facet shows here at once.
-                if el.name == "set" {
-                    for f in &added {
-                        let by: Vec<&str> = seen.iter().filter(|(k, ..)| *k == f.kind()).map(|(.., shown)| shown.as_str()).collect();
-                        self.summary.push(format!("  <facet-added id=\"{id}\" facet=\"{}\" by=\"{}\"/>", f.kind().name(), by.join(" ")));
-                    }
-                }
-                ops.extend(added.into_iter().map(|facet| Op::AddFacet { id, facet }));
-                self.hold(i, ops);
-                Ok(())
+                self.set_leaves(i, el, id, ty)
             }
             "delete" => {
                 let id = self.node(el.need("id").map_err(|e| fail(self, "parse", e))?).map_err(|e| fail(self, "parse", e))?;

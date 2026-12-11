@@ -1,7 +1,9 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
 **Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. Phase A
-(`BL-12`–`BL-21`) done 2026-12-10; next `BL-22` (check in before paid runs). Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+(`BL-12`–`BL-21`) done 2026-12-10; `BL-22` E1 & E2 passed 2026-12-10 (see
+[`bl-22-e1-e2.md`](bl-22-e1-e2.md)); next `BL-22` E3 (paid authoring test, check in
+first). Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;
@@ -393,7 +395,7 @@ Run after phase A, so the baseline is the improved `tx.*`. All three are paid, s
    - units;
    - `&&`/`||` on non-booleans;
    - `==` on structures;
-   - `[a, b]` as a vector.
+   - `[a, b]` / `[x, y, z]` as vectors (and `when.is`, `tween.shape`, simple `onclick` writes).
 
    Decide each difference: change Iron's meaning, respell, or refuse.
 
@@ -401,14 +403,33 @@ Run after phase A, so the baseline is the improved `tx.*`. All three are paid, s
    the "two-world trap" moves into expressions.
 
    **Cost:** about a day; no model calls.
+   **Done 2026-12-10 — PASS (resolvable):** see [`bl-22-e1-e2.md`](bl-22-e1-e2.md). Across
+   11,491 live bindings (1,061 unique shapes: 19 `std:*`, 11 `gallery:*`, 5 `round2:*`),
+   82.8% already parse as JS and 80.5% match Rust bit-for-bit. 100% of syntax failures are
+   just 3 constructs (`record(k: v)` 107 → `{ k: v }`, quantity suffixes 48 → `q(v, u)`,
+   `with(...)` 27 → delete). Series broadcasting (15) lives 100% in legacy `gallery:*`
+   XML (0 in `std:*` / `round2:*`); 0 non-bool `&&`/`||` and 0 structural `==` in corpus.
+   Use `===`, `` `${x}` ``, `q(v, u)`, and add dynamic `[a, b, c]` in Rust (~25 LOC).
 2. **Read, edit, write** (E2). Print real documents in the Svelte dialect, parse them
    back, and apply patches by id. Check the document is unchanged, including after a
-   person's reparent, a restyle inside a component, a deleted drawn item and a formula.
+   person's reparent, a restyle inside a component, a deleted drawn item, a formula, and
+   a state machine (`std/plot.xml`'s `vis` machine + a `water-phases` component after a
+   human's pinned edit and patch widen).
    - Patches only; a missing child never deletes; staleness is checked per leaf.
-   - Records what can't be spelled. Opus lists state machines, timeline clips,
-     constraints, schematics, tables, narratives and contexts.
+   - Records what can't be spelled (timeline clips, constraints, schematics, tables,
+     narratives and contexts; state machines now have a static `machine(...)` spelling).
 
    **Cost:** about a day; no model calls.
+   **Done 2026-12-10 — PASS:** see [`bl-22-e1-e2.md`](bl-22-e1-e2.md). Real Round 2 Task 1
+   (216.7 KB JSON → 15.7 KB Svelte, 8.56 ms parse), Task 5 (556.3 KB → 15.7 KB, 3.19 ms),
+   `std:plot`'s `vis` machine (7.98 KB, 1.58 ms), and `water-phases` (1.99 KB, 0.52 ms,
+   passes both `parse()` and `compile()`) all round-tripped with 0 identity ops, 0 silent
+   deletes on omitted siblings, working per-leaf staleness rejection, and full fidelity
+   across reparent, component `<override>`, `repeat.omit`, formulas, drag overrides, and
+   pinned-state machine drag/widen. Unspellable nodes (`clip`, `constraint`, `wire`,
+   `table`, `narrative`, `context`) emit explicit `<Opaque />` markers. Caught 4 real
+   printer rules (notably Svelte 5 parses `{}` inside `"..."`, so string attrs with braces
+   like `to="{}"` must print as `to={"{}"}`).
 3. **Authoring** (E3). Tasks 1 and 5, abbreviated, n = 2–3 per arm. Identical
    capabilities in every arm; only the syntax differs:
    - improved `tx.*`;
@@ -479,6 +500,17 @@ Check in before running; it is paid and long.
 
 **Cost estimate:** about +1,000 to +2,600 net lines beyond the legacy XML deletion. It
 would need its own budget in Plan 3.
+
+### Round 3 council (2026-12-10): state machines, patches, 3D and Rust/JS latency
+
+Opus (7/10), Sol (8/10) and Neon (8/10) unanimously agreed (reports in `.agents/council/syntax/round-3-answer-*.md`):
+- **Keep patch-based machines (`variation.rs` + `machine.rs`) unified under one ordinary reactive enum prop (`M2`).** Plain reactive expressions and `{#if}` remain the default for simple toggles and logic; machines stay opt-in for poses that humans pin/drag, share (`Only in`/`Also in`/`Split`), scrub on a timeline, or promote (`EN-22`).
+- **Ship ONE authored/printed source form (Shape A), not both A and B.** Per-element `patch:phase={{ ... }}` (Shape B) is rejected as a second syntax: the GUI (`StateEditor.svelte` + `machine::record`) already provides per-part pose editing, while channel-based storage is required for shared choreography, formula offsets, and history-independent round-trip printing.
+- **Spell Shape A as an imported static helper under `<script lang="ts">`, not a rune or directive:** `import { machine } from "iron"; const pose = machine(() => phase, { states, base, patches, transitions });`. Verified on Svelte 5.57.2: `$machine(...)` fails `compile()` (`global_reference_invalid`), `patch:phase` parses as a plain XML-namespaced attribute (`attribute_illegal_colon` on lowercase elements), and `style:`/`use:`/`transition:`/`class:` fail `compile()` on PascalCase components (`component_invalid_directive`); plain `BL-19` CSS/SVG props and `import { machine } from "iron"` pass both `parse()` and `compile()` with zero warnings.
+- **No state mechanics run in JavaScript:** `machine(...)` is a static data literal lowered into Rust nodes and never executed as JS (anything outside the Rust subset is refused). `{#if}` compiles to `when.is` (`FacetKind::When`, 100% Rust when the predicate is Rust-subset); simple `onclick` assignments lower to Rust `Write` actions.
+- **Engine gaps identified for a follow-up slice after `BL-22` (~300–450 net LOC):** unify `machine::mix` with `time::lerp` so `Vec3` blends instead of snapping at `k >= 0.5`; widen `machine::recordable` and `promote` for `Vec3`; widen `machine::readers` beyond bare `Expr::Ref`; override the enum port on a pinned main so `{#if}` previews; add `Transform3d` on `group`/`empty`/`use` + 3D component placement + dynamic `vec3` in formulas; add `tx.machine(...)` to code mode.
+- **Human UI direction:** demote the node-and-arrow state graph in favour of per-variable pin chips, an "Influences" table, and on-demand timeline transition strips.
+- **Impact on `BL-22`:** keep E3 narrow (no untested machine authoring in E3 yet); add zero-cost checks to E1 (`when.is`, `tween.shape`, `[x, y, z]`, `onclick`) and E2 (`plot.xml`'s `vis` machine + `water-phases` round-trip).
 
 ## 5. Carried over from plan 1 §5
 

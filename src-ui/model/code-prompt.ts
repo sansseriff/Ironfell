@@ -107,7 +107,7 @@ interface Tx {
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
   defineComponent(name: string, spec: ComponentSpec): Ref;
-  /** Copy a library or placed part into the document's library under `name` so you can edit its template or kernel.
+  /** Copy a library or placed part into the document's library under name so you can edit its template or kernel.
    *  Forking a placed instance rebinds it to the copy while keeping its ports, overrides, pan/zoom and undo. */
   fork(part: string | Ref, name: string): Ref;
   /** Place a library or defined component (std:slider, std:plot, or a Ref/name from defineComponent).
@@ -117,8 +117,8 @@ interface Tx {
   place(def: string | Ref, parent: NodeRef, o?: BoxOpts & { inputs?: Record<string, unknown>; overrides?: Record<string, Record<string, unknown>> }): Ref;
   /** Override a child part's input port (or template leaf) on one placed instance without touching the definition or other instances. */
   override(of: NodeRef, part: string, props: Record<string, unknown>): void;
-  /** Lay parts out with flexbox (row or column) or CSS grid: children are placed in order, `gap` apart,
-   *  ignoring their x, y. Give a container `width` and a child `flexGrow: 1` to share the room left; nest freely. */
+  /** Lay parts out with flexbox (row or column) or CSS grid: children are placed in order, gap apart,
+   *  ignoring their x, y. Give a container width and a child flexGrow: 1 to share the room left; nest freely. */
   stack(parent: NodeRef, o?: BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
   grid(parent: NodeRef, o: BoxOpts & { gridTemplateColumns: number | string; gridTemplateRows?: string; gap?: number; rowGap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
   out(node: NodeRef, name?: string): Out;     // a live value of an existing node, as ref.out(name)

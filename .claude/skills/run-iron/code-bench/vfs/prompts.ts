@@ -61,7 +61,8 @@ TOOLS
 - \`iron_capture\`, \`iron_index\`, \`iron_library\`, \`iron_human_delta\`: inspect rendered visuals, outline, standard library component docs (with full source), and human changes since your last turn.
 
 \`.iron.svelte\` DIALECT REFERENCE (Iron-projected Svelte 5 — NOT browser DOM)
-- No \`<style>\`, no \`class=\`, no \`$effect\`, no \`{...spread}\`, no \`{#if}\`/\`{#each}\` (use \`<CodeModel run={...} />\` for dynamic/repeated scenes and \`components/*.iron.svelte\` for reusable structure).
+- No HTML/SVG tags (\`<h2>\`, \`<svg>\`, \`<table>\`, \`<button>\`), no \`<style>\`, no \`class=\`, no \`$effect\`, no \`$derived\`, no \`bind:value\`/\`bind:level\`, no \`{...spread}\`, no \`{#if}\`/\`{#each}\`, no \`<Text>{expr}</Text>\` body interpolation.
+- Put derived math and custom drawings/tables in \`models/*.ts\` (\`<CodeModel run={...} />\`) and reusable parts in \`components/*.iron.svelte\`.
 - Quote literal braces in Svelte attributes with JS expressions: \`to={"{}"}\` (NOT \`to="{}"\`).
 - State & overrides in \`<script lang="ts">\`:
   - \`let x = $state(1.3);\` → persistent undoable document parameter.

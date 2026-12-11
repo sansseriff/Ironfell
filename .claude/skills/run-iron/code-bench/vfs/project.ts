@@ -676,7 +676,7 @@ export function projectDocToVfs(
 
     const content = [
       `<script lang="ts">`,
-      `  // @iron-component id=${def.id} name=${JSON.stringify(rawName)}`,
+      `  // @iron-component id=${def.id} name=${JSON.stringify(rawName)} (Iron virtual component — NOT browser DOM)`,
       ...importLines,
       ...scriptLines,
       `</script>`,
@@ -731,7 +731,7 @@ export function projectDocToVfs(
 
       const content = [
         `<script lang="ts">`,
-        `  // @iron-page id=${comp.id} name=${JSON.stringify(cname)}`,
+        `  // @iron-page id=${comp.id} name=${JSON.stringify(cname)} (Iron virtual scene — NOT browser DOM: no HTML/CSS/$derived/{#each}; edit logic in models/*.ts)`,
         ...importLines,
         ...scriptLines,
         `</script>`,

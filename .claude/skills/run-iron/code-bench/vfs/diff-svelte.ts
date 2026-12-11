@@ -196,8 +196,11 @@ export function parseIronSvelte(filePath: string, source: string): ParsedSvelteF
         continue;
       }
 
-      if (/\b\$effect\b/.test(raw)) {
+      if (/(?:^|[^\w$])\$effect\b/.test(raw)) {
         throw new Error(`${filePath}: $effect is not supported in Iron. Put side effects in button/drag actions.`);
+      }
+      if (/(?:^|[^\w$])\$derived\b/.test(raw)) {
+        throw new Error(`${filePath}: $derived is not supported in Iron (not browser Svelte). Put derived math inside a models/*.ts CodeModel and bind outputs via out(model, "field").`);
       }
 
       // `export const outputs = { ... }` or `export const outputs = ["ABCD", "fc"]`
@@ -284,6 +287,10 @@ export function parseIronSvelte(filePath: string, source: string): ParsedSvelteF
     for (const n of nodes ?? []) {
       if (n.type === "Text" || n.type === "Comment") continue;
       if (n.type === "Component" || n.type === "RegularElement") {
+        const HTML_DISALLOWED = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "svg", "button", "input", "table", "tr", "td", "th", "thead", "tbody", "ul", "ol", "li", "label", "section", "main", "header", "footer", "aside", "nav", "canvas", "form", "select", "option", "a", "img", "br", "hr"]);
+        if (n.type === "RegularElement" && HTML_DISALLOWED.has(n.name)) {
+          throw new Error(`${filePath}: <${n.name}> is an HTML/SVG tag — Iron is NOT browser DOM. Use Iron components instead (<Text>, <Stack>, <Grid>, <Button>, <Slider>, <Readout>, <Plot>, or <CodeModel run={...} /> for custom drawings/tables).`);
+        }
         const tag = n.name === "div" ? "Stack" : n.name === "span" || n.name === "p" ? "Text" : n.name;
         const attrs: Record<string, AttrVal> = {};
         for (const a of n.attributes ?? []) {
@@ -296,14 +303,20 @@ export function parseIronSvelte(filePath: string, source: string): ParsedSvelteF
             attrs[camel(a.name)] = convertAttrVal(a);
           } else if (a.type === "BindDirective") {
             const expr = a.expression ? source.slice(a.expression.start, a.expression.end).trim() : a.name;
-            if (a.name === "this" || a.name === "ref") attrs.ref = { kind: "lit", value: expr };
-            else attrs[camel(a.name)] = { kind: "expr", code: stripTsExpr(expr) };
+            if (a.name === "this" || a.name === "ref") {
+              attrs.ref = { kind: "lit", value: expr };
+            } else {
+              throw new Error(`${filePath}: bind:${a.name}={${expr}} is not supported in Iron (not browser Svelte). Give the control a ref (bind:ref={mySlider} or name="mySlider") and read its live value via mySlider.out("value").`);
+            }
           } else if (a.type === "OnDirective") {
             const expr = a.expression ? stripTsExpr(source.slice(a.expression.start, a.expression.end)) : "undefined";
             attrs[`on${a.name}`] = { kind: "expr", code: expr };
           } else {
             throw new Error(`${filePath}: Unsupported Svelte directive ${a.type} on <${n.name}>. Pass attributes explicitly instead of {...spread}.`);
           }
+        }
+        if (n.fragment?.nodes?.some((c: any) => c.type === "ExpressionTag")) {
+          throw new Error(`${filePath}: {expr} body interpolation inside <${n.name}> is not supported in Iron. Pass content={...} or use <Readout value={out(model, "field")} />.`);
         }
         const idAttr = attrs.id;
         const id = idAttr?.kind === "lit" && typeof idAttr.value === "string" && /^#[\w/~]+$/.test(idAttr.value) ? idAttr.value : undefined;

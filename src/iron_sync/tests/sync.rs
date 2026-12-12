@@ -191,6 +191,7 @@ fn protocol_violations_end_the_session() {
     bad(&none, changes(5, [1]));
     bad(&loaded, hello(2, 10));
     bad(&none, hello(0, 10));
+    bad(&none, hello(iron_document::id::CLIENT_LIMIT, 10));
     bad(&loaded, changes(2, [11])); // its own changes echoed
     bad(&loaded, acks(&[(1, 11)])); // nothing pushed
     bad(&pushed, acks(&[(7, 11)])); // the wrong seq

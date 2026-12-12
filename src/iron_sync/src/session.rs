@@ -49,7 +49,8 @@ pub enum Event {
 
 /// Why a connection can't continue. Every case ends the session: drop the
 /// connection; for [`SyncError::Gap`] and [`SyncError::Protocol`], reload the
-/// scope and reconnect, pushing still-pending transactions again.
+/// scope on a fresh connection. Never automatically resend uncertain pushes:
+/// the server may already have applied them before disconnecting.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SyncError {
     /// The server speaks another document schema: the app must update.
@@ -146,7 +147,7 @@ impl Session {
                 return protocol("loaded twice");
             }
             if version < head {
-                return Err(SyncError::Gap { after: version, got: head + 1 });
+                return Err(SyncError::Gap { after: version, got: head.saturating_add(1) });
             }
             s.base = Some(version);
             s.applied = version;
@@ -194,8 +195,8 @@ impl Session {
         if schema != SCHEMA {
             return Err(SyncError::Schema { server: schema, client: SCHEMA });
         }
-        if client == 0 {
-            return protocol("client 0 is the local client, never handed out");
+        if client == 0 || client >= iron_document::id::CLIENT_LIMIT {
+            return protocol("invalid assigned client number");
         }
         self.hello = Some((client, head));
         out.push(Event::Hello { client, head });
@@ -218,7 +219,7 @@ impl Session {
             }
             self.applied = version;
             fresh.push(tx);
-            if self.acked.contains_key(&(self.applied + 1)) {
+            if self.applied.checked_add(1).is_some_and(|next| self.acked.contains_key(&next)) {
                 out.push(Event::Remote { client, txs: std::mem::take(&mut fresh) });
                 self.settle(out);
             }
@@ -252,7 +253,7 @@ impl Session {
     /// Advance through own acks that are next in line, into one `Settled`.
     fn settle(&mut self, out: &mut Vec<Event>) {
         let mut seqs = Vec::new();
-        while let Some(seq) = self.acked.remove(&(self.applied + 1)) {
+        while let Some(seq) = self.applied.checked_add(1).and_then(|next| self.acked.remove(&next)) {
             self.applied += 1;
             seqs.push(seq);
         }

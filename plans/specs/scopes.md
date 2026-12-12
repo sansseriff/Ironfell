@@ -510,3 +510,11 @@ Subscribe before loading: buffer changes through load, skip versions covered by 
 and hold acknowledgements behind earlier remote changes. Gaps require a reload. This does
 not yet connect a live editor, reconcile pending writes, or retry an outbox safely.
 An uncertain push needs a durable deduplication key before it can be resent after reconnect.
+
+`Session::open_scope` consumes a fresh connection after hello and the raw scope-load
+response. It checks both scope identities, loads the current schema, verifies snapshot
+and head versions, then replays the contiguous log and any newer queued changes into
+a candidate store. Only success returns a session and store to install together, with
+the assigned client number and empty undo history. Native tests cover overlapping
+changes, invalid replay and reconnect after compaction. The browser still opens an
+independent copy; live event delivery and pending-write reconciliation remain open.

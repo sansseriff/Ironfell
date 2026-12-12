@@ -7,6 +7,4 @@ description = "The multiplayer sync protocol's wire messages, and a client's tra
 [dependencies]
 iron_document = { path = "../iron_document" }
 serde = { workspace = true }
-
-[dev-dependencies]
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }

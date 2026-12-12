@@ -701,7 +701,9 @@ enum Gesture {
     /// A stroke over a code model's scene item whose drag names an action
     /// (`drag: { action }`, bitter-lesson BL-5): each move sends the new
     /// point to the action, the release the whole path, with modifiers.
-    Stroke { view: PanelView, model: NodeId, action: String, points: Vec<[f64; 2]> },
+    /// `key` (the item's own scene key) and `start` are the press's, fixed
+    /// for the stroke however often the scene re-renders under it.
+    Stroke { view: PanelView, model: NodeId, action: String, key: String, start: [f64; 2], points: Vec<[f64; 2]> },
     /// A drag on the entered 3D embed: its `orbit` turns and tilts,
     /// previewed, one undo step on release.
     Orbit { view: PanelView, embed: NodeId, last: Vec2 },
@@ -783,7 +785,7 @@ enum Control {
     /// `chain[..=upto]`'s last node.
     Edit { upto: usize },
     /// A code model's scene item whose drag names an action: a stroke.
-    Stroke { model: NodeId, action: String },
+    Stroke { model: NodeId, action: String, key: String },
     /// A part a kernel draws whose item's drag writes an overrides record
     /// (`std:plot`'s legend, BL-3 follow-up 4): the press takes
     /// `chain[..=upto]` and moves it (Handle::Entry), ahead of a pan the
@@ -791,11 +793,45 @@ enum Control {
     Part { upto: usize },
 }
 
+/// Where the pointer is in a stroke's view, composition px to 0.01.
+fn stroke_point(view: &PanelView, screen: Point) -> [f64; 2] {
+    let p = view.affine().inverse() * screen;
+    [(p.x * 100.0).round() / 100.0, (p.y * 100.0).round() / 100.0]
+}
+
+/// Add `p` to a stroke's path unless the pointer has not moved: whether it did.
+fn stroke_push(points: &mut Vec<[f64; 2]>, p: [f64; 2]) -> bool {
+    let moved = points.last() != Some(&p);
+    if moved {
+        points.push(p);
+    }
+    moved
+}
+
+/// A stroke action's args: `points` (the new one on a move, the whole path
+/// at the end), modifiers, and the press's item `key` and `start` with the
+/// pointer's `current` point and `delta` from the start.
+fn stroke_args(phase: &str, key: &str, start: [f64; 2], points: &[[f64; 2]], mods: &dyn Fn(u8) -> bool) -> serde_json::Value {
+    let current = points.last().copied().unwrap_or(start);
+    let delta = [0, 1].map(|i| ((current[i] - start[i]) * 100.0).round() / 100.0);
+    serde_json::json!({ "phase": phase, "points": points, "shift": mods(MOD_SHIFT), "alt": mods(MOD_ALT), "meta": mods(MOD_META), "key": key, "start": start, "current": current, "delta": delta })
+}
+
 /// Send a stroke's points to its code model's action (bitter-lesson BL-5).
-fn stroke_call(store: &mut iron_document::Store, model: NodeId, action: &str, phase: &str, points: &[[f64; 2]], mods: &dyn Fn(u8) -> bool, preview: bool) {
-    let args = serde_json::json!({ "phase": phase, "points": points, "shift": mods(MOD_SHIFT), "alt": mods(MOD_ALT), "meta": mods(MOD_META) });
-    if let Err(why) = store.call_action(model, action, args, preview) {
+#[allow(clippy::too_many_arguments)]
+fn stroke_call(store: &mut iron_document::Store, model: NodeId, action: &str, phase: &str, key: &str, start: [f64; 2], points: &[[f64; 2]], mods: &dyn Fn(u8) -> bool, preview: bool) {
+    if let Err(why) = store.call_action(model, action, stroke_args(phase, key, start, points, mods), preview) {
         warn!("stroke on {model}: {why}");
+    }
+}
+
+/// End a stroke with no `end` (Esc, or its view closing): its action gets
+/// `phase: 'cancel'` with the press's key and start and the whole path, as
+/// a preview, so what it sets is ignored and the model drops its own
+/// transient state.
+fn stroke_cancel(store: &mut iron_document::Store, gesture: &Gesture, mods: &dyn Fn(u8) -> bool) {
+    if let Gesture::Stroke { model, action, key, start, points, .. } = gesture {
+        stroke_call(store, *model, action, "cancel", key, *start, points, mods, true);
     }
 }
 
@@ -816,8 +852,10 @@ fn control_at(geo: &Geo, view: &PanelView, chain: &[NodeId], k: usize, start: Po
     if let Some(stroke) = chain.iter().rev().find_map(|&n| {
         let item = geo.store.resolved(n, "item.value".parse().ok()?)?;
         let action = item.field("drag")?.field("action")?.as_str()?.to_owned();
+        // The key the program gave the item, not its repeat id (`itemId`).
+        let key = item.field("key").and_then(Value::as_str).unwrap_or_default().to_owned();
         let scene = geo.doc().live(n)?.parent?;
-        Some(Control::Stroke { model: iron_document::handle::model_of_scene(geo.doc(), geo.store.reactive(), scene)?, action })
+        Some(Control::Stroke { model: iron_document::handle::model_of_scene(geo.doc(), geo.store.reactive(), scene)?, action, key })
     }) {
         return Some(stroke);
     }
@@ -2286,6 +2324,12 @@ pub fn select_tool_system(
     // The hovered view's tolerances (`tolerance.*`, its focus context).
     let tol = focus.tolerances(hits.panel.as_deref());
     let ToolDoc { mut store, mut gestures, mut pending, mut history, map, spatial, drawables, mut view_cameras, keyboard, geometry_revision, mut geometry_cache } = docp;
+    // A load (which renews the origin) replaced the document under a
+    // stroke: its model id is the old document's, so the stroke just stops,
+    // with no move, cancel or end sent into the new one.
+    if origin.is_changed() && matches!(tool.gesture, Gesture::Stroke { .. }) {
+        tool.gesture = Gesture::Idle;
+    }
     // What the last paste or duplicate made becomes the selection once it
     // exists (its reach is found below, like any selection made elsewhere).
     if !tool.select_when_live.is_empty() && tool.select_when_live.iter().all(|&id| store.0.tree().is_live(id)) {
@@ -2445,6 +2489,7 @@ pub fn select_tool_system(
                     }
                     Gesture::Sequence(_) => store.0.set_layout_preview(None),
                     Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Orbit { .. } => store.0.cancel_gesture(),
+                    g @ Gesture::Stroke { .. } => stroke_cancel(&mut store.0, &g, &mods),
                     _ => {}
                 }
                 tool.marquee = None;
@@ -3281,11 +3326,10 @@ pub fn select_tool_system(
                         tool.gesture = Gesture::Press { panel: view.panel.clone(), start: pointer.screen, then: AfterPress::Fire { node } };
                         break 'press;
                     }
-                    Control::Stroke { model, action } => {
-                        let p = view.affine().inverse() * screen;
-                        let p = [(p.x * 100.0).round() / 100.0, (p.y * 100.0).round() / 100.0];
-                        stroke_call(&mut store.0, model, &action, "move", &[p], &mods, true);
-                        tool.gesture = Gesture::Stroke { view: view.clone(), model, action, points: vec![p] };
+                    Control::Stroke { model, action, key } => {
+                        let p = stroke_point(&view, screen);
+                        stroke_call(&mut store.0, model, &action, "move", &key, p, &[p], &mods, true);
+                        tool.gesture = Gesture::Stroke { view: view.clone(), model, action, key, start: p, points: vec![p] };
                         break 'press;
                     }
                     Control::Edit { upto } => {
@@ -3504,6 +3548,7 @@ pub fn select_tool_system(
         if let Gesture::Edit(m) = &tool.gesture {
             m.end(&mut store.0);
         }
+        stroke_cancel(&mut store.0, &tool.gesture, &mods);
         store.0.cancel_gesture();
         store.0.set_layout_preview(None);
         tool.owned = None;
@@ -3727,12 +3772,10 @@ pub fn select_tool_system(
                     }
                 }
             }
-            Gesture::Stroke { view, model, action, points } => {
-                let at = view.affine().inverse() * screen;
-                let p = [(at.x * 100.0).round() / 100.0, (at.y * 100.0).round() / 100.0];
-                if points.last() != Some(&p) {
-                    points.push(p);
-                    stroke_call(&mut store.0, *model, action, "move", &[p], &mods, true);
+            Gesture::Stroke { view, model, action, key, start, points } => {
+                let p = stroke_point(view, screen);
+                if stroke_push(points, p) {
+                    stroke_call(&mut store.0, *model, action, "move", key, *start, &[p], &mods, true);
                 }
             }
             Gesture::Drive(d) => {
@@ -3977,7 +4020,11 @@ pub fn select_tool_system(
             }
             Gesture::Marquee { .. } | Gesture::PathMarquee { .. } => tool.marquee = None,
             Gesture::Drive(d) => gestures.0.push(GestureRequest::Commit(d.label)),
-            Gesture::Stroke { model, action, points, .. } => stroke_call(&mut store.0, model, &action, "end", &points, &mods, false),
+            // The release point ends the path even with no move before it.
+            Gesture::Stroke { view, model, action, key, start, mut points } => {
+                stroke_push(&mut points, stroke_point(&view, screen));
+                stroke_call(&mut store.0, model, &action, "end", &key, start, &points, &mods, false);
+            }
             Gesture::Orbit { .. } => gestures.0.push(GestureRequest::Commit("orbit".into())),
             Gesture::Action { label, .. } => gestures.0.push(GestureRequest::Commit(if label.is_empty() { "drag".into() } else { label })),
             Gesture::Ends(e) => gestures.0.push(GestureRequest::Commit(e.label)),
@@ -5386,6 +5433,63 @@ mod tests {
     fn ids(n: u32) -> Vec<NodeId> {
         let store = Store::new();
         store.authored().next_ids(n as usize)
+    }
+
+    #[test]
+    fn stroke_args_carry_key_start_current_and_delta() {
+        let none = |_: u8| false;
+        let shift = |m: u8| m == MOD_SHIFT;
+        let (key, start) = ("cell 3/b", [10.25, 20.0]);
+        // The press (and a click's only move): current is the start, no delta.
+        let a = stroke_args("move", key, start, &[start], &none);
+        assert_eq!(a, serde_json::json!({ "phase": "move", "points": [start], "shift": false, "alt": false, "meta": false, "key": key, "start": start, "current": start, "delta": [0.0, 0.0] }));
+        // A move sends only its point, measured from the press.
+        let a = stroke_args("move", key, start, &[[15.35, 18.9]], &shift);
+        assert_eq!((&a["points"], &a["current"], &a["delta"], &a["shift"]), (&serde_json::json!([[15.35, 18.9]]), &serde_json::json!([15.35, 18.9]), &serde_json::json!([5.1, -1.1]), &serde_json::json!(true)));
+        // The end sends the whole path; current is its last point.
+        let path = [start, [12.0, 21.0], [30.0, 25.5]];
+        let a = stroke_args("end", key, start, &path, &none);
+        assert_eq!((&a["phase"], &a["points"], &a["key"], &a["start"], &a["current"], &a["delta"]), (&serde_json::json!("end"), &serde_json::json!(path), &serde_json::json!(key), &serde_json::json!(start), &serde_json::json!([30.0, 25.5]), &serde_json::json!([19.75, 5.5])));
+    }
+
+    #[test]
+    fn stroke_release_point_ends_the_path() {
+        // A click: the release where the press was adds nothing.
+        let mut points = vec![[1.0, 2.0]];
+        assert!(!stroke_push(&mut points, [1.0, 2.0]));
+        assert_eq!(points, [[1.0, 2.0]]);
+        // A release away from the last move's point, with no move between,
+        // still ends the path there.
+        assert!(stroke_push(&mut points, [4.0, 6.0]));
+        assert_eq!(stroke_args("end", "k", [1.0, 2.0], &points, &|_| false)["delta"], serde_json::json!([3.0, 4.0]));
+        assert_eq!(points, [[1.0, 2.0], [4.0, 6.0]]);
+    }
+
+    #[test]
+    fn a_cancelled_stroke_previews_its_whole_path_once() {
+        let mut store = Store::new();
+        let intents = serde_json::json!([
+            { "op": "create", "type": "composition", "id": "$c", "props": { "name": "main", "dims": "2d" } },
+            { "op": "create", "type": "code_model", "in": "$c", "id": "$m", "props": { "name": "m", "model": "code:js", "source": "defineModel({ run() { return {} } })" } },
+        ]);
+        let plan = iron_document::edit::plan_intents(&store, &intents).unwrap_or_else(|f| panic!("{}", f.message()));
+        store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        let model = plan.aliases["$m"];
+        store.advance_queries(0.0);
+        store.take_action_requests();
+        let view = PanelView { panel: "p".into(), rect: crate::panels::PanelRect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, composition: None, dims: Dims::Two, layer: 0, pan: Vec2::ZERO, zoom: 1.0, observes: None };
+        let (start, path) = ([1.0, 2.0], vec![[1.0, 2.0], [3.0, 5.0], [7.0, 4.5]]);
+        let stroke = Gesture::Stroke { view, model, action: "turn".into(), key: "dial".into(), start, points: path.clone() };
+        stroke_cancel(&mut store, &stroke, &|m| m == MOD_ALT);
+        let calls = store.take_action_requests();
+        assert_eq!(calls.len(), 1, "one cancel, no end");
+        let a = calls[0].action.as_ref().expect("an action");
+        assert_eq!((calls[0].node, a.name.as_str(), a.preview), (model, "turn", true), "a preview: its set is ignored");
+        assert_eq!(a.args, stroke_args("cancel", "dial", start, &path, &|m| m == MOD_ALT));
+        assert_eq!((&a.args["points"], &a.args["current"], &a.args["delta"]), (&serde_json::json!(path), &serde_json::json!([7.0, 4.5]), &serde_json::json!([6.0, 2.5])));
+        // Anything else cancels no stroke.
+        stroke_cancel(&mut store, &Gesture::Idle, &|_| false);
+        assert!(store.take_action_requests().is_empty());
     }
 
     #[test]

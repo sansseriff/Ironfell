@@ -105,8 +105,8 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   // runs again, so what it draws follows.
   let writes: unknown;
   if (job.action) {
-    const act = model.actions?.[job.action.name];
-    if (!act) throw new Error(`the model has no action ${JSON.stringify(job.action.name)}; it has ${Object.keys(model.actions ?? {}).join(', ') || 'none'} (defineModel({ actions: { ${job.action.name}(args, inputs, state) { … } }, run }))`);
+    const act = model.actions && Object.hasOwn(model.actions, job.action.name) && model.actions[job.action.name];
+    if (typeof act !== 'function') throw new Error(`the model has no action ${JSON.stringify(job.action.name)}; it has ${Object.keys(model.actions ?? {}).join(', ') || 'none'} (defineModel({ actions: { ${job.action.name}(args, inputs, state) { … } }, run }))`);
     const r = act(job.action.args, inputs, state) as { set?: unknown } | undefined;
     if (!job.action.preview && r && typeof r === 'object' && r.set && typeof r.set === 'object') writes = JSON.parse(JSON.stringify(r.set));
     memo.delete(job.node);
@@ -119,7 +119,7 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   }
   const result = model.run(inputs, ui, state) as { data?: unknown; scene?: unknown; size?: unknown } | undefined;
   const data = result && typeof result === 'object' && ('data' in result || 'scene' in result || 'size' in result) ? (result.data ?? {}) : (result ?? {});
-  const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs));
+  const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {});
   const rawSize = result && typeof result === 'object' ? result.size : undefined;
   const size = Array.isArray(rawSize) && rawSize.length >= 2 && Number.isFinite(rawSize[0]) && Number.isFinite(rawSize[1]) && rawSize[0] > 0 && rawSize[1] > 0
     ? { w: Number(rawSize[0]), h: Number(rawSize[1]) }

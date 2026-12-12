@@ -51,6 +51,10 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `build.sh` cold | ~3–5 min (5m 21s for agent-vision, 2026-11-09; 5m 08s in a fresh T3 worktree: webgpu 2m 56s, webgl2 2m 12s, 2026-11-06; 3m 00s in a fresh T3 worktree, 2026-11-12) |
 | ⏱ `BACKENDS=webgl2 build.sh`, cold isolated worktree | ~4–5 min (cargo 4m 38s plus binding generation in composition-settings, 2026-11-10; cargo 3m 25s, 2026-11-03) |
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04); startup-dependent |
+| `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
+| `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |
+| Remote scope smoke (two Chrome contexts, warm local server) | ~5–10 s; schema 25 publish, conflict, independent copy, restored 3D model, lazy asset cache |
+| `bun code-bench/scale/run-scale.ts --counts 10,30 --ms 1000` | ~12 s for both modes with a warm server |
 | `regression.txt` (`GPU=1`): bindings, model edits, the pendulum, linking, save/load | ~1 min (1m 09s, 2026-11-09) |
 | ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5 min (2m 25s, 2026-11-09; 2m 34s, 2026-11-13) |
 | `snapping.txt` | ~30 s |
@@ -349,7 +353,9 @@ is JavaScript in `query.source` (`query.model` `code:js`), run in
 group (`affords.style="select: through"`, so items select directly); an item's
 `drag` writes a field of an overrides `let` through `Handle::Entry` (`handle.rs`).
 `window.__iron.code` is the agent SDK (`src-ui/model/code-tools.ts`): `index()`,
-`run(script)`, `capture(source)`, `humanDelta()`, `mark()`, `sceneItems()`, `tree()`,
+`run(script)`, `capture(source)` (a 2D or 3D composition by name/`#id`, with 3D embeds
+drawn, or a 3D camera `#id`, via `picture`; `iron_capture` also accepts `live: true`
+for a live viewer screenshot), `humanDelta()`, `mark()`, `sceneItems()`, `tree()`,
 `find()`, `library.list()` / `library.describe(name)` (scripts place parts with
 `tx.place('std:slider', …)`; BL-1). It reads and writes only through the typed RPCs of bitter-lesson `BL-10`
 (`doc_tree`, `doc_find`, `doc_changes`, `spatial_query`, `tx_apply`, `settled`;

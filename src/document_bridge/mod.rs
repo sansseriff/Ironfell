@@ -57,6 +57,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use highlight::{Highlights, update_highlights};
 pub use nest::{EmbedImage, EmbedImages, EmbedView, EmbedViews};
 pub use materialize::{Doc2d, Doc3d, Drawables, MeshAssets, MeshColor, Modes, Shape2d, path_outline};
+pub(crate) use materialize::indexed_geometry;
 pub use panel_views::{CompositionLayers, FocusRequests, InComposition, ViewCameras, PanelView, PanelViews};
 pub(crate) use panel_views::resolve_panel_views;
 pub use render::{DocumentPanelLayer, LIT_HOVERED, LIT_SELECTED, render_document_layer};
@@ -612,6 +613,8 @@ pub(crate) fn sync_document(
     spatial.bypass_change_detection().unreconciled = false;
     let moved = inbox.take_reconcile();
     affected.extend(moved.nodes());
+    // A load spawns everything, and a spawn always builds.
+    let rebuild = materialize::mesh_rebuilds(&moved);
     let mut shaped: BTreeSet<NodeId> = moved.created.iter().chain(&moved.loaded).chain(&moved.unloaded).copied().collect();
     for &(n, p) in moved.removed.iter().chain(&moved.moved) {
         shaped.insert(n);
@@ -639,7 +642,7 @@ pub(crate) fn sync_document(
         warn!("mesh assets missing; cannot reconcile");
         return;
     };
-    materialize::reconcile(&store.0, &affected, &mut map, &mut layers, &mut commands, &assets, &mut drawables, &modes);
+    materialize::reconcile(&store.0, &affected, &rebuild, &mut map, &mut layers, &mut commands, &assets, &mut drawables, &modes);
     changes.nodes.extend(affected);
     // A load names no shapes: everything may have changed.
     if reloaded || (structure && shaped.is_empty()) {

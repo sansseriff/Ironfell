@@ -727,7 +727,8 @@ interaction on kernel-drawn items, where a frame of lag shows.
     `drag: { action }`, which a press turns into a stroke (`select.rs`
     `Gesture::Stroke`): each move sends its new point (`phase: 'move'`, a preview whose
     `set` is ignored), the release all of them (`phase: 'end'`, its `set` one undo
-    step), with shift, alt and meta. The prompt says to call an action instead of
+    step), with shift, alt and meta. Escape or view closure sends the full path
+    as a non-writing `cancel` (see plan 2). The prompt says to call an action instead of
     bumping a counter param. `emit`'s queue, never drained, is capped at 256.
     Undo covers what actions write to inputs, not the model's state (painted spins stay
     on undo; Quench's T goes back). Tests:

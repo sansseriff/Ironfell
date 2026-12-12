@@ -83,7 +83,7 @@ fn the_scope_is_saved_in_the_header_and_is_not_an_op() {
     assert_eq!(store.history().past().len(), undoable);
 
     let text = store.save();
-    assert!(text.starts_with(&format!("{{\"schema\": 24, \"scope\": \"{ID}\",")), "{text}");
+    assert!(text.starts_with(&format!("{{\"schema\": {}, \"scope\": \"{ID}\",", iron_document::serial::SCHEMA)), "{text}");
     let loaded = Store::load(&text).unwrap();
     assert_eq!(loaded.scope(), store.scope());
     assert_eq!(loaded.save(), text);
@@ -95,12 +95,14 @@ fn only_the_current_schema_loads() {
     ellipse(&mut store);
     let text = store.save();
     // A document need not name a scope (an unsaved demo does not).
-    assert!(text.starts_with("{\"schema\": 24, \"next_ids\""));
+    let schema = iron_document::serial::SCHEMA;
+    let header = format!("{{\"schema\": {schema},");
+    assert!(text.starts_with(&format!("{header} \"next_ids\"")));
     assert_eq!(Store::load(&text).unwrap().scope(), None);
     // No migrations: an older schema is refused, as is a bad scope.
-    let old = text.replacen("\"schema\": 24", "\"schema\": 23", 1);
-    assert!(Store::load(&old).err().is_some_and(|e| e.to_string().contains("reads only 24")));
-    let bad = text.replacen("\"schema\": 24,", "\"schema\": 24, \"scope\": \"nope\",", 1);
+    let old = text.replacen(&header, &format!("{{\"schema\": {},", schema - 1), 1);
+    assert!(Store::load(&old).err().is_some_and(|e| e.to_string().contains(&format!("reads only {schema}"))));
+    let bad = text.replacen(&header, &format!("{header} \"scope\": \"nope\","), 1);
     assert!(Store::load(&bad).is_err());
 }
 

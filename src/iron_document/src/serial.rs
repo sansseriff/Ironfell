@@ -18,7 +18,9 @@ use std::fmt;
 
 /// The format's version. Only this one loads: there are no saved files
 /// from earlier versions to keep (decided 2026-11-02), so a format change
-/// bumps it and drops the old reader rather than migrating. Schema 24
+/// bumps it and drops the old reader rather than migrating. Schema 25 adds
+/// indexed mesh geometry, unlit surfaces and per-mesh roughness and
+/// metallic. Schema 24
 /// re-cut `std:plot`'s ports into lists of records (`series`, `marks`,
 /// `lines`; bitter-lesson `BL-2`), so a document's saved copy of the old
 /// plot is not reused; 23
@@ -36,7 +38,7 @@ use std::fmt;
 /// (background, grid); 9 named
 /// the scope in the header (scopes.md §3); 8 packed paths' outlines into
 /// `path.d`; history before that is in git.
-pub const SCHEMA: u64 = 24;
+pub const SCHEMA: u64 = 25;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError(pub String);

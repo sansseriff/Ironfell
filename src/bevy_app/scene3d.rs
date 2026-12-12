@@ -16,7 +16,7 @@ pub(crate) struct PanelCamera {
 /// A marker component for our shapes so we can query them separately from the ground plane
 #[derive(Component, Clone)]
 pub(crate) enum Shape {
-    Box(Cuboid),
+    Box(Cuboid, Vec3),
 }
 
 #[derive(Component, Default)]
@@ -220,12 +220,11 @@ pub(crate) fn render_active_shapes(
         } else {
             BLANCHED_ALMOND
         };
-        let translation = transform.translation.xyz();
         match shape {
-            Shape::Box(cuboid) => {
+            Shape::Box(cuboid, center) => {
                 gizmos.primitive_3d(
-                    &Cuboid::from_size(cuboid.size() * transform.scale),
-                    Isometry3d::new(translation, transform.rotation),
+                    &Cuboid::from_size(cuboid.size() * transform.scale.abs()),
+                    Isometry3d::new(transform.transform_point(*center), transform.rotation),
                     color,
                 );
             }
@@ -242,10 +241,9 @@ pub(crate) fn update_aabbes(
         config.line.width = 3.;
     }
     for (entity, shape, transform) in query.iter() {
-        let translation = transform.translation;
         let rotation = transform.rotation;
         let aabb = match shape {
-            Shape::Box(b) => Cuboid::from_size(b.size() * transform.scale).aabb_3d(Isometry3d::new(translation, rotation)),
+            Shape::Box(bounds, center) => Cuboid::from_size(bounds.size() * transform.scale.abs()).aabb_3d(Isometry3d::new(transform.transform_point(*center), rotation)),
         };
         commands.entity(entity).insert(CurrentVolume(aabb));
     }
@@ -627,7 +625,12 @@ pub(crate) fn sync_view_images(
             }
             existing => {
                 // A new texture: first use, or the size crossed a bucket.
-                let image = images.add(Image::new_target_texture(want.x, want.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None));
+                // Copyable too: an agent's 3D picture (`capture`) reads it
+                // back, and a copy from a texture without `COPY_SRC` is
+                // invalid, so that read would never complete.
+                let mut texture = Image::new_target_texture(want.x, want.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
+                texture.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
+                let image = images.add(texture);
                 match existing {
                     Some(mut v) => {
                         if let Some(mut m) = materials.get_mut(&v.material) {

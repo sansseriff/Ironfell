@@ -251,6 +251,7 @@ export class DocumentClient {
       flush: () => this.scopes?.flush(),
       // The scope menu's actions (scopes.md §6), for the driver.
       scopes: {
+        remote: (token?: string) => this.scopes?.remote(token),
         list: () => this.scopes?.list() ?? Promise.resolve([]),
         create: (kind: 'empty' | 'demo' = 'empty', name?: string) => this.scopes?.create(kind, name),
         open: (id: string) => this.scopes?.open(id),
@@ -271,6 +272,7 @@ export class DocumentClient {
         call: (fn, args) => this.call(fn, args),
         subscribe: (command, value) => this.subscribe(command, value),
         picture: source => this.capturePicture(source),
+        preview: request => this.preview(request),
         selection: () => [...this.selection],
         undo: () => this.undo(),
       }),
@@ -513,6 +515,14 @@ export class DocumentClient {
   async capturePicture(source: string, signal?: AbortSignal) {
     const { capturePicture } = await import('../model/api');
     return capturePicture(command => this.request('documentCall', documentArguments(command)), source, signal);
+  }
+
+  /** `tx.preview`: the intents applied to a read-only copy of this document in a
+   *  throwaway engine, and a picture of one composition (runtime/preview.ts). */
+  async preview(request: import('./preview').PreviewRequest): Promise<import('./preview').PreviewAnswer> {
+    if (isNativeHost()) return { ok: false, version: this.version, errors: [{ message: 'preview needs the browser engine' }] };
+    const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
+    return runPreview(() => this.save(), await chooseBackend(), request);
   }
 
   /** Import SVG text as a paste: under the pointer or at the view's centre,

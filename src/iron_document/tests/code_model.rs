@@ -191,6 +191,56 @@ fn a_code_model_is_busy_from_an_input_change_until_its_answer_is_published() {
     assert!(!store.query_busy(m));
 }
 
+/// The SDK's commit waits for the code models its writes reach (`settled`
+/// given a written node): through bindings and other models' answers, not
+/// models reading something else.
+#[test]
+fn a_write_reaches_the_code_models_that_read_it() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="2d"/>
+      <let in="$c" id="$p" name="p" value="1"/>
+      <let in="$c" id="$q" name="q" value="{= $p * 2}"/>
+      <let in="$c" id="$o" name="o" value="1"/>
+      <code_model in="$c" id="$a" name="a" model="code:js" source="a" debounce="0" input="{= record(q: $q)}"/>
+      <code_model in="$c" id="$b" name="b" model="code:js" source="b" debounce="0" input="{= record(a: get($a, 'data', 0))}"/>
+      <code_model in="$c" id="$u" name="u" model="code:js" source="u" debounce="0" input="{= record(o: $o)}"/>
+    </edit>"##).unwrap();
+    let (p, a, b) = (named(&store, "p"), named(&store, "a"), named(&store, "b"));
+    assert!(store.code_models_reading(&[p]).is_empty(), "models the host has not visited are not waited for");
+    store.advance_queries(0.0);
+    let mut reached = store.code_models_reading(&[p]);
+    reached.sort();
+    assert_eq!(reached, vec![a, b]);
+    let mut from_a = store.code_models_reading(&[a]);
+    from_a.sort();
+    assert_eq!(from_a, vec![a, b], "a model's own writes reach it and the models reading its answer");
+}
+
+/// A model its input keeps busy (a clock) has still caught up with a commit
+/// once it publishes an answer to a request made after it.
+#[test]
+fn a_busy_code_model_publishes_answers_to_requests_after_a_commit() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let (m, p) = (named(&store, "solver"), named(&store, "pitch"));
+    let answer = || Ok(query::from_plain(&serde_json::json!({ "scene": [] })));
+    let due = store.advance_queries(0.0);
+    assert!(store.resolve_query(m, due[0].seq, answer()));
+    store.advance_queries(0.1);
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="2"/></edit>"#)).unwrap();
+    let since = store.query_seq();
+    let due = store.advance_queries(0.2);
+    assert!(due[0].seq > since);
+    assert!(store.resolve_query(m, due[0].seq, answer()));
+    assert!(store.query_published(m) <= Some(since), "answered, not yet published");
+    // The input moves again before the answer is published: still busy.
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="3"/></edit>"#)).unwrap();
+    store.advance_queries(0.3);
+    assert!(store.query_busy(m));
+    assert_eq!(store.query_published(m), Some(due[0].seq));
+}
+
 /// Kernel batching (bitter-lesson `BL-4`): a code model reading another's
 /// data is asked in the same batch as it, after it, with the link that lets
 /// the host feed it the new answer: a chain costs one round trip.
@@ -355,4 +405,73 @@ fn a_raster_colours_its_cells() {
     assert_eq!(&px[4..8], &[255, 255, 255, 255]);
     assert_eq!(&px[8..12], &[128, 128, 128, 255]);
     assert_eq!(&px[12..16], &[0, 0, 0, 0], "NaN is clear");
+}
+
+/// The optical workbench's carriers (run-iron/examples/optical-workbench):
+/// a drawn item whose drag writes `ui.input('lens')`, an input that reads a
+/// placed `std:slider`'s value, `level × unit`. The drag inverts onto the
+/// level (the slider shows it, so it holds the range; the unit scales it),
+/// previews and commits it as one undo step, and so does an action's `set`.
+#[test]
+fn a_drag_or_action_on_a_slider_s_value_moves_its_level() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="2d"/>
+      <place def="std:slider" id="$sl" in="$c" name="lens" level="300" min="20" max="980" unit="2"/>
+      <let in="$c" id="$a" name="a" value="2"/>
+      <let in="$c" id="$b" name="b" value="3"/>
+      <let in="$c" id="$p" name="p" value="{= $a * $b}"/>
+      <let in="$c" id="$ov" name="ov" value="{= record(x: record(v: $a))}"/>
+      <code_model in="$c" id="$m" name="diagram" model="code:js" source="run()" debounce="0" input="{= record(lens: $sl.value, p: $p, ov: $ov)}"/>
+      <group in="$c" id="$s" name="diagram scene" repeat.each="{= get($m, 'scene', list())}" repeat.max="50">
+        <rect name="shape" x="{= $s.repeat.item.x}" y="{= $s.repeat.item.y}" w="10" h="10"/>
+      </group>
+    </edit>"##).unwrap();
+    let (m, s) = (named(&store, "diagram"), named(&store, "diagram scene"));
+    let level = Leaf { node: expand::use_entity(store.tree(), named(&store, "lens")).unwrap(), path: path("args.level") };
+    let drag = |input: &str, key: &str| serde_json::json!({ "input": input, "key": key, "fx": "v", "fy": "", "vx": 600.0, "scale": 2.0 });
+    let answer = serde_json::json!({ "data": {}, "scene": [
+        { "id": "carrier", "x": 300.0, "y": 0.0, "drag": drag("lens", "") },
+        { "id": "product", "x": 0.0, "y": 0.0, "drag": drag("p", "") },
+        { "id": "computed", "x": 0.0, "y": 0.0, "drag": drag("ov", "x") },
+    ]});
+    let due = store.advance_queries(0.0);
+    assert_eq!(query::to_plain(&due[0].input)["lens"], serde_json::json!(600.0));
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&answer))));
+    store.advance_queries(0.1);
+    let shapes: Vec<NodeId> = store.tree().children(s).iter().copied().filter(|k| k.is_expanded()).map(|k| store.tree().children(k)[0]).collect();
+    let x = path("transform2d.x");
+    // The carrier's drag writes the level, which the inspector names.
+    match store.handle(shapes[0], x) {
+        Handle::Entry(e) => assert_eq!(e.source, level),
+        h => panic!("{h:?}"),
+    }
+    // A product of two free leaves neither of which is held to a range is
+    // still ambiguous, and a computed record cannot take a drag: both lock
+    // at the grab instead of snapping back at the commit.
+    assert!(matches!(store.handle(shapes[1], x), Handle::Locked(why) if why.contains("2 free leaves")), "{:?}", store.handle(shapes[1], x));
+    assert!(store.handle(shapes[2], x).is_locked(), "{:?}", store.handle(shapes[2], x));
+    let level_now = |st: &Store| st.resolved(level.node, level.path);
+    // +10 px is +20 in the input's units (scale 2), +10 in the level's (unit 2).
+    store.begin_gesture(&[shapes[0]]);
+    store.preview_target(shapes[0], x, Value::Number(310.0)).unwrap();
+    assert_eq!(level_now(&store), Some(Value::Number(310.0)));
+    let again = store.advance_queries(0.2);
+    assert_eq!(query::to_plain(&again[0].input)["lens"], serde_json::json!(620.0));
+    // Past the slider's end the level stops at its max.
+    store.preview_target(shapes[0], x, Value::Number(1000.0)).unwrap();
+    assert_eq!(level_now(&store), Some(Value::Number(980.0)));
+    let before = store.history().past().len();
+    store.commit_gesture("drag lens", Actor::Human, 0).unwrap().unwrap();
+    assert_eq!(store.history().past().len(), before + 1, "one undo step");
+    assert_eq!(store.tree().leaf(level.node, level.path).and_then(|s| s.constant()).cloned(), Some(Value::Number(980.0)), "committed, not snapped back");
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(level_now(&store), Some(Value::Number(300.0)));
+    // A focus action's `set { lens: 500 }` writes the level too: 250.
+    store.apply_action_writes(m, &serde_json::json!({ "lens": 500.0 }), "focus", Actor::Human, 0).unwrap().unwrap();
+    assert_eq!(level_now(&store), Some(Value::Number(250.0)));
+    assert_eq!(store.history().past().len(), before + 1, "one undo step");
+    // And the inspector's typed value for the carrier's x.
+    store.set_through_handle(shapes[0], x, Value::Number(305.0), "x", Actor::Human, 0).unwrap().unwrap();
+    assert_eq!(level_now(&store), Some(Value::Number(305.0)));
 }

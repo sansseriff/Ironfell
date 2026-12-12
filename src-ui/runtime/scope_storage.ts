@@ -18,6 +18,7 @@
  *     scopes/<id>/chats.json          the chat panels' conversations
  *                                     (src-ui/chat/sessions.svelte.ts):
  *                                     workspace state too
+ *     scopes/<id>/assets/<sha256>     content-addressed binary assets (D12)
  */
 
 export interface ScopeMeta {
@@ -65,6 +66,10 @@ export interface ScopeStorage {
   readChats(id: string): Promise<string | null>;
   /** Replace the scope's chat conversations (`chats.json`). */
   writeChats(id: string, json: string): Promise<void>;
+  /** Store binary bytes at `assets/<sha256>` and return lowercase sha256 hex. */
+  putAsset(scope: string, bytes: Uint8Array): Promise<string>;
+  /** Read verified binary bytes at `assets/<sha256>`, or null if missing/corrupt. */
+  getAsset(scope: string, hash: string): Promise<Uint8Array | null>;
   remove(id: string): Promise<void>;
   /** Bytes the scope's files hold (snapshots, log, set-aside segments). */
   size(id: string): Promise<number>;
@@ -90,9 +95,12 @@ export function newScopeId(now = Date.now()): string {
 
 /** The version a canonical snapshot records, read from its first line. */
 export function snapshotVersion(snapshot: string): number {
-  const m = /"version":\s*(\d+)/.exec(snapshot.slice(0, 300));
-  if (!m) throw new Error('snapshot has no version');
-  return Number(m[1]);
+  const end = snapshot.indexOf('\n');
+  const header = end < 0 ? snapshot : snapshot.slice(0, end);
+  const match = /"version":\s*(\d+)\s*[,}]/.exec(header);
+  const version = Number(match?.[1]);
+  if (!Number.isSafeInteger(version)) throw new Error('snapshot has no safe integer version');
+  return version;
 }
 
 function parses(text: string): boolean {
@@ -101,6 +109,30 @@ function parses(text: string): boolean {
 
 const pad = (n: number) => String(n).padStart(12, '0');
 const lines = (ndjson: string) => ndjson.split('\n').filter(l => l.trim() !== '');
+const SCOPE_RE = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
+const HASH_RE = /^[0-9a-f]{64}$/;
+function assertScope(scope: string): void {
+  if (typeof scope !== 'string' || !scope || scope.length > 128 || !SCOPE_RE.test(scope)) throw new RangeError(`invalid scope id: ${String(scope)}`);
+}
+function assertAssetHash(hash: string): void {
+  if (typeof hash !== 'string' || !HASH_RE.test(hash)) throw new RangeError(`invalid asset hash: ${String(hash)}`);
+}
+function copyAssetBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('asset bytes must be a Uint8Array');
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  let hex = '';
+  for (const b of new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))) hex += b.toString(16).padStart(2, '0');
+  return hex;
+}
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 // ---- memory ---------------------------------------------------------------
 
@@ -109,6 +141,7 @@ interface MemoryScope { meta: ScopeMeta; snapshots: Map<number, string>; segment
 export class MemoryScopeStorage implements ScopeStorage {
   readonly kind = 'memory' as const;
   private scopes = new Map<string, MemoryScope>();
+  private assets = new Map<string, Map<string, Uint8Array<ArrayBuffer>>>();
   private lastId: string | null = null;
 
   async list() { return [...this.scopes.values()].map(s => ({ ...s.meta })); }
@@ -154,12 +187,29 @@ export class MemoryScopeStorage implements ScopeStorage {
     const s = this.scopes.get(id);
     if (s) s.chats = json;
   }
-  async remove(id: string) { this.scopes.delete(id); }
+  async putAsset(scope: string, bytes: Uint8Array): Promise<string> {
+    assertScope(scope);
+    const data = copyAssetBytes(bytes);
+    const hash = await sha256Hex(data);
+    let bucket = this.assets.get(scope);
+    if (!bucket) this.assets.set(scope, bucket = new Map());
+    bucket.set(hash, data);
+    return hash;
+  }
+  async getAsset(scope: string, hash: string): Promise<Uint8Array | null> {
+    assertScope(scope);
+    assertAssetHash(hash);
+    const stored = this.assets.get(scope)?.get(hash);
+    if (!stored || (await sha256Hex(stored)) !== hash) return null;
+    return copyAssetBytes(stored);
+  }
+  async remove(id: string) { this.scopes.delete(id); this.assets.delete(id); }
   async size(id: string) {
     const s = this.scopes.get(id);
-    if (!s) return 0;
+    const assetBytes = [...(this.assets.get(id)?.values() ?? [])].reduce((n, b) => n + b.byteLength, 0);
+    if (!s) return assetBytes;
     const sum = (m: Map<number, string>) => [...m.values()].reduce((n, t) => n + t.length, 0);
-    return sum(s.snapshots) + sum(s.segments) + [...s.broken.values()].reduce((n, m) => n + sum(m), 0) + JSON.stringify(s.meta).length + (s.workspace?.length ?? 0) + (s.chats?.length ?? 0);
+    return sum(s.snapshots) + sum(s.segments) + [...s.broken.values()].reduce((n, m) => n + sum(m), 0) + JSON.stringify(s.meta).length + (s.workspace?.length ?? 0) + (s.chats?.length ?? 0) + assetBytes;
   }
   async estimate() { return null; }
 
@@ -179,13 +229,30 @@ export function opfsAvailable(): boolean {
     && typeof FileSystemFileHandle !== 'undefined' && typeof FileSystemFileHandle.prototype.createWritable === 'function';
 }
 
+const opfsAssetWrites = new WeakMap<FileSystemDirectoryHandle, Map<string, Promise<void>>>();
+function assetWriteMap(root: FileSystemDirectoryHandle): Map<string, Promise<void>> {
+  let map = opfsAssetWrites.get(root);
+  if (!map) opfsAssetWrites.set(root, map = new Map());
+  return map;
+}
+function withAssetLock<T>(scope: string, hash: string, work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  return typeof locks?.request === 'function' ? locks.request(`iron-asset-${scope}-${hash}`, work) : work();
+}
+
 export class OpfsScopeStorage implements ScopeStorage {
   readonly kind = 'opfs' as const;
   private rootDir: Promise<FileSystemDirectoryHandle> | null = null;
   private persistAsked = false;
 
+  constructor(private getDirectory?: () => Promise<FileSystemDirectoryHandle>) {}
+
+  private openRoot(create: boolean): Promise<FileSystemDirectoryHandle> {
+    const open = this.getDirectory ?? (() => navigator.storage.getDirectory());
+    return open().then(d => d.getDirectoryHandle('iron', { create }));
+  }
   private root(): Promise<FileSystemDirectoryHandle> {
-    this.rootDir ??= navigator.storage.getDirectory().then(d => d.getDirectoryHandle('iron', { create: true }));
+    this.rootDir ??= this.openRoot(true).catch(err => { this.rootDir = null; throw err; });
     return this.rootDir;
   }
   private async scopesDir() { return (await this.root()).getDirectoryHandle('scopes', { create: true }); }
@@ -203,6 +270,24 @@ export class OpfsScopeStorage implements ScopeStorage {
   }
   private async readText(dir: FileSystemDirectoryHandle, name: string): Promise<string | null> {
     try { return await (await (await dir.getFileHandle(name)).getFile()).text(); } catch { return null; }
+  }
+  private async readBytes(file: FileSystemFileHandle): Promise<Uint8Array<ArrayBuffer> | null> {
+    try { return new Uint8Array(await (await file.getFile()).arrayBuffer()); } catch { return null; }
+  }
+  private async writeAsset(root: FileSystemDirectoryHandle, scope: string, hash: string, data: Uint8Array<ArrayBuffer>): Promise<void> {
+    const scopes = await root.getDirectoryHandle('scopes', { create: true });
+    const dir = await scopes.getDirectoryHandle(scope, { create: true });
+    const assets = await dir.getDirectoryHandle('assets', { create: true });
+    let existed = false;
+    const existing = await assets.getFileHandle(hash).then(f => { existed = true; return this.readBytes(f); }, () => null);
+    if (existing && bytesEqual(existing, data)) return;
+    const w = await (await assets.getFileHandle(hash, { create: true })).createWritable();
+    try { await w.write(data); await w.close(); }
+    catch (err) {
+      await w.abort().catch(() => {});
+      if (!existed) await assets.removeEntry(hash).catch(() => {});
+      throw err;
+    }
   }
   private async names(dir: FileSystemDirectoryHandle): Promise<{ name: string; kind: string }[]> {
     const out: { name: string; kind: string }[] = [];
@@ -325,6 +410,38 @@ export class OpfsScopeStorage implements ScopeStorage {
     if (dir) await this.write(dir, 'chats.json', json);
   }
 
+  async putAsset(scope: string, bytes: Uint8Array): Promise<string> {
+    assertScope(scope);
+    const data = copyAssetBytes(bytes);
+    const hash = await sha256Hex(data);
+    const root = await this.root();
+    const writes = assetWriteMap(root);
+    const key = `${scope}/${hash}`;
+    const inflight = writes.get(key);
+    if (inflight) { await inflight; return hash; }
+    const task = withAssetLock(scope, hash, () => this.writeAsset(root, scope, hash, data))
+      .finally(() => { if (writes.get(key) === task) writes.delete(key); });
+    writes.set(key, task);
+    await task;
+    return hash;
+  }
+
+  async getAsset(scope: string, hash: string): Promise<Uint8Array | null> {
+    assertScope(scope);
+    assertAssetHash(hash);
+    const root = this.rootDir ? await this.rootDir.catch(() => null) : await this.openRoot(false).catch(() => null);
+    if (!root) return null;
+    const inflight = opfsAssetWrites.get(root)?.get(`${scope}/${hash}`);
+    if (inflight) await inflight.catch(() => {});
+    const file = await root.getDirectoryHandle('scopes')
+      .then(s => s.getDirectoryHandle(scope))
+      .then(d => d.getDirectoryHandle('assets'))
+      .then(a => a.getFileHandle(hash))
+      .catch(() => null);
+    const bytes = file ? await this.readBytes(file) : null;
+    return bytes && (await sha256Hex(bytes)) === hash ? bytes : null;
+  }
+
   async remove(id: string) {
     await (await this.scopesDir()).removeEntry(id, { recursive: true }).catch(() => {});
   }
@@ -351,4 +468,29 @@ export class OpfsScopeStorage implements ScopeStorage {
       return null;
     }
   }
+}
+
+let defaultOpfs: { storageApi: StorageManager; getDir: StorageManager['getDirectory']; storage: OpfsScopeStorage } | null = null;
+function defaultOpfsStorage(): OpfsScopeStorage {
+  const storageApi = typeof navigator !== 'undefined' ? navigator.storage : undefined;
+  const getDir = storageApi?.getDirectory;
+  if (!storageApi || typeof getDir !== 'function') throw new Error('OPFS is not available');
+  if (!defaultOpfs || defaultOpfs.storageApi !== storageApi || defaultOpfs.getDir !== getDir) {
+    defaultOpfs = { storageApi, getDir, storage: new OpfsScopeStorage(() => storageApi.getDirectory()) };
+  }
+  return defaultOpfs.storage;
+}
+
+/** Store binary asset bytes in OPFS under `iron/scopes/<scope>/assets/<sha256>`. */
+export async function putAsset(scope: string, bytes: Uint8Array): Promise<string> {
+  assertScope(scope);
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('asset bytes must be a Uint8Array');
+  return defaultOpfsStorage().putAsset(scope, bytes);
+}
+
+/** Read and verify OPFS binary asset bytes, or null when missing or corrupt. */
+export async function getAsset(scope: string, hash: string): Promise<Uint8Array | null> {
+  assertScope(scope);
+  assertAssetHash(hash);
+  return defaultOpfsStorage().getAsset(scope, hash);
 }

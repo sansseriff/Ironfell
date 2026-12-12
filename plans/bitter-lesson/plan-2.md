@@ -1,5 +1,21 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
+## Agent authoring checkpoint
+
+`iron.examples('rotary')` demonstrates keyed 2D strokes. The original item key and start stay fixed; `current` and `delta` are in composition pixels. Moves carry new points only. Release sends the whole path and can commit `set` as one undo step. Escape or view closure sends `cancel` with the path and ignores writes; the handler must clear transient JS state. Replacing the document drops the stroke without calling into the replacement. `examples/rotary.ts` verified both dials, Escape, linked mesh orientation and undo on WebGL2. These are 2D controls, not direct manipulation of 3D surfaces. View closure and document replacement were not exercised live.
+
+Native baseline: `a_hidden_lorenz_page_holds_still` and `work_does_not_grow_with_the_hidden_document` also fail on clean `a1e195e1`. Their native fixtures leave JavaScript plot queries unanswered, so the store reports pending work. These tests do not establish a regression in this change.
+
+2026-12-11, alongside (not a substitute for) BL-22 E3. `iron.search`, `describe`, `examples` and `capabilities` read the SDK contract. `await iron.view(id)` outlines a bounded scope with stable ids, component overrides, model status and external reads. `tx.editModel` replaces one unique source span; `tx.plan()` lowers intents without running models or showing pixels. Pass its version to `tx.commit(label, version)` to reject intervening writes.
+
+`tx.camera` and `tx.embed` select an authored camera. `iron.scene3d`, `project`, `unproject`, `pick` and `raycast` inspect evaluated geometry, not visibility after rasterization. `ui.mesh3d` accepts `shape: 'indexed'` with flat XYZ positions, triangle indices, optional XYZ normals and RGBA vertex colors (0–1); `unlit` and `glass` are mutually exclusive. Schema 25 adds the geometry facet. Algorithms remain in model code.
+
+WebGL2 live: `inspect-smoke.ts` picks a box, follows `iron.explain` to its model and editable parameter, resizes it and reads the new bounds immediately after commit, then checks an off-center indexed triangle. `indexed-smoke.ts` verifies vertex colors change in the rendered pixels. Lit meshes accept `roughness` and `metallic` in [0,1]. Moving or recoloring an indexed mesh retains its handle; inspection reads shared buffers without constructing a render mesh.
+
+`tx.preview({ composition })` runs the proposed transaction in a disposable browser worker. `preview-smoke.ts` verifies pixels, unchanged save and undo state, pending refs, stale commit rejection and failure isolation. MCP returns pictures as attachments. `preview-3d-smoke.ts` verified direct 800×600 3D pictures and 2D pages with 3D embeds after enabling `COPY_SRC` on camera targets. Both graphics backends built; live pixel tests used WebGL2. Clock-driven previews use the same progress test as commits; actual clock advancement in the isolated worker is unverified.
+
+The optical workbench passed pointer drag, release, undo and focus-button checks. Constant override records survive SDK edits and remain draggable. The 20-turn scripted continuity run used real pointer drags without fallback writes and finished with 19/19 active preservation checks. The Svelte projection exposes omissions and resolves placed output names. Creative, continuity and scale harnesses are opt-in; scripted runs are not evidence of agent performance. Default smoke: six assertions, no page errors. Still open: programmable tools, asset workflows, large-scene performance and paid comparisons.
+
 **Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. Phase A
 (`BL-12`–`BL-21`) done 2026-12-10; `BL-22` E1 & E2 passed 2026-12-10 (see
 [`bl-22-e1-e2.md`](bl-22-e1-e2.md)); next `BL-22` E3 (paid authoring test, check in

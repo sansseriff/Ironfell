@@ -151,7 +151,7 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
     if !root.text.trim().is_empty() {
         return Err(parse(format!("text inside <edit> is not read ({:?}); write prose outside the <edit>", root.text.trim().chars().take(40).collect::<String>())));
     }
-    plan_elements(store, &root.children, expect_version, exact, svg, math)
+    plan_elements(store, &root.children, expect_version, exact, svg, math, &BTreeMap::new())
 }
 
 /// Plan typed intents (bitter-lesson `BL-10`, the agent SDK's `tx_apply`):
@@ -164,8 +164,9 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
 ///   `{op: "reparent", id, in, after?, first?}`.
 /// - `{op: "place", def, in, id?, props}`; `{op: "link", from, to, rel?, props?}`.
 ///
-/// A prop is a number, text, a bool, a list (joined with commas) or
-/// `{bind: formula}`; `$name` refers to a node an earlier intent made.
+/// A prop is a number, text, a bool, a list (joined with commas),
+/// `{bind: formula}`, or `{record: {...}}` (constant record on `set`/`add`);
+/// `$name` refers to a node an earlier intent made.
 pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Plan, Failure> {
     let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     let list = intents.as_array().ok_or_else(|| parse("intents must be a list".into()))?;
@@ -173,8 +174,37 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
     if !taken.is_empty() {
         return Err(Failure::Errors(taken));
     }
-    let els = list.iter().enumerate().map(|(i, it)| intent(it, true).map_err(|m| Failure::Errors(vec![VerbError { op: Some(i), kind: "parse".into(), message: m, verb: None }]))).collect::<Result<Vec<_>, _>>()?;
-    plan_elements(store, &els, 0, false, None, None)
+    let mut sources = std::collections::HashMap::new();
+    let mut consts = BTreeMap::new();
+    let els = list.iter().enumerate().map(|(index, item)| {
+        let error = |message: String| Failure::Errors(vec![VerbError { op: Some(index), kind: "parse".into(), message, verb: None }]);
+        if item["op"] != "editModel" {
+            return intent(item, true, index, &mut consts).map_err(error);
+        }
+        let field = |name: &str| item[name].as_str().ok_or_else(|| error(format!("editModel needs string {name}")));
+        let id = field("id")?;
+        let node: NodeId = id.parse().map_err(|_| error("editModel needs an existing model id".into()))?;
+        if list.iter().any(|other| other["id"] == id && matches!(other["op"].as_str(), Some("set" | "add")) &&
+            ["source", "query.source"].iter().any(|key| !other["props"][*key].is_null())) {
+            return Err(error(format!("{id}: cannot mix editModel and source replacement")));
+        }
+        let original = store.tree().get::<crate::facet::Query>(node)
+            .filter(|query| query.model.constant().and_then(|value| value.as_str()) == Some("code:js"))
+            .and_then(|query| query.source.constant()?.as_str())
+            .ok_or_else(|| error(format!("{id}: expected a code model with literal source")))?;
+        let source = sources.entry(node).or_insert_with(|| original.to_owned());
+        let old = field("old")?;
+        let new = field("new")?;
+        let Some(start) = source.find(old).filter(|_| !old.is_empty() && old != new) else {
+            return Err(error(format!("{id}: expected a nonempty, changed source match; reread the model")));
+        };
+        if source[start..].chars().next().is_some_and(|first| source[start + first.len_utf8()..].contains(old)) {
+            return Err(error(format!("{id}: ambiguous source match; include more context")));
+        }
+        source.replace_range(start..start + old.len(), new);
+        intent(&serde_json::json!({"op":"set", "id":id, "props":{"source":source}}), true, index, &mut consts).map_err(error)
+    }).collect::<Result<Vec<_>, _>>()?;
+    plan_elements(store, &els, 0, false, None, None, &consts)
 }
 
 /// Creation is write-once (bitter-lesson `BL-13`): a `create` or `place`
@@ -226,7 +256,7 @@ fn existing_names(store: &StoreCore, list: &[serde_json::Value]) -> Vec<VerbErro
 }
 
 /// One intent as the element `<edit>` would hold.
-fn intent(v: &serde_json::Value, top: bool) -> Result<El, String> {
+fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut BTreeMap<(usize, String), Value>) -> Result<El, String> {
     use serde_json::Value as J;
     let o = v.as_object().ok_or("an intent is an object")?;
     let text = |k: &str| o.get(k).and_then(J::as_str);
@@ -247,13 +277,22 @@ fn intent(v: &serde_json::Value, top: bool) -> Result<El, String> {
             attrs.push(((*k).to_owned(), prop(v).map_err(|e| format!("{k}: {e}"))?));
         }
     }
-    for (k, v) in o.get("props").and_then(J::as_object).into_iter().flatten() {
-        if !v.is_null() {
-            attrs.push((k.clone(), prop(v).map_err(|e| format!("{k}: {e}"))?));
+    if let Some(props) = o.get("props").and_then(J::as_object) {
+        for (k, v) in props.iter().filter(|(_, v)| !v.is_null()) {
+            if let Some(rec) = v.as_object().filter(|m| m.len() == 1).and_then(|m| m.get("record")) {
+                if !top || !matches!(op, "set" | "add") { return Err(format!("{k}: constant record props are supported on set/add only")); }
+                if matches!(k.as_str(), "id" | "type" | "path" | "bind") || k.ends_with(".bind") { return Err(format!("{k}: cannot be a constant record")); }
+                if props.get(&format!("{k}.bind")).is_some_and(|x| !x.is_null()) { return Err(format!("{k} and {k}.bind name one leaf; give it once")); }
+                if props.get("path").is_some_and(|x| !x.is_null()) { return Err(format!("{k}: cannot combine path with a constant record prop")); }
+                consts.insert((verb, k.clone()), record_value(rec, 0).map_err(|e| format!("{k}: {e}"))?);
+                attrs.push((k.clone(), String::new()));
+            } else {
+                attrs.push((k.clone(), prop(v).map_err(|e| format!("{k}: {e}"))?));
+            }
         }
     }
     let children = match o.get("children") {
-        Some(J::Array(cs)) if op == "create" => cs.iter().map(|c| intent(c, false)).collect::<Result<_, _>>()?,
+        Some(J::Array(cs)) if op == "create" => cs.iter().map(|c| intent(c, false, verb, consts)).collect::<Result<_, _>>()?,
         Some(_) => return Err("children is a list, on create only".into()),
         None => Vec::new(),
     };
@@ -265,19 +304,49 @@ fn prop(v: &serde_json::Value) -> Result<String, String> {
     use serde_json::Value as J;
     Ok(match v {
         J::String(s) => s.clone(),
-        J::Number(n) => n.as_f64().map(|x| x.to_string()).ok_or("not a finite number")?,
+        J::Number(n) => n.as_f64().filter(|x| x.is_finite()).map(|x| x.to_string()).ok_or("not a finite number")?,
         J::Bool(b) => b.to_string(),
         J::Array(xs) => xs.iter().map(prop).collect::<Result<Vec<_>, _>>()?.join(","),
         J::Object(m) => match m.get("bind").and_then(J::as_str) {
             Some(f) if m.len() == 1 => format!("{{= {f}}}"),
-            _ => return Err("an object prop is {bind: formula}".into()),
+            _ => return Err("an object prop is {bind: formula} or {record: {...}}".into()),
         },
         J::Null => String::new(),
     })
 }
 
+fn record_value(v: &serde_json::Value, depth: usize) -> Result<Value, String> {
+    if depth > 8 { return Err("record nesting too deep".into()); }
+    let fields = v.as_object().ok_or("record must be an object")?;
+    if fields.len() > u16::MAX as usize { return Err("record has too many fields".into()); }
+    let mut pairs = Vec::with_capacity(fields.len());
+    for (k, x) in fields {
+        if k.is_empty() || k.len() > 1024 || k.chars().any(char::is_control) || matches!(k.as_str(), "__proto__" | "prototype" | "constructor") { return Err(format!("invalid record key {k:?}")); }
+        pairs.push((k.as_str(), const_value(x, depth + 1)?));
+    }
+    Ok(Value::record("record", pairs))
+}
+
+fn const_value(v: &serde_json::Value, depth: usize) -> Result<Value, String> {
+    use serde_json::Value as J;
+    match v {
+        J::Number(n) => n.as_f64().filter(|x| x.is_finite()).map(|x| Value::Number(if x == 0.0 { 0.0 } else { x })).ok_or_else(|| "record numbers must be finite".into()),
+        J::Bool(b) => Ok(Value::Bool(*b)),
+        J::String(s) => Ok(Value::Str(s.clone())),
+        J::Object(_) => record_value(v, depth),
+        J::Array(xs) if depth <= 8 => {
+            let items = xs.iter().map(|x| const_value(x, depth + 1)).collect::<Result<Vec<_>, _>>()?;
+            Ok(if !items.is_empty() && items.iter().all(|x| matches!(x, Value::Number(_))) {
+                Value::series(items.into_iter().map(|x| x.as_f64().expect("number")).collect::<Vec<_>>(), crate::units::Dim::NONE)
+            } else { Value::list(items) })
+        }
+        J::Array(_) => Err("record nesting too deep".into()),
+        J::Null => Err("record values cannot be null".into()),
+    }
+}
+
 /// Plan an edit's top-level elements, however they were read.
-fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact: bool, svg: Option<SvgImport>, math: Option<MathImport>) -> Result<Plan, Failure> {
+fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact: bool, svg: Option<SvgImport>, math: Option<MathImport>, consts: &BTreeMap<(usize, String), Value>) -> Result<Plan, Failure> {
     let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     // `$__…` is the planner's own (an unnamed place or node it must name).
     fn own_names(els: &[El]) -> Option<String> {
@@ -287,7 +356,7 @@ fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact:
         return Err(parse(format!("id=\"{v}\": $self and names starting with two _ are the planner's own")));
     }
     let verbs: Vec<String> = children.iter().map(describe).collect();
-    let mut p = Planner { store, svg, math, verbs: &verbs, scratch: store.scratch(), ops: Vec::new(), op_verb: Vec::new(), summary: Vec::new(), nodes: BTreeMap::new(), places: BTreeMap::new(), pending: Vec::new() };
+    let mut p = Planner { store, svg, math, verbs: &verbs, consts, scratch: store.scratch(), ops: Vec::new(), op_verb: Vec::new(), summary: Vec::new(), nodes: BTreeMap::new(), places: BTreeMap::new(), pending: Vec::new() };
     for (i, el) in children.iter().enumerate() {
         if !VERBS.contains(&el.name.as_str()) && TypeId::lookup(&el.name).is_none() {
             return Err(Failure::Errors(vec![p.error(i, "parse", format!("<{}> is not a verb or a node type; verbs: {}", el.name, VERBS.join(", ")))]));
@@ -374,6 +443,7 @@ struct Planner<'a, 'v> {
     svg: Option<SvgImport<'a>>,
     math: Option<MathImport<'a>>,
     verbs: &'v [String],
+    consts: &'a BTreeMap<(usize, String), Value>,
     /// The document with every op so far applied: what each verb reads.
     scratch: StoreCore,
     ops: Vec<Op>,
@@ -966,14 +1036,21 @@ impl Planner<'_, '_> {
         let mut ops = Vec::new();
         let mut added: Vec<crate::facet::Facet> = Vec::new();
         let mut seen: Vec<(crate::facet::FacetKind, String, String)> = Vec::new();
-        for (k, raw) in &pairs {
-            let k = if !k.contains('.') && markup::leaf(ty, k).is_err() && inputs.contains(k) { format!("args.{k}") } else { k.clone() };
+        for (orig, raw) in &pairs {
+            let k = if !orig.contains('.') && markup::leaf(ty, orig).is_err() && inputs.contains(orig) { format!("args.{orig}") } else { orig.clone() };
             let (kind, field) = markup::leaf(ty, &k).map_err(|e| fail(self, "parse", e))?;
             if let Some((.., first)) = seen.iter().find(|(sk, sf, _)| *sk == kind && *sf == field) {
                 return Err(fail(self, "parse", format!("{first} and {k} name one leaf; give it once")));
             }
             seen.push((kind, field.clone(), k.clone()));
-            let slot = markup::slot(markup::kind_of(kind, &field), raw, &names).map_err(|e| fail(self, "parse", format!("{k}=\"{raw}\": {e}")))?;
+            let slot = match self.consts.get(&(i, orig.clone())) {
+                Some(val) => {
+                    let want = markup::kind_of(kind, &field);
+                    if !want.matches(val) { return Err(fail(self, "parse", format!("{k}: expected {}, got {}", want.name(), val.kind().name()))); }
+                    Slot::Const(val.clone())
+                }
+                None => markup::slot(markup::kind_of(kind, &field), raw, &names).map_err(|e| fail(self, "parse", format!("{k}=\"{raw}\": {e}")))?,
+            };
             // Setting a field of a facet the node lacks adds the facet
             // (its type allows it: leaf() checked), as <add> would.
             if el.name == "set" && has(kind) {

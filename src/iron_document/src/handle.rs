@@ -14,6 +14,7 @@
 use crate::Tree;
 use crate::expr::{BinOp, Expr, Leaf};
 use crate::graph::{ProducerId, Reactive};
+use crate::id::NodeId;
 use crate::value::{Value, ValueKind};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,7 +41,12 @@ pub enum Handle {
 /// number leaf itself when `key` is empty.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
+    /// The leaf the drag writes: the code model's input, or the leaf that
+    /// input edits through its binding (a placed slider's level).
     pub source: Leaf,
+    /// The input, when it is bound linearly to `source`: the drag's value
+    /// is for it, and is inverted onto `source` (`resolve_target`).
+    pub through: Option<Leaf>,
     pub key: String,
     pub field: String,
     /// The dragged leaf's value and the field's, as the item was drawn.
@@ -90,7 +96,7 @@ impl Entry {
 /// dragged node's item (its nearest ancestor holding one, `#scene/~key`)
 /// carries `drag`, a record naming the leaf it writes (`node`, a let, and
 /// `key` in its record) and the field for each axis (`fx`, `fy`).
-fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<Handle> {
+fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Option<Handle> {
     if leaf.path.facet != crate::facet::FacetKind::Transform2d || !leaf.node.is_expanded() {
         return None;
     }
@@ -113,10 +119,21 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<Handle> 
     if field.is_empty() {
         return Some(Handle::Locked(format!("{leaf}: this item is dragged along the other axis only")));
     }
-    let Some(source) = drag.field("input").and_then(Value::as_str).and_then(|name| input_leaf(doc, reactive, scene, name)) else {
+    let Some(input) = drag.field("input").and_then(Value::as_str).and_then(|name| input_leaf(doc, reactive, scene, name)) else {
         return Some(Handle::Locked(format!("{leaf}: its drag names no input of its code model")));
     };
     let key = drag.field("key").and_then(Value::as_str).unwrap_or("").to_owned();
+    // The input's own handle says what the drag can write: the input itself,
+    // the constant it aliases, or (a number only) the leaf its binding
+    // inverts onto. Anything else would preview and then snap back at the
+    // commit, which writes only constants, so it is locked at the grab.
+    let (source, through) = match handle_in(doc, reactive, input, depth + 1) {
+        Handle::Direct => (input, None),
+        Handle::Alias { source } => (source, None),
+        Handle::Linear { source, .. } if key.is_empty() => (source, Some(input)),
+        Handle::Locked(why) => return Some(Handle::Locked(format!("{leaf}: its drag writes {input}: {why}"))),
+        _ => return Some(Handle::Locked(format!("{leaf}: its drag writes {input}, which no drag can set"))),
+    };
     let snap = match drag.field(&format!("snap{axis}")) {
         Some(Value::Series { data, .. }) => data.to_vec(),
         Some(Value::List(items)) => items.iter().filter_map(Value::as_f64).collect(),
@@ -128,6 +145,7 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<Handle> 
     let at = reactive.read(doc, leaf).and_then(|v| v.as_f64()).or_else(|| item.field(axis).and_then(Value::as_f64)).unwrap_or(0.0);
     Some(Handle::Entry(Box::new(Entry {
         source,
+        through,
         key,
         field: field.to_owned(),
         at,
@@ -196,7 +214,16 @@ impl Handle {
 /// constant a clip drives is direct: the gesture previews it, and its commit
 /// writes keys by the visible mode (timeline.md §12.2, `Store::commit_gesture`).
 pub fn handle(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Handle {
-    if let Some(h) = scene_drag(doc, reactive, leaf) {
+    handle_in(doc, reactive, leaf, 0)
+}
+
+/// `handle`, `depth` scene drags in: a drag whose input is another drawn
+/// item's leaf is followed, but not round a cycle.
+fn handle_in(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Handle {
+    if depth > 8 {
+        return Handle::Locked(format!("{leaf}: its drag writes through a cycle of drags"));
+    }
+    if let Some(h) = scene_drag(doc, reactive, leaf, depth) {
         return h;
     }
     let Some(slot) = doc.leaf(leaf.node, leaf.path) else {
@@ -317,6 +344,13 @@ pub fn handle(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Handle {
             if let [(source, a, b)] = alike.as_slice() {
                 return Handle::Linear { source: *source, a: *a, b: *b };
             }
+            // And a leaf held to a range (`bounds`), which is what a person
+            // sets, over the factors that scale it: a placed slider's value
+            // is its level times its unit, and its own slider shows the level.
+            let ranged: Vec<&(Leaf, f64, f64)> = linear_in.iter().filter(|(s, ..)| bounds(doc, reactive, *s).is_some()).collect();
+            if let [(source, a, b)] = ranged.as_slice() {
+                return Handle::Linear { source: *source, a: *a, b: *b };
+            }
             let names: Vec<String> = many.iter().map(|l| l.to_string()).collect();
             Handle::Locked(format!("{leaf} is bound to {} free leaves ({})", many.len(), names.join(", ")))
         }
@@ -418,31 +452,41 @@ pub fn linear(expr: &Expr, var: Leaf, read: &dyn Fn(Leaf) -> Option<Value>) -> O
 pub fn resolve_target(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, value: Value) -> Result<(Leaf, Value), String> {
     match handle(doc, reactive, leaf) {
         Handle::Direct => Ok((leaf, clamp_to_bounds(doc, reactive, leaf, value))),
-        Handle::Linear { source, a, b } => {
-            let y = match &value {
-                Value::Str(text) => typed_number(doc, reactive, leaf, text).ok_or_else(|| format!("{leaf}: \"{text}\" is not a number"))?,
-                v => magnitude(v).ok_or_else(|| format!("{leaf}: a linear handle takes a number or quantity, got {}", v.kind().name()))?,
-            };
-            // The source keeps its own kind: a quantity stays one, in SI.
-            // Held to its bounds, so whatever reads it stops where it does.
-            let x = (y - b) / a;
-            let x = match bounds(doc, reactive, source) {
-                Some((lo, hi)) => x.clamp(lo, hi),
-                None => x,
-            };
-            let v = match doc.leaf(source.node, source.path).and_then(|s| s.constant()) {
-                Some(Value::Quantity { dim, .. }) => Value::Quantity { si: x, dim: *dim },
-                _ => Value::Number(x),
-            };
-            Ok((source, v))
-        }
+        Handle::Linear { source, a, b } => invert(doc, reactive, leaf, source, a, b, &value),
         Handle::Alias { source } => Ok((source, value)),
         Handle::Entry(e) => {
             let y = magnitude(&value).ok_or_else(|| format!("{leaf}: a drag takes a number"))?;
-            Ok((e.source, e.write(reactive.read(doc, e.source), y)))
+            let Some(input) = e.through else {
+                return Ok((e.source, e.write(reactive.read(doc, e.source), y)));
+            };
+            // The drag's value is the input's: inverted onto its source.
+            match handle(doc, reactive, input) {
+                Handle::Linear { source, a, b } if source == e.source => invert(doc, reactive, input, source, a, b, &e.write(None, y)),
+                _ => Err(format!("{leaf}: its drag's input {input} no longer inverts onto {}", e.source)),
+            }
         }
         Handle::Locked(reason) => Err(reason),
     }
+}
+
+/// `value` for `leaf`, bound to `a·source + b`, as `source`'s value.
+fn invert(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, source: Leaf, a: f64, b: f64, value: &Value) -> Result<(Leaf, Value), String> {
+    let y = match value {
+        Value::Str(text) => typed_number(doc, reactive, leaf, text).ok_or_else(|| format!("{leaf}: \"{text}\" is not a number"))?,
+        v => magnitude(v).ok_or_else(|| format!("{leaf}: a linear handle takes a number or quantity, got {}", v.kind().name()))?,
+    };
+    // The source keeps its own kind: a quantity stays one, in SI.
+    // Held to its bounds, so whatever reads it stops where it does.
+    let x = (y - b) / a;
+    let x = match bounds(doc, reactive, source) {
+        Some((lo, hi)) => x.clamp(lo, hi),
+        None => x,
+    };
+    let v = match doc.leaf(source.node, source.path).and_then(|s| s.constant()) {
+        Some(Value::Quantity { dim, .. }) => Value::Quantity { si: x, dim: *dim },
+        _ => Value::Number(x),
+    };
+    Ok((source, v))
 }
 
 /// A view that moves its subject rigidly (timeline.md §12.3; a slice's
@@ -502,6 +546,22 @@ pub fn bounds(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<(f64, f6
             "end" => Some((other("start").unwrap_or(0.0).clamp(0.0, 1.0), 1.0)),
             _ => None,
         };
+    }
+    // An instance's argument its own slider shows (a placed `std:slider`'s
+    // level): held to that slider's range.
+    if leaf.path.facet == crate::facet::FacetKind::Args {
+        let shows = |c: NodeId| {
+            let value = Leaf { node: c, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Slider, "value").ok()? };
+            let expr = reactive.expr_of(value).or_else(|| doc.leaf(c, value.path).and_then(|s| s.expr()))?;
+            matches!(inline(doc, reactive, expr), Expr::Ref(l) if l == leaf).then_some(value)
+        };
+        return doc
+            .relations_to(leaf.node)
+            .filter(|r| r.rel == crate::document::RelKind::Figures)
+            .flat_map(|r| doc.children(r.from).into_owned())
+            .filter(|&c| doc.has(c, crate::facet::FacetKind::Slider))
+            .find_map(shows)
+            .and_then(|value| bounds(doc, reactive, value));
     }
     if leaf.path.facet != crate::facet::FacetKind::Slider || leaf.path.field != "value" {
         return None;

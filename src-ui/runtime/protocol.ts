@@ -31,7 +31,8 @@ export type CommandReply = ReplyEnvelope & (
 export type UiEvent = (Exclude<EngineEvent, { ty: 'convertQuestion' }> | CommandReply |
   { ty: 'convertQuestion'; question: { node: string; type: string; cuts: string[] } } |
   { ty: 'workerIsReady' } | { ty: 'enginePrepared'; pointerSource?: 'native' | 'webview' } |
-  { ty: 'fontsLoaded'; families: string[] } | { ty: 'pick'; list: unknown[] } |
+  // `pending`: font files asked for and not yet in (runtime/preview.ts waits for none).
+  { ty: 'fontsLoaded'; families: string[]; pending?: number } | { ty: 'pick'; list: unknown[] } |
   { ty: 'runtimeError'; error: string } | { ty: 'probeStats'; stats: unknown } |
   // A running model turn's progress (plans/specs/agent-streaming.md §2).
   { ty: 'modelAskProgress'; requestId: number; events: AgentEvent[] }

@@ -488,3 +488,25 @@ the demo by itself, so nothing was drawn into a composition.
 
 Not yet checked in the running native app: that OPFS survives quitting and relaunching
 it (WKWebView's default data store is persistent, so it should).
+
+### 10.5 Remote copies and lazy assets (2026-12-12)
+
+The driver exposes `const remote = window.__iron.scopes.remote(token)` on a persistent
+same-origin editor. The optional token stays in the request closure. `await remote.publish()`
+creates the current scope once and returns `{id, version}`. A conflict never overwrites an
+existing scope. `await remote.openCopy(id, name)` downloads the canonical snapshot at the
+server head and imports it as a fresh local scope, not a writable replica. Workspace and
+chats stay local. The snapshot version follows variable-length client counter tables;
+both storage and previews now read the first line without a fixed character limit.
+
+`await remote.assets.upload(id, bytes)` returns a SHA-256 digest. `read(id, hash)` on
+the same assets object reads verified bytes from OPFS or fetches and verifies them on
+demand (32 MiB per asset). Use the original remote id for assets, not the copy's id.
+Opening a copy fetches no assets. Asset references in image and mesh facets, copying
+asset associations, bundles, reachability collection and partial scene loading remain open.
+
+`iron_sync` defines the shared wire messages and tracks a connection's ordered outcomes.
+Subscribe before loading: buffer changes through load, skip versions covered by the load,
+and hold acknowledgements behind earlier remote changes. Gaps require a reload. This does
+not yet connect a live editor, reconcile pending writes, or retry an outbox safely.
+An uncertain push needs a durable deduplication key before it can be resent after reconnect.

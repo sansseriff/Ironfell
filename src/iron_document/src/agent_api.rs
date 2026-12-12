@@ -232,6 +232,30 @@ impl StoreCore {
         self.queries.to_visit().any(|q| q == n) || self.reactive.is_woken(n, FacetKind::Query)
     }
 
+    /// The code models a write to `nodes` reaches (`Reactive::code_models_reading`)
+    /// that the host runs: ones it has visited, so not a definition's template.
+    pub fn code_models_reading(&self, nodes: &[NodeId]) -> Vec<NodeId> {
+        let doc = self.tree();
+        let mut from = Vec::new();
+        for &node in nodes {
+            for f in doc.facets_of(node) {
+                from.extend(f.field_names().into_iter().filter_map(|field| LeafPath::new(f.kind(), field).ok()).map(|path| crate::expr::Leaf { node, path }));
+            }
+        }
+        self.reactive.code_models_reading(from, 10_000).into_iter()
+            .filter(|&m| doc.ty_of(m).is_some_and(|t| t.name() == "code_model") && self.queries.published(m).is_some())
+            .collect()
+    }
+
+    /// The newest query request made, and the newest that code model `n`
+    /// has published an answer to (`Queries::published`).
+    pub fn query_seq(&self) -> u64 {
+        self.queries.seq()
+    }
+    pub fn query_published(&self, n: NodeId) -> Option<u64> {
+        self.queries.published(n)
+    }
+
     /// A scope's subtree, preorder, at most `limit` nodes (module docs).
     pub fn agent_tree(&self, q: &TreeQuery) -> Result<TreeAnswer, String> {
         let doc = self.tree();

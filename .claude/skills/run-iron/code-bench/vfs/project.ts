@@ -59,6 +59,14 @@ const DEF_TO_TAG: Record<string, string> = Object.fromEntries(
 
 const INTERNAL_COMPS = new Set(["library", "timeline"]);
 
+/** Names a projected reference must not take: the differ's script locals and JS reserved words. */
+export const DIFFER_NAMES = new Set((
+  "tx page out val formula iron ids c __ids __idx __comp __res __fnSource __rootBox " +
+  "break case catch class const continue debugger default delete do else enum export extends false finally for " +
+  "function if import in instanceof new null return super switch this throw true try typeof var void while with " +
+  "yield let static implements interface package private protected public await arguments eval undefined NaN Infinity"
+).split(" "));
+
 export function unwrapVal(v: unknown): unknown {
   if (!v || typeof v !== "object") return v;
   const o = v as Record<string, unknown>;
@@ -117,60 +125,68 @@ export function pascalCase(name: string, fallback: string): string {
   return /^[A-Za-z]/.test(joined) ? joined : "Comp" + joined;
 }
 
+/** What a projected file calls the nodes its formulas read. */
+export interface Refs {
+  /** Node id -> JS expression: a `$state` var, or a markup node's name that the differ binds to its id. */
+  vars: Map<string, string>;
+  /** In a component file: its own input port_spec id -> prop name. */
+  props?: Map<string, string>;
+  /** Any definition's port_spec id -> port name, so `#inst/F.port.signal` reads as port `"z"`. */
+  ports?: Map<string, string>;
+  /** Placed instance entity id -> the `use` node that shows it (what `tx.out(id, port)` accepts). */
+  useOf?: Map<string, string>;
+}
+
+/** The expression for a node a formula reads: its name in this file, else its (use's) quoted id. */
+function refExpr(nid: string, refs: Refs): string {
+  const id = refs.useOf?.get(nid) ?? nid;
+  return refs.vars.get(id) ?? JSON.stringify(id);
+}
+
 /**
  * Convert an Iron formula string (from `{ bind: "..." }`) into a valid JS/TS
  * expression that parses cleanly with `svelte/compiler` and round-trips cleanly
  * through our differ.
  */
-export function formulaToSvelteExpr(
-  rawBind: string,
-  idToVar: Map<string, string>,
-  portIdToName?: Map<string, string>,
-): string {
+export function formulaToSvelteExpr(rawBind: string, refs: Refs): string {
   const s = rawBind.trim();
 
   // Direct port_spec reference inside a component definition: `#p.port.signal`
   const portMatch = s.match(/^(#[\w/~]+)\.port\.signal$/);
-  if (portMatch && portIdToName?.has(portMatch[1])) {
-    return portIdToName.get(portMatch[1])!;
+  if (portMatch && refs.props?.has(portMatch[1])) {
+    return refs.props.get(portMatch[1])!;
   }
 
-  // `get(get(#A.query.value, 'data', record()), 'field', 0)` -> `out("#A", "field")` or `out(varA, "field")`
+  // `get(get(#A.query.value, 'data', record()), 'field', 0)` -> `out(model, "field")` or `out("#A", "field")`
   const outField = s.match(/^get\(\s*get\(\s*(#[\w/~]+)\.query\.value\s*,\s*['"]data['"]\s*,\s*record\(\)\s*\)\s*,\s*['"]([^'"]+)['"]\s*,\s*[^)]+\)$/);
   if (outField) {
     const [, nid, field] = outField;
-    const refExpr = idToVar.has(nid) ? idToVar.get(nid)! : JSON.stringify(nid);
-    return `out(${refExpr}, ${JSON.stringify(field)})`;
+    return `out(${refExpr(nid, refs)}, ${JSON.stringify(field)})`;
   }
 
-  // `get(#A.query.value, 'data', record())` -> `out("#A")` or `out(varA)`
+  // `get(#A.query.value, 'data', record())` -> `out(model)` or `out("#A")`
   const outAll = s.match(/^get\(\s*(#[\w/~]+)\.query\.value\s*,\s*['"]data['"]\s*,\s*record\(\)\s*\)$/);
-  if (outAll) {
-    const [, nid] = outAll;
-    const refExpr = idToVar.has(nid) ? idToVar.get(nid)! : JSON.stringify(nid);
-    return `out(${refExpr})`;
-  }
+  if (outAll) return `out(${refExpr(outAll[1], refs)})`;
 
-  // Direct slider/param/let reference: `#Y.slider.value`, `#Y.let.value`, `#Y/foo.port.signal`
+  // Direct slider/param/let reference: `#Y.slider.value`, `#Y.let.value`
   const letVal = s.match(/^(#[\w/~]+)\.(let\.value|slider\.value)$/);
   if (letVal) {
     const [, nid] = letVal;
-    if (idToVar.has(nid)) return idToVar.get(nid)!;
+    if (refs.vars.has(nid)) return refs.vars.get(nid)!;
     return `val(${JSON.stringify(nid)})`;
   }
 
-  // Placed component output port: `#inst/port.port.signal` or `#inst.port` -> `out("#inst", "port")`
+  // Placed component output: the engine stores `#entity/<port_spec id>.port.signal` (`#1U/F`), and
+  // `tx.out(use, "z")` writes `#use.z`. Both print as `out(<use's name or id>, "<port name>")`.
   const placedPort = s.match(/^(#[\w~]+)\/([\w-]+)\.port\.signal$/);
   if (placedPort) {
     const [, nid, port] = placedPort;
-    const refExpr = idToVar.has(nid) ? idToVar.get(nid)! : JSON.stringify(nid);
-    return `out(${refExpr}, ${JSON.stringify(port)})`;
+    return `out(${refExpr(nid, refs)}, ${JSON.stringify(refs.ports?.get("#" + port) ?? port)})`;
   }
   const dotPort = s.match(/^(#[\w~]+)\.([A-Za-z_]\w*)$/);
   if (dotPort) {
     const [, nid, port] = dotPort;
-    const refExpr = idToVar.has(nid) ? idToVar.get(nid)! : JSON.stringify(nid);
-    return `out(${refExpr}, ${JSON.stringify(port)})`;
+    return `out(${refExpr(nid, refs)}, ${JSON.stringify(port)})`;
   }
 
   // CodeModel `input` record: `record(a: ..., b: ...)` -> JS object literal `{ a: ..., b: ... }`
@@ -206,25 +222,21 @@ function splitTopLevel(s: string): string[] {
 }
 
 /** Convert `record(k1: expr1, k2: expr2)` to `{ k1: ..., k2: ... }` if valid, else `formula(...)`. */
-function recordFormulaToJsObj(
-  rawBind: string,
-  idToVar: Map<string, string>,
-  portIdToName?: Map<string, string>,
-): string {
+function recordFormulaToJsObj(rawBind: string, refs: Refs): string {
   const s = rawBind.trim();
   if (s === "record()") return "{}";
   if (!s.startsWith("record(") || !s.endsWith(")")) {
-    return formulaToSvelteExpr(s, idToVar, portIdToName);
+    return formulaToSvelteExpr(s, refs);
   }
   const inner = s.slice(7, -1).trim();
   if (!inner) return "{}";
   const entries: string[] = [];
   for (const part of splitTopLevel(inner)) {
     const colon = part.indexOf(":");
-    if (colon <= 0) return formulaToSvelteExpr(s, idToVar, portIdToName);
+    if (colon <= 0) return formulaToSvelteExpr(s, refs);
     const key = part.slice(0, colon).trim();
     const valRaw = part.slice(colon + 1).trim();
-    if (!/^[A-Za-z_$][\w$]*$/.test(key)) return formulaToSvelteExpr(s, idToVar, portIdToName);
+    if (!/^[A-Za-z_$][\w$]*$/.test(key)) return formulaToSvelteExpr(s, refs);
     // Check if value is a literal number/bool/string
     let valExpr: string;
     if (/^-?\d+(?:\.\d+)?$/.test(valRaw) || valRaw === "true" || valRaw === "false") {
@@ -232,21 +244,17 @@ function recordFormulaToJsObj(
     } else if (/^'(?:[^'\\]|\\.)*'$/.test(valRaw) || /^"(?:[^"\\]|\\.)*"$/.test(valRaw)) {
       valExpr = valRaw;
     } else {
-      valExpr = formulaToSvelteExpr(valRaw, idToVar, portIdToName);
+      valExpr = formulaToSvelteExpr(valRaw, refs);
     }
     entries.push(valExpr === key ? key : `${key}: ${valExpr}`);
   }
   return `{ ${entries.join(", ")} }`;
 }
 
-function fmtAttrVal(
-  v: unknown,
-  idToVar: Map<string, string>,
-  portIdToName?: Map<string, string>,
-): string | null {
+function fmtAttrVal(v: unknown, refs: Refs): string | null {
   if (v === undefined) return null;
   if (isBind(v)) {
-    return `{${formulaToSvelteExpr(v.bind, idToVar, portIdToName)}}`;
+    return `{${formulaToSvelteExpr(v.bind, refs)}}`;
   }
   const u = unwrapVal(v);
   if (u === undefined) return null;
@@ -313,6 +321,11 @@ export function projectDocToVfs(
   // Relations: `use` -> `instance` via `figures`
   const figures = new Map<string, string>();
   for (const r of doc.relations) if (r.rel === "figures") figures.set(r.from, r.to);
+  // What formulas name: a placed instance's entity -> its `use`, and every port_spec -> its port name
+  const useOf = new Map<string, string>();
+  for (const [use, ent] of figures) if (liveById.has(use) && !useOf.has(ent)) useOf.set(ent, use);
+  const ports = new Map<string, string>();
+  for (const n of live) if (n.ty === "port_spec" && nameOf(n.id)) ports.set(n.id, nameOf(n.id));
 
   // Build definition catalog & default port values (to suppress noisy defaults like Plot's 41-pt `xs`/`ys`!)
   const defNames = new Map<string, string>();
@@ -395,8 +408,7 @@ export function projectDocToVfs(
   const emitSubtree = (
     rootKids: { id: string }[],
     ctx: {
-      idToVar: Map<string, string>;
-      portIdToName?: Map<string, string>;
+      refs: Refs;
       stdImports: Set<string>;
       compImports: Map<string, string>;
       modelImports: Map<string, string>;
@@ -413,14 +425,14 @@ export function projectDocToVfs(
 
       if (n.ty === "let") {
         const nm = nameOf(id);
-        const vName = ctx.idToVar.get(id) ?? validIdent(nm, "p_" + id.slice(1));
+        const vName = ctx.refs.vars.get(id) ?? validIdent(nm, "p_" + id.slice(1));
         const val = f("let", id)?.value;
         const isOv = nm.toLowerCase().includes("override") || unwrapVal(val) === "{}";
         if (isOv && !isBind(val) && unwrapVal(val) === "{}") {
           scriptLines.push(`  let ${vName} = $overrides(); // @iron id=${id} name=${JSON.stringify(nm)}`);
         } else {
           const vStr = isBind(val)
-            ? formulaToSvelteExpr(val.bind, ctx.idToVar, ctx.portIdToName)
+            ? formulaToSvelteExpr(val.bind, ctx.refs)
             : JSON.stringify(unwrapVal(val));
           scriptLines.push(`  let ${vName} = $state(${vStr}); // @iron id=${id} name=${JSON.stringify(nm)}`);
         }
@@ -434,7 +446,7 @@ export function projectDocToVfs(
         if (mPath) ctx.modelImports.set(fnVar, ctx.relPrefix + mPath);
         const inp = f("query", id)?.input;
         const inpStr = isBind(inp)
-          ? recordFormulaToJsObj(inp.bind, ctx.idToVar, ctx.portIdToName)
+          ? recordFormulaToJsObj(inp.bind, ctx.refs)
           : "{}";
         const attrs = [`id=${JSON.stringify(id)}`];
         if (nm) attrs.push(`name=${JSON.stringify(nm)}`);
@@ -444,13 +456,18 @@ export function projectDocToVfs(
         return;
       }
 
-      // Skip internal auto-generated scene repeat groups (unless human omitted items!)
+      // Skip a model's generated scene group, but show the drawn items a person deleted (its `repeat.omit`)
       if (n.ty === "group") {
         const rep = f("repeat", id);
         if (rep?.each) {
-          const omit = rep.omit;
-          if (Array.isArray(omit) && omit.length) {
-            scriptLines.push(`  // @iron-omitted id=${id} keys=${JSON.stringify(omit)}`);
+          const omit = rep.omit as unknown;
+          const keys = Array.isArray(omit) ? omit : (omit as { list?: unknown[] } | undefined)?.list;
+          if (Array.isArray(keys) && keys.length) {
+            const src = isBind(rep.each) ? rep.each.bind.match(/(#[\w/~]+)\.query\.value/)?.[1] : undefined;
+            const model = src ? nameOf(src) || src : "its model";
+            const note = `@iron-omitted id=${id} keys=${JSON.stringify(keys)}: deleted by hand from what ${model} draws. `
+              + `Iron hides them whatever the model returns (read-only here; set ${id}'s repeat.omit to [] to bring them back)`;
+            outLines.push(`${ind}<!-- ${note.replace(/--/g, "- -")} -->`);
           }
           return;
         }
@@ -484,7 +501,7 @@ export function projectDocToVfs(
           for (const [k, v] of Object.entries(f("args", ent) ?? {})) {
             // Suppress unchanged default values (especially std:plot's 41-point `xs`/`ys`!)
             if (!isBind(v) && k in defaults && deepEqual(unwrapVal(v), defaults[k])) continue;
-            const av = fmtAttrVal(v, ctx.idToVar, ctx.portIdToName);
+            const av = fmtAttrVal(v, ctx.refs);
             if (av !== null) attrs.push(`${k}=${av}`);
           }
         }
@@ -516,19 +533,19 @@ export function projectDocToVfs(
         const modeVal = unwrapVal(lay?.mode);
         tag = modeVal === "row" || modeVal === "column" ? "Stack" : modeVal === "grid" ? "Grid" : "Group";
         if (modeVal === "row" || modeVal === "column") attrs.push(`flexDirection=${JSON.stringify(modeVal)}`);
-        if (lay?.gap !== undefined) { const av = fmtAttrVal(lay.gap, ctx.idToVar, ctx.portIdToName); if (av && av !== "{0}") attrs.push(`gap=${av}`); }
-        if (lay?.row_gap !== undefined) { const av = fmtAttrVal(lay.row_gap, ctx.idToVar, ctx.portIdToName); if (av && av !== "{0}") attrs.push(`rowGap=${av}`); }
+        if (lay?.gap !== undefined) { const av = fmtAttrVal(lay.gap, ctx.refs); if (av && av !== "{0}") attrs.push(`gap=${av}`); }
+        if (lay?.row_gap !== undefined) { const av = fmtAttrVal(lay.row_gap, ctx.refs); if (av && av !== "{0}") attrs.push(`rowGap=${av}`); }
         if (lay?.columns !== undefined) {
-          const av = fmtAttrVal(lay.columns, ctx.idToVar, ctx.portIdToName);
+          const av = fmtAttrVal(lay.columns, ctx.refs);
           if (av && av !== '""') attrs.push(`gridTemplateColumns=${av}`);
         }
         if (lay?.rows !== undefined) {
-          const av = fmtAttrVal(lay.rows, ctx.idToVar, ctx.portIdToName);
+          const av = fmtAttrVal(lay.rows, ctx.refs);
           if (av && av !== '""') attrs.push(`gridTemplateRows=${av}`);
         }
-        if (lay?.padding !== undefined) { const av = fmtAttrVal(lay.padding, ctx.idToVar, ctx.portIdToName); if (av && av !== "{0}") attrs.push(`padding=${av}`); }
-        if (lay?.align !== undefined) { const av = fmtAttrVal(lay.align, ctx.idToVar, ctx.portIdToName); if (av && av !== '"start"') attrs.push(`alignItems=${av}`); }
-        if (lay?.justify !== undefined) { const av = fmtAttrVal(lay.justify, ctx.idToVar, ctx.portIdToName); if (av && av !== '"start"') attrs.push(`justifyContent=${av}`); }
+        if (lay?.padding !== undefined) { const av = fmtAttrVal(lay.padding, ctx.refs); if (av && av !== "{0}") attrs.push(`padding=${av}`); }
+        if (lay?.align !== undefined) { const av = fmtAttrVal(lay.align, ctx.refs); if (av && av !== '"start"') attrs.push(`alignItems=${av}`); }
+        if (lay?.justify !== undefined) { const av = fmtAttrVal(lay.justify, ctx.refs); if (av && av !== '"start"') attrs.push(`justifyContent=${av}`); }
       } else if (n.ty === "rect") tag = "Rect";
       else if (n.ty === "text") tag = "Text";
       else if (n.ty === "ellipse") tag = "Ellipse";
@@ -539,35 +556,35 @@ export function projectDocToVfs(
       const tr = f("transform2d", id);
       if (tr) {
         for (const k of ["x", "y"]) {
-          const av = fmtAttrVal(tr[k], ctx.idToVar, ctx.portIdToName);
+          const av = fmtAttrVal(tr[k], ctx.refs);
           if (av !== null && av !== "{0}") attrs.push(`${k}=${av}`);
         }
       }
       const sz = f("size", id);
       if (sz) {
-        const w = fmtAttrVal(sz.w, ctx.idToVar, ctx.portIdToName);
-        const h = fmtAttrVal(sz.h, ctx.idToVar, ctx.portIdToName);
+        const w = fmtAttrVal(sz.w, ctx.refs);
+        const h = fmtAttrVal(sz.h, ctx.refs);
         if (w !== null && w !== "{0}") attrs.push(`width=${w}`);
         if (h !== null && h !== "{0}") attrs.push(`height=${h}`);
       }
       const fill = f("fill", id);
-      if (fill?.color !== undefined) { const av = fmtAttrVal(fill.color, ctx.idToVar, ctx.portIdToName); if (av) attrs.push(`fill=${av}`); }
+      if (fill?.color !== undefined) { const av = fmtAttrVal(fill.color, ctx.refs); if (av) attrs.push(`fill=${av}`); }
       const stroke = f("stroke", id);
-      if (stroke?.color !== undefined) { const av = fmtAttrVal(stroke.color, ctx.idToVar, ctx.portIdToName); if (av) attrs.push(`stroke=${av}`); }
-      if (stroke?.width !== undefined) { const av = fmtAttrVal(stroke.width, ctx.idToVar, ctx.portIdToName); if (av && av !== "{0}") attrs.push(`strokeWidth=${av}`); }
+      if (stroke?.color !== undefined) { const av = fmtAttrVal(stroke.color, ctx.refs); if (av) attrs.push(`stroke=${av}`); }
+      if (stroke?.width !== undefined) { const av = fmtAttrVal(stroke.width, ctx.refs); if (av && av !== "{0}") attrs.push(`strokeWidth=${av}`); }
       const txt = f("text", id);
-      if (txt?.content !== undefined) { const av = fmtAttrVal(txt.content, ctx.idToVar, ctx.portIdToName); if (av) attrs.push(`content=${av}`); }
-      if (txt?.size !== undefined) { const av = fmtAttrVal(txt.size, ctx.idToVar, ctx.portIdToName); if (av) attrs.push(`fontSize=${av}`); }
+      if (txt?.content !== undefined) { const av = fmtAttrVal(txt.content, ctx.refs); if (av) attrs.push(`content=${av}`); }
+      if (txt?.size !== undefined) { const av = fmtAttrVal(txt.size, ctx.refs); if (av) attrs.push(`fontSize=${av}`); }
       const lc = f("layout_child", id);
       if (lc) {
-        if (lc.grow !== undefined) { const av = fmtAttrVal(lc.grow, ctx.idToVar, ctx.portIdToName); if (av && av !== "{0}") attrs.push(`flexGrow=${av}`); }
-        if (lc.position !== undefined) { const av = fmtAttrVal(lc.position, ctx.idToVar, ctx.portIdToName); if (av && av !== '"flow"') attrs.push(`position=${av}`); }
-        if (lc.col !== undefined) { const av = fmtAttrVal(lc.col, ctx.idToVar, ctx.portIdToName); if (av && av !== '""') attrs.push(`gridColumn=${av}`); }
-        if (lc.row !== undefined) { const av = fmtAttrVal(lc.row, ctx.idToVar, ctx.portIdToName); if (av && av !== '""') attrs.push(`gridRow=${av}`); }
+        if (lc.grow !== undefined) { const av = fmtAttrVal(lc.grow, ctx.refs); if (av && av !== "{0}") attrs.push(`flexGrow=${av}`); }
+        if (lc.position !== undefined) { const av = fmtAttrVal(lc.position, ctx.refs); if (av && av !== '"flow"') attrs.push(`position=${av}`); }
+        if (lc.col !== undefined) { const av = fmtAttrVal(lc.col, ctx.refs); if (av && av !== '""') attrs.push(`gridColumn=${av}`); }
+        if (lc.row !== undefined) { const av = fmtAttrVal(lc.row, ctx.refs); if (av && av !== '""') attrs.push(`gridRow=${av}`); }
       }
       const slotChild = f("slot_child", id);
       if (slotChild?.slot !== undefined) {
-        const av = fmtAttrVal(slotChild.slot, ctx.idToVar, ctx.portIdToName);
+        const av = fmtAttrVal(slotChild.slot, ctx.refs);
         if (av && av !== '"default"') attrs.push(`slot=${av}`);
       }
 
@@ -611,9 +628,9 @@ export function projectDocToVfs(
       continue;
     }
 
-    const portIdToName = new Map<string, string>();
-    for (const p of inPorts) portIdToName.set(p.id, nameOf(p.id));
-    const idToVar = new Map<string, string>();
+    const props = new Map<string, string>();
+    for (const p of inPorts) props.set(p.id, nameOf(p.id));
+    const refs: Refs = { vars: new Map(), props, ports, useOf };
     const stdImports = new Set<string>();
     const compImports = new Map<string, string>();
     const modelImports = new Map<string, string>();
@@ -640,7 +657,7 @@ export function projectDocToVfs(
       const fnVar = validIdent(nm + "Run", "kernelRun");
       if (mPath) modelImports.set(fnVar, "../" + mPath);
       const inp = f("query", k.id)?.input;
-      const inpStr = isBind(inp) ? recordFormulaToJsObj(inp.bind, idToVar, portIdToName) : "{}";
+      const inpStr = isBind(inp) ? recordFormulaToJsObj(inp.bind, refs) : "{}";
       const attrs = [`id=${JSON.stringify(k.id)}`, `name=${JSON.stringify(nm)}`];
       if (inpStr !== "{}") attrs.push(`inputs={${inpStr}}`);
       if (mPath) attrs.push(`run={${fnVar}}`);
@@ -657,7 +674,7 @@ export function projectDocToVfs(
     if (tmpl) {
       emitSubtree(
         kidsOf(tmpl.id),
-        { idToVar, portIdToName, stdImports, compImports, modelImports, inComponent: true, relPrefix: "../" },
+        { refs, stdImports, compImports, modelImports, inComponent: true, relPrefix: "../" },
         "  ",
         markupLines,
         scriptLines,
@@ -671,8 +688,8 @@ export function projectDocToVfs(
 
     const sz = tmpl ? f("size", tmpl.id) : undefined;
     const defAttrs = [`id=${JSON.stringify(def.id)}`, `name=${JSON.stringify(rawName)}`];
-    if (sz?.w) { const w = fmtAttrVal(sz.w, idToVar); if (w && w !== "{0}") defAttrs.push(`width=${w}`); }
-    if (sz?.h) { const h = fmtAttrVal(sz.h, idToVar); if (h && h !== "{0}") defAttrs.push(`height=${h}`); }
+    if (sz?.w) { const w = fmtAttrVal(sz.w, refs); if (w && w !== "{0}") defAttrs.push(`width=${w}`); }
+    if (sz?.h) { const h = fmtAttrVal(sz.h, refs); if (h && h !== "{0}") defAttrs.push(`height=${h}`); }
 
     const content = [
       `<script lang="ts">`,
@@ -710,19 +727,25 @@ export function projectDocToVfs(
         }
       }
 
-      const stdImports = new Set<string>();
-      const compImports = new Map<string, string>();
-      const modelImports = new Map<string, string>();
-      const scriptLines: string[] = [];
-      const markupLines: string[] = [];
-
-      emitSubtree(
-        kidsOf(comp.id),
-        { idToVar, stdImports, compImports, modelImports, relPrefix: "./" },
-        "  ",
-        markupLines,
-        scriptLines,
-      );
+      // Two passes: the first prints the markup; every name that appears once there as `<Tag id=.. name="ident">`
+      // is what the differ binds (`const ident = "#id"`), so the second pass prints references by that name.
+      const render = (refs: Refs) => {
+        const out = { stdImports: new Set<string>(), compImports: new Map<string, string>(), modelImports: new Map<string, string>(),
+          scriptLines: [] as string[], markupLines: [] as string[] };
+        emitSubtree(kidsOf(comp.id), { refs, ...out, relPrefix: "./" }, "  ", out.markupLines, out.scriptLines);
+        return out;
+      };
+      const first = render({ vars: idToVar, ports, useOf });
+      const named = new Map<string, string[]>();
+      for (const line of first.markupLines) {
+        const m = line.match(/^\s*<\w+ id="(#[^"]+)" name="([A-Za-z_$][\w$]*)"/);
+        if (m) named.set(m[2], [...(named.get(m[2]) ?? []), m[1]]);
+      }
+      const vars = new Map(idToVar);
+      for (const [name, ids] of named) {
+        if (ids.length === 1 && !usedVars.has(name) && !first.modelImports.has(name) && !DIFFER_NAMES.has(name)) vars.set(ids[0], name);
+      }
+      const { stdImports, compImports, modelImports, scriptLines, markupLines } = render({ vars, ports, useOf });
 
       const importLines: string[] = [];
       if (stdImports.size) importLines.push(`  import { ${[...stdImports].sort().join(", ")} } from "iron/std";`);

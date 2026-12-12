@@ -288,6 +288,7 @@ pub fn collect_embed_views(
     views: Res<super::PanelViews>,
     spatial: Res<super::SpatialScene>,
     mut layers: ResMut<super::CompositionLayers>,
+    captures: Query<(&super::capture::CaptureView, Option<&super::planes::PlaneLayer>, Option<&crate::vector::VectorView>)>,
     mut out: ResMut<EmbedViews>,
 ) {
     let doc = store.0.tree();
@@ -295,7 +296,27 @@ pub fn collect_embed_views(
     for view in views.0.iter().filter(|v| v.dims == Dims::Two) {
         let roots = panel_roots(doc, view);
         let open = view.composition.is_none_or(|c| composition::run_mode(doc, c) != composition::RunMode::OnDemand);
-        collect(&store.0, &spatial, &mut layers, view, &roots, view.affine(), view.rect.to_kurbo(), &view.panel, 0, open, &mut found);
+        collect(&store.0, &spatial, &mut layers, &view.panel, &roots, view.affine(), view.rect.to_kurbo(), &view.panel, 0, open, &mut found);
+    }
+    // An agent's picture (`capture`) renders its 3D through the same cameras:
+    // a 3D composition whole, or the 3D embeds of a 2D one at the picture's
+    // scale. Its clip is in the picture's texture px, never the window's.
+    let mut seen = std::collections::BTreeSet::new();
+    for (capture, layer, vview) in &captures {
+        let (key, source) = (capture.key(), capture.source);
+        if !doc.is_live(source) || !seen.insert(key.clone()) {
+            continue;
+        }
+        let open = composition::run_mode(doc, source) != composition::RunMode::OnDemand;
+        match (capture.camera_size(), layer, vview) {
+            (Some(size), ..) => found.push(EmbedView { key: key.clone(), panel: key, size, to_texture: kurbo::Affine::IDENTITY, clip: kurbo::Rect::ZERO, embed: source, source, camera: capture.camera, layer: layers.of(Some(source)), open }),
+            (None, Some(layer), Some(v)) => {
+                let roots = doc.children(source).to_vec();
+                let clip = kurbo::Rect::new(0.0, 0.0, v.size.x as f64, v.size.y as f64);
+                collect(&store.0, &spatial, &mut layers, &key, &roots, layer.affine(), clip, &key, 0, open, &mut found);
+            }
+            _ => {}
+        }
     }
     if out.0 != found {
         out.0 = found;
@@ -307,7 +328,7 @@ fn collect(
     store: &iron_document::Store,
     spatial: &super::SpatialScene,
     layers: &mut super::CompositionLayers,
-    view: &PanelView,
+    panel: &str,
     roots: &[NodeId],
     base: kurbo::Affine,
     clip: kurbo::Rect,
@@ -328,7 +349,7 @@ fn collect(
             let inner = base * e.placement;
             let clip = clip.intersect(inner.transform_rect_bbox(e.region));
             let kids: Vec<NodeId> = doc.children(e.source).to_vec();
-            collect(store, spatial, layers, view, &kids, inner, clip, &key, depth + 1, open_through(e.source), found);
+            collect(store, spatial, layers, panel, &kids, inner, clip, &key, depth + 1, open_through(e.source), found);
         } else if let Some((source, camera, w, h)) = embed_3d(store, id) {
             let to_window = base * placement;
             let visible = to_window.transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, w, h)).intersect(clip);
@@ -340,7 +361,7 @@ fn collect(
             let s = to_window.determinant().abs().sqrt().max(1e-6);
             let size = UVec2::new(((w * s).ceil() as u32).clamp(1, 4096), ((h * s).ceil() as u32).clamp(1, 4096));
             let to_texture = kurbo::Affine::scale_non_uniform(size.x as f64 / w, size.y as f64 / h) * to_window.inverse();
-            found.push(EmbedView { key, panel: view.panel.clone(), size, to_texture, clip: visible, embed: id, source, camera, layer: layers.of(Some(source)), open: open_through(source) });
+            found.push(EmbedView { key, panel: panel.to_owned(), size, to_texture, clip: visible, embed: id, source, camera, layer: layers.of(Some(source)), open: open_through(source) });
         }
     }
 }

@@ -15,6 +15,7 @@
  * counts tool calls and failures per turn.
  */
 import { appendFileSync, readFileSync } from "node:fs";
+import { captureTool, runContent, text, type Content } from "./mcp-content";
 
 const arg = (k: string, d = "") => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const MODE = arg("--mode", "iron");
@@ -40,9 +41,7 @@ function toJs(ts: string): string {
   return js.slice(start, js.lastIndexOf("}"));
 }
 
-type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 type Tool = { name: string; description: string; inputSchema: object; run: (a: any) => Promise<{ content: Content[]; isError?: boolean }> };
-const text = (v: unknown): Content => ({ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) });
 
 const IRON: Tool[] = [
   {
@@ -53,31 +52,10 @@ const IRON: Tool[] = [
       let js: string;
       try { js = toJs(script); } catch (e) { return { content: [text(`TypeScript did not parse: ${e instanceof Error ? e.message : e}`)], isError: true }; }
       const r = await evalPage(`return await window.__iron.code.run(${JSON.stringify(js)})`);
-      return { content: [text(r)], isError: !r.ok };
+      return runContent(r);
     },
   },
-  {
-    name: "iron_capture",
-    description: "A PNG of a composition's content (by name or #id), as rendered by Iron, without editor chrome. Use it to check visual results.",
-    inputSchema: { type: "object", properties: { composition: { type: "string" } }, required: ["composition"] },
-    run: async ({ composition }) => {
-      try {
-        const c = await evalPage(`return await window.__iron.code.capture(${JSON.stringify(composition)})`);
-        const out: Content[] = [];
-        if (c.image) out.push({ type: "image", data: c.image.data, mimeType: c.image.mediaType ?? "image/png" });
-        if (c.is3d || c.shows3d) {
-          // 3D draws only in the live view: a screenshot of the person's viewer (the main 2D page).
-          const path = `/tmp/iron-view-${process.pid}.png`;
-          await post("/shot", { path }); // the host clips to the viewer (PageHost.ironStudy)
-          out.push(text(c.is3d ? "A 3D composition is seen through an embed in a 2D page; this is the person's live view of the main page:" : "3D views are blank in the picture above; this is the person's live view, with them drawn:"));
-          out.push({ type: "image", data: readFileSync(path).toString("base64"), mimeType: "image/png" });
-        }
-        return { content: out };
-      } catch (e) {
-        return { content: [text(`capture failed: ${e instanceof Error ? e.message : e}`)], isError: true };
-      }
-    },
-  },
+  captureTool(evalPage, (path) => post("/shot", { path })),
   {
     name: "iron_index",
     description: "The document outline as JSON: compositions, params, sliders, overrides records, code models (status, error, data keys, scene item counts), other nodes, selection. Same as `await iron.index()`.",

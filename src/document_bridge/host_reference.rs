@@ -113,7 +113,7 @@ fn rebuild(store: Store, modes: &Modes) -> (Store, Derived, iron_spatial::Scene)
     world
         .run_system_once(|store: Res<DocumentStore>, mut map: ResMut<NodeMap>, mut layers: ResMut<CompositionLayers>, mut commands: Commands, assets: Res<MeshAssets>, mut drawables: ResMut<Drawables>, modes: Res<Modes>| {
             let all: BTreeSet<NodeId> = store.0.tree().live_nodes().map(|n| n.id).collect();
-            materialize::reconcile(&store.0, &all, &mut map, &mut layers, &mut commands, &assets, &mut drawables, &modes);
+            materialize::reconcile(&store.0, &all, &all, &mut map, &mut layers, &mut commands, &assets, &mut drawables, &modes);
         })
         .expect("rebuild");
     world.flush();
@@ -491,4 +491,48 @@ fn a_node_changing_every_frame_is_cut_apart_from_still_ones() {
     assert!(chunks.hot.is_empty());
     cut(&host, &mut chunks);
     assert!(matches!(chunks.chunk_of(home, area), Some(Place::Chunk(_))), "cold again, the group is whole");
+}
+
+/// A move or a recolour keeps an indexed mesh's handle, and writes its
+/// whole pose (the `Transform`, which `CurrentVolume` follows); a change to
+/// its geometry, an undo included, builds a new mesh.
+#[test]
+fn an_indexed_mesh_is_rebuilt_only_when_its_geometry_changes() {
+    use iron_document::{Dim, Slot};
+    let mut host = Host::new();
+    host.apply("space", r#"<model name="model"/><composition id="$c" name="space" dims="3d"><mesh name="m"/></composition>"#);
+    let m = host.doc_named("m");
+    let set = |host: &mut Host, leaf: &str, value: Value| {
+        host.world.resource_mut::<PendingTransactions>().push(leaf, Actor::Human, vec![Op::Set { id: m, path: path(leaf), slot: Slot::Const(value) }]);
+        host.frame(leaf);
+    };
+    let triangle = |z: f64| {
+        let series = |data: Vec<f64>| Value::series(data, Dim::NONE);
+        Value::record("geometry", [("positions", series(vec![0.0, 0.0, z, 1.0, 0.0, z, 0.0, 1.0, z])), ("indices", series(vec![0.0, 1.0, 2.0]))])
+    };
+    let mesh = |host: &Host| {
+        let e = host.world.resource::<NodeMap>().entity(m).expect("a mesh entity");
+        let handle = host.world.get::<Mesh3d>(e).expect("a mesh").0.clone();
+        let z = match host.world.resource::<Assets<Mesh>>().get(&handle).and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION)) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p[0][2],
+            _ => f32::NAN,
+        };
+        (handle, z, host.world.get::<Transform>(e).expect("a pose").translation)
+    };
+    set(&mut host, "mesh.asset", Value::Str("indexed".into()));
+    set(&mut host, "mesh.geometry", triangle(0.0));
+    let (first, z, _) = mesh(&host);
+    assert_eq!(z, 0.0, "the indexed mesh is built");
+    set(&mut host, "fill.color", Value::Color([1.0, 0.0, 0.0, 1.0]));
+    set(&mut host, "transform3d.pos", Value::Vec3([2.0, 0.0, 0.0]));
+    let (handle, _, at) = mesh(&host);
+    assert_eq!(handle, first, "a recolour or a move keeps the mesh");
+    assert_eq!(at, Vec3::new(2.0, 0.0, 0.0), "the move reaches the Transform");
+    set(&mut host, "mesh.geometry", triangle(1.0));
+    let (second, z, _) = mesh(&host);
+    assert!(second != first && z == 1.0, "new geometry builds a new mesh");
+    host.world.resource_mut::<HistoryRequests>().0.push(HistoryOp::Undo);
+    host.frame("undo");
+    let (third, z, _) = mesh(&host);
+    assert!(third != second && z == 0.0, "undo builds the old geometry again");
 }

@@ -2,7 +2,8 @@
  * Stdio MCP server for BL-22 E3: supports `--mode tx | tsx | svelte` over a live Iron PageHost.
  * All three modes execute against the exact same Iron WASM engine and log every tool call.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
+import { captureTool, runContent, text, type Content } from "../mcp-content";
 import { lowerSvelteToTx } from "./lower-svelte";
 import { lowerTsxToTx } from "./lower-tsx";
 import { printDocAsDialect } from "./lower-shared";
@@ -30,32 +31,10 @@ function toJs(ts: string): string {
   return js.slice(start, js.lastIndexOf("}"));
 }
 
-type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 type Tool = { name: string; description: string; inputSchema: object; run: (a: any) => Promise<{ content: Content[]; isError?: boolean }> };
-const text = (v: unknown): Content => ({ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) });
 
 const SHARED_READ_TOOLS: Tool[] = [
-  {
-    name: "iron_capture",
-    description: "A PNG of a composition's content (by name or #id), as rendered by Iron, without editor chrome. Use it to check visual results.",
-    inputSchema: { type: "object", properties: { composition: { type: "string" } }, required: ["composition"] },
-    run: async ({ composition }) => {
-      try {
-        const c = await evalPage(`return await window.__iron.code.capture(${JSON.stringify(composition)})`);
-        const out: Content[] = [];
-        if (c.image) out.push({ type: "image", data: c.image.data, mimeType: c.image.mediaType ?? "image/png" });
-        if (c.is3d || c.shows3d) {
-          const path = `/tmp/iron-e3-view-${process.pid}.png`;
-          await post("/shot", { path });
-          out.push(text("Live view with 3D drawn:"));
-          out.push({ type: "image", data: readFileSync(path).toString("base64"), mimeType: "image/png" });
-        }
-        return { content: out };
-      } catch (e) {
-        return { content: [text(`capture failed: ${e instanceof Error ? e.message : e}`)], isError: true };
-      }
-    },
-  },
+  captureTool(evalPage, (path) => post("/shot", { path })),
   {
     name: "iron_index",
     description: "The document outline as JSON: compositions, params, sliders, placed parts, overrides records, code models, other nodes, selection.",
@@ -88,7 +67,7 @@ const TX_TOOLS: Tool[] = [
       let js: string;
       try { js = toJs(script); } catch (e) { return { content: [text(`TypeScript did not parse: ${e instanceof Error ? e.message : e}`)], isError: true }; }
       const r = await evalPage(`return await window.__iron.code.run(${JSON.stringify(js)})`);
-      return { content: [text(r)], isError: !r.ok };
+      return runContent(r);
     },
   },
   ...SHARED_READ_TOOLS,
@@ -103,7 +82,7 @@ const SVELTE_TOOLS: Tool[] = [
       let js: string;
       try { js = lowerSvelteToTx(source, label ?? "svelte edit"); } catch (e) { return { content: [text(e instanceof Error ? e.message : String(e))], isError: true }; }
       const r = await evalPage(`return await window.__iron.code.run(${JSON.stringify(js)})`);
-      return { content: [text(r)], isError: !r.ok };
+      return runContent(r);
     },
   },
   {
@@ -127,7 +106,7 @@ const TSX_TOOLS: Tool[] = [
       let js: string;
       try { js = lowerTsxToTx(source, label ?? "tsx edit"); } catch (e) { return { content: [text(e instanceof Error ? e.message : String(e))], isError: true }; }
       const r = await evalPage(`return await window.__iron.code.run(${JSON.stringify(js)})`);
-      return { content: [text(r)], isError: !r.ok };
+      return runContent(r);
     },
   },
   {

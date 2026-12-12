@@ -16,6 +16,39 @@ fn apply(store: &mut Store, actor: Actor, intents: serde_json::Value) -> std::co
     plan.aliases
 }
 
+#[test]
+fn guarded_model_edits_compose_and_undo_together() {
+    let (mut store, aliases) = desk();
+    let model = apply(&mut store, Actor::Model, json!([{
+        "op":"create", "type":"code_model", "id":"$model", "in":aliases["$c"].to_string(),
+        "props":{"name":"solver", "model":"code:js", "source":"aaa π"}
+    }]))["$model"];
+    let change = |old: &str, new: &str| json!({"op":"editModel", "id":model.to_string(), "old":old, "new":new});
+    let source = |store: &Store| store.tree().get::<facet::Query>(model).unwrap().source.constant().unwrap().as_str().unwrap().to_owned();
+    for old in ["", "missing", "aa", "a"] {
+        assert!(edit::plan_intents(&store, &json!([change("π", "β"), change(old, "X")])).is_err());
+        assert_eq!(source(&store), "aaa π");
+    }
+    apply(&mut store, Actor::Model, json!([change("π", "β"), change("a β", "b")]));
+    assert_eq!(source(&store), "aab");
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(source(&store), "aaa π");
+}
+
+#[test]
+fn mesh_roughness_and_metallic_round_trip_and_default_to_the_look() {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
+        { "op": "create", "type": "mesh", "in": "$c", "id": "$m", "props": { "name": "m", "mesh.asset": "sphere", "mesh.roughness": 0.25, "mesh.metallic": 1 } },
+        { "op": "create", "type": "mesh", "in": "$c", "id": "$d", "props": { "name": "d", "mesh.asset": "sphere" } },
+    ]));
+    let number = |store: &Store, id: &str, leaf: &str| store.resolved(a[id], leaf.parse().unwrap()).and_then(|v| v.as_f64());
+    let loaded = Store::load(&store.save()).unwrap();
+    assert_eq!((number(&loaded, "$m", "mesh.roughness"), number(&loaded, "$m", "mesh.metallic")), (Some(0.25), Some(1.0)));
+    assert!(number(&loaded, "$d", "mesh.roughness").unwrap().is_nan() && number(&loaded, "$d", "mesh.metallic").unwrap().is_nan());
+}
+
 /// A composition with a param, a slider and a group holding a rect.
 fn desk() -> (Store, std::collections::BTreeMap<String, NodeId>) {
     let mut store = Store::new();
@@ -135,4 +168,59 @@ fn session_compositions_are_hidden_from_agent_reads() {
     assert_eq!(found.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(), vec![a["$c"].to_string()]);
     let tree = store.agent_tree(&TreeQuery { depth: Some(0), ..Default::default() }).unwrap();
     assert!(tree.nodes.iter().all(|n| n.id != sess.to_string()));
+}
+
+#[test]
+fn constant_record_overrides_survive_drag_save_reload_and_undo() {
+    let (mut store, p) = (Store::new(), "let.value".parse::<LeafPath>().unwrap());
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$ov", "props": { "name": "overrides", "value": "{}" } },
+        { "op": "set", "id": "$ov", "props": { "let.value": { "record": { "via-1": { "x": 100, "y": 200 }, "bind": { "x": 50 }, "α 1": { "z": -2.5 } } } } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$m", "props": { "name": "solver", "model": "code:js", "source": "run()", "debounce": 0, "input": { "bind": "record(ov: $ov)" } } },
+        { "op": "create", "type": "group", "in": "$c", "id": "$s", "props": { "name": "solver scene", "repeat.each": { "bind": "get($m, 'scene', list())" }, "repeat.max": 50 },
+          "children": [{ "type": "path", "props": { "name": "shape", "d": { "bind": "$s.repeat.item.d" }, "x": { "bind": "$s.repeat.item.x" }, "y": { "bind": "$s.repeat.item.y" } } }] },
+    ]));
+    let (ov, m, s) = (a["$ov"], a["$m"], a["$s"]);
+    let plain = |st: &Store| query::to_plain(&st.resolved(ov, p).unwrap());
+    let initial = json!({ "via-1": { "x": 100.0, "y": 200.0 }, "bind": { "x": 50.0 }, "α 1": { "z": -2.5 } });
+    assert!(store.tree().leaf(ov, p).unwrap().expr().is_none() && plain(&store) == initial);
+    let due = store.advance_queries(0.0);
+    let scene = json!({ "data": {}, "scene": [
+        { "id": "via-1", "x": 100.0, "y": 200.0, "d": "M 0 0 L 1 0", "drag": { "input": "ov", "key": "via-1", "fx": "x", "vx": 100.0, "scale": 1.0 } },
+        { "id": "r1_pad", "x": 10.0, "y": 20.0, "d": "M 0 0 L 1 0", "drag": { "input": "ov", "key": "r1/pad", "fx": "x", "vx": 10.0, "scale": 1.0 } },
+    ]});
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&scene))));
+    store.advance_queries(0.1);
+    let shapes: Vec<NodeId> = store.tree().children(s).iter().copied().filter(|k| k.is_expanded()).map(|k| store.tree().children(k)[0]).collect();
+    for (shape, x, label) in [(shapes[1], 75.0, "drag r1/pad"), (shapes[0], 120.0, "drag via-1")] {
+        store.begin_gesture(&[shape]);
+        store.preview_target(shape, "transform2d.x".parse().unwrap(), Value::Number(x)).unwrap();
+        store.commit_gesture(label, Actor::Human, 1).expect("constant record commits drag").unwrap();
+    }
+    let after = json!({ "via-1": { "x": 120.0, "y": 200.0 }, "bind": { "x": 50.0 }, "α 1": { "z": -2.5 }, "r1/pad": { "x": 75.0 } });
+    let reloaded = Store::load(&store.save()).unwrap();
+    assert!(reloaded.tree().leaf(ov, p).unwrap().expr().is_none() && plain(&store) == after && plain(&reloaded) == after);
+    for ts in [2, 3] { store.undo(ts).unwrap().unwrap(); }
+    assert_eq!(plain(&store), initial);
+    apply(&mut store, Actor::Model, json!([{ "op": "set", "id": ov.to_string(), "props": { "let.value": { "record": {} } } }]));
+    assert!(store.tree().leaf(ov, p).unwrap().expr().is_none() && plain(&store) == json!({}));
+    store.undo(4).unwrap().unwrap();
+    assert_eq!(plain(&store), initial);
+}
+
+#[test]
+fn constant_record_rejects_bind_ambiguity_and_invalid_values() {
+    let (store, a) = desk();
+    let (k, s, c) = (a["$k"].to_string(), a["$s"].to_string(), a["$c"].to_string());
+    let set = |id: &str, props: serde_json::Value| json!([{ "op": "set", "id": id, "props": props }]);
+    for case in [
+        set(&k, json!({ "value": { "bind": { "x": 1 } } })), set(&k, json!({ "value": { "bind": "1", "record": {} } })),
+        set(&k, json!({ "value": { "c4": { "x": 1 } } })), set(&k, json!({ "value": { "record": 123 } })),
+        set(&k, json!({ "value": { "record": { "via-1": { "x": null } } } })), set(&k, json!({ "value": { "record": { "": { "x": 1 } } } })),
+        set(&k, json!({ "value": { "record": { "__proto__": { "x": 1 } } } })), set(&k, json!({ "value": { "record": { "a\nb": { "x": 1 } } } })),
+        set(&k, json!({ "value": { "record": {} }, "value.bind": "1" })), set(&s, json!({ "value": { "record": {} } })),
+        json!([{ "op": "create", "type": "let", "in": c, "props": { "name": "ov", "value": { "record": {} } } }]),
+    ] { assert!(edit::plan_intents(&store, &case).is_err(), "expected error for {case}"); }
+    assert!(edit::plan_intents(&store, &set(&k, json!({ "value": { "bind": "record(a: 1)" } }))).is_ok());
 }

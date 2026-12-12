@@ -36,7 +36,7 @@ export class BrowserRuntime {
   private probe = new CadenceProbe();
   private fonts = new FontLoader(
     bytes => this.engine.register_font(bytes),
-    families => this.emit({ ty: 'fontsLoaded', families }),
+    (families, pending) => this.emit({ ty: 'fontsLoaded', families, pending }),
   );
 
   /** When the running tick started (`performance.now()`), for the kernel wait's deadline. */

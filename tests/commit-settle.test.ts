@@ -1,0 +1,53 @@
+import { describe, expect, test } from 'bun:test';
+import { makeCodeTools, type CodeHost } from '../src-ui/model/code-tools';
+
+type Answer = { done: boolean; seq: number; models: { id: string; status: string; busy: boolean; published: number | null }[] };
+
+/** A host whose `settled` subscription answers `answers` in turn, a tick apart. */
+function harness(answers: Answer[]) {
+  const asked: string[][] = [];
+  let shown = 0;
+  const host = {
+    call: async (fn: string) => fn === 'tx_apply' ? { ok: true, version: 2, aliases: {} } : { version: 1, nodes: [], truncated: false, total: 0 },
+    subscribe: (q: { nodes: string[] }, cb: (v: unknown) => void) => {
+      asked.push(q.nodes);
+      let live = true;
+      const next = (i: number) => { if (live && i < answers.length) { shown = i + 1; cb(answers[i]); setTimeout(() => next(i + 1), 1); } };
+      next(0);
+      return () => { live = false; };
+    },
+    picture: async () => { throw new Error('unused'); }, preview: async () => { throw new Error('unused'); }, selection: () => [], undo: () => {},
+  } as unknown as CodeHost;
+  return { tools: makeCodeTools(host), asked, shown: () => shown };
+}
+const model = (busy: boolean, published: number | null) => ({ id: '#7', status: busy ? 'pending' : 'ready', busy, published });
+
+describe('tx.commit settles what its writes reach', () => {
+  test('a setParam waits for the model reading the param', async () => {
+    const h = harness([{ done: false, seq: 4, models: [model(true, 3)] }, { done: true, seq: 5, models: [model(false, 5)] }]);
+    const r = await h.tools.run(`const tx = await iron.tx(); tx.setParam('#3', 2); return await tx.commit('resize');`);
+    expect(r.ok).toBe(true);
+    expect(h.asked).toEqual([['#3']]);
+    expect((r as any).returned.codeModels).toEqual([{ id: '#7', status: 'ready' }]);
+    expect(h.shown()).toBe(2);
+  });
+
+  test('a model a clock keeps busy has caught up once it publishes a request made after the commit', async () => {
+    const h = harness([
+      { done: false, seq: 4, models: [model(true, 4)] },
+      { done: false, seq: 5, models: [model(true, 4)] },
+      { done: false, seq: 6, models: [model(true, 5)] },
+      { done: false, seq: 7, models: [model(true, 6)] },
+    ]);
+    const r = await h.tools.run(`const tx = await iron.tx(); tx.setParam('#3', 2); return await tx.commit();`);
+    expect(r.ok).toBe(true);
+    expect(h.shown()).toBe(3);
+  });
+
+  test('a write no model reads does not wait', async () => {
+    const h = harness([{ done: true, seq: 4, models: [] }, { done: true, seq: 4, models: [model(true, 0)] }]);
+    const r = await h.tools.run(`const tx = await iron.tx(); tx.setParam('#3', 2); return await tx.commit();`);
+    expect((r as any).returned.codeModels).toEqual([]);
+    expect(h.shown()).toBe(1);
+  });
+});

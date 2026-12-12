@@ -13,6 +13,19 @@ export const IRON_D_TS = String.raw`// ---- iron.d.ts --------------------------
 // clicks are undo steps too.
 
 declare const iron: {
+  help(): string;
+  capabilities(): string[]; // documented SDK symbols, not hardware/backend support
+  search(topic: string): string[];
+  describe(name: string): string;
+  examples(topic?: string): string[];
+  view(id?: string | null, options?: { depth?: number; limit?: number; derived?: boolean; bounds?: boolean; maxRefs?: number; maxModels?: number; sceneLimit?: number; maxValue?: number }): Promise<{ text: string; version: number; truncated: boolean; refs: any[] }>; // read-only outline; edit with tx by id
+  explain(id: string, options?: { maxBindings?: number; maxInputs?: number; maxValue?: number }): Promise<Explanation>; // where a picked mesh/scene item/node comes from and what to edit
+  layoutIssues(): Promise<Record<string, unknown> | null>;
+  scene3d(comp: string): Promise<MeshInfo[]>; // evaluated meshes, not camera visibility
+  project(view: CameraView, point: Vec3): Promise<Vec3>; // [x,y,positive axial depth], top-left origin
+  unproject(view: CameraView, pixel: [number, number], depth: number): Promise<Vec3>;
+  pick(view: CameraView, pixel: [number, number]): Promise<MeshHit[]>; // geometric hits, not raster visibility
+  raycast(comp: string, origin: Vec3, direction: Vec3): Promise<(MeshInfo & { distance: number; point: Vec3; triangle: number })[]>; // nearest triangle per mesh, sorted, two-sided
   index(): Promise<Index>;                    // the outline (also the iron_index tool)
   library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts…
     list(): Promise<{ name: string; title: string; about: string }[]>;
@@ -33,6 +46,15 @@ declare const iron: {
   log(...a: unknown[]): void;                 // console.log works too
 };
 
+type Vec3 = [number, number, number];
+interface CameraView { comp: string; camera: string; viewport: [number, number] } // authored camera id, viewport width and height in CSS px
+interface MeshInfo { id: string; parent: string | null; asset: string; world: number[]; min: Vec3; max: Vec3 } // world: X,Y,Z axes then translation; world-space box
+interface MeshHit extends MeshInfo { distance: number; point: Vec3; triangle: number }
+interface Explanation { // kind scene-item: owner is the code model, item.key its stable key; edit the model, not the derived copy
+  id: string; kind: 'scene-item' | 'code-model' | 'part' | 'node' | 'missing'; owner: { id: string; type: string; name: string; def?: string } | null;
+  item?: { id: string; group: string; key: string; kind?: string; present: boolean }; model?: { id: string; status?: unknown; sourceLines: number; keyLines: { line: number; text: string }[] };
+  bindings: { leaf: string; formula: string; value: string }[]; inputs: { name: string; id: string; type: string; value?: string; edit: string }[]; edit: string[];
+}
 interface ReadOptions {
   depth?: number;                             // levels below the scope (all by default)
   leaves?: boolean | string[];                // written leaves: all, or 'facet' / 'facet.field' names ('-x' leaves one out)
@@ -48,6 +70,7 @@ interface TreeNode {
 }
 
 interface Index {
+  version: number;
   compositions: { id: string; name: string; dims: '2d' | '3d'; children: number }[];
   clocks: { id: string; name: string; seconds: number }[];
   params: { id: string; name: string; value: unknown }[];
@@ -125,11 +148,13 @@ interface Tx {
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data). */
   createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
   setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }): void;
+  editModel(id: string, old: string, replacement: string): void; // unique literal match at commit, sequential edits; don't mix with source replacement
   setParam(id: NodeRef, value: number | string | boolean): void;   // a param, or a placed std:slider's level
-  setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries ({} clears)
+  setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries as a constant record (any safe item key, drags keep committing; {} clears)
   /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content on a
    *  plain background, lit; view picks the camera the person orbits from (default 'iso'). */
-  embed(parent: NodeRef, source: NodeRef, o?: BoxOpts & { view?: 'iso' | 'front' | 'side' | 'top' }): Ref;
+  embed(parent: NodeRef, source: NodeRef, o?: BoxOpts & { view?: 'iso' | 'front' | 'side' | 'top'; camera?: NodeRef }): Ref;
+  camera(parent: NodeRef, options: { name: string; position: Vec3; rotation?: Vec3; fov?: number; aspect?: number }): Ref; // 3D, looks down -Z, Euler XYZ and vertical fov in radians; pass to embed instead of view
   // Primitives (rect, ellipse, path, text, group…) using CSS/SVG props: x, y, width, height, fill, stroke,
   // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,
   // gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
@@ -137,10 +162,16 @@ interface Tx {
   set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
   reparent(id: NodeRef, parent: NodeRef): void;
+  plan(): Promise<{ ok: boolean; version: number; verbs?: string[]; operations?: number; errors?: unknown[] }>; // plan only, no mutation or execution; pass version to commit to reject intervening edits
+  /** Look before you commit: this tx applied to a throwaway copy of the document (as of version), code models run,
+   *  and a picture of a 2D or 3D composition or camera (id, name, or a Ref this tx makes). The document, the person's undo
+   *  and this tx are unchanged: commit it (with version to reject intervening edits) or change it and preview again.
+   *  iron_run attaches the image. Width and height set the 2D layout report viewport, not the PNG dimensions. */
+  preview(o: { composition: NodeRef; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; image?: { name: string; mediaType: string; data: string }; errors?: string[]; layout?: unknown }>;
   /** Applies everything atomically. Code models touched are run once and reported (status, error, sceneItems, dataKeys).
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
    *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
-  commit(label?: string): Promise<{ ok: boolean; errors?: string[]; codeModels?: { id: string; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; errors?: string[]; codeModels?: { id: string; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;
@@ -182,8 +213,10 @@ type SceneItem =
       // a grid drawn as one image: a lattice, a heatmap; values row by row, coloured by palette (spread lo–hi) or colormap,
       // NaN clear; up to 4096 cells a side and 64 rasters, apart from the 5000 items. Never one rect per cell.
   | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // children keep their own keys
-  | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number];
-      rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean } & Interactive
+  | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane' | 'torus' | 'indexed'; pos: [number, number, number];
+      geometry?: { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number> };
+      rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean;
+      roughness?: number; metallic?: number } & Interactive  // 0..1 each (default matte 0.7 / glass 0.06, metallic 0); not with unlit
       // glass: smooth and see-through (a lens, a prism); color tints it;
       // unit primitives (box 1×1×1, cylinder axis y, diameter 1, height 1) scaled by scale; rot in radians; y up
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
@@ -194,9 +227,10 @@ interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
   inert?: boolean;                  // the person can select any item and Delete it; true lets presses through a shape to what is under it.
                                     // A draggable item takes the press from fixed items drawn over it.
-  drag?: { action: string }         // a stroke (painting): action(args, inputs, state) gets args { phase: 'move' (the new
-                                    // points [x, y][] as the pointer moves) | 'end' (all of them), points, shift, alt, meta };
-                                    // the end's set is one undo step
+  drag?: { action: string }         // 2D stroke: action(args, inputs, state) gets key (original item key), start, current,
+                                    // delta = current - start (all [x,y] in composition px), shift, alt, meta, phase and points.
+                                    // 'move': new points only. 'end' and 'cancel': entire path. Clear temporary state on both.
+                                    // Only 'end' writes set, as one undo step. Escape cancels; JS state is not automatically undone.
     | {                             // a native drag: live preview, snaps, one undo step on release
     axis?: 'x' | 'y' | 'xy';
     drives: DragTarget | { x: DragTarget; y: DragTarget };  // what the drag writes
@@ -260,9 +294,9 @@ tx.place('std:legend', result, { inputs: { entries: [{ label: 'dots', color: C.d
 
 // ---- IDIOM 3: change a model: read its source, edit, set (one undo step) ------
 const m = (await iron.index()).codeModels.find(c => c.name === 'dots')!;
-const src: string = (await iron.get(m.id)).source;
+console.log((await iron.get(m.id)).source);
 const tx2 = await iron.tx();
-tx2.setCodeModel(m.id, { source: src.replace("r: 8,", "r: 10,") });
+tx2.editModel(m.id, "r: 8,", "r: 10,");
 console.log(await tx2.commit('bigger dots'));
 
 // ---- IDIOM 4: act on what the person did -------------------------------------
@@ -274,6 +308,29 @@ const tx3 = await iron.tx();
 for (const a of [...d.annotations, ...d.outstanding]) tx3.delete(a.id);
 // …then setCodeModel with a source that leaves out the crossed keys (e.g. a 'removed' param or list in the source)
 await tx3.commit('remove crossed dots');
+
+// ---- IDIOM 5: programmable drag — two rotary handles, one stroke action ----
+const rotary = await iron.tx();
+const panel = rotary.createComposition('Angles', '2d');
+rotary.createCodeModel(panel, { name: 'angles', inputs: {
+  tilt: rotary.createParam(panel, 'tilt', 0), roll: rotary.createParam(panel, 'roll', 0)
+}, source: ${'`'}
+const center = { tilt: 120, roll: 320 };
+defineModel({
+  state: { preview: {} },
+  actions: { turn({ key, current: [px, py], phase }, inputs, state) {
+    const next = { [key]: Math.atan2(py - 120, px - center[key]) };
+    state.preview = phase === 'move' ? next : {};
+    if (phase === 'end') return { set: next };
+  } },
+  run(inputs, ui, state) {
+    const angles = { ...inputs, ...state.preview };
+    return { scene: Object.keys(center).map(key => ui.circle({ key, r: 14, fill: '#1971c2',
+      cx: center[key] + 70 * Math.cos(angles[key]), cy: 120 + 70 * Math.sin(angles[key]), drag: { action: 'turn' } })) };
+  }
+})${'`'} });
+const proposed = await rotary.preview({ composition: panel });
+if (proposed.ok) await rotary.commit('Add rotary handles', proposed.version);
 `;
 
 export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.

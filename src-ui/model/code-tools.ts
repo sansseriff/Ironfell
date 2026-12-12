@@ -12,7 +12,11 @@
  * undo step. Nothing here saves the whole document or writes markup.
  */
 import type { ModelImage } from './images';
+import { discovery } from './discovery';
+import { outline, type OutlineOptions } from './outline';
+import { explain, type ExplainOptions } from './explain';
 import type { DocumentCommand } from '../runtime/protocol.generated';
+import type { PreviewAnswer, PreviewRequest } from '../runtime/preview';
 
 export interface CodeHost {
   /** A document RPC by name, answering JSON. */
@@ -20,6 +24,8 @@ export interface CodeHost {
   /** Read `command` now and again whenever what it reads changes; returns stop. */
   subscribe(command: DocumentCommand, value: (result: any) => void): () => void;
   picture(source: string): Promise<ModelImage & { node?: string }>;
+  /** Intents applied to a throwaway copy of the document, and a picture (runtime/preview.ts). */
+  preview(request: PreviewRequest): Promise<PreviewAnswer>;
   selection(): string[];
   undo(): void;
 }
@@ -45,6 +51,8 @@ interface ReadOptions { depth?: number; includeDerived?: boolean; includeBounds?
 export class TreeNode {
   constructor(private readonly dto: NodeDto, private readonly all: Map<string, TreeNode>) {}
   get id() { return this.dto.id; }
+  get def() { return this.dto.def ?? null; }
+  get entity() { return this.dto.entity ?? null; }
   get type() { return this.dto.type; }
   get name() { return this.dto.name ?? ''; }
   get page() { return this.dto.page ?? null; }
@@ -91,13 +99,13 @@ export class TreeNode {
 }
 
 /** A read's nodes, linked: the scope (or the document) at the top. */
-export type Tree = TreeNode & { truncated: boolean; total: number; nodes: TreeNode[] };
+export type Tree = TreeNode & { version: number; truncated: boolean; total: number; nodes: TreeNode[] };
 function linked(a: TreeAnswer, root?: string): Tree {
   const all = new Map<string, TreeNode>();
   for (const d of a.nodes) all.set(d.id, new TreeNode(d, all));
   const tops = a.nodes.filter((d) => !d.parent || !all.has(d.parent)).map((d) => d.id);
   const top = (root && all.get(root)) || new TreeNode({ id: '', type: 'document', parent: null, children: tops, childCount: tops.length, derivedCount: 0 }, all);
-  return Object.assign(top, { truncated: a.truncated, total: a.total, nodes: [...all.values()] }) as Tree;
+  return Object.assign(top, { version: a.version, truncated: a.truncated, total: a.total, nodes: [...all.values()] }) as Tree;
 }
 
 /** A live value another node reads: a placed component's output port, a code
@@ -294,11 +302,27 @@ const sceneModel = (n: NodeDto) => {
   return each?.bind ? /^get\((#[^,.]+)(?:\.query\.value)?, 'scene'/.exec(each.bind)?.[1] ?? null : null;
 };
 
+/** A `settled` answer: the newest query request made, and how each code model stands. */
+export type Settled = { done: boolean; seq: number; models: { busy: boolean; published: number | null }[] };
+/** Whether each code model in a `settled` answer has published an answer to its input as of the first
+ *  answer this rule saw: at rest, or, when a clock keeps one busy, an answer to a request made after
+ *  that first ask (`done` never holds while a clock runs). `tx.commit` and `tx.preview` share it. */
+export function caughtUpRule() {
+  let since: number | null = null;
+  return (r: Settled) => { since ??= r.seq; return r.models.every((m) => !m.busy || (m.published ?? 0) > since!); };
+}
+
 export function makeCodeTools(host: CodeHost) {
   let baseline: number | null = null;
   /** Marks reported by an earlier `humanDelta`, by id, until they are deleted (`outstanding`). */
   const reported = new Map<string, any>();
   let logs: string[] = [];
+  /** Pictures previews took during this run: sent as images, not as base64 in the text. */
+  let images: ModelImage[] = [];
+  const shown = (_: string, v: unknown) => {
+    const i = images.indexOf(v as ModelImage);
+    return i < 0 ? v : `[${(v as ModelImage).name}: image ${i + 1}, attached]`;
+  };
 
   const json = (q: object) => JSON.stringify(q);
   const failed = (r: any) => r && typeof r === 'object' && !Array.isArray(r) && r.ok === false;
@@ -813,7 +837,7 @@ export function makeCodeTools(host: CodeHost) {
       this.create(parent, 'code_model', m, { name: o.name, model: 'code:js', debounce: 0, source: o.source, initial: bind('record(scene: list())'), input: this.inputs(o.inputs ?? {}) });
       const item = `${s.alias}.repeat.item`, f = (field: string) => bind(`${item}.${field}`);
       const template: Intent[] = this.dimsOf(parent) === '3d'
-        ? [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.look': f('look'), 'transform3d.pos': f('p3'), 'transform3d.rot': f('r3'), 'transform3d.scale': f('s3'), 'fill.color': f('fill') } }]
+        ? [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.geometry': f('geometry'), 'mesh.look': f('look'), 'mesh.roughness': f('rough'), 'mesh.metallic': f('metal'), 'transform3d.pos': f('p3'), 'transform3d.rot': f('r3'), 'transform3d.scale': f('s3'), 'fill.color': f('fill') } }]
         : scene2dChildren(s.alias);
       // Presses go through the group to the item under them; x/y gives it Transform2d so stacks/grids place it.
       this.create(parent, 'group', s, { name: `${o.name} scene`, x: 0, y: 0, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, template);
@@ -844,18 +868,35 @@ export function makeCodeTools(host: CodeHost) {
       this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs) } : {}) } });
       this.models.push(id);
     }
+    editModel(id: string, old: string, replacement: string) {
+      this.begin(`editModel ${id}`);
+      this.push({ op: 'editModel', id, old, new: replacement });
+      this.models.push(id);
+    }
     setParam(id: NodeRef, value: number | string | boolean) {
       this.begin(`setParam ${id}`);
       const ty = this.typeOf(id);
       this.push({ op: 'set', id: this.id(id), props: { [ty === 'slider' ? 'slider.value' : ty === 'use' ? 'level' : 'let.value']: value } });
     }
-    /** Replace an overrides record's entries (`{}` clears it). */
+    /** Replace an overrides record's entries as a constant record (`{}` clears it). */
     setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>) {
       this.begin(`setOverrides ${id}`);
-      const keys = Object.keys(entries);
-      if (keys.some((k) => !/^[A-Za-z_]\w*$/.test(k))) throw new Error('override keys must be identifiers to be set from a script; drag-written keys are kept as they are');
-      const value = keys.length ? bind(`record(${keys.map((k) => `${k}: record(${Object.entries(entries[k]).map(([f, v]) => `${f}: ${Number(v)}`).join(', ')})`).join(', ')})`) : '{}';
-      this.push({ op: 'set', id: this.id(id), props: { value } });
+      const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+      const checkKey = (k: string, what: string) => { if (!k || k.length > 1024 || /[\x00-\x1f\x7f]/.test(k) || k === '__proto__' || k === 'prototype' || k === 'constructor') throw new Error(`setOverrides: invalid ${what} ${JSON.stringify(k)}`); };
+      if (!isPlain(entries)) throw new Error('setOverrides: entries must be an object');
+      const clean: Record<string, Record<string, number>> = Object.create(null);
+      for (const [k, raw] of Object.entries(entries)) {
+        checkKey(k, 'item key');
+        if (!isPlain(raw)) throw new Error(`setOverrides: entry ${JSON.stringify(k)} must be an object of numeric fields`);
+        const fields: Record<string, number> = Object.create(null);
+        for (const [f, v] of Object.entries(raw)) {
+          checkKey(f, 'field name');
+          if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`setOverrides: ${JSON.stringify(k)}.${JSON.stringify(f)} must be a finite number`);
+          fields[f] = v === 0 ? 0 : v;
+        }
+        clean[k] = fields;
+      }
+      this.push({ op: 'set', id: this.id(id), props: { 'let.value': { record: clean } } });
     }
     createNode(parent: NodeRef, type: string, props: Record<string, unknown> = {}) {
       this.begin(`createNode ${type}`);
@@ -870,9 +911,17 @@ export function makeCodeTools(host: CodeHost) {
     }
     delete(id: NodeRef) { this.begin(`delete ${id}`); this.push({ op: 'delete', id: this.id(id) }); }
     reparent(id: NodeRef, parent: NodeRef) { this.begin(`reparent ${id}`); this.push({ op: 'reparent', id: this.id(id), in: this.id(parent) }); }
-    /** Show a 3D composition inside a 2D one, at x, y, width × height (480 × 360 unless given),
-     *  framing its content, from a camera preset (the person orbits from there). */
-    embed(parent: NodeRef, source: NodeRef, o: BoxOpts & { view?: keyof typeof VIEWS } = {}) {
+    camera(parent: NodeRef, options: { name: string; position: number[]; rotation?: number[]; fov?: number; aspect?: number }) {
+      const { name, position, rotation = [0, 0, 0], fov = 0.8, aspect = 1.5 } = options;
+      if (![position, rotation].every(vector => vector.length === 3 && vector.every(Number.isFinite)) ||
+          !(fov > 0 && fov < Math.PI && aspect > 0 && Number.isFinite(aspect))) throw new Error('camera: expected finite XYZ, 0 < fov < π and positive aspect');
+      this.begin(`camera ${name}`);
+      const camera = this.ref('camera');
+      this.create(parent, 'camera', camera, { name, 'transform3d.pos': position, 'transform3d.rot': rotation, 'camera.fov': fov, 'camera.aspect': aspect });
+      return camera;
+    }
+    embed(parent: NodeRef, source: NodeRef, o: BoxOpts & { view?: keyof typeof VIEWS; camera?: NodeRef } = {}) {
+      if (o.camera && o.view) throw new Error('embed: choose a camera or an orbit preset, not both');
       const opts = normKeys(o as Record<string, unknown>);
       checkRemoved('embed', opts, [['w', 'width'], ['h', 'height'], ['fill', 'flexGrow']]);
       this.begin('embed');
@@ -880,7 +929,8 @@ export function makeCodeTools(host: CodeHost) {
       const [yaw, pitch] = VIEWS[(opts.view as keyof typeof VIEWS | undefined) ?? 'iso'];
       this.create(parent, 'embed', r, {
         name: opts.name ?? 'view', source: this.id(source), x: opts.x ?? 0, y: opts.y ?? 0,
-        w: opts.width ?? 480, h: opts.height ?? 360, 'orbit.yaw': yaw, 'orbit.pitch': pitch,
+        w: opts.width ?? 480, h: opts.height ?? 360,
+        ...(o.camera ? { 'embed_camera.camera': this.id(o.camera) } : { 'orbit.yaw': yaw, 'orbit.pitch': pitch }),
         ...layoutItemProps(opts, this.layoutOf(parent)),
       });
       return r;
@@ -908,20 +958,34 @@ export function makeCodeTools(host: CodeHost) {
       return r;
     }
 
-    async commit(label = 'agent script') {
+    async plan() {
+      return host.call('tx_apply', [json({ planIntents: this.intents })]);
+    }
+    /** `tx_apply`'s errors, each named by the call that wrote its intent. */
+    private say(errors: { op?: number | null; message: string }[]) {
+      const say = (m: string) => m.replace(/\$n(\d+)/g, 'the node made by call #$1');
+      return [...new Set(errors.map((e) => say(e.op === null || e.op === undefined ? e.message : `${this.calls[e.op] ?? `intent ${e.op}`}: ${e.message}`)))];
+    }
+    /** This transaction applied to a throwaway copy of the document, and a picture of one 2D
+     *  composition. The live document, its undo and this transaction (refs, intents) stay as they are. */
+    async preview(o: { composition: NodeRef; width?: number; height?: number }) {
+      if (!o?.composition) throw new Error('preview: pass { composition }, a composition id, name or Ref');
+      const r = await host.preview({ intents: JSON.stringify(this.intents), composition: o.composition.toString(), width: o.width, height: o.height });
+      if (!r.ok) return { ok: false, version: r.version, errors: this.say(r.errors ?? [{ message: 'preview failed' }]) };
+      if (r.image) images.push(r.image);
+      return { ok: true, version: r.version, image: r.image, ...(r.layout ? { layout: r.layout } : {}) };
+    }
+    async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };
-      const r = await host.call('tx_apply', [json({ label, intents: this.intents })]);
-      if (!r.ok) {
-        const say = (m: string) => m.replace(/\$n(\d+)/g, 'the node made by call #$1');
-        const errors = (r.errors ?? [{ message: r.error ?? 'rejected' }]).map((e: { op?: number | null; message: string }) =>
-          say(e.op === null || e.op === undefined ? e.message : `${this.calls[e.op] ?? `intent ${e.op}`}: ${e.message}`));
-        return { ok: false, errors: [...new Set(errors)], version: r.version };
-      }
+      const r = await host.call('tx_apply', [json({ label, intents: this.intents, expectVersion })]);
+      if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
+      // The models it wrote, and the nodes it set: `settled` reads those as the code models they reach.
+      const written = this.intents.flatMap((i) => (i.op === 'set' && typeof i.id === 'string' ? [i.id] : []));
       this.intents = [];
       this.calls = [];
-      const models = await settle(this.models.map((m) => m.toString()).filter((m) => m.startsWith('#')));
+      const models = await settle([...new Set([...this.models.map((m) => m.toString()), ...written])].filter((m) => m.startsWith('#')));
       const layout = await layoutReport();
       return { ok: true, version: r.version, codeModels: models, ...(layout ? { layout } : {}) };
     }
@@ -944,22 +1008,23 @@ export function makeCodeTools(host: CodeHost) {
   const formulas = (props: Record<string, unknown>) => Object.fromEntries(Object.entries(props).map(([k, v]) =>
     [k, v instanceof Out ? bind(v.formula) : v instanceof Ref ? (v.id ?? bind(`${v.alias}.node`)) : v && typeof v === 'object' && 'formula' in (v as object) ? bind((v as { formula: string }).formula) : v]));
 
-  /** Wait until code models have answered their newest input (`settled`, asked
-   *  again as their leaves change), then say how each stands. */
-  async function settle(models: string[], timeoutMs = 10_000) {
-    if (!models.length) return [];
-    const result = await new Promise<{ done: boolean; models: any[] }>((resolve) => {
-      let last: { done: boolean; models: any[] } | null = null;
+  /** Wait until the code models `nodes` stand for (`settled`, asked again as their leaves change) have
+   *  caught up (`caughtUpRule`). Then say how each stands. */
+  async function settle(nodes: string[], timeoutMs = 10_000) {
+    if (!nodes.length) return [];
+    const caughtUp = caughtUpRule();
+    const result = await new Promise<Settled>((resolve) => {
+      let last: Settled | null = null;
       let stop: (() => void) | null = null;
-      const finish = (r: { done: boolean; models: any[] } | null) => {
+      const finish = (r: Settled | null) => {
         clearTimeout(timer);
         stop?.();
-        if (r) resolve(r); else rpc<{ done: boolean; models: any[] }>('settled', [models]).then(resolve);
+        if (r) resolve(r); else rpc<Settled>('settled', [nodes]).then(resolve);
       };
       const timer = setTimeout(() => finish(last), timeoutMs);
-      stop = host.subscribe({ op: 'settled', nodes: models }, (r) => { last = r; if (r?.done) finish(r); });
+      stop = host.subscribe({ op: 'settled', nodes }, (r) => { last = r; if (r && !failed(r) && caughtUp(r)) finish(r); });
     });
-    return result.models;
+    return result.models.map(({ busy: _, published: __, ...m }) => m);
   }
 
   /** The node types, library root, and existing definitions' port metadata the transaction needs. */
@@ -998,39 +1063,46 @@ export function makeCodeTools(host: CodeHost) {
     return { types: out, libraryId: libs.nodes[0]?.id ?? null, defs: defMap };
   }
 
+  type CameraView = { comp: string; camera: string; viewport: [number, number] };
+  const cameraQuery = ({ comp, camera, viewport }: CameraView, operation: object) =>
+    rpc('spatial_query', [json({ in: comp, scene3d: true, camera, viewport, ...operation })]);
   const iron = {
+    ...discovery,
+    view: (id: string | null = null, options?: OutlineOptions) => outline({ tree, get, sceneItems }, id, options),
+    explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
+    layoutIssues: layoutReport,
+    project: (view: CameraView, point: number[]) => cameraQuery(view, { project: point }),
+    unproject: (view: CameraView, pixel: number[], depth: number) => cameraQuery(view, { pixel, depth }),
+    pick: (view: CameraView, pixel: number[]) => cameraQuery(view, { pixel }),
+    scene3d: (comp: string) => rpc('spatial_query', [json({ in: comp, scene3d: true })]),
+    raycast: (comp: string, origin: number[], direction: number[]) => rpc('spatial_query', [json({ in: comp, scene3d: true, ray: { origin, direction } })]),
     index, get, query, humanDelta,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
     /** The scene items of the code models, with bounds (composition px). */
     sceneItems,
     async tx() { const m = await txMeta(); return new Tx(m.types, m.libraryId, m.defs); },
-    log: (...a: unknown[]) => { logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, null, 1))).join(' ')); },
+    log: (...a: unknown[]) => { logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
     undo: () => host.undo(),
   };
 
   /** Run an agent script: `iron` and `console` in scope, top-level await allowed. */
   async function run(script: string) {
     logs = [];
+    images = [];
     const console = { log: iron.log, info: iron.log, warn: iron.log, error: iron.log };
+    const pictures = () => (images.length ? { images } : {});
     try {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
       const value = await new AsyncFunction('iron', 'console', script)(iron, console);
-      return { ok: true, logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+      return { ok: true, logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value, shown)), ...pictures() };
     } catch (e) {
-      return { ok: false, logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
+      return { ok: false, logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ...pictures() };
     }
   }
 
-  /** A content picture of a 2D composition, and whether it shows 3D (embeds of a
-   *  3D composition draw blank in it: the caller adds a picture of the live view). */
-  async function capture(source: string) {
-    const comps = (await readFind({ type: 'composition', leaves: ['composition.dims'] })).nodes;
-    const comp = comps.find((c) => c.id === source || c.name === source);
-    const is3d = comp?.leaves?.['composition.dims']?.resolved === '3d';
-    const shows3d = !!comp && (await readFind({ in: comp.id, type: 'embed', limit: 1 })).total > 0;
-    const image = is3d ? null : await host.picture(source);
-    return { image, is3d, shows3d };
-  }
+  /** A content picture of a 2D or 3D composition (by name or `#id`, with any 3D
+   *  embeds drawn) or of a 3D composition through a camera node (`#id`). */
+  const capture = (source: string) => host.picture(source);
 
   return { index, run, capture, humanDelta, mark, get, query, sceneItems, tree, find, library };
 }

@@ -24,7 +24,7 @@
 import { parse } from "svelte/compiler";
 import ts from "typescript";
 import { STD_TAGS } from "../e3/lower-shared";
-import { normalizeModelSource, pascalCase, type VfsSnapshot } from "./project";
+import { DIFFER_NAMES, normalizeModelSource, pascalCase, type VfsSnapshot } from "./project";
 
 export type AttrVal =
   | { kind: "lit"; value: unknown }
@@ -130,11 +130,12 @@ function objExpr(entries: [string, string][]): string {
 }
 
 function identOf(node: ParsedNode, fallback: string): string {
+  const ok = (v: string) => /^[A-Za-z_$][\w$]*$/.test(v) && !DIFFER_NAMES.has(v); // never shadow the script's own locals
   const r = node.attrs.ref ?? node.attrs.var;
-  if (r?.kind === "lit" && typeof r.value === "string" && /^[A-Za-z_$][\w$]*$/.test(r.value)) return r.value;
-  if (r?.kind === "expr" && /^[A-Za-z_$][\w$]*$/.test(r.code.trim())) return r.code.trim();
+  if (r?.kind === "lit" && typeof r.value === "string" && ok(r.value)) return r.value;
+  if (r?.kind === "expr" && ok(r.code.trim())) return r.code.trim();
   const n = node.attrs.name;
-  if (n?.kind === "lit" && typeof n.value === "string" && /^[A-Za-z_$][\w$]*$/.test(n.value)) return n.value;
+  if (n?.kind === "lit" && typeof n.value === "string" && ok(n.value)) return n.value;
   return fallback;
 }
 

@@ -23,12 +23,16 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, appen
 import { join, resolve } from "node:path";
 import { PageHost } from "./code-bench/page-host";
 import { codePrompt } from "../../../src-ui/model/code-prompt";
-import { TASKS, type Step } from "./code-bench/tasks";
+import { TASKS as standardTasks, type Step } from "./code-bench/tasks";
+import { CREATIVE_TASKS } from "./code-bench/creative/tasks";
+import { creativeHumanStep } from "./code-bench/creative/human";
 import { humanStep, type Check } from "./code-bench/human";
 
 const arg = (k: string, d = "") => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = resolve(import.meta.dir, "../../..");
 const TASK = arg("--task", "task1");
+const TASKS = { ...standardTasks, ...CREATIVE_TASKS };
+if (!Object.hasOwn(TASKS, TASK)) throw new Error(`Unknown task: ${TASK}`);
 const ARMS = arg("--arms", "a,b").split(",") as ("a" | "b")[];
 const MODEL = arg("--model", "claude-opus-5-5");
 const EFFORT = arg("--effort", "high");
@@ -189,7 +193,7 @@ async function record(arm: "a" | "b", turn: number) {
     writeFileSync(join(dir, `turn-${turn}.json`), saved);
     writeFileSync(join(dir, "latest.json"), saved);
     writeFileSync(join(dir, `turn-${turn}-index.json`), JSON.stringify(await h.eval(`return await __iron.code.index()`), null, 1));
-    const cap = await h.eval(`const c = await __iron.code.capture('main'); return c.image?.data ?? null`).catch(() => null) as string | null;
+    const cap = await h.eval(`return (await __iron.code.capture('main')).data`).catch(() => null) as string | null;
     if (cap) writeFileSync(join(dir, `turn-${turn}-capture.png`), Buffer.from(cap, "base64"));
   }
 }
@@ -213,7 +217,8 @@ async function main() {
       }));
     } else {
       for (const arm of ARMS) {
-        const checks = await humanStep(step.id, arm, hosts[arm]!, join(OUT, `arm-${arm}`), state.arms[arm]);
+        const perform = Object.hasOwn(CREATIVE_TASKS, TASK) ? creativeHumanStep : humanStep;
+        const checks = await perform(step.id, arm, hosts[arm]!, join(OUT, `arm-${arm}`), state.arms[arm]);
         state.arms[arm].checks.push(...checks);
         for (const c of checks) console.log(`  arm ${arm} ${c.pass ? "PASS" : c.pass === null ? "N/A " : "FAIL"} ${c.name}: ${c.detail}`);
         if (arm === "b") writeFileSync(join(OUT, "arm-b", "latest.json"), await hosts.b!.eval(`return await __iron.save()`) as string);

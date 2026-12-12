@@ -1,0 +1,12 @@
+[package]
+name = "iron_sync"
+version = "0.1.0"
+edition = "2024"
+description = "The multiplayer sync protocol's wire messages, and a client's tracking of one connection's sequence."
+
+[dependencies]
+iron_document = { path = "../iron_document" }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

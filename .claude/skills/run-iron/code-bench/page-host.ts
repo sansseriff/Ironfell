@@ -74,7 +74,7 @@ export class PageHost {
     this.studyPanel = '[data-panel-id="viewer"]';
     await this.page.addStyleTag({ content: `[role="toolbar"][aria-label="Tools"], .settings.canvas-ui { display: none !important; }` });
     const rect = () => this.page.evaluate(() => { const r = document.querySelector('[data-panel-id="viewer"]')!.getBoundingClientRect(); return [r.width, r.height]; });
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 9; i++) {
       const [vw, vh] = await rect();
       if (Math.abs(vw - w) <= 2 && Math.abs(vh - h) <= 2) return; // panels split by ratio round to a pixel or two
       const s = this.page.viewportSize()!;

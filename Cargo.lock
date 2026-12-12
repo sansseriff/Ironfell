@@ -4377,6 +4377,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "iron_sync"
+version = "0.1.0"
+dependencies = [
+ "iron_document",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "iron_text"
 version = "0.1.0"
 dependencies = [

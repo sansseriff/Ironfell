@@ -1486,6 +1486,32 @@ impl Reactive {
         self.dependents.get(&leaf).map(|d| d.iter().copied().collect()).unwrap_or_default()
     }
 
+    /// The code models whose input reads `from`, directly or through
+    /// bindings, engine computations and other code models' answers, needed
+    /// or resting (the SDK's `settled`, after a commit's writes). At most
+    /// `limit` cells are visited.
+    pub(crate) fn code_models_reading(&self, from: impl IntoIterator<Item = Leaf>, limit: usize) -> BTreeSet<NodeId> {
+        let input = |l: &Leaf| l.path.facet == FacetKind::Query && l.path.field == "input";
+        let mut seen: BTreeSet<CellId> = from.into_iter().map(CellId::Leaf).collect();
+        let mut stack: Vec<CellId> = seen.iter().copied().collect();
+        let mut models = BTreeSet::new();
+        while let Some(c) = stack.pop() {
+            if seen.len() >= limit {
+                break;
+            }
+            let mut next: Vec<CellId> = self.readers_of(c).collect();
+            if let CellId::Leaf(l) = c
+                && input(&l)
+                && models.insert(l.node)
+            {
+                // Its answer feeds the models reading it (`BL-4`).
+                next.extend(crate::query::OUTPUTS.map(|field| CellId::Leaf(Leaf { node: l.node, path: crate::facet::LeafPath { facet: FacetKind::Query, field } })));
+            }
+            stack.extend(next.into_iter().filter(|d| seen.insert(*d)));
+        }
+        models
+    }
+
     /// The producers asking for `leaf` that do not drive it.
     pub(crate) fn waiting_on(&self, leaf: Leaf) -> Vec<ProducerId> {
         self.waiting.get(&leaf).map(|w| w.keys().copied().collect()).unwrap_or_default()

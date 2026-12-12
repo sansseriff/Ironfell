@@ -1586,6 +1586,9 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
     let (Some(store), Some(scene)) = (world.get_resource::<crate::document_bridge::DocumentStore>(), world.get_resource::<crate::document_bridge::SpatialScene>()) else {
         return err_json("document bridge not installed");
     };
+    if q.get("scene3d").is_some() {
+        return inspect_meshes(world, &store.0, comp, &q).unwrap_or_else(err_json);
+    }
     let roots: Vec<_> = store.0.tree().children(comp).iter().copied().collect();
     if let Some(view) = nums("report").filter(|v| v.len() == 2) {
         return layout_report(&store.0, scene, &roots, kurbo::Rect::new(0.0, 0.0, view[0], view[1])).to_string();
@@ -1611,6 +1614,194 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
         .map(|(h, b)| serde_json::json!({"id": h.to_string(), "bounds": [b.x0, b.y0, b.x1, b.y1]}))
         .collect();
     serde_json::Value::Array(hits).to_string()
+}
+
+fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_document::NodeId, query: &serde_json::Value) -> Result<String, String> {
+    use iron_document::composition::{dims, Dims};
+    use serde_json::json;
+    let doc = store.tree();
+    if comp.is_session() || dims(doc, comp) != Some(Dims::Three) {
+        return Err("expected a 3D composition id".into());
+    }
+    let assets = world.get_resource::<crate::document_bridge::MeshAssets>().ok_or("mesh resources unavailable")?;
+    let meshes = world.get_resource::<Assets<Mesh>>().ok_or("mesh data unavailable")?;
+    let ray = if let Some(camera) = query.get("camera") {
+        let camera = camera.as_str().and_then(|value| value.parse::<iron_document::NodeId>().ok())
+            .filter(|&node| !node.is_session() && doc.live(node).is_some_and(|entry| entry.ty.name() == "camera")
+                && iron_document::composition::composition_of(doc, node) == Some(comp)).ok_or("expected a camera in this composition")?;
+        let [width, height] = serde_json::from_value::<[f32; 2]>(query["viewport"].clone()).map_err(|_| "expected [width,height]")?;
+        let fov = store.resolved(camera, "camera.fov".parse().unwrap()).and_then(|value| value.as_f64()).unwrap_or(0.8) as f32;
+        if ![width, height, fov].iter().all(|value| value.is_finite() && *value > 0.0) || fov >= std::f32::consts::PI { return Err("invalid viewport or vertical field of view".into()); }
+        let cols = store.world_affine3(camera).to_cols().map(|value| value as f32);
+        let pose = GlobalTransform::from(bevy::math::Affine3A::from_cols_array(&cols)).compute_transform();
+        let focal = height * 0.5 / (fov * 0.5).tan();
+        if let Some(point) = query.get("project") {
+            let target = serde_json::from_value::<[f32; 3]>(point.clone()).map_err(|_| "expected world [x,y,z]")?;
+            let local = pose.rotation.inverse() * (Vec3::from_array(target) - pose.translation);
+            if !local.is_finite() || local.z >= 0.0 { return Err("point is not in front of camera".into()); }
+            return Ok(json!([width * 0.5 - focal * local.x / local.z, height * 0.5 + focal * local.y / local.z, -local.z]).to_string());
+        }
+        let [left, top] = serde_json::from_value::<[f32; 2]>(query["pixel"].clone()).map_err(|_| "expected pixel [x,y]")?;
+        let local = Vec3::new((left - width * 0.5) / focal, (height * 0.5 - top) / focal, -1.0);
+        let direction = pose.rotation * local;
+        if !direction.is_finite() { return Err("invalid camera ray".into()); }
+        if let Some(depth) = query.get("depth") {
+            let depth = depth.as_f64().ok_or("expected positive camera depth")? as f32;
+            if !depth.is_finite() || depth <= 0.0 { return Err("expected positive camera depth".into()); }
+            return Ok(json!((pose.translation + direction * depth).to_array()).to_string());
+        }
+        Some((pose.translation, direction.try_normalize().ok_or("invalid camera ray")?))
+    } else if let Some(input) = query.get("ray") {
+        let vector = |key: &str| serde_json::from_value::<[f32; 3]>(input[key].clone()).ok().map(Vec3::from_array)
+            .filter(|value| value.is_finite()).ok_or_else(|| format!("ray {key} must be three finite numbers"));
+        Some((vector("origin")?, vector("direction")?.try_normalize().ok_or("invalid ray direction")?))
+    } else { None };
+    let mut rows = Vec::new();
+    for id in doc.descendants(comp) {
+        if id.is_session() || !doc.live(id).is_some_and(|node| node.ty.name() == "mesh") || iron_document::expand::in_repeat_template(doc, id) { continue; }
+        let asset = store.resolved(id, "mesh.asset".parse().unwrap()).and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_else(|| "torus".into());
+        let cols = store.world_affine3(id).to_cols().map(|value| value as f32);
+        let pose = bevy::math::Affine3A::from_cols_array(&cols);
+        let indexed = if asset == "indexed" {
+            Some(crate::document_bridge::indexed_geometry(store, id).ok_or_else(|| format!("invalid indexed geometry: {id}"))?)
+        } else { None };
+        let (half, center) = match &indexed {
+            Some(geometry) => (geometry.bounds.half_size, pose.transform_point3(geometry.center)),
+            None => (assets.bounds(&asset).half_size, Vec3::from(pose.translation)),
+        };
+        let extent = pose.matrix3.x_axis.abs() * half.x + pose.matrix3.y_axis.abs() * half.y + pose.matrix3.z_axis.abs() * half.z;
+        let mut row = json!({"id":id.to_string(), "parent":doc.parent_of(id).map(|parent| parent.to_string()), "asset":asset, "world":cols,
+            "min":(center - Vec3::from(extent)).to_array(), "max":(center + Vec3::from(extent)).to_array()});
+        if let Some((origin, direction)) = ray {
+            let hit = match &indexed {
+                Some(geometry) => nearest_triangle_hit(origin, direction, pose, geometry.triangles()),
+                None => {
+                    let mesh = meshes.get(&assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone())).ok_or_else(|| format!("mesh unavailable: {id}"))?;
+                    let triangles = mesh.triangles().map_err(|error| format!("{id}: {error:?}"))?;
+                    nearest_triangle_hit(origin, direction, pose, triangles.map(|triangle| triangle.vertices))
+                }
+            };
+            let Some((distance, index)) = hit else { continue };
+            row["distance"] = json!(distance);
+            row["point"] = json!((origin + direction * distance).to_array());
+            row["triangle"] = json!(index);
+        }
+        rows.push(row);
+    }
+    if ray.is_some() { rows.sort_by(|left, right| left["distance"].as_f64().partial_cmp(&right["distance"].as_f64()).unwrap_or(std::cmp::Ordering::Equal)); }
+    Ok(serde_json::Value::Array(rows).to_string())
+}
+
+fn nearest_triangle_hit(origin: Vec3, direction: Vec3, pose: bevy::math::Affine3A, triangles: impl Iterator<Item = [Vec3; 3]>) -> Option<(f32, usize)> {
+    triangles.enumerate().filter_map(|(index, vertices)| {
+        triangle_distance(origin, direction, vertices.map(|vertex| pose.transform_point3(vertex))).map(|distance| (distance, index))
+    }).min_by(|left, right| left.0.total_cmp(&right.0))
+}
+
+#[test]
+fn triangle_hits_are_forward_two_sided_and_bounded() {
+    let face = [Vec3::ZERO, Vec3::X, Vec3::Y];
+    let start = Vec3::new(0.25, 0.25, 2.0);
+    assert_eq!(triangle_distance(start, -Vec3::Z, face), Some(2.0));
+    assert_eq!(triangle_distance(start - Vec3::Z * 4.0, Vec3::Z, face), Some(2.0));
+    assert_eq!(triangle_distance(start, Vec3::Z, face), None);
+    assert_eq!(triangle_distance(start, Vec3::X, face), None);
+    assert_eq!(triangle_distance(start + Vec3::X, -Vec3::Z, face), None);
+    assert_eq!(triangle_distance(start, -Vec3::Z, [Vec3::ZERO; 3]), None);
+}
+
+#[test]
+fn inspect_meshes_uses_validated_indexed_geometry_without_allocating_meshes() {
+    use iron_document::{Actor, Dim, Op, Slot, Store, TransactionInput, Value, edit};
+    use serde_json::{Value as Json, json};
+
+    let mut store = Store::new();
+    let plan = edit::plan_intents(&store, &json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
+        { "op": "create", "type": "mesh", "in": "$c", "id": "$m", "props": {
+            "name": "sheet", "mesh.asset": "indexed", "transform3d.pos": [10.0, 0.0, 0.0]
+        } },
+    ])).unwrap();
+    store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+    let (comp, mesh_id) = (plan.aliases["$c"], plan.aliases["$m"]);
+    let set_geom = |store: &mut Store, geom: Value| {
+        store.apply(TransactionInput {
+            label: "g".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
+            ops: vec![Op::Set { id: mesh_id, path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(geom) }],
+        }).unwrap();
+    };
+    let series = |data: Vec<f64>| Value::series(data, Dim::NONE);
+    // Off-center overlapping triangles at z = 0 (tri 0), z = 1 (tri 1), z = -1 (tri 2).
+    set_geom(&mut store, Value::record("indexed", [
+        ("positions", series(vec![
+            1.0, 0.0,  0.0,  3.0, 0.0,  0.0,  1.0, 2.0,  0.0,
+            1.0, 0.0,  1.0,  3.0, 0.0,  1.0,  1.0, 2.0,  1.0,
+            1.0, 0.0, -1.0,  3.0, 0.0, -1.0,  1.0, 2.0, -1.0,
+        ])),
+        ("indices", series(vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])),
+    ]));
+
+    let mut world = World::new();
+    let mut meshes = Assets::<Mesh>::default();
+    let cube = meshes.add(Cuboid::from_size(Vec3::ONE).mesh());
+    let mesh_count_before = meshes.len();
+    world.insert_resource(meshes);
+    world.insert_resource(crate::document_bridge::MeshAssets {
+        torus: cube.clone(), torus_bounds: Cuboid::from_size(Vec3::ONE),
+        cube: cube.clone(), cylinder: cube.clone(), sphere: cube,
+        material: Handle::default(), gas_material: Handle::default(),
+    });
+
+    // Off-center bounds include local center offset + node translation [10, 0, 0].
+    let listed: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({})).unwrap()).unwrap();
+    assert_eq!(listed[0]["min"], json!([11.0, 0.0, -1.0]));
+    assert_eq!(listed[0]["max"], json!([13.0, 2.0, 1.0]));
+
+    // Nearest triangle index is preserved from both directions without creating Bevy Mesh assets.
+    let front: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "ray": { "origin": [11.5, 0.5, 5.0], "direction": [0.0, 0.0, -1.0] }
+    })).unwrap()).unwrap();
+    assert_eq!(front[0]["triangle"], json!(1));
+    assert_eq!(front[0]["distance"], json!(4.0));
+    assert_eq!(front[0]["point"], json!([11.5, 0.5, 1.0]));
+
+    let back: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "ray": { "origin": [11.5, 0.5, -5.0], "direction": [0.0, 0.0, 1.0] }
+    })).unwrap()).unwrap();
+    assert_eq!(back[0]["triangle"], json!(2));
+    assert_eq!(back[0]["distance"], json!(4.0));
+    assert_eq!(back[0]["point"], json!([11.5, 0.5, -1.0]));
+
+    let miss: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "ray": { "origin": [0.0, 0.0, 5.0], "direction": [0.0, 0.0, -1.0] }
+    })).unwrap()).unwrap();
+    assert_eq!(miss, json!([]));
+    assert_eq!(world.resource::<Assets<Mesh>>().len(), mesh_count_before);
+
+    // Invalid geometry preserves exact error message (including bad optional normals/colors).
+    for invalid in [
+        Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 3.0]))]),
+        Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("normals", series(vec![0.0; 3]))]),
+        Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("colors", series(vec![1.5; 12]))]),
+    ] {
+        set_geom(&mut store, invalid);
+        let err = inspect_meshes(&world, &store, comp, &json!({})).unwrap_err();
+        assert_eq!(err, format!("invalid indexed geometry: {mesh_id}"));
+    }
+}
+
+fn triangle_distance(origin: Vec3, direction: Vec3, [first, second, third]: [Vec3; 3]) -> Option<f32> {
+    let edge = second - first;
+    let other = third - first;
+    let cross = direction.cross(other);
+    let determinant = edge.dot(cross);
+    if determinant.abs() <= f32::EPSILON * edge.length() * other.length() { return None; }
+    let offset = origin - first;
+    let along = offset.dot(cross) / determinant;
+    let normal = offset.cross(edge);
+    let across = direction.dot(normal) / determinant;
+    let distance = other.dot(normal) / determinant;
+    (along >= 0.0 && across >= 0.0 && along + across <= 1.0 && distance >= 0.0 && distance.is_finite()).then_some(distance)
 }
 
 /// What a page's layout gets wrong, from the spatial index (bitter-lesson
@@ -1803,11 +1994,18 @@ pub fn tx_apply(app: &mut WorkerApp, request_json: String) -> String {
     let label = req.get("label").and_then(|l| l.as_str()).unwrap_or("agent script").to_owned();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
     let version = store.0.authored().version().0;
-    let plan = match iron_document::edit::plan_intents(&store.0, req.get("intents").unwrap_or(&serde_json::Value::Null)) {
+    if req.get("expectVersion").is_some_and(|expected| expected.as_u64() != Some(version)) {
+        return serde_json::json!({"ok":false, "version":version, "error":"document changed; reread before committing"}).to_string();
+    }
+    let preview = req.get("planIntents");
+    let plan = match iron_document::edit::plan_intents(&store.0, preview.unwrap_or(&req["intents"])) {
         Ok(p) => p,
         Err(iron_document::edit::Failure::Errors(errors)) => return serde_json::json!({"ok": false, "version": version, "errors": errors}).to_string(),
         Err(f) => return serde_json::json!({"ok": false, "version": version, "errors": [{"op": null, "kind": "question", "message": f.message()}]}).to_string(),
     };
+    if preview.is_some() {
+        return serde_json::json!({"ok":true, "version":version, "verbs":plan.verbs, "operations":plan.ops.len()}).to_string();
+    }
     let input = iron_document::TransactionInput { label, actor: iron_document::Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact };
     let result = match store.0.apply(input) {
         Ok(applied) => serde_json::json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver}),
@@ -1845,9 +2043,6 @@ pub fn library_describe(app: &mut WorkerApp, name: String) -> String {
     }
 }
 
-/// Whether code models have answered their newest input: `{"done", "models":
-/// [{id, status, error?, sceneItems, dataKeys, warnings?}]}`. A host waits by
-/// subscribing to it, so it is asked again as the models' leaves change.
 /// Frames from each code model's input change to its answer's publication,
 /// since the last call (bitter-lesson BL-11's latency test): `{ lags: [[node,
 /// frames]], late }`, `late` the requests made after the tools in a frame.
@@ -1858,6 +2053,12 @@ pub fn query_lags(app: &mut WorkerApp) -> String {
     serde_json::json!({ "lags": lags, "late": late }).to_string()
 }
 
+/// Whether code models have answered their newest input: `{"done", "seq", "models":
+/// [{id, status, busy, published, error?, sceneItems, dataKeys, warnings?}]}`. A host waits by
+/// subscribing to it, so it is asked again as the models' leaves change.
+/// Any other node stands for the code models a write to it reaches. Each
+/// model says whether it is `busy` and the newest request it has `published`
+/// an answer to; `seq` is the newest request made.
 pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
     let raw_ids: Vec<iron_document::NodeId> = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
@@ -1876,8 +2077,12 @@ pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
                         if doc.ty_of(d).is_some_and(|t| t.name() == "code_model") && !ids.contains(&d) { ids.push(d); }
                     }
                 }
-            } else if !ids.contains(&id) {
-                ids.push(id);
+            } else {
+                // A code model (one just made has not run yet), and the code models a write to the node reaches.
+                let own = doc.ty_of(id).is_some_and(|t| t.name() == "code_model").then_some(id);
+                for m in own.into_iter().chain(store.0.code_models_reading(&[id])) {
+                    if !ids.contains(&m) { ids.push(m); }
+                }
             }
         }
     }
@@ -1890,16 +2095,15 @@ pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
         let value = leaf(*id, "query.value");
         let error = leaf(*id, "query.error");
         let st = status.as_str().unwrap_or("");
-        if store.0.query_busy(*id) || st == "pending" || st == "idle" || st.is_empty() {
-            done = false;
-        }
+        let busy = store.0.query_busy(*id) || st == "pending" || st == "idle" || st.is_empty();
+        done &= !busy;
         let data_keys: Vec<String> = value.get("data").and_then(|d| d.as_object()).map(|d| d.keys().cloned().collect()).unwrap_or_default();
-        let mut m = serde_json::json!({"id": n, "status": status, "sceneItems": value.get("scene").and_then(|s| s.as_array()).map_or(0, |s| s.len()), "dataKeys": data_keys});
+        let mut m = serde_json::json!({"id": n, "status": status, "busy": busy, "published": store.0.query_published(*id), "sceneItems": value.get("scene").and_then(|s| s.as_array()).map_or(0, |s| s.len()), "dataKeys": data_keys});
         if error.as_str().is_some_and(|e| !e.is_empty()) { m["error"] = error; }
         if let Some(w) = value.get("warnings").filter(|w| w.as_array().is_some_and(|a| !a.is_empty())) { m["warnings"] = w.clone(); }
         m
     }).collect();
-    serde_json::json!({"done": done, "models": models}).to_string()
+    serde_json::json!({"done": done, "seq": store.0.query_seq(), "models": models}).to_string()
 }
 
 /// The document's version: `{"version": N}` (0 before a store exists).
@@ -3959,7 +4163,9 @@ pub fn workspace_strip(app: &mut WorkerApp) -> String {
     result.to_string()
 }
 
-/// Request/poll a content-only GPU picture. These only mutate session resources.
+/// Request/poll a content-only GPU picture of a 2D or 3D composition (its
+/// name or `#id`), or of a 3D one through a camera node (`#id`). These only
+/// mutate session resources.
 pub fn document_picture(app: &mut WorkerApp, source: String) -> String {
     match crate::document_bridge::capture::start(app.world_mut(), &source) {
         Ok(ticket) => serde_json::json!({"ok": true, "ticket": ticket}),

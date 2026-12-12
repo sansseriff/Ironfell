@@ -11,6 +11,7 @@
  * state into reactive fields through `onChange`.
  */
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
+import { remoteScopes } from './remote_scopes';
 
 export interface ScopeEngine {
   /** A document call, its JSON reply parsed. */
@@ -77,6 +78,8 @@ export class Scopes {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private engine: ScopeEngine, private storage: ScopeStorage, private locks: ScopeLocks | null) {}
+
+  remote(token?: string) { return remoteScopes(this, this.storage, token); }
 
   state(): ScopeState {
     return { current: this.current && { ...this.current }, readOnly: this.readOnly, notice: this.notice, storage: this.storage.kind };

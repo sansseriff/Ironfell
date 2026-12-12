@@ -132,6 +132,10 @@ struct State {
     /// how many layout-changing size updates landed in it (capped at 2).
     size_epoch: u64,
     size_passes: u8,
+    /// The request the newest answer replied to, and that answer once
+    /// published (the SDK's `settled`).
+    answered_seq: u64,
+    published_seq: u64,
 }
 
 #[derive(Clone, Default)]
@@ -239,6 +243,7 @@ impl Queries {
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
                 put(leaf(n, "value"), v);
             }
+            st.published_seq = st.answered_seq;
             if st.lag_open && st.pending.is_none() && st.value.is_some() && st.answers == st.seen {
                 st.lag_open = false;
                 if self.lags.len() == 256 {
@@ -311,6 +316,7 @@ impl Queries {
     pub fn resolve(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
         let Some(st) = self.states.get_mut(&node).filter(|s| s.pending == Some(seq)) else { return false };
         st.pending = None;
+        st.answered_seq = seq;
         self.dirty.insert(node);
         match result {
             Ok(mut v) => {
@@ -353,6 +359,17 @@ impl Queries {
     /// Count requests made by a second pass in a frame.
     pub fn note_late(&mut self, n: usize) {
         self.late += n as u64;
+    }
+
+    /// The newest request made, and the newest request query `n` has
+    /// published an answer to (`None` before it was ever visited). A code
+    /// model fed by a clock is never at rest, but has caught up with a commit
+    /// once it publishes an answer to a request made after it.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+    pub fn published(&self, n: NodeId) -> Option<u64> {
+        self.states.get(&n).map(|s| s.published_seq)
     }
 
     /// Whether any request is unanswered: the host keeps frames coming.

@@ -691,10 +691,15 @@ facets! {
     }
 
     /// Which mesh asset a `mesh` node shows, and how its surface looks:
-    /// matte, or glass (smooth, reflective, see-through; bitter-lesson BL-6).
+    /// matte, glass (smooth, reflective, see-through; bitter-lesson BL-6) or
+    /// unlit. `roughness` and `metallic` (0..1, clamped) tune a lit look's
+    /// surface; NaN keeps the look's own (matte 0.7, glass 0.06; metallic 0).
     Mesh / "mesh" => Mesh {
         asset: Str = Value::Str("torus".to_owned()),
-        look: Enum = Value::Enum("matte".to_owned()) => ["matte", "glass"],
+        geometry: Any = Value::Number(0.0),
+        look: Enum = Value::Enum("matte".to_owned()) => ["matte", "glass", "unlit"],
+        roughness: Number = Value::Number(f64::NAN),
+        metallic: Number = Value::Number(f64::NAN),
     }
 
     /// A `line3`'s points, x, y, z interleaved, in its own space; a NaN

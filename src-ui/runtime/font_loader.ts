@@ -24,7 +24,8 @@ export class FontLoader {
 
   constructor(
     private register: (bytes: Uint8Array) => string,
-    private loaded: (families: string[]) => void,
+    /** After each file settles (`[]` if it failed), and when files are asked for; `pending`: files not yet in. */
+    private loaded: (families: string[], pending: number) => void,
   ) {}
 
   /** Queue `fonts` ahead of anything still waiting: the engine sends the most needed first. */
@@ -33,17 +34,21 @@ export class FontLoader {
     fresh.forEach((f) => this.seen.add(f.file));
     this.queue.unshift(...fresh);
     this.pump();
+    if (fresh.length) this.loaded([], this.queue.length + this.active);
   }
 
   private pump() {
     while (this.active < PARALLEL && this.queue.length > 0) {
       const next = this.queue.shift()!;
       this.active++;
+      let families: string[] = [];
       this.load(next)
+        .then((f) => { families = f; })
         .catch((e) => console.warn(`font ${next.family} (${next.file}) failed to load`, e))
         .finally(() => {
           this.active--;
           this.pump();
+          this.loaded(families, this.queue.length + this.active);
         });
     }
   }
@@ -60,6 +65,6 @@ export class FontLoader {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     const families = this.register(bytes);
-    this.loaded(families ? families.split(", ") : [f.family]);
+    return families ? families.split(", ") : [f.family];
   }
 }

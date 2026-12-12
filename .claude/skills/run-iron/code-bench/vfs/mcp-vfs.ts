@@ -5,7 +5,8 @@
  *
  * Both arms talk to the exact same Iron WASM engine over PageHost and log every call.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
+import { captureTool, runContent, text, type Content } from "../mcp-content";
 import { IronVfs, type VfsMode } from "./vfs-tools";
 
 const arg = (k: string, d = "") => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -37,9 +38,7 @@ const vfs = new IronVfs(MODE, {
   evalPage,
 });
 
-type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 type Tool = { name: string; description: string; inputSchema: object; run: (a: any) => Promise<{ content: Content[]; isError?: boolean }> };
-const text = (v: unknown): Content => ({ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) });
 
 const SHARED_VFS_TOOLS: Tool[] = [
   {
@@ -130,27 +129,7 @@ const SHARED_VFS_TOOLS: Tool[] = [
 ];
 
 const SHARED_IRON_TOOLS: Tool[] = [
-  {
-    name: "iron_capture",
-    description: "A PNG of a composition's content (by name or #id), as rendered by Iron, without editor chrome.",
-    inputSchema: { type: "object", properties: { composition: { type: "string" } }, required: ["composition"] },
-    run: async ({ composition }) => {
-      try {
-        const c = await evalPage(`return await window.__iron.code.capture(${JSON.stringify(composition)})`);
-        const out: Content[] = [];
-        if (c.image) out.push({ type: "image", data: c.image.data, mimeType: c.image.mediaType ?? "image/png" });
-        if (c.is3d || c.shows3d) {
-          const path = `/tmp/iron-vfs-view-${process.pid}.png`;
-          await post("/shot", { path });
-          out.push(text("Live view with 3D drawn:"));
-          out.push({ type: "image", data: readFileSync(path).toString("base64"), mimeType: "image/png" });
-        }
-        return { content: out };
-      } catch (e) {
-        return { content: [text(`capture failed: ${e instanceof Error ? e.message : e}`)], isError: true };
-      }
-    },
-  },
+  captureTool(evalPage, (path) => post("/shot", { path })),
   {
     name: "iron_index",
     description: "The document outline as JSON: compositions, params, sliders, placed parts, overrides records, code models, selection.",
@@ -221,7 +200,7 @@ const RUN_TOOL: Tool = {
       `};`,
     ].join("\n");
     const r = await evalPage(`return await window.__iron.code.run(${JSON.stringify(preamble + "\n" + js)})`);
-    return { content: [text(r)], isError: !r.ok };
+    return runContent(r);
   },
 };
 

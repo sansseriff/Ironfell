@@ -20,7 +20,7 @@ export interface Interactive {
   meta?: Record<string, unknown>;
   /** A native drag: Iron previews it live and commits one undo step on release.
    *  Or a stroke, { action: 'paint' }: the pointer's path goes to the model's action
-   *  paint(args, inputs, state) as it moves, args { phase: 'move' | 'end', points: [x, y][]
+   *  paint(args, inputs, state) as it moves, args { key, start, current, delta, phase: 'move' | 'end' | 'cancel', points: [x, y][]
    *  (new ones on a move, all at the end), shift, alt, meta }; what the end's action
    *  returns as set: { input: value } is one undo step. */
   drag?: { action: string } | {
@@ -44,6 +44,31 @@ export interface Interactive {
 
 type Paint = { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number };
 
+type Geometry = { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number> };
+
+function indexedGeometry(source: Geometry | undefined, where: string) {
+  function read(name: keyof Geometry, min: number, max: number, stride: number) {
+    const data = source?.[name];
+    if (!data || !(Array.isArray(data) || ArrayBuffer.isView(data)) || !Number.isInteger(data.length) || data.length < min || data.length > max || data.length % stride)
+      throw new Error(`${where}: invalid geometry.${name} length`);
+    const values = Array.from(data);
+    if (!values.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value)))) throw new Error(`${where}: invalid geometry.${name} value`);
+    return values;
+  }
+  const positions = read('positions', 9, 3_000_000, 3);
+  const indices = read('indices', 3, 6_000_000, 3);
+  const count = positions.length / 3;
+  if (indices.some(index => !Number.isInteger(index) || index < 0 || index >= count)) throw new Error(`${where}: invalid vertex index`);
+  const result: Geometry = { positions, indices };
+  if (source?.normals !== undefined) result.normals = read('normals', positions.length, positions.length, 3);
+  if (source?.colors !== undefined) {
+    const colors = read('colors', count * 4, count * 4, 4);
+    if (colors.some(value => value < 0 || value > 1)) throw new Error(`${where}: colors must be in [0,1]`);
+    result.colors = colors;
+  }
+  return result;
+}
+
 export type SceneItem =
   | ({ kind: 'group'; x?: number; y?: number; opacity?: number; children?: SceneItem[] } & Interactive)
   | ({ kind: 'rect'; x: number; y: number; width: number; height: number; rx?: number; borderRadius?: number } & Paint & Interactive)
@@ -55,7 +80,7 @@ export type SceneItem =
   | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
   | ({ kind: 'raster'; x: number; y: number; width?: number; height?: number; cols: number; rows: number; values: ArrayLike<number>;
        colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
-  | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane'; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean } & Interactive)
+  | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane' | 'torus' | 'indexed'; geometry?: Geometry; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; roughness?: number; metallic?: number } & Interactive)
   | ({ kind: 'polyline3'; points: [number, number, number][]; color?: string; opacity?: number } & Interactive);
 
 /** What the scene group's template reads: one record per drawn item. */
@@ -69,7 +94,9 @@ export interface SceneRecord {
   fill: string; stroke: string; sw: number; dash: string; op: number;
   text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
   /** 3D: position, rotation (radians), scale, colour, primitive. */
-  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass';
+  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | 0;
+  /** 3D: roughness and metallic, 0..1; null keeps the look's own. */
+  rough?: number | null; metal?: number | null;
   drag?: Record<string, unknown>;
   meta?: Record<string, unknown>;
   inert: boolean;
@@ -253,7 +280,7 @@ export interface RasterRecord {
 /** A 3D line as its own repeat group draws it (BL-6): points x, y, z interleaved. */
 export interface LineRecord { id: string; key: string; points: number[]; color: string }
 
-export function normaliseScene(scene: unknown, inputs: string[]): { scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
+export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>): { scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
   const out: SceneRecord[] = [];
   const rasters: RasterRecord[] = [];
   const lines: LineRecord[] = [];
@@ -282,6 +309,14 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
       const key = it.key === undefined || it.key === null ? '' : String(it.key);
       if (!key) throw new Error(`a ${it.kind} has no key: every scene item needs a stable, unique key`);
       const where = `${it.kind} "${key}"`;
+      if (it.drag && 'action' in it.drag) {
+        const { action } = it.drag;
+        if (typeof action !== 'string' || !action.trim()) throw new Error(`${where}: drag.action needs a nonempty action name`);
+        if ('drives' in it.drag) throw new Error(`${where}: choose drag.action or drag.drives, not both`);
+        if (actions && (!Object.hasOwn(actions, action) || typeof actions[action] !== 'function')) {
+          throw new Error(`${where}: unknown drag.action ${JSON.stringify(action)}; available actions: ${Object.keys(actions).join(', ') || 'none'}`);
+        }
+      }
       if (seen.has(key)) throw new Error(`two scene items share the key "${key}": keys are unique across the whole scene (a group does not prefix its children's)`);
       seen.add(key);
       const id = itemId(key);
@@ -411,13 +446,24 @@ export function normaliseScene(scene: unknown, inputs: string[]): { scene: Scene
         case 'mesh3d': {
           const m = it as Extract<SceneItem, { kind: 'mesh3d' }>;
           const v3 = (v: unknown, d: number): [number, number, number] => (Array.isArray(v) ? [n(v[0], d), n(v[1], d), n(v[2], d)] : [d, d, d]);
-          if (!['box', 'cylinder', 'sphere', 'plane'].includes(m.shape)) throw new Error(`${where}: shape must be box, cylinder, sphere or plane`);
+          if (!['box', 'cylinder', 'sphere', 'plane', 'torus', 'indexed'].includes(m.shape)) throw new Error(`${where}: shape must be box, cylinder, sphere, plane, torus or indexed`);
+          if (m.shape !== 'indexed' && m.geometry !== undefined) throw new Error(`${where}: geometry requires shape indexed`);
+          rec.geometry = m.shape === 'indexed' ? indexedGeometry(m.geometry, where) : 0;
           rec.shape = m.shape === 'box' || m.shape === 'plane' ? 'cube' : m.shape;
           rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
           if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];
           // The 3D template draws no separate opacity: it goes in the colour's alpha.
           rec.fill = fade(hexColour(m.color, '#b0b0b0ff'), n((m as { opacity?: number }).opacity, 1));
-          rec.look = (m as { glass?: boolean }).glass ? 'glass' : 'matte';
+          if (m.glass && m.unlit) throw new Error(`${where}: choose glass or unlit`);
+          rec.look = m.glass ? 'glass' : m.unlit ? 'unlit' : 'matte';
+          const unit = (name: 'roughness' | 'metallic') => {
+            const v = m[name];
+            if (v === undefined) return null;
+            if (typeof v !== 'number' || !(v >= 0 && v <= 1)) throw new Error(`${where}: ${name} must be a number from 0 to 1, got ${JSON.stringify(v)}`);
+            if (m.unlit) throw new Error(`${where}: unlit has no ${name}`);
+            return v;
+          };
+          rec.rough = unit('roughness'); rec.metal = unit('metallic');
           rec.x = rec.p3[0]; rec.y = rec.p3[1];
           break;
         }

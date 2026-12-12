@@ -266,6 +266,68 @@ pub struct MeshAssets {
     pub gas_material: Handle<StandardMaterial>,
 }
 
+pub(crate) struct IndexedGeometry {
+    positions: std::sync::Arc<[f64]>,
+    indices: std::sync::Arc<[f64]>,
+    normals: Option<std::sync::Arc<[f64]>>,
+    colors: Option<std::sync::Arc<[f64]>>,
+    pub(crate) bounds: Cuboid,
+    pub(crate) center: Vec3,
+}
+
+impl IndexedGeometry {
+    pub(crate) fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        let positions = &*self.positions;
+        let vertex = move |index: f64| {
+            let base = index as usize * 3;
+            Vec3::new(positions[base] as f32, positions[base + 1] as f32, positions[base + 2] as f32)
+        };
+        self.indices.chunks_exact(3).map(move |tri| [vertex(tri[0]), vertex(tri[1]), vertex(tri[2])])
+    }
+}
+
+pub(crate) fn indexed_geometry(store: &Store, id: NodeId) -> Option<IndexedGeometry> {
+    let geometry = store.resolved(id, "mesh.geometry".parse().unwrap())?;
+    let buffer = |name: &str| geometry.field(name)?.as_series().map(|(data, _)| std::sync::Arc::clone(data));
+    let positions = buffer("positions")?;
+    let indices = buffer("indices")?;
+    if !(9..=3_000_000).contains(&positions.len()) || positions.len() % 3 != 0 ||
+        !(3..=6_000_000).contains(&indices.len()) || indices.len() % 3 != 0 { return None; }
+    let count = positions.len() / 3;
+    if indices.iter().any(|&index| index.fract() != 0.0 || index < 0.0 || index >= count as f64) { return None; }
+    let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+    for point in positions.chunks_exact(3) {
+        let vertex = Vec3::new(point[0] as f32, point[1] as f32, point[2] as f32);
+        if !vertex.is_finite() { return None; }
+        min = min.min(vertex);
+        max = max.max(vertex);
+    }
+    let normals = buffer("normals");
+    if normals.as_ref().is_some_and(|data| data.len() != positions.len() || !data.iter().all(|value| (*value as f32).is_finite())) { return None; }
+    let colors = buffer("colors");
+    if colors.as_ref().is_some_and(|data| data.len() != count * 4 || !data.iter().all(|value| (0.0..=1.0).contains(value))) { return None; }
+    Some(IndexedGeometry { positions, indices, normals, colors, bounds: Cuboid::from_size(max - min), center: (max + min) * 0.5 })
+}
+
+pub(crate) fn indexed_mesh(store: &Store, id: NodeId) -> Option<(Mesh, Cuboid, Vec3)> {
+    let geometry = indexed_geometry(store, id)?;
+    let vectors = |data: &[f64]| -> Vec<[f32; 3]> {
+        data.chunks_exact(3).map(|point| [point[0] as f32, point[1] as f32, point[2] as f32]).collect()
+    };
+    let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vectors(&geometry.positions));
+    mesh.insert_indices(bevy::mesh::Indices::U32(geometry.indices.iter().map(|&index| index as u32).collect()));
+    if let Some(normals) = geometry.normals.as_deref() {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vectors(normals));
+    } else {
+        mesh.compute_area_weighted_normals();
+    }
+    if let Some(colors) = geometry.colors.as_deref() {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors.chunks_exact(4).map(|color| [color[0] as f32, color[1] as f32, color[2] as f32, color[3] as f32]).collect::<Vec<_>>());
+    }
+    Some((mesh, geometry.bounds, geometry.center))
+}
+
 impl MeshAssets {
     /// The mesh for an asset name; `None` for an unknown one.
     pub fn mesh(&self, asset: &str) -> Option<Handle<Mesh>> {
@@ -288,10 +350,11 @@ impl MeshAssets {
     }
 }
 
-/// A mesh node's `fill.color`, resolved, and how its surface looks;
+/// A mesh node's `fill.color`, resolved, how its surface looks, and its
+/// roughness and metallic in thousandths (`Look::finish`);
 /// `assign_mesh_materials` turns them into a material.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-pub struct MeshColor(pub [f32; 4], pub Look);
+pub struct MeshColor(pub [f32; 4], pub Look, pub [u16; 2]);
 
 /// A surface (`mesh.look`, bitter-lesson BL-6): matte; glass, smooth and
 /// see-through; or unlit, a `line3`'s flat colour.
@@ -302,13 +365,31 @@ pub enum Look {
     Unlit,
 }
 
+impl Look {
+    /// `mesh.roughness` and `mesh.metallic` clamped to 0..1, the look's own
+    /// where not finite (unlit has none), in thousandths so near-equal finishes share a
+    /// material.
+    pub fn finish(self, roughness: Option<f64>, metallic: Option<f64>) -> [u16; 2] {
+        if self == Look::Unlit {
+            return [0, 0];
+        }
+        let own = if self == Look::Glass { 0.06 } else { 0.7 };
+        let unit = |x: Option<f64>, own: f64| (x.filter(|x| x.is_finite()).unwrap_or(own).clamp(0.0, 1.0) * 1000.0).round() as u16;
+        [unit(roughness, own), unit(metallic, 0.0)]
+    }
+}
+
 /// A `line3`'s points, its own space; `build_line_meshes` makes its mesh.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct LinePoints(pub Vec<[f32; 3]>);
 
-/// One `StandardMaterial` per distinct colour and look seen so far.
+/// One `StandardMaterial` per distinct colour, look and finish, forgotten
+/// all at once past `MESH_MATERIALS_MAX`: meshes hold their own handles, so
+/// that only ends sharing with later ones, and a sweep of colours or
+/// roughness cannot grow it without bound.
 #[derive(Resource, Default)]
-pub struct MeshMaterials(HashMap<([u32; 4], Look), Handle<StandardMaterial>>);
+pub struct MeshMaterials(HashMap<([u32; 4], Look, [u16; 2]), Handle<StandardMaterial>>);
+const MESH_MATERIALS_MAX: usize = 1024;
 
 /// A `line3`'s mesh from its points: a line list, one segment between each
 /// two finite neighbours, so a NaN point breaks it. Also updates `CurrentVolume`
@@ -359,8 +440,8 @@ pub(super) fn setup_mesh_assets(
     });
 }
 
-/// Give every mesh whose colour changed a material of that colour; a
-/// translucent colour blends. Materials are shared by colour.
+/// Give every mesh whose colour changed a material of that colour, look and
+/// finish; a translucent colour blends. Materials are shared (`MeshMaterials`).
 pub(super) fn assign_mesh_materials(
     mut cache: ResMut<MeshMaterials>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -380,8 +461,12 @@ pub(super) fn assign_mesh_materials(
     for (mut material, color) in &mut query {
         let handle = match color {
             None => assets.material.clone(),
-            Some(MeshColor(c, look)) => {
-                let key = (c.map(f32::to_bits), *look);
+            Some(MeshColor(c, look, finish)) => {
+                let key = (c.map(f32::to_bits), *look, *finish);
+                if cache.0.len() >= MESH_MATERIALS_MAX && !cache.0.contains_key(&key) {
+                    cache.0.clear();
+                }
+                let [roughness, metallic] = finish.map(|x| x as f32 / 1000.0);
                 cache
                     .0
                     .entry(key)
@@ -390,7 +475,8 @@ pub(super) fn assign_mesh_materials(
                             Look::Matte => StandardMaterial {
                                 base_color: Color::srgba(c[0], c[1], c[2], c[3]),
                                 alpha_mode: if c[3] < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque },
-                                perceptual_roughness: 0.7,
+                                perceptual_roughness: roughness,
+                                metallic,
                                 ..default()
                             },
                             // Glass: mostly clear whatever the colour says (an opaque
@@ -398,7 +484,8 @@ pub(super) fn assign_mesh_materials(
                             Look::Glass => StandardMaterial {
                                 base_color: Color::srgba(c[0], c[1], c[2], if c[3] < 1.0 { c[3] } else { 0.28 }),
                                 alpha_mode: AlphaMode::Blend,
-                                perceptual_roughness: 0.06,
+                                perceptual_roughness: roughness,
+                                metallic,
                                 reflectance: 0.9,
                                 double_sided: true,
                                 cull_mode: None,
@@ -421,9 +508,22 @@ pub(super) fn assign_mesh_materials(
     }
 }
 
+/// Mesh nodes whose `mesh.asset` or `mesh.geometry` moved in `changes`: a
+/// value (a binding, a preview), a slot (a `Set`, a facet added or removed,
+/// undo and redo, which apply ops) or a mark. Only their meshes are rebuilt;
+/// a created or loaded node spawns, and a spawn always builds.
+pub(super) fn mesh_rebuilds(changes: &iron_document::Changes) -> BTreeSet<NodeId> {
+    let leaves: [LeafPath; 2] = ["mesh.asset", "mesh.geometry"].map(|l| l.parse().expect("declared leaf"));
+    changes.values.iter().chain(&changes.slots).chain(&changes.marks).filter(|l| leaves.contains(&l.path)).map(|l| l.node).collect()
+}
+
+/// Bring `affected` nodes' entities and draw data up to date; `rebuild`
+/// names the mesh nodes whose mesh must be built again (`mesh_rebuilds`),
+/// so a move or a recolour keeps an indexed mesh's handle.
 pub(super) fn reconcile(
     store: &Store,
     affected: &BTreeSet<NodeId>,
+    rebuild: &BTreeSet<NodeId>,
     map: &mut NodeMap,
     layers: &mut CompositionLayers,
     commands: &mut Commands,
@@ -463,7 +563,7 @@ pub(super) fn reconcile(
                         map.insert(id, e);
                     }
                 } else {
-                    write_values(store, id, layers, None, assets, drawables);
+                    write_values(store, id, layers, None, assets, drawables, false);
                 }
             }
             (None, Some(_)) => {
@@ -475,7 +575,7 @@ pub(super) fn reconcile(
             }
             (Some(_), Some(e)) => {
                 if let Ok(mut ec) = commands.get_entity(e) {
-                    write_values(store, id, layers, Some(&mut ec), assets, drawables);
+                    write_values(store, id, layers, Some(&mut ec), assets, drawables, rebuild.contains(&id));
                 }
             }
             (None, None) => {
@@ -487,8 +587,9 @@ pub(super) fn reconcile(
     // Pass 2: 3D placement below a moved 3D node. Entities are flat (no
     // `ChildOf`, so Bevy propagates nothing for document nodes); the store
     // computes every world affine, and a 3D ancestor's move is written to
-    // each materialised descendant here. 3D nodes are few; 2D entities carry
-    // no transform at all.
+    // each materialised descendant here, as the whole pose (`pose_3d`): the
+    // `Transform` too, which `CurrentVolume` and the gizmo follow. 3D nodes
+    // are few; 2D entities carry no transform at all.
     for &id in affected {
         if doc.live(id).is_none() || !in_3d(store, id) {
             continue;
@@ -499,7 +600,7 @@ pub(super) fn reconcile(
             }
             let Some(e) = map.entity(d) else { continue };
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.insert(Reader { store, id: d }.global_3d());
+                ec.insert(Reader { store, id: d }.pose_3d());
             }
         }
     }
@@ -556,20 +657,22 @@ fn spawn(store: &Store, id: NodeId, layers: &mut CompositionLayers, commands: &m
                 Name::new(format!("mesh {id}")),
                 Mesh3d(assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone())),
                 MeshMaterial3d(assets.material.clone()),
-                Shape::Box(assets.bounds(&asset)),
+                Shape::Box(assets.bounds(&asset), Vec3::ZERO),
                 ActiveState::default(),
             ))
         }
         _ => return None,
     };
-    write_values(store, id, layers, Some(&mut ec), assets, drawables);
+    write_values(store, id, layers, Some(&mut ec), assets, drawables, true);
     Some(ec.id())
 }
 
 /// Rewrite every derived component from the node's current *resolved* values:
 /// a bound slot contributes what its binding evaluates to, a previewed slot
-/// what the gesture says. Authored constants are read the same way.
-fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut ec: Option<&mut EntityCommands>, assets: &MeshAssets, drawables: &mut Drawables) {
+/// what the gesture says. Authored constants are read the same way. A mesh's
+/// mesh is built only with `build_mesh` (`mesh_rebuilds`); its pose is
+/// always written, which also wakes the embeds that show it.
+fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut ec: Option<&mut EntityCommands>, assets: &MeshAssets, drawables: &mut Drawables, build_mesh: bool) {
     let Some(node) = store.tree().live(id) else { return };
     let r = Reader { store, id };
     // Which panel draws it: 2D panels filter on this; 3D content goes on its
@@ -609,20 +712,36 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
                 _ => Vec::new(),
             };
             let color = r.color("fill.color").unwrap_or([0.2, 0.2, 0.2, 1.0]);
-            ec.insert((r.pose_3d(), LinePoints(points), MeshColor(color, Look::Unlit), RenderLayers::layer(layers.of(composition))));
+            ec.insert((r.pose_3d(), LinePoints(points), MeshColor(color, Look::Unlit, [0, 0]), RenderLayers::layer(layers.of(composition))));
         }
         "mesh" => {
             ec.insert(r.pose_3d());
             let asset = r.str("mesh.asset").unwrap_or_else(|| "torus".to_owned());
-            let mesh = assets.mesh(&asset).unwrap_or_else(|| {
-                warn!("{id}: unknown mesh asset {asset:?}; showing torus");
-                assets.torus.clone()
-            });
-            ec.insert((Mesh3d(mesh), Shape::Box(assets.bounds(&asset)), RenderLayers::layer(layers.of(composition))));
-            let look = if r.str("mesh.look").as_deref() == Some("glass") { Look::Glass } else { Look::Matte };
+            ec.insert(RenderLayers::layer(layers.of(composition)));
+            if !build_mesh {
+                // A move or a recolour keeps the mesh, and its handle.
+            } else if asset == "indexed" {
+                if let Some((mesh, bounds, center)) = indexed_mesh(store, id) {
+                    ec.insert(Shape::Box(bounds, center));
+                    ec.queue(move |mut entity: EntityWorldMut| {
+                        entity.resource_scope(|entity, mut meshes: Mut<Assets<Mesh>>| {
+                            entity.insert(Mesh3d(meshes.add(mesh)));
+                        });
+                    });
+                } else {
+                    ec.remove::<(Mesh3d, Shape, crate::bevy_app::scene3d::CurrentVolume)>();
+                }
+            } else {
+                let mesh = assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone());
+                ec.insert((Mesh3d(mesh), Shape::Box(assets.bounds(&asset), Vec3::ZERO)));
+            }
+            let look = match r.str("mesh.look").as_deref() {
+                Some("glass") => Look::Glass, Some("unlit") => Look::Unlit, _ => Look::Matte,
+            };
             match r.color("fill.color") {
                 Some(c) => {
-                    ec.insert(MeshColor(c, look));
+                    let number = |leaf| r.get(leaf).and_then(|v| v.as_f64());
+                    ec.insert(MeshColor(c, look, look.finish(number("mesh.roughness"), number("mesh.metallic"))));
                 }
                 None => {
                     ec.remove::<MeshColor>();
@@ -797,4 +916,96 @@ fn uv_debug_texture() -> Image {
 /// Whether a node sits in a 3D composition.
 fn in_3d(store: &Store, id: NodeId) -> bool {
     composition::composition_of(store.tree(), id).and_then(|c| composition::dims(store.tree(), c)) == Some(Dims::Three)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn mesh_finish_keeps_look_defaults_and_bounds_the_material_cache() {
+        assert_eq!(Look::Matte.finish(None, Some(f64::NAN)), [700, 0]);
+        assert_eq!(Look::Glass.finish(None, None), [60, 0]);
+        assert_eq!(Look::Matte.finish(Some(-2.0), Some(9.0)), [0, 1000]);
+        assert_eq!(Look::Unlit.finish(Some(0.3), Some(0.4)), [0, 0]);
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<MeshMaterials>();
+        world.run_system_once(setup_mesh_assets).unwrap();
+        let default = world.resource::<MeshAssets>().material.clone();
+        let spawn = |world: &mut World, finish| world.spawn((MeshMaterial3d(default.clone()), MeshColor([1.0, 0.0, 0.0, 1.0], Look::Matte, finish))).id();
+        let a = spawn(&mut world, [250, 1000]);
+        let b = spawn(&mut world, [250, 1000]);
+        let c = spawn(&mut world, Look::Matte.finish(None, None));
+        world.run_system_once(assign_mesh_materials).unwrap();
+        let handle = |world: &World, e| world.get::<MeshMaterial3d<StandardMaterial>>(e).unwrap().0.clone();
+        assert_eq!(handle(&world, a), handle(&world, b));
+        let material = world.resource::<Assets<StandardMaterial>>().get(&handle(&world, a)).unwrap();
+        assert_eq!((material.perceptual_roughness, material.metallic), (0.25, 1.0));
+        let material = world.resource::<Assets<StandardMaterial>>().get(&handle(&world, c)).unwrap();
+        assert_eq!((material.perceptual_roughness, material.metallic), (0.7, 0.0));
+        for roughness in 0..=1000 {
+            for metallic in [0, 1] {
+                spawn(&mut world, [roughness, metallic]);
+            }
+        }
+        world.run_system_once(assign_mesh_materials).unwrap();
+        assert!(world.resource::<MeshMaterials>().0.len() <= MESH_MATERIALS_MAX);
+    }
+
+    #[test]
+    fn indexed_geometry_shares_arc_buffers_and_matches_indexed_mesh() {
+        use iron_document::{Actor, Dim, Op, Slot, TransactionInput, edit};
+
+        let mut store = Store::new();
+        let plan = edit::plan_intents(&store, &serde_json::json!([
+            { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
+            { "op": "create", "type": "mesh", "in": "$c", "id": "$m", "props": { "name": "m", "mesh.asset": "indexed" } },
+        ])).unwrap();
+        store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        let id = plan.aliases["$m"];
+        let set = |store: &mut Store, geom: Value| {
+            store.apply(TransactionInput {
+                label: "g".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
+                ops: vec![Op::Set { id, path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(geom) }],
+            }).unwrap();
+        };
+        let series = |data: Vec<f64>| Value::series(data, Dim::NONE);
+        set(&mut store, Value::record("indexed", [
+            ("positions", series(vec![1.0, 2.0, -3.0, 5.0, 2.0, -3.0, 1.0, 6.0, 1.0, 5.0, 6.0, 1.0])),
+            ("indices", series(vec![0.0, 1.0, 2.0, 1.0, 3.0, 2.0])),
+            ("normals", series(vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])),
+            ("colors", series(vec![1.0; 16])),
+        ]));
+
+        let resolved = store.resolved(id, "mesh.geometry".parse().unwrap()).unwrap();
+        let geom = indexed_geometry(&store, id).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&geom.positions, resolved.field("positions").unwrap().as_series().unwrap().0));
+        assert!(std::sync::Arc::ptr_eq(&geom.indices, resolved.field("indices").unwrap().as_series().unwrap().0));
+        assert!(std::sync::Arc::ptr_eq(geom.normals.as_ref().unwrap(), resolved.field("normals").unwrap().as_series().unwrap().0));
+        assert!(std::sync::Arc::ptr_eq(geom.colors.as_ref().unwrap(), resolved.field("colors").unwrap().as_series().unwrap().0));
+
+        let (mesh, bounds, center) = indexed_mesh(&store, id).unwrap();
+        assert_eq!(geom.bounds, bounds);
+        assert_eq!(geom.center, center);
+        assert_eq!(center, Vec3::new(3.0, 4.0, -1.0));
+        let mesh_tris: Vec<[Vec3; 3]> = mesh.triangles().unwrap().map(|t| t.vertices).collect();
+        let geom_tris: Vec<[Vec3; 3]> = geom.triangles().collect();
+        assert_eq!(geom_tris, mesh_tris);
+
+        for invalid in [
+            Value::record("indexed", [("positions", series(vec![1.0; 6])), ("indices", series(vec![0.0, 1.0, 2.0]))]),
+            Value::record("indexed", [("positions", series(vec![1e60; 9])), ("indices", series(vec![0.0, 1.0, 2.0]))]),
+            Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 1.5]))]),
+            Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("normals", series(vec![f64::NAN; 9]))]),
+            Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("colors", series(vec![-0.1; 12]))]),
+        ] {
+            set(&mut store, invalid);
+            assert!(indexed_geometry(&store, id).is_none());
+            assert!(indexed_mesh(&store, id).is_none());
+        }
+    }
 }

@@ -368,6 +368,12 @@ impl Queries {
     pub fn seq(&self) -> u64 {
         self.seq
     }
+    /// Number requests after `floor`: a store replacing another continues
+    /// its sequence, so an answer to the old store's request never matches one
+    /// of this store's.
+    pub fn continue_after(&mut self, floor: u64) {
+        self.seq = self.seq.max(floor);
+    }
     pub fn published(&self, n: NodeId) -> Option<u64> {
         self.states.get(&n).map(|s| s.published_seq)
     }

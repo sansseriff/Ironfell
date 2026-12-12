@@ -100,6 +100,7 @@ class SilentWorker {
 class ClockWorker extends SilentWorker {
   seq = 4;
   settledAsks = 0;
+  calls: { fn: string; args: unknown[] }[] = [];
   private reply(requestId: number, value: unknown) {
     queueMicrotask(() => (this.onmessage as (e: { data: unknown }) => void)?.({ data: { ty: 'documentCall', requestId, text: JSON.stringify(value) } }));
   }
@@ -108,10 +109,10 @@ class ClockWorker extends SilentWorker {
     if (m.ty === 'wasmData') return event('workerIsReady');
     if (m.ty === 'init') return event('enginePrepared');
     if (m.ty === 'documentLoad') return this.reply(m.requestId, null);
+    if (m.ty === 'documentCall') this.calls.push({ fn: m.fn, args: m.args });
     const answers: Record<string, () => unknown> = {
       scope_log: () => ({ pending: false }),
       tx_apply: () => ({ ok: true, aliases: {} }),
-      doc_find: () => ({ nodes: [{ id: '#7' }] }),
       settled: () => { this.settledAsks++; this.seq++; return { done: false, seq: this.seq, models: [{ id: '#7', busy: true, published: this.seq - 1 }] }; },
       picture: () => ({ ok: true, ticket: 1 }),
       picture_poll: () => ({ ok: true, image: { name: 'p', mediaType: 'image/png', data: PNG } }),
@@ -119,6 +120,33 @@ class ClockWorker extends SilentWorker {
     };
     this.reply(m.requestId, answers[m.fn]?.() ?? null);
   }
+}
+
+/** A worker backed by custom `settled` responses, recording every RPC call. */
+function makeSettledWorker(onSettled: (ask: number, args: unknown[]) => unknown) {
+  return class CustomSettledWorker extends SilentWorker {
+    settledAsks = 0;
+    calls: { fn: string; args: unknown[] }[] = [];
+    private reply(requestId: number, value: unknown) {
+      queueMicrotask(() => (this.onmessage as (e: { data: unknown }) => void)?.({ data: { ty: 'documentCall', requestId, text: JSON.stringify(value) } }));
+    }
+    override postMessage(m: any) {
+      const event = (ty: string) => queueMicrotask(() => (this.onmessage as (e: { data: unknown }) => void)?.({ data: { ty } }));
+      if (m.ty === 'wasmData') return event('workerIsReady');
+      if (m.ty === 'init') return event('enginePrepared');
+      if (m.ty === 'documentLoad') return this.reply(m.requestId, null);
+      if (m.ty === 'documentCall') this.calls.push({ fn: m.fn, args: m.args });
+      const answers: Record<string, () => unknown> = {
+        scope_log: () => ({ pending: false }),
+        tx_apply: () => ({ ok: true, aliases: {} }),
+        settled: () => onSettled(++this.settledAsks, m.args),
+        picture: () => ({ ok: true, ticket: 1 }),
+        picture_poll: () => ({ ok: true, image: { name: 'p', mediaType: 'image/png', data: PNG } }),
+        spatial_query: () => ({ ok: true }),
+      };
+      this.reply(m.requestId, answers[m.fn]?.() ?? null);
+    }
+  };
 }
 
 describe('preview runtime', () => {
@@ -141,6 +169,39 @@ describe('preview runtime', () => {
     const worker = SilentWorker.made[0] as ClockWorker;
     // The first ask is at seq 5; the third publishes 6, the first request made after it.
     expect(worker.settledAsks).toBe(3);
+    expect(worker.calls.some((c) => c.fn === 'doc_find')).toBe(false);
+    expect(worker.calls.filter((c) => c.fn === 'settled').every((c) => JSON.stringify(c.args) === '[[]]')).toBe(true);
+    expect(worker.terminated).toBe(true);
+  });
+
+  test('waits for derived component kernels via settled([]) without doc_find', async () => {
+    const DerivedWorker = makeSettledWorker((ask) =>
+      ask < 3
+        ? { done: false, seq: 1, models: [{ id: '#5/#12', status: 'pending', busy: true, published: null }] }
+        : { done: true, seq: 1, models: [{ id: '#5/#12', status: 'ready', busy: false, published: 1 }] },
+    );
+    globalThis.Worker = DerivedWorker as unknown as typeof Worker;
+    globalThis.OffscreenCanvas = class {} as unknown as typeof OffscreenCanvas;
+    globalThis.fetch = (async () => wasmResponse()) as unknown as typeof fetch;
+    const r = await runPreview(saved(9), 'webgpu', REQUEST, 2_000);
+    expect(r).toMatchObject({ ok: true, version: 9, image: { mediaType: 'image/png', data: PNG } });
+    const worker = SilentWorker.made[0] as InstanceType<typeof DerivedWorker>;
+    expect(worker.settledAsks).toBe(3);
+    expect(worker.calls.some((c) => c.fn === 'doc_find')).toBe(false);
+    expect(worker.calls.filter((c) => c.fn === 'settled').map((c) => c.args)).toEqual([[[]], [[]], [[]]]);
+    expect(worker.terminated).toBe(true);
+  });
+
+  test('does not hang when only non-runtime definition blueprints exist (settled([]) returns no models)', async () => {
+    const EmptyModelsWorker = makeSettledWorker(() => ({ done: true, seq: 0, models: [] }));
+    globalThis.Worker = EmptyModelsWorker as unknown as typeof Worker;
+    globalThis.OffscreenCanvas = class {} as unknown as typeof OffscreenCanvas;
+    globalThis.fetch = (async () => wasmResponse()) as unknown as typeof fetch;
+    const r = await runPreview(saved(10), 'webgpu', REQUEST, 2_000);
+    expect(r).toMatchObject({ ok: true, version: 10, image: { mediaType: 'image/png', data: PNG } });
+    const worker = SilentWorker.made[0] as InstanceType<typeof EmptyModelsWorker>;
+    expect(worker.settledAsks).toBe(1);
+    expect(worker.calls.some((c) => c.fn === 'doc_find')).toBe(false);
     expect(worker.terminated).toBe(true);
   });
 

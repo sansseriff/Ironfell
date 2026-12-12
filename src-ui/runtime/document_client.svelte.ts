@@ -520,9 +520,11 @@ export class DocumentClient {
   /** `tx.preview`: the intents applied to a read-only copy of this document in a
    *  throwaway engine, and a picture of one composition (runtime/preview.ts). */
   async preview(request: import('./preview').PreviewRequest): Promise<import('./preview').PreviewAnswer> {
-    if (isNativeHost()) return { ok: false, version: this.version, errors: [{ message: 'preview needs the browser engine' }] };
-    const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
-    return runPreview(() => this.save(), await chooseBackend(), request);
+    if (import.meta.env.MODE !== 'native' && !isNativeHost()) {
+      const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
+      return runPreview(() => this.save(), await chooseBackend(), request);
+    }
+    return { ok: false, version: this.version, errors: [{ message: 'preview needs the browser engine' }] };
   }
 
   /** Import SVG text as a paste: under the pointer or at the view's centre,

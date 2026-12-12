@@ -104,7 +104,9 @@ export class PanelManager {
       this.windowResizeHandler = () => this.handleWindowResize();
       window.addEventListener('resize', this.windowResizeHandler, { passive: true });
       this.stopWatchingRatio = watchPixelRatio(() => this.refreshPixelRatio());
-      this.stopWatchingTheme = onThemeChange((dark) => this.session?.post({ ty: 'theme', dark }));
+      this.stopWatchingTheme = onThemeChange((dark) => {
+        if (this.session?.isPrepared()) this.session.post({ ty: 'theme', dark });
+      });
     }
   }
 

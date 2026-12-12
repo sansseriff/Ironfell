@@ -29,6 +29,7 @@ pub use demo::{demo_scene, showcase, template_snapshot};
 pub mod inspector;
 pub mod gas;
 mod highlight;
+mod image_plane;
 #[cfg(test)]
 mod host_reference;
 pub mod liveness;
@@ -58,6 +59,7 @@ pub use highlight::{Highlights, update_highlights};
 pub use nest::{EmbedImage, EmbedImages, EmbedView, EmbedViews};
 pub use materialize::{Doc2d, Doc3d, Drawables, MeshAssets, MeshColor, Modes, Shape2d, path_outline};
 pub(crate) use materialize::indexed_geometry;
+pub(crate) use image_plane::{header_size as image_header_size, image_half_size};
 pub use panel_views::{CompositionLayers, FocusRequests, InComposition, ViewCameras, PanelView, PanelViews};
 pub(crate) use panel_views::resolve_panel_views;
 pub use render::{DocumentPanelLayer, LIT_HOVERED, LIT_SELECTED, render_document_layer};
@@ -468,7 +470,7 @@ pub(crate) fn sync_document(
     let mut structure = false;
     let mut reloaded = false;
     let version_before = synced.0;
-    if let Some(loaded) = load.0.take() {
+    if let Some(mut loaded) = load.0.take() {
         geometry_revision.touch_all();
         structure = true;
         reloaded = true;
@@ -480,6 +482,10 @@ pub(crate) fn sync_document(
             }
         }
         drawables.0.clear();
+        // The host's answers to the old store's requests must not land in
+        // this one: it numbers after them, and the host drops what is in flight.
+        loaded.continue_query_seq(store.0.query_seq());
+        motion::reset_queries(&events);
         store.0 = loaded;
         // What was waiting belongs to the old document; the spatial scene
         // rebuilds for the new one.

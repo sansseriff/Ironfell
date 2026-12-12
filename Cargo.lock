@@ -4412,6 +4412,7 @@ dependencies = [
  "iron_solve",
  "iron_spatial",
  "iron_svg",
+ "iron_sync",
  "iron_text",
  "js-sys",
  "kurbo",

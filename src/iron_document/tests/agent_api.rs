@@ -224,3 +224,72 @@ fn constant_record_rejects_bind_ambiguity_and_invalid_values() {
     ] { assert!(edit::plan_intents(&store, &case).is_err(), "expected error for {case}"); }
     assert!(edit::plan_intents(&store, &set(&k, json!({ "value": { "bind": "record(a: 1)" } }))).is_ok());
 }
+
+#[test]
+fn live_code_models_tracks_runtime_kernels_not_definition_blueprints_or_find_limit() {
+    let (mut store, a) = desk();
+    let comp = a["$c"];
+    let placed = apply(&mut store, Actor::Model, json!([
+        { "op": "place", "def": "std:plot", "in": comp.to_string(), "id": "$p", "props": {
+            "name": "bode", "x": 40, "y": 40, "w": 420, "h": 240,
+            "data": { "bind": "record(x: series(0, 1, 2), y: series(0, 1, 4))" },
+            "xKey": "x", "columns": { "bind": "list('y')" },
+        } },
+        { "op": "place", "def": "std:plot_line", "in": "$p", "id": "$line", "props": {
+            "name": "y", "frame": { "bind": "$p.frame" }, "dataKey": "y",
+        } },
+    ]));
+    // Save and reload as preview does (`documentLoad`).
+    let mut loaded = Store::load(&store.save()).unwrap();
+    let doc = loaded.tree();
+    let library = doc.root_of_type(TypeId::lookup("library").unwrap()).expect("library root");
+    let blueprints: Vec<NodeId> = doc.descendants(library).into_iter()
+        .filter(|&id| doc.ty_of(id).is_some_and(|t| t.name() == "code_model"))
+        .collect();
+    assert!(blueprints.len() >= 2, "std:plot and std:plot_line definitions carry blueprint code models: {blueprints:?}");
+    let derived: Vec<NodeId> = doc.descendants(placed["$p"]).into_iter()
+        .filter(|&id| id.is_expanded() && doc.ty_of(id).is_some_and(|t| t.name() == "code_model"))
+        .collect();
+    assert_eq!(derived.len(), 2, "placed plot and plot_line each derive a kernel: {derived:?}");
+    // Default `agent_find` only saw the authored blueprints and missed derived kernels.
+    let found = loaded.agent_find(&FindQuery { ty: Some("code_model".into()), ..Default::default() }).unwrap();
+    assert!(found.nodes.iter().all(|n| !n.id.contains('/')), "default doc_find excludes derived kernels");
+    // Runtime query membership returns only the placed derived kernels, never library blueprints.
+    let mut live = loaded.live_code_models();
+    live.sort();
+    let mut want = derived.clone();
+    want.sort();
+    assert_eq!(live, want);
+    for bp in &blueprints {
+        assert!(!loaded.is_live_code_model(*bp), "blueprint {bp} is not a runtime code model");
+    }
+    for k in &derived {
+        assert!(loaded.is_live_code_model(*k), "derived kernel {k} is a runtime code model");
+    }
+
+    // Deleting the placed plot leaves only the library definitions: no runtime code models remain.
+    apply(&mut loaded, Actor::Model, json!([{ "op": "delete", "id": placed["$p"].to_string() }]));
+    let blueprints_only = Store::load(&loaded.save()).unwrap();
+    assert!(blueprints_only.live_code_models().is_empty(), "definition blueprints alone have no runtime code models");
+
+    // Repeat templates are excluded while expanded repeat items are included.
+    let mut repeated = Store::new();
+    let r = apply(&mut repeated, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "R", "dims": "2d" } },
+        { "op": "create", "type": "group", "in": "$c", "id": "$g", "props": { "name": "g", "repeat.each": { "bind": "list(1, 2)" }, "repeat.max": 10 },
+          "children": [{ "type": "code_model", "id": "$m", "props": { "name": "item_model", "model": "code:js", "source": "run()", "debounce": 0, "input": { "bind": "record(v: $g.repeat.item)" } } }] },
+    ]));
+    assert!(!repeated.is_live_code_model(r["$m"]), "repeat template code_model is not waited on");
+    assert_eq!(repeated.live_code_models().len(), 2, "each expanded repeat item's code_model is live");
+
+    // Exceeding `agent_find`'s 500-node limit still returns every runtime code model.
+    let mut many = Store::new();
+    let mut intents = vec![json!({ "op": "create", "type": "composition", "id": "$c", "props": { "name": "M", "dims": "2d" } })];
+    for i in 0..505 {
+        intents.push(json!({ "op": "create", "type": "code_model", "in": "$c", "props": { "name": format!("m{i}"), "model": "code:js", "source": "run()", "debounce": 0, "input": { "bind": "record()" } } }));
+    }
+    apply(&mut many, Actor::Model, serde_json::Value::Array(intents));
+    let truncated = many.agent_find(&FindQuery { ty: Some("code_model".into()), ..Default::default() }).unwrap();
+    assert!(truncated.truncated && truncated.nodes.len() == 500);
+    assert_eq!(many.live_code_models().len(), 505);
+}

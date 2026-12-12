@@ -89,7 +89,7 @@ export class NativeAdapter {
   private emit(data: any) { if (!this.disposed) this.onmessage?.({ data }); }
   private receive(data: any) {
     if (data.ty === "enginePrepared") this.nativePointer = data.pointerSource === "native";
-    if (data.ty === 'queries') { this.models.request(data.requests); return; }
+    if (data.ty === 'queries') { this.models.request(data.requests, data.reset); return; }
     const pending = this.publicRequests.get(data.requestId);
     if (pending) { clearTimeout(pending.timer); this.publicRequests.delete(data.requestId); }
     const query = this.queries.get(data.requestId);

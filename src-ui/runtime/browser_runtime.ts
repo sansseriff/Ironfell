@@ -47,7 +47,7 @@ export class BrowserRuntime {
   });
 
   constructor(private readonly mode: BrowserMode) {
-    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), requests => this.models.request(requests),
+    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), (requests, reset) => this.models.request(requests, reset),
       () => this.models.collect(this.tickStart + KERNEL_WAIT_MS));
   }
 

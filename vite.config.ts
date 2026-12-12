@@ -41,7 +41,15 @@ export default defineConfig(({ mode }) => ({
   // No preload plugin: it put every chunk (the app, the engine's glue) in
   // index.html, so the scopes page fetched the engine it exists to avoid
   // (scopes.md §10.2). The app's dynamic import preloads its own chunks.
-  plugins: [svelte(), crossOriginIsolation()],
+  plugins: [svelte(), crossOriginIsolation(), mode === 'native' && {
+    name: 'iron-native-engine-only',
+    apply: 'build',
+    load(id) {
+      if (/\/src-ui\/(wasm\/|worker\.ts$|runtime\/(preview|wasm_loader|browser_runtime)\.ts$)/.test(id)) {
+        this.error(`Browser engine dependency in native build: ${id}`)
+      }
+    },
+  }],
   define: { __IRON_FRONTEND_VERSION__: JSON.stringify(frontendVersion()) },
   base: mode === 'native' ? './' : '/Ironfell/', // Updated to match the actual repository name
   root: '.',
@@ -72,6 +80,10 @@ export default defineConfig(({ mode }) => ({
   // agent's edits there (a tsconfig, an html) made Vite reload this app
   // mid-smoke. Nothing the app serves is in it, nor in plans/.
   server: {
+    proxy: process.env.IRON_ROOM_URL ? {
+      '/api/scopes': process.env.IRON_ROOM_URL,
+      '/sync/': { target: process.env.IRON_ROOM_URL, ws: true },
+    } : undefined,
     watch: { ignored: ['**/.agents/**', '**/plans/**', '**/target/**'] },
   },
   // Ensure WASM files are treated as assets

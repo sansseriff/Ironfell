@@ -2,7 +2,7 @@ import { RemoteAssets } from './remote_assets';
 import { snapshotVersion, type ScopeStorage } from './scope_storage';
 import type { Scopes } from './scopes';
 
-function scopePath(id: string) {
+export function scopePath(id: string) {
   if (!/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(id)) throw new Error('Invalid scope id');
   return `/api/scopes/${id}`;
 }

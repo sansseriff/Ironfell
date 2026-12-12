@@ -13,6 +13,8 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
     Ok(match name {
         "load" => { arity(args,1)?; crate::engine_api::document_load(app,argument::<String>(args,0)?)?; String::new() },
         "save" => { arity(args,0)?; crate::engine_api::document_save(app) },
+        "room_open" => { arity(args,5)?; crate::engine_api::room_open(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<Vec<String>>(args,2)?,argument::<String>(args,3)?,argument::<u64>(args,4)?)? },
+        "room_receive" => { arity(args,2)?; crate::engine_api::room_receive(app,argument::<u32>(args,0)?,argument::<String>(args,1)?)? },
         "scope_open" => { arity(args,3)?; crate::engine_api::scope_open(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<Vec<String>>(args,2)?)? },
         "scope_assign" => { arity(args,1)?; crate::engine_api::scope_assign(app,argument::<String>(args,0)?)? },
         "scope_template" => { arity(args,1)?; crate::engine_api::scope_template(app,argument::<String>(args,0)?)? },
@@ -79,6 +81,8 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "counterparts" => { arity(args,1)?; crate::engine_api::document_counterparts(app,argument::<String>(args,0)?) },
         "to_path" => { arity(args,2)?; crate::engine_api::document_to_path(app,argument::<String>(args,0)?,argument::<bool>(args,1)?) },
         "export_svg" => { arity(args,1)?; crate::engine_api::document_export_svg(app,argument::<String>(args,0)?) },
+        "import_image_plane" => { arity(args,3)?; crate::engine_api::import_image_plane(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<String>(args,2)?)? },
+        "crop_image_plane" => { arity(args,2)?; crate::engine_api::crop_image_plane(app,argument::<String>(args,0)?,argument::<Vec<f64>>(args,1)?)? },
         "import_svg" => { arity(args,1)?; crate::engine_api::document_import_svg(app,argument::<String>(args,0)?) },
         "import_svg_flat" => { arity(args,1)?; crate::engine_api::document_import_svg_flat(app,argument::<String>(args,0)?) },
         "focus" => { arity(args,1)?; crate::engine_api::document_focus(app,argument::<String>(args,0)?) },

@@ -91,6 +91,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `cargo test -p iron_document --target aarch64-apple-darwin`, cold isolated document-test cache | ~15 s (14.42 s, 2026-11-03) |
 | `agent-vision.ts`, one browser backend/runtime/DPR | ~3–5 s warm; 29.5 s with a cold worktree GPU capture (2026-11-10) |
 | `image-usability-check.ts`, one DPR (pill hover, SVG and HEIC attachments) | ~5–12 s (2026-11-10) |
+| `bun code-bench/image-plane-smoke.ts` (Vite 5196, WebGL2) | ~5–10 s; expect `PASS: image plane import, capture, crop, undo, redo, reload, reset`, red and blue → blue only → both on reset |
 | `transform-controls.ts`, each DPR, warm | ~10–15 s (2026-11-13): pivot creation/relocation, tag and rotation drags, snapping, undo/refusals and scaled controls |
 | `multi-properties.ts`, each DPR, warm | ~5 s (4.48 s, 2026-11-11; selection-wide edits, paint picker, mixed values and undo) |
 | `frontend-refresh.ts`, each DPR, warm | ~5 s (2026-11-13; settings, theme, default panel headers and recovery) |

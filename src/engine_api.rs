@@ -194,6 +194,7 @@ pub fn document_load(app: &mut WorkerApp, text: String) -> Result<(), String> {
 
 /// Queue `store` to replace the current one at the next sync.
 fn install(app: &mut WorkerApp, store: iron_document::Store) -> Result<(), String> {
+    app.world_mut().remove_resource::<Following>();
     let mut load = app
         .world_mut()
         .get_resource_mut::<crate::document_bridge::PendingLoad>()
@@ -203,6 +204,53 @@ fn install(app: &mut WorkerApp, store: iron_document::Store) -> Result<(), Strin
         active_info.remaining_frames = 10;
     }
     Ok(())
+}
+
+#[derive(bevy::prelude::Resource)]
+struct Following {
+    scope: iron_document::ScopeId,
+    session: iron_sync::Session,
+}
+
+pub fn room_open(app: &mut WorkerApp, id: String, body: String, frames: Vec<String>, previous: String, version: u64) -> Result<String, String> {
+    let scope = scope_id(&id)?;
+    let mut session = iron_sync::Session::new();
+    for frame in frames {
+        session.receive(serde_json::from_str(&frame).map_err(|_| "invalid room frame")?).map_err(|error| format!("{error:?}"))?;
+    }
+    let (session, store) = session.open_scope(scope, &body).map_err(|error| format!("{error:?}"))?;
+    let current = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
+    if current.active_gesture().is_some() || current.scope() != Some(scope_id(&previous)?) || current.authored().version().0 != version
+        || app.world().resource::<crate::document_bridge::PendingLoad>().0.is_some() {
+        return Err("document changed during room open".into());
+    }
+    let receipt = serde_json::json!({"client":session.client(),"version":session.applied()});
+    install(app, store)?;
+    app.world_mut().insert_resource(Following { scope, session });
+    Ok(receipt.to_string())
+}
+
+pub fn room_receive(app: &mut WorkerApp, client: u32, frame: String) -> Result<String, String> {
+    let world = app.world_mut();
+    if world.get_resource::<Following>().and_then(|room| room.session.client()) != Some(client) {
+        return Err("room replaced".into());
+    }
+    let mut room = world.remove_resource::<Following>().unwrap();
+    let mut store = world.resource_mut::<crate::document_bridge::DocumentStore>();
+    if store.0.active_gesture().is_some() || store.0.scope() != Some(room.scope) || Some(store.0.authored().version().0) != room.session.applied() {
+        return Err("local edit stopped following".into());
+    }
+    let message = serde_json::from_str(&frame).map_err(|_| "invalid room frame")?;
+    for event in room.session.receive(message).map_err(|error| format!("{error:?}"))? {
+        let iron_sync::Event::Remote { txs, .. } = event else { return Err("unexpected room event".into()) };
+        for tx in txs {
+            store.0.replay(&tx).map_err(|_| "invalid remote transaction")?;
+            store.0.clear_history();
+        }
+    }
+    let version = room.session.applied();
+    world.insert_resource(room);
+    Ok(serde_json::json!({"version":version}).to_string())
 }
 
 fn scope_id(id: &str) -> Result<iron_document::ScopeId, String> {
@@ -1440,6 +1488,67 @@ pub fn document_export_svg(app: &mut WorkerApp, scope: String) -> String {
     }
 }
 
+fn image_geometry(png: String, bounds: [f64; 4]) -> iron_document::Value {
+    use iron_document::Value;
+    let [left, top, right, bottom] = bounds;
+    Value::record("image", [
+        ("png", Value::Str(png)), ("left", Value::Number(left)), ("top", Value::Number(top)),
+        ("right", Value::Number(right)), ("bottom", Value::Number(bottom)),
+    ])
+}
+
+fn image_store(app: &mut WorkerApp) -> Result<Mut<'_, crate::document_bridge::DocumentStore>, String> {
+    let world = app.world_mut();
+    if world.get_resource::<crate::document_bridge::PendingLoad>().is_some_and(|load| load.0.is_some()) {
+        return Err("Document is changing; retry the image edit".into());
+    }
+    if let Some(mut active) = world.get_resource_mut::<ActivityControl>() {
+        active.remaining_frames = 10;
+    }
+    world.get_resource_mut::<crate::document_bridge::DocumentStore>().ok_or_else(|| "document bridge not installed".into())
+}
+
+pub fn import_image_plane(app: &mut WorkerApp, composition: String, name: String, png: String) -> Result<String, String> {
+    use iron_document::{Op, Slot, composition::{dims, Dims}};
+    let mut doc = image_store(app)?;
+    let parent = composition.parse::<iron_document::NodeId>().map_err(|_| "Invalid composition")?;
+    if parent.is_session() || dims(doc.0.tree(), parent) != Some(Dims::Three) {
+        return Err("Import an image into a 3D composition".into());
+    }
+    if crate::document_bridge::image_header_size(&png).is_none() {
+        return Err("Expected a PNG up to 4 MiB".into());
+    }
+    let mut plan = iron_document::edit::plan_intents(&doc.0, &serde_json::json!([
+        {"op":"create", "type":"mesh", "in":composition, "id":"$image",
+         "props":{"name":name, "mesh.asset":"image", "mesh.look":"unlit"}}
+    ])).map_err(|error| error.message())?;
+    let id = plan.aliases["$image"];
+    plan.ops.push(Op::Set { id, path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(image_geometry(png, [0., 0., 1., 1.])) });
+    let version = apply_ops(&mut doc.0, "Import image", "human", plan.ops)?;
+    Ok(serde_json::json!({"ok":true, "id":id.to_string(), "version":version}).to_string())
+}
+
+pub fn crop_image_plane(app: &mut WorkerApp, node: String, bounds: Vec<f64>) -> Result<String, String> {
+    use iron_document::{Op, Slot};
+    let bounds: [f64; 4] = bounds.try_into().map_err(|_| "Expected four crop bounds")?;
+    if !bounds.iter().all(|value| (0.0..=1.0).contains(value)) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+        return Err("Crop must have positive area inside the image".into());
+    }
+    let mut doc = image_store(app)?;
+    let id = node.parse::<iron_document::NodeId>().map_err(|_| "Invalid image id")?;
+    let tree = iron_document::Tree::authored_only(doc.0.authored());
+    let path = "mesh.geometry".parse().unwrap();
+    if !matches!(tree.leaf(id, "mesh.asset".parse().unwrap()), Some(Slot::Const(asset)) if asset.as_str() == Some("image")) {
+        return Err("Select an imported image".into());
+    }
+    let Some(Slot::Const(geometry)) = tree.leaf(id, path) else { return Err("Cannot crop computed geometry".into()) };
+    let png = geometry.field("png").and_then(|value| value.as_str()).ok_or("Missing image source")?;
+    let next = image_geometry(png.to_owned(), bounds);
+    if *geometry == next { return Ok(serde_json::json!({"ok":true}).to_string()); }
+    let version = apply_ops(&mut doc.0, "Crop image", "human", vec![Op::Set { id, path, slot: Slot::Const(next) }])?;
+    Ok(serde_json::json!({"ok":true, "version":version}).to_string())
+}
+
 pub fn document_import_svg(app: &mut WorkerApp, text: String) -> String {
     import_svg(app, text, true)
 }
@@ -1667,6 +1776,10 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
         } else { None };
         let (half, center) = match &indexed {
             Some(geometry) => (geometry.bounds.half_size, pose.transform_point3(geometry.center)),
+            None if asset == "image" => {
+                let half = crate::document_bridge::image_half_size(store, id).ok_or_else(|| format!("invalid image plane: {id}"))?;
+                (half, Vec3::from(pose.translation))
+            }
             None => (assets.bounds(&asset).half_size, Vec3::from(pose.translation)),
         };
         let extent = pose.matrix3.x_axis.abs() * half.x + pose.matrix3.y_axis.abs() * half.y + pose.matrix3.z_axis.abs() * half.z;
@@ -1675,6 +1788,11 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
         if let Some((origin, direction)) = ray {
             let hit = match &indexed {
                 Some(geometry) => nearest_triangle_hit(origin, direction, pose, geometry.triangles()),
+                None if asset == "image" => {
+                    let diagonal = Vec3::new(half.x, half.y, 0.0);
+                    let other = Vec3::new(-half.x, half.y, 0.0);
+                    nearest_triangle_hit(origin, direction, pose, [[-diagonal, -other, diagonal], [-diagonal, diagonal, other]].into_iter())
+                }
                 None => {
                     let mesh = meshes.get(&assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone())).ok_or_else(|| format!("mesh unavailable: {id}"))?;
                     let triangles = mesh.triangles().map_err(|error| format!("{id}: {error:?}"))?;
@@ -2056,37 +2174,47 @@ pub fn query_lags(app: &mut WorkerApp) -> String {
 /// Whether code models have answered their newest input: `{"done", "seq", "models":
 /// [{id, status, busy, published, error?, sceneItems, dataKeys, warnings?}]}`. A host waits by
 /// subscribing to it, so it is asked again as the models' leaves change.
-/// Any other node stands for the code models a write to it reaches. Each
+/// An empty `nodes` asks for every live runtime code model in the store (authored
+/// and derived kernels across non-library roots, never definition blueprints).
+/// Any other node stands for the live code models a write to it reaches. Each
 /// model says whether it is `busy` and the newest request it has `published`
 /// an answer to; `seq` is the newest request made.
 pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
+    let all_live = nodes.is_empty();
     let raw_ids: Vec<iron_document::NodeId> = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
-    store.0.pull_nodes(&raw_ids);
-    // Expand placed component `use` ids to every derived `code_model` inside their picture or entity (`BL-20`).
+    if !raw_ids.is_empty() {
+        store.0.pull_nodes(&raw_ids);
+    }
     let mut ids: Vec<iron_document::NodeId> = Vec::new();
-    {
+    if all_live {
+        ids = store.0.live_code_models();
+    } else {
+        // Expand placed component `use` ids to every live derived `code_model` inside their picture or entity (`BL-20`).
         let doc = store.0.tree();
         for id in raw_ids {
             if doc.ty_of(id).is_some_and(|t| t.name() == "use") {
                 for d in doc.descendants(id) {
-                    if doc.ty_of(d).is_some_and(|t| t.name() == "code_model") && !ids.contains(&d) { ids.push(d); }
+                    if store.0.is_live_code_model(d) && !ids.contains(&d) { ids.push(d); }
                 }
                 if let Some(e) = iron_document::expand::use_entity(doc, id) {
                     for d in doc.descendants(e) {
-                        if doc.ty_of(d).is_some_and(|t| t.name() == "code_model") && !ids.contains(&d) { ids.push(d); }
+                        if store.0.is_live_code_model(d) && !ids.contains(&d) { ids.push(d); }
                     }
                 }
             } else {
-                // A code model (one just made has not run yet), and the code models a write to the node reaches.
-                let own = doc.ty_of(id).is_some_and(|t| t.name() == "code_model").then_some(id);
+                // A live runtime code model (one just made has not run yet, never a definition blueprint),
+                // and the live code models a write to the node reaches.
+                let own = store.0.is_live_code_model(id).then_some(id);
                 for m in own.into_iter().chain(store.0.code_models_reading(&[id])) {
                     if !ids.contains(&m) { ids.push(m); }
                 }
             }
         }
     }
-    store.0.pull_nodes(&ids);
+    if !ids.is_empty() {
+        store.0.pull_nodes(&ids);
+    }
     let leaf = |id, path: &str| path.parse::<iron_document::LeafPath>().ok().and_then(|p| store.0.resolved(id, p)).map_or(serde_json::Value::Null, |v| iron_document::query::to_plain(&v));
     let mut done = true;
     let models: Vec<serde_json::Value> = ids.iter().map(|id| {
@@ -2104,6 +2232,139 @@ pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
         m
     }).collect();
     serde_json::json!({"done": done, "seq": store.0.query_seq(), "models": models}).to_string()
+}
+
+#[cfg(test)]
+mod settled_tests {
+    use super::*;
+    use iron_document::{Actor, NodeId, Store, TransactionInput, TypeId, edit, query};
+    use serde_json::{Value as Json, json};
+
+    fn app_with(store: Store) -> WorkerApp {
+        let mut app = bevy::prelude::App::new();
+        app.insert_resource(crate::document_bridge::DocumentStore(store));
+        WorkerApp::new(app, bevy::prelude::Entity::PLACEHOLDER)
+    }
+
+    fn apply(store: &mut Store, intents: Json) -> std::collections::BTreeMap<String, NodeId> {
+        let plan = edit::plan_intents(store, &intents).unwrap_or_else(|e| panic!("{}", e.message()));
+        store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        plan.aliases
+    }
+
+    fn parse_settled(app: &mut WorkerApp, nodes: Vec<String>) -> Json {
+        serde_json::from_str(&settled(app, nodes)).unwrap()
+    }
+
+    #[test]
+    fn settled_empty_waits_for_real_plot_derived_kernels_and_skips_library_blueprints() {
+        let mut store = Store::new();
+        let aliases = apply(&mut store, json!([
+            { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+            { "op": "place", "def": "std:plot", "in": "$c", "id": "$p", "props": {
+                "name": "bode", "x": 40, "y": 40, "w": 420, "h": 240,
+                "data": { "bind": "record(x: series(0, 1, 2), y: series(0, 1, 4))" },
+                "xKey": "x", "columns": { "bind": "list('y')" },
+            } },
+            { "op": "place", "def": "std:plot_line", "in": "$p", "id": "$line", "props": {
+                "name": "y", "frame": { "bind": "$p.frame" }, "dataKey": "y",
+            } },
+        ]));
+        // Mirror `preview.ts` (`documentLoad`) + `motion::observe` (`set_observe_all(false)`).
+        let mut loaded = Store::load(&store.save()).unwrap();
+        loaded.set_observe_all(false);
+        let (blueprints, derived): (Vec<String>, Vec<String>) = {
+            let doc = loaded.tree();
+            let lib = doc.root_of_type(TypeId::lookup("library").unwrap()).unwrap();
+            let bps = doc.descendants(lib).into_iter()
+                .filter(|&id| doc.ty_of(id).is_some_and(|t| t.name() == "code_model"))
+                .map(|id| id.to_string()).collect();
+            let der = doc.descendants(aliases["$p"]).into_iter()
+                .filter(|&id| id.is_expanded() && doc.ty_of(id).is_some_and(|t| t.name() == "code_model"))
+                .map(|id| id.to_string()).collect();
+            (bps, der)
+        };
+        assert!(blueprints.len() >= 2 && derived.len() == 2);
+
+        let mut app = app_with(loaded);
+        // Before kernels answer, `settled([])` reports the derived kernels as busy and excludes blueprints.
+        let before = parse_settled(&mut app, vec![]);
+        assert_eq!(before["done"], json!(false));
+        let mut reported: Vec<String> = before["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_owned()).collect();
+        reported.sort();
+        let mut expected = derived.clone();
+        expected.sort();
+        assert_eq!(reported, expected);
+        assert!(before["models"].as_array().unwrap().iter().all(|m| m["busy"] == json!(true)));
+        // Explicitly passing a library blueprint id never hangs `settled`.
+        let bp_res = parse_settled(&mut app, blueprints.clone());
+        assert_eq!(bp_res["done"], json!(true));
+        assert_eq!(bp_res["models"], json!([]));
+
+        // Drive the store's query loop to completion as the worker does.
+        let mut now = 0.0;
+        for _ in 0..4 {
+            let due = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>().0.advance_queries(now);
+            now += 0.1;
+            if due.is_empty() { break; }
+            let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+            for req in due {
+                assert!(!blueprints.contains(&req.node.to_string()), "blueprint must not be requested");
+                let payload = query::from_plain(&json!({ "data": { "d": "M 0 0 L 10 10", "ml": 40, "mt": 20, "aw": 360, "ah": 180 }, "scene": [] }));
+                assert!(ds.0.resolve_query(req.node, req.seq, Ok(payload)));
+            }
+        }
+        let after = parse_settled(&mut app, vec![]);
+        assert_eq!(after["done"], json!(true), "{after}");
+        assert!(after["models"].as_array().unwrap().iter().all(|m| m["busy"] == json!(false) && m["status"] == json!("ready")));
+
+        // Editing an input on the placed plot while unobserved immediately marks `settled([])` busy again.
+        {
+            let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+            apply(&mut ds.0, json!([{ "op": "set", "id": aliases["$p"].to_string(), "props": { "title": "Updated" } }]));
+        }
+        let edited = parse_settled(&mut app, vec![]);
+        assert_eq!(edited["done"], json!(false), "plot kernel must be busy after input change: {edited}");
+
+        // Removing the placed plot while leaving the library definitions must not hang `settled([])`.
+        let snap = {
+            let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+            apply(&mut ds.0, json!([{ "op": "delete", "id": aliases["$p"].to_string() }]));
+            ds.0.save()
+        };
+        let mut blueprint_only = Store::load(&snap).unwrap();
+        blueprint_only.set_observe_all(false);
+        let mut bp_app = app_with(blueprint_only);
+        let bp_only_res = parse_settled(&mut bp_app, vec![]);
+        assert_eq!(bp_only_res["done"], json!(true));
+        assert_eq!(bp_only_res["models"], json!([]));
+    }
+
+    #[test]
+    fn settled_empty_is_not_capped_by_doc_find_limit() {
+        let mut store = Store::new();
+        let mut intents = vec![json!({ "op": "create", "type": "composition", "id": "$c", "props": { "name": "M", "dims": "2d" } })];
+        for i in 0..505 {
+            intents.push(json!({ "op": "create", "type": "code_model", "in": "$c", "props": { "name": format!("m{i}"), "model": "code:js", "source": "run()", "debounce": 0, "input": { "bind": "record()" } } }));
+        }
+        apply(&mut store, Json::Array(intents));
+        let mut app = app_with(store);
+        let before = parse_settled(&mut app, vec![]);
+        assert_eq!(before["done"], json!(false));
+        assert_eq!(before["models"].as_array().unwrap().len(), 505);
+        let due = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>().0.advance_queries(0.0);
+        assert_eq!(due.len(), 505);
+        {
+            let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+            for req in due {
+                assert!(ds.0.resolve_query(req.node, req.seq, Ok(query::from_plain(&json!({ "data": {}, "scene": [] })))));
+            }
+            ds.0.advance_queries(0.1);
+        }
+        let after = parse_settled(&mut app, vec![]);
+        assert_eq!(after["done"], json!(true));
+        assert_eq!(after["models"].as_array().unwrap().len(), 505);
+    }
 }
 
 /// The document's version: `{"version": N}` (0 before a store exists).
@@ -3424,16 +3685,16 @@ fn narrative_run(app: &mut WorkerApp, run: impl FnOnce(&mut iron_document::Store
     result.unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error})).to_string()
 }
 
-fn narrative_actor(actor: &str) -> iron_document::Actor {
+fn edit_actor(actor: &str) -> iron_document::Actor {
     if actor == "model" { iron_document::Actor::Model } else { iron_document::Actor::Human }
 }
 
-fn narrative_apply(store: &mut iron_document::Store, label: &str, actor: &str, ops: Vec<iron_document::Op>) -> Result<u64, String> {
+fn apply_ops(store: &mut iron_document::Store, label: &str, actor: &str, ops: Vec<iron_document::Op>) -> Result<u64, String> {
     if ops.is_empty() {
         return Ok(store.authored().version().0);
     }
     let applied = store
-        .apply(iron_document::TransactionInput { label: label.into(), actor: narrative_actor(actor), ts: crate::host_services::unix_millis(), idempotency_key: None, ops, exact: false })
+        .apply(iron_document::TransactionInput { label: label.into(), actor: edit_actor(actor), ts: crate::host_services::unix_millis(), idempotency_key: None, ops, exact: false })
         .map_err(|es| es.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?;
     Ok(applied.version.0)
 }
@@ -3500,7 +3761,7 @@ pub fn narrative_edit(app: &mut WorkerApp, source: String, edits: String, label:
         let edits: Vec<iron_document::narrative::Edit> = serde_json::from_str(&edits).map_err(|e| format!("edits: {e}"))?;
         let planned = iron_document::narrative::plan(store.tree(), n, &edits)?;
         let label = if label.is_empty() { "edit narrative".to_owned() } else { label };
-        let version = narrative_apply(store, &label, &actor, planned.ops)?;
+        let version = apply_ops(store, &label, &actor, planned.ops)?;
         let minted: serde_json::Map<String, serde_json::Value> = planned.minted.into_iter().map(|(k, v)| (k, serde_json::json!(v.to_string()))).collect();
         Ok(serde_json::json!({"ok": true, "version": version, "minted": minted}))
     })
@@ -3514,7 +3775,7 @@ pub fn narrative_create(app: &mut WorkerApp, name: String, markdown: String, act
             blocks.push(iron_document::narrative::BlockContent::default());
         }
         let (id, ops) = iron_document::narrative::create_ops(store.tree(), &name, &blocks);
-        let version = narrative_apply(store, &format!("add narrative {name}"), &actor, ops)?;
+        let version = apply_ops(store, &format!("add narrative {name}"), &actor, ops)?;
         Ok(serde_json::json!({"ok": true, "id": id.to_string(), "version": version}))
     })
 }
@@ -3776,7 +4037,7 @@ pub fn timeline_key(app: &mut WorkerApp, action: String, clip: String) -> String
             "toggle" => {
                 let ops = tv::toggle_key_ops(store, clip)?;
                 let label = if ops.iter().any(|o| matches!(o, iron_document::Op::Delete { .. })) { "remove key" } else { "add key" };
-                let version = narrative_apply(store, label, "human", ops)?;
+                let version = apply_ops(store, label, "human", ops)?;
                 Ok(serde_json::json!({"ok": true, "version": version}))
             }
             _ => Err(format!("timeline_key: unknown action {action:?} (prev, next, toggle)")),
@@ -3802,7 +4063,7 @@ pub fn inspect_animate(app: &mut WorkerApp, node: String, leaf: String, action: 
             "draw_on" => (tv::draw_on_ops(store, id, 1.0)?, "draw on"),
             _ => return Err(format!("inspect_animate: unknown action {action:?} (key, draw_on)")),
         };
-        let version = narrative_apply(store, label, "human", ops)?;
+        let version = apply_ops(store, label, "human", ops)?;
         Ok(serde_json::json!({"ok": true, "version": version}))
     })
 }

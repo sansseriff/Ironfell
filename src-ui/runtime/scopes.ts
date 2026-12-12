@@ -11,7 +11,7 @@
  * state into reactive fields through `onChange`.
  */
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
-import { remoteScopes } from './remote_scopes';
+import { remoteScopes, scopePath } from './remote_scopes';
 
 export interface ScopeEngine {
   /** A document call, its JSON reply parsed. */
@@ -79,7 +79,69 @@ export class Scopes {
 
   constructor(private engine: ScopeEngine, private storage: ScopeStorage, private locks: ScopeLocks | null) {}
 
-  remote(token?: string) { return remoteScopes(this, this.storage, token); }
+  private room: WebSocket | null = null;
+
+  remote(token?: string) {
+    return { ...remoteScopes(this, this.storage, token), follow: (id: string) => this.follow(id, token) };
+  }
+
+  private async follow(id: string, token?: string) {
+    const path = scopePath(id);
+    const { text } = await this.exportText();
+    const schema = /^\{"schema":\s*(\d+)/.exec(text)?.[1];
+    const previous = this.current;
+    if (!schema || !previous || this.readOnly || this.paused) throw new Error('Open a writable local document first');
+    const url = new URL(`/sync/${id}`, location.origin);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('schema', schema);
+    if (token) url.searchParams.set('token', token);
+    const socket = new WebSocket(url);
+    const frames: string[] = [];
+    const deadline = AbortSignal.timeout(15000);
+    const stopped = () => {
+      socket.close();
+      if (this.room !== socket) return;
+      this.notice = 'Following stopped. Local edits are not saved; duplicate to keep them.';
+      this.emit();
+    };
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const fail = () => reject(new Error('Room connection failed'));
+        deadline.addEventListener('abort', fail, { once: true });
+        socket.onclose = fail;
+        socket.onmessage = event => { frames.push(event.data); resolve(); };
+      });
+      const response = await fetch(path, { signal: deadline, headers: token ? { Authorization: `Bearer ${token}` } : {}, redirect: 'error', cache: 'no-store' });
+      if (!response.ok) throw new Error(`Room download failed (${response.status})`);
+      const body = await response.text();
+      return await this.serial(async () => {
+        await this.drain();
+        if (this.current !== previous || this.readOnly || this.paused || socket.readyState !== WebSocket.OPEN) throw new Error('Room open interrupted');
+        const receipt = await this.engine.call('room_open', [id, body, frames.splice(0), previous.id, snapshotVersion(text)]);
+        this.release?.();
+        this.release = null;
+        this.room = socket;
+        this.readOnly = true;
+        this.current = { id, name: `Live ${id}`, created: Date.now(), modified: Date.now() };
+        this.notice = 'Following live. Local edits are not saved or shared.';
+        this.emit();
+        const receive = (frame: string) => this.serial(async () => {
+          if (this.room !== socket || socket.readyState !== WebSocket.OPEN) return;
+          try { await this.engine.call('room_receive', [receipt.client, frame]); }
+          catch { stopped(); }
+        });
+        socket.onclose = stopped;
+        socket.onmessage = event => { void receive(event.data); };
+        for (const frame of frames) void receive(frame);
+        await this.opened(this.current, null);
+        if (socket.readyState !== WebSocket.OPEN) stopped();
+        return receipt;
+      });
+    } catch (error) {
+      stopped();
+      throw error;
+    }
+  }
 
   state(): ScopeState {
     return { current: this.current && { ...this.current }, readOnly: this.readOnly, notice: this.notice, storage: this.storage.kind };
@@ -143,6 +205,7 @@ export class Scopes {
 
   /** The engine is being replaced: write nothing until `reopen`. */
   pause() {
+    if (this.room) { this.room.close(); this.room = null; this.current = null; }
     this.paused = true;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
   }
@@ -199,7 +262,7 @@ export class Scopes {
   /** Switch to a stored scope: the open one is written and compacted first. */
   open(id: string): Promise<void> {
     return this.serial(async () => {
-      if (this.current?.id === id) return;
+      if (!this.room && this.current?.id === id) return;
       const stored = await this.storage.read(id);
       if (!stored) throw new Error(`no scope ${id}`);
       await this.leave();
@@ -240,7 +303,7 @@ export class Scopes {
   /** The open scope's saved chats (`chats.json`), with its id; null with
    *  no scope open. */
   readChats(): Promise<{ id: string; json: string | null } | null> {
-    if (!this.current) return Promise.resolve(null);
+    if (!this.current || this.room) return Promise.resolve(null);
     const id = this.current.id;
     return this.serial(async () => ({ id, json: await this.storage.readChats(id) }));
   }
@@ -295,7 +358,7 @@ export class Scopes {
    *  reopen it from storage, which has that tab's last writes. */
   takeOver(): Promise<void> {
     return this.serial(async () => {
-      if (!this.current || !this.readOnly || !this.locks) return;
+      if (this.room || !this.current || !this.readOnly || !this.locks) return;
       const release = await this.locks.acquire(this.lockName(this.current.id), () => this.lost(), true);
       if (!release) return;
       const stored = await this.storage.read(this.current.id);
@@ -432,6 +495,8 @@ export class Scopes {
   /** Before switching scopes: write everything, fold it into a snapshot,
    *  and let other tabs have it. */
   private async leave() {
+    this.room?.close();
+    this.room = null;
     if (this.current && !this.readOnly) {
       await this.drain();
       await this.compact();

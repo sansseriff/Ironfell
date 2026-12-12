@@ -58,6 +58,7 @@ class CodeRunner {
     this.shared = canWait() ? new SharedArrayBuffer(ANSWER_BYTES) : null;
     if (this.shared) w.postMessage({ shared: this.shared });
     w.onmessage = (e: MessageEvent<{ batch: number; started?: string; poke?: true; result?: Answer['result'] }>) => {
+      if (this.worker !== w) return;
       const { batch, started, result } = e.data;
       if (started !== undefined) {
         // Already answered through the buffer: it has finished.
@@ -72,6 +73,7 @@ class CodeRunner {
     };
     w.onerror = (e) => {
       e.preventDefault();
+      if (this.worker !== w) return;
       this.restart((job) => job.node === this.running?.node ? `the code model's sandbox failed: ${e.message}` : null);
     };
     this.worker = w;
@@ -174,13 +176,20 @@ class CodeRunner {
     this.spawn().postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
   }
 
-  dispose() {
+  /** The document was replaced: forget every batch and replace the worker,
+   *  busy or idle. It holds the old document's model state, memos and
+   *  compiled programs, and its work must never delay (or, unwatched, hang)
+   *  the new one's. */
+  reset() {
     this.stopTimer();
-    this.batches.clear();
     this.worker?.terminate();
     this.worker = null;
     this.shared = null;
+    this.batches.clear();
+    this.newest.clear();
+    this.running = null;
   }
+
 }
 
 export class ModelLoader {
@@ -196,7 +205,14 @@ export class ModelLoader {
     return this.code.collect(until);
   }
 
-  request(requests: QueryRequest[]) {
+  /** `reset`: the document was replaced (`EngineEvent` `queries`); what is
+   *  in flight belongs to the old one and is dropped before `requests` go. */
+  request(requests: QueryRequest[], reset = false) {
+    if (reset) {
+      for (const c of this.flights.values()) c.abort();
+      this.flights.clear();
+      this.code.reset();
+    }
     this.code.run(requests.filter((r) => r.model.startsWith('code:')));
     for (const r of requests) if (!r.model.startsWith('code:')) void this.run(r);
   }
@@ -205,7 +221,7 @@ export class ModelLoader {
   dispose() {
     for (const c of this.flights.values()) c.abort();
     this.flights.clear();
-    this.code.dispose();
+    this.code.reset();
   }
 
   private async run(r: QueryRequest) {
@@ -222,9 +238,11 @@ export class ModelLoader {
       });
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`.trim());
       const payload = await response.json();
+      // Overtaken (a newer request, or the document replaced) while reading.
+      if (this.flights.get(r.node) !== controller) return;
       this.answer(r.node, r.seq, true, payload);
     } catch (e) {
-      // Overtaken by a newer request: the engine has dropped this one already.
+      // Overtaken by a newer request or a reset: the engine has dropped this one already.
       if (controller.signal.aborted && this.flights.get(r.node) !== controller) return;
       this.answer(r.node, r.seq, false, e instanceof Error ? e.message : String(e));
     } finally {

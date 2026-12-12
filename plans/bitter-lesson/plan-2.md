@@ -2,6 +2,28 @@
 
 ## Agent authoring checkpoint
 
+### Original §12 audit (2026-12-12)
+
+Working capability counts, not benchmark exits. The five phases have 37 items: 14 working, 19 partial, 4 not started. None of the five comparative exits is established.
+
+| Phase | Working | Partial | Not started |
+|---|---|---|---|
+| Authoring | tx decision, bounded view, guarded edits, typed discovery, diagnostics | unfamiliar-environment benchmark | — |
+| Inspection | evaluated scene, stable keys, spatial queries, measurements, previews | pixel identification, camera controls, capture framing, render diagnostics | — |
+| Appearance | indexed geometry | transform hierarchy, materials/lights, imported textures, typography, mixed presentation | 3D instancing, programmable effects |
+| Interaction | procedural animation, 2D gestures, reversible previews | custom tools, shared time, simulation scale | custom inspectors |
+| Long projects | — | sustained editing, fresh handoffs, libraries, history, large documents, engineering workflows | alternative exploration |
+
+**BL-22 E3 decision:** keep `tx.*` as the authoring surface; do not productize the Svelte VFS. The December 11 Opus report averaged 24.5 calls for tx versus 30.5 for both TSX and Svelte, missing the 25% reduction gate. Task 5 repetition 2 had zero calls across all arms, so this is a provisional default, not a claim of statistical superiority. Next evidence: complete the missing trial, run fresh-agent continuity and scale checks, and BL-23 blind HTML comparison. Ask before paid runs.
+
+**3D images:** import PNG, JPEG or WebP into an authored 3D composition, then adjust the selected plane's crop in the inspector. Apply and Reset are undoable. The oriented, full-resolution first frame is stored as an inline PNG in `mesh.geometry`; crop changes UVs and dimensions, not pixels. Limits: 16 MiB input, 4096 per side, 8 million pixels, 4 MiB PNG. No new schema or external file is required. This repeats the PNG in crop transactions; moving source bytes into scoped assets with lazy loading remains open, as do arbitrary mesh textures and model import.
+
+### Runtime checks
+
+2026-12-12: `onThemeChange` calls back during registration, before the worker attaches its engine. PanelManager now lets `enginePrepared` send the initial theme and forwards subsequent changes only to prepared sessions. `model-reset-smoke.ts` caught the original console error and passed after the fix. The engine answered saves even with the old error; a separate freeze has not been reproduced.
+
+2026-12-12: replacing a store advances the query sequence floor and resets the host's URL requests and code worker before the next batch. `model-reset-smoke.ts` verified state survives an edit, not a reload. Previews wait for live kernels, including placed instances, not library templates. `preview-smoke.ts` checked a rectangle driven by an instance output. A separate attempt to draw the kernel's own scene returned a blank picture despite a ready answer; that rendering case is still open. Native UI builds exclude browser engine imports and fail if they return.
+
 `iron.examples('rotary')` demonstrates keyed 2D strokes. The original item key and start stay fixed; `current` and `delta` are in composition pixels. Moves carry new points only. Release sends the whole path and can commit `set` as one undo step. Escape or view closure sends `cancel` with the path and ignores writes; the handler must clear transient JS state. Replacing the document drops the stroke without calling into the replacement. `examples/rotary.ts` verified both dials, Escape, linked mesh orientation and undo on WebGL2. These are 2D controls, not direct manipulation of 3D surfaces. View closure and document replacement were not exercised live.
 
 Native baseline (2026-12-12): the hidden Lorenz and scaling fixtures now run JavaScript plot kernels through Bun and deliver their answers through the host path. Both checks pass with unchanged assertions and no production scheduling change. The native library suite passed (31 tests, 7 ignored), as did the WebGL2 smoke (six assertions, no page errors).
@@ -18,8 +40,7 @@ The optical workbench passed pointer drag, release, undo and focus-button checks
 
 **Status:** Drafted 2026-12-09, after round 2 and two rounds of syntax council. Phase A
 (`BL-12`–`BL-21`) done 2026-12-10; `BL-22` E1 & E2 passed 2026-12-10 (see
-[`bl-22-e1-e2.md`](bl-22-e1-e2.md)); next `BL-22` E3 (paid authoring test, check in
-first). Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
+[`bl-22-e1-e2.md`](bl-22-e1-e2.md)); E3 decision above. Crusade rules are in [`README.md`](README.md). Keys `BL-12`–`BL-23`.
 
 **Branch and reading.** Work on `code-model-experiment`. Before starting, read:
 - [`round-2/README.md`](round-2/README.md): the numbers;

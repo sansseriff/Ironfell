@@ -2,6 +2,8 @@
 export type DocumentCommand =
   | { op: 'load'; text: string }
   | { op: 'save' }
+  | { op: 'room_open'; id: string; body: string; frames: (string)[]; previous: string; version: number }
+  | { op: 'room_receive'; client: number; frame: string }
   | { op: 'scope_open'; id: string; snapshot: string; log: (string)[] }
   | { op: 'scope_assign'; id: string }
   | { op: 'scope_template'; kind: string }
@@ -68,6 +70,8 @@ export type DocumentCommand =
   | { op: 'counterparts'; node: string }
   | { op: 'to_path'; node: string; force: boolean }
   | { op: 'export_svg'; scope: string }
+  | { op: 'import_image_plane'; composition: string; name: string; png: string }
+  | { op: 'crop_image_plane'; node: string; bounds: (number)[] }
   | { op: 'import_svg'; text: string }
   | { op: 'import_svg_flat'; text: string }
   | { op: 'focus'; node: string }
@@ -111,6 +115,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
   switch (command.op) {
     case 'load': return { fn: command.op, args: [command.text] };
     case 'save': return { fn: command.op, args: [] };
+    case 'room_open': return { fn: command.op, args: [command.id, command.body, command.frames, command.previous, command.version] };
+    case 'room_receive': return { fn: command.op, args: [command.client, command.frame] };
     case 'scope_open': return { fn: command.op, args: [command.id, command.snapshot, command.log] };
     case 'scope_assign': return { fn: command.op, args: [command.id] };
     case 'scope_template': return { fn: command.op, args: [command.kind] };
@@ -177,6 +183,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'counterparts': return { fn: command.op, args: [command.node] };
     case 'to_path': return { fn: command.op, args: [command.node, command.force] };
     case 'export_svg': return { fn: command.op, args: [command.scope] };
+    case 'import_image_plane': return { fn: command.op, args: [command.composition, command.name, command.png] };
+    case 'crop_image_plane': return { fn: command.op, args: [command.node, command.bounds] };
     case 'import_svg': return { fn: command.op, args: [command.text] };
     case 'import_svg_flat': return { fn: command.op, args: [command.text] };
     case 'focus': return { fn: command.op, args: [command.node] };
@@ -262,7 +270,7 @@ export type EngineEvent =
   | { ty: 'convertQuestion'; question: unknown }
   | { ty: 'clipboard'; text: string }
   | { ty: 'fonts'; fonts: ({ family: string; file: string })[] }
-  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[] })[] }
+  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[] })[]; reset: boolean }
   | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number] }
   | { ty: 'linkDrop'; spec: string; node: string; x: number; y: number }
   | { ty: 'focus'; panel: string; palette: string; keys: string; commands: string }

@@ -518,3 +518,34 @@ a candidate store. Only success returns a session and store to install together,
 the assigned client number and empty undo history. Native tests cover overlapping
 changes, invalid replay and reconnect after compaction. The browser still opens an
 independent copy; live event delivery and pending-write reconciliation remain open.
+
+### 10.6 Live rooms: integration order
+
+2026-12-12: steps 1 and 2 implemented. In a browser with a writable local scope,
+`await __iron.scopes.remote().follow(id)` opens a transient follower. The socket
+subscribes before HTTP load. Rust validates the original frames, checks the local
+scope and version before replacement and rejects replay over local edits. The
+follower never drains into OPFS. Duplicate to keep local changes; opening a local
+scope closes the socket. No automatic retry or production writer yet.
+
+For a disposable server, set `IRON_ROOM_URL` to its origin when starting Vite
+on port 5197. Run `bun .claude/skills/run-iron/code-bench/room-smoke.ts` against
+that dev server. This creates a test scope. One browser sends its log explicitly
+over WebSocket; the other follows through the editor, then exercises a conflict.
+
+1. Isolate model workers when replacing a document, settle executable kernels rather
+   than definition templates, and keep browser engines out of native builds.
+2. Subscribe before fetching the snapshot. Feed the original text frames and HTTP
+   response to `iron_sync` without round-tripping transactions through JS numbers.
+   Test two independent browsers against the same room. A follower must stop rather
+   than overwrite a local edit, another open document or an unexpected log gap.
+3. Collect local commits from the existing transaction log. Reconcile remote changes
+   with pending local writes in server order. Test crossed edits, deletion, reparenting,
+   rejected transactions and delayed acknowledgements with deterministic schedules.
+4. Keep other people's writes out of local undo. Test undo and redo after a remote
+   write to the same property and to a different one.
+5. Persist outstanding edits and deduplicate them durably before retrying anything
+   whose acknowledgement might have been lost. Test loss before and after commit.
+6. Send ephemeral cursor and selection presence separately from document operations.
+7. Load only the requested document regions and their dependencies, fetching verified
+   image and mesh assets on demand. Never treat unloaded nodes as deleted.

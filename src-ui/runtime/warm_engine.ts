@@ -20,7 +20,7 @@ export function warmEngine(): Promise<void> {
     const run = async () => {
       try {
         // The native build's engine is the Rust process: only the app's code.
-        if (isNativeHost()) {
+        if (import.meta.env.MODE === 'native' || isNativeHost()) {
           await import('../App.svelte');
         } else {
           const backend = await chooseBackend();

@@ -11,6 +11,7 @@
   import SliceSection from "./SliceSection.svelte";
   import ConnectionsSection from "./ConnectionsSection.svelte";
   import StateSection from "./StateSection.svelte";
+  import ImageCropSection from "./ImageCropSection.svelte";
   import { controllerManager } from "../../controller-manager.svelte";
   import { showIn as showPicture } from "../show_in";
   import { controlState, commandFailure } from "../../runtime/commands.svelte";
@@ -467,6 +468,9 @@
         </div>
       {/if}
       {#if doc.selection.length > 1}<p class="selection-note">Edits apply to all selected objects. Differing values show Mixed.</p>{/if}
+      {#if doc.selection.length === 1 && inspected.type === "mesh" && inspected.node === doc.selection[0]}
+        <ImageCropSection node={inspected.node} />
+      {/if}
       {#snippet portEditor(p: PortInfo, editable: boolean)}
         <div class="property-grid port-grid" data-section="port-editor">
           <label class="port-field">Name<TextInput value={p.name ?? ""} disabled={!editable} onchange={(e: Event) => editPort(p.spec, { name: (e.currentTarget as HTMLInputElement).value })} /></label>

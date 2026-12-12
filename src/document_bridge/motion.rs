@@ -69,7 +69,18 @@ fn send(events: &crate::host_events::HostEvents, due: Vec<iron_document::query::
         links: r.links.iter().map(|l| serde_json::json!({"field": l.field, "node": l.node.to_string(), "path": l.path})).collect(),
         action: r.action.map(|a| serde_json::json!({"name": a.name, "args": a.args, "preview": a.preview})),
     }).collect();
-    let event = crate::host_events::EngineEvent::Queries { requests };
+    emit(events, crate::host_events::EngineEvent::Queries { requests, reset: false });
+}
+
+/// The document was replaced (`sync_document`): the host drops the old
+/// store's requests in flight. Sent at once, before the new store asks
+/// anything; the answers that still arrive miss the new store's sequence
+/// (`Store::continue_query_seq`).
+pub(super) fn reset_queries(events: &crate::host_events::HostEvents) {
+    emit(events, crate::host_events::EngineEvent::Queries { requests: Vec::new(), reset: true });
+}
+
+fn emit(events: &crate::host_events::HostEvents, event: crate::host_events::EngineEvent) {
     // Send early (bitter-lesson BL-11 step 3): in the browser the requests
     // leave now, not after the frame, so the code worker computes while the
     // engine goes on with the frame; `collect` picks the answers up.
@@ -182,4 +193,54 @@ pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<cr
     }
     sources.0.extend(comps.iter().copied());
     *marked = comps;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host_events::{EngineEvent, HostEvents};
+    use bevy::prelude::*;
+    use iron_document::Store;
+
+    fn requests(events: &[EngineEvent]) -> Vec<(bool, Vec<(String, u64)>)> {
+        events.iter().filter_map(|e| match e {
+            EngineEvent::Queries { requests, reset } => Some((*reset, requests.iter().map(|r| (r.node.clone(), r.seq)).collect())),
+            _ => None,
+        }).collect()
+    }
+
+    /// A replacing document with the same node ids: the host is told to
+    /// drop what is in flight before the new store asks anything, and an
+    /// answer to the old store's request is not taken by the new one.
+    #[test]
+    fn a_replaced_document_drops_the_old_stores_answers() {
+        let text = {
+            let mut store = Store::new();
+            let plan = iron_document::edit::plan(&store, r#"<edit><composition name="c" dims="2d"><query id="$q" name="q" model="sim" input="{= 1}"/><text name="t" content="{= fmt($q)}"/></composition></edit>"#, None).unwrap();
+            store.apply(iron_document::TransactionInput { label: "q".into(), actor: iron_document::Actor::Human, ts: 1, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+            store.save()
+        };
+        let (mut world, mut systems) = super::super::host_reference::headless(Store::load(&text).unwrap());
+        world.init_resource::<super::LiveSources>();
+        let advance = world.register_system(super::advance);
+        systems.push(advance);
+        let frame = |world: &mut World| {
+            world.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+            super::super::host_reference::run_frame(world, &systems);
+            requests(&world.resource::<HostEvents>().drain())
+        };
+        let first = frame(&mut world);
+        let [(false, old)] = &first[..] else { panic!("one request batch: {first:?}") };
+        let [(node, old_seq)] = &old[..] else { panic!("one request: {old:?}") };
+        world.resource_mut::<super::super::PendingLoad>().0 = Some(Store::load(&text).unwrap());
+        let second = frame(&mut world);
+        let [(true, reset), (false, new)] = &second[..] else { panic!("the reset, then the new store's requests: {second:?}") };
+        assert!(reset.is_empty());
+        let [(new_node, new_seq)] = &new[..] else { panic!("one request: {new:?}") };
+        assert_eq!(new_node, node, "the same node id in both documents");
+        assert!(new_seq > old_seq, "the new store numbers after the old one");
+        let node = node.parse().unwrap();
+        let mut store = world.resource_mut::<super::DocumentStore>();
+        assert!(!super::take_answer(&mut store.0, node, *old_seq, true, serde_json::json!(1)), "the old store's answer is dropped");
+        assert!(super::take_answer(&mut store.0, node, *new_seq, true, serde_json::json!(2)));
+    }
 }

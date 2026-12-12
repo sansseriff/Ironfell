@@ -113,12 +113,12 @@ async function previewOnce(snapshot: () => Promise<string>, backend: Backend, re
     const applied = await engine.call('tx_apply', [JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) })]);
     if (!applied.ok) return { ok: false, version, errors: applied.errors ?? [{ message: applied.error ?? 'rejected' }] };
     const composition = applied.aliases?.[request.composition] ?? request.composition;
-    // Code models answer in the worker's frames; draw what they answered.
-    const models = (await engine.call('doc_find', [JSON.stringify({ type: 'code_model' })])).nodes?.map((n: { id: string }) => n.id) ?? [];
-    // A clock keeps its model busy forever: wait for an answer to a request made after the first ask.
+    // Live runtime code models (authored and derived kernels, never definition blueprints)
+    // answer in the worker's frames; draw what they answered. A clock keeps its model busy
+    // forever: wait for an answer to a request made after the first ask.
     const caughtUp = caughtUpRule();
-    if (models.length) await engine.until(async () => {
-      const r = await engine.call('settled', [models]);
+    await engine.until(async () => {
+      const r = await engine.call('settled', [[]]);
       if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
       return caughtUp(r);
     });

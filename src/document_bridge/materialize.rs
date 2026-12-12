@@ -448,7 +448,7 @@ pub(super) fn assign_mesh_materials(
     assets: Option<Res<MeshAssets>>,
     mut removed: RemovedComponents<MeshColor>,
     mut query: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&MeshColor>), Changed<MeshColor>>,
-    mut uncoloured: Query<&mut MeshMaterial3d<StandardMaterial>, Without<MeshColor>>,
+    mut uncoloured: Query<&mut MeshMaterial3d<StandardMaterial>, (Without<MeshColor>, Without<super::image_plane::ImagePlane>)>,
 ) {
     let Some(assets) = assets else { return };
     for e in removed.read() {
@@ -718,8 +718,13 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
             ec.insert(r.pose_3d());
             let asset = r.str("mesh.asset").unwrap_or_else(|| "torus".to_owned());
             ec.insert(RenderLayers::layer(layers.of(composition)));
+            if build_mesh && asset != "image" {
+                super::image_plane::clear(ec, &assets.material);
+            }
             if !build_mesh {
                 // A move or a recolour keeps the mesh, and its handle.
+            } else if asset == "image" {
+                super::image_plane::build(store, id, ec);
             } else if asset == "indexed" {
                 if let Some((mesh, bounds, center)) = indexed_mesh(store, id) {
                     ec.insert(Shape::Box(bounds, center));
@@ -738,7 +743,8 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
             let look = match r.str("mesh.look").as_deref() {
                 Some("glass") => Look::Glass, Some("unlit") => Look::Unlit, _ => Look::Matte,
             };
-            match r.color("fill.color") {
+            // An image shows its texture, whatever the fill says.
+            match r.color("fill.color").filter(|_| asset != "image") {
                 Some(c) => {
                     let number = |leaf| r.get(leaf).and_then(|v| v.as_f64());
                     ec.insert(MeshColor(c, look, look.finish(number("mesh.roughness"), number("mesh.metallic"))));

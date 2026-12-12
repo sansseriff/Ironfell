@@ -118,6 +118,17 @@ try {
   assert.deepEqual(s3.leakAfter, { id: null, str: s3.leakAlias });
   assertUnchanged(s3.base, s3.afterReject, "rejected preview");
   assert.equal(s3.foundLeak.length, 0, `rejected preview leaked node: ${JSON.stringify(s3.foundLeak)}`);
+  const kernel = await runSdk(host, `
+    const tx = await iron.tx(), page = tx.createComposition('Kernel preview', '2d');
+    const tile = tx.defineComponent('PreviewTile', { width: 120, height: 80, inputs: { span: 5 },
+      outputs: { extent: 'number' }, kernel: 'function run(inputs) { return { data: { extent: inputs.span } } }' });
+    const instance = tx.place(tile, page, { name: 'instance', inputs: { span: 100 } });
+    tx.createNode(page, 'rect', { x: 5, y: 5, width: instance.out('extent'), height: 60, fill: '#00cc00' });
+    return await tx.preview({ composition: page, width: ${W}, height: ${H} });
+  `);
+  assert.ok(kernel.returned.ok, JSON.stringify(kernel.returned));
+  const pixels = decodeAndCount(attachedImage(kernel.returned.image, kernel.images));
+  assert.ok(pixels.green > 1000, `missing instance kernel pixels: ${JSON.stringify(pixels)}`);
   assert.equal(host.takeLogs().errors.length, 0, "unexpected console/page errors");
   console.log(`PASS: tx.preview 2D pixels, isolation, refs, commit, stale guard, rejected isolation (p1=${JSON.stringify(c1)}, p2=${JSON.stringify(c2)})`);
 } finally { await host.close().catch(() => {}); }

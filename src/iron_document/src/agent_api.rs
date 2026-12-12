@@ -232,6 +232,33 @@ impl StoreCore {
         self.queries.to_visit().any(|q| q == n) || self.reactive.is_woken(n, FacetKind::Query)
     }
 
+    /// Whether `n` is a runtime `code_model` the engine steps (in
+    /// `owner_index.live_queries`, live, non-session, and not inside a repeat
+    /// template — so never a `library` definition blueprint).
+    pub fn is_live_code_model(&self, n: NodeId) -> bool {
+        let doc = self.tree();
+        self.owner_index.live_queries.contains(&n)
+            && doc.is_live(n)
+            && !n.is_session()
+            && !crate::expand::in_repeat_template(doc, n)
+            && doc.ty_of(n).is_some_and(|t| t.name() == "code_model")
+    }
+
+    /// Every runtime `code_model` the engine steps (authored and derived
+    /// kernels across non-library roots, never definition blueprints, with no
+    /// `agent_find` limit).
+    pub fn live_code_models(&self) -> Vec<NodeId> {
+        let doc = self.tree();
+        self.owner_index.live_queries.iter().copied()
+            .filter(|&n| {
+                doc.is_live(n)
+                    && !n.is_session()
+                    && !crate::expand::in_repeat_template(doc, n)
+                    && doc.ty_of(n).is_some_and(|t| t.name() == "code_model")
+            })
+            .collect()
+    }
+
     /// The code models a write to `nodes` reaches (`Reactive::code_models_reading`)
     /// that the host runs: ones it has visited, so not a definition's template.
     pub fn code_models_reading(&self, nodes: &[NodeId]) -> Vec<NodeId> {
@@ -243,7 +270,7 @@ impl StoreCore {
             }
         }
         self.reactive.code_models_reading(from, 10_000).into_iter()
-            .filter(|&m| doc.ty_of(m).is_some_and(|t| t.name() == "code_model") && self.queries.published(m).is_some())
+            .filter(|&m| self.is_live_code_model(m) && self.queries.published(m).is_some())
             .collect()
     }
 
@@ -251,6 +278,12 @@ impl StoreCore {
     /// has published an answer to (`Queries::published`).
     pub fn query_seq(&self) -> u64 {
         self.queries.seq()
+    }
+    /// This store replaces one whose newest request was `floor`: its
+    /// requests are numbered after it, so the host's late answers to the old
+    /// store are dropped (`Queries::continue_after`).
+    pub fn continue_query_seq(&mut self, floor: u64) {
+        self.queries.continue_after(floor);
     }
     pub fn query_published(&self, n: NodeId) -> Option<u64> {
         self.queries.published(n)

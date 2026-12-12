@@ -20,8 +20,11 @@ pub enum EngineEvent {
     /// Font files the engine wants, most needed first (plans/specs/text.md §4).
     Fonts { fonts: Vec<FontRequest> },
     /// Questions for Models (iron_document `query.rs`): the host carries
-    /// each out and answers with the `query_result` command.
-    Queries { requests: Vec<QueryRequest> },
+    /// each out and answers with the `query_result` command. `reset`: the
+    /// document was replaced; the host drops everything still in flight
+    /// before taking `requests` (sent at the replacement, ahead of the new
+    /// store's requests and of `StateChanged.reset`).
+    Queries { requests: Vec<QueryRequest>, reset: bool },
     /// Text editing on the canvas (`bevy_app::text_tool`): the draft and
     /// its selection (UTF-16 offsets) for the host's hidden textarea, and
     /// the caret's top-left and height in window px, where the textarea

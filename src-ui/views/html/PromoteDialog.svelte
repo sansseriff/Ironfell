@@ -42,7 +42,7 @@
     });
   });
   // Then each edit plans again.
-  let clipsSeen: Clip[] = $derived(answer?.clips ?? []);
+  const clipsSeen = $derived.by(() => answer?.clips ?? []);
   async function replan() {
     if (entity) answer = await ask(true, clipsSeen);
   }

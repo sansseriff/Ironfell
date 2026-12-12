@@ -165,6 +165,42 @@ pub(super) fn headless(store: Store) -> (World, Vec<SystemId>) {
     (world, vec![views, sync, spatial, lit])
 }
 
+/// The web host's code worker, for native tests: runs each code model
+/// request in `due` (a `std:plot` kernel, say) through bun
+/// (`tests/run-kernels.ts`, as iron_document's tests run them) and answers
+/// it the way `engine_api::query_result` does (`motion::take_answer`).
+/// Requests to a Model named by a URL are left unanswered. The kernels run on
+/// a thread of their own, as the worker runs off the engine's, so what
+/// they cost is not counted with the engine's work (`scaling`). Whether an
+/// answer was taken.
+pub(super) fn answer_code_models(store: &mut Store, due: &[iron_document::query::Request]) -> bool {
+    use iron_document::query;
+    use std::io::Write;
+    let jobs: Vec<(NodeId, u64, String, Value)> = due.iter().filter(|r| query::is_code(&r.model)).map(|r| (r.node, r.seq, r.source.clone(), r.input.clone())).collect();
+    if jobs.is_empty() {
+        return false;
+    }
+    let answers: Vec<(NodeId, u64, bool, serde_json::Value)> = std::thread::scope(|s| {
+        s.spawn(move || {
+            let batch = serde_json::Value::Array(jobs.iter().map(|(_, _, source, input)| serde_json::json!({ "source": source, "input": query::to_plain(input) })).collect());
+            let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run-kernels.ts");
+            let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernels");
+            child.stdin.take().expect("kernel stdin").write_all(batch.to_string().as_bytes()).expect("kernel requests written");
+            let out = child.wait_with_output().expect("kernels ran");
+            let answers: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
+            assert_eq!(answers.len(), jobs.len(), "an answer for every kernel request");
+            jobs.into_iter().zip(answers).map(|((node, seq, _, _), mut a)| (node, seq, a["ok"] == true, a["payload"].take())).collect()
+        })
+        .join()
+        .expect("the kernel worker")
+    });
+    let mut taken = false;
+    for (node, seq, ok, payload) in answers {
+        taken |= super::motion::take_answer(store, node, seq, ok, payload);
+    }
+    taken
+}
+
 /// One frame of [`headless`]'s systems.
 pub(super) fn run_frame(world: &mut World, systems: &[SystemId]) {
     for &s in systems {

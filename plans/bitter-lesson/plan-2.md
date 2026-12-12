@@ -4,7 +4,7 @@
 
 `iron.examples('rotary')` demonstrates keyed 2D strokes. The original item key and start stay fixed; `current` and `delta` are in composition pixels. Moves carry new points only. Release sends the whole path and can commit `set` as one undo step. Escape or view closure sends `cancel` with the path and ignores writes; the handler must clear transient JS state. Replacing the document drops the stroke without calling into the replacement. `examples/rotary.ts` verified both dials, Escape, linked mesh orientation and undo on WebGL2. These are 2D controls, not direct manipulation of 3D surfaces. View closure and document replacement were not exercised live.
 
-Native baseline: `a_hidden_lorenz_page_holds_still` and `work_does_not_grow_with_the_hidden_document` also fail on clean `a1e195e1`. Their native fixtures leave JavaScript plot queries unanswered, so the store reports pending work. These tests do not establish a regression in this change.
+Native baseline (2026-12-12): the hidden Lorenz and scaling fixtures now run JavaScript plot kernels through Bun and deliver their answers through the host path. Both checks pass with unchanged assertions and no production scheduling change. The native library suite passed (31 tests, 7 ignored), as did the WebGL2 smoke (six assertions, no page errors).
 
 2026-12-11, alongside (not a substitute for) BL-22 E3. `iron.search`, `describe`, `examples` and `capabilities` read the SDK contract. `await iron.view(id)` outlines a bounded scope with stable ids, component overrides, model status and external reads. `tx.editModel` replaces one unique source span; `tx.plan()` lowers intents without running models or showing pixels. Pass its version to `tx.commit(label, version)` to reject intervening writes.
 

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| Code model integration | 2026-12-12: [Native fixtures](bitter-lesson/plan-2.md#agent-authoring-checkpoint) answer plot queries. Native library and WebGL2 smoke pass; Promote dialog type check fixed. |
 | Agent authoring and observation | 2026-12-11: SDK discovery, scoped outline, pick-to-source tracing, guarded source edits, isolated 2D and 3D previews including embeds, camera queries, indexed geometry and materials (schema 25), reversible workbench controls and opt-in benchmarks. [Verification and open work](bitter-lesson/plan-2.md#agent-authoring-checkpoint). No paid results yet. |
 | Programmable strokes | 2026-12-11: Two keyed 2D dials share one action and drive a linked 3D mesh. Live WebGL2 verified preview, Escape, release and undo. [Contract and limits](bitter-lesson/plan-2.md#agent-authoring-checkpoint). |
 | Remote documents and assets | 2026-12-12: [Scopes §10.5](specs/scopes.md#105-remote-copies-and-lazy-assets-2026-12-12). Schema 25 publish and independent copy verified across browser contexts. SHA-256 asset cache and shared `iron_sync` sequencing. Not yet live collaborative editing or partial scene loading. |

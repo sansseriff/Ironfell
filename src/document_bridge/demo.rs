@@ -1764,10 +1764,15 @@ mod tests {
         store.set_motion(true);
         store.observe(Interest::Region { composition: main, rect: [f64::MIN / 4.0, f64::MIN / 4.0, f64::MAX / 2.0, f64::MAX / 2.0], zoom: 1.0 });
         let at = |s: &Store| s.resolved(x, "accumulate.value".parse::<iron_document::LeafPath>().unwrap()).unwrap().as_f64().unwrap();
-        store.advance(0.0);
+        // The host's code worker answers what each frame asks (the plots'
+        // kernels) before the next frame, as the web host's `query_result`
+        // does.
+        let out = store.advance(0.0);
+        crate::document_bridge::host_reference::answer_code_models(&mut store, &out.queries);
         let start = at(&store);
         for i in 1..30 {
             let out = store.advance(i as f64 / 60.0);
+            crate::document_bridge::host_reference::answer_code_models(&mut store, &out.queries);
             assert!(!out.wake.live.contains(&lorenz), "the hidden Lorenz page is reported moving at frame {i}");
         }
         println!("shown {}: x state {start} -> {}", narrative::name(store.tree(), main), at(&store));

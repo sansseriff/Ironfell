@@ -110,12 +110,15 @@ const CARD: &str = r#"<definition name="probe card">
 impl Ctx {
     fn frame(&mut self) -> bool {
         self.now += 1.0 / 60.0;
-        let changed = self.store.advance(self.now).changed;
+        let out = self.store.advance(self.now);
         let (world, systems) = &mut self.host;
         world.insert_resource(super::DocumentStore(std::mem::replace(&mut self.store, Store::new())));
         super::host_reference::run_frame(world, systems);
         self.store = world.remove_resource::<super::DocumentStore>().expect("the store").0;
-        changed
+        // The host's code worker answers what this frame asked before the
+        // next frame (the web host's `query_result`).
+        super::host_reference::answer_code_models(&mut self.store, &out.queries);
+        out.changed
     }
 
     /// Step until a frame changes nothing.

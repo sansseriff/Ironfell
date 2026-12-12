@@ -194,7 +194,7 @@ pub fn document_load(app: &mut WorkerApp, text: String) -> Result<(), String> {
 
 /// Queue `store` to replace the current one at the next sync.
 fn install(app: &mut WorkerApp, store: iron_document::Store) -> Result<(), String> {
-    app.world_mut().remove_resource::<Following>();
+    app.world_mut().remove_resource::<LiveRoom>();
     let mut load = app
         .world_mut()
         .get_resource_mut::<crate::document_bridge::PendingLoad>()
@@ -207,9 +207,9 @@ fn install(app: &mut WorkerApp, store: iron_document::Store) -> Result<(), Strin
 }
 
 #[derive(bevy::prelude::Resource)]
-struct Following {
+struct LiveRoom {
     scope: iron_document::ScopeId,
-    session: iron_sync::Session,
+    replica: iron_sync::Room,
 }
 
 pub fn room_open(app: &mut WorkerApp, id: String, body: String, frames: Vec<String>, previous: String, version: u64) -> Result<String, String> {
@@ -218,39 +218,50 @@ pub fn room_open(app: &mut WorkerApp, id: String, body: String, frames: Vec<Stri
     for frame in frames {
         session.receive(serde_json::from_str(&frame).map_err(|_| "invalid room frame")?).map_err(|error| format!("{error:?}"))?;
     }
-    let (session, store) = session.open_scope(scope, &body).map_err(|error| format!("{error:?}"))?;
+    let (replica, store) = iron_sync::Room::open(session, scope, &body).map_err(|error| format!("{error:?}"))?;
     let current = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
     if current.active_gesture().is_some() || current.scope() != Some(scope_id(&previous)?) || current.authored().version().0 != version
         || app.world().resource::<crate::document_bridge::PendingLoad>().0.is_some() {
         return Err("document changed during room open".into());
     }
-    let receipt = serde_json::json!({"client":session.client(),"version":session.applied()});
+    let receipt = serde_json::json!({"client":replica.client(),"version":replica.version()});
     install(app, store)?;
-    app.world_mut().insert_resource(Following { scope, session });
+    app.world_mut().insert_resource(LiveRoom { scope, replica });
     Ok(receipt.to_string())
 }
 
-pub fn room_receive(app: &mut WorkerApp, client: u32, frame: String) -> Result<String, String> {
+pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<String>) -> Result<String, String> {
     let world = app.world_mut();
-    if world.get_resource::<Following>().and_then(|room| room.session.client()) != Some(client) {
+    let scope = scope_id(&id)?;
+    if !world.get_resource::<LiveRoom>().is_some_and(|room| room.scope == scope && room.replica.client() == client) {
         return Err("room replaced".into());
     }
-    let mut room = world.remove_resource::<Following>().unwrap();
-    let mut store = world.resource_mut::<crate::document_bridge::DocumentStore>();
-    if store.0.active_gesture().is_some() || store.0.scope() != Some(room.scope) || Some(store.0.authored().version().0) != room.session.applied() {
-        return Err("local edit stopped following".into());
+    let store = &world.resource::<crate::document_bridge::DocumentStore>().0;
+    if store.scope() != Some(scope) || world.resource::<crate::document_bridge::PendingLoad>().0.is_some() {
+        return Err("document replaced".into());
     }
-    let message = serde_json::from_str(&frame).map_err(|_| "invalid room frame")?;
-    for event in room.session.receive(message).map_err(|error| format!("{error:?}"))? {
-        let iron_sync::Event::Remote { txs, .. } = event else { return Err("unexpected room event".into()) };
-        for tx in txs {
-            store.0.replay(&tx).map_err(|_| "invalid remote transaction")?;
-            store.0.clear_history();
-        }
+    if store.active_gesture().is_some() {
+        return Ok(r#"{"deferred":true}"#.into());
     }
-    let version = room.session.applied();
+    let mut room = world.remove_resource::<LiveRoom>().unwrap();
+    let store = &mut world.resource_mut::<crate::document_bridge::DocumentStore>().0;
+    let before = store.authored().version();
+    let mut pushes = Vec::new();
+    let mut rejected = 0;
+    for frame in frames {
+        let result = room.replica.receive(store, &frame).map_err(|_| "room reconciliation failed")?;
+        pushes.extend(result.push);
+        rejected += result.rejected.len();
+    }
+    pushes.extend(room.replica.flush(store).map_err(|_| "room log unavailable")?);
+    let local = store.authored().version();
+    let reply = serde_json::json!({"local":local.0, "version":room.replica.version(),
+        "pending":room.replica.pending().len(), "pushes":pushes, "rejected":rejected});
+    if local != before {
+        world.resource_mut::<ActivityControl>().remaining_frames = 10;
+    }
     world.insert_resource(room);
-    Ok(serde_json::json!({"version":version}).to_string())
+    Ok(reply.to_string())
 }
 
 fn scope_id(id: &str) -> Result<iron_document::ScopeId, String> {

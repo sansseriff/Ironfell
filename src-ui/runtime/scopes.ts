@@ -41,6 +41,7 @@ export function webLocks(): ScopeLocks | null {
 }
 
 export interface ScopeState {
+  room?: 'live' | 'sending' | 'stopped';
   current: ScopeMeta | null;
   readOnly: boolean;
   notice: string;
@@ -79,13 +80,16 @@ export class Scopes {
 
   constructor(private engine: ScopeEngine, private storage: ScopeStorage, private locks: ScopeLocks | null) {}
 
-  private room: WebSocket | null = null;
+  private room: {
+    socket: WebSocket; status: NonNullable<ScopeState['room']>;
+    changed(version: number): void; exchange(): Promise<void>;
+  } | null = null;
 
   remote(token?: string) {
-    return { ...remoteScopes(this, this.storage, token), follow: (id: string) => this.follow(id, token) };
+    return { ...remoteScopes(this, this.storage, token), join: (id: string) => this.join(id, token) };
   }
 
-  private async follow(id: string, token?: string) {
+  private async join(id: string, token?: string) {
     const path = scopePath(id);
     const { text } = await this.exportText();
     const schema = /^\{"schema":\s*(\d+)/.exec(text)?.[1];
@@ -100,8 +104,9 @@ export class Scopes {
     const deadline = AbortSignal.timeout(15000);
     const stopped = () => {
       socket.close();
-      if (this.room !== socket) return;
-      this.notice = 'Following stopped. Local edits are not saved; duplicate to keep them.';
+      if (this.room?.socket !== socket || this.room.status === 'stopped') return;
+      this.room.status = 'stopped';
+      this.notice = 'Sync stopped. Duplicate this document to keep unsent edits before reopening the room.';
       this.emit();
     };
     try {
@@ -120,20 +125,56 @@ export class Scopes {
         const receipt = await this.engine.call('room_open', [id, body, frames.splice(0), previous.id, snapshotVersion(text)]);
         this.release?.();
         this.release = null;
-        this.room = socket;
         this.readOnly = true;
         this.current = { id, name: `Live ${id}`, created: Date.now(), modified: Date.now() };
-        this.notice = 'Following live. Local edits are not saved or shared.';
+        this.notice = 'Live room. Edits are shared with everyone connected.';
+        let seen = receipt.version, newest = seen;
+        let scheduled = false, retrying = false;
+        const schedule = () => {
+          if (scheduled || retrying || this.room?.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+          scheduled = true;
+          void this.serial(async () => {
+            scheduled = false;
+            if (frames.length || newest > seen || this.room?.status === 'sending') await exchange();
+          });
+        };
+        const exchange = async () => {
+          if (this.room?.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+          try {
+            const batch = frames.splice(0, 64);
+            const reply = await this.engine.call('room_exchange', [id, receipt.client, batch]);
+            if (this.room?.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+            if (reply.deferred) {
+              frames.unshift(...batch);
+              if (this.room.status === 'live') { this.room.status = 'sending'; this.emit(); }
+              if (!retrying) {
+                retrying = true;
+                setTimeout(() => { retrying = false; schedule(); }, 40);
+              }
+              return;
+            }
+            seen = reply.local;
+            for (const push of reply.pushes) socket.send(push);
+            const status = reply.pending || newest > seen ? 'sending' : 'live';
+            if (reply.rejected) this.notice = 'The server rejected an edit. The document now reflects the accepted changes.';
+            if (status !== this.room.status || reply.rejected) {
+              this.room.status = status;
+              this.emit();
+            }
+            if (frames.length || newest > seen) schedule();
+          } catch { stopped(); }
+        };
+        this.room = { socket, status: 'live', exchange, changed: version => {
+          if (version <= seen || this.room?.socket !== socket || this.room.status === 'stopped') return;
+          newest = version;
+          if (this.room.status !== 'sending') { this.room.status = 'sending'; this.emit(); }
+          schedule();
+        } };
         this.emit();
-        const receive = (frame: string) => this.serial(async () => {
-          if (this.room !== socket || socket.readyState !== WebSocket.OPEN) return;
-          try { await this.engine.call('room_receive', [receipt.client, frame]); }
-          catch { stopped(); }
-        });
         socket.onclose = stopped;
-        socket.onmessage = event => { void receive(event.data); };
-        for (const frame of frames) void receive(frame);
+        socket.onmessage = event => { frames.push(event.data); schedule(); };
         await this.opened(this.current, null);
+        if (frames.length) schedule();
         if (socket.readyState !== WebSocket.OPEN) stopped();
         return receipt;
       });
@@ -144,7 +185,7 @@ export class Scopes {
   }
 
   state(): ScopeState {
-    return { current: this.current && { ...this.current }, readOnly: this.readOnly, notice: this.notice, storage: this.storage.kind };
+    return { current: this.current && { ...this.current }, readOnly: this.readOnly, notice: this.notice, storage: this.storage.kind, ...(this.room && { room: this.room.status }) };
   }
   private emit() { this.onChange(this.state()); }
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -203,9 +244,16 @@ export class Scopes {
     return this.current !== null;
   }
 
+  canRestart(): boolean {
+    if (!this.room) return true;
+    this.notice = 'Settings saved. Open a local document or duplicate this room before restarting.';
+    this.emit();
+    return false;
+  }
+
   /** The engine is being replaced: write nothing until `reopen`. */
   pause() {
-    if (this.room) { this.room.close(); this.room = null; this.current = null; }
+    if (this.room) { this.room.socket.close(); this.room = null; this.current = null; }
     this.paused = true;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
   }
@@ -223,6 +271,7 @@ export class Scopes {
 
   /** A committed change happened (`stateChanged`): write it soon. */
   changed(version: number) {
+    if (this.room) return this.room.changed(version);
     if (!this.current || this.readOnly || this.paused || version <= this.persisted || this.timer) return;
     this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.batchMs);
   }
@@ -230,7 +279,7 @@ export class Scopes {
   /** Write what is newer than the storage now (page hidden, restart). */
   flush(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    return this.serial(() => this.drain());
+    return this.serial(() => this.room ? this.room.exchange() : this.drain());
   }
 
   /** Open a saved document as a new scope (D4): it gets a fresh id. */
@@ -287,7 +336,7 @@ export class Scopes {
       const name = `${this.current.name} copy`;
       await this.drain();
       const snapshot = await this.engine.save();
-      await this.adopt(snapshot, name, this.workspace);
+      await this.adopt(snapshot, name, this.workspace, true);
     });
   }
 
@@ -402,13 +451,15 @@ export class Scopes {
   }
 
   /** Make `text` a new scope and open it (inside `serial`). */
-  private async adopt(text: string, name: string, workspace: string | null = null) {
-    await this.leave();
+  private async adopt(text: string, name: string, workspace: string | null = null, duplicating = false) {
     const id = newScopeId();
-    const r = await this.engine.call('scope_open', [id, text, []]);
     const now = Date.now();
     const meta: ScopeMeta = { id, name, created: now, modified: now };
-    await this.storage.create(meta, text, r.version);
+    const rescue = duplicating && !!this.room;
+    if (rescue) await this.storage.create(meta, text, snapshotVersion(text));
+    await this.leave(duplicating);
+    const r = await this.engine.call('scope_open', [id, text, []]);
+    if (!rescue) await this.storage.create(meta, text, r.version);
     await this.storage.setLast(id);
     this.release = (await this.locks?.acquire(this.lockName(id), () => this.lost())) ?? null;
     this.current = meta;
@@ -494,8 +545,12 @@ export class Scopes {
 
   /** Before switching scopes: write everything, fold it into a snapshot,
    *  and let other tabs have it. */
-  private async leave() {
-    this.room?.close();
+  private async leave(duplicating = false) {
+    if (this.room && !duplicating) {
+      await this.room.exchange();
+      if (this.room.status !== 'live' || this.room.socket.readyState !== WebSocket.OPEN) throw new Error('Wait for sync or duplicate the document to keep unconfirmed edits.');
+    }
+    this.room?.socket.close();
     this.room = null;
     if (this.current && !this.readOnly) {
       await this.drain();

@@ -507,8 +507,7 @@ asset associations, bundles, reachability collection and partial scene loading r
 
 `iron_sync` defines the shared wire messages and tracks a connection's ordered outcomes.
 Subscribe before loading: buffer changes through load, skip versions covered by the load,
-and hold acknowledgements behind earlier remote changes. Gaps require a reload. This does
-not yet connect a live editor, reconcile pending writes, or retry an outbox safely.
+and hold acknowledgements behind earlier remote changes. Gaps require a reload.
 An uncertain push needs a durable deduplication key before it can be resent after reconnect.
 
 `Session::open_scope` consumes a fresh connection after hello and the raw scope-load
@@ -516,22 +515,40 @@ response. It checks both scope identities, loads the current schema, verifies sn
 and head versions, then replays the contiguous log and any newer queued changes into
 a candidate store. Only success returns a session and store to install together, with
 the assigned client number and empty undo history. Native tests cover overlapping
-changes, invalid replay and reconnect after compaction. The browser still opens an
-independent copy; live event delivery and pending-write reconciliation remain open.
+changes, invalid replay and reconnect after compaction. `openCopy` opens an independent
+copy; `join` instead keeps the connection open.
 
 ### 10.6 Live rooms: integration order
 
-2026-12-12: steps 1 and 2 implemented. In a browser with a writable local scope,
-`await __iron.scopes.remote().follow(id)` opens a transient follower. The socket
-subscribes before HTTP load. Rust validates the original frames, checks the local
-scope and version before replacement and rejects replay over local edits. The
-follower never drains into OPFS. Duplicate to keep local changes; opening a local
-scope closes the socket. No automatic retry or production writer yet.
+In a writable local scope, Publish uploads a snapshot; Join by ID opens a shared
+room (`await __iron.scopes.remote().join(id)`). Publishing alone does not switch
+the editor. The socket subscribes before HTTP load. Rust checks the local scope
+and version before replacement. Room edits never drain into the original local
+scope. Duplicate saves a separate local copy, including unconfirmed edits.
+
+The browser sends opaque text frames to `room_exchange` on message or authored
+version change. It retries deferred work after a gesture, not on idle frames.
+`iron_sync::Room` reads local commits from the existing history log and sequences
+them separately from the server head. Reconciliation rewinds pending writes,
+applies ordered remote transactions, then reapplies surviving local writes. An
+uncontested acknowledgement changes no document state. Compare authored content,
+not local version counters, across replicas. A disconnect stops sync; do not retry
+uncertain writes without durable deduplication. Duplicate before leaving if stopped.
+
+Sleeping is distinct from partial loading: a room still starts with a complete
+snapshot and log. A remote edit should invalidate hidden dependents without
+eagerly evaluating them. A visible reader or an explicit always-running clock
+can demand their work; another participant viewing that page cannot.
 
 For a disposable server, set `IRON_ROOM_URL` to its origin when starting Vite
 on port 5197. Run `bun .claude/skills/run-iron/code-bench/room-smoke.ts` against
-that dev server. This creates a test scope. One browser sends its log explicitly
-over WebSocket; the other follows through the editor, then exercises a conflict.
+that dev server. This creates a test scope. Both browsers join through the editor;
+check both against the server after crossed writes and local undo.
+
+2026-12-12: WebGL2 passed this check, including both participants' undo,
+return to the untouched local scope and a delayed join racing a local edit.
+Until durable retry lands, duplicate a stopped room before leaving. Settings
+restarts wait for a local scope, and a failed rescue write keeps the room open.
 
 1. Isolate model workers when replacing a document, settle executable kernels rather
    than definition templates, and keep browser engines out of native builds.

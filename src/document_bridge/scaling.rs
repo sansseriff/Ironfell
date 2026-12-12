@@ -69,9 +69,12 @@ struct Ctx {
     g: NodeId,
     button: NodeId,
     /// A hidden page made after the growth, so the same at every size: what
-    /// a hidden edit and showing a page touch.
+    /// a hidden edit, remote replay, and showing a page touch.
     quiet: NodeId,
+    quiet_k: NodeId,
     quiet_r: NodeId,
+    quiet_b: NodeId,
+    quiet_g: NodeId,
     /// A hidden page with a running accumulator, observed only while the
     /// accumulator operation runs.
     running: NodeId,
@@ -137,6 +140,23 @@ impl Ctx {
     fn apply(&mut self, label: &str, ops: Vec<Op>) {
         self.store.apply(tx(label, ops)).unwrap_or_else(|e| panic!("{label}: {e:?}"));
     }
+
+    fn replay_remote(&mut self, label: &str, ops: Vec<Op>) {
+        let before = self.store.authored().version();
+        let tx = iron_document::Transaction {
+            version: before.next(),
+            label: label.into(),
+            actor: Actor::Human,
+            ts: 0,
+            idempotency_key: None,
+            ops,
+            derived_ops: Vec::new(),
+            inverse: Vec::new(),
+            solver: None,
+        };
+        let applied = self.store.replay_remote(&tx, &[]).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        assert_eq!(applied.version, before.next(), "{label}: replay must advance version");
+    }
 }
 
 /// The demo (`snapshot`), grown: `copies` twins of each of its compositions
@@ -161,7 +181,16 @@ fn fixture(snapshot: &str, copies: usize, big: usize) -> Ctx {
         let rects: String = (0..big).map(|i| format!(r#"<rect name="b{i}" x="{{= $kk.let.value + {i}}}" y="10" w="5" h="5"/>"#)).collect();
         edit(&mut store, &format!(r#"<composition name="big" dims="2d"><let id="$kk" name="k" value="1"/>{rects}</composition>"#));
     }
-    let quiet = edit(&mut store, r#"<composition id="$q" name="quiet" dims="2d"><rect id="$qr" name="qr" x="10" y="10" w="20" h="20"/><text name="qt" text.content="quiet"/></composition>"#);
+    let quiet = edit(
+        &mut store,
+        r#"<composition id="$q" name="quiet" dims="2d">
+            <let id="$qk" name="qk" value="2"/>
+            <rect id="$qr" name="qr" x="10" y="10" w="20" h="20"/>
+            <rect id="$qb" name="qb" x="{= $qk.let.value * 10}" y="10" w="20" h="20"/>
+            <group id="$qg" name="qg" repeat.count="{= $qk.let.value}"><rect name="qcell" x="0" y="40" w="5" h="5"/></group>
+            <text name="qt" text.content="quiet"/>
+        </composition>"#,
+    );
     let running = edit(&mut store, r#"<composition id="$run" name="running" dims="2d"><accumulate id="$acc" name="acc" accumulate.next="{= $acc.accumulate.value + $acc.accumulate.dt}"/><rect name="bar" x="0" y="0" w="{= $acc.accumulate.value}" h="4"/></composition>"#);
     let perf = edit(
         &mut store,
@@ -199,7 +228,10 @@ fn fixture(snapshot: &str, copies: usize, big: usize) -> Ctx {
         g: perf["$g"],
         button: perf["$b"],
         quiet: quiet["$q"],
+        quiet_k: quiet["$qk"],
         quiet_r: quiet["$qr"],
+        quiet_b: quiet["$qb"],
+        quiet_g: quiet["$qg"],
         running: running["$run"],
         acc: running["$acc"],
         observer: None,
@@ -445,6 +477,63 @@ fn operations() -> Vec<Operation> {
             c.store.unobserve(o);
             c.frame();
         }),
+        // A remote transaction editing the shown page keeps hidden pages
+        // asleep, and stays flat as hidden pages grow.
+        op("remote shown-page edit", |c| {
+            let before_acc = c.store.resolved(c.acc, path("accumulate.value"));
+            let before_quiet_runs = c.store.derived_maker_runs(c.quiet);
+            for x in [200.0, 100.0] {
+                c.replay_remote("remote shown", vec![Op::Set { id: c.r, path: path("transform2d.x"), slot: Slot::Const(Value::Number(x)) }]);
+                c.frame();
+                assert_eq!(c.store.resolved(c.r, path("transform2d.x")), Some(Value::Number(x)), "remote shown edit took effect");
+            }
+            assert!(!c.store.shows(c.quiet) && !c.store.shows(c.running));
+            assert_eq!(c.store.derived_maker_runs(c.quiet), before_quiet_runs, "remote shown edit did not wake quiet");
+            assert_eq!(c.store.resolved(c.acc, path("accumulate.value")), before_acc, "remote shown edit did not wake running");
+        }),
+        // A remote edit mutates authored state without waking the hidden
+        // page's bindings or repeats, keeps other hidden pages asleep, and
+        // catches up once observed.
+        Operation {
+            name: "remote hidden-page edit",
+            setup: nothing,
+            run: |c| {
+                let bound = iron_document::Leaf { node: c.quiet_b, path: path("transform2d.x") };
+                let before_children = c.store.tree().children(c.quiet_g).len();
+                let before_runs = c.store.derived_maker_runs(c.quiet);
+                let before_acc = c.store.resolved(c.acc, path("accumulate.value"));
+                assert_eq!(before_children, 3, "quiet repeat starts with template plus 2 items");
+                assert_eq!(c.store.resolved(c.quiet_b, path("transform2d.x")), Some(Value::Number(20.0)));
+                assert!(!c.store.reactive().is_stale(bound), "quiet starts settled before remote edit");
+
+                c.replay_remote("remote hidden", vec![Op::Set { id: c.quiet_k, path: path("let.value"), slot: Slot::Const(Value::Number(3.0)) }]);
+                assert_eq!(c.store.authored().leaf(c.quiet_k, path("let.value")), Some(&Slot::Const(Value::Number(3.0))), "remote hidden edit mutated authored state");
+                c.frame();
+
+                assert!(!c.store.shows(c.quiet) && !c.store.shows(c.running));
+                assert!(c.store.reactive().is_stale(bound), "hidden binding stayed resting after remote replay");
+                assert_eq!(c.store.resolved(c.quiet_b, path("transform2d.x")), Some(Value::Number(20.0)), "hidden binding did not eagerly recompute");
+                assert_eq!(c.store.tree().children(c.quiet_g).len(), before_children, "hidden repeat did not expand while asleep");
+                assert_eq!(c.store.derived_maker_runs(c.quiet), before_runs, "hidden page derived maker did not run");
+                assert_eq!(c.store.resolved(c.acc, path("accumulate.value")), before_acc, "other hidden page stayed asleep");
+            },
+            teardown: |c| {
+                let bound = iron_document::Leaf { node: c.quiet_b, path: path("transform2d.x") };
+                let o = c.store.observe(everything(c.quiet));
+                c.frame();
+                assert!(!c.store.reactive().is_stale(bound), "quiet woke when observed");
+                assert_eq!(c.store.resolved(c.quiet_b, path("transform2d.x")), Some(Value::Number(30.0)), "replayed hidden edit took effect on wake");
+                assert_eq!(c.store.tree().children(c.quiet_g).len(), 4, "replayed hidden repeat grew on wake");
+
+                c.replay_remote("remote hidden restore", vec![Op::Set { id: c.quiet_k, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }]);
+                c.frame();
+                assert_eq!(c.store.resolved(c.quiet_b, path("transform2d.x")), Some(Value::Number(20.0)));
+                assert_eq!(c.store.tree().children(c.quiet_g).len(), 3);
+
+                c.store.unobserve(o);
+                c.frame();
+            },
+        },
         op("observe nodes", |c| {
             let o = c.store.observe(Interest::Nodes(vec![c.r, c.g]));
             c.frame();

@@ -24,6 +24,7 @@ pub mod library;
 pub mod work;
 pub mod small_set;
 mod structure;
+mod remote;
 #[cfg(any(test, feature = "structure-oracle"))]
 pub use structure::silence_for_canary;
 pub mod reads;
@@ -187,6 +188,13 @@ pub struct SolveReport {
     pub iterations: u32,
     pub evaluations: u64,
     pub converged: bool,
+}
+
+/// Whether a replayed transaction joins undo (`Store::replay`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replayed {
+    Local,
+    Silent,
 }
 
 /// Undo/redo stacks plus the log of everything applied, in order.
@@ -6255,6 +6263,49 @@ impl StoreCore {
     /// Apply a recorded transaction's requested and derived ops without
     /// solving: replaying a log must not depend on the solver (CS §7).
     pub fn replay(&mut self, tx: &Transaction) -> Result<Applied, Vec<ApplyError>> {
+        self.replay_as(tx, Replayed::Local).map(|(a, _)| a)
+    }
+
+    /// Replay another client's transaction (scopes.md §10.6 step 4). It is
+    /// logged but never undoable here, and redo survives it: what it wrote
+    /// is taken out of the local undo and redo entries before it
+    /// (`remote.rs`), so neither can put back a value it replaced. Entries
+    /// recorded at a version in `pending` are left alone: a sync client's
+    /// writes the server will order after this one, rewound for now
+    /// (`replay_silent`), and refreshed once reapplied (`refresh_undo`).
+    pub fn replay_remote(&mut self, tx: &Transaction, pending: &[Version]) -> Result<Applied, Vec<ApplyError>> {
+        let (applied, recorded) = self.replay_as(tx, Replayed::Silent)?;
+        remote::rebase(&self.docs.authored, &mut self.history.past, &mut self.history.future, &recorded, pending);
+        Ok(applied)
+    }
+
+    /// Replay a transaction that is logged but leaves undo and redo as they
+    /// were: a sync client rewinding and reapplying its pending writes.
+    pub fn replay_silent(&mut self, tx: &Transaction) -> Result<Applied, Vec<ApplyError>> {
+        self.replay_as(tx, Replayed::Silent).map(|(a, _)| a)
+    }
+
+    /// Point the undo or redo entry recorded at `was` at `fresh`, the record
+    /// of its reapplication after remote writes the server ordered first,
+    /// so undo puts back what they wrote; `None` forgets the entry (the
+    /// server refused it). `false` when there is no entry at `was`.
+    pub fn refresh_undo(&mut self, was: Version, fresh: Option<&Transaction>) -> bool {
+        let History { past, future, .. } = &mut self.history;
+        let Some(fresh) = fresh else {
+            let len = past.len() + future.len();
+            past.retain(|e| e.version != was);
+            future.retain(|e| e.version != was);
+            return past.len() + future.len() < len;
+        };
+        let Some(entry) = past.iter_mut().chain(future.iter_mut()).find(|e| e.version == was) else { return false };
+        entry.version = fresh.version;
+        entry.ops = fresh.ops.clone();
+        entry.derived_ops = fresh.derived_ops.clone();
+        entry.inverse = fresh.inverse.clone();
+        true
+    }
+
+    fn replay_as(&mut self, tx: &Transaction, kind: Replayed) -> Result<(Applied, Transaction), Vec<ApplyError>> {
         let input = TransactionInput {
             label: tx.label.clone(),
             actor: tx.actor,
@@ -6275,10 +6326,12 @@ impl StoreCore {
         let _ = self.settle_tx(SettleMode::Replay, &mut applied, &mut expanded, &mut full_inverse, edited_copy_leaves, &copy_drivers);
         self.note_changes(applied.ops.iter().chain(&applied.derived_ops), &full_inverse, Some(&expanded));
         let version = applied.version;
-        self.history.future.clear();
-        self.history.past.push(applied.clone());
-        self.history.record(applied);
-        Ok(Applied { version, replayed: false, solver: None })
+        if kind == Replayed::Local {
+            self.history.future.clear();
+            self.history.past.push(applied.clone());
+        }
+        self.history.record(applied.clone());
+        Ok((Applied { version, replayed: false, solver: None }, applied))
     }
 
     /// Undo the most recent transaction. `ts` is the caller's clock.

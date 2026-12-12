@@ -491,6 +491,18 @@ impl Store {
         self.call("replay", |s| s.replay(tx))
     }
 
+    pub fn replay_remote(&mut self, tx: &Transaction, pending: &[Version]) -> Result<Applied, Vec<ApplyError>> {
+        self.call("replay_remote", |s| s.replay_remote(tx, pending))
+    }
+
+    pub fn replay_silent(&mut self, tx: &Transaction) -> Result<Applied, Vec<ApplyError>> {
+        self.call("replay_silent", |s| s.replay_silent(tx))
+    }
+
+    pub fn refresh_undo(&mut self, was: Version, fresh: Option<&Transaction>) -> bool {
+        self.call("refresh_undo", |s| s.refresh_undo(was, fresh))
+    }
+
     pub fn undo(&mut self, ts: u64) -> Option<Result<Applied, Vec<ApplyError>>> {
         self.call("undo", |s| s.undo(ts))
     }

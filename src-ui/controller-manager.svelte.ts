@@ -102,6 +102,7 @@ class ControllerManagerClass {
    */
   async restart(): Promise<void> {
     if (this.loadingInProgress) return;
+    if (this.docClient.scopes && !this.docClient.scopes.canRestart()) return;
     let carry: string | null = null;
     if (this.isInitialized && this.docClient.scopes?.active) {
       // The new engine reopens the scope from storage; write it first.

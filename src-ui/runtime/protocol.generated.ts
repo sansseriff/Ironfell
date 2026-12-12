@@ -3,7 +3,7 @@ export type DocumentCommand =
   | { op: 'load'; text: string }
   | { op: 'save' }
   | { op: 'room_open'; id: string; body: string; frames: (string)[]; previous: string; version: number }
-  | { op: 'room_receive'; client: number; frame: string }
+  | { op: 'room_exchange'; id: string; client: number; frames: (string)[] }
   | { op: 'scope_open'; id: string; snapshot: string; log: (string)[] }
   | { op: 'scope_assign'; id: string }
   | { op: 'scope_template'; kind: string }
@@ -116,7 +116,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'load': return { fn: command.op, args: [command.text] };
     case 'save': return { fn: command.op, args: [] };
     case 'room_open': return { fn: command.op, args: [command.id, command.body, command.frames, command.previous, command.version] };
-    case 'room_receive': return { fn: command.op, args: [command.client, command.frame] };
+    case 'room_exchange': return { fn: command.op, args: [command.id, command.client, command.frames] };
     case 'scope_open': return { fn: command.op, args: [command.id, command.snapshot, command.log] };
     case 'scope_assign': return { fn: command.op, args: [command.id] };
     case 'scope_template': return { fn: command.op, args: [command.kind] };

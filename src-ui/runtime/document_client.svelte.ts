@@ -215,7 +215,13 @@ export class DocumentClient {
     if (this.scopes && !this.pageHooks) {
       this.pageHooks = true;
       // The address names the open scope, so a reload reopens it.
-      this.scopes.onChange = state => { this.scope = state; if (state.current) showScope(state.current.id); };
+      this.scopes.onChange = state => { this.scope = state; if (state.current && !state.room) showScope(state.current.id); };
+      window.addEventListener('beforeunload', event => {
+        if (this.scope.room === 'sending' || this.scope.room === 'stopped') {
+          event.preventDefault();
+          event.returnValue = true;
+        }
+      });
       this.scopes.onOpened = (meta, workspace) => void this.documentOpened({ key: meta.id, saved: workspace });
       // Write the last batch when the tab is hidden or closed (§4.2).
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void this.scopes!.flush(); });

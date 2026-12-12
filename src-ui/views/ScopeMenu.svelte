@@ -7,13 +7,17 @@
   import type { DockviewApi, DockviewGroupPanel } from "dockview-core";
   import { onMount } from "svelte";
   import { Button as BitsButton, Popover } from "bits-ui";
+  import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import Copy from "@lucide/svelte/icons/copy";
   import Trash from "@lucide/svelte/icons/trash-2";
   import Database from "@lucide/svelte/icons/database";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
+  import Upload from "@lucide/svelte/icons/upload";
   import { scopesUrl } from "../route";
   import { controllerManager } from "../controller-manager.svelte";
   import Button from "../lib/ui/Button.svelte";
+  import IconButton from "../lib/ui/IconButton.svelte";
   import TextInput from "../lib/ui/TextInput.svelte";
   import type { ScopeMeta } from "../runtime/scope_storage";
 
@@ -32,6 +36,11 @@
   let confirming: string | null = $state(null);
   let busy = $state(false);
   let error = $state("");
+  let shareError = $state("");
+  let joinId = $state("");
+  let published = $state<{ scopeId: string; id: string; version: number } | null>(null);
+  let copied = $state(false);
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let fileInput: HTMLInputElement | undefined = $state();
 
   // One per window: in the leftmost tab bar along the top that is showing
@@ -45,7 +54,7 @@
   onMount(() => {
     place();
     const d = api.onDidLayoutChange(place);
-    return () => d.dispose();
+    return () => { d.dispose(); if (copyTimer) clearTimeout(copyTimer); };
   });
   $effect(() => {
     void dockState.hidden;
@@ -53,6 +62,11 @@
   });
 
   const current = $derived(doc.scope.current);
+  const room = $derived(doc.scope.room);
+  const roomBadge = $derived(room === "live" ? "is-ok" : room === "sending" ? "is-warning" : room === "stopped" ? "is-danger" : "");
+  const canShare = $derived(!!current && !doc.scope.readOnly && !room);
+  const activePublished = $derived(published && current && published.scopeId === current.id ? published : null);
+  const shareId = $derived(room ? (current?.id ?? "") : (activePublished?.id ?? ""));
 
   async function refresh() {
     if (!doc.scopes) return;
@@ -63,6 +77,8 @@
   async function opened(now: boolean) {
     confirming = null;
     error = "";
+    shareError = "";
+    copied = false;
     name = current?.name ?? "";
     naming = now ? (current?.id ?? null) : null;
     if (now) await refresh();
@@ -72,6 +88,7 @@
   async function act(work: () => Promise<unknown>, close = true) {
     busy = true;
     error = "";
+    shareError = "";
     try {
       await work();
       if (close) open = false;
@@ -81,6 +98,51 @@
     } finally {
       busy = false;
       confirming = null;
+    }
+  }
+
+  async function shareAct(work: () => Promise<void>, close = false) {
+    busy = true;
+    error = shareError = "";
+    try {
+      await work();
+      if (close) open = false;
+    } catch (e) {
+      shareError = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function publish() {
+    if (!doc.scopes || !canShare || !current) return;
+    const scopeId = current.id;
+    void shareAct(async () => {
+      const { id, version } = await doc.scopes!.remote().publish();
+      published = { scopeId, id, version };
+      copied = false;
+    });
+  }
+
+  function join() {
+    const id = joinId.trim();
+    if (!doc.scopes || !canShare || !id) return;
+    void shareAct(async () => {
+      await doc.scopes!.remote().join(id);
+      joinId = "";
+    }, true);
+  }
+
+  async function copyId() {
+    if (!shareId) return;
+    shareError = "";
+    try {
+      await navigator.clipboard.writeText(shareId);
+      copied = true;
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => (copied = false), 1500);
+    } catch (e) {
+      shareError = e instanceof Error ? e.message : "Could not copy shareable ID";
     }
   }
 
@@ -118,10 +180,10 @@
 <div class="scope" class:hidden={!shown}>
   {#if shown}
     <Popover.Root bind:open onOpenChange={opened}>
-      <Popover.Trigger class="ui-quiet-trigger scope-trigger" title="Scopes: open, new, import, export" data-scope-menu>
+      <Popover.Trigger class="ui-quiet-trigger scope-trigger" title="Scopes: open, new, share, import, export" data-scope-menu>
         <Database size={14} strokeWidth={1.75} />
         <span class="scope-name">{doc.scopes ? (current?.name ?? "…") : "Unsaved demo"}</span>
-        {#if doc.scope.readOnly}<span class="ui-badge">read-only</span>{/if}
+        {#if room}<span class="ui-badge {roomBadge}" data-room-state={room}>{room}</span>{:else if doc.scope.readOnly}<span class="ui-badge">read-only</span>{/if}
         <ChevronDown size={12} strokeWidth={1.75} />
       </Popover.Trigger>
       <Popover.Portal>
@@ -159,7 +221,7 @@
               {#if doc.scope.notice}
                 <p class="notice">{doc.scope.notice}</p>
               {/if}
-              {#if doc.scope.readOnly}
+              {#if doc.scope.readOnly && !room}
                 <Button variant="primary" class="take-over" disabled={busy} onclick={() => act(() => doc.scopes!.takeOver())}>Open here instead</Button>
               {/if}
               <div class="actions">
@@ -172,10 +234,28 @@
               <input type="file" accept=".json,application/json" bind:this={fileInput} hidden onchange={onFile} />
               {#if error}<p class="error">{error}</p>{/if}
             </div>
+            <section class="share" aria-label="Sharing" data-scope-sharing>
+              <div class="share-head">
+                <span class="ui-subheading">Sharing</span>
+                {#if room}<span class="ui-badge {roomBadge}" data-room-state={room}>{room}</span>{:else if activePublished}<span class="ui-badge">v{activePublished.version}</span>{/if}
+                <Button variant="outline" small class="publish" disabled={busy || !canShare} onclick={publish} title={canShare ? "Upload this scope and get a shareable ID" : "Open a writable local scope to publish"} data-action="publish"><Upload size={14} strokeWidth={1.75} />Publish</Button>
+              </div>
+              {#if shareId}
+                <div class="share-id-row">
+                  <code class="share-id" title={shareId} data-share-id>{shareId}</code>
+                  <IconButton icon={copied ? Check : Copy} label={copied ? "Copied shareable ID" : "Copy shareable ID"} onclick={copyId} data-action="copy-share-id" />
+                </div>
+              {/if}
+              <div class="join-row">
+                <TextInput class="join-input" aria-label="Shareable scope ID" placeholder="Scope ID to join" bind:value={joinId} disabled={busy || !canShare} data-join-id onkeydown={(e: KeyboardEvent) => { if (e.key === "Enter" && canShare && !busy && joinId.trim()) join(); }} />
+                <Button variant="outline" small disabled={busy || !canShare || !joinId.trim()} onclick={join} title={canShare ? "Join a shared room by ID" : "Open a writable local scope to join"} data-action="join">Join</Button>
+              </div>
+              {#if shareError}<p class="error" role="alert" data-share-error>{shareError}</p>{/if}
+            </section>
             <div class="list" role="list" aria-label="Stored scopes">
               {#each scopes as s (s.id)}
-                <div class="item" role="listitem" class:current={s.id === current?.id}>
-                  <BitsButton.Root class="open" disabled={busy || s.id === current?.id} onclick={() => act(() => doc.scopes!.open(s.id))} title={s.id}>
+                <div class="item" role="listitem" class:current={!room && s.id === current?.id}>
+                  <BitsButton.Root class="open" disabled={busy || (!room && s.id === current?.id)} onclick={() => act(() => doc.scopes!.open(s.id))} title={s.id}>
                     <span class="item-name">{s.name}</span>
                     <span class="meta">{bytes(s.bytes)} · {ago(s.modified)}</span>
                   </BitsButton.Root>
@@ -223,6 +303,7 @@
     flex: none;
     color: var(--fg-muted);
   }
+  .scope :global(.scope-trigger .ui-badge) { flex: none; }
   .scope-name {
     max-width: 140px;
     overflow: hidden;
@@ -263,6 +344,12 @@
   .body :global(.take-over) {
     align-self: flex-start;
   }
+  .share { display: flex; flex-direction: column; gap: 8px; padding: 12px var(--panel-pad); border-bottom: 1px solid var(--border); }
+  .share-head, .join-row { display: flex; align-items: center; gap: 6px; }
+  .share-head :global(.publish) { margin-left: auto; }
+  .share-id-row { display: flex; align-items: center; gap: 4px; padding-left: 8px; border-radius: var(--radius); background: var(--bg-sunken); }
+  .share-id { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+  .join-row :global(.join-input) { flex: 1; min-height: var(--control-h-sm); height: var(--control-h-sm); font-family: var(--font-mono); font-size: var(--text-sm); }
   .list {
     max-height: 260px;
     overflow: auto;

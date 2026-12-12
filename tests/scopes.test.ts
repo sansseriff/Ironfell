@@ -78,6 +78,94 @@ function sharedLocks() {
 
 const id = (s: Scopes) => s.state().current!.id;
 
+test('a room sends only new edits, retains deferred frames and protects unconfirmed work', async () => {
+  const storage = new MemoryScopeStorage();
+  const engine = new FakeEngine();
+  const scopes = new Scopes(engine, storage, null);
+  await scopes.create('empty');
+  const local = id(scopes);
+  const snapshot = await storage.read(local);
+  const globals = ['WebSocket', 'location', 'fetch'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  let socket!: Socket;
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    sent: string[] = [];
+    onmessage!: (event: { data: string }) => void;
+    onclose!: () => void;
+    constructor() { socket = this; queueMicrotask(() => this.onmessage({ data: 'hello' })); }
+    send(frame: string) { this.sent.push(frame); }
+    close() { if (this.readyState === 1) { this.readyState = 3; this.onclose(); } }
+  }
+  const call = engine.call.bind(engine);
+  const exchanges: string[][] = [];
+  let deferred = false, pending = 0, seen = engine.version;
+  engine.call = async (fn, args) => {
+    if (fn === 'room_open') {
+      assert.deepEqual(args[2], ['hello']);
+      return { version: seen, client: 5 };
+    }
+    if (fn !== 'room_exchange') return call(fn, args);
+    const frames = args[2] as string[];
+    exchanges.push(frames);
+    if (deferred) return { deferred: true };
+    if (frames.includes('ack')) pending = 0;
+    const pushes = seen === engine.version ? [] : ['{"id":9007199254740993}'];
+    seen = engine.version;
+    pending += pushes.length;
+    return { local: seen, pushes, pending };
+  };
+  try {
+    for (const [key, value] of Object.entries({ WebSocket: Socket, location: new URL('https://example.test'), fetch: async () => new Response('{}') })) {
+      Object.defineProperty(globalThis, key, { configurable: true, value });
+    }
+    await scopes.remote().join(local);
+    scopes.changed(seen);
+    await scopes.exportText();
+    assert.equal(exchanges.length, 0);
+    engine.apply();
+    scopes.changed(engine.version);
+    scopes.changed(engine.version);
+    await scopes.exportText();
+    assert.deepEqual(socket.sent, ['{"id":9007199254740993}']);
+    await assert.rejects(scopes.open(local), /Wait for sync/);
+    deferred = true;
+    socket.onmessage({ data: 'ack' });
+    await scopes.exportText();
+    assert.equal(scopes.state().room, 'sending');
+    deferred = false;
+    await scopes.flush();
+    assert.deepEqual(exchanges.slice(-2), [['ack'], ['ack']]);
+    assert.equal(scopes.state().room, 'live');
+    assert.equal(socket.sent.length, 1);
+    deferred = true;
+    await assert.rejects(scopes.open(local), /Wait for sync/);
+    assert.equal(scopes.state().room, 'sending');
+    deferred = false;
+    await scopes.flush();
+    assert.equal(scopes.state().room, 'live');
+    socket.close();
+    assert.equal(scopes.state().room, 'stopped');
+    await assert.rejects(scopes.close(), /duplicate/);
+    assert.equal(scopes.canRestart(), false);
+    const create = storage.create.bind(storage);
+    storage.create = async () => { throw new Error('quota'); };
+    await assert.rejects(scopes.duplicate(), /quota/);
+    assert.equal(scopes.state().room, 'stopped');
+    storage.create = create;
+    await scopes.duplicate();
+    assert.equal(scopes.canRestart(), true);
+    assert.notEqual(id(scopes), local);
+    assert.equal(scopes.state().room, undefined);
+    assert.deepEqual(await storage.read(local), snapshot);
+  } finally {
+    for (const [key, descriptor] of globals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
 test('a new page makes a scope of the demo, and edits go to the log one segment per batch', async () => {
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();

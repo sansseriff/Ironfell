@@ -73,4 +73,35 @@ enough to review and revert separately.
 
 ## Verification log
 
-Record completed slices and outstanding gates below.
+### Phase 1 · 2026-12-13
+
+- 738915f5 confines machine recording to fresh edits. The same remote edit
+  now serializes identically in unpinned, pinned and scrubbed sessions.
+- 983823e6 reuses expression dependencies and constant references when
+  filtering history after remote deletion. Both undo and redo regressions pass.
+- 5e813133 uses one segment enumerator for read, replacement and quarantine.
+  The pending receipt survived a damaged segment and snapshot replacement
+  in memory, simulated OPFS and an isolated Chrome OPFS check.
+- de529529 shares crop validity across commands, renderer and drag solver.
+  Tiny crops retain positive area across all handles, Shift and Alt. Zero
+  movement leaves the original rectangle intact. Atomic peer merges and
+  browser pointer coverage remain in Phase 3.
+- 9e355147 sizes native batches in Rust, isolates image transfers and
+  reports capacity refusals without advancing the sequence. Four desktop
+  bridge tests passed, including a 4 MiB payload encoded in base64. Three
+  adapter tests cover ordering, isolated refusal and fatal errors. These
+  are transport tests, not a full desktop import through the file picker.
+
+All 276 frontend tests passed. Protocol, TypeScript and Svelte checks
+reported zero errors and 11 warnings. The document and sync suites passed 853 tests with 12 ignored. The engine
+passed 68 with 7 ignored. The WebGL2 editor smoke passed. The image smoke
+timed out once waiting for its composition menu, then passed on rerun.
+It exercises the crop command. It does not drive the handles.
+
+**Next durability gate.** Exercise a failing inbound frame in the same
+exchange as a new local edit. Capture pending writes before reconciliation
+can rewind them, preserve the receipt cursor and prevent an incomplete
+store from replacing the cache. A failed room is poisoned by its guard,
+so restoring the resource alone cannot resume it. Reload a fresh session
+against the saved replica and verify exactly-once outcomes under failure.
+Test refusal of further writes when the journal itself cannot be saved.

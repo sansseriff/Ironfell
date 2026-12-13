@@ -7,7 +7,8 @@ and [scopes §10.6](../specs/scopes.md#106-live-rooms-integration-order) give im
 
 ## Integration checkpoint, 2026-12-13
 
-The [integration register](../notes/integration-audit.md) governs cleanup.
+The [recovery plan](../integration-recovery.md) owns the current queue.
+The [integration register](../notes/integration-audit.md) records earlier decisions.
 Shared inspection, geometric visibility, asset-backed planes and reversible
 crop replace parallel implementations. A fresh browser opened a shared URL
 and recovered the same edit as the reloaded writer. WebGL2 checks cover

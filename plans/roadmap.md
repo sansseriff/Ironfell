@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Integration recovery](integration-recovery.md) | 2026-12-13 · Phase 1 underway. Replay ignores machine previews, deleted formula inputs no longer block history, cache quarantine preserves pending writes and tiny crop drags remain valid. Native image transfers tolerate capacity refusals. Reconciliation failure recovery is open. |
 | Integration review | 2026-12-13 · [Decisions and open work](notes/integration-audit.md). Shared picking and mesh validation, capture types and UI subscriptions. WebGL2 smokes passed. WebGPU compiled. |
 | Presence protocol | [Scopes §10.7](specs/scopes.md#107-shared-presence-protocol-and-recovery-2026-12-13) · Shared validation and typed peer events. Sync and local relay suites passed. |
 | SDK reads | 2026-12-13 · The SDK uses the editor’s document view and version guard. Scene ownership and model inputs come from resolved expressions. Live inspection passed. |

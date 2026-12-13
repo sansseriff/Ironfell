@@ -57,6 +57,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `PROFILE=wasm-bench build.sh` (both backends) after an `iron_document` change, warm | ~1 min (1m 04s, 2026-11-21) |
 | ⏱ `build.sh` cold | ~3–5 min (5m 21s for agent-vision, 2026-11-09; 5m 08s in a fresh T3 worktree: webgpu 2m 56s, webgl2 2m 12s, 2026-11-06; 3m 00s in a fresh T3 worktree, 2026-11-12) |
 | ⏱ `BACKENDS=webgl2 build.sh`, cold isolated worktree | ~4–5 min (cargo 4m 38s plus binding generation in composition-settings, 2026-11-10; cargo 3m 25s, 2026-11-03) |
+| `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin bridge::` | ~5 min cold with desktop dependencies (4m 54s on 2026-12-13). Expect 4 bridge tests passing. |
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04); startup-dependent |
 | `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
 | `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |

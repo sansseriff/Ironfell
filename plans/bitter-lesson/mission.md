@@ -61,8 +61,7 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
 
 ## Checkpoint and next action
 
-**Next action: M2 visual feedback.** Verify actual PNG-to-object mapping at
-multiple scales and run the A fixture. Then expose arbitrary capture regions
+**Next action: M2 visual feedback.** Run the A fixture. Expose arbitrary capture regions
 and distinguish occluded objects from bounds hits. Keep M1 release verification
 open until a matched editor/server deploy. No paid trials without confirmation.
 
@@ -88,6 +87,9 @@ open until a matched editor/server deploy. No paid trials without confirmation.
   guest identities, opt-in same-composition follow, Escape, departure and no
   authored/undo changes. Loss and reload smokes still pass. No account identity
   or 3D orbit following yet. Run the three room smokes in scopes §10.6.
+- M2 / 2.3 and 2.5: `iron.capture`, `fromPixel`, `toPixel` and `atPoint`
+  found an offset rectangle from actual PNG pixels at 1× and 2×, both at
+  full density and downsampled. This proves bounds hits, not raster visibility.
 
 ## Execution queue and acceptance checks
 

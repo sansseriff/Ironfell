@@ -65,6 +65,15 @@ test("captureTool renders 2D/3D compositions and cameras directly without taking
   expect(shotCalls).toEqual([]);
 });
 
+test("captureTool puts a capture's frame, as text, before its image", async () => {
+  const frame = { dims: "2d", composition: "#42", pixel: "corner", size: [132, 82], density: 1, origin: [24, 44], bounds: [24, 44, 156, 126], region: [24, 44, 156, 126], content: [40, 60, 140, 110] };
+  const tool = captureTool(async () => ({ ...capturedImage, frame }), async () => ({ ok: true }));
+  const r = await tool.run({ composition: "main" });
+  expect(r.content.map((c) => c.type)).toEqual(["text", "image"]);
+  expect(JSON.parse((r.content[0] as any).text)).toEqual({ node: "#42", frame });
+  expect(r.content[1]).toEqual({ type: "image", data: PNG, mimeType: "image/png" });
+});
+
 test("captureTool takes a live viewer screenshot only when live: true is requested and cleans up its temp file", async () => {
   const evalCalls: string[] = [];
   const shotPaths: string[] = [];

@@ -30,7 +30,7 @@ export function captureTool(
   return {
     name: "iron_capture",
     description:
-      "A PNG of a 2D or 3D composition (by name or #id, with any 3D embeds drawn) or of a 3D composition through a camera node (#id), without editor chrome. Pass `live: true` to screenshot the person's live viewer instead.",
+      "A PNG of a 2D or 3D composition (by name or #id, with any 3D embeds drawn) or of a 3D composition through a camera node (#id), without editor chrome, after its frame: how its pixels map to the composition (iron.fromPixel / iron.toPixel; see iron.describe('CaptureFrame')). Pass `live: true` to screenshot the person's live viewer instead.",
     inputSchema: {
       type: "object",
       properties: {
@@ -61,7 +61,8 @@ export function captureTool(
         }
         const image = await evalPage(`return await window.__iron.code.capture(${JSON.stringify(composition)})`);
         if (!image?.data) throw new Error("picture returned no image");
-        return { content: [{ type: "image" as const, data: image.data, mimeType: image.mediaType ?? "image/png" }] };
+        const picture: Content = { type: "image", data: image.data, mimeType: image.mediaType ?? "image/png" };
+        return { content: image.frame ? [text({ node: image.node, frame: image.frame }), picture] : [picture] };
       } catch (e) {
         return { content: [text(`capture failed: ${e instanceof Error ? e.message : e}`)], isError: true };
       }

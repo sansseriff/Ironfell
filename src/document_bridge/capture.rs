@@ -60,9 +60,10 @@ pub struct CaptureView {
     three: bool,
     origin: String,
     frames: u32,
-    /// Frames since `region` last changed.
+    /// Frames since `frame` last changed.
     still: u32,
-    region: kurbo::Rect,
+    /// A 2D picture's framing as last drawn; the one its pixels are read with.
+    frame: Frame,
     size: UVec2,
     stride: usize,
     reading: bool,
@@ -78,6 +79,13 @@ impl CaptureView {
     }
     /// A 3D picture's texture size.
     pub(super) fn camera_size(&self) -> Option<UVec2> { self.three.then_some(VIEW_3D) }
+    /// How its pixels map to its composition. A 3D picture says only its
+    /// size and camera: its pixels map to rays, not composition points.
+    fn frame_json(&self) -> serde_json::Value {
+        if !self.three { return self.frame.json(self.source); }
+        serde_json::json!({"dims": "3d", "composition": self.source.to_string(), "pixel": "corner",
+            "camera": self.camera.map(|c| c.to_string()), "size": [self.size.x, self.size.y]})
+    }
     /// Count a frame towards the read, given the 3D textures it shows now
     /// (`nest::collect_embed_views` gives it their cameras): each must exist,
     /// keep its image and size, and stop re-rendering (or have free-run for
@@ -117,7 +125,7 @@ pub fn start(world: &mut World, source: &str) -> Result<u64, String> {
     captures.next += 1;
     let ticket = captures.next;
     captures.results.insert(ticket, Entry { value: serde_json::json!({"pending": true}), at: now, origin: origin.clone() });
-    world.spawn(CaptureView { ticket, source: id, camera, three, origin, frames: 0, still: 0, region: kurbo::Rect::ZERO, size: UVec2::ONE, stride: 0, reading: false, textures: Vec::new() });
+    world.spawn(CaptureView { ticket, source: id, camera, three, origin, frames: 0, still: 0, frame: Frame::ZERO, size: UVec2::ONE, stride: 0, reading: false, textures: Vec::new() });
     world.resource_mut::<crate::ActivityControl>().remaining_frames = 10;
     Ok(ticket)
 }
@@ -135,14 +143,66 @@ pub fn poll(world: &mut World, ticket: u64, cancel: bool) -> serde_json::Value {
     result
 }
 
-/// The capture region for `source` now: its content bounds, padded, and the
-/// texture density that fits it in `MAX_EDGE`.
-fn framing(spatial: &SpatialScene, source: NodeId) -> (kurbo::Rect, f64, UVec2) {
-    let bounds = super::nest::content_bounds(spatial, source).unwrap_or(kurbo::Rect::new(0., 0., 100., 100.));
-    let region = bounds.inflate(PADDING, PADDING);
-    let density = (MAX_EDGE / region.width().max(region.height())).min(1.);
-    let size = UVec2::new((region.width() * density).ceil().max(1.) as u32, (region.height() * density).ceil().max(1.) as u32);
-    (region, density, size)
+/// How a 2D picture's pixels map to its composition: the region drawn, at
+/// what density, into how many pixels. The renderer draws with its `layer`'s
+/// `PlaneLayer::affine`, so the metadata an agent gets is the transform the
+/// pixels were made with, not an estimate of it.
+///
+/// Pixel coordinates are continuous, from the picture's top-left corner, x
+/// right and y down ("corner"): integer values are pixel edges, so column
+/// `i`, row `j` covers `[i, i+1) × [j, j+1)` and its centre is
+/// `[i + 0.5, j + 0.5]`. A composition point `p` is at pixel
+/// `(p - origin) × density`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Frame {
+    /// The painted content's bounds, composition px; none when it paints
+    /// nothing (the region is then a 100 px square at the origin).
+    content: Option<kurbo::Rect>,
+    /// The content, padded: what the picture is framed on. Its top-left
+    /// corner is pixel `[0, 0]`.
+    region: kurbo::Rect,
+    /// Picture px per composition px: 1, or less to fit `MAX_EDGE`.
+    density: f64,
+    /// The picture's width and height, px: the region's, rounded up.
+    size: UVec2,
+}
+impl Frame {
+    const ZERO: Frame = Frame { content: None, region: kurbo::Rect::ZERO, density: 1., size: UVec2::ONE };
+
+    /// Frame `content` (composition px): padded, at the density that fits
+    /// it in `MAX_EDGE`.
+    fn new(content: Option<kurbo::Rect>) -> Frame {
+        let region = content.unwrap_or(kurbo::Rect::new(0., 0., 100., 100.)).inflate(PADDING, PADDING);
+        let density = (MAX_EDGE / region.width().max(region.height())).min(1.);
+        let size = UVec2::new((region.width() * density).ceil().max(1.) as u32, (region.height() * density).ceil().max(1.) as u32);
+        Frame { content, region, density, size }
+    }
+    /// The layer that draws `source` so framed; its `affine` maps
+    /// composition px to picture px.
+    fn layer(&self, source: NodeId) -> PlaneLayer {
+        PlaneLayer { embed: source, source, region: self.region, density: self.density }
+    }
+    /// What the whole picture covers, composition px: from the region's
+    /// top-left corner, the picture's size over the density (a little past the
+    /// region where its size was rounded up).
+    fn bounds(&self) -> kurbo::Rect {
+        let o = self.region.origin();
+        kurbo::Rect::new(o.x, o.y, o.x + self.size.x as f64 / self.density, o.y + self.size.y as f64 / self.density)
+    }
+    fn json(&self, composition: NodeId) -> serde_json::Value {
+        let rect = |r: kurbo::Rect| [r.x0, r.y0, r.x1, r.y1];
+        serde_json::json!({
+            "dims": "2d", "composition": composition.to_string(), "pixel": "corner",
+            "size": [self.size.x, self.size.y], "density": self.density,
+            "origin": [self.region.x0, self.region.y0], "bounds": rect(self.bounds()),
+            "region": rect(self.region), "content": self.content.map(rect),
+        })
+    }
+}
+
+/// The capture framing for `source` now.
+fn framing(spatial: &SpatialScene, source: NodeId) -> Frame {
+    Frame::new(super::nest::content_bounds(spatial, source))
 }
 
 /// The 3D textures under `key` (its own camera, or embeds inside it), each
@@ -187,18 +247,19 @@ pub(crate) fn advance(
         // Frame the content every frame until the pixels are read: text and
         // embeds that settle after the request change the bounds, and the
         // read waits until they have held still.
-        let (region, density, size) = framing(&spatial, capture.source);
+        let frame = framing(&spatial, capture.source);
+        let size = frame.size;
         if capture.frames == 1 {
             commands.entity(entity).insert((DisplayList::default(), Offscreen,
                 VectorView { pos: UVec2::ZERO, size },
                 VectorLayer::screen(order::DOCUMENT_2D).in_view(entity),
-                PlaneLayer { embed: capture.source, source: capture.source, region, density }));
-        } else if region != capture.region {
-            if let Some(mut layer) = layer { layer.region = region; layer.density = density; }
+                frame.layer(capture.source)));
+        } else if frame != capture.frame {
+            if let Some(mut layer) = layer { *layer = frame.layer(capture.source); }
             if let Some(mut vview) = vview { vview.size = size; }
         }
-        if capture.frames == 1 || region != capture.region {
-            capture.region = region;
+        if capture.frames == 1 || frame != capture.frame {
+            capture.frame = frame;
             capture.size = size;
             capture.still = 0;
             continue;
@@ -216,7 +277,8 @@ fn captured(event: On<ReadbackComplete>, mut commands: Commands, views: Query<&C
     if !captures.results.contains_key(&view.ticket) { return; }
     // Vello's 2D texture is premultiplied; a 3D camera's is straight.
     let result = encode(&event.data, view.size, view.stride, !view.three)
-        .map(|data| serde_json::json!({"ok": true, "node": view.source.to_string(), "image": {"name": format!("{} composition", view.source), "mediaType": "image/png", "data": data}}))
+        .map(|data| serde_json::json!({"ok": true, "node": view.source.to_string(), "frame": view.frame_json(),
+            "image": {"name": format!("{} composition", view.source), "mediaType": "image/png", "data": data}}))
         .unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error}));
     captures.finish(view.ticket, result, time.elapsed_secs_f64());
     commands.entity(event.entity).despawn();
@@ -287,6 +349,83 @@ mod tests {
         let data = [255, 0, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0];
         let (_, _, pixels) = decode(&encode(&data, UVec2::new(3, 1), 12, false).unwrap());
         assert_eq!(pixels, [255, 127, 127, 255, 10, 20, 30, 255, 255, 255, 255, 255]);
+    }
+
+    /// The `frame` an agent reads, back as numbers: pixel → composition and
+    /// composition → pixel by its documented formula.
+    fn read_frame(json: &serde_json::Value) -> (impl Fn(kurbo::Point) -> kurbo::Point + use<>, impl Fn(kurbo::Point) -> kurbo::Point + use<>) {
+        let json: serde_json::Value = serde_json::from_str(&json.to_string()).unwrap();
+        let n = |v: &serde_json::Value| v.as_f64().unwrap();
+        let (ox, oy, d) = (n(&json["origin"][0]), n(&json["origin"][1]), n(&json["density"]));
+        (move |p: kurbo::Point| kurbo::Point::new(ox + p.x / d, oy + p.y / d), move |c: kurbo::Point| kurbo::Point::new((c.x - ox) * d, (c.y - oy) * d))
+    }
+
+    #[test]
+    fn frame_maps_pixels_by_the_transform_the_picture_is_drawn_with() {
+        let id: NodeId = "#7".parse().unwrap();
+        // Small and large (shrunk to fit), at the origin, far off it, negative
+        // and fractional.
+        let contents = [
+            kurbo::Rect::new(0., 0., 300., 200.),
+            kurbo::Rect::new(-412.25, 87.5, -12.75, 391.),
+            kurbo::Rect::new(1234.5, -987.25, 1834.5, -587.25),
+            kurbo::Rect::new(-2000., -500., 3000., 700.),
+            kurbo::Rect::new(10.3, 20.7, 4010.3, 9020.7),
+        ];
+        for content in contents {
+            let frame = Frame::new(Some(content));
+            let json = frame.json(id);
+            let (to_comp, to_pixel) = read_frame(&json);
+            // The renderer's transform, composition px → texture px.
+            let drawn = frame.layer(id).affine();
+            assert_eq!(json["pixel"], "corner");
+            assert_eq!(json["dims"], "2d");
+            assert_eq!(json["composition"], "#7");
+            assert_eq!(json["size"], serde_json::json!([frame.size.x, frame.size.y]));
+            assert!(frame.size.x as f64 <= MAX_EDGE && frame.size.y as f64 <= MAX_EDGE);
+            let big = content.width().max(content.height()) + 2. * PADDING > MAX_EDGE;
+            assert_eq!(frame.density < 1., big, "{content:?}");
+            // The region's corner is pixel [0, 0]; the content lies inside the picture.
+            assert!((drawn * frame.region.origin()).distance(kurbo::Point::ZERO) < 1e-9);
+            for corner in [content.origin(), kurbo::Point::new(content.x1, content.y1)] {
+                let p = to_pixel(corner);
+                assert!(p.x >= 0. && p.y >= 0. && p.x <= frame.size.x as f64 && p.y <= frame.size.y as f64, "{content:?} {p:?}");
+            }
+            // Agree with the renderer and round-trip, at pixel corners and centres.
+            for (i, j) in [(0., 0.), (0.5, 0.5), (17., 3.5), (frame.size.x as f64 - 0.5, frame.size.y as f64 - 0.5), (frame.size.x as f64, frame.size.y as f64)] {
+                let pixel = kurbo::Point::new(i, j);
+                let comp = to_comp(pixel);
+                assert!((drawn * comp).distance(pixel) < 1e-6, "{content:?} {pixel:?}");
+                assert!(to_pixel(comp).distance(pixel) < 1e-6);
+                assert!(to_comp(to_pixel(comp)).distance(comp) < 1e-6);
+            }
+            // `bounds` is what the whole picture covers: its far corner is the picture's.
+            let b = &json["bounds"];
+            let far = to_pixel(kurbo::Point::new(b[2].as_f64().unwrap(), b[3].as_f64().unwrap()));
+            assert!(far.distance(kurbo::Point::new(frame.size.x as f64, frame.size.y as f64)) < 1e-6);
+            assert_eq!(json["content"], serde_json::json!([content.x0, content.y0, content.x1, content.y1]));
+        }
+    }
+
+    #[test]
+    fn frame_at_one_to_one_puts_each_composition_pixel_on_one_picture_pixel() {
+        let id: NodeId = "#3".parse().unwrap();
+        let frame = Frame::new(Some(kurbo::Rect::new(40., 60., 140., 110.)));
+        assert_eq!(frame.density, 1.);
+        assert_eq!(frame.size, UVec2::new(132, 82));
+        let (to_comp, _) = read_frame(&frame.json(id));
+        // Pixel column 0's centre is half a px inside the padded region.
+        assert_eq!(to_comp(kurbo::Point::new(0.5, 0.5)), kurbo::Point::new(24.5, 44.5));
+        assert_eq!(to_comp(kurbo::Point::new(16., 16.)), kurbo::Point::new(40., 60.));
+    }
+
+    #[test]
+    fn empty_frame_says_it_has_no_content() {
+        let frame = Frame::new(None);
+        let json = frame.json("#1".parse().unwrap());
+        assert!(json["content"].is_null());
+        assert_eq!(json["origin"], serde_json::json!([-PADDING, -PADDING]));
+        assert_eq!(json["size"], serde_json::json!([132, 132]));
     }
 
     #[test]

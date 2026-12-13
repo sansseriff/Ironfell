@@ -41,12 +41,28 @@ declare const iron: {
   connections(id: string): Promise<any>;      // what drives a node, what it drives, why each leaf has its value
   inRect(comp: string, rect: [number, number, number, number]): Promise<{ id: string; bounds: [number, number, number, number] }[]>;
   near(comp: string, point: [number, number], radius: number): Promise<{ id: string; bounds: [number, number, number, number] }[]>;
+  atPoint(comp: string, point: [number, number]): Promise<{ id: string; bounds: [number, number, number, number] }[]>; // items whose bounds hold a composition point
+  /** A content picture of a 2D or 3D composition or camera (name or id), attached to this run's result
+   *  like a preview's, with frame: how its pixels map to the composition. Pixel → source:
+   *  const { frame } = await iron.capture('main'); await iron.atPoint(frame.composition, iron.fromPixel(frame, [x + 0.5, y + 0.5])) */
+  capture(source: string): Promise<{ node?: string; frame?: CaptureFrame; image: { name: string; mediaType: string; data: string } }>;
+  fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
+  toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
   bounds(ids: string[]): Promise<Record<string, [number, number, number, number] | null>>;   // composition px
   tx(): Promise<Tx>;
   log(...a: unknown[]): void;                 // console.log works too
 };
 
 type Vec3 = [number, number, number];
+/** How a capture's pixels map to its composition. pixel 'corner': coordinates run from the PNG's top-left
+ *  corner, x right, y down; integers are pixel edges, so pixel column i, row j has its centre at [i + 0.5, j + 0.5].
+ *  2D: composition point = origin + pixel / density (exact: the transform the picture was drawn with).
+ *  3D: size and camera only; its pixels are rays (iron.pick), not composition points. */
+type CaptureFrame =
+  | { dims: '2d'; composition: string; pixel: 'corner'; size: [number, number]; density: number; // PNG px per composition px (≤ 1)
+      origin: [number, number]; bounds: [number, number, number, number]; region: [number, number, number, number]; // bounds: what the whole PNG covers
+      content: [number, number, number, number] | null }   // painted content's bounds, composition px; region is it padded 16 px
+  | { dims: '3d'; composition: string; pixel: 'corner'; size: [number, number]; camera: string | null };
 interface CameraView { comp: string; camera: string; viewport: [number, number] } // authored camera id, viewport width and height in CSS px
 interface MeshInfo { id: string; parent: string | null; asset: string; world: number[]; min: Vec3; max: Vec3 } // world: X,Y,Z axes then translation; world-space box
 interface MeshHit extends MeshInfo { distance: number; point: Vec3; triangle: number }
@@ -167,7 +183,7 @@ interface Tx {
    *  and a picture of a 2D or 3D composition or camera (id, name, or a Ref this tx makes). The document, the person's undo
    *  and this tx are unchanged: commit it (with version to reject intervening edits) or change it and preview again.
    *  iron_run attaches the image. Width and height set the 2D layout report viewport, not the PNG dimensions. */
-  preview(o: { composition: NodeRef; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; image?: { name: string; mediaType: string; data: string }; errors?: string[]; layout?: unknown }>;
+  preview(o: { composition: NodeRef; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; image?: { name: string; mediaType: string; data: string }; frame?: CaptureFrame; errors?: string[]; layout?: unknown }>;
   /** Applies everything atomically. Code models touched are run once and reported (status, error, sceneItems, dataKeys).
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
    *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
@@ -342,7 +358,7 @@ export function codePrompt(): string {
 
 TOOLS
 - iron_run: run a TypeScript script against the \`iron\` SDK below. Top-level await; console.log and the returned value come back.
-- iron_capture: a PNG of a composition as rendered.
+- iron_capture: a PNG of a composition as rendered, after its frame (how its pixels map to the composition: iron.fromPixel(frame, pixel)). iron.capture does the same inside a script.
 - iron_index / iron_library / iron_human_delta: shortcuts for iron.index() / iron.library.list() and describe(name) / iron.humanDelta().
 
 ${IRON_D_TS}

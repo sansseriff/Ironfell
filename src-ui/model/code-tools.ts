@@ -12,6 +12,8 @@
  * undo step. Nothing here saves the whole document or writes markup.
  */
 import type { ModelImage } from './images';
+import type { Picture } from './api';
+import { fromPixel, toPixel } from './capture-frame';
 import { discovery } from './discovery';
 import { outline, type OutlineOptions } from './outline';
 import { explain, type ExplainOptions } from './explain';
@@ -23,7 +25,8 @@ export interface CodeHost {
   call(fn: string, args: unknown[]): Promise<any>;
   /** Read `command` now and again whenever what it reads changes; returns stop. */
   subscribe(command: DocumentCommand, value: (result: any) => void): () => void;
-  picture(source: string): Promise<ModelImage & { node?: string }>;
+  /** A content picture of a composition, its id and its pixel mapping (model/capture-frame.ts). */
+  picture(source: string): Promise<Picture>;
   /** Intents applied to a throwaway copy of the document, and a picture (runtime/preview.ts). */
   preview(request: PreviewRequest): Promise<PreviewAnswer>;
   selection(): string[];
@@ -973,7 +976,7 @@ export function makeCodeTools(host: CodeHost) {
       const r = await host.preview({ intents: JSON.stringify(this.intents), composition: o.composition.toString(), width: o.width, height: o.height });
       if (!r.ok) return { ok: false, version: r.version, errors: this.say(r.errors ?? [{ message: 'preview failed' }]) };
       if (r.image) images.push(r.image);
-      return { ok: true, version: r.version, image: r.image, ...(r.layout ? { layout: r.layout } : {}) };
+      return { ok: true, version: r.version, image: r.image, ...(r.frame ? { frame: r.frame } : {}), ...(r.layout ? { layout: r.layout } : {}) };
     }
     async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };
@@ -1083,6 +1086,15 @@ export function makeCodeTools(host: CodeHost) {
     async tx() { const m = await txMeta(); return new Tx(m.types, m.libraryId, m.defs); },
     log: (...a: unknown[]) => { logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
     undo: () => host.undo(),
+    /** A content picture of a composition (attached like a preview's), its id and how its
+     *  pixels map to the composition: pass `frame` to fromPixel / toPixel. */
+    async capture(source: string) {
+      const { node, frame, ...image } = await host.picture(String(source));
+      images.push(image);
+      return { node, frame, image };
+    },
+    fromPixel,
+    toPixel,
   };
 
   /** Run an agent script: `iron` and `console` in scope, top-level await allowed. */

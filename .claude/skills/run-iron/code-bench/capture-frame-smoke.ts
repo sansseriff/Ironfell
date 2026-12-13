@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { PageHost } from './page-host';
+import { decodePng } from './png';
+
+const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0';
+for (const dpr of [1, 2]) {
+  const host = await PageHost.launch({ size: '1300x900@' + dpr });
+  try {
+    await host.goto(url, 'window.__iron?.code');
+    await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
+    host.takeLogs();
+    const run = async (body: string) => {
+      const result = await host.eval(`return await __iron.code.run(${JSON.stringify(body)})`) as any;
+      assert.ok(result.ok, JSON.stringify(result.error));
+      return result;
+    };
+    for (const width of [120, 2500]) {
+      const { returned: fixture } = await run(`
+        const tx = await iron.tx(), page = tx.createComposition('Card ${width}', '2d');
+        const rect = tx.createNode(page, 'rect', { x:-73, y:41, width:${width}, height:100, fill:'#ff0000' });
+        await tx.commit('pixel fixture');
+        return { page: page.id, rect: rect.id };
+      `);
+      const shot = await run(`
+        const { frame } = await iron.capture('${fixture.page}');
+        return { frame, corner: iron.toPixel(frame, [-73, 41]) };
+      `);
+      const { frame, corner } = shot.returned;
+      const { w, h, bpp, data } = decodePng(Buffer.from(shot.images[0].data, 'base64'));
+      assert.deepEqual(frame.size, [w, h]);
+      assert.equal(frame.density < 1, width > 1568);
+      let first = -1;
+      for (let offset = 0; offset < data.length; offset += bpp) {
+        if (data[offset] > 200 && data[offset + 1] < 50 && data[offset + 2] < 50 && (bpp === 3 || data[offset + 3] > 180)) {
+          first = offset / bpp;
+          break;
+        }
+      }
+      assert.ok(first >= 0, 'missing rendered red card');
+      const left = first % w, top = Math.floor(first / w);
+      assert.ok(Math.abs(left - corner[0]) <= 1 && Math.abs(top - corner[1]) <= 1, JSON.stringify({ left, top, corner }));
+      const picked = await run(`
+        const frame = ${JSON.stringify(frame)}, pixel = [${left + 4.5}, ${top + 4.5}];
+        const point = iron.fromPixel(frame, pixel);
+        return { ids: (await iron.atPoint(frame.composition, point)).map(hit => hit.id), back: iron.toPixel(frame, point) };
+      `);
+      assert.ok(picked.returned.ids.includes(fixture.rect), JSON.stringify(picked.returned));
+      const [backX, backY] = picked.returned.back;
+      assert.ok(Math.hypot(backX - left - 4.5, backY - top - 4.5) < 1e-6);
+    }
+    assert.deepEqual(host.errors, []);
+  } finally {
+    await host.close();
+  }
+}
+console.log('PASS: 1x/2x PNG pixels map to authored rectangles at full and reduced density');

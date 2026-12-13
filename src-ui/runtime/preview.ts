@@ -11,6 +11,7 @@
  * pending transaction. One preview runs at a time.
  */
 import type { ModelImage } from '../model/images';
+import type { CaptureFrame } from '../model/capture-frame';
 import { capturePicture } from '../model/api';
 import { snapshotVersion } from './scope_storage';
 import { caughtUpRule } from '../model/code-tools';
@@ -31,6 +32,8 @@ export interface PreviewAnswer {
   /** The live document's version the preview started from (absent when the snapshot never came). */
   version?: number;
   image?: ModelImage;
+  /** How the image's pixels map to its composition (model/capture-frame.ts). */
+  frame?: CaptureFrame;
   /** `op` indexes the intent a `tx_apply` error is about. */
   errors?: { op?: number | null; message: string }[];
   layout?: unknown;
@@ -131,10 +134,10 @@ async function previewOnce(snapshot: () => Promise<string>, backend: Backend, re
       if (tries === 3 || (engine.fontsPending === 0 && engine.fontEvents === seen)) break;
       await engine.until(async () => engine.fontsPending === 0);
     }
-    const { node, ...image } = picture;
+    const { node, frame, ...image } = picture;
     const page = await engine.call('spatial_query', [JSON.stringify({ in: node ?? composition, report: [width, height] })]);
     const findings = page && page.ok !== false && (page.overlapCount || page.clippedCount || page.pastEdge?.length || page.largestEmpty);
-    return { ok: true, version, image, ...(findings ? { layout: page } : {}) };
+    return { ok: true, version, image, ...(frame ? { frame } : {}), ...(findings ? { layout: page } : {}) };
   } catch (e) {
     const message = deadline.aborted ? `preview took longer than ${deadlineMs / 1000} s` : e instanceof Error ? e.message : String(e);
     return { ok: false, version, errors: [{ message }] };

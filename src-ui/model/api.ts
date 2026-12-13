@@ -4,6 +4,11 @@
  */
 import type { DocumentCommand } from '../runtime/protocol.generated';
 import type { Schema } from './schema';
+import type { CaptureFrame } from './capture-frame';
+
+/** A capture: the PNG, the composition's id (`#…`) when the engine resolved it,
+ *  and how its pixels map to that composition (capture-frame.ts). */
+export type Picture = import('./images').ModelImage & { node?: string; frame?: CaptureFrame };
 
 export interface SolverSummary {
   clusters: string[];
@@ -56,9 +61,9 @@ export interface StreamVerb { name: string; attrs: [string, string][]; closed: b
 export interface StreamView { prose: string; edit: string | null; verbs: StreamVerb[] }
 
 export interface DocumentApi {
-  /** A content-only GPU picture of a 2D composition, and the composition's id
-   *  (`#…`) when the engine resolved it. */
-  picture?(source: string, signal?: AbortSignal): Promise<import('./images').ModelImage & { node?: string }>;
+  /** A content-only GPU picture of a 2D composition, the composition's id
+   *  (`#…`) when the engine resolved it, and its pixel mapping. */
+  picture?(source: string, signal?: AbortSignal): Promise<Picture>;
   schema(): MaybePromise<Schema>;
   view(query: {
     scope?: string | null;
@@ -104,7 +109,7 @@ export interface DocumentApi {
 export type DocumentCall = (command: DocumentCommand) => MaybePromise<string>;
 
 /** Read a renderer snapshot, releasing its ticket on cancellation or timeout. */
-export async function capturePicture(call: DocumentCall, source: string, signal?: AbortSignal): Promise<import('./images').ModelImage & { node?: string }> {
+export async function capturePicture(call: DocumentCall, source: string, signal?: AbortSignal): Promise<Picture> {
   const json = async <T>(command: DocumentCommand): Promise<T> => JSON.parse(await call(command));
   signal?.throwIfAborted();
   const start = await json<{ ok: boolean; ticket?: number; error?: string }>({ op: 'picture', source });
@@ -114,11 +119,11 @@ export async function capturePicture(call: DocumentCall, source: string, signal?
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
-      const result = await json<{ pending?: boolean; ok?: boolean; image?: import('./images').ModelImage; node?: string; error?: string }>({ op: 'picture_poll', ticket, cancel: false });
+      const result = await json<{ pending?: boolean; ok?: boolean; image?: import('./images').ModelImage; node?: string; frame?: CaptureFrame; error?: string }>({ op: 'picture_poll', ticket, cancel: false });
       signal?.throwIfAborted();
       if (!result.pending) {
         if (!result.ok || !result.image) throw new Error(result.error ?? 'Could not capture composition');
-        return { ...result.image, ...(result.node ? { node: result.node } : {}) };
+        return { ...result.image, ...(result.node ? { node: result.node } : {}), ...(result.frame ? { frame: result.frame } : {}) };
       }
       await new Promise(resolve => setTimeout(resolve, 50));
     }

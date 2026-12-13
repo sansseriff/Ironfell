@@ -121,7 +121,7 @@ async function runAsk(api: DocumentApi, transport: ModelTransport, instruction: 
     pictures++;
     try {
       if (!api.picture) throw new Error('Composition capture is unavailable');
-      const { node, ...image } = await api.picture(source, live.signal);
+      const { node, frame: _frame, ...image } = await api.picture(source, live.signal);
       trace.push({ attempt: attempts, kind: 'picture', source, ok: true });
       emit({ kind: 'picture', picture: { source, image } });
       return { node, message: { role: 'user' as const, content: `PICTURE of ${source}. Inspect it, then refine with an edit or finish with prose.`, images: wireImages([image]) } };

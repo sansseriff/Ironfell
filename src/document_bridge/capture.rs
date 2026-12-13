@@ -352,24 +352,52 @@ fn captured(event: On<ReadbackComplete>, mut commands: Commands, views: Query<&C
     if !captures.results.contains_key(&view.ticket) { return; }
     // Vello's 2D texture is premultiplied; a 3D camera's is straight.
     let result = encode(&event.data, view.size, view.stride, !view.three)
-        .map(|data| serde_json::json!({"ok": true, "node": view.source.to_string(), "frame": view.frame_json(),
+        .map(|(data, pixels)| serde_json::json!({"ok": true, "node": view.source.to_string(), "frame": view.frame_json(), "pixels": pixels.json(),
             "image": {"name": format!("{} composition", view.source), "mediaType": "image/png", "data": data}}))
         .unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error}));
     captures.finish(view.ticket, result, time.elapsed_secs_f64());
     commands.entity(event.entity).despawn();
 }
 
-fn encode(data: &[u8], size: UVec2, stride: usize, premultiplied: bool) -> Result<String, String> {
+/// What a picture's pixels hold, measured while they are flattened: whether
+/// every pixel shows one colour, the top-left pixel's colour as encoded, the
+/// share of pixels the texture left fully transparent, the share that differ
+/// from the top-left pixel, and the box (pixel corners) those cover. It says
+/// what was drawn, not why: a uniform picture may be blank or one fill.
+#[derive(Debug, Default, PartialEq)]
+struct Pixels { total: u64, corner: [u8; 3], transparent: u64, differ: u64, bounds: Option<[u32; 4]> }
+impl Pixels {
+    fn add(&mut self, x: u32, y: u32, alpha: u8, rgb: [u8; 3]) {
+        if self.total == 0 { self.corner = rgb; }
+        self.total += 1;
+        self.transparent += (alpha == 0) as u64;
+        if rgb != self.corner {
+            self.differ += 1;
+            let b = self.bounds.get_or_insert([x, y, x + 1, y + 1]);
+            *b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+        }
+    }
+    fn json(&self) -> serde_json::Value {
+        let share = |n: u64| n as f64 / self.total.max(1) as f64;
+        serde_json::json!({"uniform": self.differ == 0, "corner": self.corner, "transparent": share(self.transparent),
+            "differs": share(self.differ), "differsBounds": self.bounds})
+    }
+}
+
+fn encode(data: &[u8], size: UVec2, stride: usize, premultiplied: bool) -> Result<(String, Pixels), String> {
     let width = size.x as usize * 4;
     if stride < width || data.len() < stride * size.y as usize { return Err("incomplete GPU picture".into()); }
     let mut pixels = Vec::with_capacity(width * size.y as usize);
-    for row in data.chunks(stride).take(size.y as usize) {
-        for p in row[..width].chunks_exact(4) {
+    let mut stats = Pixels::default();
+    for (y, row) in data.chunks(stride).take(size.y as usize).enumerate() {
+        for (x, p) in row[..width].chunks_exact(4).enumerate() {
             // Flattened onto neutral white. Both textures hold sRGB-encoded
             // bytes (`Rgba8Unorm` from Vello, `Rgba8UnormSrgb` from a camera).
             let (alpha, white) = (p[3] as u16, 255 - p[3]);
             let flat = |c: u8| if premultiplied { c.saturating_add(white) } else { ((c as u16 * alpha + 127) / 255) as u8 + white };
-            pixels.extend_from_slice(&[flat(p[0]), flat(p[1]), flat(p[2]), 255]);
+            let rgb = [flat(p[0]), flat(p[1]), flat(p[2])];
+            stats.add(x as u32, y as u32, p[3], rgb);
+            pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         }
     }
     let mut bytes = Vec::new();
@@ -381,7 +409,7 @@ fn encode(data: &[u8], size: UVec2, stride: usize, premultiplied: bool) -> Resul
         writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
     }
     if bytes.len() > 2_100_000 { return Err("picture too large; reduce composition detail".into()); }
-    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+    Ok((base64::engine::general_purpose::STANDARD.encode(bytes), stats))
 }
 
 #[cfg(test)]
@@ -408,7 +436,7 @@ mod tests {
         px(&mut data, 1, 0, [128, 0, 0, 128]);     // half red, premultiplied
         px(&mut data, 0, 1, [10, 20, 30, 255]);    // opaque, unchanged
         px(&mut data, 1, 1, [0, 0, 0, 255]);       // opaque black
-        let (w, h, pixels) = decode(&encode(&data, UVec2::new(2, 2), stride, true).unwrap());
+        let (w, h, pixels) = decode(&encode(&data, UVec2::new(2, 2), stride, true).unwrap().0);
         assert_eq!((w, h), (2, 2));
         assert_eq!(pixels, [255, 255, 255, 255, 255, 127, 127, 255, 10, 20, 30, 255, 0, 0, 0, 255]);
     }
@@ -422,8 +450,35 @@ mod tests {
     #[test]
     fn encode_flattens_straight_camera_pixels_onto_white() {
         let data = [255, 0, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0];
-        let (_, _, pixels) = decode(&encode(&data, UVec2::new(3, 1), 12, false).unwrap());
+        let (_, _, pixels) = decode(&encode(&data, UVec2::new(3, 1), 12, false).unwrap().0);
         assert_eq!(pixels, [255, 127, 127, 255, 10, 20, 30, 255, 255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn pixels_report_uniform_transparent_filled_and_varied_pictures() {
+        // 3×2 in rows padded to 256 bytes; the padding never counts.
+        let stride = 256;
+        let picture = |fill: [u8; 4], marks: &[(usize, usize, [u8; 4])]| {
+            let mut data = vec![0x5A; stride * 2];
+            for y in 0..2 { for x in 0..3 { data[y * stride + x * 4..][..4].copy_from_slice(&fill); } }
+            for &(x, y, p) in marks { data[y * stride + x * 4..][..4].copy_from_slice(&p); }
+            let (png, pixels) = encode(&data, UVec2::new(3, 2), stride, true).unwrap();
+            (decode(&png).2, pixels.json())
+        };
+        // Nothing drawn: uniform white, all transparent.
+        let (_, blank) = picture([0; 4], &[]);
+        assert_eq!(blank, serde_json::json!({"uniform": true, "corner": [255, 255, 255], "transparent": 1.0, "differs": 0.0, "differsBounds": null}));
+        // One opaque fill is uniform too, but nothing is transparent.
+        let (_, filled) = picture([10, 20, 30, 255], &[]);
+        assert_eq!((&filled["uniform"], &filled["corner"], &filled["transparent"]), (&true.into(), &serde_json::json!([10, 20, 30]), &0.0.into()));
+        // Two marks on a transparent ground: their box, in pixel corners.
+        let (png, varied) = picture([0; 4], &[(1, 0, [0, 0, 0, 255]), (2, 1, [128, 0, 0, 128])]);
+        assert_eq!(varied, serde_json::json!({"uniform": false, "corner": [255, 255, 255], "transparent": 4. / 6., "differs": 2. / 6., "differsBounds": [1, 0, 3, 2]}));
+        // The image is what it was without the measurement.
+        assert_eq!(png, [255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 127, 127, 255]);
+        // A transparent pixel that flattens like its neighbours does not differ.
+        let (_, same) = picture([255, 255, 255, 255], &[(0, 1, [0; 4])]);
+        assert_eq!((&same["uniform"], &same["transparent"]), (&true.into(), &(1. / 6.).into()));
     }
 
     /// The `frame` an agent reads, back as numbers: pixel → composition and

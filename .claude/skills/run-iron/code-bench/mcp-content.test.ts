@@ -2,7 +2,8 @@
  * Offline tests for `iron_run` and `iron_capture` MCP content (mcp-content.ts):
  * pictures a script's `tx.preview` took come back as image content after a compact text result,
  * and `iron_capture` uses `code.capture` directly for 2D/3D compositions and 3D cameras,
- * taking a live viewer screenshot only when `live: true` is explicitly requested.
+ * putting its node, frame and pixels as text before the image, and takes a live viewer
+ * screenshot only when `live: true` is explicitly requested.
  * Each stdio server is driven end to end against a fake page host. Run by explicit path:
  *   bun test ./.claude/skills/run-iron/code-bench/mcp-content.test.ts
  */
@@ -65,13 +66,32 @@ test("captureTool renders 2D/3D compositions and cameras directly without taking
   expect(shotCalls).toEqual([]);
 });
 
-test("captureTool puts a capture's frame, as text, before its image", async () => {
+test("captureTool puts a capture's frame and pixels, as text, before its image", async () => {
   const frame = { dims: "2d", composition: "#42", pixel: "corner", size: [132, 82], density: 1, origin: [24, 44], bounds: [24, 44, 156, 126], region: [24, 44, 156, 126], content: [40, 60, 140, 110] };
-  const tool = captureTool(async () => ({ ...capturedImage, frame }), async () => ({ ok: true }));
+  const pixels = { uniform: false, corner: [255, 255, 255], transparent: 0.5, differs: 0.25, differsBounds: [16, 16, 116, 66] };
+  const tool = captureTool(async () => ({ ...capturedImage, frame, pixels }), async () => ({ ok: true }));
   const r = await tool.run({ composition: "main" });
   expect(r.content.map((c) => c.type)).toEqual(["text", "image"]);
-  expect(JSON.parse((r.content[0] as any).text)).toEqual({ node: "#42", frame });
+  expect(JSON.parse((r.content[0] as any).text)).toEqual({ node: "#42", frame, pixels });
   expect(r.content[1]).toEqual({ type: "image", data: PNG, mimeType: "image/png" });
+  // The base64 PNG travels only as image content.
+  expect((r.content[0] as any).text).not.toContain(PNG);
+});
+
+test("captureTool reports a blank 3D picture's pixels, as text, before its image", async () => {
+  const frame = { dims: "3d", composition: "#8", pixel: "corner", size: [800, 600], camera: "#9" };
+  const pixels = { uniform: true, corner: [255, 255, 255], transparent: 1, differs: 0, differsBounds: null };
+  const tool = captureTool(async () => ({ ...capturedImage, node: "#8", frame, pixels }), async () => ({ ok: true }));
+  const r = await tool.run({ composition: "#9" });
+  expect(r.content.map((c) => c.type)).toEqual(["text", "image"]);
+  expect(JSON.parse((r.content[0] as any).text)).toEqual({ node: "#8", frame, pixels });
+});
+
+test("captureTool shows pixels even without a frame", async () => {
+  const pixels = { uniform: true, corner: [10, 20, 30], transparent: 0, differs: 0, differsBounds: null };
+  const tool = captureTool(async () => ({ ...capturedImage, pixels }), async () => ({ ok: true }));
+  const r = await tool.run({ composition: "main" });
+  expect(JSON.parse((r.content[0] as any).text)).toEqual({ node: "#42", pixels });
 });
 
 test("captureTool takes a live viewer screenshot only when live: true is requested and cleans up its temp file", async () => {

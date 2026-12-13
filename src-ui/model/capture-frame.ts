@@ -8,6 +8,9 @@
  * column i, row j covers [i, i+1) × [j, j+1) and its centre is
  * [i + 0.5, j + 0.5]. A 2D composition point p is at pixel
  * (p - origin) × density.
+ *
+ * `CapturePixels` summarises what the PNG shows, so a blank or single-colour
+ * frame is a fact the agent reads, not one it must guess from the image.
  */
 
 export type Box = [number, number, number, number];
@@ -59,6 +62,24 @@ export interface CaptureFrame3d {
 }
 
 export type CaptureFrame = CaptureFrame2d | CaptureFrame3d;
+
+/** What a capture's pixels hold (capture.rs `Pixels`), measured on the PNG as
+ *  flattened onto white: what was drawn, not why. A uniform picture may be blank
+ *  or one fill; `transparent` tells them apart. Shares are 0..1 of all pixels. */
+export interface CapturePixels {
+  /** Every pixel shows the same colour as the top-left one. */
+  uniform: boolean;
+  /** The top-left pixel's colour as encoded, sRGB 0..255. */
+  corner: [number, number, number];
+  /** The share the renderer left fully transparent (white in the PNG). 1 with
+   *  uniform: nothing was drawn. */
+  transparent: number;
+  /** The share whose colour differs from `corner`. */
+  differs: number;
+  /** The box those cover, PNG px in the corner convention ([x0, y0, x1, y1], x1 and y1
+   *  exclusive); null when uniform. Map a 2D one with fromPixel. */
+  differsBounds: Box | null;
+}
 
 function planar(frame: CaptureFrame, what: string): CaptureFrame2d {
   if (frame?.dims === '2d') return frame;

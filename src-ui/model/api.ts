@@ -4,11 +4,12 @@
  */
 import type { DocumentCommand } from '../runtime/protocol.generated';
 import type { Schema } from './schema';
-import type { CaptureFrame, CaptureOptions } from './capture-frame';
+import type { CaptureFrame, CaptureOptions, CapturePixels } from './capture-frame';
 
 /** A capture: the PNG, the composition's id (`#…`) when the engine resolved it,
- *  and how its pixels map to that composition (capture-frame.ts). */
-export type Picture = import('./images').ModelImage & { node?: string; frame?: CaptureFrame };
+ *  how its pixels map to that composition and what they hold (capture-frame.ts).
+ *  Strip `node`, `frame` and `pixels` before sending the image to a model. */
+export type Picture = import('./images').ModelImage & { node?: string; frame?: CaptureFrame; pixels?: CapturePixels };
 
 export interface SolverSummary {
   clusters: string[];
@@ -62,7 +63,8 @@ export interface StreamView { prose: string; edit: string | null; verbs: StreamV
 
 export interface DocumentApi {
   /** A content-only GPU picture of a 2D or 3D composition, the composition's id
-   *  (`#…`) when the engine resolved it, and its pixel mapping; `options` crop a 2D one. */
+   *  (`#…`) when the engine resolved it, its pixel mapping and what its pixels hold;
+   *  `options` crop a 2D one. */
   picture?(source: string, signal?: AbortSignal, options?: CaptureOptions): Promise<Picture>;
   schema(): MaybePromise<Schema>;
   view(query: {
@@ -120,11 +122,12 @@ export async function capturePicture(call: DocumentCall, source: string, signal?
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
-      const result = await json<{ pending?: boolean; ok?: boolean; image?: import('./images').ModelImage; node?: string; frame?: CaptureFrame; error?: string }>({ op: 'picture_poll', ticket, cancel: false });
+      const result = await json<{ pending?: boolean; ok?: boolean; image?: import('./images').ModelImage; node?: string; frame?: CaptureFrame; pixels?: CapturePixels; error?: string }>({ op: 'picture_poll', ticket, cancel: false });
       signal?.throwIfAborted();
       if (!result.pending) {
         if (!result.ok || !result.image) throw new Error(result.error ?? 'Could not capture composition');
-        return { ...result.image, ...(result.node ? { node: result.node } : {}), ...(result.frame ? { frame: result.frame } : {}) };
+        const { node, frame, pixels } = result;
+        return { ...result.image, ...(node ? { node } : {}), ...(frame ? { frame } : {}), ...(pixels ? { pixels } : {}) };
       }
       await new Promise(resolve => setTimeout(resolve, 50));
     }

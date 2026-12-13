@@ -21,8 +21,9 @@ export function runContent(r: any): { content: Content[]; isError: boolean } {
 let liveSeq = 0;
 
 /** The shared `iron_capture` MCP tool: renders a 2D/3D composition or 3D camera
- *  through `window.__iron.code.capture`, or takes a live viewer screenshot when
- *  `live: true` is explicitly requested. */
+ *  through `window.__iron.code.capture`, its node, frame and pixels as text before
+ *  the image, or takes a live viewer screenshot when `live: true` is explicitly
+ *  requested. */
 export function captureTool(
   evalPage: (js: string) => Promise<any>,
   shot: (path: string) => Promise<any>,
@@ -30,7 +31,7 @@ export function captureTool(
   return {
     name: "iron_capture",
     description:
-      "A PNG of a 2D or 3D composition (by name or #id, with any 3D embeds drawn) or of a 3D composition through a camera node (#id), without editor chrome, after its frame: how its pixels map to the composition (iron.fromPixel / iron.toPixel; see iron.describe('CaptureFrame')). Pass `live: true` to screenshot the person's live viewer instead.",
+      "A PNG of a 2D or 3D composition (by name or #id, with any 3D embeds drawn) or of a 3D composition through a camera node (#id), without editor chrome, after a text part with its frame (how its pixels map to the composition: iron.fromPixel / iron.toPixel; see iron.describe('CaptureFrame')) and pixels (what the PNG holds: uniform, the top-left colour, the transparent share — 1 with uniform means nothing was drawn — and the share and pixel box of what differs from that colour). Pass `live: true` to screenshot the person's live viewer instead.",
     inputSchema: {
       type: "object",
       properties: {
@@ -62,7 +63,8 @@ export function captureTool(
         const image = await evalPage(`return await window.__iron.code.capture(${JSON.stringify(composition)})`);
         if (!image?.data) throw new Error("picture returned no image");
         const picture: Content = { type: "image", data: image.data, mimeType: image.mediaType ?? "image/png" };
-        return { content: image.frame ? [text({ node: image.node, frame: image.frame }), picture] : [picture] };
+        const { node, frame, pixels } = image;
+        return { content: frame || pixels ? [text({ node, frame, pixels }), picture] : [picture] };
       } catch (e) {
         return { content: [text(`capture failed: ${e instanceof Error ? e.message : e}`)], isError: true };
       }

@@ -50,7 +50,7 @@ declare const iron: {
    *  2D only, to look closer: { region: [x0, y0, x1, y1] } crops exactly that (composition px), { panel: 'viewer' }
    *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
    *  No overlays either way. Over 1568 px a side, or a bad region, is refused: crop smaller or lower density. */
-  capture(source: string, options?: { region?: [number, number, number, number]; density?: number; panel?: string }): Promise<{ node?: string; frame?: CaptureFrame; image: { name: string; mediaType: string; data: string } }>;
+  capture(source: string, options?: { region?: [number, number, number, number]; density?: number; panel?: string }): Promise<{ node?: string; frame?: CaptureFrame; pixels: CapturePixels; image: { name: string; mediaType: string; data: string } }>;
   fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
   toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
   bounds(ids: string[]): Promise<Record<string, [number, number, number, number] | null>>;   // composition px
@@ -63,6 +63,10 @@ type Vec3 = [number, number, number];
  *  corner, x right, y down; integers are pixel edges, so pixel column i, row j has its centre at [i + 0.5, j + 0.5].
  *  2D: composition point = origin + pixel / density (exact: the transform the picture was drawn with).
  *  3D: size and camera only; its pixels are rays (iron.pick), not composition points. */
+/** Flattened PNG RGB at top left, fraction transparent before flattening, fraction unlike
+ *  the corner and their pixel bounds. Uniform may mean an empty view or a solid fill. */
+interface CapturePixels { uniform: boolean; corner: [number,number,number]; transparent: number; differs: number; differsBounds: [number,number,number,number] | null }
+interface PreviewShot { ok: boolean; image?: { name: string; mediaType: string; data: string }; frame?: CaptureFrame; pixels?: CapturePixels; errors?: string[]; layout?: unknown }
 type CaptureFrame =
   | { dims: '2d'; composition: string; pixel: 'corner'; size: [number, number]; density: number; // PNG px per composition px
       origin: [number, number]; bounds: [number, number, number, number]; region: [number, number, number, number]; // bounds: what the whole PNG covers

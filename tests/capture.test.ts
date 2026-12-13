@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { makeCodeTools, type CodeHost } from '../src-ui/model/code-tools';
 import { capturePicture } from '../src-ui/model/api';
-import { fromPixel, toPixel, type CaptureFrame, type CaptureFrame2d } from '../src-ui/model/capture-frame';
+import { fromPixel, toPixel, type CaptureFrame, type CaptureFrame2d, type CapturePixels } from '../src-ui/model/capture-frame';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -61,17 +61,31 @@ function frameFor(content: [number, number, number, number]): CaptureFrame2d {
 }
 
 describe('capture frames', () => {
-  test('capturePicture keeps the engine frame beside the image', async () => {
+  test('capturePicture keeps the engine frame and pixels beside the image', async () => {
     const frame = frameFor([40, 60, 140, 110]);
+    // As capture.rs `Pixels::json` writes them: content inset 16 px on white.
+    const pixels: CapturePixels = { uniform: false, corner: [255, 255, 255], transparent: 0.62, differs: 0.38, differsBounds: [16, 16, 116, 66] };
     const commands: unknown[] = [];
     const picture = await capturePicture(async (command) => {
       commands.push(command);
       if (command.op === 'picture') return JSON.stringify({ ok: true, ticket: 9 });
-      return JSON.stringify((command as { cancel?: boolean }).cancel ? { ok: false } : { ok: true, node: '#5', frame, image: { name: '#5 composition', mediaType: 'image/png', data: PNG } });
+      return JSON.stringify((command as { cancel?: boolean }).cancel ? { ok: false } : { ok: true, node: '#5', frame, pixels, image: { name: '#5 composition', mediaType: 'image/png', data: PNG } });
     }, 'main');
-    expect(picture).toEqual({ name: '#5 composition', mediaType: 'image/png', data: PNG, node: '#5', frame });
+    expect(picture).toEqual({ name: '#5 composition', mediaType: 'image/png', data: PNG, node: '#5', frame, pixels });
     expect(commands[0]).toEqual({ op: 'picture', source: 'main', region: null, density: null, panel: null });
     expect(commands.at(-1)).toEqual({ op: 'picture_poll', ticket: 9, cancel: true });
+  });
+
+  test('capturePicture reports a blank 3D picture as uniform and fully transparent, and omits pixels the engine did not send', async () => {
+    const frame: CaptureFrame = { dims: '3d', composition: '#8', pixel: 'corner', size: [800, 600], camera: '#9' };
+    const blank: CapturePixels = { uniform: true, corner: [255, 255, 255], transparent: 1, differs: 0, differsBounds: null };
+    let sent: object = { ok: true, node: '#8', frame, pixels: blank, image: { name: '#8 composition', mediaType: 'image/png', data: PNG } };
+    const engine = async (command: any) => JSON.stringify(command.op === 'picture' ? { ok: true, ticket: 4 } : command.cancel ? { ok: false } : sent);
+    const picture = await capturePicture(engine, '#9');
+    expect(picture.pixels).toEqual(blank);
+    expect(picture.pixels!.uniform && picture.pixels!.transparent === 1).toBe(true);
+    sent = { ok: true, node: '#8', frame, image: { name: '#8 composition', mediaType: 'image/png', data: PNG } };
+    expect('pixels' in await capturePicture(engine, '#9')).toBe(false);
   });
 
   test('capturePicture sends a region, density or panel, and surfaces the engine refusing one', async () => {

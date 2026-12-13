@@ -509,7 +509,11 @@ test('image request validation rejects SVG, malformed bytes and excess attachmen
 test('agent receives pasted pixels and can inspect an applied edit then refine it', async () => {
   const fixtureDoc = documentFixture();
   let captured = 0;
-  fixtureDoc.api.picture = async () => { assert.ok(fixtureDoc.calls() > 0); captured++; return testImage; };
+  fixtureDoc.api.picture = async () => {
+    assert.ok(fixtureDoc.calls() > 0);
+    captured++;
+    return { ...testImage, pixels: { uniform: true, corner: [255, 0, 0] as [number, number, number], transparent: 0, differs: 0, differsBounds: null } };
+  };
   let calls = 0;
   const previews: unknown[] = [];
   const result = await ask(fixtureDoc.api, { name: 'vision-fixture', complete: async (_system, messages) => {

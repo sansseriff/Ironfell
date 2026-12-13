@@ -89,7 +89,7 @@ async function runAsk(api: DocumentApi, transport: ModelTransport, instruction: 
   // and an index of the rest, which the model may ask for with <topic>.
   const asked = [instruction, ...(options.history ?? []).slice(-4).map((m) => m.content)].join('\n');
   const topics = topicsFor(view, asked);
-  const system = manifest(schema, options.allowTextReply, topics) + (api.picture ? `\nVISION\nYou can inspect actual 2D composition pixels with <look picture="composition name or #id"/>. It captures the whole content on white, without editor overlays, at up to 1568 pixels. 3D capture is unavailable. To check a visual edit, append a look request after </edit>; the edit is applied before capture, and you may then refine it or finish with prose. At most ${MAX_PICTURES} pictures per request. Attached user images are visual references.\n` : '') + (options.allowTextReply ? '\n\nCONVERSATION\nTo show an existing Iron composition, put ::view{show="composition name" focus=#node} on its own paragraph (focus optional). Never invent visual references or embed raw HTML. Recent conversation is context only; the final document view is current.\n' : '');
+  const system = manifest(schema, options.allowTextReply, topics) + (api.picture ? `\nVISION\nYou can inspect actual rendered pixels with <look picture="composition name or #id, or a 3D camera #id"/>, without editor overlays, at up to 1568 pixels a side. A 2D composition is captured whole on white, with any 3D embeds drawn; a 3D composition through its default view; a camera node through that camera. To check a visual edit, append a look request after </edit>; the edit is applied before capture, and you may then refine it or finish with prose. At most ${MAX_PICTURES} pictures per request. Attached user images are visual references.\n` : '') + (options.allowTextReply ? '\n\nCONVERSATION\nTo show an existing Iron composition, put ::view{show="composition name" focus=#node} on its own paragraph (focus optional). Never invent visual references or embed raw HTML. Recent conversation is context only; the final document view is current.\n' : '');
   const selection = picked.length
     ? `SELECTED\n${picked.map((p) => `${p.node} (${p.type ?? 'node'}${p.name ? ` "${p.name}"` : ''})`).join('\n')}\n\n`
     : '';
@@ -121,7 +121,7 @@ async function runAsk(api: DocumentApi, transport: ModelTransport, instruction: 
     pictures++;
     try {
       if (!api.picture) throw new Error('Composition capture is unavailable');
-      const { node, frame: _frame, ...image } = await api.picture(source, live.signal);
+      const { node, frame: _frame, pixels: _pixels, ...image } = await api.picture(source, live.signal);
       trace.push({ attempt: attempts, kind: 'picture', source, ok: true });
       emit({ kind: 'picture', picture: { source, image } });
       return { node, message: { role: 'user' as const, content: `PICTURE of ${source}. Inspect it, then refine with an edit or finish with prose.`, images: wireImages([image]) } };

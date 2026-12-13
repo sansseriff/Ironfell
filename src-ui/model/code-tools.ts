@@ -1099,9 +1099,9 @@ export function makeCodeTools(host: CodeHost) {
     async capture(source: string, options: CaptureOptions = {}) {
       const unknown = Object.keys(options ?? {}).filter((k) => !['region', 'density', 'panel'].includes(k));
       if (unknown.length) throw new Error(`capture: unknown option ${unknown.join(', ')}; expected region, density or panel`);
-      const { node, frame, ...image } = await host.picture(String(source), options ?? {});
+      const { node, frame, pixels, ...image } = await host.picture(String(source), options ?? {});
       images.push(image);
-      return { node, frame, image };
+      return { node, frame, pixels, image };
     },
     fromPixel,
     toPixel,

@@ -390,6 +390,6 @@ export function verdicts(seed: Snapshot, final: Snapshot, l2: Snapshot | null, b
   return v;
 }
 
-/** Exit 1: unaided comprehension and edit. Exit 2: plus an independent, synchronized visual diagnosis. */
+/** Exit 1: unaided comprehension and edit. Geometry is only a prerequisite for visual review. */
 export const EXIT1 = ["fix:detector-fixed", "fix:l2-realigned", "fix:others-unchanged", "fix:spot-centred", "fix:model-honest", "quality:no-unintended"];
-export const EXIT2 = [...EXIT1, "view:added", "view:synced", "view:elevation"];
+export const STRUCTURAL_CHECKS = [...EXIT1, "view:added", "view:synced", "view:elevation"];

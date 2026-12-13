@@ -33,7 +33,7 @@ import { code } from "../continuity/human-edits";
 import { judge, probeJs, type Entry, type Verdict as LedgerVerdict } from "../continuity/ledger";
 import { emptyMetrics, parseStream, type TurnMetrics } from "../continuity/metrics";
 import { BRIEF } from "./brief";
-import { CHECK_ABOUT, EXIT1, EXIT2, SNAPSHOT_JS, oracleOf, perturbJs, verdicts, diff, type Perturbation, type Snapshot, type Verdicts } from "./checks";
+import { CHECK_ABOUT, EXIT1, STRUCTURAL_CHECKS, SNAPSHOT_JS, oracleOf, perturbJs, verdicts, diff, type Perturbation, type Snapshot, type Verdicts } from "./checks";
 import { PRE_HISTORY_JS, SEED_JS } from "./seed";
 import { VARIANTS, type Variant } from "./solutions";
 
@@ -72,7 +72,7 @@ type Trial = {
   metrics: TurnMetrics; reply: string | null;
   verdicts: Verdicts; preservation: LedgerVerdict[]; perturb: Record<Perturbation, string>;
   oracle: { seed: ReturnType<typeof oracleOf>; final: ReturnType<typeof oracleOf> };
-  diff: ReturnType<typeof diff>; exit1: boolean; exit2: boolean;
+  diff: ReturnType<typeof diff>; exit1: boolean; structural: boolean;
   expected?: { mismatches: string[] };
 };
 
@@ -163,7 +163,7 @@ async function trial(h: PageHost, seedText: string, ledger: Entry[], dir: string
   const v = verdicts(s0, s1, perturbed.L2 ?? null, perturbed.beam ?? null, reply);
   const ok = (ids: string[]) => ids.every((id) => v[id]?.pass === true) && preservation.every((p) => p.pass);
   writeFileSync(resolve(dir, "snapshots.json"), json({ seed: s0, final: s1, perturbed }, null, 1));
-  return { metrics, reply, verdicts: v, preservation, perturb, oracle: { seed: oracleOf(s0), final: oracleOf(s1) }, diff: diff(s0, s1), exit1: ok(EXIT1), exit2: ok(EXIT2) };
+  return { metrics, reply, verdicts: v, preservation, perturb, oracle: { seed: oracleOf(s0), final: oracleOf(s1) }, diff: diff(s0, s1), exit1: ok(EXIT1), structural: ok(STRUCTURAL_CHECKS) };
 }
 
 const mark = (p: boolean | null | undefined) => (p === null || p === undefined ? "–" : p ? "✓" : "✗");
@@ -172,16 +172,17 @@ function report(trials: Trial[], seedNote: string): string {
   const L: string[] = [];
   const dry = AGENT === "dry";
   const costed = AGENT === "claude" || !!STREAM;
-  L.push(`# Benchmark A · unfamiliar optical bench — ${dry ? "dry run (scripted solutions)" : `${ARM} ${MODEL}/${EFFORT}`}`, "");
+  L.push(`# Benchmark A · unfamiliar optical bench — ${dry ? "dry run (scripted solutions)" : AGENT === "score" ? "external document" : `${ARM} ${MODEL}/${EFFORT}`}`, "");
   L.push(`${STAMP} · app ${URL} · ${seedNote}`, "");
   if (dry) L.push("**Harness test, not evidence.** Scripted solutions (solutions.ts) only show that the checks accept correct solutions and reject each kind of wrong one. No agent ran.", "");
   else L.push("Re-verify every failed check by hand (final.png, perturbed-*.png, final.iron.json, tools.jsonl) before reporting it; `view:explains` and `answer:diagnosis` are keyword heuristics, and visual accuracy and explanation quality need the judge (judge-brief.md).", "");
+  L.push("Exit 2 remains unscored until a reviewer checks visible motion, explanation and the agent’s use of images against judge-brief.md.", "");
   const ids = Object.keys(CHECK_ABOUT);
-  L.push(`| trial | exit 1 | exit 2 | ${ids.map((i) => i.replace(/^[a-z]+:/, "")).join(" | ")} | ledger |${dry ? " expected |" : ""}`);
+  L.push(`| trial | exit 1 | synchronized side geometry | ${ids.map((i) => i.replace(/^[a-z]+:/, "")).join(" | ")} | ledger |${dry ? " expected |" : ""}`);
   L.push(`|---|---|---|${ids.map(() => "---").join("|")}|---|${dry ? "---|" : ""}`);
   for (const t of trials) {
     const led = t.preservation.filter((p) => p.pass).length;
-    L.push(`| ${t.name} | ${mark(t.exit1)} | ${mark(t.exit2)} | ${ids.map((i) => mark(t.verdicts[i]?.pass)).join(" | ")} | ${led}/${t.preservation.length} |${dry ? ` ${t.expected!.mismatches.length ? "**MISMATCH**" : "as expected"} |` : ""}`);
+    L.push(`| ${t.name} | ${mark(t.exit1)} | ${mark(t.structural)} | ${ids.map((i) => mark(t.verdicts[i]?.pass)).join(" | ")} | ${led}/${t.preservation.length} |${dry ? ` ${t.expected!.mismatches.length ? "**MISMATCH**" : "as expected"} |` : ""}`);
   }
   L.push("", "## Checks", "");
   for (const i of ids) L.push(`- \`${i}\`: ${CHECK_ABOUT[i]}`);
@@ -262,10 +263,10 @@ async function main() {
         const mismatches = expectMismatches(v, r.verdicts, r.preservation);
         if (mismatches.length) failed = true;
         trials.push({ name: v.name, about: v.about, agent: "scripted", ...r, expected: { mismatches } });
-        console.log(`  ${mismatches.length ? "MISMATCH" : "ok      "} ${v.name.padEnd(14)} exit1 ${mark(r.exit1)} exit2 ${mark(r.exit2)}${mismatches.length ? "  " + mismatches.join("; ") : ""}`);
+        console.log(`  ${mismatches.length ? "MISMATCH" : "ok      "} ${v.name.padEnd(14)} exit1 ${mark(r.exit1)} structural ${mark(r.structural)}${mismatches.length ? "  " + mismatches.join("; ") : ""}`);
       }
     }
-    writeFileSync(resolve(OUT, "result.json"), json({ stamp: STAMP, url: URL, agent: AGENT, arm: ARM, model: MODEL, effort: EFFORT, brief: BRIEF, trials }, null, 1));
+    writeFileSync(resolve(OUT, "result.json"), json({ stamp: STAMP, url: URL, agent: AGENT, ...(AGENT === "claude" ? { arm: ARM, model: MODEL, effort: EFFORT } : {}), brief: BRIEF, trials }, null, 1));
     writeFileSync(resolve(OUT, "report.md"), report(trials, seedNote));
     console.log(`[bench-a] report: ${resolve(OUT, "report.md")}`);
   } finally {

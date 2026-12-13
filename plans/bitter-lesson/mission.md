@@ -67,6 +67,28 @@ cap at 35 minutes. Distinguish geometric samples from actual raster visibility.
 Next: view/time comparisons and blank-render diagnostics. M1 matched dev
 release remains open; do not merge without permission.
 
+**Pause before spending trial quota (2026-12-12).** Editor baseline `128759e7`.
+The A harness is a draft. Its 29 unit tests and editor smoke passed. The
+loopback trial host reopened the seed, saw three models and returned a PNG.
+No paid trial ran. Resume in `.claude/skills/run-iron/code-bench/`:
+
+1. Start Vite on 5197. Run `bun bench-a/run-a.ts --agent dry` (~90 s).
+   First report in ignored `.agents/bench/first-a-dry/report.md` had 7/9
+   expected outcomes. Both oracle-embed and clobber changed 4/14 signatures
+   on L2 motion but 0/14 on beam widening. Inspect rendered rays and resolved
+   embed signatures after settlement. Preserve the two independent probes
+   and the negative controls. Recheck the current draft after the investigation.
+2. Once controls agree, run `bun trial-host.ts <seed.iron.json>` against a
+   fresh page. Freeze editor edits during the trial. Give a fresh T3 delegate
+   only BRIEF and SDK access via POST application/javascript to the printed
+   loopback URL, plus its own returned image paths. No repository or history.
+   Enforce the 35-minute deadline. Save the reply and use run-a.ts --agent
+   score with --doc final.json, --reply, --seed and --ledger from that run.
+   Inspect actual images and calls.jsonl. Report timing, errors and preservation
+   separately from visual quality. Never count scripted controls as evidence.
+3. Resume blank pixel diagnostics and isolated multi-camera/time comparisons.
+   These investigations paused before implementation. Keep the M3–M5 queue.
+
 - `07b4df67`: model isolation, preview settlement, startup theme guard, image
   import and reversible crop. WebGL2 pixels, undo, redo and reload passed.
   A separate intermittent freeze was not reproduced. PNG is still inline.

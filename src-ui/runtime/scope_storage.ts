@@ -390,6 +390,13 @@ export class OpfsScopeStorage implements ScopeStorage {
     for await (const [name, handle] of (dir as any).entries() as AsyncIterable<[string, FileSystemHandle]>) out.push({ name, kind: handle.kind });
     return out;
   }
+  // The room journal shares this directory but has a separate lifecycle.
+  private async segments(log: FileSystemDirectoryHandle) {
+    return (await this.names(log))
+      .map(e => ({ name: e.name, v: OpfsScopeStorage.versionOf(e.name, '', '.ndjson') }))
+      .filter((e): e is { name: string; v: number } => e.v !== null)
+      .sort((a, b) => a.v - b.v);
+  }
   private static versionOf(name: string, prefix: string, suffix: string): number | null {
     if (!name.startsWith(prefix) || !name.endsWith(suffix)) return null;
     const n = Number(name.slice(prefix.length, name.length - suffix.length));
@@ -419,7 +426,7 @@ export class OpfsScopeStorage implements ScopeStorage {
     await this.write(dir, 'meta.json', JSON.stringify(meta));
     await this.logDir(dir);
     // Ask once that the browser not evict scopes under storage pressure.
-    if (!this.persistAsked) { this.persistAsked = true; void navigator.storage.persist?.().catch(() => {}); }
+    if (!this.persistAsked) { this.persistAsked = true; void navigator.storage?.persist?.().catch(() => {}); }
   }
 
   async read(id: string): Promise<StoredScope | null> {
@@ -438,10 +445,7 @@ export class OpfsScopeStorage implements ScopeStorage {
     }
     if (snapshot === null) return null;
     const log = await this.logDir(dir);
-    const segs = (await this.names(log))
-      .map(e => ({ name: e.name, v: OpfsScopeStorage.versionOf(e.name, '', '.ndjson') }))
-      .filter((e): e is { name: string; v: number } => e.v !== null)
-      .sort((a, b) => a.v - b.v);
+    const segs = await this.segments(log);
     const out: string[] = [];
     let logBytes = 0;
     for (const s of segs) {
@@ -469,9 +473,8 @@ export class OpfsScopeStorage implements ScopeStorage {
       if (v !== null && v !== version && (replace || v < version)) await dir.removeEntry(name);
     }
     const log = await this.logDir(dir);
-    for (const { name } of await this.names(log)) {
-      const v = OpfsScopeStorage.versionOf(name, '', '.ndjson');
-      if (v !== null && (replace || v <= version)) await log.removeEntry(name);
+    for (const { name, v } of await this.segments(log)) {
+      if (replace || v <= version) await log.removeEntry(name);
     }
   }
 
@@ -479,7 +482,7 @@ export class OpfsScopeStorage implements ScopeStorage {
     const dir = await this.scopeDir(id);
     if (!dir) return;
     const log = await this.logDir(dir);
-    const entries = await this.names(log);
+    const entries = await this.segments(log);
     if (entries.length === 0) return;
     const broken = await dir.getDirectoryHandle(`log-broken-${Date.now()}`, { create: true });
     for (const { name } of entries) {

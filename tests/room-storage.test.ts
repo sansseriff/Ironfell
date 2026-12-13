@@ -179,6 +179,19 @@ function invalidRecords(scope: string): [string, unknown][] {
 
 for (const { name, make } of BACKENDS) {
   describe(`room outbox (${name})`, () => {
+    test('quarantining a broken log and compacting preserve pending writes', async () => {
+      const { storage } = make();
+      const id = newScopeId();
+      await storage.create({ id, name: 'shared', created: 0, modified: 0 }, '{}', 0);
+      await storage.writeRoom(record(id));
+      await storage.append(id, 1, 'broken\n');
+      await storage.setAside(id);
+      expect((await storage.read(id))?.log).toEqual([]);
+      expect(await storage.readRoom(id)).toEqual(record(id));
+      await storage.replaceSnapshot(id, '{}', 0);
+      expect(await storage.readRoom(id)).toEqual(record(id));
+    });
+
     test('a room never written reads as null', async () => {
       const { storage, fs } = make();
       expect(await storage.readRoom(newScopeId())).toBeNull();

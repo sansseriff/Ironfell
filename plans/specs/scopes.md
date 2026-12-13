@@ -497,13 +497,14 @@ creates the current scope once and returns `{id, version}`. A conflict never ove
 existing scope. `await remote.openCopy(id, name)` downloads the canonical snapshot at the
 server head and imports it as a fresh local scope, not a writable replica. Workspace and
 chats stay local. The snapshot version follows variable-length client counter tables;
-both storage and previews now read the first line without a fixed character limit.
+storage and previews parse metadata without reserializing the original snapshot.
 
 `await remote.assets.upload(id, bytes)` returns a SHA-256 digest. `read(id, hash)` on
 the same assets object reads verified bytes from OPFS or fetches and verifies them on
-demand (32 MiB per asset). Use the original remote id for assets, not the copy's id.
-Opening a copy fetches no assets. Asset references in image and mesh facets, copying
-asset associations, bundles, reachability collection and partial scene loading remain open.
+demand (32 MiB per asset). Opening a copy fetches image hashes found in the
+serialized mesh fields under the original scope and copies their bytes into the
+new local scope. This scan misses computed references and can include tombstones.
+[Phase 2](../integration-recovery.md) owns reachability and resumable publication.
 
 `iron_sync` defines the shared wire messages and tracks a connection's ordered outcomes.
 Subscribe before loading: buffer changes through load, skip versions covered by the load,
@@ -520,11 +521,12 @@ copy; `join` instead keeps the connection open.
 
 ### 10.6 Live rooms: integration order
 
-In a writable local scope, Publish uploads a snapshot; Join by ID opens a shared
-room (`await __iron.scopes.remote().join(id)`). Publishing alone does not switch
-the editor. The socket subscribes before HTTP load. Rust checks the local scope
-and version before replacement. Room edits never drain into the original local
-scope. Duplicate saves a separate local copy, including unconfirmed edits.
+The menu publishes the snapshot and then joins at the published version.
+The driver exposes the steps separately. Join by ID opens the shared scope
+(`await __iron.scopes.remote().join(id)`). The socket subscribes before HTTP
+load. Rust checks the local scope and version before replacement. The same
+scope becomes the cache. Duplicate saves the currently applied document as
+a separate local copy.
 
 The browser sends opaque text frames to `room_exchange` on message or authored
 version change. It retries deferred work after a gesture, not on idle frames.
@@ -534,8 +536,9 @@ applies ordered remote transactions, then reapplies surviving local writes. An
 uncontested acknowledgement changes no document state. Compare authored content,
 not local version counters, across replicas.
 
-**2026-12-12: durable reconnect (protocol 2).** One Web Lock per room guards
-`iron/rooms/<scope>/outbox.json`, independent of local scopes. The file stores
+**Durable reconnect (protocol 2).** The scope Web Lock guards
+`iron/scopes/<scope>/log/pending.json`. Reading, compacting and quarantining
+the cache log all enumerate only numbered NDJSON segments. The journal stores
 the scope, schema, random replica id, highest decided sequence (`after`) and
 opaque pending transactions. The browser atomically saves the pair before
 sending. A client number belongs to one connection; the replica owns the
@@ -547,8 +550,7 @@ decisions through a sequence, including rejections since `after`. The server
 persists decisions with accepted log rows, including reject-only batches.
 Load the authoritative snapshot and log, then replay and resend only undecided
 writes. Reconnect replaces the store and clears local undo, not the outbox.
-After a browser restart, join the same room id from a writable local scope in
-the same browser profile. Opening a room from scratch still requires a network
+Reopening the cached scope in the same browser profile reconnects automatically. Opening a room from scratch still requires a network
 connection. Only edits that finished journaling survive a crash. A schema
 mismatch or corrupt outbox blocks join; a journal write failure stops sync.
 Duplicate before leaving a stopped room to preserve the current document.

@@ -1287,6 +1287,73 @@ pub fn document_computed(app: &mut WorkerApp, node: String) -> String {
     run().unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error})).to_string()
 }
 
+fn camera_panel(world: &World, panel: &str) -> Option<(iron_document::NodeId, Vec2, f64)> {
+    let view = world.resource::<crate::document_bridge::PanelViews>().get(panel)?;
+    if view.dims != iron_document::composition::Dims::Two || view.observes.is_some() {
+        return None;
+    }
+    let size = Vec2::new(view.rect.w, view.rect.h);
+    let dpr = world.resource::<crate::Dpr>().0;
+    if size.min_element() <= 0.0 || dpr <= 0.0 {
+        return None;
+    }
+    Some((view.composition?, size * 0.5, dpr))
+}
+
+pub fn view_camera(app: &mut WorkerApp, panel: String) -> String {
+    let world = app.world();
+    let Some((composition, middle, dpr)) = camera_panel(world, &panel) else {
+        return r#"{"ok":false}"#.into();
+    };
+    let camera = world.resource::<crate::document_bridge::ViewCameras>().0.get(&panel).copied().unwrap_or_default();
+    let centre = (middle - camera.pan) / camera.scale(dpr);
+    serde_json::json!({"ok":true,"composition":composition.to_string(),"dims":"2d",
+        "x":centre.x,"y":centre.y,"zoom":camera.zoom}).to_string()
+}
+
+pub fn view_camera_set(app: &mut WorkerApp, panel: String, composition: String, x: f32, y: f32, zoom: f32) -> String {
+    let world = app.world_mut();
+    let Some((shown, middle, dpr)) = camera_panel(world, &panel) else {
+        return r#"{"ok":false}"#.into();
+    };
+    let limits = crate::bevy_app::select::ZOOM;
+    let zoom = zoom.clamp(limits.0, limits.1);
+    let pan = middle - Vec2::new(x, y) * (zoom * dpr as f32);
+    if shown.to_string() != composition || !pan.is_finite() {
+        return r#"{"ok":false}"#.into();
+    }
+    let mut cameras = world.resource_mut::<crate::document_bridge::ViewCameras>();
+    let camera = cameras.0.entry(panel).or_default();
+    if camera.pan != pan || camera.zoom != zoom {
+        camera.pan = pan;
+        camera.zoom = zoom;
+        world.resource_mut::<ActivityControl>().remaining_frames = 10;
+    }
+    r#"{"ok":true}"#.into()
+}
+
+#[test]
+fn following_a_view_translates_display_scales_and_ignores_replaced_compositions() {
+    use crate::document_bridge::{PanelView, PanelViews, ViewCameras};
+    let mut app = WorkerApp::new(App::new(), Entity::PLACEHOLDER);
+    let panel = "viewer".to_string();
+    app.init_resource::<ViewCameras>().insert_resource(ActivityControl::new());
+    app.insert_resource(PanelViews(vec![PanelView {
+        panel: panel.clone(), rect: PanelRect { x: 300.0, y: 50.0, w: 900.0, h: 500.0 },
+        composition: Some("#1".parse().unwrap()), dims: iron_document::composition::Dims::Two,
+        layer: 0, pan: Vec2::ZERO, zoom: 1.0, observes: None,
+    }]));
+    for scale in [1.0, 2.0] {
+        app.insert_resource(crate::Dpr(scale));
+        assert_eq!(view_camera_set(&mut app, panel.clone(), "#1".into(), -5.0, 16.0, 2.0), r#"{"ok":true}"#);
+        let pan = app.world().resource::<ViewCameras>().0[&panel].pan;
+        assert_eq!(pan, Vec2::new(450.0, 250.0) - Vec2::new(-10.0, 32.0) * scale as f32);
+        assert_eq!(view_camera_set(&mut app, panel.clone(), "#2".into(), 0.0, 0.0, 1.0), r#"{"ok":false}"#);
+        let read: serde_json::Value = serde_json::from_str(&view_camera(&mut app, panel.clone())).unwrap();
+        assert_eq!((read["x"].as_f64(), read["y"].as_f64(), read["zoom"].as_f64()), (Some(-5.0), Some(16.0), Some(2.0)));
+    }
+}
+
 /// What a view offers and why (contexts.md §2.7): its focus (world, open
 /// scope, states) and each view field's value with the rule that set it.
 pub fn document_view_context(app: &mut WorkerApp, panel: String) -> String {

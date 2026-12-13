@@ -81,6 +81,9 @@ not another architecture review.
 - Content-addressed OPFS and HTTP byte stores exist. No implication that
   documents are lazy: opening a room still transfers a whole snapshot and log.
   Sleeping hides computation, not memory or download cost.
+- M1/2.4: 2D panel camera reads and composition-guarded writes use CSS zoom
+  and a document-space centre. Native 1×/2× and stale-view tests and the
+  standard WebGL2 smoke passed. Peer following still needs live verification.
 
 ## Execution queue and acceptance checks
 

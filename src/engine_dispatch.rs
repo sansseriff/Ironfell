@@ -56,6 +56,8 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "detach" => { arity(args,1)?; crate::engine_api::document_detach(app,argument::<String>(args,0)?) },
         "table" => { arity(args,1)?; crate::engine_api::document_table(app,argument::<String>(args,0)?) },
         "computed" => { arity(args,1)?; crate::engine_api::document_computed(app,argument::<String>(args,0)?) },
+        "view_camera" => { arity(args,1)?; crate::engine_api::view_camera(app,argument::<String>(args,0)?) },
+        "view_camera_set" => { arity(args,5)?; crate::engine_api::view_camera_set(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<f32>(args,2)?,argument::<f32>(args,3)?,argument::<f32>(args,4)?) },
         "view_context" => { arity(args,1)?; crate::engine_api::document_view_context(app,argument::<String>(args,0)?) },
         "demo" => { arity(args,0)?; crate::engine_api::document_demo(app) },
         "showcase" => { arity(args,0)?; crate::engine_api::document_showcase(app) },

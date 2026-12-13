@@ -45,6 +45,8 @@ export type DocumentCommand =
   | { op: 'detach'; entity: string }
   | { op: 'table'; spec: string }
   | { op: 'computed'; node: string }
+  | { op: 'view_camera'; panel: string }
+  | { op: 'view_camera_set'; panel: string; composition: string; x: number; y: number; zoom: number }
   | { op: 'view_context'; panel: string }
   | { op: 'demo' }
   | { op: 'showcase' }
@@ -158,6 +160,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'detach': return { fn: command.op, args: [command.entity] };
     case 'table': return { fn: command.op, args: [command.spec] };
     case 'computed': return { fn: command.op, args: [command.node] };
+    case 'view_camera': return { fn: command.op, args: [command.panel] };
+    case 'view_camera_set': return { fn: command.op, args: [command.panel, command.composition, command.x, command.y, command.zoom] };
     case 'view_context': return { fn: command.op, args: [command.panel] };
     case 'demo': return { fn: command.op, args: [] };
     case 'showcase': return { fn: command.op, args: [] };

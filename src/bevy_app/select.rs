@@ -5132,7 +5132,7 @@ pub fn draw_select_overlay(
 }
 
 /// Zoom limits, window px per document px.
-const ZOOM: (f32, f32) = (0.05, 64.0);
+pub(crate) const ZOOM: (f32, f32) = (0.05, 64.0);
 
 /// Drag-pan `view` by `d` window px since the last frame. The timeline
 /// (timeline.md §6) never pans in 2D, so its ruler and headers stay put:

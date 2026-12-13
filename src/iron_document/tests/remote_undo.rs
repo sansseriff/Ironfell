@@ -286,3 +286,45 @@ fn a_refused_pending_write_is_forgotten() {
     assert_eq!((get(&room.a, r, "transform2d.x"), get(&room.a, r, "transform2d.y")), (0.0, 0.0));
     assert!(!room.a.history().can_undo());
 }
+
+fn bind(id: NodeId, leaf: &str, expr: &str) -> Op {
+    Op::Set { id, path: path(leaf), slot: Slot::bound(Expr::parse(expr).unwrap()) }
+}
+
+/// A peer deletes the input of a formula a local entry wrote or replaced:
+/// undo and redo never restore a binding to it, and the unrelated edit
+/// before stays undoable instead of sitting behind an entry that fails.
+#[test]
+fn a_remote_delete_of_a_formula_input_leaves_earlier_undo_usable() {
+    let mut room = room();
+    let (comp, r) = (room.comp, room.r);
+    let input = room.b.authored().next_id();
+    room.remote("input", vec![rect(input, comp)]);
+    room.local("y", vec![set(r, "transform2d.y", 1.0)]);
+    room.local("bind x", vec![bind(r, "transform2d.x", &format!("{input}.transform2d.x"))]);
+    room.local("unbind x", vec![set(r, "transform2d.x", 10.0)]);
+    room.remote("delete input", vec![Op::Delete { id: input }]);
+    assert_eq!(room.a.history().past().len(), 1);
+    room.a.undo(0).unwrap().unwrap();
+    assert_eq!((get(&room.a, r, "transform2d.x"), get(&room.a, r, "transform2d.y")), (10.0, 0.0));
+    assert!(!room.a.history().can_undo());
+}
+
+/// The same for redo: an undone binding to the deleted input is dropped,
+/// and the redo behind it still applies.
+#[test]
+fn a_remote_delete_of_a_formula_input_leaves_later_redo_usable() {
+    let mut room = room();
+    let (comp, r) = (room.comp, room.r);
+    let input = room.b.authored().next_id();
+    room.remote("input", vec![rect(input, comp)]);
+    room.local("y", vec![set(r, "transform2d.y", 1.0)]);
+    room.local("bind x", vec![bind(r, "transform2d.x", &format!("{input}.transform2d.x"))]);
+    room.a.undo(0).unwrap().unwrap();
+    room.a.undo(0).unwrap().unwrap();
+    room.remote("delete input", vec![Op::Delete { id: input }]);
+    assert_eq!(room.a.history().future().len(), 1);
+    room.a.redo(0).unwrap().unwrap();
+    assert_eq!((get(&room.a, r, "transform2d.x"), get(&room.a, r, "transform2d.y")), (0.0, 1.0));
+    assert!(!room.a.history().can_redo());
+}

@@ -6314,11 +6314,8 @@ impl StoreCore {
             ops: tx.replay_ops(),
             exact: false,
         };
-        let Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared, rollback, edited_copy_leaves, copy_drivers } = self.run(input, true)?;
+        let Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared: _, rollback, edited_copy_leaves, copy_drivers } = self.run(input, true)?;
         self.commit(rollback);
-        if shared {
-            self.machines.shared += 1;
-        }
         if let Some(found) = problems {
             self.store_found(found);
         }
@@ -6353,12 +6350,9 @@ impl StoreCore {
             exact: false,
         };
         Some(match self.run(input, true) {
-            Ok(Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared, rollback, edited_copy_leaves, copy_drivers }) => {
+            Ok(Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared: _, rollback, edited_copy_leaves, copy_drivers }) => {
                 self.commit(rollback);
                 self.machines.snap.extend(snap);
-                if shared {
-                    self.machines.shared += 1;
-                }
                 if let Some(found) = problems {
                     self.store_found(found);
                 }
@@ -6397,12 +6391,9 @@ impl StoreCore {
             exact: false,
         };
         Some(match self.run(input, true) {
-            Ok(Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared, rollback, edited_copy_leaves, copy_drivers }) => {
+            Ok(Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared: _, rollback, edited_copy_leaves, copy_drivers }) => {
                 self.commit(rollback);
                 self.machines.snap.extend(snap);
-                if shared {
-                    self.machines.shared += 1;
-                }
                 if let Some(found) = problems {
                     self.store_found(found);
                 }
@@ -6612,16 +6603,15 @@ impl StoreCore {
         }
         // Edits aimed inside an instance become edits to what it derives from
         // (component-model.md §7): an argument, a slider, an override.
+        // History already contains the authored ops. A recipient's pinned
+        // state or scrub position must never reinterpret replay, undo or redo.
+        let mut shared = false;
         if !history {
             input.ops = expand::translate(Tree::of(&self.docs), &self.reactive, std::mem::take(&mut input.ops)).map_err(|e| vec![e])?;
-        }
-        // A state pinned on its main records number edits to the component's
-        // parts as that state's pose (machine.rs `record`).
-        let mut shared = false;
-        if let Some(pin) = self.machines.pinned.clone() {
-            // Counted once the transaction is accepted (`count_shared`).
-            shared = machine::shared_edit(Tree::of(&self.docs), &pin, &input.ops);
-            input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
+            if let Some(pin) = self.machines.pinned.clone() {
+                shared = machine::shared_edit(Tree::of(&self.docs), &pin, &input.ops);
+                input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
+            }
         }
         // What `attachment::validate` compares against: the points attached
         // before.

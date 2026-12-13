@@ -23,8 +23,7 @@ fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {
     TransactionInput { label: label.into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }
 }
 
-#[test]
-fn a_state_made_by_hand_animates_its_instances() {
+fn card_with_states() -> (Store, NodeId, NodeId, NodeId) {
     let mut store = Store::new();
     let ids = store.authored().next_ids(6);
     let [bench, model, library, def, template, dot] = ids[..] else { unreachable!() };
@@ -51,10 +50,37 @@ fn a_state_made_by_hand_animates_its_instances() {
     store.apply(tx("add state", ops)).unwrap();
     assert_eq!(second, "state_2");
     let doc = store.tree();
-    let (m, port) = machine::machines(doc, def)[0].clone();
+    let (_, port) = machine::machines(doc, def)[0].clone();
     assert_eq!(port, "state");
     let spec = doc.children(def).iter().copied().find(|&c| doc.get::<Name>(c).and_then(|n| n.text.constant()).and_then(|v| v.as_str()) == Some("state") && doc.get::<Port>(c).is_some()).unwrap();
     assert_eq!(doc.get::<Port>(spec).unwrap().datatype.constant(), Some(&Value::Str("choice(default|state_2)".into())));
+    (store, def, dot, spec)
+}
+
+#[test]
+fn replay_is_independent_of_the_recipients_machine_preview() {
+    let (mut author, def, dot, _) = card_with_states();
+    let base = author.save();
+    let version = author.authored().version();
+    let m = machine::machines(author.tree(), def)[0].0;
+    author.apply(tx("dim", vec![Op::Set { id: dot, path: path("appearance.opacity"), slot: Slot::Const(Value::Number(0.2)) }])).unwrap();
+    let edit = author.log_since(version).unwrap()[0];
+    for pin in [
+        None,
+        Some(machine::Pinned::state(def, m, "state_2")),
+        Some(machine::Pinned { def, machine: m, state: "state_2".into(), scrub: Some(("default".into(), "state_2".into(), 0.5)) }),
+    ] {
+        let mut replica = Store::load(&base).unwrap();
+        replica.pin_state(pin);
+        replica.replay_remote(edit, &[]).unwrap();
+        assert_eq!(replica.save(), author.save());
+    }
+}
+
+#[test]
+fn a_state_made_by_hand_animates_its_instances() {
+    let (mut store, def, dot, spec) = card_with_states();
+    let m = machine::machines(store.tree(), def)[0].0;
     // Pin state_2; dim the dot. One transaction makes a channel, binds the
     // dot to it and records 0.2 as state_2's pose.
     store.pin_state(Some(machine::Pinned::state(def, m, "state_2")));

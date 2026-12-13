@@ -39,9 +39,43 @@ export type Snapshot = {
   layout: { overlaps: number; clipped: number; past: number };
 };
 
-/** Read-only page script (for `__iron.code.run`) returning a Snapshot. */
-export const SNAPSHOT_JS = String.raw`
+/**
+ * Page and test JS: the keyed records every code model's evaluated answer draws, as
+ * `{ records, texts }` for a Snapshot. `values` maps model id → its `query.value`, the
+ * worker's `normaliseScene` output (src-ui/model/scene.ts): `scene` holds 2D items and
+ * meshes, while `polyline3` items (the bench's rays) go to `lines` and `raster` items to
+ * `rasters`. All three are read; reading `scene` alone hid every ray, so widening the
+ * beam changed nothing the checks could see (bench-a.test.ts, "evaluated records").
+ */
+export const RECORDS_JS = String.raw`
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
+function evaluatedRecords(values, models) {
+  const records = {}, texts = [];
+  const walk = (comp, model, recs, kind) => {
+    for (const r of recs ?? []) {
+      if (!r || typeof r !== 'object') continue;
+      const { children, ...own } = r;
+      const k = String(r.kind ?? kind);
+      if (r.key !== undefined) {
+        (records[comp] ??= {})[model + '|' + String(r.key)] = { model, key: String(r.key), sig: hash(JSON.stringify(own)), kind: k, ...(k === 'text' ? { text: String(r.content ?? r.text ?? '') } : {}) };
+        if (k === 'text') texts.push({ comp, content: String(r.content ?? r.text ?? '') });
+      }
+      walk(comp, model, children, kind);
+    }
+  };
+  for (const m of models) {
+    if (!m.composition) continue;
+    const v = values?.[m.id];
+    walk(m.composition, m.id, v?.scene, '');
+    walk(m.composition, m.id, v?.lines, 'polyline3');
+    walk(m.composition, m.id, v?.rasters, 'raster');
+  }
+  return { records, texts };
+}
+`;
+
+/** Read-only page script (for `__iron.code.run`) returning a Snapshot. */
+export const SNAPSHOT_JS = RECORDS_JS + String.raw`
 const num = (v) => (typeof v === 'number' ? v : Number(v));
 const idx = await iron.index();
 const compName = new Map(idx.compositions.map((c) => [c.id, c.name]));
@@ -59,20 +93,7 @@ for (const m of idx.codeModels) {
   models.push({ id: m.id, name: m.name, composition: m.composition ?? null, status: m.status, error: m.error, srcHash: hash(src), srcLen: src.length, data });
 }
 const values = await window.__iron.call('leaf_json', [idx.codeModels.map((m) => m.id), 'query.value']).catch(() => ({}));
-const records = {};
-const texts = [];
-const walk = (comp, model, recs) => {
-  for (const r of recs ?? []) {
-    if (!r || typeof r !== 'object') continue;
-    const { children, ...own } = r;
-    if (r.key !== undefined) {
-      (records[comp] ??= {})[model + '|' + String(r.key)] = { model, key: String(r.key), sig: hash(JSON.stringify(own)), kind: String(r.kind ?? ''), ...(r.kind === 'text' ? { text: String(r.content ?? r.text ?? '') } : {}) };
-      if (r.kind === 'text') texts.push({ comp, content: String(r.content ?? r.text ?? '') });
-    }
-    walk(comp, model, children);
-  }
-};
-for (const m of idx.codeModels) if (m.composition) walk(m.composition, m.id, values?.[m.id]?.scene);
+const { records, texts } = evaluatedRecords(values, idx.codeModels);
 const items = (await iron.sceneItems()).map((s) => ({ comp: s.composition, model: s.model, key: s.key, kind: s.kind, bounds: s.bounds }));
 const meshes = [];
 for (const c of idx.compositions.filter((c) => c.dims === '3d')) {
@@ -195,7 +216,7 @@ function viewSigs(v: ReturnType<typeof newView>, s: Snapshot): Map<string, strin
   for (const e of v.embeds) {
     for (const [k, r] of Object.entries(s.records[e.source] ?? {})) out.set(`embed|${e.source}|${k}`, r.sig);
     for (const m of s.meshes.filter((m) => m.comp === e.source)) out.set(`mesh|${e.source}|${m.key}`, m.t.map((x) => x.toFixed(4)).join(","));
-    for (const n of s.nodes.filter((n) => n.parent === e.source)) out.set(`node|${n.id}`, n.deep); // e.g. a model's 3D ray lines
+    for (const n of s.nodes.filter((n) => n.parent === e.source)) out.set(`node|${n.id}`, n.deep); // materialised nodes, e.g. the group repeating a model's `lines`
   }
   for (const n of v.nodes) out.set(`node|${n.id}`, s.nodes.find((x) => x.id === n.id)?.deep ?? "missing");
   return out;

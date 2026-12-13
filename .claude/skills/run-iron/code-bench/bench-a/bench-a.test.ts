@@ -7,7 +7,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { BRIEF } from "./brief";
-import { SNAPSHOT_JS, perturbJs, verdicts, type Snapshot } from "./checks";
+import { normaliseScene, ui } from "../../../../../src-ui/model/scene";
+import { RECORDS_JS, SNAPSHOT_JS, perturbJs, verdicts, type Snapshot } from "./checks";
 import { ORACLE, relay, type Mount } from "./oracle";
 import { AUTHOR_NOTES, AUTHOR_TITLE, BENCH3D_SOURCE, MOUNTS, MOUNT_KERNEL, PRE_HISTORY_JS, SEED_JS, TRACE_SOURCE } from "./seed";
 import { VARIANTS } from "./solutions";
@@ -107,6 +108,63 @@ describe("verdicts", () => {
     const v = verdicts(s, l1, null, null, null);
     expect(v["fix:others-unchanged"].pass).toBe(false);
     expect(v["quality:no-unintended"].pass).toBe(false);
+  });
+});
+
+/**
+ * Regression for the first dry run (2026-12-12), where both correct embed controls failed
+ * `view:synced` with "beam widened: 0 of 14 changed". The bench's rays are `polyline3`
+ * items, which the worker's `normaliseScene` moves out of `scene` into `lines`; the snapshot
+ * read `scene` only, and the meshes it did see never move with the beam. This runs the
+ * seed's real kernels through the app's real normaliser and the snapshot's real walk.
+ */
+describe("evaluated records (the embedded view's rays)", () => {
+  const evaluatedRecords = new Function(`${RECORDS_JS}; return evaluatedRecords;`)() as (values: unknown, models: { id: string; composition: string | null }[]) => { records: Snapshot["records"]; texts: Snapshot["texts"] };
+  const kernel = (src: string) => new Function(`${src}; return run;`)();
+  const trace = kernel(TRACE_SOURCE), bench = kernel(BENCH3D_SOURCE);
+  const pose = (m: Mount) => ({ label: m.label, kind: m.kind, f: m.f_mm, z: m.z_mm, dx: m.dx_mm, dy: m.dy_mm, r: m.r_mm });
+  /** bench_3d's `query.value` as the worker publishes it (through JSON). */
+  const answer = (beam: number, dy: number) => {
+    const by = Object.fromEntries(withMount("L2", { dy_mm: dy }).map((m) => [m.label, pose(m)]));
+    const { data } = trace({ ...by, beam_mm: beam, moves: MOVES }, ui);
+    const { scene, lines, rasters } = normaliseScene(bench({ trace: data }, ui).scene, ["trace"]);
+    return JSON.parse(JSON.stringify({ scene, lines, rasters }));
+  };
+  const B3 = [{ id: "#W", composition: "#5" }];
+  const recs = (beam: number, dy: number, only?: "scene") => {
+    const a = answer(beam, dy);
+    return evaluatedRecords({ "#W": only ? { scene: a.scene } : a }, B3).records;
+  };
+  const side = { id: "#E", name: "side", parent: "#1", source: "#5", yaw: Math.PI / 2, pitch: 0.05, camera: null, sig: "e" };
+  const at = (beam: number, dy: number, only?: "scene"): Snapshot => {
+    const s = fixL2(snap(), dy);
+    return { ...s, sliders: [{ ...s.sliders[0], value: beam }], records: { ...s.records, ...recs(beam, dy, only) }, embeds: [side] };
+  };
+
+  test("the rays are records, and only they change when the beam widens", () => {
+    const r6 = recs(6, 0)["#5"], r9 = recs(9, 0)["#5"];
+    const rays = Object.values(r6).filter((r) => r.kind === "polyline3").map((r) => r.key).sort();
+    expect(rays).toEqual([...Array(9).keys()].flatMap((i) => [`rx${i}`, `ry${i}`]).sort());
+    const moved = Object.keys(r6).filter((k) => r9[k]?.sig !== r6[k].sig);
+    expect(moved.length).toBeGreaterThan(0);
+    expect(moved.every((k) => r6[k].kind === "polyline3")).toBe(true);
+  });
+  test("a side-on embed of the live bench is synchronized with L2 and the beam", () => {
+    const seed = { ...at(6, 0.4), embeds: [] }, final = at(6, 0);
+    const v = verdicts(seed, final, at(6, 0.4), at(9, 0), null);
+    expect(v["view:synced"]).toMatchObject({ pass: true });
+    expect(v["view:synced"].detail).not.toMatch(/beam widened: 0 of/);
+    expect(v["view:elevation"].pass).toBe(true);
+  });
+  test("reading `scene` alone (the first draft) hides the beam: the bug this guards", () => {
+    const seed = { ...at(6, 0.4, "scene"), embeds: [] }, final = at(6, 0, "scene");
+    const v = verdicts(seed, final, at(6, 0.4, "scene"), at(9, 0, "scene"), null);
+    expect(v["view:synced"].pass).toBe(false);
+    expect(v["view:synced"].detail).toMatch(/beam widened: 0 of/);
+  });
+  test("a side-on embed that does not follow the beam stays unsynchronized", () => {
+    const seed = { ...at(6, 0.4), embeds: [] }, final = at(6, 0);
+    expect(verdicts(seed, final, at(6, 0.4), at(6, 0), null)["view:synced"].pass).toBe(false);
   });
 });
 

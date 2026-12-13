@@ -61,26 +61,18 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
 
 ## Checkpoint and next action
 
-**Next action: M2 visual feedback.** Validate the A grading controls, then run
-a fresh-agent optical trial. Andrew approved trials under 40 minutes each;
-cap at 35 minutes. Distinguish geometric samples from actual raster visibility.
-Next: view/time comparisons and blank-render diagnostics. M1 matched dev
-release remains open; do not merge without permission.
+**Next action: M2 visual feedback.** Run and score the independent optical
+trial. Andrew approved trials under 40 minutes each. Cap at 35 minutes.
+M1 matched dev release remains open. Do not merge without permission.
 
-**Pause before spending trial quota (2026-12-12).** Editor baseline `128759e7`.
-The A harness is a draft. Its 29 unit tests and editor smoke passed. The
-loopback trial host reopened the seed, saw three models and returned a PNG.
-The host blocks hot reload, verifies the opened document against the seed
-except for the new scope ID, and prints the UTC cutoff. A test run passed
-these checks and captured the main composition. No paid trial ran.
-Resume in `.claude/skills/run-iron/code-bench/`:
-
-1. Start Vite on 5197. Run `bun bench-a/run-a.ts --agent dry` (~90 s).
-   First report in ignored `.agents/bench/first-a-dry/report.md` had 7/9
-   expected outcomes. Both oracle-embed and clobber changed 4/14 signatures
-   on L2 motion but 0/14 on beam widening. Inspect rendered rays and resolved
-   embed signatures after settlement. Preserve the two independent probes
-   and the negative controls. Recheck the current draft after the investigation.
+1. All nine scripted controls agreed in 77 s (33 unit tests). The snapshot
+   now walks normalized lines and rasters alongside scene items. The beam
+   probe changes 16 of 18 rays. The verified seed and ledger are in ignored
+   `.agents/bench/a-verified/`. Recreate with the run-iron dry command.
+   Treat the automatic side-view result as structural only. Follow
+   [the blind review](../../.claude/skills/run-iron/code-bench/bench-a/judge-brief.md)
+   before crediting visual diagnosis. The host verifies seed identity except
+   for the copy's scope ID, blocks hot reload and prints the UTC cutoff.
 2. Once controls agree, run `bun trial-host.ts <seed.iron.json>` against a
    fresh page. Freeze editor edits during the trial. Give a fresh T3 delegate
    only BRIEF and SDK access via POST application/javascript to the printed

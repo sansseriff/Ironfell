@@ -6,6 +6,11 @@ Read [`plans/README.md`](plans/README.md) first. It lists which plans are curren
 handoff owns the next task for your track (product work or rendering performance), and
 which plans are historical. Where plans disagree, that index decides.
 
+Read [the standing Iron mission](plans/bitter-lesson/mission.md) before work and
+after each handoff or context reset. For this rework, use its execution queue,
+record evidence and the next unmet check at every milestone, commit and push
+verified increments, then continue unblocked work. A subtask is not the goal.
+
 - Every document mutation is an op in a transaction through `iron_document`.
 - Run the run-iron smoke script before committing behaviour changes, and keep its
   expected output in `.claude/skills/run-iron/SKILL.md` current.

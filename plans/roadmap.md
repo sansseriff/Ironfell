@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| AI/3D rework | [Standing mission, scorecard and next action](bitter-lesson/mission.md). Protocol 2 verified locally including lost acknowledgements and reload. Next: presence and visual feedback, with benchmark evidence alongside. |
 | 3D image planes | 2026-12-12: toolbar import, inspector crop and reset. WebGL2 verifies pixels, undo/redo and reload. [Original goals audit](bitter-lesson/plan-2.md#original-12-audit-2026-12-12): 14 working, 19 partial, 4 outstanding. Keep tx authoring after E3. |
 | Worker theme startup | 2026-12-12: [Runtime checkpoint](bitter-lesson/plan-2.md#agent-authoring-checkpoint). Send theme only to prepared sessions. Verified cold start and live appearance changes; reported freeze not reproduced. |
 | Multiplayer | 2026-12-12: [Live rooms](specs/scopes.md#106-live-rooms-integration-order) publish/join, reconcile optimistic edits, protect local undo and keep hidden pages asleep. Protocol 2 journals offline edits before sending, reconnects and recovers decisions after lost acknowledgements. Presence and partial loading remain open. |

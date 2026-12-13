@@ -5,6 +5,10 @@ finishes, or is superseded.
 
 ## 1. Read first (a new agent)
 
+0. **[Standing mission and next action](bitter-lesson/mission.md)**: read on
+   every continuation. Owns the original 37 goals, evidence gates and execution
+   order for the AI/3D rework, ahead of older handoff queues. Roadmap Status
+   remains authoritative for what shipped.
 1. **[`roadmap.md`](roadmap.md)**: the stage map (A–I) and its **Status** table, the one
    place that records what is done.
 2. **The handoff for your track**, the one place that says what to do next and in

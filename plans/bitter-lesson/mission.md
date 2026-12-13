@@ -61,28 +61,20 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
 
 ## Checkpoint and next action
 
-**Next action: M2 visual feedback.** Run and score the independent optical
-trial. Andrew approved trials under 40 minutes each. Cap at 35 minutes.
-M1 matched dev release remains open. Do not merge without permission.
+**Active override from Andrew, 2026-12-12.** Simplify, coalesce and integrate.
+Suspend feature expansion and further trials until Andrew changes direction.
+Use the integration audit in plans/notes. Prefer the engine's rendering,
+gestures, typed protocol, subscriptions and document model. Check scope
+changes against scopes §8. Separate evidence, behavior and deployment.
 
-1. All nine scripted controls agreed in 77 s (33 unit tests). The snapshot
-   now walks normalized lines and rasters alongside scene items. The beam
-   probe changes 16 of 18 rays. The verified seed and ledger are in ignored
-   `.agents/bench/a-verified/`. Recreate with the run-iron dry command.
-   Treat the automatic side-view result as structural only. Follow
-   [the blind review](../../.claude/skills/run-iron/code-bench/bench-a/judge-brief.md)
-   before crediting visual diagnosis. The host verifies seed identity except
-   for the copy's scope ID, blocks hot reload and prints the UTC cutoff.
-2. Once controls agree, run `bun trial-host.ts <seed.iron.json>` against a
-   fresh page. Freeze editor edits during the trial. Give a fresh T3 delegate
-   only BRIEF and SDK access via POST application/javascript to the printed
-   loopback URL, plus its own returned image paths. No repository or history.
-   Enforce the 35-minute deadline. Save the reply and use run-a.ts --agent
-   score with --doc final.json, --reply, --seed and --ledger from that run.
-   Inspect actual images and calls.jsonl. Report timing, errors and preservation
-   separately from visual quality. Never count scripted controls as evidence.
-3. Resume blank pixel diagnostics and isolated multi-camera/time comparisons.
-   These investigations paused before implementation. Keep the M3–M5 queue.
+The first optical trial on the pre-cleanup build corrected L2 and preserved
+11/11 ledger entries. The agent diagnosed from readouts and the trace. The
+run had 13 calls, two errors and four image responses in 170 seconds to the
+last call. Both perturbations visibly moved the new diagram. This supports
+unaided editing. Independent visual diagnosis remains unproven. The grader
+walks normalized lines and rasters and distinguishes geometry from visible
+motion. Nine scripted controls matched, including a synchronized embed with
+little visible displacement. No further benchmark expansion is scheduled.
 
 - `07b4df67`: model isolation, preview settlement, startup theme guard, image
   import and reversible crop. WebGL2 pixels, undo, redo and reload passed.

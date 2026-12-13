@@ -33,6 +33,7 @@ import { code } from "../continuity/human-edits";
 import { judge, probeJs, type Entry, type Verdict as LedgerVerdict } from "../continuity/ledger";
 import { emptyMetrics, parseStream, type TurnMetrics } from "../continuity/metrics";
 import { BRIEF } from "./brief";
+import { pixelEvidence } from "./pixels";
 import { CHECK_ABOUT, EXIT1, STRUCTURAL_CHECKS, SNAPSHOT_JS, oracleOf, perturbJs, verdicts, diff, type Perturbation, type Snapshot, type Verdicts } from "./checks";
 import { PRE_HISTORY_JS, SEED_JS } from "./seed";
 import { VARIANTS, type Variant } from "./solutions";
@@ -72,6 +73,7 @@ type Trial = {
   metrics: TurnMetrics; reply: string | null;
   verdicts: Verdicts; preservation: LedgerVerdict[]; perturb: Record<Perturbation, string>;
   oracle: { seed: ReturnType<typeof oracleOf>; final: ReturnType<typeof oracleOf> };
+  pixels: ReturnType<typeof pixelEvidence>;
   diff: ReturnType<typeof diff>; exit1: boolean; structural: boolean;
   expected?: { mismatches: string[] };
 };
@@ -163,7 +165,7 @@ async function trial(h: PageHost, seedText: string, ledger: Entry[], dir: string
   const v = verdicts(s0, s1, perturbed.L2 ?? null, perturbed.beam ?? null, reply);
   const ok = (ids: string[]) => ids.every((id) => v[id]?.pass === true) && preservation.every((p) => p.pass);
   writeFileSync(resolve(dir, "snapshots.json"), json({ seed: s0, final: s1, perturbed }, null, 1));
-  return { metrics, reply, verdicts: v, preservation, perturb, oracle: { seed: oracleOf(s0), final: oracleOf(s1) }, diff: diff(s0, s1), exit1: ok(EXIT1), structural: ok(STRUCTURAL_CHECKS) };
+  return { pixels: pixelEvidence(dir), metrics, reply, verdicts: v, preservation, perturb, oracle: { seed: oracleOf(s0), final: oracleOf(s1) }, diff: diff(s0, s1), exit1: ok(EXIT1), structural: ok(STRUCTURAL_CHECKS) };
 }
 
 const mark = (p: boolean | null | undefined) => (p === null || p === undefined ? "–" : p ? "✓" : "✗");
@@ -187,7 +189,7 @@ function report(trials: Trial[], seedNote: string): string {
   L.push("", "## Checks", "");
   for (const i of ids) L.push(`- \`${i}\`: ${CHECK_ABOUT[i]}`);
   for (const t of trials) {
-    L.push("", `## ${t.name}`, "", t.about, "");
+    L.push("", `## ${t.name}`, "", t.about, "", t.pixels.summary, ...t.pixels.manual, "");
     if (costed) {
       const m = t.metrics;
       L.push(`- cost $${m.costUsd.toFixed(2)}, ${(m.durationMs / 60000).toFixed(1)} min, ${m.numTurns} steps, ${m.toolCalls} tool calls (read ${m.byClass.read}, write ${m.byClass.write}, look ${m.byClass.look}), ${m.toolErrors} tool errors`);

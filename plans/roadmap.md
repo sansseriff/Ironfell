@@ -107,7 +107,7 @@ flowchart TD
 | Stage | Status |
 |---|---|
 | Sleeping and presence | [M1](bitter-lesson/mission.md): remote selections use cached visible composition bounds without pulling hidden owners. WebGL2 isolation regression passed. |
-| Unfamiliar optical project | [A checkpoint](bitter-lesson/mission.md#checkpoint-and-next-action) · Verified seed copy and PNG. All 33 unit tests and 9 scripted controls passed after including normalized ray lines. Independent diagnosis still needs visual review. |
+| Unfamiliar optical project | [A checkpoint](bitter-lesson/mission.md#checkpoint-and-next-action) · 9/9 controls and 11/11 preservation checks on first independent edit. Both visual probes moved. Diagnosis relied on data. Further trials paused for integration. |
 | Capture coordinates | [M2](bitter-lesson/mission.md): capture regions, density, 2D viewport, PNG ↔ document mapping and bounds verified at 1×/2×. Look-at and geometric occluders verified against an opaque WebGL2 render. Not raster picking. |
 | View control | [M1 / 2.4](bitter-lesson/mission.md): session-only 2D centre and zoom read/write, guarded against panel replacement. Verified at 1× and 2×. |
 | AI/3D rework | [Standing mission, scorecard and next action](bitter-lesson/mission.md). M1 verified locally. Next: visual feedback and unfamiliar-agent evidence. |

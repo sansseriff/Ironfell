@@ -42,6 +42,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| `bun .claude/skills/run-iron/code-bench/presence-smoke.ts` (same room setup) | ~7 s; expect `PASS: 1x/2x room cursors, selection, follow, Escape and departure without document or undo changes` |
 | `bun .claude/skills/run-iron/code-bench/room-smoke.ts` (disposable sync server, Vite on 5197; scopes §10.6) | ~4 s; expect `PASS: bidirectional sync, concurrent writes, snapshot agreement, remote-safe undo, lost ack and offline reconnect exactly once, local recovery, delayed join guard` |
 | `bun .claude/skills/run-iron/code-bench/room-reload-smoke.ts` (same setup) | ~3 s; expect `PASS: unsent room create survives browser reload and rejoins exactly once` |
 | `BACKENDS=webgl2 build.sh`, warm, after a source change | ~45 s (cargo ~25 s) |

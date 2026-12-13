@@ -13,6 +13,7 @@
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
 import { remoteScopes } from './remote_scopes';
 import { LiveRoom } from './live_room';
+import { Presence } from './presence';
 
 export interface ScopeEngine {
   /** A document call, its JSON reply parsed. */
@@ -82,6 +83,7 @@ export class Scopes {
   constructor(private engine: ScopeEngine, private storage: ScopeStorage, private locks: ScopeLocks | null) {}
 
   private room: LiveRoom | null = null;
+  readonly presence = new Presence();
 
   remote(token?: string) {
     return { ...remoteScopes(this, this.storage, token), join: (id: string) => this.join(id, token) };
@@ -96,7 +98,7 @@ export class Scopes {
       if (this.room !== room) return;
       if (notice) this.notice = notice;
       this.emit();
-    }, () => this.installed(), token);
+    }, () => this.installed(), token, this.presence);
     const receipt = await room.join(id, schema, this.locks, previous.id, snapshotVersion(text), async () => {
       await this.drain();
       if (this.current !== previous || this.readOnly || this.paused) throw new Error('Room open interrupted');

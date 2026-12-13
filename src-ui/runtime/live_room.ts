@@ -1,8 +1,12 @@
+import { Presence, type PresenceLink } from './presence';
 import { scopePath } from './remote_scopes';
 import type { ScopeEngine, ScopeLocks, ScopeState } from './scopes';
 import type { RoomOutbox, ScopeStorage } from './scope_storage';
 
-type Connection = { socket: WebSocket; frames: string[] };
+/** Bytes queued on the socket above which presence frames are skipped. */
+const PRESENCE_BACKLOG = 64 * 1024;
+
+type Connection = { socket: WebSocket; frames: string[]; presence: PresenceLink };
 type Reply = {
   local: number; pending: number; pushes: string[]; rejected: number;
   after: number; outbox: string;
@@ -29,6 +33,7 @@ export class LiveRoom {
     private notify: (notice?: string) => void,
     private installed: () => Promise<void>,
     private token?: string,
+    private presence = new Presence(),
   ) {}
 
   async join(id: string, schema: number, locks: ScopeLocks | null, previous: string, version: number,
@@ -65,7 +70,13 @@ export class LiveRoom {
         const fail = () => reject(new Error('Room connection failed'));
         deadline.addEventListener('abort', fail, { once: true });
         socket.onclose = fail;
-        socket.onmessage = event => { frames.push(event.data); resolve(); };
+        // Presence is stripped from the start; peers are learnt from their
+        // heartbeats once the room has opened.
+        socket.onmessage = event => {
+          if (Presence.frame(event.data)) return;
+          frames.push(event.data);
+          resolve();
+        };
       });
       const response = await fetch(scopePath(scope), { signal: deadline, headers: this.token ? { Authorization: 'Bearer ' + this.token } : {}, redirect: 'error', cache: 'no-store' });
       if (!response.ok) throw new Error('Room download failed (' + response.status + ')');
@@ -79,7 +90,14 @@ export class LiveRoom {
         this.client = reply.client;
         this.newest = this.seen = reply.local;
         this.candidate = undefined;
-        this.connection = { socket, frames };
+        // The handshake's handler still strips presence until this one runs.
+        // Presence never waits on sync: with a backed-up socket it is dropped.
+        const presence = this.presence.attach(scope, reply.client, frame => {
+          if (socket.bufferedAmount > PRESENCE_BACKLOG) return false;
+          socket.send(frame);
+          return true;
+        });
+        this.connection = { socket, frames, presence };
         this.delay = 1000;
         adopt?.();
         socket.onclose = event => {
@@ -87,7 +105,11 @@ export class LiveRoom {
           if (event.code === 1008) this.stop();
           else this.disconnected();
         };
-        socket.onmessage = event => { frames.push(event.data); this.schedule(); };
+        socket.onmessage = event => {
+          if (presence.receive(event.data)) return;
+          frames.push(event.data);
+          this.schedule();
+        };
         try {
           await this.commit(reply, 'Live room. Edits are shared with everyone connected.');
           await this.installed();
@@ -166,6 +188,7 @@ export class LiveRoom {
     if (this.closed || this.status === 'stopped') return;
     const current = this.connection;
     this.connection = undefined;
+    current?.presence.close();
     current?.socket.close();
     if (this.status !== 'offline') {
       this.status = 'offline';
@@ -182,6 +205,7 @@ export class LiveRoom {
   private stop() {
     if (this.closed || this.status === 'stopped') return;
     this.status = 'stopped';
+    this.connection?.presence.close();
     this.connection?.socket.close();
     this.candidate?.close();
     clearTimeout(this.retry);
@@ -196,6 +220,7 @@ export class LiveRoom {
     this.closed = true;
     clearTimeout(this.retry);
     clearTimeout(this.gesture);
+    this.connection?.presence.close();
     this.connection?.socket.close();
     this.candidate?.close();
     this.release?.();

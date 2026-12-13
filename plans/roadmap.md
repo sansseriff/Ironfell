@@ -107,10 +107,10 @@ flowchart TD
 | Stage | Status |
 |---|---|
 | View control | [M1 / 2.4](bitter-lesson/mission.md): session-only 2D centre and zoom read/write, guarded against panel replacement. Verified at 1× and 2×. |
-| AI/3D rework | [Standing mission, scorecard and next action](bitter-lesson/mission.md). Protocol 2 verified locally including lost acknowledgements and reload. Next: presence and visual feedback, with benchmark evidence alongside. |
+| AI/3D rework | [Standing mission, scorecard and next action](bitter-lesson/mission.md). M1 verified locally. Next: visual feedback and unfamiliar-agent evidence. |
 | 3D image planes | 2026-12-12: toolbar import, inspector crop and reset. WebGL2 verifies pixels, undo/redo and reload. [Original goals audit](bitter-lesson/plan-2.md#original-12-audit-2026-12-12): 14 working, 19 partial, 4 outstanding. Keep tx authoring after E3. |
 | Worker theme startup | 2026-12-12: [Runtime checkpoint](bitter-lesson/plan-2.md#agent-authoring-checkpoint). Send theme only to prepared sessions. Verified cold start and live appearance changes; reported freeze not reproduced. |
-| Multiplayer | 2026-12-12: [Live rooms](specs/scopes.md#106-live-rooms-integration-order) publish/join, reconcile optimistic edits, protect local undo and keep hidden pages asleep. Protocol 2 journals offline edits before sending, reconnects and recovers decisions after lost acknowledgements. Presence and partial loading remain open. |
+| Multiplayer | [Live rooms](specs/scopes.md#106-live-rooms-integration-order) reconcile optimistic edits, protect undo, journal offline edits and recover on reconnect. Ephemeral guest cursors, selections and opt-in 2D follow verified at 1×/2×. Matched release and partial loading remain open. |
 | Model runtime isolation | 2026-12-12: [Plan 2](bitter-lesson/plan-2.md) resets workers across loads, waits for runtime kernels in previews and excludes browser engines from native UI builds. |
 | Code model integration | 2026-12-12: [Native fixtures](bitter-lesson/plan-2.md#agent-authoring-checkpoint) answer plot queries. Native library and WebGL2 smoke pass; Promote dialog type check fixed. |
 | Agent authoring and observation | 2026-12-11: SDK discovery, scoped outline, pick-to-source tracing, guarded source edits, isolated 2D and 3D previews including embeds, camera queries, indexed geometry and materials (schema 25), reversible workbench controls and opt-in benchmarks. [Verification and open work](bitter-lesson/plan-2.md#agent-authoring-checkpoint). No paid results yet. |

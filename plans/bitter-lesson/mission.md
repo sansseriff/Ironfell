@@ -61,10 +61,10 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
 
 ## Checkpoint and next action
 
-**Next action: M1 presence.** Start separate room-local cursor, selection and
-identity delivery, then opt-in viewport following. In parallel prepare A and
-capture framing for M2. No paid runs without confirmation. Next after M1: M2,
-not another architecture review.
+**Next action: M2 visual feedback.** Verify actual PNG-to-object mapping at
+multiple scales and run the A fixture. Then expose arbitrary capture regions
+and distinguish occluded objects from bounds hits. Keep M1 release verification
+open until a matched editor/server deploy. No paid trials without confirmation.
 
 - `07b4df67`: model isolation, preview settlement, startup theme guard, image
   import and reversible crop. WebGL2 pixels, undo, redo and reload passed.
@@ -83,7 +83,11 @@ not another architecture review.
   Sleeping hides computation, not memory or download cost.
 - M1/2.4: 2D panel camera reads and composition-guarded writes use CSS zoom
   and a document-space centre. Native 1×/2× and stale-view tests and the
-  standard WebGL2 smoke passed. Peer following still needs live verification.
+  standard WebGL2 smoke passed.
+- M1: two WebGL2 browsers at 1× and 2× verified 2D cursors, selection boxes,
+  guest identities, opt-in same-composition follow, Escape, departure and no
+  authored/undo changes. Loss and reload smokes still pass. No account identity
+  or 3D orbit following yet. Run the three room smokes in scopes §10.6.
 
 ## Execution queue and acceptance checks
 

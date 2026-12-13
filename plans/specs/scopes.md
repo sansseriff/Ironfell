@@ -571,6 +571,14 @@ cut the socket before the first send and recovered a create after page reload.
 Settings restarts wait for a local scope, and a failed rescue write keeps the
 room open.
 
+Presence uses the same socket but no transaction, log, undo, outbox or stored
+peer record. Guest numbers identify connections. The visible active 2D view
+sends its composition-space cursor, centre, CSS zoom and up to 32 selected ids
+at most 15 times/s. Heartbeats every 4 s refresh late joiners; leave or 12 s
+without an update removes a peer. Click a guest to follow on the same
+composition. Escape or local navigation stops follow. Run `presence-smoke.ts`
+beside the room and reload checks to exercise unequal 1×/2× views.
+
 1. Isolate model workers when replacing a document, settle executable kernels rather
    than definition templates, and keep browser engines out of native builds.
 2. Subscribe before fetching the snapshot. Feed the original text frames and HTTP

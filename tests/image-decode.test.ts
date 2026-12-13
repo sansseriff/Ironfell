@@ -5,7 +5,8 @@ import {
   MAX_IMAGE_FILE_BYTES,
   MAX_PLANE_PNG_BYTES,
   checkImageDimensions,
-  decodeImagePlane,
+  decodeImagePlaneBytes,
+  encodeBase64,
   readImageHeader,
 } from '../src-ui/runtime/image_decode';
 
@@ -143,7 +144,7 @@ test('dimension limits: 4096 per edge and 8,000,000 pixels', () => {
 test('decodes the exact bytes it checked, with EXIF orientation, into a full-size PNG', async () => {
   const source = jpegHead(64, 32);
   const stub = installStub({ width: 64, height: 32 });
-  const out = await decodeImagePlane(fileOf(source, 'photo.png', 'image/png'));
+  const png = await decodeImagePlaneBytes(fileOf(source, 'photo.png', 'image/png'));
 
   assert.equal(stub.decodes.length, 1);
   const { blob, options } = stub.decodes[0];
@@ -156,22 +157,20 @@ test('decodes the exact bytes it checked, with EXIF orientation, into a full-siz
   assert.deepEqual(stub.draws[0].slice(1), [0, 0]);
   assert.equal(stub.closed, 1);
 
-  assert.doesNotMatch(out, /^data:/);
-  const png = Uint8Array.from(atob(out), c => c.charCodeAt(0));
   assert.deepEqual(png.subarray(0, 33), pngHead(64, 32));
 });
 
 test('accepts EXIF-rotated edges and an opaque RGB encoding; supports PNG and WebP', async () => {
   let stub = installStub({ width: 32, height: 64 });
-  await decodeImagePlane(fileOf(jpegHead(64, 32)));
+  await decodeImagePlaneBytes(fileOf(jpegHead(64, 32)));
   assert.deepEqual(stub.canvases, [{ width: 32, height: 64 }]);
 
   stub = installStub({ width: 5, height: 5 }, { encode: (w, h) => new Blob([pngHead(w, h, 8, 2)]) });
-  await decodeImagePlane(fileOf(pngHead(5, 5)));
+  await decodeImagePlaneBytes(fileOf(pngHead(5, 5)));
   assert.equal(stub.decodes[0].blob.type, 'image/png');
 
   stub = installStub({ width: 7, height: 9 });
-  await decodeImagePlane(fileOf(webpExtended(7, 9)));
+  await decodeImagePlaneBytes(fileOf(webpExtended(7, 9)));
   assert.equal(stub.decodes[0].blob.type, 'image/webp');
 });
 
@@ -180,27 +179,27 @@ test('rejects a file over 16 MiB before reading or decoding it', async () => {
   const big = new File([new Uint8Array(MAX_IMAGE_FILE_BYTES + 1)], 'big.png');
   let read = false;
   Object.defineProperty(big, 'arrayBuffer', { value: async () => { read = true; return new ArrayBuffer(0); } });
-  await rejects(decodeImagePlane(big), /16\.0 MiB; images can be at most 16\.0 MiB/);
+  await rejects(decodeImagePlaneBytes(big), /16\.0 MiB; images can be at most 16\.0 MiB/);
   assert.equal(read, false);
   assert.equal(stub.decodes.length, 0);
-  await rejects(decodeImagePlane(new File([], 'empty.png')), /empty/);
+  await rejects(decodeImagePlaneBytes(new File([], 'empty.png')), /empty/);
 });
 
 test('rejects oversized dimensions from the header without decoding', async () => {
   const stub = installStub({ width: 1, height: 1 });
-  await rejects(decodeImagePlane(fileOf(pngHead(5000, 10))), /at most 4096 pixels on each side/);
-  await rejects(decodeImagePlane(fileOf(webpLossless(4000, 2100))), /at most 8,000,000 pixels/);
-  await rejects(decodeImagePlane(fileOf(jpegHead(10, 4100))), /at most 4096 pixels on each side/);
-  await rejects(decodeImagePlane(fileOf(new Uint8Array(enc('GIF89a')))), /Unsupported image format/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(5000, 10))), /at most 4096 pixels on each side/);
+  await rejects(decodeImagePlaneBytes(fileOf(webpLossless(4000, 2100))), /at most 8,000,000 pixels/);
+  await rejects(decodeImagePlaneBytes(fileOf(jpegHead(10, 4100))), /at most 4096 pixels on each side/);
+  await rejects(decodeImagePlaneBytes(fileOf(new Uint8Array(enc('GIF89a')))), /Unsupported image format/);
   assert.equal(stub.decodes.length, 0);
 });
 
 test('wraps decoder failures and catches a header that disagrees with the pixels', async () => {
   let stub = installStub({ width: 1, height: 1 }, { decodeError: new DOMException('The source image could not be decoded.', 'InvalidStateError') });
-  await rejects(decodeImagePlane(fileOf(pngHead(8, 8))), /Could not decode this PNG image; the file may be damaged \(The source image could not be decoded\.\)/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(8, 8))), /Could not decode this PNG image; the file may be damaged \(The source image could not be decoded\.\)/);
 
   stub = installStub({ width: 4096, height: 4096 });
-  await rejects(decodeImagePlane(fileOf(pngHead(8, 8))), /decoded to 4096 × 4096, but its header says 8 × 8/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(8, 8))), /decoded to 4096 × 4096, but its header says 8 × 8/);
   assert.equal(stub.canvases.length, 0);
   assert.equal(stub.closed, 1, 'the bitmap is closed on failure');
 });
@@ -209,21 +208,30 @@ test('rejects a PNG result over 4 MiB without resizing', async () => {
   const stub = installStub({ width: 100, height: 100 }, {
     encode: (w, h) => new Blob([pngHead(w, h), new Uint8Array(MAX_PLANE_PNG_BYTES)], { type: 'image/png' }),
   });
-  await rejects(decodeImagePlane(fileOf(pngHead(100, 100))), /4\.0 MiB once encoded as PNG; the limit is 4\.0 MiB\. Crop or shrink it first/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(100, 100))), /4\.0 MiB once encoded as PNG; the limit is 4\.0 MiB\. Crop or shrink it first/);
   assert.deepEqual(stub.canvases, [{ width: 100, height: 100 }], 'one full-size attempt, no retry at a smaller size');
   assert.equal(stub.closed, 1);
 });
 
 test('rejects encoder output the engine could not use', async () => {
   installStub({ width: 4, height: 4 }, { encode: () => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: 'image/jpeg' }) });
-  await rejects(decodeImagePlane(fileOf(pngHead(4, 4))), /did not produce a PNG/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(4, 4))), /did not produce a PNG/);
 
   installStub({ width: 4, height: 4 }, { encode: (w, h) => new Blob([pngHead(w, h, 16, 6)]) });
-  await rejects(decodeImagePlane(fileOf(pngHead(4, 4))), /unsupported PNG \(bit depth 16, colour type 6, interlace 0\)/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(4, 4))), /unsupported PNG \(bit depth 16, colour type 6, interlace 0\)/);
 
   installStub({ width: 4, height: 4 }, { encode: (w, h) => new Blob([pngHead(w, h, 8, 3)]) });
-  await rejects(decodeImagePlane(fileOf(pngHead(4, 4))), /colour type 3/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(4, 4))), /colour type 3/);
 
   installStub({ width: 4, height: 4 }, { encode: () => new Blob([pngHead(2, 2)]) });
-  await rejects(decodeImagePlane(fileOf(pngHead(4, 4))), /encoded PNG is 2 × 2, not 4 × 4/);
+  await rejects(decodeImagePlaneBytes(fileOf(pngHead(4, 4))), /encoded PNG is 2 × 2, not 4 × 4/);
+});
+
+test('decodeImagePlaneBytes returns verified PNG bytes', async () => {
+  const source = pngHead(16, 12);
+  installStub({ width: 16, height: 12 });
+  const bytes = await decodeImagePlaneBytes(fileOf(source, 'photo.png', 'image/png'));
+  assert.ok(bytes instanceof Uint8Array);
+  assert.deepEqual(bytes.subarray(0, 33), pngHead(16, 12));
+  assert.equal(encodeBase64(bytes), Buffer.from(bytes).toString("base64"));
 });

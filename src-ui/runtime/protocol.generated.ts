@@ -74,7 +74,9 @@ export type DocumentCommand =
   | { op: 'counterparts'; node: string }
   | { op: 'to_path'; node: string; force: boolean }
   | { op: 'export_svg'; scope: string }
-  | { op: 'import_image_plane'; composition: string; name: string; png: string }
+  | { op: 'image_asset'; hash: string; png: string }
+  | { op: 'image_assets' }
+  | { op: 'import_image_plane'; composition: string; name: string; hash: string }
   | { op: 'crop_image_plane'; node: string; bounds: (number)[] }
   | { op: 'import_svg'; text: string }
   | { op: 'import_svg_flat'; text: string }
@@ -191,7 +193,9 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'counterparts': return { fn: command.op, args: [command.node] };
     case 'to_path': return { fn: command.op, args: [command.node, command.force] };
     case 'export_svg': return { fn: command.op, args: [command.scope] };
-    case 'import_image_plane': return { fn: command.op, args: [command.composition, command.name, command.png] };
+    case 'image_asset': return { fn: command.op, args: [command.hash, command.png] };
+    case 'image_assets': return { fn: command.op, args: [] };
+    case 'import_image_plane': return { fn: command.op, args: [command.composition, command.name, command.hash] };
     case 'crop_image_plane': return { fn: command.op, args: [command.node, command.bounds] };
     case 'import_svg': return { fn: command.op, args: [command.text] };
     case 'import_svg_flat': return { fn: command.op, args: [command.text] };
@@ -273,6 +277,7 @@ export type EngineEvent =
   | { ty: 'selection'; list: (string)[] }
   | { ty: 'documentChanged'; version: number }
   | { ty: 'scopeReady' }
+  | { ty: 'imageNeeded'; hash: string }
   | { ty: 'presence'; frame: string }
   | { ty: 'peers'; clients: (number)[]; following: number | null }
   | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }

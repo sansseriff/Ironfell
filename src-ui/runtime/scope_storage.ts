@@ -82,6 +82,7 @@ export interface ScopeStorage {
   putAsset(scope: string, bytes: Uint8Array): Promise<string>;
   /** Read verified binary bytes at `assets/<sha256>`, or null if missing/corrupt. */
   getAsset(scope: string, hash: string): Promise<Uint8Array | null>;
+  assetHashes(scope: string): Promise<string[]>;
   /** Read durable room outbox at `iron/scopes/<scope>/log/pending.json`, or null if missing. */
   readRoom(scope: string): Promise<RoomOutbox | null>;
   /** Atomically persist room outbox at `iron/scopes/<scope>/log/pending.json`. Caller holds Web Lock. */
@@ -277,6 +278,10 @@ export class MemoryScopeStorage implements ScopeStorage {
     if (!bucket) this.assets.set(scope, bucket = new Map());
     bucket.set(hash, data);
     return hash;
+  }
+  async assetHashes(scope: string) {
+    assertScopeId(scope);
+    return [...(this.assets.get(scope)?.keys() ?? [])];
   }
   async getAsset(scope: string, hash: string): Promise<Uint8Array | null> {
     assertScopeId(scope);
@@ -520,6 +525,15 @@ export class OpfsScopeStorage implements ScopeStorage {
     return hash;
   }
 
+  async assetHashes(scope: string) {
+    assertScopeId(scope);
+    const dir = await this.scopeDir(scope);
+    if (!dir) return [];
+    try {
+      const entries = await this.names(await dir.getDirectoryHandle('assets'));
+      return entries.filter(e => e.kind === 'file' && ASSET_HASH_RE.test(e.name)).map(e => e.name);
+    } catch (error) { if (isNotFound(error)) return []; throw error; }
+  }
   async getAsset(scope: string, hash: string): Promise<Uint8Array | null> {
     assertScopeId(scope);
     assertAssetHash(hash);

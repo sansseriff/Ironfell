@@ -460,7 +460,10 @@ test('the scopes page lists, renames, duplicates, imports, exports and deletes w
   await assert.rejects(library.remove(a), /another tab/);
   assert.equal(await library.exportText(a), null, 'its log needs the engine to replay');
 
+  const bytes = new Uint8Array([4, 7, 9]);
+  const hash = await storage.putAsset(a, bytes);
   const copy = await library.duplicate(a);
+  assert.deepEqual(await storage.getAsset(copy, hash), bytes, 'assets added after the snapshot follow the log');
   const stored = await storage.read(copy);
   assert.equal(stored!.meta.name, 'Demo copy');
   assert.equal(stored!.log.length, 2, 'the log came along');

@@ -5,7 +5,6 @@ import { decodePng, type PngImage } from "./png";
 
 const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0";
 const KNOWN_BOOT_ERR = /ERR_CONNECTION_REFUSED/;
-const IMAGE_PLANE_MODULE = "/Ironfell/src-ui/runtime/image_plane.ts";
 const IMG_W = 160;
 const IMG_H = 120;
 
@@ -80,14 +79,19 @@ const runSdk = async (host: PageHost, script: string) => {
 const protocolState = (host: PageHost) => host.eval(`return window.__iron.protocolState()`) as Promise<ProtocolState>;
 
 const readPlane = (host: PageHost, id: string) => host.eval(`
-  const { readImagePlane } = await import(${JSON.stringify(IMAGE_PLANE_MODULE)});
-  return await readImagePlane(${JSON.stringify(id)});
+  const { OpfsScopeStorage } = await import('/Ironfell/src-ui/runtime/scope_storage.ts');
+  const { encodeBase64 } = await import('/Ironfell/src-ui/runtime/image_decode.ts');
+  const id = ${JSON.stringify(id)};
+  const leaf = async name => (await __iron.call('leaf_json', [[id], 'mesh.' + name]))[id];
+  if (await leaf('asset') !== 'image') return null;
+  const bytes = await new OpfsScopeStorage().getAsset(__iron.scope().current.id, await leaf('image'));
+  const [left, top, right, bottom] = await Promise.all(['left','top','right','bottom'].map(k => leaf('crop_' + k)));
+  return { left, top, right, bottom, png: encodeBase64(bytes) };
 `) as Promise<ImagePlaneState | null>;
 
 const cropPlane = (host: PageHost, id: string, crop: CropBounds) => host.eval(`
-  const { cropImagePlane } = await import(${JSON.stringify(IMAGE_PLANE_MODULE)});
-  await cropImagePlane(${JSON.stringify(id)}, ${JSON.stringify(crop)});
-  return true;
+  const {left,top,right,bottom} = ${JSON.stringify(crop)};
+  return await __iron.call('crop_image_plane', [${JSON.stringify(id)}, [left,top,right,bottom]]);
 `);
 
 async function captureCamera(host: PageHost, cameraId: string): Promise<PixelCounts> {
@@ -161,10 +165,7 @@ try {
   assertFullPixels(initialCapture, "initial capture");
 
   // 4. Crop to the right (blue) half; verify pixels update while original PNG stays intact.
-  const left = host.page.locator('[data-crop-input="left"]');
-  await left.fill('50', { timeout: 5000 });
-  await left.blur();
-  await host.page.locator('[data-crop-action="apply"]').click({ timeout: 5000 });
+  await cropPlane(host, planeId, RIGHT_HALF);
   await waitFor(host, async () => (await readPlane(host, planeId))?.left === 0.5, 'crop applied');
   const cropped = assertCrop(await readPlane(host, planeId), RIGHT_HALF, "after crop");
   assert.equal(cropped.png, originalPng, "crop mutated original png");
@@ -205,6 +206,7 @@ try {
   `)) as string;
   assert.ok(typeof saved === "string" && saved.length > 0, "save returned empty document");
   await waitFor(host, async () => (await host.eval(`return await window.__iron.save()`)) === saved, "canonical reload");
+  assert.ok(!saved.includes(originalPng), "PNG leaked into saved document");
   const reloaded = assertCrop(await readPlane(host, planeId), RIGHT_HALF, "after reload");
   assert.equal(reloaded.png, originalPng, "reload mutated original png");
   const reloadedCapture = await captureCamera(host, setup.cameraId);

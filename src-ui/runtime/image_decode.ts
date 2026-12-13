@@ -127,7 +127,7 @@ export function checkImageDimensions(width: number, height: number): void {
   }
 }
 
-function base64(bytes: Uint8Array): string {
+export function encodeBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
@@ -174,12 +174,12 @@ function checkEncodedPng(png: Uint8Array, width: number, height: number): void {
 }
 
 /**
- * Decodes a PNG, JPEG or WebP file into a full-size RGBA PNG and returns it as
- * raw base64. Rejects files over 16 MiB, images over 4096 pixels on a side or
- * 8,000,000 pixels in all, and results whose PNG exceeds 4 MiB, with a message
- * the user can act on. Never resizes.
+ * Decodes a PNG, JPEG or WebP file into full-size RGBA PNG bytes. Rejects files
+ * over 16 MiB, images over 4096 pixels on a side or 8,000,000 pixels in all,
+ * and results whose PNG exceeds 4 MiB, with a message the user can act on.
+ * Never resizes.
  */
-export async function decodeImagePlane(file: File): Promise<string> {
+export async function decodeImagePlaneBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
   if (file.size > MAX_IMAGE_FILE_BYTES) {
     throw new ImageDecodeError(`This file is ${mib(file.size)}; images can be at most ${mib(MAX_IMAGE_FILE_BYTES)}.`);
   }
@@ -219,7 +219,7 @@ export async function decodeImagePlane(file: File): Promise<string> {
     }
     const png = new Uint8Array(await blob.arrayBuffer());
     checkEncodedPng(png, width, height);
-    return base64(png);
+    return png;
   } finally {
     bitmap.close();
   }

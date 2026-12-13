@@ -46,6 +46,7 @@ fn mesh_roughness_and_metallic_round_trip_and_default_to_the_look() {
     let number = |store: &Store, id: &str, leaf: &str| store.resolved(a[id], leaf.parse().unwrap()).and_then(|v| v.as_f64());
     let loaded = Store::load(&store.save()).unwrap();
     assert_eq!((number(&loaded, "$m", "mesh.roughness"), number(&loaded, "$m", "mesh.metallic")), (Some(0.25), Some(1.0)));
+    assert!(number(&loaded, "$d", "mesh.geometry").unwrap().is_nan());
     assert!(number(&loaded, "$d", "mesh.roughness").unwrap().is_nan() && number(&loaded, "$d", "mesh.metallic").unwrap().is_nan());
 }
 

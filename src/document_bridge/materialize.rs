@@ -626,12 +626,23 @@ pub(super) fn assign_mesh_materials(
     }
 }
 
-/// Mesh nodes whose `mesh.asset` or `mesh.geometry` moved in `changes`: a
+/// Mesh nodes whose geometry or image leaves moved in `changes`: a
 /// value (a binding, a preview), a slot (a `Set`, a facet added or removed,
 /// undo and redo, which apply ops) or a mark. Only their meshes are rebuilt;
 /// a created or loaded node spawns, and a spawn always builds.
 pub(super) fn mesh_rebuilds(changes: &iron_document::Changes) -> BTreeSet<NodeId> {
-    let leaves: [LeafPath; 2] = ["mesh.asset", "mesh.geometry"].map(|l| l.parse().expect("declared leaf"));
+    let leaves: [LeafPath; 9] = [
+        "mesh.asset",
+        "mesh.geometry",
+        "mesh.image",
+        "mesh.image_width",
+        "mesh.image_height",
+        "mesh.crop_left",
+        "mesh.crop_top",
+        "mesh.crop_right",
+        "mesh.crop_bottom",
+    ]
+    .map(|l| l.parse().expect("declared leaf"));
     changes.values.iter().chain(&changes.slots).chain(&changes.marks).filter(|l| leaves.contains(&l.path)).map(|l| l.node).collect()
 }
 

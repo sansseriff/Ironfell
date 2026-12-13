@@ -61,6 +61,7 @@ import { discoverLocalAgent } from '../model/local-pairing';
 import { discoverNativeAgent } from '../model/native-pairing';
 import type { ConversationOptions } from '../model/conversation';
 import { makeCodeTools } from '../model/code-tools';
+import { ImageAssetLoader } from './image_plane';
 
 /** Whether this page keeps its document (scopes.md D11). */
 export type Fidelity = 'skeleton' | 'summary' | 'full';
@@ -199,6 +200,13 @@ export class DocumentClient {
   readonly scopes: Scopes | null = persistent()
     ? new Scopes({ call: (fn, args) => this.call(fn, args), save: () => this.save(), installed: () => this.settled() }, new OpfsScopeStorage(), webLocks())
     : null;
+  /** Content-addressed image asset storage, remote sync, and engine hydration. */
+  readonly imageAssets = new ImageAssetLoader({
+    command: command => this.command(command),
+    scopes: () => this.scopes,
+    generation: () => this.generation,
+    documentEpoch: () => this.documentEpoch,
+  });
   peers = $state<{clients: number[]; following: number | null}>({clients: [], following: null});
   scope: ScopeState = $state({ current: null, readOnly: false, notice: '', storage: 'off' });
   private pageHooks = false;
@@ -217,9 +225,11 @@ export class DocumentClient {
       this.pageHooks = true;
       // The address names the open scope, so a reload reopens it.
       this.scopes.onChange = state => {
+        const reconnected = this.scope.room === 'offline' && (state.room === 'live' || state.room === 'sending');
         this.scope = state;
         if (state.current) showScope(state.current.id);
         if (!state.room || state.room === 'stopped' || state.room === 'offline') this.peers = { clients: [], following: null };
+        if (reconnected) void this.imageAssets.sync();
       };
       window.addEventListener('beforeunload', event => {
         if (this.scope.room && this.scope.room !== 'live') {
@@ -538,7 +548,7 @@ export class DocumentClient {
   async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer> {
     if (import.meta.env.MODE !== 'native' && !isNativeHost()) {
       const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
-      return runPreview(() => this.save(), await chooseBackend(), request);
+      return runPreview(() => this.save(), await chooseBackend(), request, undefined, hash => this.imageAssets.read(hash));
     }
     const errors = [{ message: 'preview needs the browser engine' }];
     return 'shots' in request && request.shots !== undefined
@@ -701,6 +711,7 @@ export class DocumentClient {
     await this.settled();
     await this.refreshCompositions();
     this.openedDocument = opened;
+    void this.imageAssets.sync();
     // For drivers (run-iron's `ready`): the document, with the showcase
     // that follows the demo, is in.
     (globalThis as any).__documentOpened = opened.key;
@@ -822,11 +833,14 @@ export class DocumentClient {
       case 'peers':
         this.peers = { clients: data.clients, following: data.following };
         return true;
+      case 'imageNeeded':
+        void this.imageAssets.hydrateHash(data.hash);
+        return true;
       case 'scopeReady':
         for (const ready of this.scopeWaiters) ready();
         this.scopes?.ready();
         return true;
-      case 'stateChanged':
+      case 'stateChanged': {
         if (data.reset) this.documentEpoch++;
         this.version = data.version;
         this.sessionVersion = data.sessionVersion;
@@ -835,11 +849,17 @@ export class DocumentClient {
         this.canRedo = data.canRedo;
         this.scopes?.changed(data.version);
         this.subscriptions.invalidate(data);
+        if (data.reset) {
+          this.imageAssets.reset();
+          if (this.openedDocument) void this.imageAssets.sync();
+        }
         return true;
-      case 'documentChanged':
+      }
+      case 'documentChanged': {
         this.version = data.version;
         this.scopes?.changed(data.version);
         return true;
+      }
       case 'documentSaved':
       case 'documentLoaded':
       case 'documentView':
@@ -883,6 +903,7 @@ export class DocumentClient {
     this.viewGeneration++;
     this.counterpartGeneration++;
     this.generation++;
+    this.imageAssets.reset();
     this.asking = false;
   }
 

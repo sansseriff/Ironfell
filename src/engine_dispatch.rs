@@ -85,6 +85,8 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "counterparts" => { arity(args,1)?; crate::engine_api::document_counterparts(app,argument::<String>(args,0)?) },
         "to_path" => { arity(args,2)?; crate::engine_api::document_to_path(app,argument::<String>(args,0)?,argument::<bool>(args,1)?) },
         "export_svg" => { arity(args,1)?; crate::engine_api::document_export_svg(app,argument::<String>(args,0)?) },
+        "image_asset" => { arity(args,2)?; crate::engine_api::image_asset(app,argument::<String>(args,0)?,argument::<String>(args,1)?)? },
+        "image_assets" => { arity(args,0)?; crate::engine_api::image_assets(app)? },
         "import_image_plane" => { arity(args,3)?; crate::engine_api::import_image_plane(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<String>(args,2)?)? },
         "crop_image_plane" => { arity(args,2)?; crate::engine_api::crop_image_plane(app,argument::<String>(args,0)?,argument::<Vec<f64>>(args,1)?)? },
         "import_svg" => { arity(args,1)?; crate::engine_api::document_import_svg(app,argument::<String>(args,0)?) },

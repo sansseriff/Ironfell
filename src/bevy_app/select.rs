@@ -34,6 +34,7 @@ use crate::bevy_app::manipulate::{self, DragCameras, Gizmo3d, Manip};
 use crate::document_bridge::{DocumentPanelLayer, DocumentStore, GestureRequest, GestureRequests, NodeMap, PanelView, PanelViews, PendingTransactions, Shape2d, nest};
 use crate::vector::{DisplayList, DisplayListRebuild, Overlay, VectorLayer, VectorView, order};
 
+pub(crate) mod crop;
 pub(crate) mod peers;
 
 /// A node as reached in one panel: the chain from the panel composition's
@@ -617,6 +618,8 @@ pub struct SelectTool {
     owned: Option<GestureId>,
     /// The 3D transform gizmo, while the selection is meshes in a 3D view.
     gizmo: Option<Gizmo3d>,
+    /// Active crop handles while a single 3D image plane is selected.
+    image_crop: Option<crop::CropOverlayState>,
     /// The hot port under the pointer: its panel, anchor, and where it is
     /// in the panel's document px.
     port_hover: Option<(String, NodeId, Point)>,
@@ -713,6 +716,8 @@ enum Gesture {
     /// width, through their bindings (a timeline bar's clip start and
     /// duration, timeline.md §6).
     Ends(Ends),
+    /// Dragging a crop handle on a selected 3D image plane.
+    ImageCrop(crop::CropDrag),
 }
 
 pub(crate) struct Ends {
@@ -2490,7 +2495,7 @@ pub fn select_tool_system(
                         }
                     }
                     Gesture::Sequence(_) => store.0.set_layout_preview(None),
-                    Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Orbit { .. } => store.0.cancel_gesture(),
+                    Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Orbit { .. } | Gesture::ImageCrop(_) => store.0.cancel_gesture(),
                     g @ Gesture::Stroke { .. } => stroke_cancel(&mut store.0, &g, &mods),
                     _ => {}
                 }
@@ -2902,26 +2907,43 @@ pub fn select_tool_system(
         return;
     }
 
-    // ---- The 3D gizmo ----
+    // ---- The 3D gizmo and image-plane crop handles ----
     // While the selection is meshes in one 3D view, the transform gizmo
     // sits on them, fed the pointer every frame; a press on one of its
-    // handles is a gizmo edit.
+    // handles is a gizmo edit. A single selected image plane also exposes
+    // perimeter crop handles, which hide the gizmo while dragged.
     {
         let reaches = selected_reaches(&sel, tool);
         let want = gizmo_target(store.0.tree(), &reaches, &views, &panel_cams, &embed_cams, &embed_views);
         let editing = matches!(tool.gesture, Gesture::Edit(Manip::Gizmo { .. }));
-        match want {
-            Some((panel, camera, targets, clip)) if *active == ActiveTool::Select => {
-                if !editing && tool.gizmo.as_ref().is_none_or(|g| g.panel != panel || g.camera != camera || g.targets != targets) {
-                    tool.gizmo = Some(Gizmo3d::new(panel, camera, targets));
+        let cropping = matches!(tool.gesture, Gesture::ImageCrop(_));
+        match want.as_ref() {
+            Some((panel, camera, targets, clip)) if *active == ActiveTool::Select && !cropping => {
+                if !editing && tool.gizmo.as_ref().is_none_or(|g| g.panel != *panel || g.camera != *camera || g.targets != *targets) {
+                    tool.gizmo = Some(Gizmo3d::new(panel.clone(), *camera, targets.clone()));
                 }
-                if !tool.gizmo.as_mut().is_some_and(|g| g.frame(&store.0, &pointer, &cameras, clip, k as f32, editing)) {
+                if !tool.gizmo.as_mut().is_some_and(|g| g.frame(&store.0, &pointer, &cameras, *clip, k as f32, editing)) {
                     tool.gizmo = None;
                 }
             }
             _ if !editing => tool.gizmo = None,
             _ => {}
         }
+        let gizmo_hot_now = tool.gizmo.as_ref().is_some_and(|g| g.focused());
+        let active_crop = match &tool.gesture {
+            Gesture::ImageCrop(c) => Some(c),
+            _ => None,
+        };
+        tool.image_crop = crop::frame(
+            &store.0,
+            want.as_ref(),
+            &cameras,
+            &pointer,
+            *active == ActiveTool::Select,
+            gizmo_hot_now,
+            active_crop,
+            k,
+        );
     }
     let gizmo_hot = tool.gizmo.as_ref().is_some_and(|g| g.focused());
 
@@ -2931,7 +2953,6 @@ pub fn select_tool_system(
         tool.press_panel = hits.panel.clone();
         let view = hits.panel.as_deref().and_then(|p| views.get(p)).cloned();
         let reaches = selected_reaches(&sel, tool);
-        let geo = Geo { store: &store.0, drawables: &drawables, spatial: &spatial };
         let double = tool.last_press.is_some_and(|(t, p)| now - t <= tol.double_click && p.distance(pointer.screen) <= DOUBLE_CLICK.1);
         tool.last_press = Some((now, pointer.screen));
         'press: {
@@ -2949,6 +2970,12 @@ pub fn select_tool_system(
                 tool.gesture = Gesture::Edit(Manip::Gizmo { targets, kind: None });
                 break 'press;
             }
+            // A selected image plane's perimeter crop handles.
+            if let Some(drag) = crop::begin_drag(&mut store.0, tool.image_crop.as_ref(), &pointer, &cameras) {
+                tool.gesture = Gesture::ImageCrop(drag);
+                break 'press;
+            }
+            let geo = Geo { store: &store.0, drawables: &drawables, spatial: &spatial };
             // The Library tab (a session composition): a press takes the
             // entry under it; nothing there is edited. Other session
             // compositions (the timeline, timeline.md) edit what they
@@ -3542,6 +3569,7 @@ pub fn select_tool_system(
         Gesture::Stroke { view, .. } => follow(view),
         Gesture::Orbit { view, .. } => follow(view),
         Gesture::Ends(e) => follow(&mut e.view),
+        Gesture::ImageCrop(c) => views.get(&c.panel).is_none(),
         Gesture::Edit(m) => m.view_mut().is_some_and(follow),
         _ => false,
     };
@@ -3860,6 +3888,7 @@ pub fn select_tool_system(
                 let mut cx = manipulate::Cx { store: &mut store.0, pointer: &pointer, views: &views, drawables: &drawables, spatial: &spatial, cameras: &cameras, planes: &planes, gizmo: tool.gizmo.as_mut() };
                 m.update(&mut cx);
             }
+            Gesture::ImageCrop(c) => c.update(&mut store.0, &pointer, &cameras),
             Gesture::PathMarquee { view, start, base } => {
                 let geo = Geo { store: &store.0, drawables: &drawables, spatial: &spatial };
                 let rect = Rect::from_points(*start, doc_point(view));
@@ -3901,7 +3930,7 @@ pub fn select_tool_system(
 
     // The first preview or drag of a document gesture starts the store's
     // gesture; this tool owns it from then until release.
-    let edits = matches!(tool.gesture, Gesture::Edit(_));
+    let edits = matches!(tool.gesture, Gesture::Edit(_) | Gesture::ImageCrop(_));
     if edits && tool.owned.is_none() {
         tool.owned = store.0.active_gesture();
     }
@@ -4030,6 +4059,7 @@ pub fn select_tool_system(
             Gesture::Orbit { .. } => gestures.0.push(GestureRequest::Commit("orbit".into())),
             Gesture::Action { label, .. } => gestures.0.push(GestureRequest::Commit(if label.is_empty() { "drag".into() } else { label })),
             Gesture::Ends(e) => gestures.0.push(GestureRequest::Commit(e.label)),
+            Gesture::ImageCrop(_) => gestures.0.push(GestureRequest::Commit("crop image".into())),
             // Dropped where it started: nothing to write.
             Gesture::Sequence(q) => {
                 store.0.set_layout_preview(None);
@@ -4135,6 +4165,10 @@ pub fn select_tool_system(
                 }
             }
         }
+        if !space && !on_grip && !gizmo_hot && let Some(c) = tool.image_crop.as_ref().and_then(crop::hover_cursor) {
+            cursor = c;
+            on_grip = true;
+        }
         // A joint shows its handle; a lone hot port its ring.
         let joint = view
             .filter(|v| v.dims == Dims::Two && *active == ActiveTool::Select && !space && !on_grip && !gizmo_hot && edit.reach.is_none())
@@ -4217,6 +4251,11 @@ pub fn select_tool_system(
         if matches!(tool.gesture, Gesture::Pan { .. }) && tool.cursor != "grabbing" {
             events.cursor("grabbing".into());
             tool.cursor = "grabbing".into();
+        }
+        if let Gesture::ImageCrop(c) = &tool.gesture && tool.cursor != c.cursor() {
+            let cur = c.cursor().to_owned();
+            events.cursor(cur.clone());
+            tool.cursor = cur;
         }
         // A rotation turns its arrow with the box: the grabbed corner's
         // direction at the press, plus how far the pointer has swung round
@@ -4632,6 +4671,7 @@ pub fn draw_select_overlay(
     mut geometry_cache: ResMut<SelectionGeometryCache>,
     (highlights, spatial, dpr, focus): (Res<crate::document_bridge::Highlights>, Res<crate::document_bridge::SpatialScene>, Res<crate::Dpr>, Res<crate::bevy_app::view_focus::ViewFocus>),
     mut peer_draw: peers::PeerDraw,
+    mut crop_draw: crop::CropOverlayParams,
 ) {
     geometry_cache.selection.retain(|panel, _| views.get(panel).is_some());
     geometry_cache.lit.retain(|panel, _| views.get(panel).is_some());
@@ -5136,6 +5176,7 @@ pub fn draw_select_overlay(
             });
         });
     }
+    crop::draw_overlay(&mut commands, &tool.image_crop, &views, &store.0, &focus, &mut crop_draw, k);
 }
 
 /// Zoom limits, window px per document px.

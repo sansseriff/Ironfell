@@ -12,6 +12,7 @@ pub enum EngineEvent {
     DocumentChanged { version: u32 },
     /// A waiting scope installation or deferred exchange can continue.
     ScopeReady,
+    ImageNeeded { hash: String },
     Presence { frame: String },
     Peers { clients: Vec<u32>, following: Option<u32> },
     /// UI read invalidation, coalesced at the end of a frame.

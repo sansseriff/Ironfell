@@ -34,6 +34,8 @@ mod image_plane;
 mod host_reference;
 pub mod liveness;
 mod materialize;
+#[cfg(test)]
+pub(crate) use materialize::setup_mesh_assets;
 pub(crate) mod motion;
 pub(crate) mod ui;
 pub use materialize::EMPTY_HALF;
@@ -59,7 +61,10 @@ pub use highlight::{Highlights, update_highlights};
 pub use nest::{EmbedImage, EmbedImages, EmbedView, EmbedViews};
 pub use materialize::{Doc2d, Doc3d, Drawables, MeshAssets, MeshColor, Modes, Shape2d, path_outline};
 pub(crate) use materialize::{MeshAsset, validate_indexed_geometry};
-pub(crate) use image_plane::{header_size as image_header_size, image_half_size};
+pub use image_plane::ImageAssets;
+pub(crate) use image_plane::{Plane as ImagePlaneSpec, has_missing_image_entity, image_half_size, is_valid_hash as is_valid_image_hash, required_hashes as required_image_hashes};
+#[cfg(test)]
+pub(crate) use image_plane::sha256_hex as image_plane_sha256_for_test;
 pub use panel_views::{CompositionLayers, FocusRequests, InComposition, ViewCameras, PanelView, PanelViews};
 pub(crate) use panel_views::resolve_panel_views;
 pub use render::{DocumentPanelLayer, LIT_HOVERED, LIT_SELECTED, render_document_layer};
@@ -357,6 +362,7 @@ impl Plugin for DocumentPlugin {
             .init_resource::<EmbedViews>()
             .init_resource::<EmbedImages>()
             .init_resource::<raster_images::RasterImages>()
+            .init_resource::<ImageAssets>()
             .init_resource::<FocusRequests>()
             .init_resource::<CompositionLayers>()
             .init_resource::<materialize::MeshMaterials>()
@@ -427,7 +433,7 @@ pub(crate) fn sync_document(
     assets: Option<Res<MeshAssets>>,
     time: Res<Time>,
     mut origin: ResMut<DocumentOrigin>,
-    (mut drawables, modes, mut ui, mut timeline, clear, latency, mut library_light, mut session_seen, mut inbox, mut spatial, mut catch_up_seen): (ResMut<Drawables>, Res<Modes>, ResMut<ui::UiChanges>, Local<Option<(NodeId, iron_document::timeline_view::Plan)>>, Res<ClearColor>, Res<LatencyRequested>, Local<Option<bool>>, Local<u64>, ResMut<ChangeInbox>, ResMut<SpatialScene>, Local<u64>),
+    (mut drawables, modes, mut ui, mut timeline, clear, latency, mut library_light, mut session_seen, mut inbox, mut spatial, mut catch_up_seen, image_assets): (ResMut<Drawables>, Res<Modes>, ResMut<ui::UiChanges>, Local<Option<(NodeId, iron_document::timeline_view::Plan)>>, Res<ClearColor>, Res<LatencyRequested>, Local<Option<bool>>, Local<u64>, ResMut<ChangeInbox>, ResMut<SpatialScene>, Local<u64>, Option<ResMut<ImageAssets>>),
 ) {
     // The timeline follows the shell's theme, which sets the clear colour
     // (`engine_api::set_dark_mode`).
@@ -441,6 +447,7 @@ pub(crate) fn sync_document(
     // (`EN-10`).
     let session_named = |doc: Tree<'_>, name: &str| doc.roots_named(name).iter().any(|r| r.is_session());
     let build_latency = latency.0 && !session_named(store.0.tree(), iron_document::standard::LATENCY);
+    let images_arrived = image_assets.as_ref().is_some_and(|a| a.has_arrived());
     if pending.0.is_empty()
         && timeline.as_ref().is_none_or(|(_, p)| p.light == light)
         // The focused composition changed: the timeline lists its clips.
@@ -458,12 +465,13 @@ pub(crate) fn sync_document(
         // selected (a transition's picked slices).
         && store.0.session_version() == *session_seen
         && !build_latency
+        && !images_arrived
     {
         return;
     }
     // A pass with only previewed values to drain is a drag frame, timed
     // apart from applying transactions.
-    let previews_only = pending.0.is_empty() && history.0.is_empty() && load.0.is_none() && gestures.0.is_empty() && store.0.authored().version() == synced.0;
+    let previews_only = pending.0.is_empty() && history.0.is_empty() && load.0.is_none() && gestures.0.is_empty() && !images_arrived && store.0.authored().version() == synced.0;
     let _timing = crate::perf::span(if previews_only { crate::perf::Phase::GestureReconcile } else { crate::perf::Phase::Sync });
     let now = time.elapsed().as_millis() as u64;
     let mut affected: BTreeSet<NodeId> = BTreeSet::new();
@@ -620,7 +628,16 @@ pub(crate) fn sync_document(
     let moved = inbox.take_reconcile();
     affected.extend(moved.nodes());
     // A load spawns everything, and a spawn always builds.
-    let rebuild = materialize::mesh_rebuilds(&moved);
+    let mut rebuild = materialize::mesh_rebuilds(&moved);
+    if let Some(mut image_assets) = image_assets {
+        if reloaded { image_assets.retain_document(&store.0); }
+        let arrived = image_assets.take_arrived();
+        if !arrived.is_empty() {
+            let nodes = image_plane::nodes_for_hashes(&store.0, &arrived);
+            affected.extend(&nodes);
+            rebuild.extend(nodes);
+        }
+    }
     let mut shaped: BTreeSet<NodeId> = moved.created.iter().chain(&moved.loaded).chain(&moved.unloaded).copied().collect();
     for &(n, p) in moved.removed.iter().chain(&moved.moved) {
         shaped.insert(n);

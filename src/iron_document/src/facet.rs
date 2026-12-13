@@ -694,9 +694,20 @@ facets! {
     /// matte, glass (smooth, reflective, see-through; bitter-lesson BL-6) or
     /// unlit. `roughness` and `metallic` (0..1, clamped) tune a lit look's
     /// surface; NaN keeps the look's own (matte 0.7, glass 0.06; metallic 0).
+    /// When `asset` is `"image"`, `image` names the content-addressed PNG's
+    /// lowercase SHA-256 hex digest, `image_width` and `image_height` hold its
+    /// pixel dimensions, and `crop_left`/`crop_top`/`crop_right`/`crop_bottom`
+    /// hold its normalised top-left crop bounds (`0..1`).
     Mesh / "mesh" => Mesh {
         asset: Str = Value::Str("torus".to_owned()),
-        geometry: Any = Value::Number(0.0),
+        geometry: Any = Value::Number(f64::NAN),
+        image: Str = Value::Str(String::new()),
+        image_width: Number = Value::Number(0.0),
+        image_height: Number = Value::Number(0.0),
+        crop_left: Number = Value::Number(0.0),
+        crop_top: Number = Value::Number(0.0),
+        crop_right: Number = Value::Number(1.0),
+        crop_bottom: Number = Value::Number(1.0),
         look: Enum = Value::Enum("matte".to_owned()) => ["matte", "glass", "unlit"],
         roughness: Number = Value::Number(f64::NAN),
         metallic: Number = Value::Number(f64::NAN),

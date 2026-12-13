@@ -11,6 +11,8 @@
 import type { ModelImage } from '../model/images';
 import type { Box, CaptureFrame, CaptureOptions, CapturePixels } from '../model/capture-frame';
 import { capturePicture } from '../model/api';
+import { encodeBase64 } from './image_decode';
+type AssetReader = (hash: string) => Promise<Uint8Array | null>;
 import { snapshotVersion } from './scope_storage';
 import { caughtUpRule } from '../model/code-tools';
 import { PendingRequests } from './pending_requests';
@@ -125,37 +127,21 @@ export function previewProblems(request: PreviewRequest | PreviewBatchRequest): 
   return problems;
 }
 
-/** The compiled engine, kept for later previews (a module is cloned to each worker). */
-const modules = new Map<Backend, Promise<WebAssembly.Module>>();
-function engineModule(backend: Backend): Promise<WebAssembly.Module> {
-  let module = modules.get(backend);
-  if (!module) {
-    module = import('./wasm_loader').then(({ wasmUrlFor }) => {
-      const url = wasmUrlFor(backend);
-      // As `prefetchWasm`: a server sending another type than application/wasm needs the buffered path.
-      return WebAssembly.compileStreaming(fetch(url)).catch(() => fetch(url).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)));
-    });
-    module.catch(() => modules.delete(backend));
-    modules.set(backend, module);
-  }
-  return module;
-}
-
 let queue: Promise<unknown> = Promise.resolve();
 
 /** Run one preview after any already running; `snapshot` is read when its turn comes.
  *  Invalid requests fail immediately without queueing or reading the document. */
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest, deadlineMs?: number): Promise<PreviewAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewBatchRequest, deadlineMs?: number): Promise<PreviewBatchAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number): Promise<PreviewAnswer | PreviewBatchAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number): Promise<PreviewAnswer | PreviewBatchAnswer> {
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewAnswer>;
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewBatchAnswer>;
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewAnswer | PreviewBatchAnswer>;
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewAnswer | PreviewBatchAnswer> {
   const batch = isBatch(request);
   const problems = previewProblems(request);
   if (problems.length) {
     const errors = problems.map((message) => ({ message }));
     return Promise.resolve(batch ? { ok: false, shots: [], errors } : { ok: false, errors });
   }
-  const run = queue.then(() => previewOnce(snapshot, backend, request, batch, deadlineMs));
+  const run = queue.then(() => previewOnce(snapshot, backend, request, batch, deadlineMs, readAsset));
   queue = run.catch(() => {});
   return run;
 }
@@ -166,6 +152,7 @@ async function previewOnce(
   request: PreviewRequest | PreviewBatchRequest,
   batch: boolean,
   deadlineMs?: number,
+  readAsset?: AssetReader,
 ): Promise<PreviewAnswer | PreviewBatchAnswer> {
   const size = previewSize(request.width, request.height);
   const shots: PreviewShot[] = batch ? (request as PreviewBatchRequest).shots : [{ source: (request as PreviewRequest).composition }];
@@ -190,9 +177,10 @@ async function previewOnce(
   try {
     const text = await bounded(snapshot());
     version = snapshotVersion(text);
-    const compiling = engineModule(backend);
+    const { prefetchWasm, forgetWasm } = await bounded(import('./wasm_loader'));
+    const compiling = prefetchWasm(backend);
     const module = await bounded(compiling).catch((e) => {
-      if (deadline.aborted && modules.get(backend) === compiling) modules.delete(backend);
+      if (deadline.aborted) forgetWasm(compiling);
       throw e;
     });
     worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
@@ -208,6 +196,13 @@ async function previewOnce(
     if ((await engine.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending) await ready;
     const applied = await engine.call('tx_apply', [JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) })]);
     if (!applied.ok) return fail(applied.errors ?? [{ message: applied.error ?? 'rejected' }], version);
+    if (readAsset) {
+      for (const hash of await engine.call('image_assets', [])) {
+        const bytes = await bounded(readAsset(hash));
+        if (!bytes) throw new Error(`Missing image asset ${hash}`);
+        await engine.call('image_asset', [hash, encodeBase64(bytes)]);
+      }
+    }
     const aliases: Record<string, string> = applied.aliases ?? {};
     const answers: PreviewShotAnswer[] = [];
     for (const shot of shots) answers.push(await shoot(engine, aliases, size, say, shot));

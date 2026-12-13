@@ -645,7 +645,11 @@ export class ScopeLibrary {
     if (!stored) throw new Error(`no scope ${id}`);
     const copy = newScopeId();
     const now = Date.now();
-    for (const hash of snapshotImages(stored.snapshot)) {
+    // An unopened scope may have added images since its snapshot. Copy the
+    // asset bucket with the log rather than interpreting transactions here.
+    const hashes = new Set(snapshotImages(stored.snapshot));
+    if (stored.log.length) for (const hash of await this.storage.assetHashes(id)) hashes.add(hash);
+    for (const hash of hashes) {
       const bytes = await this.storage.getAsset(id, hash);
       if (!bytes) throw new Error(`Missing image asset ${hash}`);
       await this.storage.putAsset(copy, bytes);

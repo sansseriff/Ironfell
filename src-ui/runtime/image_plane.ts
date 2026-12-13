@@ -1,31 +1,185 @@
-import { controllerManager } from '../controller-manager.svelte';
-import { decodeImagePlane } from './image_decode';
+// PNGs stay in scope storage. The engine requests missing hashes as it builds planes.
+// Scan once on open/reconnect to cover events that arrived before scope installation.
+import type { DocumentCommand } from './protocol.generated';
+import { decodeImagePlaneBytes, encodeBase64 } from './image_decode';
+import type { ScopeState } from './scopes';
+import { MemoryScopeStorage, newScopeId, assertAssetHash } from './scope_storage';
 
 export type ImageCrop = { left: number; top: number; right: number; bottom: number };
-export type ImagePlane = ImageCrop & { png: string };
+export type ImageAssetCommand = Extract<DocumentCommand, { op: 'image_asset' | 'image_assets' | 'import_image_plane' | 'crop_image_plane' }>;
 
-export async function importImagePlane(composition: string, file: File): Promise<string> {
-  const doc = controllerManager.docClient;
-  const { documentEpoch, generation } = doc;
-  const png = await decodeImagePlane(file);
-  if (doc.documentEpoch !== documentEpoch || doc.generation !== generation) {
-    throw new Error('The document changed while opening the image. Import it again.');
+export interface ImageAssetScopes {
+  state(): ScopeState;
+  putAsset(bytes: Uint8Array): Promise<string>;
+  getAsset(hash: string): Promise<Uint8Array | null>;
+}
+
+export interface ImageAssetHost {
+  command<T = any>(command: ImageAssetCommand): Promise<T>;
+  scopes(): ImageAssetScopes | null;
+  generation(): number;
+  documentEpoch(): number;
+}
+
+const EPHEMERAL_SCOPE = newScopeId();
+const MAX_CONCURRENT_HYDRATIONS = 4;
+const DOCUMENT_CHANGED_ERROR = 'The document changed while opening the image. Import it again.';
+
+export class ImageAssetLoader {
+  /** Verified in-memory storage for ephemeral pages (`doc.scopes === null`),
+   *  kept across engine restarts on the same page. */
+  private readonly ephemeral = new MemoryScopeStorage();
+  /** Hashes confirmed delivered to the current engine document. */
+  private readonly supplied = new Set<string>();
+  /** Per-hash hydration tasks in flight for the current session/document. */
+  private readonly inflight = new Map<string, Promise<boolean>>();
+  private sessionEpoch = 0;
+  private scanning?: Promise<void>;
+  private activeLoads = 0;
+  private readonly loadQueue: (() => void)[] = [];
+
+  constructor(private readonly host: ImageAssetHost) {}
+
+  private captureToken() {
+    const id = this.host.scopes()?.state().current?.id;
+    return [this.sessionEpoch, this.host.generation(), this.host.documentEpoch(), id].join(':');
   }
-  const name = file.name.replace(/\.[^.]+$/, '').trim() || 'Image';
-  const result = await doc.command<{ id: string }>({ op: 'import_image_plane', composition, name, png });
-  return result.id;
+
+  private isCurrent(token: string) { return token === this.captureToken(); }
+
+  private async withLoadSlot<T>(work: () => Promise<T>): Promise<T> {
+    if (this.activeLoads >= MAX_CONCURRENT_HYDRATIONS) {
+      await new Promise<void>(resolve => this.loadQueue.push(resolve));
+    }
+    this.activeLoads++;
+    try {
+      return await work();
+    } finally {
+      this.activeLoads--;
+      this.loadQueue.shift()?.();
+    }
+  }
+
+  /** Store verified asset bytes in the active scope, remote room, or ephemeral page. */
+  async store(bytes: Uint8Array): Promise<string> {
+    const scopes = this.host.scopes();
+    if (!scopes) return this.ephemeral.putAsset(EPHEMERAL_SCOPE, bytes);
+    const state = scopes.state();
+    if (!state.current) throw new Error('No document is open yet. Try importing the image again.');
+    return scopes.putAsset(bytes);
+  }
+
+  /** Read verified asset bytes from the active scope, remote room, or ephemeral page. */
+  async read(hash: string): Promise<Uint8Array | null> {
+    assertAssetHash(hash);
+    const scopes = this.host.scopes();
+    if (!scopes) return this.ephemeral.getAsset(EPHEMERAL_SCOPE, hash);
+    const state = scopes.state();
+    if (!state.current) return null;
+    return scopes.getAsset(hash);
+  }
+
+  /** Supply verified PNG bytes to the engine for `hash`, skipping duplicates in this session. */
+  async supply(hash: string, bytes: Uint8Array): Promise<void> {
+    assertAssetHash(hash);
+    const token = this.captureToken();
+    if (this.supplied.has(hash)) return;
+    const reply = await this.host.command<{ ok?: boolean; error?: string }>({
+      op: 'image_asset',
+      hash,
+      png: encodeBase64(bytes),
+    });
+    if (reply && reply.ok === false) {
+      throw new Error(reply.error ?? `Engine rejected image asset ${hash}.`);
+    }
+    if (this.isCurrent(token)) this.supplied.add(hash);
+  }
+
+  reset() {
+    this.sessionEpoch++;
+    this.supplied.clear();
+    this.inflight.clear();
+    this.scanning = undefined;
+  }
+
+  sync(): Promise<void> {
+    if (this.scanning) return this.scanning;
+    const token = this.captureToken();
+    const run = this.host.command<string[]>({ op: 'image_assets' }).then(async hashes => {
+      if (this.isCurrent(token)) await Promise.all(hashes.map(hash => this.hydrateHash(hash, token)));
+    }).catch(error => {
+      if (this.isCurrent(token)) console.warn('[image] could not list image assets', error);
+    }).finally(() => { if (this.scanning === run) this.scanning = undefined; });
+    return this.scanning = run;
+  }
+
+  hydrateHash(hash: string, token = this.captureToken()): Promise<boolean> {
+    const existing = this.inflight.get(hash);
+    if (existing) return existing;
+    const task = this.withLoadSlot(async () => {
+      if (!this.isCurrent(token) || this.supplied.has(hash)) return this.supplied.has(hash);
+      const bytes = await this.read(hash);
+      if (!bytes || !this.isCurrent(token)) return false;
+      if (this.supplied.has(hash)) return true;
+      await this.supply(hash, bytes);
+      return true;
+    }).catch(error => {
+      if (this.isCurrent(token)) console.warn(`[image] could not hydrate asset ${hash}`, error);
+      return false;
+    }).finally(() => {
+      if (this.inflight.get(hash) === task) this.inflight.delete(hash);
+    });
+    this.inflight.set(hash, task);
+    return task;
+  }
+
+  /** Decode, store/upload (awaited before editing), supply to engine, and
+   *  commit `import_image_plane` referencing only the verified content hash. */
+  async importPlane(composition: string, file: File): Promise<string> {
+    const token = this.captureToken();
+    const bytes = await decodeImagePlaneBytes(file);
+    if (!this.isCurrent(token)) throw new Error(DOCUMENT_CHANGED_ERROR);
+    const hash = await this.store(bytes);
+    if (!this.isCurrent(token)) throw new Error(DOCUMENT_CHANGED_ERROR);
+    await this.supply(hash, bytes);
+    if (!this.isCurrent(token)) throw new Error(DOCUMENT_CHANGED_ERROR);
+    const name = file.name.replace(/\.[^.]+$/, '').trim() || 'Image';
+    const result = await this.host.command<{ ok?: boolean; id?: string; error?: string }>({
+      op: 'import_image_plane',
+      composition,
+      name,
+      hash,
+    });
+    if (result?.ok === false || !result?.id) {
+      throw new Error(result?.error ?? 'Image import did not return a node id.');
+    }
+    return result.id;
+  }
+
+  /** Update a mesh image plane's normalized crop leaves through `crop_image_plane`. */
+  async cropPlane(node: string, crop: ImageCrop): Promise<void> {
+    const { left, top, right, bottom } = crop;
+    const reply = await this.host.command<{ ok?: boolean; error?: string }>({
+      op: 'crop_image_plane',
+      node,
+      bounds: [left, top, right, bottom],
+    });
+    if (reply && reply.ok === false) {
+      throw new Error(reply.error ?? 'Could not crop image.');
+    }
+  }
 }
 
-export async function readImagePlane(id: string): Promise<ImagePlane | null> {
-  const doc = controllerManager.docClient;
-  const nodes = [id];
-  const assets = await doc.command({ op: 'leaf_json', nodes, leaf: 'mesh.asset' });
-  if (assets[id] !== 'image') return null;
-  const geometry = await doc.command({ op: 'leaf_json', nodes, leaf: 'mesh.geometry' });
-  return geometry[id]?.png ? geometry[id] : null;
+async function defaultLoader(): Promise<ImageAssetLoader> {
+  const { controllerManager } = await import('../controller-manager.svelte');
+  return controllerManager.docClient.imageAssets;
 }
 
-export async function cropImagePlane(node: string, crop: ImageCrop): Promise<void> {
-  const { left, top, right, bottom } = crop;
-  await controllerManager.docClient.command({ op: 'crop_image_plane', node, bounds: [left, top, right, bottom] });
+export async function importImagePlane(composition: string, file: File, loader?: ImageAssetLoader): Promise<string> {
+  return (loader ?? await defaultLoader()).importPlane(composition, file);
+}
+
+
+export async function cropImagePlane(node: string, crop: ImageCrop, loader?: ImageAssetLoader): Promise<void> {
+  return (loader ?? await defaultLoader()).cropPlane(node, crop);
 }

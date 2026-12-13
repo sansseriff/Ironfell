@@ -1584,15 +1584,6 @@ pub fn document_export_svg(app: &mut WorkerApp, scope: String) -> String {
     }
 }
 
-fn image_geometry(png: String, bounds: [f64; 4]) -> iron_document::Value {
-    use iron_document::Value;
-    let [left, top, right, bottom] = bounds;
-    Value::record("image", [
-        ("png", Value::Str(png)), ("left", Value::Number(left)), ("top", Value::Number(top)),
-        ("right", Value::Number(right)), ("bottom", Value::Number(bottom)),
-    ])
-}
-
 fn image_store(app: &mut WorkerApp) -> Result<Mut<'_, crate::document_bridge::DocumentStore>, String> {
     let world = app.world_mut();
     if world.get_resource::<crate::document_bridge::PendingLoad>().is_some_and(|load| load.0.is_some()) {
@@ -1604,28 +1595,76 @@ fn image_store(app: &mut WorkerApp) -> Result<Mut<'_, crate::document_bridge::Do
     world.get_resource_mut::<crate::document_bridge::DocumentStore>().ok_or_else(|| "document bridge not installed".into())
 }
 
-pub fn import_image_plane(app: &mut WorkerApp, composition: String, name: String, png: String) -> Result<String, String> {
-    use iron_document::{Op, Slot, composition::{dims, Dims}};
+/// Verify `png` (standard base64) hashes to lowercase SHA-256 `hash`, decode
+/// and cache it in [`crate::document_bridge::ImageAssets`], and invalidate any
+/// live image mesh referencing `hash` whose texture was missing.
+pub fn image_asset(app: &mut WorkerApp, hash: String, png: String) -> Result<String, String> {
+    let world = app.world_mut();
+    if !world.contains_resource::<crate::document_bridge::ImageAssets>() {
+        world.init_resource::<crate::document_bridge::ImageAssets>();
+    }
+    let (size, newly_added) = world.resource_mut::<crate::document_bridge::ImageAssets>().insert(&hash, &png)?;
+    let needs_invalidation = newly_added || crate::document_bridge::has_missing_image_entity(world, &hash);
+    if needs_invalidation {
+        world.resource_mut::<crate::document_bridge::ImageAssets>().mark_arrived(&hash);
+        if let Some(mut active) = world.get_resource_mut::<ActivityControl>() {
+            active.remaining_frames = 10;
+        }
+    }
+    Ok(serde_json::json!({"ok": true, "hash": hash, "width": size.x, "height": size.y}).to_string())
+}
+
+/// List every unique valid SHA-256 image hash required by live `mesh` nodes
+/// (`mesh.asset == "image"`) in the active (or pending-load) document as a
+/// sorted JSON string array.
+pub fn image_assets(app: &mut WorkerApp) -> Result<String, String> {
+    let world = app.world();
+    let store = world
+        .get_resource::<crate::document_bridge::PendingLoad>()
+        .and_then(|load| load.0.as_ref())
+        .or_else(|| world.get_resource::<crate::document_bridge::DocumentStore>().map(|s| &s.0))
+        .ok_or_else(|| "document bridge not installed".to_owned())?;
+    let hashes = crate::document_bridge::required_image_hashes(store);
+    serde_json::to_string(&hashes).map_err(|error| error.to_string())
+}
+
+pub fn import_image_plane(app: &mut WorkerApp, composition: String, name: String, hash: String) -> Result<String, String> {
+    use iron_document::composition::{Dims, dims};
+    if !crate::document_bridge::is_valid_image_hash(&hash) {
+        return Err("Invalid image hash".into());
+    }
+    let size = app
+        .world()
+        .get_resource::<crate::document_bridge::ImageAssets>()
+        .and_then(|assets| assets.size_of(&hash))
+        .ok_or_else(|| "Image asset is not loaded".to_owned())?;
     let mut doc = image_store(app)?;
     let parent = composition.parse::<iron_document::NodeId>().map_err(|_| "Invalid composition")?;
     if parent.is_session() || dims(doc.0.tree(), parent) != Some(Dims::Three) {
         return Err("Import an image into a 3D composition".into());
     }
-    if crate::document_bridge::image_header_size(&png).is_none() {
-        return Err("Expected a PNG up to 4 MiB".into());
-    }
-    let mut plan = iron_document::edit::plan_intents(&doc.0, &serde_json::json!([
+    let plan = iron_document::edit::plan_intents(&doc.0, &serde_json::json!([
         {"op":"create", "type":"mesh", "in":composition, "id":"$image",
-         "props":{"name":name, "mesh.asset":"image", "mesh.look":"unlit"}}
+         "props":{
+             "name": name,
+             "mesh.asset": "image",
+             "mesh.look": "unlit",
+             "mesh.image": hash,
+             "mesh.image_width": size.x,
+             "mesh.image_height": size.y,
+             "mesh.crop_left": 0.0,
+             "mesh.crop_top": 0.0,
+             "mesh.crop_right": 1.0,
+             "mesh.crop_bottom": 1.0
+         }}
     ])).map_err(|error| error.message())?;
     let id = plan.aliases["$image"];
-    plan.ops.push(Op::Set { id, path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(image_geometry(png, [0., 0., 1., 1.])) });
     let version = apply_ops(&mut doc.0, "Import image", "human", plan.ops)?;
     Ok(serde_json::json!({"ok":true, "id":id.to_string(), "version":version}).to_string())
 }
 
 pub fn crop_image_plane(app: &mut WorkerApp, node: String, bounds: Vec<f64>) -> Result<String, String> {
-    use iron_document::{Op, Slot};
+    use iron_document::{Op, Slot, Value};
     let bounds: [f64; 4] = bounds.try_into().map_err(|_| "Expected four crop bounds")?;
     if !bounds.iter().all(|value| (0.0..=1.0).contains(value)) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
         return Err("Crop must have positive area inside the image".into());
@@ -1633,16 +1672,221 @@ pub fn crop_image_plane(app: &mut WorkerApp, node: String, bounds: Vec<f64>) -> 
     let mut doc = image_store(app)?;
     let id = node.parse::<iron_document::NodeId>().map_err(|_| "Invalid image id")?;
     let tree = iron_document::Tree::authored_only(doc.0.authored());
-    let path = "mesh.geometry".parse().unwrap();
     if !matches!(tree.leaf(id, "mesh.asset".parse().unwrap()), Some(Slot::Const(asset)) if asset.as_str() == Some("image")) {
         return Err("Select an imported image".into());
     }
-    let Some(Slot::Const(geometry)) = tree.leaf(id, path) else { return Err("Cannot crop computed geometry".into()) };
-    let png = geometry.field("png").and_then(|value| value.as_str()).ok_or("Missing image source")?;
-    let next = image_geometry(png.to_owned(), bounds);
-    if *geometry == next { return Ok(serde_json::json!({"ok":true}).to_string()); }
-    let version = apply_ops(&mut doc.0, "Crop image", "human", vec![Op::Set { id, path, slot: Slot::Const(next) }])?;
-    Ok(serde_json::json!({"ok":true, "version":version}).to_string())
+    let has_image = matches!(
+        tree.leaf(id, "mesh.image".parse().unwrap()),
+        Some(Slot::Const(value)) if value.as_str().is_some_and(crate::document_bridge::is_valid_image_hash)
+    );
+    if !has_image {
+        return Err("Missing image source".into());
+    }
+    let paths = ["mesh.crop_left", "mesh.crop_top", "mesh.crop_right", "mesh.crop_bottom"];
+    let mut ops = Vec::with_capacity(4);
+    for (leaf, value) in paths.into_iter().zip(bounds) {
+        let path = leaf.parse().unwrap();
+        let Some(Slot::Const(current)) = tree.leaf(id, path) else {
+            return Err("Cannot crop computed crop bounds".into());
+        };
+        let next = Value::Number(value);
+        if *current != next {
+            ops.push(Op::Set { id, path, slot: Slot::Const(next) });
+        }
+    }
+    if ops.is_empty() {
+        return Ok(serde_json::json!({"ok": true}).to_string());
+    }
+    let version = apply_ops(&mut doc.0, "Crop image", "human", ops)?;
+    Ok(serde_json::json!({"ok": true, "version": version}).to_string())
+}
+
+#[cfg(test)]
+mod image_asset_tests {
+    use super::*;
+    use base64::Engine;
+    use iron_document::{Actor, NodeId, Op, Slot, Store, TransactionInput, Value, edit};
+    use serde_json::{Value as Json, json};
+
+    fn make_png(width: u32, height: u32, rgba: [u8; 4]) -> (String, String) {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let data: Vec<u8> = (0..(width * height) as usize).flat_map(|_| rgba).collect();
+            writer.write_image_data(&data).unwrap();
+        }
+        let hash = crate::document_bridge::image_plane_sha256_for_test(&bytes);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        (hash, b64)
+    }
+
+    fn app_with_3d_comp() -> (WorkerApp, NodeId) {
+        let mut store = Store::new();
+        let plan = edit::plan_intents(&store, &json!([
+            { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
+        ])).unwrap();
+        store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        let comp = plan.aliases["$c"];
+        let mut app = bevy::prelude::App::new();
+        app.insert_resource(crate::document_bridge::DocumentStore(store));
+        app.init_resource::<crate::document_bridge::PendingLoad>();
+        app.init_resource::<crate::document_bridge::ImageAssets>();
+        (WorkerApp::new(app, bevy::prelude::Entity::PLACEHOLDER), comp)
+    }
+
+    #[test]
+    fn image_asset_import_and_required_hashes_keep_binary_out_of_document() {
+        let (mut app, comp) = app_with_3d_comp();
+        let (hash, b64) = make_png(40, 20, [255, 10, 20, 255]);
+
+        // Unloaded hash cannot be imported yet.
+        assert!(import_image_plane(&mut app, comp.to_string(), "photo".into(), hash.clone()).is_err());
+        // Mismatched hash is rejected.
+        assert!(image_asset(&mut app, "0".repeat(64), b64.clone()).is_err());
+
+        let reply: Json = serde_json::from_str(&image_asset(&mut app, hash.clone(), b64.clone()).unwrap()).unwrap();
+        assert_eq!(reply, json!({"ok": true, "hash": hash, "width": 40, "height": 20}));
+
+        let imported: Json = serde_json::from_str(&import_image_plane(&mut app, comp.to_string(), "photo".into(), hash.clone()).unwrap()).unwrap();
+        assert_eq!(imported["ok"], json!(true));
+        let id: NodeId = imported["id"].as_str().unwrap().parse().unwrap();
+
+        // Required hashes lists the imported hash once (even when imported twice).
+        let _ = import_image_plane(&mut app, comp.to_string(), "photo-2".into(), hash.clone()).unwrap();
+        let required: Vec<String> = serde_json::from_str(&image_assets(&mut app).unwrap()).unwrap();
+        assert_eq!(required, vec![hash.clone()]);
+
+        // Saved canonical JSON holds the hash and dimensions, never the PNG bytes, and uses schema 26.
+        let saved = app.world().resource::<crate::document_bridge::DocumentStore>().0.save();
+        assert!(saved.starts_with(&format!("{{\"schema\": {},", iron_document::serial::SCHEMA)));
+        assert!(saved.contains(&hash));
+        assert!(!saved.contains(&b64));
+        let store = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
+        assert_eq!(store.resolved(id, "mesh.image".parse().unwrap()), Some(Value::Str(hash.clone())));
+        assert_eq!(store.resolved(id, "mesh.image_width".parse().unwrap()), Some(Value::Number(40.0)));
+        assert_eq!(store.resolved(id, "mesh.image_height".parse().unwrap()), Some(Value::Number(20.0)));
+        assert_eq!(crate::document_bridge::image_half_size(store, id), Some(Vec3::new(1.0, 0.5, 0.0)));
+
+        // PendingLoad is visible to `image_assets` immediately before the next sync.
+        let reloaded = Store::load(&saved).unwrap();
+        app.world_mut().resource_mut::<crate::document_bridge::PendingLoad>().0 = Some(reloaded);
+        let pending_required: Vec<String> = serde_json::from_str(&image_assets(&mut app).unwrap()).unwrap();
+        assert_eq!(pending_required, vec![hash]);
+    }
+
+    #[test]
+    fn crop_image_plane_writes_only_changed_crop_leaves_and_validates() {
+        let (mut app, comp) = app_with_3d_comp();
+        let (hash, b64) = make_png(40, 20, [0, 128, 255, 255]);
+        image_asset(&mut app, hash.clone(), b64).unwrap();
+        let imported: Json = serde_json::from_str(&import_image_plane(&mut app, comp.to_string(), "photo".into(), hash.clone()).unwrap()).unwrap();
+        let id_str = imported["id"].as_str().unwrap().to_owned();
+        let id: NodeId = id_str.parse().unwrap();
+
+        // No-op crop leaves version unchanged.
+        let v_before = app.world().resource::<crate::document_bridge::DocumentStore>().0.authored().version().0;
+        let noop: Json = serde_json::from_str(&crop_image_plane(&mut app, id_str.clone(), vec![0.0, 0.0, 1.0, 1.0]).unwrap()).unwrap();
+        assert_eq!(noop, json!({"ok": true}));
+        assert_eq!(app.world().resource::<crate::document_bridge::DocumentStore>().0.authored().version().0, v_before);
+
+        // Cropping left + bottom writes only those two leaves.
+        let cropped: Json = serde_json::from_str(&crop_image_plane(&mut app, id_str.clone(), vec![0.25, 0.0, 1.0, 0.5]).unwrap()).unwrap();
+        assert_eq!(cropped["ok"], json!(true));
+        let store = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
+        let last_tx = store.history().log().last().unwrap();
+        assert_eq!(last_tx.ops.len(), 2);
+        assert_eq!(store.resolved(id, "mesh.crop_left".parse().unwrap()), Some(Value::Number(0.25)));
+        assert_eq!(store.resolved(id, "mesh.crop_top".parse().unwrap()), Some(Value::Number(0.0)));
+        assert_eq!(store.resolved(id, "mesh.crop_right".parse().unwrap()), Some(Value::Number(1.0)));
+        assert_eq!(store.resolved(id, "mesh.crop_bottom".parse().unwrap()), Some(Value::Number(0.5)));
+        assert_eq!(crate::document_bridge::image_half_size(store, id), Some(Vec3::new(0.75, 0.25, 0.0)));
+
+        // Bound crop leaf cannot be overwritten by `crop_image_plane`.
+        app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>().0.apply(TransactionInput {
+            label: "bind".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
+            ops: vec![Op::Set { id, path: "mesh.crop_left".parse().unwrap(), slot: Slot::bound(iron_document::expr::Expr::parse("0.1").unwrap()) }],
+        }).unwrap();
+        assert!(crop_image_plane(&mut app, id_str, vec![0.2, 0.0, 1.0, 1.0]).is_err());
+    }
+
+    #[test]
+    fn image_asset_invalidates_missing_referenced_images_on_sync() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::document_bridge::{
+            ChangeInbox, CompositionLayers, DocumentChanges, DocumentOrigin, DocumentStore, Drawables,
+            GeometryRevision, GestureRequests, HistoryRequests, ImageAssets, LatencyRequested, Modes,
+            NodeMap, PendingLoad, PendingTransactions, SpatialScene, SyncedVersion, sync_document,
+        };
+
+        let (hash, b64) = make_png(8, 4, [20, 200, 80, 255]);
+        let mut store = Store::new();
+        let plan = edit::plan_intents(&store, &json!([
+            { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
+            { "op": "create", "type": "mesh", "in": "$c", "id": "$m", "props": {
+                "name": "photo", "mesh.asset": "image", "mesh.look": "unlit",
+                "mesh.image": hash, "mesh.image_width": 8, "mesh.image_height": 4
+            } },
+        ])).unwrap();
+        store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        let id = plan.aliases["$m"];
+
+        let mut app = bevy::prelude::App::new();
+        app.insert_resource(DocumentStore(store));
+        app.init_resource::<crate::host_events::HostEvents>();
+        app.init_resource::<PendingTransactions>();
+        app.init_resource::<HistoryRequests>();
+        app.init_resource::<PendingLoad>();
+        app.init_resource::<GestureRequests>();
+        app.init_resource::<SyncedVersion>();
+        app.init_resource::<NodeMap>();
+        app.init_resource::<DocumentChanges>();
+        app.init_resource::<GeometryRevision>();
+        app.init_resource::<CompositionLayers>();
+        app.init_resource::<Time>();
+        app.init_resource::<DocumentOrigin>();
+        app.init_resource::<Drawables>();
+        app.init_resource::<Modes>();
+        app.init_resource::<crate::document_bridge::ui::UiChanges>();
+        app.insert_resource(ClearColor(crate::bevy_app::CANVAS_LIGHT));
+        app.init_resource::<LatencyRequested>();
+        app.init_resource::<SpatialScene>();
+        app.init_resource::<ChangeInbox>();
+        app.init_resource::<ImageAssets>();
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.world_mut().run_system_once(crate::document_bridge::setup_mesh_assets).unwrap();
+        let mut worker = WorkerApp::new(app, bevy::prelude::Entity::PLACEHOLDER);
+        let sync = worker.world_mut().register_system(sync_document);
+
+        // Initial sync before asset bytes arrive: entity exists, no mesh/box yet.
+        worker.world_mut().run_system(sync).unwrap();
+        let entity = worker.world().resource::<NodeMap>().entity(id).unwrap();
+        assert!(worker.world().get::<Mesh3d>(entity).is_none());
+        assert!(worker.world().get::<crate::bevy_app::scene3d::Shape>(entity).is_none());
+
+        // Host discovers required hash and supplies bytes via `image_asset`.
+        let required: Vec<String> = serde_json::from_str(&image_assets(&mut worker).unwrap()).unwrap();
+        assert_eq!(required, vec![hash.clone()]);
+        image_asset(&mut worker, hash.clone(), b64).unwrap();
+
+        // Next sync invalidates and builds the missing referenced image plane.
+        worker.world_mut().run_system(sync).unwrap();
+        assert!(worker.world().get::<Mesh3d>(entity).is_some());
+        let crate::bevy_app::scene3d::Shape::Box(bounds, _) = worker.world().get::<crate::bevy_app::scene3d::Shape>(entity).unwrap().clone();
+        assert_eq!(bounds.half_size, Vec3::new(1.0, 0.5, 0.0));
+
+        // Cropping updates the plane's mesh and box on sync.
+        let first_mesh = worker.world().get::<Mesh3d>(entity).unwrap().0.clone();
+        crop_image_plane(&mut worker, id.to_string(), vec![0.5, 0.0, 1.0, 1.0]).unwrap();
+        worker.world_mut().run_system(sync).unwrap();
+        assert_ne!(worker.world().get::<Mesh3d>(entity).unwrap().0, first_mesh);
+        let crate::bevy_app::scene3d::Shape::Box(bounds, _) = worker.world().get::<crate::bevy_app::scene3d::Shape>(entity).unwrap().clone();
+        assert_eq!(bounds.half_size, Vec3::new(0.5, 0.5, 0.0));
+    }
 }
 
 pub fn document_import_svg(app: &mut WorkerApp, text: String) -> String {

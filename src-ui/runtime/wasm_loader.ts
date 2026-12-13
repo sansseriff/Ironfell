@@ -30,7 +30,7 @@ function fetchBytes(backend: Backend): Promise<ArrayBuffer> {
  * Idempotent; resolves when the module is compiled.
  */
 export function prefetchWasm(backend: Backend): Promise<WebAssembly.Module> {
-    if (!early) {
+    if (!early || early.backend !== backend) {
         const url = wasmUrlFor(backend);
         // Streaming compiles while the bytes arrive; servers that send
         // another type than application/wasm need the buffered path.
@@ -38,8 +38,14 @@ export function prefetchWasm(backend: Backend): Promise<WebAssembly.Module> {
             ? WebAssembly.compileStreaming(fetch(url)).catch(() => fetchBytes(backend).then(b => WebAssembly.compile(b)))
             : fetchBytes(backend).then(b => WebAssembly.compile(b));
         early = { backend, module };
+        module.catch(() => forgetWasm(module));
     }
     return early.module;
+}
+
+/** Drop only the stalled compile, never a newer request for the same backend. */
+export function forgetWasm(module: Promise<WebAssembly.Module>) {
+    if (early?.module === module) early = null;
 }
 
 /** Whether prefetched bytes are waiting (for the driver and tests). */
@@ -64,7 +70,7 @@ export class WasmLoader {
             if (early?.backend === backend) {
                 // A failed prefetch is retried rather than failing the boot.
                 this.promise = early.module.catch(() => fetchBytes(backend));
-                early = null;
+
             } else {
                 this.promise = fetchBytes(backend);
             }

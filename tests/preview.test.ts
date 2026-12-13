@@ -78,7 +78,7 @@ describe('tx.preview', () => {
 });
 
 // The real loader imports the built engine by `?url`; previews here fetch through the stub below.
-mock.module('../src-ui/runtime/wasm_loader', () => ({ wasmUrlFor: () => 'http://preview.test/engine.wasm' }));
+mock.module('../src-ui/runtime/variant_policy', () => ({ variantFlagsFromUrl: () => 0 }));
 const EMPTY_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 const wasmResponse = () => new Response(EMPTY_WASM, { headers: { 'content-type': 'application/wasm' } });
 const REQUEST: PreviewRequest = { intents: '[]', composition: '#1' };

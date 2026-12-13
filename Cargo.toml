@@ -70,6 +70,7 @@ native = ["bevy/multi_threaded", "iron_text/system"]
 
 [dependencies]
 base64 = "0.22"
+sha2 = "0.10"
 png = "0.18"
 bevy.workspace = true
 serde.workspace = true

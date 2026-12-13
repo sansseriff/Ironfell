@@ -1666,7 +1666,7 @@ pub fn import_image_plane(app: &mut WorkerApp, composition: String, name: String
 pub fn crop_image_plane(app: &mut WorkerApp, node: String, bounds: Vec<f64>) -> Result<String, String> {
     use iron_document::{Op, Slot, Value};
     let bounds: [f64; 4] = bounds.try_into().map_err(|_| "Expected four crop bounds")?;
-    if !bounds.iter().all(|value| (0.0..=1.0).contains(value)) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+    if !crate::document_bridge::ImagePlaneSpec::valid_crop(bounds) {
         return Err("Crop must have positive area inside the image".into());
     }
     let mut doc = image_store(app)?;

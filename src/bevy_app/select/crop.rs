@@ -413,11 +413,13 @@ pub(crate) fn solve_crop_drag(
 ) -> [f64; 4] {
     let [l0, t0, r0, b0] = start_crop;
     let [fw, fh] = full_size;
-    if fw <= 1e-9 || fh <= 1e-9 {
+    if delta_local == [0.0, 0.0] || fw <= 1e-9 || fh <= 1e-9 {
         return start_crop;
     }
-    let min_x = MIN_CROP.min((r0 - l0).max(1e-4));
-    let min_y = MIN_CROP.min((b0 - t0).max(1e-4));
+    // A valid crop can already be smaller than the interactive minimum.
+    // Its current span is then the limit, so a drag can still enlarge it.
+    let min_x = MIN_CROP.min(r0 - l0);
+    let min_y = MIN_CROP.min(b0 - t0);
     let [dx, dy] = delta_local;
     let (sx, sy) = handle.sides();
 
@@ -523,20 +525,13 @@ pub(crate) fn solve_crop_drag(
         }
     }
 
-    let snap = |v: f64| {
-        if v.abs() <= EDGE_SNAP_EPS {
-            0.0
-        } else if (1.0 - v).abs() <= EDGE_SNAP_EPS {
-            1.0
-        } else {
-            v.clamp(0.0, 1.0)
-        }
+    // Only snap a moving edge outwards. Snapping both ends to the same
+    // boundary would erase a sliver and can move a bound, locked edge.
+    let snap = |v: f64, old: f64, edge: f64| {
+        if v != old && (v - edge).abs() <= EDGE_SNAP_EPS { edge } else { v }
     };
-    let l = snap(l);
-    let t = snap(t);
-    let r = snap(r).max(l + min_x).min(1.0);
-    let b = snap(b).max(t + min_y).min(1.0);
-    [l, t, r, b]
+    let crop = [snap(l, l0, 0.), snap(t, t0, 0.), snap(r, r0, 1.), snap(b, b0, 1.)];
+    if crate::document_bridge::ImagePlaneSpec::valid_crop(crop) { crop } else { start_crop }
 }
 
 /// Snapshot kept on `SelectTool` for the currently selected image plane.
@@ -930,6 +925,21 @@ mod tests {
         assert!((c[0] - (1.0 - MIN_CROP)).abs() < 1e-9 && (c[2] - 1.0).abs() < 1e-9);
         let c = solve_crop_drag(CropHandle::Left, [0.25, 0.0, 1.0, 1.0], full, free, [-5.0, 0.0], false, false);
         assert_eq!(c[0], 0.0);
+    }
+
+    #[test]
+    fn tiny_accepted_crops_stay_valid_on_every_handle() {
+        for start in [[0., 0., 0.00001, 0.00001], [0.99999, 0.99999, 1., 1.], [0., 0., 1., 0.00001]] {
+            for handle in CropHandle::CORNERS.into_iter().chain(CropHandle::EDGES) {
+                for (shift, alt) in [(false, false), (true, false), (false, true), (true, true)] {
+                    for delta in [[0., 0.], [2., -2.], [-2., 2.]] {
+                        let c = solve_crop_drag(handle, start, [2., 1.], [true; 4], delta, shift, alt);
+                        assert!(c.iter().all(|v| (0.0..=1.0).contains(v)) && c[0] < c[2] && c[1] < c[3], "{c:?}");
+                        if delta == [0., 0.] { assert_eq!(c, start); }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

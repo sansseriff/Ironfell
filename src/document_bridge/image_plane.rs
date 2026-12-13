@@ -165,6 +165,10 @@ pub(crate) struct Plane {
 }
 
 impl Plane {
+    pub(crate) fn valid_crop([left, top, right, bottom]: [f64; 4]) -> bool {
+        0.0 <= left && left < right && right <= 1.0 && 0.0 <= top && top < bottom && bottom <= 1.0
+    }
+
     pub(crate) fn of(store: &Store, id: NodeId) -> Option<Plane> {
         let read = |path: &str| store.resolved(id, path.parse().expect("declared leaf"));
         let hash = read("mesh.image")?.as_str()?.to_owned();
@@ -188,13 +192,9 @@ impl Plane {
         if !within(size) {
             return None;
         }
-        let [left, top, right, bottom] = ["mesh.crop_left", "mesh.crop_top", "mesh.crop_right", "mesh.crop_bottom"]
+        let crop = ["mesh.crop_left", "mesh.crop_top", "mesh.crop_right", "mesh.crop_bottom"]
             .map(|k| read(k).and_then(|v| v.as_f64()).unwrap_or(f64::NAN));
-        let unit = |x: f64| (0.0..=1.0).contains(&x);
-        if !(unit(left) && unit(top) && unit(right) && unit(bottom) && left < right && top < bottom) {
-            return None;
-        }
-        Some(Plane { hash, size, crop: [left, top, right, bottom] })
+        Self::valid_crop(crop).then_some(Plane { hash, size, crop })
     }
 
     /// Half the plane's extent: the whole image's longer side spans 2 world

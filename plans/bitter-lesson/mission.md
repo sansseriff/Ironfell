@@ -87,6 +87,8 @@ open until a matched editor/server deploy. No paid trials without confirmation.
   guest identities, opt-in same-composition follow, Escape, departure and no
   authored/undo changes. Loss and reload smokes still pass. No account identity
   or 3D orbit following yet. Run the three room smokes in scopes §10.6.
+  Selection overlays read the visible panel's cached bounds only; the live
+  check excludes a second, hidden composition even when its id is requested.
 - M2 / 2.3 and 2.5: `iron.capture`, `fromPixel`, `toPixel` and `atPoint`
   found an offset rectangle from actual PNG pixels at 1× and 2×, both at
   full density and downsampled. This proves bounds hits, not raster visibility.

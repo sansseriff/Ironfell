@@ -204,7 +204,7 @@ const id = (value: unknown): value is string => typeof value === 'string' && val
  *  positive zoom. Null when it is not an object. */
 function clean(raw: any): PresenceState | null {
   if (!raw || typeof raw !== 'object') return null;
-  const selection = Array.isArray(raw.selection) ? raw.selection.slice(0, SELECTION_LIMIT).filter(id) : [];
+  const selection = Array.isArray(raw.selection) ? [...new Set<string>(raw.selection.slice(0, SELECTION_LIMIT).filter(id))] : [];
   const v = raw.view, c = raw.cursor;
   const view = v && typeof v === 'object' && id(v.composition) && finite(v.x) && finite(v.y) && finite(v.zoom) && v.zoom > 0
     ? { composition: v.composition, x: v.x, y: v.y, zoom: v.zoom } : null;

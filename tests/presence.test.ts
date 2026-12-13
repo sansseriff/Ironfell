@@ -135,9 +135,11 @@ test('selections are bounded both ways and peers carry only known fields', () =>
   const seen = watch(presence);
   assert.ok(link.receive(JSON.stringify({ type: 'presence', client: 7, selection: ids, view: { composition: 'c1', x: 1, y: 2, zoom: 0 }, cursor: { x: 'a', y: 1 }, extra: 1 })));
   assert.deepEqual(seen.at(-1), [{ client: 7, selection: ids.slice(1, 32), view: null, cursor: null }]);
+  link.receive(JSON.stringify({ type: 'presence', client: 7, selection: ['#2', '#2'] }));
+  assert.deepEqual(seen.at(-1)?.[0].selection, ['#2']);
   for (const bad of ['{"type":"presence",', '{"type":"presence","client":0}', '{"type":"presence","client":1.5}', frame(4), '{"type":"presence","client":8,"selection":"' + 'x'.repeat(20000) + '"}'])
     assert.ok(link.receive(bad));
-  assert.equal(seen.length, 2, 'malformed frames, our own echo and oversized frames are ignored');
+  assert.equal(seen.length, 3, 'malformed frames, our own echo and oversized frames are ignored');
 });
 
 test('peers expire unheard after the ttl, leave at once, and heartbeats keep them', () => {

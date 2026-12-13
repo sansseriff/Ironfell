@@ -154,7 +154,7 @@
     void doc.version; // an edit moves them
     if (!ids || !shown) return void (bounds = {});
     let live = true;
-    const query = { op: "spatial_query" as const, query_json: JSON.stringify({ ids: ids.split(" ") }) };
+    const query = { op: "spatial_query" as const, query_json: JSON.stringify({ ids: ids.split(" "), visiblePanel: panel }) };
     const t = setTimeout(() => doc.command<typeof bounds>(query).then((r) => { if (live && r && !("ok" in r)) bounds = r; }, () => {}), 1000 / 15);
     return () => { live = false; clearTimeout(t); };
   });

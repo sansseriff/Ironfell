@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| Sleeping and presence | [M1](bitter-lesson/mission.md): remote selections use cached visible composition bounds without pulling hidden owners. WebGL2 isolation regression passed. |
 | Capture coordinates | [M2](bitter-lesson/mission.md): capture and preview framing metadata, pixel ↔ composition helpers and bounds lookup. WebGL2 PNG checks passed at 1×/2×. Occlusion remains open. |
 | View control | [M1 / 2.4](bitter-lesson/mission.md): session-only 2D centre and zoom read/write, guarded against panel replacement. Verified at 1× and 2×. |
 | AI/3D rework | [Standing mission, scorecard and next action](bitter-lesson/mission.md). M1 verified locally. Next: visual feedback and unfamiliar-agent evidence. |

@@ -1768,7 +1768,17 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
     let nums = |k: &str| q.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<_>>());
     if let Some(ids) = q.get("ids").and_then(|v| v.as_array()) {
         let ids: Vec<_> = ids.iter().filter_map(id).collect();
-        agent_current(app, &ids, true);
+        let ids = if let Some(panel) = q.get("visiblePanel") {
+            let world = app.world();
+            let Some((shown, ..)) = panel.as_str().and_then(|name| camera_panel(world, name)) else {
+                return "{}".into();
+            };
+            let tree = world.resource::<crate::document_bridge::DocumentStore>().0.tree();
+            ids.into_iter().filter(|&node| iron_document::composition::composition_of(tree, node) == Some(shown)).collect()
+        } else {
+            agent_current(app, &ids, true);
+            ids
+        };
         let out: serde_json::Map<String, serde_json::Value> = ids.iter().map(|i| (i.to_string(), bounds_json(app, *i))).collect();
         return serde_json::Value::Object(out).to_string();
     }

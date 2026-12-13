@@ -61,7 +61,7 @@ export class QuerySubscriptions {
     }
     for (const query of this.queries.values()) {
       const op = query.command.op;
-      const relevant = change.reset || (wholeDocument(query.command) ? committed : op === 'compositions' ? change.compositions
+      const relevant = change.reset || (wholeDocument(query.command) || op === 'workspace_strip' || op === 'narrative_list' ? committed : op === 'compositions' ? change.compositions
         : change.structure || (op === 'composition_info' ? change.compositions
         : !query.dependencies.size || change.nodes.some(node => query.dependencies.has(node))));
       if (relevant) { query.dirty = true; query.generation++; }

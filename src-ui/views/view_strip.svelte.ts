@@ -32,49 +32,41 @@ const BUILT_IN: Record<string, Omit<StripItem, "key">> = {
 const ICONS: Partial<Record<Notation, Component<any>>> = { composition: Shapes, narrative: BookOpen, layers: Layers, entities: Box, conversation: MessageSquare, selection: SlidersHorizontal, markup: FileCode };
 
 class ViewStrip {
-  items: StripItem[] = $state([]);
-  #timer: ReturnType<typeof setInterval> | null = null;
-  #users = 0;
-
-  async read() {
-    try {
-      const doc = controllerManager.docClient;
-      const r = await doc.command<{ ok: boolean; strip: string[] }>({ op: "workspace_strip" });
-      if (!r.ok) return;
-      let narratives: { id: string; name: string }[] = [];
-      if (r.strip.includes("narratives")) {
-        const n = await doc.command<{ ok: boolean; narratives: { id: string; name: string }[] }>({ op: "narrative_list" });
-        narratives = n.ok ? n.narratives : [];
+  #strip = $state<string[]>([]);
+  #narratives = $state<{ id: string; name: string }[]>([]);
+  items = $derived.by(() => {
+    const out: StripItem[] = [];
+    for (const word of this.#strip) {
+      if (word === "narratives") {
+        for (const n of this.#narratives) out.push({ key: `narrative:${n.name || n.id}`, label: n.name || "Narrative", icon: BookOpen, spec: { source: n.name || n.id, notation: "narrative" } });
+      } else if (BUILT_IN[word]) {
+        out.push({ key: word, ...BUILT_IN[word] });
+      } else {
+        const [notation, source] = [word.slice(0, word.indexOf(":")), word.slice(word.indexOf(":") + 1).replaceAll("_", " ")];
+        out.push({ key: word, label: source, icon: ICONS[notation as Notation] ?? PanelLeft, spec: { source, notation: notation as Notation } });
       }
-      const out: StripItem[] = [];
-      for (const word of r.strip) {
-        if (word === "narratives") {
-          for (const n of narratives) out.push({ key: `narrative:${n.name || n.id}`, label: n.name || "Narrative", icon: BookOpen, spec: { source: n.name || n.id, notation: "narrative" } });
-        } else if (BUILT_IN[word]) {
-          out.push({ key: word, ...BUILT_IN[word] });
-        } else {
-          const [notation, source] = [word.slice(0, word.indexOf(":")), word.slice(word.indexOf(":") + 1).replaceAll("_", " ")];
-          out.push({ key: word, label: source, icon: ICONS[notation as Notation] ?? PanelLeft, spec: { source, notation: notation as Notation } });
-        }
-      }
-      if (JSON.stringify(out.map((i) => i.key)) !== JSON.stringify(this.items.map((i) => i.key))) this.items = out;
-    } catch {
-      // No engine session yet.
     }
-  }
+    return out;
+  });
 
   use(): () => void {
-    if (this.#users++ === 0) {
-      void this.read();
-      // Contexts and narratives change rarely: a slow poll.
-      this.#timer = setInterval(() => void this.read(), 2000);
-    }
-    return () => {
-      if (--this.#users === 0 && this.#timer) {
-        clearInterval(this.#timer);
-        this.#timer = null;
-      }
-    };
+    // The document client shares identical subscriptions across panels.
+    const doc = controllerManager.docClient;
+    return $effect.root(() => {
+      $effect(() => {
+        void doc.generation;
+        return doc.subscribe<{ ok: boolean; strip: string[] }>({ op: "workspace_strip" }, r => {
+          this.#strip = r.ok ? r.strip : [];
+        });
+      });
+      $effect(() => {
+        void doc.generation;
+        if (!this.#strip.includes("narratives")) return;
+        return doc.subscribe<{ ok: boolean; narratives: { id: string; name: string }[] }>({ op: "narrative_list" }, r => {
+          this.#narratives = r.ok ? r.narratives : [];
+        });
+      });
+    });
   }
 
   /** The strip item a view is, if any. */

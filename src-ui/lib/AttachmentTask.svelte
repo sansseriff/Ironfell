@@ -62,8 +62,14 @@
   $effect(() => { if (owner && (doc.generation !== session || doc.documentEpoch !== epoch)) close(); });
   // A refusal ("Select a main component") lasts until the selection changes.
   $effect(() => { void doc.selection; untrack(() => { if (!owner) error = ""; }); });
-  const timer = setInterval(refresh, 400);
-  onDestroy(() => { serial++; clearInterval(timer); });
+  $effect(() => {
+    if (!owner || busy) return;
+    void doc.selection;
+    void doc.version;
+    void doc.sessionVersion;
+    untrack(() => void refresh());
+  });
+  onDestroy(() => { serial++; });
   function toggle(id: string) { picked = picked.includes(id) ? picked.filter(p => p !== id) : [...picked, id]; }
   async function perform(verb: string, args: Record<string, unknown>) {
     busy = true; error = ""; serial++;
@@ -72,7 +78,7 @@
       if (!r.ok) error = r.error ?? "The operation could not be applied";
       else { if (verb === "attach_points") picked = []; editing = ""; }
     } catch (e) { error = String(e); }
-    finally { busy = false; await refresh(); }
+    finally { busy = false; }
   }
   async function offsets(p: Point) {
     const x = Number(offsetX), y = Number(offsetY);
@@ -82,7 +88,7 @@
       const r = await doc.command({ op: "inspect_patch", node: p.id, patch: JSON.stringify({ values: { "attachment.dx": String(x), "attachment.dy": String(y) }, label: "edit attachment offset" }) });
       if (!r.ok) error = r.error; else editing = "";
     } catch (e) { error = String(e); }
-    finally { busy = false; await refresh(); }
+    finally { busy = false; }
   }
 </script>
 

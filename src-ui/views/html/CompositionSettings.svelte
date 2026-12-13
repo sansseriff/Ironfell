@@ -10,7 +10,6 @@
   import Check from "@lucide/svelte/icons/check";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import { controlState } from "../../runtime/commands.svelte";
-  import { onDestroy } from "svelte";
   import { controllerManager } from "../../controller-manager.svelte";
   import { settings } from "../../runtime/settings.svelte";
   import type { ViewSpec } from "../views";
@@ -41,19 +40,23 @@
     }
   }
 
-  // Liveness changes without a document version (a producer starts or is
-  // frozen), so re-read while the menu is open as well as on each version.
   $effect(() => {
     void doc.generation;
-    void spec.source;
-    refresh();
+    const unsubscribe = doc.subscribe<Info>({ op: 'composition_info', source: spec.source }, r => {
+      queryGeneration++;
+      info = r?.ok ? r : null;
+    });
+    return () => { queryGeneration++; unsubscribe(); };
   });
-  // Also until the first answer: a view mounted before the engine is ready
-  // gets none, and the button would never appear.
-  const poll = setInterval(() => {
-    if (open || !info) refresh();
-  }, 500);
-  onDestroy(() => { queryGeneration++; clearInterval(poll); });
+
+  // Producer liveness can change without a document edit. Sample it only
+  // while the status is visible.
+  $effect(() => {
+    if (!open) return;
+    void refresh();
+    const poll = setInterval(refresh, 500);
+    return () => clearInterval(poll);
+  });
 
   async function set(run: Run) {
     await doc.command({ op: 'set_run_mode', source: spec.source, mode: run });

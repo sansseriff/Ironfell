@@ -103,10 +103,7 @@
    *  and a line saying what it is (where it starts, how far behind, a
    *  query's status). */
   type EntityState = { node: string; name: string | null; kind: "accumulate" | "trace" | "query"; text: string | null; detail: string | null };
-  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[]; state?: EntityState[]; awake?: boolean; def_id?: string } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections?: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null; problems?: string[] };
-  // Every section, in the built-in order: what an older engine's inspection
-  // (without `sections`) shows.
-  const SECTIONS = ["main", "port", "component", "table", "position", "text", "layout", "appearance", "fill", "stroke", "effects", "other", "add"];
+  type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[]; state?: EntityState[]; awake?: boolean; def_id?: string } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null; problems?: string[] };
   let inspected: Inspected | null = $state(null);
   let setError = $state("");
   let generation = 0;
@@ -495,7 +492,7 @@
       {/snippet}
       <!-- Sections in the order the selection's view resolves (`inspector.sections`,
            contexts.md §2.7); each shows only where its node has what it edits. -->
-      {#each inspected.sections ?? SECTIONS as section (section)}
+      {#each inspected.sections as section (section)}
         {#if section === "main" && (inspected.main)}
           <Section title="Main component" class="property-section" headerClass="component" data-section="main" meta="{inspected.main.instances} instance{inspected.main.instances === 1 ? '' : 's'}">
             {#snippet heading()}<h3 class="main-chip"><ComponentIcon size={14} strokeWidth={1.75} />Main component</h3>{/snippet}

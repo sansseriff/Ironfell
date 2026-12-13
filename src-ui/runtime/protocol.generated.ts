@@ -305,3 +305,5 @@ export const INDEXED_MESH_LIMITS = {
   maxIndices: 6_000_000,
 } as const;
 export const INDEXED_MESH_SHAPE = 'indexed' as const;
+
+export const CAPTURE_DECLARATIONS = "type Box = [number, number, number, number];\ninterface CaptureOptions {\n  region?: Box;\n  density?: number;\n  panel?: string;\n}\ninterface CaptureFrame2d {\n  dims: '2d';\n  composition: string;\n  pixel: 'corner';\n  size: [number, number];\n  density: number;\n  origin: [number, number];\n  bounds: Box;\n  region: Box;\n  content: Box | null;\n  panel?: string;\n}\ninterface CaptureFrame3d {\n  dims: '3d';\n  composition: string;\n  pixel: 'corner';\n  size: [number, number];\n  camera: string | null;\n}\ntype CaptureFrame = CaptureFrame2d | CaptureFrame3d;\ninterface CapturePixels {\n  uniform: boolean;\n  corner: [number, number, number];\n  transparent: number;\n  differs: number;\n  differsBounds: Box | null;\n}";

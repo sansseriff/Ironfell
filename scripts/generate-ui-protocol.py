@@ -4,7 +4,7 @@ No parallel command registry: field names/types come from engine_api signatures.
 The deliberately small Rust grammar fails closed when a new type needs support.
 """
 from pathlib import Path
-import re, sys
+import json, re, sys
 root = Path(__file__).resolve().parents[1]
 def read(name): return (root / name).read_text()
 def ts_type(t):
@@ -83,6 +83,11 @@ for side in ('MIN','MAX'):
 out.append('} as const;')
 shape=re.search(r'const INDEXED_NAME: .*? = "(\w+)";',material).group(1)
 out += ['export const INDEXED_MESH_SHAPE = '+repr(shape)+' as const;', '']
+# Include the SDK's actual capture declarations in the prompt without the
+# editor documentation. No second list of reply fields to maintain.
+capture = re.sub(r'/\*.*?\*/', '', read('src-ui/model/capture.d.ts'), flags=re.S)
+declarations = '\n'.join(line.removeprefix('export ') for line in capture.splitlines() if line.strip())
+out += ['export const CAPTURE_DECLARATIONS = ' + json.dumps(declarations) + ';', '']
 text='\n'.join(out)
 file=root/'src-ui/runtime/protocol.generated.ts'
 if '--check' in sys.argv:

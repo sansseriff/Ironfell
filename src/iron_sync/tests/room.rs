@@ -124,7 +124,9 @@ impl Server {
         if self.live[from.replica] != Some(from.at) {
             return;
         }
-        let ClientMsg::Push { txs } = serde_json::from_str(frame).unwrap();
+        let ClientMsg::Push { txs } = serde_json::from_str(frame).unwrap() else {
+            panic!("expected Push");
+        };
         let (mut outcomes, mut relayed) = (Vec::new(), Vec::new());
         for p in txs {
             let decided = &mut self.decided[from.replica];

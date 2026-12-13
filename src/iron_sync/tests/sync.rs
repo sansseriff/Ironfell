@@ -48,7 +48,9 @@ fn live(client: u32, version: u64) -> Session {
 }
 
 fn push(s: &mut Session, n: u64) -> Vec<u64> {
-    let ClientMsg::Push { txs } = s.push((0..n).map(|_| tx(0)).collect()).unwrap();
+    let ClientMsg::Push { txs } = s.push((0..n).map(|_| tx(0)).collect()).unwrap() else {
+        panic!("expected Push");
+    };
     txs.into_iter().map(|p| p.seq).collect()
 }
 

@@ -10,6 +10,10 @@ pub mod protocol;
 pub mod room;
 pub mod session;
 
-pub use protocol::{ClientMsg, Outcome, Pending, ServerMsg};
+pub use protocol::{
+    ClientFrame, ClientMsg, ClientMsgKind, Outcome, PeerPresence, Pending, PresenceError,
+    PresencePoint, PresenceState, PresenceView, ServerMsg, ServerMsgKind, decode_client_presence,
+    decode_peer_presence, decode_peer_presence_for, encode_local_presence, parse_client_frame,
+};
 pub use room::{Receipt, Room, RoomError};
 pub use session::{Event, Session, SyncError};

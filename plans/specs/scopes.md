@@ -595,3 +595,12 @@ beside the room and reload checks to exercise unequal 1×/2× views.
 6. Send ephemeral cursor and selection presence separately from document operations.
 7. Load only the requested document regions and their dependencies, fetching verified
    image and mesh assets on demand. Never treat unloaded nodes as deleted.
+
+### 10.7 Shared presence protocol and recovery (2026-12-13)
+
+The relay and engine share the presence messages and bounds in `iron_sync`.
+Classify by the explicit wire tag before parsing the payload so a malformed
+edit cannot become a lossy update. Selection, camera and pointer samples are
+never operations and never advance the room head. The socket can discard
+them when backed up. The reliable session still fences replicas and resumes
+from the decision cursor.

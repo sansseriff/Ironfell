@@ -147,6 +147,8 @@ impl Room {
     }
 
     /// Own writes not yet settled or rejected, by seq, in push order.
+    pub fn pending_len(&self) -> usize { self.pending.len() }
+
     pub fn pending(&self) -> Vec<u64> {
         self.pending.iter().map(|l| l.seq).collect()
     }
@@ -206,7 +208,7 @@ impl Room {
         }
         let msg = self.session.push(txs)?;
         let frame = serde_json::to_string(&msg).expect("a push serializes");
-        let ClientMsg::Push { txs } = msg;
+        let ClientMsg::Push { txs } = msg else { unreachable!("Session::push returns Push") };
         self.pending.extend(txs.into_iter().map(|p| Local { seq: p.seq, applied: Some(p.tx.clone()), sent: p.tx }));
         self.live = self.pending.len();
         Ok(Some(frame))

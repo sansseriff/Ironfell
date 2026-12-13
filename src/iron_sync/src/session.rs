@@ -155,6 +155,7 @@ impl Session {
                         s.outcome(outcome, &mut out)?;
                     }
                 }
+                ServerMsg::Presence { .. } | ServerMsg::Leave { .. } => {}
             }
             Ok(out)
         })

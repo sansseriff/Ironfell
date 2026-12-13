@@ -394,8 +394,7 @@ fn named_nodes(args: &serde_json::Value) -> Vec<iron_document::NodeId> {
 }
 
 pub fn document_view(app: &mut WorkerApp, query_json: String) -> Result<String, String> {
-    let query: iron_document::ViewQuery =
-        serde_json::from_str(&query_json).map_err(|e| String::from(&e.to_string()))?;
+    let query: iron_document::ViewQuery = serde_json::from_str(&query_json).map_err(|e| e.to_string())?;
     let mut store = app
         .world_mut()
         .get_resource_mut::<crate::document_bridge::DocumentStore>()
@@ -403,7 +402,7 @@ pub fn document_view(app: &mut WorkerApp, query_json: String) -> Result<String, 
     // The agent reads to write back: what it sees of a hidden composition
     // is current (reactive-engine.md §8.9). Only the pages it covers are
     // brought up to date (`EN-9`).
-    store.0.view_current(&query).map_err(|e| String::from(&e.to_string()))
+    store.0.view_current(&query).map_err(|e| e.to_string())
 }
 
 pub fn document_apply(app: &mut WorkerApp, transaction_json: String, expect_version: u32) -> String {

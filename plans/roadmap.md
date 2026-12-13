@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| SDK reads | 2026-12-13 · The SDK uses the editor’s document view and version guard. Scene ownership and model inputs come from resolved expressions. Live inspection passed. |
 | Sleeping and presence | [M1](bitter-lesson/mission.md): remote selections use cached visible composition bounds without pulling hidden owners. WebGL2 isolation regression passed. |
 | Unfamiliar optical project | [A checkpoint](bitter-lesson/mission.md#checkpoint-and-next-action) · 9/9 controls and 11/11 preservation checks on first independent edit. Both visual probes moved. Diagnosis relied on data. Further trials paused for integration. |
 | Preview isolation | Single and batch captures share a worker per request, engine readiness events, PendingRequests and one transaction application. Browser checks cover opposing cameras, failed shots and live isolation. |

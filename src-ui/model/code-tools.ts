@@ -17,12 +17,14 @@ import { fromPixel, toPixel, type CaptureOptions } from './capture-frame';
 import { discovery } from './discovery';
 import { lookAt } from './look-at';
 import { meshVisibility, type VisibilityIO, type VisibilityOptions } from './visibility';
-import { outline, type OutlineOptions } from './outline';
+
 import { explain, type ExplainOptions } from './explain';
 import type { DocumentCommand } from '../runtime/protocol.generated';
 import type { PreviewAnswer, PreviewRequest, PreviewBatchRequest, PreviewBatchAnswer } from '../runtime/preview';
 
+type ViewOptions = { depth?: number; fidelity?: 'summary' | 'skeleton' | 'full'; expand?: string[]; connections?: string[] };
 export interface CodeHost {
+  view(query: ViewOptions & { scope: string | null; fidelity: 'summary' | 'skeleton' | 'full'; omit_defaults: boolean }): Promise<string>;
   /** A document RPC by name, answering JSON. */
   call(fn: string, args: unknown[]): Promise<any>;
   /** Read `command` now and again whenever what it reads changes; returns stop. */
@@ -39,6 +41,7 @@ export interface CodeHost {
 
 type Leaf = { authored: unknown; resolved: unknown };
 interface NodeDto {
+  sceneOf?: string; inputs?: Record<string, string>;
   id: string; type: string; name?: string; parent: string | null; page?: string;
   /** A placed picture's or entity's definition (`std:<key>` or an id), and a picture's entity. */
   def?: string; entity?: string;
@@ -56,6 +59,7 @@ interface ReadOptions { depth?: number; includeDerived?: boolean; includeBounds?
 export class TreeNode {
   constructor(private readonly dto: NodeDto, private readonly all: Map<string, TreeNode>) {}
   get id() { return this.dto.id; }
+  get sceneOf() { return this.dto.sceneOf; }
   get def() { return this.dto.def ?? null; }
   get entity() { return this.dto.entity ?? null; }
   get type() { return this.dto.type; }
@@ -301,11 +305,7 @@ const bind = (formula: string) => ({ bind: formula });
 
 const SHAPES = new Set(['path', 'rect', 'ellipse', 'text']);
 const PLOT_LAYERS = new Set(['std:plot_line', 'std:plot_area', 'std:plot_grid', 'std:plot_axis', 'std:plot_legend']);
-/** A scene group repeats `get(#model, 'scene', list())`: its model, from the binding the SDK wrote. */
-const sceneModel = (n: NodeDto) => {
-  const each = n.leaves?.['repeat.each']?.authored as { bind?: string } | undefined;
-  return each?.bind ? /^get\((#[^,.]+)(?:\.query\.value)?, 'scene'/.exec(each.bind)?.[1] ?? null : null;
-};
+
 
 /** A `settled` answer: the newest query request made, and how each code model stands. */
 export type Settled = { done: boolean; seq: number; models: { busy: boolean; published: number | null }[] };
@@ -370,15 +370,9 @@ export function makeCodeTools(host: CodeHost) {
   /** Every code model's scene group: model id -> group id. */
   async function sceneGroups(): Promise<Map<string, string>> {
     const groups = await readFind({ type: 'group', leaves: ['repeat.each'], authoredOnly: true });
-    return new Map(groups.nodes.flatMap((g) => { const m = sceneModel(g); return m ? [[m, g.id] as [string, string]] : []; }));
+    return new Map(groups.nodes.flatMap((g) => { const m = g.sceneOf; return m ? [[m, g.id] as [string, string]] : []; }));
   }
-  /** Each code model's inputs: name -> node id, from its `query.input` binding. */
-  function inputsOf(n: NodeDto): Record<string, string> {
-    const b = (n.leaves?.['query.input']?.authored as { bind?: string } | undefined)?.bind ?? '';
-    const out: Record<string, string> = {};
-    for (const m of b.matchAll(/(\w+): (?:get\()?(#[\w/~]+)/g)) out[m[1]] = m[2];
-    return out;
-  }
+
   const isOverrides = (v: unknown) => v === '{}' || (v !== null && typeof v === 'object' && !Array.isArray(v));
 
   async function index() {
@@ -413,7 +407,7 @@ export function makeCodeTools(host: CodeHost) {
       overrides: lets.nodes.filter((n) => isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, entries: value(n, 'let.value') === '{}' ? {} : value(n, 'let.value') })),
       codeModels: models.nodes.map((m) => {
         const s = st.get(m.id) ?? {};
-        return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: inputsOf(m), status: s.status, ...(s.error ? { error: s.error } : {}), dataKeys: s.dataKeys ?? [], sceneItems: s.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
+        return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: m.inputs ?? {}, status: s.status, ...(s.error ? { error: s.error } : {}), dataKeys: s.dataKeys ?? [], sceneItems: s.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
       }),
       otherNodes: other.slice(0, 60), otherNodesTotal: other.length, selection: host.selection(),
     };
@@ -432,7 +426,7 @@ export function makeCodeTools(host: CodeHost) {
     if (n.type === 'code_model') {
       const [v, [s]] = await Promise.all([leaves([id], 'query.value'), status([id])]);
       const l = { ...(n.leaves ?? {}) };
-      Object.assign(out, { source: l['query.source']?.resolved, inputs: inputsOf(n), status: s?.status, ...(s?.error ? { error: s.error } : {}), data: v[id]?.data, sceneItems: s?.sceneItems ?? 0, warnings: s?.warnings });
+      Object.assign(out, { source: l['query.source']?.resolved, inputs: n.inputs ?? {}, status: s?.status, ...(s?.error ? { error: s.error } : {}), data: v[id]?.data, sceneItems: s?.sceneItems ?? 0, warnings: s?.warnings });
       for (const k of Object.keys(l)) if (k.startsWith('query.')) delete l[k];
       out.leaves = l;
     }
@@ -1084,7 +1078,12 @@ export function makeCodeTools(host: CodeHost) {
   };
   const iron = {
     ...discovery,
-    view: (id: string | null = null, options?: OutlineOptions) => outline({ tree, get, sceneItems }, id, options),
+    async view(scope: string | null = null, options: ViewOptions = {}) {
+      // Read the version first so a concurrent edit can only make a later commit stale.
+      const at = await version();
+      const text = await host.view({ depth: 3, fidelity: 'summary', omit_defaults: true, ...options, scope });
+      return { text, version: at };
+    },
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
     layoutIssues: layoutReport,
     project: (view: CameraView, point: number[]) => cameraQuery(view, { project: point }),

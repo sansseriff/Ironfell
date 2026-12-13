@@ -246,6 +246,7 @@ export class DocumentClient {
     }
     void this.loadAgentModels();
     void this.connectLocalAgent();
+    const view = (q: ViewQuery) => this.request('documentView', { query: { scope: null, depth: null, ...q } });
     (window as any).__iron = {
       // Diagnostic access to JSON-returning operations, including contract errors.
       call: (name: string, args: unknown[] = []) => this.call(name, args),
@@ -269,12 +270,13 @@ export class DocumentClient {
         takeOver: () => this.scopes?.takeOver(),
       },
       undo: () => this.undo(),
-      view: (q: ViewQuery) => this.request('documentView', { query: { scope: null, depth: null, ...q } }),
+      view,
       edit: (xml: string, label?: string) => this.edit(xml, label),
       ask: (instruction: string) => this.ask(instruction),
       // The agent's code mode (plans/specs/code-model-experiment.md §2.5):
       // index, run, capture, humanDelta, mark.
       code: makeCodeTools({
+        view,
         call: (fn, args) => this.call(fn, args),
         subscribe: (command, value) => this.subscribe(command, value),
         picture: (source, options) => this.capturePicture(source, undefined, options),

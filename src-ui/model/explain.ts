@@ -9,10 +9,38 @@
  * bounded: one node's leaves, `maxBindings` bindings, `maxInputs` inputs, and
  * the scene items of the one owning model. Read-only; writes stay `tx.*`.
  */
-import { formatValue } from './outline';
+const round = (x: number) => (Number.isInteger(x) ? x : Math.round(x * 1e4) / 1e4);
+const hex = (c: number) => Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, '0');
+
+/** A value as it reads in a tag: numbers rounded, colours as hex, long ones cut. */
+function formatValue(v: unknown, leaf = '', max = 80): string {
+  const cut = (s: string) => (s.length > max ? `${s.slice(0, max - 1)}…(${s.length})` : s);
+  const inner = (x: unknown, depth: number): string => {
+    if (x === null || x === undefined) return 'null';
+    if (typeof x === 'number') return Number.isFinite(x) ? String(round(x)) : 'NaN';
+    if (typeof x === 'string') return JSON.stringify(x);
+    if (typeof x !== 'object') return String(x);
+    if (Array.isArray(x)) {
+      if (/color$/.test(leaf) && (x.length === 3 || x.length === 4) && x.every((c) => typeof c === 'number' && c >= 0 && c <= 1)) {
+        return `"#${x.slice(0, 3).map(hex).join('')}${x.length === 4 && x[3] < 0.999 ? hex(x[3]) : ''}"`;
+      }
+      if (depth > 1) return `[…${x.length}]`;
+      const head = x.slice(0, 6).map((y) => inner(y, depth + 1));
+      return `[${head.join(', ')}${x.length > 6 ? `, …+${x.length - 6}` : ''}]`;
+    }
+    const entries = Object.entries(x as Record<string, unknown>);
+    if (depth > 1) return `{…${entries.length}}`;
+    const head = entries.slice(0, 6).map(([k, y]) => `${/^[A-Za-z_]\w*$/.test(k) ? k : JSON.stringify(k)}: ${inner(y, depth + 1)}`);
+    return `{${head.join(', ')}${entries.length > 6 ? `, …+${entries.length - 6}` : ''}}`;
+  };
+  return cut(inner(v, 0));
+}
+
+
 
 type Leaf = { authored: unknown; resolved: unknown };
 interface ExplainNode {
+  readonly sceneOf?: string;
   readonly id: string; readonly type: string; readonly name: string; readonly page: string | null;
   readonly def?: string | null; readonly entity?: string | null; readonly leaves: Record<string, Leaf>;
 }
@@ -52,7 +80,6 @@ export interface Explanation {
 }
 
 /** A scene group repeats `get(#model, 'scene', list())` (code-tools.ts `sceneModel`). */
-const SCENE = /^get\((#[^,.]+)(?:\.query\.value)?, 'scene'/;
 const bindOf = (l?: Leaf) => (l?.authored && typeof l.authored === 'object' && typeof (l.authored as { bind?: unknown }).bind === 'string'
   ? (l.authored as { bind: string }).bind : null);
 const q = (s: string) => `'${s}'`;
@@ -72,7 +99,7 @@ export async function explain(reads: ExplainReads, id: string, o: ExplainOptions
   // A scene item or a part of one: the innermost `/~key` whose group repeats a code model's scene.
   for (const m of [...id.matchAll(/\/~([\w-]+)/g)].reverse()) {
     const group = id.slice(0, m.index), itemId = `${group}/~${m[1]}`;
-    const model = SCENE.exec(bindOf((await read(group, ['repeat.each']))?.leaves['repeat.each']) ?? '')?.[1];
+    const model = (await read(group, []))?.sceneOf;
     if (!model) continue;
     const hit = (await reads.sceneItems(model).catch(() => [] as Item[])).find((s) => s.id === itemId);
     out.kind = 'scene-item';

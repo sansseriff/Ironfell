@@ -3,7 +3,7 @@ import { explain, type ExplainReads } from '../src-ui/model/explain';
 import { discovery } from '../src-ui/model/discovery';
 
 type Leaf = { authored: unknown; resolved: unknown };
-interface Dto { id: string; type: string; name?: string; page?: string; def?: string; entity?: string; leaves?: Record<string, Leaf> }
+interface Dto { sceneOf?: string; id: string; type: string; name?: string; page?: string; def?: string; entity?: string; leaves?: Record<string, Leaf> }
 const c = (v: unknown): Leaf => ({ authored: v, resolved: v });
 const b = (bind: string, resolved: unknown): Leaf => ({ authored: { bind }, resolved });
 
@@ -18,7 +18,7 @@ function reads(dtos: Dto[], models: Record<string, Record<string, unknown>>, ite
       if (!d) throw new Error(`no node ${scope}`);
       const want = o.leaves, all = d.leaves ?? {};
       const leaves = want === true ? all : Array.isArray(want) ? Object.fromEntries(Object.entries(all).filter(([k]) => want.some((w) => k === w || k.startsWith(`${w}.`)))) : {};
-      return { id: d.id, type: d.type, name: d.name ?? '', page: d.page ?? null, def: d.def ?? null, entity: d.entity ?? null, leaves };
+      return { sceneOf: d.sceneOf, id: d.id, type: d.type, name: d.name ?? '', page: d.page ?? null, def: d.def ?? null, entity: d.entity ?? null, leaves };
     },
     async get(id) { calls.push(`get ${id}`); if (!models[id]) throw new Error(`no node ${id}`); return models[id]; },
     async sceneItems(model) { calls.push(`sceneItems ${model}`); return items[model ?? ''] ?? []; },
@@ -28,7 +28,7 @@ function reads(dtos: Dto[], models: Record<string, Record<string, unknown>>, ite
 
 const doc: Dto[] = [
   { id: '#5', type: 'code_model', name: 'wheels', page: '#1' },
-  { id: '#6', type: 'group', name: 'wheels scene', page: '#1', leaves: { 'repeat.each': b("get(#5, 'scene', list())", []) } },
+  { id: '#6', type: 'group', name: 'wheels scene', sceneOf: '#5', page: '#1', leaves: { 'repeat.each': b("get(#5, 'scene', list())", []) } },
   { id: '#6/~wheel-2', type: 'group', page: '#1' },
   { id: '#6/~wheel-2/7', type: 'mesh', name: 'solid', page: '#1', leaves: {
     'transform3d.pos': b('#6.repeat.item.p3', [1, 0, 2]), 'fill.color': b('#6.repeat.item.fill', [1, 0, 0, 1]), 'mesh.asset': c('cylinder'),

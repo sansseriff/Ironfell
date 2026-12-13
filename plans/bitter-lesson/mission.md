@@ -61,6 +61,15 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
 
 ## Checkpoint and next action
 
+**2026-12-13 · Integration takes priority over new trials.** The SDK now reads
+the same scoped document view as the editor. Use `fidelity`, `depth`, `expand`
+and `connections` to control it, `tree` for structured leaves and bounds, and
+`sceneItems` for generated output. The removed outline's independent reference
+list and presentation options no longer exist. Model and scene links come
+from the document's expression tree. The inspection smoke exercises the
+view, model edit, undo guard and generated mesh provenance.
+
+
 **Active override from Andrew, 2026-12-12.** Simplify, coalesce and integrate.
 Suspend feature expansion and further trials until Andrew changes direction.
 Use the integration audit in plans/notes. Prefer the engine's rendering,

@@ -188,6 +188,63 @@ pub fn model_of_scene(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::Node
     None
 }
 
+/// The code model whose `'scene'` list `group` repeats (`get(#m, 'scene', …)`
+/// or `#m.query.value.scene`, directly or through lets): [`model_of_scene`],
+/// excluding sibling `rasters`/`lines` or component sub-list repeats.
+pub fn scene_model_of(doc: Tree<'_>, reactive: &Reactive, group: NodeId) -> Option<NodeId> {
+    let path = crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()?;
+    let expr = reactive.expr_of(Leaf { node: group, path }).or_else(|| doc.leaf(group, path).and_then(|s| s.expr()))?;
+    let is_scene = matches!(
+        expr,
+        Expr::Call(f, args) if f == "get" && matches!(args.get(1), Some(Expr::Lit(Value::Str(k))) if k == "scene")
+    ) || matches!(expr, Expr::Get(_, "scene"));
+    is_scene.then(|| model_of_scene(doc, reactive, group)).flatten()
+}
+
+fn first_ref_node(expr: &Expr) -> Option<NodeId> {
+    match expr {
+        Expr::Ref(l) => Some(l.node),
+        Expr::Lit(Value::Ref(id)) => Some(*id),
+        Expr::Neg(a) | Expr::Not(a) | Expr::Get(a, _) | Expr::Lambda(_, a) => first_ref_node(a),
+        Expr::Bin(_, a, b) => first_ref_node(a).or_else(|| first_ref_node(b)),
+        Expr::If(c, a, b) => first_ref_node(c).or_else(|| first_ref_node(a)).or_else(|| first_ref_node(b)),
+        Expr::Call(_, args) => args.iter().find_map(first_ref_node),
+        Expr::Apply(f, args) => first_ref_node(f).or_else(|| args.iter().find_map(first_ref_node)),
+        Expr::With(bs, body) => bs.iter().find_map(|(_, e)| first_ref_node(e)).or_else(|| first_ref_node(body)),
+        Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) | Expr::Token(_) => None,
+    }
+}
+
+/// A code model's named input nodes from its `query.input` binding
+/// (`record(name: expr, …)`), in declaration order. A derived output port of
+/// a placed component (`#entity/port.port.signal`) resolves to its placed
+/// `use` figure when one exists so edits reach it directly.
+pub fn model_inputs(doc: Tree<'_>, reactive: &Reactive, model: NodeId) -> Vec<(String, NodeId)> {
+    let Ok(path) = crate::facet::LeafPath::new(crate::facet::FacetKind::Query, "input") else { return Vec::new() };
+    let leaf = Leaf { node: model, path };
+    let Some(Expr::Call(f, args)) = reactive.expr_of(leaf).or_else(|| doc.leaf(model, path).and_then(|s| s.expr())) else {
+        return Vec::new();
+    };
+    if f.as_str() != "record" {
+        return Vec::new();
+    }
+    args.chunks(2)
+        .filter_map(|p| match p {
+            [Expr::Lit(Value::Str(k) | Value::Enum(k)), expr] => {
+                let mut node = first_ref_node(expr)?;
+                if doc.ty_of(node).is_some_and(|t| t.name() == "port")
+                    && let Some(entity) = node.expanded_root()
+                    && doc.ty_of(entity).is_some_and(|t| t.name() == "entity")
+                {
+                    node = crate::composition::figures_of(doc, entity).into_iter().next().unwrap_or(entity);
+                }
+                Some((k.clone(), node))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The leaf a code model's input `name` reads: its `query.input` is
 /// `record(name: #leaf, …)`. None for an input computed from others (a code
 /// model's data), which no write can reach.

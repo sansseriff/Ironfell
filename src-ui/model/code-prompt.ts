@@ -18,7 +18,7 @@ declare const iron: {
   search(topic: string): string[];
   describe(name: string): string;
   examples(topic?: string): string[];
-  view(id?: string | null, options?: { depth?: number; limit?: number; derived?: boolean; bounds?: boolean; maxRefs?: number; maxModels?: number; sceneLimit?: number; maxValue?: number }): Promise<{ text: string; version: number; truncated: boolean; refs: any[] }>; // read-only outline; edit with tx by id
+  view(id?: string | null, options?: { depth?: number; fidelity?: 'skeleton' | 'summary' | 'full'; expand?: string[]; connections?: string[] }): Promise<{ text: string; version: number }>; // document outline, default summary depth 3; expand instance ids, inspect connections by id
   explain(id: string, options?: { maxBindings?: number; maxInputs?: number; maxValue?: number }): Promise<Explanation>; // where a picked mesh/scene item/node comes from and what to edit
   layoutIssues(): Promise<Record<string, unknown> | null>;
   scene3d(comp: string): Promise<MeshInfo[]>; // evaluated meshes, not camera visibility

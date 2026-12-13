@@ -44,6 +44,12 @@ pub struct NodeDto {
     /// A placed picture's entity, whose `args.*` are its inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entity: Option<String>,
+    /// The code model whose scene this group repeats (`handle::scene_model_of`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_of: Option<String>,
+    /// A code model's named input nodes (`handle::model_inputs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<serde_json::Map<String, serde_json::Value>>,
     /// Its children, in order, when the read went into them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<String>>,
@@ -186,6 +192,16 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
             authored_kids.iter().filter(|c| !c.is_session()).map(ToString::to_string).collect()
         }
     };
+    let scene_of = (node.ty.name() == "group")
+        .then(|| crate::handle::scene_model_of(doc, store.reactive(), id))
+        .flatten()
+        .map(|m| m.to_string());
+    let inputs = (node.ty.name() == "code_model").then(|| {
+        crate::handle::model_inputs(doc, store.reactive(), id)
+            .into_iter()
+            .map(|(k, n)| (k, serde_json::Value::String(n.to_string())))
+            .collect()
+    });
     let mut out = NodeDto {
         id: id.to_string(),
         ty: node.ty.name().to_owned(),
@@ -194,6 +210,8 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
         page: page_of(doc, id).map(|p| p.to_string()),
         def: instance_of(doc, id),
         entity: (node.ty.name() == "use").then(|| crate::expand::use_entity(doc, id)).flatten().map(|e| e.to_string()),
+        scene_of,
+        inputs,
         children: go_in.then(shown_children),
         child_count: authored_kids.len() - session_count,
         derived_count,

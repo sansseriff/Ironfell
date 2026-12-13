@@ -1,4 +1,4 @@
-import type { UiRequest, UiEvent } from './protocol';
+import type { UiRequest } from './protocol';
 import { documentArguments } from './protocol.generated';
 import { makeDocumentApi } from '../model/api';
 import { applyEdit } from '../model/edit';
@@ -20,7 +20,7 @@ export class NativeAdapter {
   private requestId = -1;
   private publicRequests = new Map<number, { ty: string; timer: ReturnType<typeof setTimeout> }>();
   private queries = new Map<number, { resolve: (text: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
-  private core = (window as any).__TAURI__.core;
+  private core: any;
   private channel: any;
   private asks = new Map<number, AbortController>();
   /** Models and code models run here, in the webview, as on the web; their
@@ -29,7 +29,8 @@ export class NativeAdapter {
     this.query('query_result', [node, seq, ok, payload]).catch((e) => console.warn('query_result', e));
   });
 
-  constructor() {
+  constructor(core = (window as any).__TAURI__.core) {
+    this.core = core;
     this.channel = new this.core.Channel();
     const early: any[] = [];
     this.channel.onmessage = (data: any) => this.generation ? this.receive(data) : early.push(data);
@@ -75,13 +76,38 @@ export class NativeAdapter {
     queueMicrotask(() => this.flush());
   }
 
+  // Only Rust measures the wire payload. A capacity refusal consumes no
+  // sequence and queues no messages, so splitting preserves delivery order.
+  private async send(messages: UiRequest[]): Promise<void> {
+    if (this.disposed) return;
+    const sequence = this.sequence + 1;
+    try {
+      await this.core.invoke('send_batch', { generation: this.generation, sequence, messages });
+      this.sequence = sequence;
+    } catch (error) {
+      if (!error || typeof error !== 'object' || !('capacity' in error)) throw error;
+      if (messages.length > 1) {
+        const mid = Math.floor(messages.length / 2);
+        await this.send(messages.slice(0, mid));
+        return this.send(messages.slice(mid));
+      }
+      const request = messages[0];
+      if (!('requestId' in request)) throw error;
+      const requestId = request.requestId;
+      const ty = this.publicRequests.get(requestId)?.ty ?? request.ty;
+      this.receive({ ty, requestId, ok: false, error: String(error.capacity) });
+    }
+  }
+
   private async flush() {
     if (!this.generation || this.sending || this.disposed || !this.pending.length) return;
     this.sending = true;
     try {
       while (this.pending.length && !this.disposed) {
-        const messages = this.pending.splice(0, 256);
-        await this.core.invoke('send_batch', { generation: this.generation, sequence: ++this.sequence, messages });
+        // Keep large image payloads out of ordinary control batches.
+        const image = this.pending.findIndex(r => r.ty === 'documentCall' && r.fn === 'image_asset');
+        const count = image < 0 ? 256 : Math.min(256, image || 1);
+        await this.send(this.pending.splice(0, count));
       }
     } catch (e) { this.fail(e); }
     finally { this.sending = false; }

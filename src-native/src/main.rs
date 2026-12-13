@@ -400,7 +400,7 @@ fn send_batch(
     generation: u32,
     sequence: u32,
     messages: Vec<Value>,
-) -> Result<(), String> {
+) -> Result<(), bridge::BatchError> {
     bridge.enqueue(generation, sequence, messages)?;
     wake(&app);
     Ok(())

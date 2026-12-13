@@ -70,7 +70,10 @@ release remains open; do not merge without permission.
 **Pause before spending trial quota (2026-12-12).** Editor baseline `128759e7`.
 The A harness is a draft. Its 29 unit tests and editor smoke passed. The
 loopback trial host reopened the seed, saw three models and returned a PNG.
-No paid trial ran. Resume in `.claude/skills/run-iron/code-bench/`:
+The host blocks hot reload, verifies the opened document against the seed
+except for the new scope ID, and prints the UTC cutoff. A test run passed
+these checks and captured the main composition. No paid trial ran.
+Resume in `.claude/skills/run-iron/code-bench/`:
 
 1. Start Vite on 5197. Run `bun bench-a/run-a.ts --agent dry` (~90 s).
    First report in ignored `.agents/bench/first-a-dry/report.md` had 7/9

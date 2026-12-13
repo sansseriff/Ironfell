@@ -1,5 +1,6 @@
 import { mkdirSync, appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { deepStrictEqual } from 'node:assert';
 import { PageHost } from './page-host';
 const seed = process.argv[2];
 if (!seed) throw Error('Pass the saved document from run-a.ts --agent seed');
@@ -15,6 +16,8 @@ const save = async (name: string) => {
   return text;
 };
 try {
+  // This is a local document. Leave Vite's reload socket disconnected for the trial.
+  await host.page.routeWebSocket(/.*/, () => {});
   await host.goto(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
   await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
   await host.ironStudy();
@@ -24,6 +27,10 @@ try {
     const index = await (window as any).__iron.code.index();
     return index.codeModels.length && index.codeModels.every((model: any) => !model.composition || model.status === 'ready');
   }, null, { timeout: 15000 });
+  // Opening a copy assigns a fresh scope. Everything authored must survive.
+  const { scope: _original, ...expected } = JSON.parse(initial);
+  const { scope: _copy, ...opened } = JSON.parse(await save('final.json'));
+  deepStrictEqual(opened, expected, 'Opening the trial changed the seed');
   const start = Date.now();
   const limit = 35 * 60_000;
   let busy = false;
@@ -56,7 +63,7 @@ try {
       }
     },
   });
-  console.log('READY', server.url.href, dir);
+  console.log('READY', server.url.href, dir, 'deadline', new Date(start + limit).toISOString());
   await new Promise<void>(done => {
     const timeout = setTimeout(done, limit);
     process.once('SIGINT', () => { clearTimeout(timeout); done(); });

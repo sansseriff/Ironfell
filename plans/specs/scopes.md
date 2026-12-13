@@ -532,8 +532,26 @@ version change. It retries deferred work after a gesture, not on idle frames.
 them separately from the server head. Reconciliation rewinds pending writes,
 applies ordered remote transactions, then reapplies surviving local writes. An
 uncontested acknowledgement changes no document state. Compare authored content,
-not local version counters, across replicas. A disconnect stops sync; do not retry
-uncertain writes without durable deduplication. Duplicate before leaving if stopped.
+not local version counters, across replicas.
+
+**2026-12-12: durable reconnect (protocol 2).** One Web Lock per room guards
+`iron/rooms/<scope>/outbox.json`, independent of local scopes. The file stores
+the scope, schema, random replica id, highest decided sequence (`after`) and
+opaque pending transactions. The browser atomically saves the pair before
+sending. A client number belongs to one connection; the replica owns the
+numbers from its earlier connections, so offline creates keep their ids.
+
+On disconnect the editor stays editable and continues journaling. Retry after
+1 s, doubling to 30 s. A fresh hello fences the prior writer and reports
+decisions through a sequence, including rejections since `after`. The server
+persists decisions with accepted log rows, including reject-only batches.
+Load the authoritative snapshot and log, then replay and resend only undecided
+writes. Reconnect replaces the store and clears local undo, not the outbox.
+After a browser restart, join the same room id from a writable local scope in
+the same browser profile. Opening a room from scratch still requires a network
+connection. Only edits that finished journaling survive a crash. A schema
+mismatch or corrupt outbox blocks join; a journal write failure stops sync.
+Duplicate before leaving a stopped room to preserve the current document.
 
 Sleeping is distinct from partial loading: a room still starts with a complete
 snapshot and log. A remote edit should invalidate hidden dependents without
@@ -547,8 +565,11 @@ check both against the server after crossed writes and local undo.
 
 2026-12-12: WebGL2 passed this check, including both participants' undo,
 return to the untouched local scope and a delayed join racing a local edit.
-Until durable retry lands, duplicate a stopped room before leaving. Settings
-restarts wait for a local scope, and a failed rescue write keeps the room open.
+A dropped acknowledgement, two offline changes and a peer edit converged at
+exactly four new server versions. With the same setup, `room-reload-smoke.ts`
+cut the socket before the first send and recovered a create after page reload.
+Settings restarts wait for a local scope, and a failed rescue write keeps the
+room open.
 
 1. Isolate model workers when replacing a document, settle executable kernels rather
    than definition templates, and keep browser engines out of native builds.

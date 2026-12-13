@@ -11,7 +11,8 @@
  * state into reactive fields through `onChange`.
  */
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
-import { remoteScopes, scopePath } from './remote_scopes';
+import { remoteScopes } from './remote_scopes';
+import { LiveRoom } from './live_room';
 
 export interface ScopeEngine {
   /** A document call, its JSON reply parsed. */
@@ -35,13 +36,13 @@ export function webLocks(): ScopeLocks | null {
       locks.request(name, options, lock => {
         if (!lock) { resolve(null); return; }
         return new Promise<void>(release => resolve(release));
-      }).catch(() => onLost());
+      }).catch(() => { resolve(null); onLost(); });
     }),
   };
 }
 
 export interface ScopeState {
-  room?: 'live' | 'sending' | 'stopped';
+  room?: 'live' | 'sending' | 'offline' | 'stopped';
   current: ScopeMeta | null;
   readOnly: boolean;
   notice: string;
@@ -80,108 +81,36 @@ export class Scopes {
 
   constructor(private engine: ScopeEngine, private storage: ScopeStorage, private locks: ScopeLocks | null) {}
 
-  private room: {
-    socket: WebSocket; status: NonNullable<ScopeState['room']>;
-    changed(version: number): void; exchange(): Promise<void>;
-  } | null = null;
+  private room: LiveRoom | null = null;
 
   remote(token?: string) {
     return { ...remoteScopes(this, this.storage, token), join: (id: string) => this.join(id, token) };
   }
 
   private async join(id: string, token?: string) {
-    const path = scopePath(id);
     const { text } = await this.exportText();
-    const schema = /^\{"schema":\s*(\d+)/.exec(text)?.[1];
+    const schema = Number(/^\{"schema":\s*(\d+)/.exec(text)?.[1]);
     const previous = this.current;
     if (!schema || !previous || this.readOnly || this.paused) throw new Error('Open a writable local document first');
-    const url = new URL(`/sync/${id}`, location.origin);
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.searchParams.set('schema', schema);
-    if (token) url.searchParams.set('token', token);
-    const socket = new WebSocket(url);
-    const frames: string[] = [];
-    const deadline = AbortSignal.timeout(15000);
-    const stopped = () => {
-      socket.close();
-      if (this.room?.socket !== socket || this.room.status === 'stopped') return;
-      this.room.status = 'stopped';
-      this.notice = 'Sync stopped. Duplicate this document to keep unsent edits before reopening the room.';
+    const room = new LiveRoom(this.engine, this.storage, work => this.serial(work), notice => {
+      if (this.room !== room) return;
+      if (notice) this.notice = notice;
       this.emit();
-    };
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const fail = () => reject(new Error('Room connection failed'));
-        deadline.addEventListener('abort', fail, { once: true });
-        socket.onclose = fail;
-        socket.onmessage = event => { frames.push(event.data); resolve(); };
-      });
-      const response = await fetch(path, { signal: deadline, headers: token ? { Authorization: `Bearer ${token}` } : {}, redirect: 'error', cache: 'no-store' });
-      if (!response.ok) throw new Error(`Room download failed (${response.status})`);
-      const body = await response.text();
-      return await this.serial(async () => {
-        await this.drain();
-        if (this.current !== previous || this.readOnly || this.paused || socket.readyState !== WebSocket.OPEN) throw new Error('Room open interrupted');
-        const receipt = await this.engine.call('room_open', [id, body, frames.splice(0), previous.id, snapshotVersion(text)]);
-        this.release?.();
-        this.release = null;
-        this.readOnly = true;
-        this.current = { id, name: `Live ${id}`, created: Date.now(), modified: Date.now() };
-        this.notice = 'Live room. Edits are shared with everyone connected.';
-        let seen = receipt.version, newest = seen;
-        let scheduled = false, retrying = false;
-        const schedule = () => {
-          if (scheduled || retrying || this.room?.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
-          scheduled = true;
-          void this.serial(async () => {
-            scheduled = false;
-            if (frames.length || newest > seen || this.room?.status === 'sending') await exchange();
-          });
-        };
-        const exchange = async () => {
-          if (this.room?.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
-          try {
-            const batch = frames.splice(0, 64);
-            const reply = await this.engine.call('room_exchange', [id, receipt.client, batch]);
-            if (this.room?.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
-            if (reply.deferred) {
-              frames.unshift(...batch);
-              if (this.room.status === 'live') { this.room.status = 'sending'; this.emit(); }
-              if (!retrying) {
-                retrying = true;
-                setTimeout(() => { retrying = false; schedule(); }, 40);
-              }
-              return;
-            }
-            seen = reply.local;
-            for (const push of reply.pushes) socket.send(push);
-            const status = reply.pending || newest > seen ? 'sending' : 'live';
-            if (reply.rejected) this.notice = 'The server rejected an edit. The document now reflects the accepted changes.';
-            if (status !== this.room.status || reply.rejected) {
-              this.room.status = status;
-              this.emit();
-            }
-            if (frames.length || newest > seen) schedule();
-          } catch { stopped(); }
-        };
-        this.room = { socket, status: 'live', exchange, changed: version => {
-          if (version <= seen || this.room?.socket !== socket || this.room.status === 'stopped') return;
-          newest = version;
-          if (this.room.status !== 'sending') { this.room.status = 'sending'; this.emit(); }
-          schedule();
-        } };
-        this.emit();
-        socket.onclose = stopped;
-        socket.onmessage = event => { frames.push(event.data); schedule(); };
-        await this.opened(this.current, null);
-        if (frames.length) schedule();
-        if (socket.readyState !== WebSocket.OPEN) stopped();
-        return receipt;
-      });
-    } catch (error) {
-      stopped();
-      throw error;
-    }
+    }, () => this.installed(), token);
+    const receipt = await room.join(id, schema, this.locks, previous.id, snapshotVersion(text), async () => {
+      await this.drain();
+      if (this.current !== previous || this.readOnly || this.paused) throw new Error('Room open interrupted');
+    }, () => {
+      this.release?.();
+      this.release = null;
+      this.readOnly = true;
+      this.current = { id, name: `Live ${id}`, created: Date.now(), modified: Date.now() };
+      this.room = room;
+      this.workspace = null;
+      this.emit();
+    });
+    if (this.room === room && this.current) this.onOpened(this.current, null);
+    return receipt;
   }
 
   state(): ScopeState {
@@ -253,7 +182,7 @@ export class Scopes {
 
   /** The engine is being replaced: write nothing until `reopen`. */
   pause() {
-    if (this.room) { this.room.socket.close(); this.room = null; this.current = null; }
+    if (this.room) { this.room.close(); this.room = null; this.current = null; this.emit(); }
     this.paused = true;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
   }
@@ -548,9 +477,9 @@ export class Scopes {
   private async leave(duplicating = false) {
     if (this.room && !duplicating) {
       await this.room.exchange();
-      if (this.room.status !== 'live' || this.room.socket.readyState !== WebSocket.OPEN) throw new Error('Wait for sync or duplicate the document to keep unconfirmed edits.');
+      if (!this.room.synced) throw new Error('Wait for sync or duplicate the document to keep unconfirmed edits.');
     }
-    this.room?.socket.close();
+    this.room?.close();
     this.room = null;
     if (this.current && !this.readOnly) {
       await this.drain();

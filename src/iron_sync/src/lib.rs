@@ -2,7 +2,8 @@
 //! server exchange over a WebSocket (`protocol`), and the client's tracking of
 //! one connection's sequence (`session`). `Session::open_scope` builds the
 //! initial document; a `Room` reconciles live events and the client's own
-//! pending writes with the editor's store.
+//! pending writes with the editor's store, and resumes a replica's durable
+//! outbox on reconnect.
 
 mod load;
 pub mod protocol;

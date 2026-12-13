@@ -13,7 +13,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
     Ok(match name {
         "load" => { arity(args,1)?; crate::engine_api::document_load(app,argument::<String>(args,0)?)?; String::new() },
         "save" => { arity(args,0)?; crate::engine_api::document_save(app) },
-        "room_open" => { arity(args,5)?; crate::engine_api::room_open(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<Vec<String>>(args,2)?,argument::<String>(args,3)?,argument::<u64>(args,4)?)? },
+        "room_open" => { arity(args,7)?; crate::engine_api::room_open(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<Vec<String>>(args,2)?,argument::<String>(args,3)?,argument::<u64>(args,4)?,argument::<u64>(args,5)?,argument::<String>(args,6)?)? },
         "room_exchange" => { arity(args,3)?; crate::engine_api::room_exchange(app,argument::<String>(args,0)?,argument::<u32>(args,1)?,argument::<Vec<String>>(args,2)?)? },
         "scope_open" => { arity(args,3)?; crate::engine_api::scope_open(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<Vec<String>>(args,2)?)? },
         "scope_assign" => { arity(args,1)?; crate::engine_api::scope_assign(app,argument::<String>(args,0)?)? },

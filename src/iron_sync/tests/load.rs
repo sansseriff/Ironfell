@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 fn connection(client: u32, head: u64) -> Session {
     let mut session = Session::new();
-    session.receive(ServerMsg::Hello { client, head, schema: SCHEMA }).unwrap();
+    session.receive(ServerMsg::Hello { client, head, schema: SCHEMA, through: 0, rejected: vec![] }).unwrap();
     session
 }
 

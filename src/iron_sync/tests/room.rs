@@ -1,6 +1,9 @@
 //! Rooms against a deterministic in-memory server: each connection's frames
 //! queue in order and the test chooses when, and in what order, to deliver
-//! them (an outcome may overtake changes sequenced before it).
+//! them (an outcome may overtake changes sequenced before it). The server
+//! decides each replica's seqs once, durably, and a reconnect fences the
+//! replica's earlier connection: its queued frames are lost, and anything
+//! it pushes later is dropped.
 
 use std::collections::VecDeque;
 
@@ -32,14 +35,21 @@ fn group(id: NodeId, parent: NodeId, order: OrderKey, text: &str) -> Op {
 
 struct Server {
     store: Store,
+    /// Per connection: its queued frames, client number and replica.
     queues: Vec<VecDeque<String>>,
     clients: Vec<u32>,
+    replicas: Vec<usize>,
+    /// Per replica: its live connection, and each seq's decision in order
+    /// (`None` acked, or the rejection's errors).
+    live: Vec<Option<usize>>,
+    decided: Vec<Vec<Option<Vec<String>>>>,
 }
 
 struct Client {
     room: Room,
     store: Store,
     at: usize,
+    replica: usize,
 }
 
 impl Server {
@@ -56,33 +66,80 @@ impl Server {
         let page_op = Op::Create { id: page, ty: TypeId::lookup("composition").unwrap(), parent: None, order: OrderKey::first(), facets: vec![name.wrap(), c.wrap()] };
         let second = OrderKey::after(&OrderKey::first());
         store.apply(input(vec![page_op, group(x, page, OrderKey::first(), "x"), group(y, page, second, "y")])).unwrap();
-        (Server { store, queues: Vec::new(), clients: Vec::new() }, [page, x, y])
+        let server = Server { store, queues: Vec::new(), clients: Vec::new(), replicas: Vec::new(), live: Vec::new(), decided: Vec::new() };
+        (server, [page, x, y])
     }
 
-    fn connect(&mut self, client: u32) -> Client {
+    /// A new replica on a new connection.
+    fn connect(&mut self) -> Client {
+        self.live.push(None);
+        self.decided.push(Vec::new());
+        let (room, store, receipt) = self.open(self.live.len() - 1, 0, "[]").unwrap();
+        assert_eq!(receipt, Receipt::default());
+        let (at, replica) = (self.queues.len() - 1, self.live.len() - 1);
+        Client { room, store, at, replica }
+    }
+
+    /// Connect `replica` again from what it stored, fencing its earlier
+    /// connection; the receipt's push goes to the server at once.
+    fn reconnect(&mut self, client: &mut Client, after: u64, outbox: &str) -> Receipt {
+        let (room, store, receipt) = self.open(client.replica, after, outbox).unwrap();
+        (client.room, client.store, client.at) = (room, store, self.queues.len() - 1);
+        if let Some(push) = &receipt.push {
+            self.push(client, push);
+        }
+        receipt
+    }
+
+    /// A connection for `replica` under the next client number: the hello
+    /// reports its decisions since `after`, then the load.
+    fn open(&mut self, replica: usize, after: u64, outbox: &str) -> Result<(Room, Store, Receipt), RoomError> {
+        self.disconnect(replica);
+        let client = self.clients.len() as u32 + 1;
+        self.queues.push(VecDeque::new());
+        self.clients.push(client);
+        self.replicas.push(replica);
+        self.live[replica] = Some(self.queues.len() - 1);
+        let decided = &self.decided[replica];
+        let rejected = decided.iter().zip(1..).skip(after as usize).filter_map(|(d, seq)| Some((seq, d.clone()?))).collect();
         let head = self.store.authored().version().0;
         let mut session = Session::new();
-        session.receive(ServerMsg::Hello { client, head, schema: SCHEMA }).unwrap();
+        session.receive(ServerMsg::Hello { client, head, schema: SCHEMA, through: decided.len() as u64, rejected }).unwrap();
         let snapshot: serde_json::Value = serde_json::from_str(&self.store.save()).unwrap();
         let body = json!({"id": ScopeId::from_u128(SCOPE).to_string(), "snapshot": snapshot,
             "snapshot_version": head, "head_version": head, "log": []});
-        let (room, store) = Room::open(session, ScopeId::from_u128(SCOPE), &body.to_string()).unwrap();
-        self.queues.push(VecDeque::new());
-        self.clients.push(client);
-        Client { room, store, at: self.queues.len() - 1 }
+        Room::open(session, ScopeId::from_u128(SCOPE), &body.to_string(), after, outbox)
     }
 
-    /// Sequence a push: apply what applies, answer the pusher, relay the rest.
+    /// Drop `replica`'s connection, with the frames queued for it.
+    fn disconnect(&mut self, replica: usize) {
+        if let Some(at) = self.live[replica].take() {
+            self.queues[at].clear();
+        }
+    }
+
+    /// Sequence a push: decide each seq once, in order, apply what applies,
+    /// answer the pusher, relay the rest. A fenced connection's is dropped.
     fn push(&mut self, from: &Client, frame: &str) {
+        if self.live[from.replica] != Some(from.at) {
+            return;
+        }
         let ClientMsg::Push { txs } = serde_json::from_str(frame).unwrap();
         let (mut outcomes, mut relayed) = (Vec::new(), Vec::new());
         for p in txs {
+            let decided = &mut self.decided[from.replica];
+            assert_eq!(p.seq, decided.len() as u64 + 1, "each seq is pushed once, in order");
             match self.store.replay(&p.tx) {
                 Ok(applied) => {
+                    decided.push(None);
                     outcomes.push(Outcome::Ack { seq: p.seq, version: applied.version.0 });
                     relayed.push(self.store.history().log().last().unwrap().clone());
                 }
-                Err(errors) => outcomes.push(Outcome::Reject { seq: p.seq, errors: errors.iter().map(|e| e.message.clone()).collect() }),
+                Err(errors) => {
+                    let errors: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+                    decided.push(Some(errors.clone()));
+                    outcomes.push(Outcome::Reject { seq: p.seq, errors });
+                }
             }
         }
         self.queues[from.at].push_back(serde_json::to_string(&ServerMsg::Outcomes { outcomes }).unwrap());
@@ -90,10 +147,8 @@ impl Server {
             return;
         }
         let msg = serde_json::to_string(&ServerMsg::Changes { client: self.clients[from.at], txs: relayed }).unwrap();
-        for (at, queue) in self.queues.iter_mut().enumerate() {
-            if at != from.at {
-                queue.push_back(msg.clone());
-            }
+        for at in self.live.iter().flatten().copied().filter(|&at| at != from.at) {
+            self.queues[at].push_back(msg.clone());
         }
     }
 
@@ -163,7 +218,7 @@ fn converged(server: &Server, clients: &[&Client]) {
 #[test]
 fn uncontested_acks_leave_the_store_untouched() {
     let (mut server, [_, x, _]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     a.edit(vec![rename(x, "a1")]);
     a.edit(vec![rename(x, "a2")]);
     server.flush(&mut a);
@@ -181,7 +236,7 @@ fn uncontested_acks_leave_the_store_untouched() {
 #[test]
 fn crossed_writes_to_one_leaf_follow_server_order_and_local_undo_stays_safe() {
     let (mut server, [_, x, _]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     a.edit(vec![rename(x, "a")]);
     b.edit(vec![rename(x, "b")]);
     server.flush(&mut a);
@@ -207,7 +262,7 @@ fn crossed_writes_to_one_leaf_follow_server_order_and_local_undo_stays_safe() {
 #[test]
 fn undo_survives_a_remote_write_to_another_leaf_and_a_reconcile() {
     let (mut server, [_, x, y]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     a.edit(vec![rename(x, "a")]);
     b.edit(vec![rename(y, "b")]);
     server.flush(&mut b);
@@ -225,7 +280,7 @@ fn undo_survives_a_remote_write_to_another_leaf_and_a_reconcile() {
 #[test]
 fn an_edit_crossing_a_deletion_is_dropped_then_rejected() {
     let (mut server, [_, x, _]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     a.edit(vec![Op::Delete { id: x }]);
     b.edit(vec![rename(x, "b")]);
     server.flush(&mut a);
@@ -244,7 +299,7 @@ fn an_edit_crossing_a_deletion_is_dropped_then_rejected() {
 #[test]
 fn crossed_reparents_reject_the_cycle_and_keep_the_first() {
     let (mut server, [_, x, y]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     a.edit(vec![Op::Reparent { id: x, parent: Some(y), order: OrderKey::first() }]);
     b.edit(vec![Op::Reparent { id: y, parent: Some(x), order: OrderKey::first() }]);
     server.flush(&mut a);
@@ -260,7 +315,7 @@ fn crossed_reparents_reject_the_cycle_and_keep_the_first() {
 #[test]
 fn an_ack_ahead_of_earlier_changes_waits_and_its_write_wins() {
     let (mut server, [_, x, _]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     b.edit(vec![rename(x, "b")]);
     a.edit(vec![rename(x, "a")]);
     server.flush(&mut b);
@@ -279,7 +334,7 @@ fn an_ack_ahead_of_earlier_changes_waits_and_its_write_wins() {
 #[test]
 fn a_rejection_ahead_of_its_cause_rolls_back_and_keeps_later_writes() {
     let (mut server, [page, x, _]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     b.edit(vec![Op::Delete { id: x }]);
     server.flush(&mut b);
     let z = a.store.authored().next_id();
@@ -301,7 +356,7 @@ fn a_rejection_ahead_of_its_cause_rolls_back_and_keeps_later_writes() {
 #[test]
 fn an_ack_for_a_write_that_no_longer_applies_fails_closed() {
     let (mut server, [_, x, _]) = Server::new();
-    let (mut a, mut b) = (server.connect(1), server.connect(2));
+    let (mut a, mut b) = (server.connect(), server.connect());
     a.edit(vec![Op::Delete { id: x }]);
     server.flush(&mut a);
     b.edit(vec![rename(x, "b")]);
@@ -319,10 +374,158 @@ fn an_ack_for_a_write_that_no_longer_applies_fails_closed() {
 #[test]
 fn a_store_that_is_not_the_rooms_fails_closed() {
     let (mut server, _) = Server::new();
-    let mut a = server.connect(1);
+    let mut a = server.connect();
     let mut other = Store::new();
     other.set_scope(Some(ScopeId::from_u128(SCOPE + 1)));
     other.set_client(1);
     assert!(matches!(a.room.flush(&mut other), Err(RoomError::Diverged { .. })));
     assert!(a.room.flush(&mut a.store).is_err());
+}
+
+/// What the client stored after its last flush or receive.
+fn saved(client: &Client) -> (u64, String) {
+    (client.room.after(), client.room.outbox())
+}
+
+fn seqs(outbox: &str) -> Vec<u64> {
+    serde_json::from_str::<Vec<Pending>>(outbox).unwrap().iter().map(|p| p.seq).collect()
+}
+
+#[test]
+fn lost_outcomes_are_decided_by_the_hello_and_only_the_rest_is_resent() {
+    let (mut server, [page, x, y]) = Server::new();
+    let (mut a, mut b) = (server.connect(), server.connect());
+    b.edit(vec![Op::Delete { id: y }]);
+    server.flush(&mut b);
+    let z = a.store.authored().next_id();
+    a.edit(vec![rename(x, "a1")]);
+    a.edit(vec![rename(y, "a")]); // crosses b's delete: rejected
+    a.edit(vec![group(z, page, OrderKey::first(), "z")]);
+    server.flush(&mut a);
+    assert_eq!(server.decided[a.replica].len(), 3, "the server decided all three");
+    // The connection drops before any outcome arrives; editing goes on
+    // offline, and its push goes nowhere.
+    server.disconnect(a.replica);
+    a.edit(vec![rename(x, "a2")]);
+    server.flush(&mut a);
+    let (after, outbox) = saved(&a);
+    assert_eq!((after, seqs(&outbox)), (0, vec![1, 2, 3, 4]));
+
+    let receipt = server.reconnect(&mut a, after, &outbox);
+    assert_eq!(receipt.rejected.iter().map(|r| r.0).collect::<Vec<_>>(), vec![2]);
+    assert!(receipt.changed, "the undecided rename is reapplied");
+    assert_eq!(a.room.pending(), vec![4], "only seq 4 is resent");
+    assert_eq!((a.room.after(), seqs(&a.room.outbox())), (3, vec![4]));
+    assert_eq!((name(&a.store, x).as_deref(), name(&a.store, z).as_deref()), (Some("a2"), Some("z")));
+    assert!(a.store.tree().live(y).is_none());
+    server.drain(&mut [&mut a, &mut b]);
+    assert_eq!(name(&b.store, x).as_deref(), Some("a2"));
+    assert_eq!(saved(&a), (4, "[]".to_string()));
+    converged(&server, &[&a, &b]);
+}
+
+#[test]
+fn a_push_lost_before_the_server_is_resent_under_its_seqs() {
+    let (mut server, [_, x, _]) = Server::new();
+    let (mut a, mut b) = (server.connect(), server.connect());
+    server.disconnect(a.replica);
+    a.edit(vec![rename(x, "a")]);
+    server.flush(&mut a);
+    let (after, outbox) = saved(&a);
+    let receipt = server.reconnect(&mut a, after, &outbox);
+    assert!(receipt.push.is_some() && receipt.rejected.is_empty());
+    server.drain(&mut [&mut a, &mut b]);
+    assert_eq!(server.decided[a.replica].len(), 1);
+    assert_eq!(name(&b.store, x).as_deref(), Some("a"));
+    converged(&server, &[&a, &b]);
+}
+
+#[test]
+fn an_ack_ahead_of_changes_is_decided_and_left_out_of_the_outbox() {
+    let (mut server, [_, x, _]) = Server::new();
+    let (mut a, mut b) = (server.connect(), server.connect());
+    b.edit(vec![rename(x, "b")]);
+    server.flush(&mut b);
+    a.edit(vec![rename(x, "a")]);
+    server.flush(&mut a);
+    server.deliver_at(&mut a, 1); // the ack, ahead of b's change
+    assert_eq!(a.room.pending(), vec![1]);
+    assert_eq!(saved(&a), (1, "[]".to_string()));
+    server.disconnect(a.replica);
+    let (after, outbox) = saved(&a);
+    assert_eq!(server.reconnect(&mut a, after, &outbox), Receipt::default());
+    assert_eq!(name(&a.store, x).as_deref(), Some("a"), "the load holds the acked write after b's");
+    server.drain(&mut [&mut a, &mut b]);
+    converged(&server, &[&a, &b]);
+}
+
+#[test]
+fn offline_creates_under_an_old_client_number_land_after_crossed_remote_edits() {
+    let (mut server, [page, x, y]) = Server::new();
+    let (mut a, mut b) = (server.connect(), server.connect());
+    let old = a.room.client();
+    server.disconnect(a.replica);
+    let z = a.store.authored().next_id();
+    a.edit(vec![group(z, page, OrderKey::first(), "z")]);
+    a.edit(vec![rename(x, "a")]);
+    server.flush(&mut a);
+    b.edit(vec![rename(x, "b")]);
+    b.edit(vec![rename(y, "b")]);
+    server.flush(&mut b);
+    server.drain(&mut [&mut b]);
+
+    let (after, outbox) = saved(&a);
+    let receipt = server.reconnect(&mut a, after, &outbox);
+    assert_ne!(a.room.client(), old, "a reconnect mints as a new client");
+    assert!(receipt.changed && receipt.rejected.is_empty());
+    // Own undecided writes sit on the load, as the server will order them.
+    assert_eq!((name(&a.store, x).as_deref(), name(&a.store, y).as_deref(), name(&a.store, z).as_deref()), (Some("a"), Some("b"), Some("z")));
+    assert_eq!(a.room.pending(), vec![1, 2]);
+    // New writes continue the replica's seqs and mint under the new number.
+    let w = a.store.authored().next_id();
+    assert_ne!(w, z);
+    a.edit(vec![group(w, page, OrderKey::first(), "w")]);
+    server.flush(&mut a);
+    assert_eq!(a.room.pending(), vec![1, 2, 3]);
+    server.drain(&mut [&mut a, &mut b]);
+    assert_eq!((name(&b.store, x).as_deref(), name(&b.store, z).as_deref(), name(&b.store, w).as_deref()), (Some("a"), Some("z"), Some("w")));
+    converged(&server, &[&a, &b]);
+}
+
+#[test]
+fn an_offline_create_that_no_longer_applies_is_resent_for_the_server_to_reject() {
+    let (mut server, [_, x, _]) = Server::new();
+    let (mut a, mut b) = (server.connect(), server.connect());
+    server.disconnect(a.replica);
+    let z = a.store.authored().next_id();
+    a.edit(vec![group(z, x, OrderKey::first(), "z")]);
+    a.edit(vec![rename(x, "a")]);
+    server.flush(&mut a);
+    b.edit(vec![Op::Delete { id: x }]);
+    server.flush(&mut b);
+
+    let (after, outbox) = saved(&a);
+    let receipt = server.reconnect(&mut a, after, &outbox);
+    assert!(!receipt.changed, "neither write applies on the load");
+    assert!(receipt.push.is_some());
+    assert_eq!(a.room.pending(), vec![1, 2]);
+    assert!(a.store.tree().live(z).is_none());
+    let receipt = server.deliver_at(&mut a, 0);
+    assert_eq!(receipt.rejected.iter().map(|r| r.0).collect::<Vec<_>>(), vec![1, 2]);
+    assert!(!receipt.changed);
+    server.drain(&mut [&mut a, &mut b]);
+    assert_eq!(saved(&a), (2, "[]".to_string()));
+    converged(&server, &[&a, &b]);
+}
+
+#[test]
+fn a_stale_or_corrupt_outbox_fails_the_open() {
+    let (mut server, [_, x, _]) = Server::new();
+    let mut a = server.connect();
+    a.edit(vec![rename(x, "a")]);
+    server.flush(&mut a);
+    // The server decided seq 1, which this replica claims never to have pushed.
+    assert!(matches!(server.open(a.replica, 0, "[]"), Err(RoomError::Sync(SyncError::Protocol(_)))));
+    assert!(matches!(server.open(a.replica, 1, "{"), Err(RoomError::Sync(SyncError::Protocol(_)))));
+    assert!(server.open(a.replica, 1, "[]").is_ok());
 }

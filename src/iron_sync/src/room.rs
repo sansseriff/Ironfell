@@ -20,17 +20,23 @@
 //!   kept, unapplied, until its outcome: the server should reject it too.
 //!
 //! Anything else fails closed ([`RoomError::Diverged`]): the store's content
-//! can no longer be trusted. Drop the connection and the store, reload with
-//! [`Room::open`] on a fresh connection, and offer the unsettled writes the
-//! error carries (for instance to keep them in a duplicate). Never resend
-//! them automatically: the server may already hold some (§10.6 step 5).
+//! can no longer be trusted. Drop the connection and the store.
+//!
+//! Reconnecting is durable (§10.6 step 5). Whenever [`Room::after`] or
+//! [`Room::outbox`] change (after a flush or receive that pushed or decided
+//! something), store both together before sending the push. A reconnect,
+//! after a disconnect, a failure or a restart, passes them to
+//! [`Room::open`] on a fresh connection: the hello says which of the outbox
+//! the server decided, so writes whose outcome was lost are neither lost
+//! nor applied twice. While disconnected, keep flushing: local writes join
+//! the outbox, and the push frames are not sent.
 
 use std::collections::VecDeque;
 
 use iron_document::id::Version;
 use iron_document::{ScopeId, Store, Transaction};
 
-use crate::protocol::{ClientMsg, ServerMsg};
+use crate::protocol::{ClientMsg, Pending, ServerMsg};
 use crate::session::{Event, Session, SyncError};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,9 +60,12 @@ impl From<SyncError> for RoomError {
 /// What a receive did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Receipt {
-    /// Local writes collected before the inbound frame: send this push frame.
+    /// Local writes collected before the inbound frame (on open, the
+    /// writes to resend): send this push frame once after and outbox are
+    /// stored.
     pub push: Option<String>,
-    /// Own writes the server refused, rolled back here: (seq, errors).
+    /// Own writes the server refused, rolled back here (on open, left out
+    /// of the load): (seq, errors).
     pub rejected: Vec<(u64, Vec<String>)>,
     /// Whether reconciling wrote to the store (not counting the collected
     /// local writes, which were already there).
@@ -89,12 +98,42 @@ pub struct Room {
 }
 
 impl Room {
-    /// Open the scope on a connection past its hello ([`Session::open_scope`]).
+    /// Open the scope on a connection past its hello ([`Session::open_scope`]),
+    /// resuming the replica from its stored [`Room::after`] and
+    /// [`Room::outbox`] (a new replica: `0` and `"[]"`). Writes the server
+    /// has not decided are reapplied on the load, in seq order, and resent
+    /// in the receipt's push; those it rejected are in `rejected`. One that
+    /// no longer applies here is resent anyway, for the server to reject.
     /// Install the returned store; pass it to every later call.
-    pub fn open(session: Session, scope: ScopeId, body: &str) -> Result<(Room, Store), SyncError> {
-        let (session, store) = session.open_scope(scope, body)?;
-        let seen = store.authored().version();
-        Ok((Room { session, scope, seen, pending: VecDeque::new(), live: 0, failed: false }, store))
+    pub fn open(session: Session, scope: ScopeId, body: &str, after: u64, outbox: &str) -> Result<(Room, Store, Receipt), RoomError> {
+        let outbox: Vec<Pending> = serde_json::from_str(outbox).map_err(|_| SyncError::Protocol("invalid outbox".into()))?;
+        let (mut session, mut store) = session.open_scope(scope, body)?;
+        let (open, rejected) = session.resume(after, outbox)?;
+        let pending = open.into_iter().map(|p| Local { seq: p.seq, sent: p.tx, applied: None }).collect();
+        let mut room = Room { session, scope, seen: store.authored().version(), pending, live: 0, failed: false };
+        let changed = room.forward(&mut store, room.pending.len())?;
+        room.seen = store.authored().version();
+        let push = (!room.pending.is_empty()).then(|| serde_json::to_string(&ClientMsg::Push { txs: room.undecided() }).expect("a push serializes"));
+        Ok((room, store, Receipt { push, rejected, changed }))
+    }
+
+    /// The highest seq up to which the server decided every own write (its
+    /// ack arrived, even ahead of earlier changes, or its rejection). Store
+    /// with [`Room::outbox`].
+    pub fn after(&self) -> u64 {
+        self.session.after()
+    }
+
+    /// Every own write pushed after [`Room::after`], as opaque JSON: what a
+    /// reconnect passes to [`Room::open`]. Writes not yet flushed are not
+    /// in it.
+    pub fn outbox(&self) -> String {
+        serde_json::to_string(&self.undecided()).expect("pending writes serialize")
+    }
+
+    fn undecided(&self) -> Vec<Pending> {
+        let after = self.after();
+        self.pending.iter().filter(|l| l.seq > after).map(|l| Pending { seq: l.seq, tx: l.sent.clone() }).collect()
     }
 
     /// The number this connection mints ids as.

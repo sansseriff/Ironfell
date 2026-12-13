@@ -19,7 +19,7 @@ fn tx(version: u64) -> Transaction {
 }
 
 fn hello(client: u32, head: u64) -> ServerMsg {
-    ServerMsg::Hello { client, head, schema: SCHEMA }
+    ServerMsg::Hello { client, head, schema: SCHEMA, through: 0, rejected: vec![] }
 }
 
 fn changes(client: u32, versions: impl IntoIterator<Item = u64>) -> ServerMsg {
@@ -43,6 +43,7 @@ fn live(client: u32, version: u64) -> Session {
     let mut s = Session::new();
     s.receive(hello(client, version)).unwrap();
     assert!(s.loaded(version).unwrap().is_empty());
+    assert_eq!(s.resume(0, vec![]).unwrap(), (vec![], vec![]));
     s
 }
 
@@ -55,7 +56,7 @@ fn push(s: &mut Session, n: u64) -> Vec<u64> {
 fn messages_match_the_servers_json() {
     let msg = hello(3, 7);
     let text = serde_json::to_value(&msg).unwrap();
-    assert_eq!(text, json!({ "type": "hello", "client": 3, "head": 7, "schema": SCHEMA }));
+    assert_eq!(text, json!({ "type": "hello", "client": 3, "head": 7, "schema": SCHEMA, "through": 0, "rejected": [] }));
 
     let outcomes = ServerMsg::Outcomes {
         outcomes: vec![Outcome::Ack { seq: 1, version: 8 }, Outcome::Reject { seq: 2, errors: vec!["gone".into()] }],
@@ -183,6 +184,7 @@ fn protocol_violations_end_the_session() {
     let loaded = |s: &mut Session| {
         s.receive(hello(2, 10)).unwrap();
         s.loaded(10).unwrap();
+        s.resume(0, vec![]).unwrap();
     };
     let pushed = |s: &mut Session| {
         loaded(s);
@@ -204,7 +206,7 @@ fn protocol_violations_end_the_session() {
 #[test]
 fn another_schema_is_refused() {
     let mut s = Session::new();
-    let msg = ServerMsg::Hello { client: 2, head: 0, schema: SCHEMA + 1 };
+    let msg = ServerMsg::Hello { client: 2, head: 0, schema: SCHEMA + 1, through: 0, rejected: vec![] };
     assert_eq!(s.receive(msg), Err(SyncError::Schema { server: SCHEMA + 1, client: SCHEMA }));
 }
 
@@ -213,4 +215,51 @@ fn push_waits_for_the_load() {
     let mut s = Session::new();
     s.receive(hello(2, 0)).unwrap();
     assert!(s.push(vec![tx(0)]).is_err());
+    let mut s = Session::new();
+    s.receive(hello(2, 0)).unwrap();
+    s.loaded(0).unwrap();
+    assert!(s.push(vec![tx(0)]).is_err(), "nor before the replica resumed");
+}
+
+fn pending(seqs: impl IntoIterator<Item = u64>) -> Vec<Pending> {
+    seqs.into_iter().map(|seq| Pending { seq, tx: tx(0) }).collect()
+}
+
+fn resumed(through: u64, rejected: &[u64], after: u64, outbox: Vec<Pending>) -> Result<(Session, Vec<u64>, Vec<u64>), SyncError> {
+    let mut s = Session::new();
+    let rejected = rejected.iter().map(|&seq| (seq, vec!["no".to_string()])).collect();
+    s.receive(ServerMsg::Hello { client: 2, head: 10, schema: SCHEMA, through, rejected })?;
+    s.loaded(10)?;
+    let (open, rejected) = s.resume(after, outbox)?;
+    Ok((s, open.iter().map(|p| p.seq).collect(), rejected.iter().map(|r| r.0).collect()))
+}
+
+#[test]
+fn resuming_drops_decided_seqs_and_continues_the_sequence() {
+    // 3 and 4 were pushed after 2; the server acked 3 and rejected 4.
+    let (mut s, open, rejected) = resumed(4, &[4], 2, pending(3..=6)).unwrap();
+    assert_eq!((open, rejected), (vec![5, 6], vec![4]));
+    assert_eq!((s.after(), s.pending()), (4, vec![5, 6]));
+    assert_eq!(push(&mut s, 1), vec![7], "seqs continue past the outbox");
+    s.receive(ServerMsg::Outcomes { outcomes: vec![Outcome::Ack { seq: 5, version: 11 }] }).unwrap();
+    assert_eq!(s.after(), 5);
+    // Nothing decided since: everything is resent.
+    let (s, open, _) = resumed(2, &[], 2, pending(3..=4)).unwrap();
+    assert_eq!((open, s.after()), (vec![3, 4], 2));
+}
+
+#[test]
+fn resuming_validates_the_replicas_seqs_against_the_hello() {
+    let bad = |through, rejected: &[u64], after, outbox| assert!(matches!(resumed(through, rejected, after, outbox), Err(SyncError::Protocol(_))));
+    bad(3, &[], 2, pending([4])); // a gap after `after`
+    bad(4, &[], 2, pending([3, 5])); // a gap inside the outbox
+    bad(5, &[], 2, pending(3..=4)); // decided past anything pushed
+    bad(1, &[], 2, pending(3..=4)); // forgot what the replica knows decided
+    bad(4, &[2], 2, pending(3..=4)); // a rejection already decided
+    bad(4, &[4, 3], 2, pending(3..=4)); // rejections out of order
+    bad(3, &[4], 2, pending(3..=4)); // a rejection past `through`
+    let mut s = Session::new();
+    assert!(s.resume(0, vec![]).is_err(), "before the load");
+    let (mut s, ..) = resumed(0, &[], 0, vec![]).unwrap();
+    assert!(s.resume(0, vec![]).is_err(), "twice");
 }

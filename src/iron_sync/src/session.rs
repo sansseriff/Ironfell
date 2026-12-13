@@ -21,6 +21,9 @@
 //!   change whose version skips one the client has not heard of is a gap
 //!   the stream will never fill (the connection fell behind), and the client
 //!   reloads.
+//! - Seqs belong to the replica, not the connection: they continue across
+//!   reconnects ([`Session::resume`]), and the server decides each one once,
+//!   in seq order. The hello says how far it got.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -62,7 +65,8 @@ pub enum SyncError {
     Protocol(String),
 }
 
-/// The client's state for one connection. A reconnect starts a new one.
+/// The client's state for one connection. A reconnect starts a new one and
+/// resumes the replica's seqs.
 #[derive(Debug, Default)]
 pub struct Session {
     /// The hello's client number and head.
@@ -74,6 +78,8 @@ pub struct Session {
     applied: u64,
     /// Changes that arrived between the hello and the load.
     early: Vec<(u32, Vec<Transaction>)>,
+    /// The hello's `through` and `rejected`, until [`Session::resume`].
+    decided: Option<(u64, Vec<(u64, Vec<String>)>)>,
     /// The last sequence number handed out.
     seq: u64,
     /// Pushed and not yet answered, in push order.
@@ -103,6 +109,13 @@ impl Session {
         self.base.map(|_| self.applied)
     }
 
+    /// The highest seq up to which every push was decided (acked, even
+    /// ahead of earlier changes, or rejected). Outcomes come in push order,
+    /// so the rest are exactly those in flight.
+    pub fn after(&self) -> u64 {
+        self.in_flight.front().map_or(self.seq, |seq| seq - 1)
+    }
+
     /// Own transactions not yet settled or rejected, in push order: those
     /// pushed and unanswered, and those acked ahead of the client's version.
     pub fn pending(&self) -> Vec<u64> {
@@ -114,7 +127,17 @@ impl Session {
         self.guard(|s| {
             let mut out = Vec::new();
             match msg {
-                ServerMsg::Hello { client, head, schema } => s.hello(client, head, schema, &mut out)?,
+                ServerMsg::Hello { client, head, schema, through, rejected } => {
+                    s.hello(client, head, schema, &mut out)?;
+                    let mut last = 0;
+                    for &(seq, _) in &rejected {
+                        if seq <= last || seq > through {
+                            return protocol(format!("hello rejects seq {seq} after {last}, through {through}"));
+                        }
+                        last = seq;
+                    }
+                    s.decided = Some((through, rejected));
+                }
                 ServerMsg::Changes { client, txs } => {
                     if s.hello.is_none() {
                         return protocol("changes before the hello");
@@ -159,12 +182,44 @@ impl Session {
         })
     }
 
+    /// Pick up the replica's seqs once loaded, before any push: every seq
+    /// through `after` was decided, and `outbox` holds the later ones as
+    /// pushed, consecutive. Of those, the ones the hello says the server
+    /// acked are in the load; returns the ones it rejected, to report, and
+    /// the rest, in flight again under their seqs, to reapply and resend.
+    #[allow(clippy::type_complexity)]
+    pub fn resume(&mut self, after: u64, outbox: Vec<Pending>) -> Result<(Vec<Pending>, Vec<(u64, Vec<String>)>), SyncError> {
+        self.guard(|s| {
+            if s.base.is_none() {
+                return protocol("resumed before the scope loaded");
+            }
+            let Some((through, rejected)) = s.decided.take() else { return protocol("resumed twice") };
+            let mut last = after;
+            for p in &outbox {
+                if last.checked_add(1) != Some(p.seq) {
+                    return protocol(format!("outbox seq {} follows {last}", p.seq));
+                }
+                last = p.seq;
+            }
+            if through < after || through > last {
+                return protocol(format!("the server decided through seq {through}, the replica holds {after} to {last}"));
+            }
+            if rejected.first().is_some_and(|(seq, _)| *seq <= after) {
+                return protocol("a rejection the replica already decided");
+            }
+            s.seq = last;
+            let open: Vec<Pending> = outbox.into_iter().filter(|p| p.seq > through).collect();
+            s.in_flight = open.iter().map(|p| p.seq).collect();
+            Ok((open, rejected))
+        })
+    }
+
     /// Number transactions the client committed locally and wrap them for
     /// sending. Their sequence numbers are pending until settled or rejected.
     pub fn push(&mut self, txs: Vec<Transaction>) -> Result<ClientMsg, SyncError> {
         self.guard(|s| {
-            if s.base.is_none() {
-                return protocol("push before the scope loaded");
+            if s.base.is_none() || s.decided.is_some() {
+                return protocol("push before the replica resumed");
             }
             let txs = txs
                 .into_iter()

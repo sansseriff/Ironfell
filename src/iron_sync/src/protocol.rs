@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 /// A transaction the client committed locally and has not had acknowledged.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Pending {
-    /// The client's own sequence number, echoed back in the outcome.
+    /// The replica's own sequence number, echoed back in the outcome. It
+    /// continues across reconnects: the server decides each seq once.
     pub seq: u64,
     pub tx: Transaction,
 }
@@ -31,8 +32,15 @@ pub enum ServerMsg {
     /// is refused before this. The client loads the snapshot and log, then
     /// applies `changes` after `head`. `client` is the number this connection
     /// mints ids as (`Store::set_client`); every create of a new id it pushes
-    /// must be that client's.
-    Hello { client: u32, head: u64, schema: u64 },
+    /// must be that client's. A reconnecting replica gets a new `client`;
+    /// the server fences its earlier sockets and still accepts creates
+    /// minted under its earlier numbers.
+    ///
+    /// `through` is the replica's highest seq up to which the server decided
+    /// every push (acked ones are in the load), and `rejected` its
+    /// rejections after the `after` the replica connected with, in seq
+    /// order: (seq, errors).
+    Hello { client: u32, head: u64, schema: u64, through: u64, rejected: Vec<(u64, Vec<String>)> },
     /// One outcome per pushed transaction, in push order.
     Outcomes { outcomes: Vec<Outcome> },
     /// Transactions another client's push sequenced, in server order.

@@ -19,6 +19,7 @@
  *                                     (src-ui/chat/sessions.svelte.ts):
  *                                     workspace state too
  *     scopes/<id>/assets/<sha256>     content-addressed binary assets (D12)
+ *     rooms/<scope>/outbox.json       RoomOutbox (independent of local scopes)
  */
 
 export interface ScopeMeta {
@@ -43,6 +44,14 @@ export interface StoredScope {
   /** The dock layout last saved with it (`workspace.json`), if any. */
   workspace: string | null;
 }
+
+export type RoomOutbox = {
+  scope: string;
+  schema: number;
+  replica: string;
+  after: number;
+  outbox: string;
+};
 
 export interface ScopeStorage {
   readonly kind: 'opfs' | 'memory';
@@ -70,6 +79,10 @@ export interface ScopeStorage {
   putAsset(scope: string, bytes: Uint8Array): Promise<string>;
   /** Read verified binary bytes at `assets/<sha256>`, or null if missing/corrupt. */
   getAsset(scope: string, hash: string): Promise<Uint8Array | null>;
+  /** Read durable room outbox at `iron/rooms/<scope>/outbox.json`, or null if missing. */
+  readRoom(scope: string): Promise<RoomOutbox | null>;
+  /** Atomically persist room outbox at `iron/rooms/<scope>/outbox.json`. Caller holds Web Lock. */
+  writeRoom(record: RoomOutbox): Promise<void>;
   remove(id: string): Promise<void>;
   /** Bytes the scope's files hold (snapshots, log, set-aside segments). */
   size(id: string): Promise<number>;
@@ -111,11 +124,47 @@ const pad = (n: number) => String(n).padStart(12, '0');
 const lines = (ndjson: string) => ndjson.split('\n').filter(l => l.trim() !== '');
 const SCOPE_RE = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
+const ROOM_SCOPE_RE = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+const REPLICA_RE = /^[0-9a-f]{32}$/;
+const ROOM_KEYS = ['scope', 'schema', 'replica', 'after', 'outbox'] as const;
 function assertScope(scope: string): void {
   if (typeof scope !== 'string' || !scope || scope.length > 128 || !SCOPE_RE.test(scope)) throw new RangeError(`invalid scope id: ${String(scope)}`);
 }
 function assertAssetHash(hash: string): void {
   if (typeof hash !== 'string' || !HASH_RE.test(hash)) throw new RangeError(`invalid asset hash: ${String(hash)}`);
+}
+function assertRoomScope(scope: string): void {
+  if (typeof scope !== 'string' || !ROOM_SCOPE_RE.test(scope)) throw new RangeError(`invalid room scope id: ${String(scope)}`);
+}
+function isNonNegSafeInt(n: unknown): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && !Object.is(n, -0);
+}
+function isNotFound(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'NotFoundError';
+}
+function validateRoomOutbox(raw: unknown, expectedScope?: string): RoomOutbox {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new RangeError('invalid room outbox');
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) throw new RangeError('invalid room outbox');
+  const r = raw as Record<string, unknown>;
+  const keys = Object.keys(r);
+  const keySet = new Set(keys);
+  if (keys.length !== ROOM_KEYS.length || !ROOM_KEYS.every(k => keySet.has(k))) throw new RangeError('invalid room outbox fields');
+  assertRoomScope(r.scope as string);
+  if (expectedScope !== undefined && r.scope !== expectedScope) throw new Error('room outbox scope mismatch');
+  if (!isNonNegSafeInt(r.schema)) throw new RangeError('invalid room schema');
+  if (typeof r.replica !== 'string' || !REPLICA_RE.test(r.replica)) throw new RangeError('invalid room replica');
+  if (!isNonNegSafeInt(r.after)) throw new RangeError('invalid room after');
+  if (typeof r.outbox !== 'string') throw new RangeError('invalid room outbox payload');
+  let parsed: unknown;
+  try { parsed = JSON.parse(r.outbox); } catch { throw new RangeError('invalid room outbox JSON'); }
+  if (!Array.isArray(parsed)) throw new RangeError('room outbox must be a JSON array');
+  return { scope: r.scope as string, schema: r.schema, replica: r.replica, after: r.after, outbox: r.outbox };
+}
+function parseRoomOutbox(text: string, scope: string): RoomOutbox {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { throw new Error('corrupt room outbox JSON'); }
+  return validateRoomOutbox(parsed, scope);
 }
 function copyAssetBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   if (!(bytes instanceof Uint8Array)) throw new TypeError('asset bytes must be a Uint8Array');
@@ -142,6 +191,7 @@ export class MemoryScopeStorage implements ScopeStorage {
   readonly kind = 'memory' as const;
   private scopes = new Map<string, MemoryScope>();
   private assets = new Map<string, Map<string, Uint8Array<ArrayBuffer>>>();
+  private rooms = new Map<string, string>();
   private lastId: string | null = null;
 
   async list() { return [...this.scopes.values()].map(s => ({ ...s.meta })); }
@@ -202,6 +252,15 @@ export class MemoryScopeStorage implements ScopeStorage {
     const stored = this.assets.get(scope)?.get(hash);
     if (!stored || (await sha256Hex(stored)) !== hash) return null;
     return copyAssetBytes(stored);
+  }
+  async readRoom(scope: string): Promise<RoomOutbox | null> {
+    assertRoomScope(scope);
+    const raw = this.rooms.get(scope);
+    return raw === undefined ? null : parseRoomOutbox(raw, scope);
+  }
+  async writeRoom(record: RoomOutbox): Promise<void> {
+    const valid = validateRoomOutbox(record);
+    this.rooms.set(valid.scope, JSON.stringify(valid));
   }
   async remove(id: string) { this.scopes.delete(id); this.assets.delete(id); }
   async size(id: string) {
@@ -440,6 +499,50 @@ export class OpfsScopeStorage implements ScopeStorage {
       .catch(() => null);
     const bytes = file ? await this.readBytes(file) : null;
     return bytes && (await sha256Hex(bytes)) === hash ? bytes : null;
+  }
+
+  async readRoom(scope: string): Promise<RoomOutbox | null> {
+    assertRoomScope(scope);
+    let root: FileSystemDirectoryHandle;
+    try { root = this.rootDir ? await this.rootDir : await this.openRoot(false); }
+    catch (err) { if (isNotFound(err)) return null; throw err; }
+    let file: FileSystemFileHandle;
+    try {
+      const rooms = await root.getDirectoryHandle('rooms');
+      const dir = await rooms.getDirectoryHandle(scope);
+      file = await dir.getFileHandle('outbox.json');
+    } catch (err) {
+      if (isNotFound(err)) return null;
+      throw err;
+    }
+    // Fatal decoding: invalid UTF-8 is corruption, not text to repair.
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await (await file.getFile()).arrayBuffer());
+    return parseRoomOutbox(text, scope);
+  }
+
+  async writeRoom(record: RoomOutbox): Promise<void> {
+    const valid = validateRoomOutbox(record);
+    const json = JSON.stringify(valid);
+    const rooms = await (await this.root()).getDirectoryHandle('rooms', { create: true });
+    const dir = await rooms.getDirectoryHandle(valid.scope, { create: true });
+    let existed = false;
+    try { await dir.getFileHandle('outbox.json'); existed = true; }
+    catch (err) { if (!isNotFound(err)) throw err; }
+    const file = await dir.getFileHandle('outbox.json', { create: true });
+    let w: FileSystemWritableFileStream | null = null;
+    let closing = false;
+    try {
+      w = await file.createWritable();
+      await w.write(json);
+      closing = true;
+      await w.close();
+    } catch (err) {
+      if (w) await w.abort().catch(() => {});
+      if (!existed && (!closing || (await file.getFile().then(f => f.size, () => -1)) === 0)) {
+        await dir.removeEntry('outbox.json').catch(() => {});
+      }
+      throw err;
+    }
   }
 
   async remove(id: string) {

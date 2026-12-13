@@ -217,7 +217,7 @@ export class DocumentClient {
       // The address names the open scope, so a reload reopens it.
       this.scopes.onChange = state => { this.scope = state; if (state.current && !state.room) showScope(state.current.id); };
       window.addEventListener('beforeunload', event => {
-        if (this.scope.room === 'sending' || this.scope.room === 'stopped') {
+        if (this.scope.room && this.scope.room !== 'live') {
           event.preventDefault();
           event.returnValue = true;
         }

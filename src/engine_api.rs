@@ -212,19 +212,23 @@ struct LiveRoom {
     replica: iron_sync::Room,
 }
 
-pub fn room_open(app: &mut WorkerApp, id: String, body: String, frames: Vec<String>, previous: String, version: u64) -> Result<String, String> {
+pub fn room_open(app: &mut WorkerApp, id: String, body: String, frames: Vec<String>, previous: String, version: u64, after: u64, outbox: String) -> Result<String, String> {
     let scope = scope_id(&id)?;
     let mut session = iron_sync::Session::new();
     for frame in frames {
         session.receive(serde_json::from_str(&frame).map_err(|_| "invalid room frame")?).map_err(|error| format!("{error:?}"))?;
     }
-    let (replica, store) = iron_sync::Room::open(session, scope, &body).map_err(|error| format!("{error:?}"))?;
+    let (replica, store, recovered) = iron_sync::Room::open(session, scope, &body, after, &outbox)
+        .map_err(|_| "room recovery failed; local outbox retained")?;
     let current = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
     if current.active_gesture().is_some() || current.scope() != Some(scope_id(&previous)?) || current.authored().version().0 != version
         || app.world().resource::<crate::document_bridge::PendingLoad>().0.is_some() {
         return Err("document changed during room open".into());
     }
-    let receipt = serde_json::json!({"client":replica.client(),"version":replica.version()});
+    let receipt = serde_json::json!({"client":replica.client(),"version":replica.version(),
+        "local":store.authored().version().0, "after":replica.after(), "outbox":replica.outbox(),
+        "pending":replica.pending().len(), "pushes":recovered.push.into_iter().collect::<Vec<_>>(),
+        "rejected":recovered.rejected.len()});
     install(app, store)?;
     app.world_mut().insert_resource(LiveRoom { scope, replica });
     Ok(receipt.to_string())
@@ -256,6 +260,7 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
     pushes.extend(room.replica.flush(store).map_err(|_| "room log unavailable")?);
     let local = store.authored().version();
     let reply = serde_json::json!({"local":local.0, "version":room.replica.version(),
+        "after":room.replica.after(), "outbox":room.replica.outbox(),
         "pending":room.replica.pending().len(), "pushes":pushes, "rejected":rejected});
     if local != before {
         world.resource_mut::<ActivityControl>().remaining_frames = 10;

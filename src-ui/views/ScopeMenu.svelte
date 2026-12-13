@@ -63,7 +63,7 @@
 
   const current = $derived(doc.scope.current);
   const room = $derived(doc.scope.room);
-  const roomBadge = $derived(room === "live" ? "is-ok" : room === "sending" ? "is-warning" : room === "stopped" ? "is-danger" : "");
+  const roomBadge = $derived(room === "live" ? "is-ok" : room === "stopped" ? "is-danger" : "is-warning");
   const canShare = $derived(!!current && !doc.scope.readOnly && !room);
   const activePublished = $derived(published && current && published.scopeId === current.id ? published : null);
   const shareId = $derived(room ? (current?.id ?? "") : (activePublished?.id ?? ""));

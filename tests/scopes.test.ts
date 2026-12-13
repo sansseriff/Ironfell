@@ -78,42 +78,52 @@ function sharedLocks() {
 
 const id = (s: Scopes) => s.state().current!.id;
 
-test('a room sends only new edits, retains deferred frames and protects unconfirmed work', async () => {
+test('a room journals before sending, queues offline and protects unconfirmed work', async () => {
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();
-  const scopes = new Scopes(engine, storage, null);
+  const locks = sharedLocks();
+  const scopes = new Scopes(engine, storage, locks());
   await scopes.create('empty');
   const local = id(scopes);
   const snapshot = await storage.read(local);
   const globals = ['WebSocket', 'location', 'fetch'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   let socket!: Socket;
+  const order: string[] = [];
+  const write = storage.writeRoom.bind(storage);
+  storage.writeRoom = async record => {
+    await write(record);
+    order.push(record.outbox);
+  };
   class Socket {
     static OPEN = 1;
     readyState = 1;
     sent: string[] = [];
     onmessage!: (event: { data: string }) => void;
-    onclose!: () => void;
+    onclose!: (event: { code: number }) => void;
     constructor() { socket = this; queueMicrotask(() => this.onmessage({ data: 'hello' })); }
-    send(frame: string) { this.sent.push(frame); }
-    close() { if (this.readyState === 1) { this.readyState = 3; this.onclose(); } }
+    send(frame: string) { order.push('sent'); this.sent.push(frame); }
+    close() { if (this.readyState === 1) { this.readyState = 3; this.onclose({ code: 1006 }); } }
   }
   const call = engine.call.bind(engine);
   const exchanges: string[][] = [];
-  let deferred = false, pending = 0, seen = engine.version;
+  let deferred = false, pending = 0, seen = engine.version, after = 0;
+  const queued = '[{"seq":1,"tx":{"id":9007199254740993}}]';
   engine.call = async (fn, args) => {
     if (fn === 'room_open') {
       assert.deepEqual(args[2], ['hello']);
-      return { version: seen, client: 5 };
+      assert.deepEqual(args.slice(5), [0, '[]']);
+      return { version: seen, client: 5, local: seen, after, outbox: '[]', pending, pushes: [] };
     }
     if (fn !== 'room_exchange') return call(fn, args);
     const frames = args[2] as string[];
     exchanges.push(frames);
     if (deferred) return { deferred: true };
-    if (frames.includes('ack')) pending = 0;
+    if (frames.includes('ack')) { after += pending; pending = 0; }
     const pushes = seen === engine.version ? [] : ['{"id":9007199254740993}'];
     seen = engine.version;
     pending += pushes.length;
-    return { local: seen, pushes, pending };
+    const outbox = Array.from({ length: pending }, (_, index) => queued.slice(1, -1).replace('"seq":1', '"seq":' + (after + index + 1)));
+    return { local: seen, pushes, pending, after, outbox: '[' + outbox.join(',') + ']' };
   };
   try {
     for (const [key, value] of Object.entries({ WebSocket: Socket, location: new URL('https://example.test'), fetch: async () => new Response('{}') })) {
@@ -128,6 +138,12 @@ test('a room sends only new edits, retains deferred frames and protects unconfir
     scopes.changed(engine.version);
     await scopes.exportText();
     assert.deepEqual(socket.sent, ['{"id":9007199254740993}']);
+    assert.deepEqual(order, ['[]', queued, 'sent']);
+    assert.equal((await storage.readRoom(local))?.outbox, queued);
+    const nextEngine = new FakeEngine();
+    const other = new Scopes(nextEngine, storage, locks());
+    await other.create('empty');
+    await assert.rejects(other.remote().join(local), /another tab/);
     await assert.rejects(scopes.open(local), /Wait for sync/);
     deferred = true;
     socket.onmessage({ data: 'ack' });
@@ -144,7 +160,18 @@ test('a room sends only new edits, retains deferred frames and protects unconfir
     deferred = false;
     await scopes.flush();
     assert.equal(scopes.state().room, 'live');
+    assert.equal((await storage.readRoom(local))?.after, 1);
     socket.close();
+    assert.equal(scopes.state().room, 'offline');
+    engine.apply();
+    scopes.changed(engine.version);
+    await scopes.flush();
+    assert.match((await storage.readRoom(local))!.outbox, /"seq":2/);
+    assert.equal(socket.sent.length, 1);
+    storage.writeRoom = async () => { throw new Error('quota'); };
+    engine.apply();
+    scopes.changed(engine.version);
+    await scopes.flush();
     assert.equal(scopes.state().room, 'stopped');
     await assert.rejects(scopes.close(), /duplicate/);
     assert.equal(scopes.canRestart(), false);
@@ -158,6 +185,25 @@ test('a room sends only new edits, retains deferred frames and protects unconfir
     assert.notEqual(id(scopes), local);
     assert.equal(scopes.state().room, undefined);
     assert.deepEqual(await storage.read(local), snapshot);
+
+    storage.writeRoom = write;
+    const saved = (await storage.readRoom(local))!;
+    const nextCall = nextEngine.call.bind(nextEngine);
+    nextEngine.call = async (fn, args) => {
+      if (fn === 'room_open') {
+        assert.deepEqual(args.slice(5), [saved.after, saved.outbox]);
+        return { client: 6, version: 8, local: 9, pending: 1, after: 1, outbox: saved.outbox, pushes: ['resume'] };
+      }
+      if (fn === 'room_exchange') return { local: 9, pending: 0, after: 2, outbox: '[]', pushes: [] };
+      return nextCall(fn, args);
+    };
+    await other.remote().join(local);
+    assert.deepEqual(socket.sent, ['resume']);
+    assert.equal(other.state().room, 'sending');
+    socket.onmessage({ data: 'ack' });
+    await other.flush();
+    assert.deepEqual(await storage.readRoom(local), { ...saved, after: 2, outbox: '[]' });
+    await other.close();
   } finally {
     for (const [key, descriptor] of globals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

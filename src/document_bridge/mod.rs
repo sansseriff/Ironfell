@@ -58,7 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use highlight::{Highlights, update_highlights};
 pub use nest::{EmbedImage, EmbedImages, EmbedView, EmbedViews};
 pub use materialize::{Doc2d, Doc3d, Drawables, MeshAssets, MeshColor, Modes, Shape2d, path_outline};
-pub(crate) use materialize::indexed_geometry;
+pub(crate) use materialize::{MeshAsset, validate_indexed_geometry};
 pub(crate) use image_plane::{header_size as image_header_size, image_half_size};
 pub use panel_views::{CompositionLayers, FocusRequests, InComposition, ViewCameras, PanelView, PanelViews};
 pub(crate) use panel_views::resolve_panel_views;

@@ -74,6 +74,15 @@ for variant,body in variants:
         fields.append('; '+key+': '+ts_type(typ))
     out.append('  | { ty: '+repr(tag)+''.join(fields)+' }')
 out += [';', '']
+material=read('src/document_bridge/materialize.rs')
+out.append('export const INDEXED_MESH_LIMITS = {')
+for side in ('MIN','MAX'):
+    for buffer in ('POSITIONS','INDICES'):
+        value=re.search(r'const '+side+'_INDEXED_'+buffer+r': usize = ([0-9_]+);',material).group(1)
+        out.append('  '+side.lower()+buffer.title()+': '+value+',')
+out.append('} as const;')
+shape=re.search(r'const INDEXED_NAME: .*? = "(\w+)";',material).group(1)
+out += ['export const INDEXED_MESH_SHAPE = '+repr(shape)+' as const;', '']
 text='\n'.join(out)
 file=root/'src-ui/runtime/protocol.generated.ts'
 if '--check' in sys.argv:

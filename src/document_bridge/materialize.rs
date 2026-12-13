@@ -266,6 +266,67 @@ pub struct MeshAssets {
     pub gas_material: Handle<StandardMaterial>,
 }
 
+/// Bounds for an indexed mesh's `mesh.geometry` buffers; mirrored by
+/// `INDEXED_MESH_LIMITS` in `src-ui/model/scene.ts` for early worker errors.
+pub(crate) const MIN_INDEXED_POSITIONS: usize = 9;
+pub(crate) const MAX_INDEXED_POSITIONS: usize = 3_000_000;
+pub(crate) const MIN_INDEXED_INDICES: usize = 3;
+pub(crate) const MAX_INDEXED_INDICES: usize = 6_000_000;
+
+/// Known `mesh.asset` kinds; unknown names fall back to `Torus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeshAsset {
+    Torus,
+    Cube,
+    Cylinder,
+    Sphere,
+    Indexed,
+    Image,
+}
+
+impl MeshAsset {
+    pub(crate) const INDEXED_NAME: &'static str = "indexed";
+
+    pub(crate) fn from_name(name: &str) -> Self {
+        match name {
+            "cube" => Self::Cube,
+            "cylinder" => Self::Cylinder,
+            "sphere" => Self::Sphere,
+            Self::INDEXED_NAME => Self::Indexed,
+            "image" => Self::Image,
+            _ => Self::Torus,
+        }
+    }
+}
+
+/// Why an indexed mesh's `mesh.geometry` failed validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IndexedGeometryError {
+    Missing,
+    NotRecord,
+    BadBuffer(&'static str),
+    BadLength { field: &'static str, len: usize },
+    NonFinite(&'static str),
+    InvalidIndex,
+    IndexOutOfRange { index: usize, vertices: usize },
+    ColorOutOfRange,
+}
+
+impl std::fmt::Display for IndexedGeometryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => f.write_str("missing mesh.geometry"),
+            Self::NotRecord => f.write_str("mesh.geometry must be a record"),
+            Self::BadBuffer(field) => write!(f, "geometry.{field} must be a numeric series"),
+            Self::BadLength { field, len } => write!(f, "invalid geometry.{field} length ({len})"),
+            Self::NonFinite(field) => write!(f, "geometry.{field} contains non-finite f32 values"),
+            Self::InvalidIndex => f.write_str("geometry.indices must contain non-negative integer vertex indices"),
+            Self::IndexOutOfRange { index, vertices } => write!(f, "geometry.indices vertex index {index} out of range (vertices: {vertices})"),
+            Self::ColorOutOfRange => f.write_str("geometry.colors values must be in [0, 1]"),
+        }
+    }
+}
+
 pub(crate) struct IndexedGeometry {
     positions: std::sync::Arc<[f64]>,
     indices: std::sync::Arc<[f64]>,
@@ -286,31 +347,88 @@ impl IndexedGeometry {
     }
 }
 
-pub(crate) fn indexed_geometry(store: &Store, id: NodeId) -> Option<IndexedGeometry> {
-    let geometry = store.resolved(id, "mesh.geometry".parse().unwrap())?;
-    let buffer = |name: &str| geometry.field(name)?.as_series().map(|(data, _)| std::sync::Arc::clone(data));
-    let positions = buffer("positions")?;
-    let indices = buffer("indices")?;
-    if !(9..=3_000_000).contains(&positions.len()) || positions.len() % 3 != 0 ||
-        !(3..=6_000_000).contains(&indices.len()) || indices.len() % 3 != 0 { return None; }
+pub(crate) fn validate_indexed_geometry(store: &Store, id: NodeId) -> Result<IndexedGeometry, IndexedGeometryError> {
+    let geometry = store.resolved(id, "mesh.geometry".parse().unwrap()).ok_or(IndexedGeometryError::Missing)?;
+    parse_indexed_geometry(&geometry)
+}
+
+fn parse_indexed_geometry(geometry: &Value) -> Result<IndexedGeometry, IndexedGeometryError> {
+    if !matches!(geometry, Value::Record { .. }) {
+        return Err(IndexedGeometryError::NotRecord);
+    }
+    let required = |name: &'static str| -> Result<std::sync::Arc<[f64]>, IndexedGeometryError> {
+        geometry
+            .field(name)
+            .and_then(|field| field.as_series().map(|(data, _)| std::sync::Arc::clone(data)))
+            .ok_or(IndexedGeometryError::BadBuffer(name))
+    };
+    let optional = |name: &'static str| -> Result<Option<std::sync::Arc<[f64]>>, IndexedGeometryError> {
+        match geometry.field(name) {
+            None => Ok(None),
+            Some(field) => field
+                .as_series()
+                .map(|(data, _)| Some(std::sync::Arc::clone(data)))
+                .ok_or(IndexedGeometryError::BadBuffer(name)),
+        }
+    };
+    let positions = required("positions")?;
+    if !(MIN_INDEXED_POSITIONS..=MAX_INDEXED_POSITIONS).contains(&positions.len()) || positions.len() % 3 != 0 {
+        return Err(IndexedGeometryError::BadLength { field: "positions", len: positions.len() });
+    }
+    let indices = required("indices")?;
+    if !(MIN_INDEXED_INDICES..=MAX_INDEXED_INDICES).contains(&indices.len()) || indices.len() % 3 != 0 {
+        return Err(IndexedGeometryError::BadLength { field: "indices", len: indices.len() });
+    }
     let count = positions.len() / 3;
-    if indices.iter().any(|&index| index.fract() != 0.0 || index < 0.0 || index >= count as f64) { return None; }
+    for &index in indices.iter() {
+        if !index.is_finite() || index.fract() != 0.0 || index < 0.0 {
+            return Err(IndexedGeometryError::InvalidIndex);
+        }
+        if index >= count as f64 {
+            return Err(IndexedGeometryError::IndexOutOfRange { index: index as usize, vertices: count });
+        }
+    }
     let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
     for point in positions.chunks_exact(3) {
         let vertex = Vec3::new(point[0] as f32, point[1] as f32, point[2] as f32);
-        if !vertex.is_finite() { return None; }
+        if !vertex.is_finite() {
+            return Err(IndexedGeometryError::NonFinite("positions"));
+        }
         min = min.min(vertex);
         max = max.max(vertex);
     }
-    let normals = buffer("normals");
-    if normals.as_ref().is_some_and(|data| data.len() != positions.len() || !data.iter().all(|value| (*value as f32).is_finite())) { return None; }
-    let colors = buffer("colors");
-    if colors.as_ref().is_some_and(|data| data.len() != count * 4 || !data.iter().all(|value| (0.0..=1.0).contains(value))) { return None; }
-    Some(IndexedGeometry { positions, indices, normals, colors, bounds: Cuboid::from_size(max - min), center: (max + min) * 0.5 })
+    let normals = optional("normals")?;
+    if let Some(data) = &normals {
+        if data.len() != positions.len() {
+            return Err(IndexedGeometryError::BadLength { field: "normals", len: data.len() });
+        }
+        if !data.iter().all(|value| (*value as f32).is_finite()) {
+            return Err(IndexedGeometryError::NonFinite("normals"));
+        }
+    }
+    let colors = optional("colors")?;
+    if let Some(data) = &colors {
+        if data.len() != count * 4 {
+            return Err(IndexedGeometryError::BadLength { field: "colors", len: data.len() });
+        }
+        if !data.iter().all(|value| (0.0..=1.0).contains(value)) {
+            return Err(IndexedGeometryError::ColorOutOfRange);
+        }
+    }
+    let half_min = min * 0.5;
+    let half_max = max * 0.5;
+    Ok(IndexedGeometry {
+        positions,
+        indices,
+        normals,
+        colors,
+        bounds: Cuboid { half_size: half_max - half_min },
+        center: half_max + half_min,
+    })
 }
 
-pub(crate) fn indexed_mesh(store: &Store, id: NodeId) -> Option<(Mesh, Cuboid, Vec3)> {
-    let geometry = indexed_geometry(store, id)?;
+pub(crate) fn indexed_mesh(store: &Store, id: NodeId) -> Result<(Mesh, Cuboid, Vec3), IndexedGeometryError> {
+    let geometry = validate_indexed_geometry(store, id)?;
     let vectors = |data: &[f64]| -> Vec<[f32; 3]> {
         data.chunks_exact(3).map(|point| [point[0] as f32, point[1] as f32, point[2] as f32]).collect()
     };
@@ -325,7 +443,7 @@ pub(crate) fn indexed_mesh(store: &Store, id: NodeId) -> Option<(Mesh, Cuboid, V
     if let Some(colors) = geometry.colors.as_deref() {
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors.chunks_exact(4).map(|color| [color[0] as f32, color[1] as f32, color[2] as f32, color[3] as f32]).collect::<Vec<_>>());
     }
-    Some((mesh, geometry.bounds, geometry.center))
+    Ok((mesh, geometry.bounds, geometry.center))
 }
 
 impl MeshAssets {
@@ -343,8 +461,8 @@ impl MeshAssets {
     /// The asset's extent before the node's scale (`scene3d::update_aabbes`
     /// applies it).
     pub fn bounds(&self, asset: &str) -> Cuboid {
-        match asset {
-            "cube" | "cylinder" | "sphere" => Cuboid::from_size(Vec3::ONE),
+        match MeshAsset::from_name(asset) {
+            MeshAsset::Cube | MeshAsset::Cylinder | MeshAsset::Sphere => Cuboid::from_size(Vec3::ONE),
             _ => self.torus_bounds,
         }
     }
@@ -414,7 +532,7 @@ pub(super) fn build_line_meshes(
     }
 }
 
-pub(super) fn setup_mesh_assets(
+pub(crate) fn setup_mesh_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
@@ -650,14 +768,11 @@ fn spawn(store: &Store, id: NodeId, layers: &mut CompositionLayers, commands: &m
         // Its mesh is built from its points (`build_line_meshes`).
         "line3" => commands.spawn((Provenance(id), Doc3d, Name::new(format!("line3 {id}")), MeshMaterial3d(assets.material.clone()), ActiveState::default())),
         "mesh" => {
-            let asset = Reader { store, id }.str("mesh.asset").unwrap_or_else(|| "torus".to_owned());
             commands.spawn((
                 Provenance(id),
                 Doc3d,
                 Name::new(format!("mesh {id}")),
-                Mesh3d(assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone())),
                 MeshMaterial3d(assets.material.clone()),
-                Shape::Box(assets.bounds(&asset), Vec3::ZERO),
                 ActiveState::default(),
             ))
         }
@@ -717,34 +832,41 @@ fn write_values(store: &Store, id: NodeId, layers: &mut CompositionLayers, mut e
         "mesh" => {
             ec.insert(r.pose_3d());
             let asset = r.str("mesh.asset").unwrap_or_else(|| "torus".to_owned());
+            let kind = MeshAsset::from_name(&asset);
             ec.insert(RenderLayers::layer(layers.of(composition)));
-            if build_mesh && asset != "image" {
+            if build_mesh && kind != MeshAsset::Image {
                 super::image_plane::clear(ec, &assets.material);
             }
             if !build_mesh {
                 // A move or a recolour keeps the mesh, and its handle.
-            } else if asset == "image" {
-                super::image_plane::build(store, id, ec);
-            } else if asset == "indexed" {
-                if let Some((mesh, bounds, center)) = indexed_mesh(store, id) {
-                    ec.insert(Shape::Box(bounds, center));
-                    ec.queue(move |mut entity: EntityWorldMut| {
-                        entity.resource_scope(|entity, mut meshes: Mut<Assets<Mesh>>| {
-                            entity.insert(Mesh3d(meshes.add(mesh)));
-                        });
-                    });
-                } else {
-                    ec.remove::<(Mesh3d, Shape, crate::bevy_app::scene3d::CurrentVolume)>();
-                }
             } else {
-                let mesh = assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone());
-                ec.insert((Mesh3d(mesh), Shape::Box(assets.bounds(&asset), Vec3::ZERO)));
+                match kind {
+                    MeshAsset::Image => super::image_plane::build(store, id, ec),
+                    MeshAsset::Indexed => match indexed_mesh(store, id) {
+                        Ok((mesh, bounds, center)) => {
+                            ec.insert(Shape::Box(bounds, center));
+                            ec.queue(move |mut entity: EntityWorldMut| {
+                                entity.resource_scope(|entity, mut meshes: Mut<Assets<Mesh>>| {
+                                    entity.insert(Mesh3d(meshes.add(mesh)));
+                                });
+                            });
+                        }
+                        Err(err) => {
+                            warn!(target: "iron::mesh", "mesh {id}: {err}");
+                            ec.remove::<(Mesh3d, Shape, crate::bevy_app::scene3d::CurrentVolume)>();
+                        }
+                    },
+                    MeshAsset::Torus | MeshAsset::Cube | MeshAsset::Cylinder | MeshAsset::Sphere => {
+                        let mesh = assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone());
+                        ec.insert((Mesh3d(mesh), Shape::Box(assets.bounds(&asset), Vec3::ZERO)));
+                    }
+                }
             }
             let look = match r.str("mesh.look").as_deref() {
                 Some("glass") => Look::Glass, Some("unlit") => Look::Unlit, _ => Look::Matte,
             };
             // An image shows its texture, whatever the fill says.
-            match r.color("fill.color").filter(|_| asset != "image") {
+            match r.color("fill.color").filter(|_| kind != MeshAsset::Image) {
                 Some(c) => {
                     let number = |leaf| r.get(leaf).and_then(|v| v.as_f64());
                     ec.insert(MeshColor(c, look, look.finish(number("mesh.roughness"), number("mesh.metallic"))));
@@ -966,13 +1088,18 @@ mod tests {
     fn indexed_geometry_shares_arc_buffers_and_matches_indexed_mesh() {
         use iron_document::{Actor, Dim, Op, Slot, TransactionInput, edit};
 
+        assert_eq!(MeshAsset::from_name(MeshAsset::INDEXED_NAME), MeshAsset::Indexed);
+        assert_eq!(MeshAsset::from_name("cube"), MeshAsset::Cube);
+        assert_eq!(MeshAsset::from_name("unknown"), MeshAsset::Torus);
+
         let mut store = Store::new();
         let plan = edit::plan_intents(&store, &serde_json::json!([
             { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
-            { "op": "create", "type": "mesh", "in": "$c", "id": "$m", "props": { "name": "m", "mesh.asset": "indexed" } },
+            { "op": "create", "type": "mesh", "in": "$c", "id": "$m", "props": { "name": "m", "mesh.asset": MeshAsset::INDEXED_NAME } },
         ])).unwrap();
         store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
         let id = plan.aliases["$m"];
+        assert_eq!(validate_indexed_geometry(&store, id).err(), Some(IndexedGeometryError::NotRecord));
         let set = |store: &mut Store, geom: Value| {
             store.apply(TransactionInput {
                 label: "g".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
@@ -980,7 +1107,7 @@ mod tests {
             }).unwrap();
         };
         let series = |data: Vec<f64>| Value::series(data, Dim::NONE);
-        set(&mut store, Value::record("indexed", [
+        set(&mut store, Value::record(MeshAsset::INDEXED_NAME, [
             ("positions", series(vec![1.0, 2.0, -3.0, 5.0, 2.0, -3.0, 1.0, 6.0, 1.0, 5.0, 6.0, 1.0])),
             ("indices", series(vec![0.0, 1.0, 2.0, 1.0, 3.0, 2.0])),
             ("normals", series(vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])),
@@ -988,7 +1115,7 @@ mod tests {
         ]));
 
         let resolved = store.resolved(id, "mesh.geometry".parse().unwrap()).unwrap();
-        let geom = indexed_geometry(&store, id).unwrap();
+        let geom = validate_indexed_geometry(&store, id).unwrap();
         assert!(std::sync::Arc::ptr_eq(&geom.positions, resolved.field("positions").unwrap().as_series().unwrap().0));
         assert!(std::sync::Arc::ptr_eq(&geom.indices, resolved.field("indices").unwrap().as_series().unwrap().0));
         assert!(std::sync::Arc::ptr_eq(geom.normals.as_ref().unwrap(), resolved.field("normals").unwrap().as_series().unwrap().0));
@@ -1002,16 +1129,38 @@ mod tests {
         let geom_tris: Vec<[Vec3; 3]> = geom.triangles().collect();
         assert_eq!(geom_tris, mesh_tris);
 
-        for invalid in [
-            Value::record("indexed", [("positions", series(vec![1.0; 6])), ("indices", series(vec![0.0, 1.0, 2.0]))]),
-            Value::record("indexed", [("positions", series(vec![1e60; 9])), ("indices", series(vec![0.0, 1.0, 2.0]))]),
-            Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 1.5]))]),
-            Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("normals", series(vec![f64::NAN; 9]))]),
-            Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("colors", series(vec![-0.1; 12]))]),
+        // Extreme finite f32 positions keep finite bounds without overflowing `max - min`.
+        set(&mut store, Value::record(MeshAsset::INDEXED_NAME, [
+            ("positions", series(vec![-3e38, 0.0, 0.0, 3e38, 0.0, 0.0, 0.0, 1.0, 0.0])),
+            ("indices", series(vec![0.0, 1.0, 2.0])),
+        ]));
+        let extreme = validate_indexed_geometry(&store, id).unwrap();
+        assert!(extreme.bounds.half_size.is_finite() && extreme.center.is_finite());
+
+        let valid_pos = series(vec![0.0; 9]);
+        let valid_idx = series(vec![0.0, 1.0, 2.0]);
+        for (invalid, expected) in [
+            (Value::Number(0.0), IndexedGeometryError::NotRecord),
+            (Value::Number(f64::NAN), IndexedGeometryError::NotRecord),
+            (Value::record(MeshAsset::INDEXED_NAME, [("indices", valid_idx.clone())]), IndexedGeometryError::BadBuffer("positions")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone())]), IndexedGeometryError::BadBuffer("indices")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", series(vec![1.0; 6])), ("indices", valid_idx.clone())]), IndexedGeometryError::BadLength { field: "positions", len: 6 }),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", series(vec![0.0; MAX_INDEXED_POSITIONS + 3])), ("indices", valid_idx.clone())]), IndexedGeometryError::BadLength { field: "positions", len: MAX_INDEXED_POSITIONS + 3 }),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", series(vec![0.0; MAX_INDEXED_INDICES + 3]))]), IndexedGeometryError::BadLength { field: "indices", len: MAX_INDEXED_INDICES + 3 }),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", series(vec![1e60; 9])), ("indices", valid_idx.clone())]), IndexedGeometryError::NonFinite("positions")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", series(vec![0.0, 1.0, 1.5]))]), IndexedGeometryError::InvalidIndex),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", series(vec![0.0, 1.0, f64::NAN]))]), IndexedGeometryError::InvalidIndex),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", series(vec![0.0, 1.0, 3.0]))]), IndexedGeometryError::IndexOutOfRange { index: 3, vertices: 3 }),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", valid_idx.clone()), ("normals", Value::list(vec![]))]), IndexedGeometryError::BadBuffer("normals")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", valid_idx.clone()), ("normals", Value::Number(f64::NAN))]), IndexedGeometryError::BadBuffer("normals")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", valid_idx.clone()), ("normals", series(vec![f64::NAN; 9]))]), IndexedGeometryError::NonFinite("normals")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", valid_idx.clone()), ("colors", Value::list(vec![]))]), IndexedGeometryError::BadBuffer("colors")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos.clone()), ("indices", valid_idx.clone()), ("colors", Value::Str("red".into()))]), IndexedGeometryError::BadBuffer("colors")),
+            (Value::record(MeshAsset::INDEXED_NAME, [("positions", valid_pos), ("indices", valid_idx), ("colors", series(vec![-0.1; 12]))]), IndexedGeometryError::ColorOutOfRange),
         ] {
             set(&mut store, invalid);
-            assert!(indexed_geometry(&store, id).is_none());
-            assert!(indexed_mesh(&store, id).is_none());
+            assert_eq!(validate_indexed_geometry(&store, id).err(), Some(expected.clone()));
+            assert_eq!(indexed_mesh(&store, id).err(), Some(expected));
         }
     }
 }

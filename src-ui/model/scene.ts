@@ -46,22 +46,33 @@ type Paint = { fill?: string; stroke?: string; strokeWidth?: number; strokeDasha
 
 type Geometry = { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number> };
 
+import { INDEXED_MESH_LIMITS, INDEXED_MESH_SHAPE } from '../runtime/protocol.generated';
+const MESH_SHAPES = ['box', 'cylinder', 'sphere', 'plane', 'torus', INDEXED_MESH_SHAPE] as const;
+export type MeshShape = (typeof MESH_SHAPES)[number];
+
+const isNumericBuffer = (data: unknown): data is ArrayLike<number> =>
+  Array.isArray(data) || (ArrayBuffer.isView(data) && !(data instanceof DataView) && !(data instanceof BigInt64Array) && !(data instanceof BigUint64Array));
+
 function indexedGeometry(source: Geometry | undefined, where: string) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    throw new Error(`${where}: indexed mesh requires geometry { positions, indices }`);
+  }
   function read(name: keyof Geometry, min: number, max: number, stride: number) {
-    const data = source?.[name];
-    if (!data || !(Array.isArray(data) || ArrayBuffer.isView(data)) || !Number.isInteger(data.length) || data.length < min || data.length > max || data.length % stride)
+    const data = source![name];
+    if (!isNumericBuffer(data)) throw new Error(`${where}: geometry.${name} must be an array or numeric typed array`);
+    if (!Number.isInteger(data.length) || data.length < min || data.length > max || data.length % stride)
       throw new Error(`${where}: invalid geometry.${name} length`);
     const values = Array.from(data);
     if (!values.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value)))) throw new Error(`${where}: invalid geometry.${name} value`);
     return values;
   }
-  const positions = read('positions', 9, 3_000_000, 3);
-  const indices = read('indices', 3, 6_000_000, 3);
+  const positions = read('positions', INDEXED_MESH_LIMITS.minPositions, INDEXED_MESH_LIMITS.maxPositions, 3);
+  const indices = read('indices', INDEXED_MESH_LIMITS.minIndices, INDEXED_MESH_LIMITS.maxIndices, 3);
   const count = positions.length / 3;
   if (indices.some(index => !Number.isInteger(index) || index < 0 || index >= count)) throw new Error(`${where}: invalid vertex index`);
   const result: Geometry = { positions, indices };
-  if (source?.normals !== undefined) result.normals = read('normals', positions.length, positions.length, 3);
-  if (source?.colors !== undefined) {
+  if (source.normals !== undefined) result.normals = read('normals', positions.length, positions.length, 3);
+  if (source.colors !== undefined) {
     const colors = read('colors', count * 4, count * 4, 4);
     if (colors.some(value => value < 0 || value > 1)) throw new Error(`${where}: colors must be in [0,1]`);
     result.colors = colors;
@@ -80,7 +91,7 @@ export type SceneItem =
   | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
   | ({ kind: 'raster'; x: number; y: number; width?: number; height?: number; cols: number; rows: number; values: ArrayLike<number>;
        colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
-  | ({ kind: 'mesh3d'; shape: 'box' | 'cylinder' | 'sphere' | 'plane' | 'torus' | 'indexed'; geometry?: Geometry; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; roughness?: number; metallic?: number } & Interactive)
+  | ({ kind: 'mesh3d'; shape: MeshShape; geometry?: Geometry; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; roughness?: number; metallic?: number } & Interactive)
   | ({ kind: 'polyline3'; points: [number, number, number][]; color?: string; opacity?: number } & Interactive);
 
 /** What the scene group's template reads: one record per drawn item. */
@@ -93,8 +104,8 @@ export interface SceneRecord {
   d: string | number[];
   fill: string; stroke: string; sw: number; dash: string; op: number;
   text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
-  /** 3D: position, rotation (radians), scale, colour, primitive. */
-  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | 0;
+  /** 3D: position, rotation (radians), scale, colour, primitive; null geometry means no custom buffers. */
+  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | null;
   /** 3D: roughness and metallic, 0..1; null keeps the look's own. */
   rough?: number | null; metal?: number | null;
   drag?: Record<string, unknown>;
@@ -446,9 +457,9 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
         case 'mesh3d': {
           const m = it as Extract<SceneItem, { kind: 'mesh3d' }>;
           const v3 = (v: unknown, d: number): [number, number, number] => (Array.isArray(v) ? [n(v[0], d), n(v[1], d), n(v[2], d)] : [d, d, d]);
-          if (!['box', 'cylinder', 'sphere', 'plane', 'torus', 'indexed'].includes(m.shape)) throw new Error(`${where}: shape must be box, cylinder, sphere, plane, torus or indexed`);
-          if (m.shape !== 'indexed' && m.geometry !== undefined) throw new Error(`${where}: geometry requires shape indexed`);
-          rec.geometry = m.shape === 'indexed' ? indexedGeometry(m.geometry, where) : 0;
+          if (!MESH_SHAPES.includes(m.shape)) throw new Error(`${where}: shape must be box, cylinder, sphere, plane, torus or indexed`);
+          if (m.shape !== INDEXED_MESH_SHAPE && m.geometry !== undefined) throw new Error(`${where}: geometry requires shape ${INDEXED_MESH_SHAPE}`);
+          rec.geometry = m.shape === INDEXED_MESH_SHAPE ? indexedGeometry(m.geometry, where) : null;
           rec.shape = m.shape === 'box' || m.shape === 'plane' ? 'cube' : m.shape;
           rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
           if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];

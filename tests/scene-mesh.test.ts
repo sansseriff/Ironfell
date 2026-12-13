@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
+import { INDEXED_MESH_LIMITS, INDEXED_MESH_SHAPE } from '../src-ui/runtime/protocol.generated';
 import { normaliseScene } from '../src-ui/model/scene';
 
 const positions = new Float32Array([1,0,0, 3,0,0, 1,2,0]);
 const indices = new Uint32Array([0,1,2]);
-const mesh = (geometry: unknown) => normaliseScene([{ kind: 'mesh3d', key: 'face', shape: 'indexed', pos: [0,0,0], unlit: true, geometry }], []).scene[0];
+const mesh = (geometry: unknown) => normaliseScene([{ kind: 'mesh3d', key: 'face', shape: INDEXED_MESH_SHAPE, pos: [0,0,0], unlit: true, geometry }], []).scene[0];
 
 test('indexed meshes snapshot typed buffers as plain data', () => {
   const colors = new Float32Array(12).fill(1);
@@ -13,9 +14,40 @@ test('indexed meshes snapshot typed buffers as plain data', () => {
   expect(record.geometry).toEqual({ positions: [...positions], indices: [...indices], colors: Array(12).fill(1) });
 });
 
+test('non-indexed meshes emit null geometry instead of a numeric sentinel', () => {
+  const record = normaliseScene([{ kind: 'mesh3d', key: 'ball', shape: 'sphere', pos: [0,0,0] }], []).scene[0];
+  expect(record.geometry).toBeNull();
+  expect(() => normaliseScene([{ kind: 'mesh3d', key: 'ball', shape: 'sphere', pos: [0,0,0], geometry: { positions, indices } }], [])).toThrow(/geometry requires shape indexed/);
+});
+
 test('reject invalid geometry before it reaches the renderer', () => {
-  for (const invalid of [{ indices: [0,1,3] }, { indices: [0,1,1.5] }, { positions: [...positions, 0] },
-    { normals: [0,1,0] }, { colors: Array(12).fill(-1) }, { positions: Array(9).fill(1e60) }]) {
+  for (const missing of [undefined, null, [], 'bad', 0]) {
+    expect(() => mesh(missing)).toThrow(/indexed mesh requires geometry/);
+  }
+  for (const invalid of [
+    { indices: [0,1,3] },
+    { indices: [0,1,-1] },
+    { indices: [0,1,1.5] },
+    { indices: [0,1,NaN] },
+    { indices: [] },
+    { indices: new Uint32Array(INDEXED_MESH_LIMITS.maxIndices + 3) },
+    { positions: [...positions, 0] },
+    { positions: [0,0,0, 1,0,0] },
+    { positions: new Float32Array(INDEXED_MESH_LIMITS.maxPositions + 3) },
+    { positions: Array(9).fill(1e60) },
+    { positions: new DataView(new ArrayBuffer(36)) },
+    { positions: new BigInt64Array(9) },
+    { normals: [0,1,0] },
+    { normals: [] },
+    { normals: null },
+    { normals: Array(9).fill(1e60) },
+    { normals: Array(9).fill(NaN) },
+    { colors: Array(12).fill(-1) },
+    { colors: Array(12).fill(1.1) },
+    { colors: Array(12).fill(NaN) },
+    { colors: [] },
+    { colors: null },
+  ]) {
     expect(() => mesh({ positions, indices, ...invalid })).toThrow();
   }
 });

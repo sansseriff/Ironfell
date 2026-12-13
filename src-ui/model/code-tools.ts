@@ -16,7 +16,6 @@ import type { Picture } from './api';
 import { fromPixel, toPixel, type CaptureOptions } from './capture-frame';
 import { discovery } from './discovery';
 import { lookAt } from './look-at';
-import { meshVisibility, type VisibilityIO, type VisibilityOptions } from './visibility';
 
 import { explain, type ExplainOptions } from './explain';
 import type { DocumentCommand } from '../runtime/protocol.generated';
@@ -1071,11 +1070,6 @@ export function makeCodeTools(host: CodeHost) {
   type CameraView = { comp: string; camera: string; viewport: [number, number] };
   const cameraQuery = <T>({ comp, camera, viewport }: CameraView, operation: object) =>
     rpc<T>('spatial_query', [json({ in: comp, scene3d: true, camera, viewport, ...operation })]);
-  const spatial: VisibilityIO = {
-    unproject: (view, pixel, depth) => cameraQuery(view, { pixel, depth }),
-    pick: (view, pixel) => cameraQuery(view, { pixel }),
-    scene3d: comp => rpc('spatial_query', [json({ in: comp, scene3d: true })]),
-  };
   const iron = {
     ...discovery,
     async view(scope: string | null = null, options: ViewOptions = {}) {
@@ -1087,9 +1081,12 @@ export function makeCodeTools(host: CodeHost) {
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
     layoutIssues: layoutReport,
     project: (view: CameraView, point: number[]) => cameraQuery(view, { project: point }),
-    ...spatial,
+    unproject: (view: CameraView, pixel: [number, number], depth: number) => cameraQuery(view, { pixel, depth }),
+    pick: (view: CameraView, pixel: [number, number]) => cameraQuery(view, { pixel }),
+    scene3d: (comp: string) => rpc('spatial_query', [json({ in: comp, scene3d: true })]),
     lookAt,
-    visibility: (view: CameraView, target: string, options?: VisibilityOptions) => meshVisibility(spatial, view, target, options),
+    visibility: (view: CameraView, target: string, { grid, near }: { grid?: number; near?: number } = {}) =>
+      cameraQuery(view, { visibility: target, grid, near }),
     raycast: (comp: string, origin: number[], direction: number[]) => rpc('spatial_query', [json({ in: comp, scene3d: true, ray: { origin, direction } })]),
     index, get, query, humanDelta,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,

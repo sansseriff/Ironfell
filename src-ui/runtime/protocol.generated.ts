@@ -292,3 +292,11 @@ export type EngineEvent =
   | { ty: 'open'; panel: string; node: string; name: string; stands_for: string | null }
   | { ty: 'problems'; causes: number; compositions: (string)[] }
 ;
+
+export const INDEXED_MESH_LIMITS = {
+  minPositions: 9,
+  minIndices: 3,
+  maxPositions: 3_000_000,
+  maxIndices: 6_000_000,
+} as const;
+export const INDEXED_MESH_SHAPE = 'indexed' as const;

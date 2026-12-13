@@ -1822,6 +1822,9 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
 }
 
 fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_document::NodeId, query: &serde_json::Value) -> Result<String, String> {
+    use crate::bevy_app::picking::{
+        DEFAULT_NEAR, PerspectiveView, image_plane_triangles, nearest_triangle_hit, ray_hits_aabb_padded,
+    };
     use iron_document::composition::{dims, Dims};
     use serde_json::json;
     let doc = store.tree();
@@ -1830,45 +1833,60 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
     }
     let assets = world.get_resource::<crate::document_bridge::MeshAssets>().ok_or("mesh resources unavailable")?;
     let meshes = world.get_resource::<Assets<Mesh>>().ok_or("mesh data unavailable")?;
-    let ray = if let Some(camera) = query.get("camera") {
-        let camera = camera.as_str().and_then(|value| value.parse::<iron_document::NodeId>().ok())
-            .filter(|&node| !node.is_session() && doc.live(node).is_some_and(|entry| entry.ty.name() == "camera")
-                && iron_document::composition::composition_of(doc, node) == Some(comp)).ok_or("expected a camera in this composition")?;
+
+    let mut camera_view: Option<(PerspectiveView, f64)> = None;
+    let pick_ray = if let Some(camera) = query.get("camera") {
+        let camera_id = camera
+            .as_str()
+            .and_then(|value| value.parse::<iron_document::NodeId>().ok())
+            .ok_or("expected a camera in this composition")?;
         let [width, height] = serde_json::from_value::<[f32; 2]>(query["viewport"].clone()).map_err(|_| "expected [width,height]")?;
-        let fov = store.resolved(camera, "camera.fov".parse().unwrap()).and_then(|value| value.as_f64()).unwrap_or(0.8) as f32;
-        if ![width, height, fov].iter().all(|value| value.is_finite() && *value > 0.0) || fov >= std::f32::consts::PI { return Err("invalid viewport or vertical field of view".into()); }
-        let cols = store.world_affine3(camera).to_cols().map(|value| value as f32);
-        let pose = GlobalTransform::from(bevy::math::Affine3A::from_cols_array(&cols)).compute_transform();
-        let focal = height * 0.5 / (fov * 0.5).tan();
+        let near_f64 = match query.get("near") {
+            Some(value) if !value.is_null() => {
+                let n = value.as_f64().ok_or("visibility: near must be a positive number")?;
+                if !n.is_finite() || n <= 0.0 {
+                    return Err("visibility: near must be a positive number".into());
+                }
+                n
+            }
+            _ => DEFAULT_NEAR as f64,
+        };
+        let view = PerspectiveView::from_document_camera(store, comp, camera_id, Vec2::new(width, height), near_f64 as f32)?;
         if let Some(point) = query.get("project") {
             let target = serde_json::from_value::<[f32; 3]>(point.clone()).map_err(|_| "expected world [x,y,z]")?;
-            let local = pose.rotation.inverse() * (Vec3::from_array(target) - pose.translation);
-            if !local.is_finite() || local.z >= 0.0 { return Err("point is not in front of camera".into()); }
-            return Ok(json!([width * 0.5 - focal * local.x / local.z, height * 0.5 + focal * local.y / local.z, -local.z]).to_string());
+            return Ok(json!(view.project(Vec3::from_array(target))?.to_array()).to_string());
         }
-        let [left, top] = serde_json::from_value::<[f32; 2]>(query["pixel"].clone()).map_err(|_| "expected pixel [x,y]")?;
-        let local = Vec3::new((left - width * 0.5) / focal, (height * 0.5 - top) / focal, -1.0);
-        let direction = pose.rotation * local;
-        if !direction.is_finite() { return Err("invalid camera ray".into()); }
-        if let Some(depth) = query.get("depth") {
-            let depth = depth.as_f64().ok_or("expected positive camera depth")? as f32;
-            if !depth.is_finite() || depth <= 0.0 { return Err("expected positive camera depth".into()); }
-            return Ok(json!((pose.translation + direction * depth).to_array()).to_string());
+        if query.get("visibility").is_some() {
+            camera_view = Some((view, near_f64));
+            None
+        } else {
+            let [left, top] = serde_json::from_value::<[f32; 2]>(query["pixel"].clone()).map_err(|_| "expected pixel [x,y]")?;
+            if let Some(depth) = query.get("depth") {
+                let depth = depth.as_f64().ok_or("expected positive camera depth")? as f32;
+                return Ok(json!(view.unproject(Vec2::new(left, top), depth)?.to_array()).to_string());
+            }
+            let ray = view.ray(Vec2::new(left, top))?;
+            let origin_offset = (ray.origin - view.transform.translation()).length();
+            Some((ray, origin_offset))
         }
-        Some((pose.translation, direction.try_normalize().ok_or("invalid camera ray")?))
     } else if let Some(input) = query.get("ray") {
         let vector = |key: &str| serde_json::from_value::<[f32; 3]>(input[key].clone()).ok().map(Vec3::from_array)
             .filter(|value| value.is_finite()).ok_or_else(|| format!("ray {key} must be three finite numbers"));
-        Some((vector("origin")?, vector("direction")?.try_normalize().ok_or("invalid ray direction")?))
-    } else { None };
-    let mut rows = Vec::new();
+        let origin = vector("origin")?;
+        let dir = Dir3::new(vector("direction")?).map_err(|_| "invalid ray direction".to_owned())?;
+        Some((Ray3d::new(origin, dir), 0.0))
+    } else {
+        None
+    };
+
+    let mut entries = Vec::new();
     for id in doc.descendants(comp) {
         if id.is_session() || !doc.live(id).is_some_and(|node| node.ty.name() == "mesh") || iron_document::expand::in_repeat_template(doc, id) { continue; }
         let asset = store.resolved(id, "mesh.asset".parse().unwrap()).and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_else(|| "torus".into());
         let cols = store.world_affine3(id).to_cols().map(|value| value as f32);
         let pose = bevy::math::Affine3A::from_cols_array(&cols);
-        let indexed = if asset == "indexed" {
-            Some(crate::document_bridge::indexed_geometry(store, id).ok_or_else(|| format!("invalid indexed geometry: {id}"))?)
+        let indexed = if crate::document_bridge::MeshAsset::from_name(&asset) == crate::document_bridge::MeshAsset::Indexed {
+            Some(crate::document_bridge::validate_indexed_geometry(store, id).map_err(|err| format!("invalid indexed geometry: {id}: {err}"))?)
         } else { None };
         let (half, center) = match &indexed {
             Some(geometry) => (geometry.bounds.half_size, pose.transform_point3(geometry.center)),
@@ -1879,41 +1897,148 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
             None => (assets.bounds(&asset).half_size, Vec3::from(pose.translation)),
         };
         let extent = pose.matrix3.x_axis.abs() * half.x + pose.matrix3.y_axis.abs() * half.y + pose.matrix3.z_axis.abs() * half.z;
-        let mut row = json!({"id":id.to_string(), "parent":doc.parent_of(id).map(|parent| parent.to_string()), "asset":asset, "world":cols,
-            "min":(center - Vec3::from(extent)).to_array(), "max":(center + Vec3::from(extent)).to_array()});
-        if let Some((origin, direction)) = ray {
-            let hit = match &indexed {
-                Some(geometry) => nearest_triangle_hit(origin, direction, pose, geometry.triangles()),
-                None if asset == "image" => {
-                    let diagonal = Vec3::new(half.x, half.y, 0.0);
-                    let other = Vec3::new(-half.x, half.y, 0.0);
-                    nearest_triangle_hit(origin, direction, pose, [[-diagonal, -other, diagonal], [-diagonal, diagonal, other]].into_iter())
+        let min = center - Vec3::from(extent);
+        let max = center + Vec3::from(extent);
+        entries.push((id, id.to_string(), doc.parent_of(id).map(|parent| parent.to_string()), asset, cols, pose, half, min, max, indexed));
+    }
+
+    if let Some((view, near_f64)) = camera_view {
+        let target = query["visibility"].as_str().ok_or("visibility: expected target mesh id")?;
+        let grid = match query.get("grid").and_then(|v| v.as_f64()) {
+            Some(g) if g.is_finite() => (g.round() as i32).clamp(1, 8) as usize,
+            _ => 4,
+        };
+        let Some(target_entry) = entries.iter().find(|e| e.1 == target) else {
+            return Err(format!("visibility: {target} is not an evaluated mesh in {comp} (see iron.scene3d)"));
+        };
+        let projected = view.project_aabb(target_entry.7, target_entry.8)?;
+        let Some(screen) = projected.screen else {
+            return Ok(json!({
+                "target": target,
+                "status": "outside-frame",
+                "reason": "behind-near-plane",
+                "evidence": "geometric-samples",
+                "near": near_f64,
+                "screen": null,
+                "inFrame": null,
+                "nearClipped": projected.near_clipped,
+                "depth": null,
+                "counts": { "samples": 0, "nearest": 0, "occluded": 0, "miss": 0 },
+                "occluders": [],
+                "samples": [],
+            }).to_string());
+        };
+        let Some(frame) = projected.in_frame else {
+            return Ok(json!({
+                "target": target,
+                "status": "outside-frame",
+                "reason": "off-screen",
+                "evidence": "geometric-samples",
+                "near": near_f64,
+                "screen": screen,
+                "inFrame": null,
+                "nearClipped": projected.near_clipped,
+                "depth": projected.depth,
+                "counts": { "samples": 0, "nearest": 0, "occluded": 0, "miss": 0 },
+                "occluders": [],
+                "samples": [],
+            }).to_string());
+        };
+        let mut samples = Vec::with_capacity(grid * grid);
+        let mut blockers: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let (mut nearest_count, mut occluded_count, mut miss_count) = (0usize, 0usize, 0usize);
+        for j in 0..grid {
+            for i in 0..grid {
+                let px = frame[0] + ((i as f32 + 0.5) / grid as f32) * (frame[2] - frame[0]);
+                let py = frame[1] + ((j as f32 + 0.5) / grid as f32) * (frame[3] - frame[1]);
+                let ray = view.ray(Vec2::new(px, py))?;
+                let origin_offset = (ray.origin - view.transform.translation()).length();
+                let mut hits: Vec<(&str, f32, Vec3)> = Vec::new();
+                for (id, id_str, _, asset, _, pose, half, min, max, indexed) in &entries {
+                    if !ray_hits_aabb_padded(ray, *min, *max) { continue; }
+                    let hit = match indexed {
+                        Some(geometry) => nearest_triangle_hit(ray, *pose, geometry.triangles()),
+                        None if asset == "image" => nearest_triangle_hit(ray, *pose, image_plane_triangles(*half).into_iter()),
+                        None => {
+                            let mesh = meshes.get(&assets.mesh(asset).unwrap_or_else(|| assets.torus.clone())).ok_or_else(|| format!("mesh unavailable: {id}"))?;
+                            let triangles = mesh.triangles().map_err(|error| format!("{id}: {error:?}"))?;
+                            nearest_triangle_hit(ray, *pose, triangles.map(|triangle| triangle.vertices))
+                        }
+                    };
+                    if let Some(hit) = hit
+                        && view.axial_depth(hit.point) >= view.near * (1.0 - 1e-6)
+                    {
+                        hits.push((id_str.as_str(), hit.distance + origin_offset, hit.point));
+                    }
                 }
+                hits.sort_by(|left, right| left.1.total_cmp(&right.1));
+                let Some(&(_, mine_distance, mine_point)) = hits.iter().find(|h| h.0 == target) else {
+                    miss_count += 1;
+                    samples.push(json!({ "pixel": [px, py], "hit": "miss" }));
+                    continue;
+                };
+                let tol = 1e-5_f32 * mine_distance.max(1.0);
+                let by: Vec<&str> = hits.iter().filter(|h| h.0 != target && h.1 < mine_distance - tol).map(|h| h.0).collect();
+                let tied: Vec<&str> = hits.iter().filter(|h| h.0 != target && (h.1 - mine_distance).abs() <= tol).map(|h| h.0).collect();
+                for &blocker in &by {
+                    *blockers.entry(blocker.to_owned()).or_insert(0) += 1;
+                }
+                let hit_kind = if by.is_empty() { nearest_count += 1; "nearest" } else { occluded_count += 1; "occluded" };
+                let mut sample = json!({ "pixel": [px, py], "hit": hit_kind, "depth": view.axial_depth(mine_point) });
+                if !by.is_empty() { sample["by"] = json!(by); }
+                if !tied.is_empty() { sample["tied"] = json!(tied); }
+                samples.push(sample);
+            }
+        }
+        let mut occluders: Vec<(String, usize)> = blockers.into_iter().collect();
+        occluders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        occluders.truncate(10);
+        let occluders_json: Vec<serde_json::Value> = occluders.into_iter().map(|(id, samples)| json!({ "id": id, "samples": samples })).collect();
+        let status = if nearest_count > 0 { "nearest" } else if occluded_count > 0 { "occluded" } else { "no-sample-hits" };
+        return Ok(json!({
+            "target": target,
+            "status": status,
+            "evidence": "geometric-samples",
+            "near": near_f64,
+            "screen": screen,
+            "inFrame": frame,
+            "nearClipped": projected.near_clipped,
+            "depth": projected.depth,
+            "counts": { "samples": samples.len(), "nearest": nearest_count, "occluded": occluded_count, "miss": miss_count },
+            "occluders": occluders_json,
+            "samples": samples,
+        }).to_string());
+    }
+
+    let mut rows = Vec::new();
+    for (id, id_str, parent, asset, cols, pose, half, min, max, indexed) in entries {
+        let mut row = json!({"id":id_str, "parent":parent, "asset":asset, "world":cols,
+            "min":min.to_array(), "max":max.to_array()});
+        if let Some((ray, origin_offset)) = pick_ray {
+            if !ray_hits_aabb_padded(ray, min, max) { continue; }
+            let hit = match &indexed {
+                Some(geometry) => nearest_triangle_hit(ray, pose, geometry.triangles()),
+                None if asset == "image" => nearest_triangle_hit(ray, pose, image_plane_triangles(half).into_iter()),
                 None => {
                     let mesh = meshes.get(&assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone())).ok_or_else(|| format!("mesh unavailable: {id}"))?;
                     let triangles = mesh.triangles().map_err(|error| format!("{id}: {error:?}"))?;
-                    nearest_triangle_hit(origin, direction, pose, triangles.map(|triangle| triangle.vertices))
+                    nearest_triangle_hit(ray, pose, triangles.map(|triangle| triangle.vertices))
                 }
             };
-            let Some((distance, index)) = hit else { continue };
-            row["distance"] = json!(distance);
-            row["point"] = json!((origin + direction * distance).to_array());
-            row["triangle"] = json!(index);
+            let Some(hit) = hit else { continue };
+            row["distance"] = json!(hit.distance + origin_offset);
+            row["point"] = json!(hit.point.to_array());
+            row["triangle"] = json!(hit.triangle);
         }
         rows.push(row);
     }
-    if ray.is_some() { rows.sort_by(|left, right| left["distance"].as_f64().partial_cmp(&right["distance"].as_f64()).unwrap_or(std::cmp::Ordering::Equal)); }
+    if pick_ray.is_some() { rows.sort_by(|left, right| left["distance"].as_f64().partial_cmp(&right["distance"].as_f64()).unwrap_or(std::cmp::Ordering::Equal)); }
     Ok(serde_json::Value::Array(rows).to_string())
-}
-
-fn nearest_triangle_hit(origin: Vec3, direction: Vec3, pose: bevy::math::Affine3A, triangles: impl Iterator<Item = [Vec3; 3]>) -> Option<(f32, usize)> {
-    triangles.enumerate().filter_map(|(index, vertices)| {
-        triangle_distance(origin, direction, vertices.map(|vertex| pose.transform_point3(vertex))).map(|distance| (distance, index))
-    }).min_by(|left, right| left.0.total_cmp(&right.0))
 }
 
 #[test]
 fn triangle_hits_are_forward_two_sided_and_bounded() {
+    use crate::bevy_app::picking::triangle_distance;
     let face = [Vec3::ZERO, Vec3::X, Vec3::Y];
     let start = Vec3::new(0.25, 0.25, 2.0);
     assert_eq!(triangle_distance(start, -Vec3::Z, face), Some(2.0));
@@ -1992,30 +2117,18 @@ fn inspect_meshes_uses_validated_indexed_geometry_without_allocating_meshes() {
     assert_eq!(miss, json!([]));
     assert_eq!(world.resource::<Assets<Mesh>>().len(), mesh_count_before);
 
-    // Invalid geometry preserves exact error message (including bad optional normals/colors).
-    for invalid in [
-        Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 3.0]))]),
-        Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("normals", series(vec![0.0; 3]))]),
-        Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("colors", series(vec![1.5; 12]))]),
+    // Invalid geometry reports the specific validation failure (including bad optional normals/colors).
+    for (invalid, expected) in [
+        (Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 3.0]))]), "vertex index 3 out of range"),
+        (Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("normals", series(vec![0.0; 3]))]), "invalid geometry.normals length"),
+        (Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("normals", Value::list(vec![]))]), "geometry.normals must be a numeric series"),
+        (Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("colors", series(vec![1.5; 12]))]), "geometry.colors values must be in [0, 1]"),
     ] {
         set_geom(&mut store, invalid);
         let err = inspect_meshes(&world, &store, comp, &json!({})).unwrap_err();
-        assert_eq!(err, format!("invalid indexed geometry: {mesh_id}"));
+        assert!(err.starts_with(&format!("invalid indexed geometry: {mesh_id}: ")), "{err}");
+        assert!(err.contains(expected), "expected {expected:?} in {err:?}");
     }
-}
-
-fn triangle_distance(origin: Vec3, direction: Vec3, [first, second, third]: [Vec3; 3]) -> Option<f32> {
-    let edge = second - first;
-    let other = third - first;
-    let cross = direction.cross(other);
-    let determinant = edge.dot(cross);
-    if determinant.abs() <= f32::EPSILON * edge.length() * other.length() { return None; }
-    let offset = origin - first;
-    let along = offset.dot(cross) / determinant;
-    let normal = offset.cross(edge);
-    let across = direction.dot(normal) / determinant;
-    let distance = other.dot(normal) / determinant;
-    (along >= 0.0 && across >= 0.0 && along + across <= 1.0 && distance >= 0.0 && distance.is_finite()).then_some(distance)
 }
 
 /// What a page's layout gets wrong, from the spatial index (bitter-lesson

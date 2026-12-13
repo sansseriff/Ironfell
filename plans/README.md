@@ -10,6 +10,7 @@ finishes, or is superseded.
    order for the AI/3D rework, ahead of older handoff queues. Roadmap Status
    remains authoritative for what shipped.
    See the [December integration review](notes/integration-audit.md) for architecture decisions and open follow-ups.
+   [Integration recovery](integration-recovery.md) owns the current five-phase cleanup queue.
 1. **[`roadmap.md`](roadmap.md)**: the stage map (A–I) and its **Status** table, the one
    place that records what is done.
 2. **The handoff for your track**, the one place that says what to do next and in

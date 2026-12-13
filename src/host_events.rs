@@ -12,6 +12,8 @@ pub enum EngineEvent {
     DocumentChanged { version: u32 },
     /// A waiting scope installation or deferred exchange can continue.
     ScopeReady,
+    Presence { frame: String },
+    Peers { clients: Vec<u32>, following: Option<u32> },
     /// UI read invalidation, coalesced at the end of a frame.
     #[serde(rename_all = "camelCase")]
     StateChanged { version: u32, session_version: u64, resolved_version: u64, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, reset: bool, can_undo: bool, can_redo: bool },

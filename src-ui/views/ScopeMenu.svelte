@@ -38,7 +38,6 @@
   let error = $state("");
   let shareError = $state("");
   let joinId = $state("");
-  let published = $state<{ scopeId: string; id: string; version: number } | null>(null);
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let fileInput: HTMLInputElement | undefined = $state();
@@ -65,8 +64,7 @@
   const room = $derived(doc.scope.room);
   const roomBadge = $derived(room === "live" ? "is-ok" : room === "stopped" ? "is-danger" : "is-warning");
   const canShare = $derived(!!current && !doc.scope.readOnly && !room);
-  const activePublished = $derived(published && current && published.scopeId === current.id ? published : null);
-  const shareId = $derived(room ? (current?.id ?? "") : (activePublished?.id ?? ""));
+  const shareId = $derived(current?.remote ? current.id : "");
 
   async function refresh() {
     if (!doc.scopes) return;
@@ -116,17 +114,16 @@
 
   function publish() {
     if (!doc.scopes || !canShare || !current) return;
-    const scopeId = current.id;
     void shareAct(async () => {
       const { id, version } = await doc.scopes!.remote().publish();
-      published = { scopeId, id, version };
+      await doc.scopes!.remote().join(id, version);
       copied = false;
     });
   }
 
   function join() {
     const id = joinId.trim();
-    if (!doc.scopes || !canShare || !id) return;
+    if (!doc.scopes || !id) return;
     void shareAct(async () => {
       await doc.scopes!.remote().join(id);
       joinId = "";
@@ -237,7 +234,7 @@
             <section class="share" aria-label="Sharing" data-scope-sharing>
               <div class="share-head">
                 <span class="ui-subheading">Sharing</span>
-                {#if room}<span class="ui-badge {roomBadge}" data-room-state={room}>{room}</span>{:else if activePublished}<span class="ui-badge">v{activePublished.version}</span>{/if}
+                {#if room}<span class="ui-badge {roomBadge}" data-room-state={room}>{room}</span>{/if}
                 <Button variant="outline" small class="publish" disabled={busy || !canShare} onclick={publish} title={canShare ? "Upload this scope and get a shareable ID" : "Open a writable local scope to publish"} data-action="publish"><Upload size={14} strokeWidth={1.75} />Publish</Button>
               </div>
               {#if shareId}
@@ -247,15 +244,15 @@
                 </div>
               {/if}
               <div class="join-row">
-                <TextInput class="join-input" aria-label="Shareable scope ID" placeholder="Scope ID to join" bind:value={joinId} disabled={busy || !canShare} data-join-id onkeydown={(e: KeyboardEvent) => { if (e.key === "Enter" && canShare && !busy && joinId.trim()) join(); }} />
-                <Button variant="outline" small disabled={busy || !canShare || !joinId.trim()} onclick={join} title={canShare ? "Join a shared room by ID" : "Open a writable local scope to join"} data-action="join">Join</Button>
+                <TextInput class="join-input" aria-label="Shareable scope ID" placeholder="Scope ID to join" bind:value={joinId} disabled={busy} data-join-id onkeydown={(e: KeyboardEvent) => { if (e.key === "Enter" && !busy && joinId.trim()) join(); }} />
+                <Button variant="outline" small disabled={busy || !joinId.trim()} onclick={join} title="Open a shared scope by ID" data-action="join">Join</Button>
               </div>
               {#if shareError}<p class="error" role="alert" data-share-error>{shareError}</p>{/if}
             </section>
             <div class="list" role="list" aria-label="Stored scopes">
               {#each scopes as s (s.id)}
-                <div class="item" role="listitem" class:current={!room && s.id === current?.id}>
-                  <BitsButton.Root class="open" disabled={busy || (!room && s.id === current?.id)} onclick={() => act(() => doc.scopes!.open(s.id))} title={s.id}>
+                <div class="item" role="listitem" class:current={s.id === current?.id}>
+                  <BitsButton.Root class="open" disabled={busy || (s.id === current?.id)} onclick={() => act(() => doc.scopes!.open(s.id))} title={s.id}>
                     <span class="item-name">{s.name}</span>
                     <span class="meta">{bytes(s.bytes)} · {ago(s.modified)}</span>
                   </BitsButton.Root>

@@ -604,3 +604,24 @@ edit cannot become a lossy update. Selection, camera and pointer samples are
 never operations and never advance the room head. The socket can discard
 them when backed up. The reliable session still fences replicas and resumes
 from the decision cursor.
+
+Publishing from the menu now opens the shared scope at the published
+version. A concurrent local edit cancels the switch. Opening a cached
+remote scope reconnects automatically, including on reload. The scope has
+its own normal Web Lock, workspace, chats, log and snapshot. A reconnect
+replaces the cache because the server may start at a lower local version.
+If a cold reconnect fails, the cached copy opens read-only for recovery.
+
+The engine owns sequencing, rebases, recovery, peer state and follow.
+Browser code owns the socket and OPFS. It wakes on incoming frames,
+commits and the engine's ready event. The pending receipt record lives in
+the scope log directory. It preserves the original sent bytes and replica
+sequence until a durable server decision. Replaying the cache log as an
+outbox would also resend other people's edits and local rebase operations.
+Only a push or a changed decision cursor sends another outbox to the host.
+
+The server currently authorizes a bearer token. It has no per-account
+scope catalogue or user ownership relation. Direct scope URLs work, but
+discovering all of a person's scopes on another device needs those server
+semantics. Listing every scope to every token holder would expose unrelated
+documents.

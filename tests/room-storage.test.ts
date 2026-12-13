@@ -1,8 +1,8 @@
-// Durable room outboxes (`iron/rooms/<scope>/outbox.json`, scope_storage.ts):
+// Durable room outboxes (`iron/scopes/<scope>/log/pending.json`, scope_storage.ts):
 // the record round-trips with its outbox kept as an opaque string (u64 seqs
 // survive), corruption and failed writes fail closed (a read throws rather
 // than answering "no outbox", and a failed write leaves the earlier record),
-// and rooms live apart from local scopes.
+// and the replica log follows the scope lifecycle.
 import { describe, expect, test } from 'bun:test';
 import {
   MemoryScopeStorage, newScopeId, OpfsScopeStorage, type RoomOutbox, type ScopeStorage,
@@ -109,21 +109,21 @@ class FakeOpfs {
     }
     return cur;
   }
-  /** Put raw bytes at `iron/rooms/<scope>/outbox.json`, as a crash or another writer might. */
+  /** Put raw bytes at `iron/scopes/<scope>/log/pending.json`, as a crash or another writer might. */
   plant(scope: string, bytes: Uint8Array | string): FakeFile {
     let dir = this.root;
-    for (const seg of ['iron', 'rooms', scope]) {
+    for (const seg of ['iron', 'scopes', scope, 'log']) {
       let next = dir.children.get(seg);
       if (!next) dir.children.set(seg, next = new FakeDir(seg, this));
       dir = next as FakeDir;
     }
-    const file = new FakeFile('outbox.json', this);
+    const file = new FakeFile('pending.json', this);
     file.bytes = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
-    dir.children.set('outbox.json', file);
+    dir.children.set('pending.json', file);
     return file;
   }
   outboxFile(scope: string): FakeFile | undefined {
-    const e = this.entry(`iron/rooms/${scope}/outbox.json`);
+    const e = this.entry(`iron/scopes/${scope}/log/pending.json`);
     return e?.kind === 'file' ? e : undefined;
   }
 }
@@ -238,7 +238,7 @@ for (const { name, make } of BACKENDS) {
       }
       expect(await storage.readRoom(scope)).toEqual(record(scope));
       expect(await storage.readRoom(fresh)).toBeNull();
-      if (fs) expect([...(fs.entry('iron/rooms') as FakeDir).children.keys()]).toEqual([scope]);
+      if (fs) expect([...(fs.entry('iron/scopes') as FakeDir).children.keys()]).toEqual([scope]);
     });
 
     test('an invalid scope to read throws before any lookup', async () => {
@@ -250,7 +250,7 @@ for (const { name, make } of BACKENDS) {
       if (fs) expect(fs.lookups).toEqual([]);
     });
 
-    test('rooms are separate from each other and from local scopes', async () => {
+    test('the pending log belongs to its scope and survives compaction', async () => {
       const { storage } = make();
       const a = newScopeId(), b = newScopeId();
       await storage.writeRoom(record(a, { after: 1, outbox: '[]' }));
@@ -258,8 +258,6 @@ for (const { name, make } of BACKENDS) {
       expect((await storage.readRoom(a))!.after).toBe(1);
       expect((await storage.readRoom(b))!.after).toBe(2);
 
-      // A local scope with the same id: listing, sizing and removing it never
-      // touch the room's outbox.
       const sizeBefore = await storage.size(a);
       expect(await storage.list()).toEqual([]);
       // OPFS create asks navigator.storage to persist; Bun has no navigator.storage.
@@ -272,9 +270,13 @@ for (const { name, make } of BACKENDS) {
       }
       expect((await storage.list()).map(m => m.id)).toEqual([a]);
       expect(await storage.size(a)).toBeGreaterThan(sizeBefore);
+      await storage.append(a, 8, '{}\n');
+      await storage.replaceSnapshot(a, '{}', 1);
+      expect((await storage.read(a))?.log).toEqual([]);
+      expect((await storage.readRoom(a))?.after).toBe(1);
       await storage.remove(a);
       expect(await storage.list()).toEqual([]);
-      expect(await storage.readRoom(a)).toEqual(record(a, { after: 1, outbox: '[]' }));
+      expect(await storage.readRoom(a)).toBeNull();
       expect((await storage.readRoom(b))!.after).toBe(2);
     });
   });
@@ -297,14 +299,14 @@ describe('room outbox (memory) lifecycle', () => {
 });
 
 describe('room outbox (opfs) durability', () => {
-  test('stored at iron/rooms/<scope>/outbox.json and read back by a fresh storage', async () => {
+  test('stored at iron/scopes/<scope>/log/pending.json and read back by a fresh storage', async () => {
     const fs = new FakeOpfs();
     const scope = newScopeId();
     await new OpfsScopeStorage(fs.getDirectory).writeRoom(record(scope));
     const text = new TextDecoder().decode(fs.outboxFile(scope)!.bytes);
     expect(JSON.parse(text)).toEqual(record(scope));
     expect(text).toContain('18446744073709551615'); // escaped inside a string, never a number
-    expect(fs.entry('iron/scopes')).toBeUndefined();
+    expect(fs.entry('iron/rooms')).toBeUndefined();
     expect(await new OpfsScopeStorage(fs.getDirectory).readRoom(scope)).toEqual(record(scope));
   });
 
@@ -363,8 +365,8 @@ describe('room outbox (opfs) corruption fails closed', () => {
     const fs = new FakeOpfs();
     const scope = newScopeId();
     const storage = new OpfsScopeStorage(fs.getDirectory);
-    await storage.writeRoom(record(newScopeId())); // creates iron/rooms
-    (fs.entry('iron/rooms') as FakeDir).children.set(scope, new FakeFile(scope, fs));
+    await storage.writeRoom(record(newScopeId())); // creates iron/scopes
+    (fs.entry('iron/scopes') as FakeDir).children.set(scope, new FakeFile(scope, fs));
     await expect(storage.readRoom(scope)).rejects.toThrow();
     await expect(storage.writeRoom(record(scope))).rejects.toThrow();
   });
@@ -373,7 +375,7 @@ describe('room outbox (opfs) corruption fails closed', () => {
     const fs = new FakeOpfs();
     const scope = newScopeId();
     fs.plant(scope, '');
-    (fs.entry(`iron/rooms/${scope}`) as FakeDir).children.set('outbox.json', new FakeDir('outbox.json', fs));
+    (fs.entry(`iron/scopes/${scope}/log`) as FakeDir).children.set('pending.json', new FakeDir('pending.json', fs));
     const storage = new OpfsScopeStorage(fs.getDirectory);
     await expect(storage.readRoom(scope)).rejects.toThrow();
     await expect(storage.writeRoom(record(scope))).rejects.toThrow();

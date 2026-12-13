@@ -197,8 +197,9 @@ export class DocumentClient {
   /** The open scope, kept durable; null on an ephemeral page. One per page,
    *  across engine restarts. */
   readonly scopes: Scopes | null = persistent()
-    ? new Scopes({ call: (fn, args) => this.call(fn, args), save: () => this.save() }, new OpfsScopeStorage(), webLocks())
+    ? new Scopes({ call: (fn, args) => this.call(fn, args), save: () => this.save(), installed: () => this.settled() }, new OpfsScopeStorage(), webLocks())
     : null;
+  peers = $state<{clients: number[]; following: number | null}>({clients: [], following: null});
   scope: ScopeState = $state({ current: null, readOnly: false, notice: '', storage: 'off' });
   private pageHooks = false;
 
@@ -215,7 +216,11 @@ export class DocumentClient {
     if (this.scopes && !this.pageHooks) {
       this.pageHooks = true;
       // The address names the open scope, so a reload reopens it.
-      this.scopes.onChange = state => { this.scope = state; if (state.current && !state.room) showScope(state.current.id); };
+      this.scopes.onChange = state => {
+        this.scope = state;
+        if (state.current) showScope(state.current.id);
+        if (!state.room || state.room === 'stopped' || state.room === 'offline') this.peers = { clients: [], following: null };
+      };
       window.addEventListener('beforeunload', event => {
         if (this.scope.room && this.scope.room !== 'live') {
           event.preventDefault();
@@ -703,12 +708,21 @@ export class DocumentClient {
   }
 
   /** Wait until a load the engine is holding for its next frame is in. */
+  private readonly scopeWaiters = new Set<() => void>();
   private async settled() {
-    for (let i = 0; i < 600; i++) {
-      // Past every version: only `pending` matters, not the log itself.
-      const r = await this.call('scope_log', [Number.MAX_SAFE_INTEGER]);
-      if (!r.pending) return;
-      await new Promise(resolve => setTimeout(resolve, 25));
+    // Subscribe before asking so a frame finishing during the RPC cannot be lost.
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.scopeWaiters.add(resolve);
+    const timeout = setTimeout(resolve, 15000);
+    try {
+      if ((await this.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending) {
+        await promise;
+        if ((await this.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending)
+          throw new Error('The engine did not install the document');
+      }
+    } finally {
+      clearTimeout(timeout);
+      this.scopeWaiters.delete(resolve);
     }
   }
 
@@ -801,6 +815,16 @@ export class DocumentClient {
           this.sessionStarted = true;
           void this.startDocument().catch(e => { console.error('[boot] the document did not open', e); this.error = String(e); });
         }
+        return true;
+      case 'presence':
+        this.scopes?.sendPresence(data.frame);
+        return true;
+      case 'peers':
+        this.peers = { clients: data.clients, following: data.following };
+        return true;
+      case 'scopeReady':
+        for (const ready of this.scopeWaiters) ready();
+        this.scopes?.ready();
         return true;
       case 'stateChanged':
         if (data.reset) this.documentEpoch++;

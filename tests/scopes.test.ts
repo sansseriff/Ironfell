@@ -30,6 +30,7 @@ class FakeEngine implements ScopeEngine {
   }
   async call(fn: string, args: any[]): Promise<any> {
     switch (fn) {
+      case 'scope_info': return { schema: 16, scope: this.scope, version: this.version, busy: false };
       case 'scope_open': {
         const [id, snapshot, log] = args as [string, string, string[]];
         this.opened.push({ id, snapshot, log });
@@ -110,8 +111,8 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
   const queued = '[{"seq":1,"tx":{"id":9007199254740993}}]';
   engine.call = async (fn, args) => {
     if (fn === 'room_open') {
-      assert.deepEqual(args[2], ['hello']);
-      assert.deepEqual(args.slice(5), [0, '[]']);
+      assert.deepEqual(args[0].frames, ['hello']);
+      assert.deepEqual([args[0].after, args[0].outbox], [0, '[]']);
       return { version: seen, client: 5, local: seen, after, outbox: '[]', pending, pushes: [] };
     }
     if (fn !== 'room_exchange') return call(fn, args);
@@ -184,14 +185,17 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     assert.equal(scopes.canRestart(), true);
     assert.notEqual(id(scopes), local);
     assert.equal(scopes.state().room, undefined);
-    assert.deepEqual(await storage.read(local), snapshot);
+    const cached = (await storage.read(local))!;
+    assert.equal(cached.meta.remote, true);
+    assert.equal(cached.meta.id, snapshot!.meta.id);
+    assert.equal(cached.version, seen);
 
     storage.writeRoom = write;
     const saved = (await storage.readRoom(local))!;
     const nextCall = nextEngine.call.bind(nextEngine);
     nextEngine.call = async (fn, args) => {
       if (fn === 'room_open') {
-        assert.deepEqual(args.slice(5), [saved.after, saved.outbox]);
+        assert.deepEqual([args[0].after, args[0].outbox], [saved.after, saved.outbox]);
         return { client: 6, version: 8, local: 9, pending: 1, after: 1, outbox: saved.outbox, pushes: ['resume'] };
       }
       if (fn === 'room_exchange') return { local: 9, pending: 0, after: 2, outbox: '[]', pushes: [] };

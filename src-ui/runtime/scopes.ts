@@ -10,15 +10,15 @@
  * (no runes) so it runs under `bun test`; the document client mirrors its
  * state into reactive fields through `onChange`.
  */
-import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
+import { newScopeId, snapshotImages, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
 import { remoteScopes } from './remote_scopes';
 import { LiveRoom } from './live_room';
-import { Presence } from './presence';
 
 export interface ScopeEngine {
   /** A document call, its JSON reply parsed. */
   call(fn: string, args: unknown[]): Promise<any>;
   save(): Promise<string>;
+  installed?(): Promise<void>;
 }
 
 /** Exclusive ownership of a scope across tabs. `acquire` resolves to a
@@ -83,36 +83,83 @@ export class Scopes {
   constructor(private engine: ScopeEngine, private storage: ScopeStorage, private locks: ScopeLocks | null) {}
 
   private room: LiveRoom | null = null;
-  readonly presence = new Presence();
+  sendPresence(frame: string) { this.room?.sendPresence(frame); }
+  info() { return this.engine.call('scope_info', []); }
+
+  private token?: string;
 
   remote(token?: string) {
-    return { ...remoteScopes(this, this.storage, token), join: (id: string) => this.join(id, token) };
+    return { ...remoteScopes(this, this.storage, token), join: (id: string, publishedVersion?: number) => this.serial(() => this.join(id, token, publishedVersion)) };
   }
 
-  private async join(id: string, token?: string) {
-    const { text } = await this.exportText();
-    const schema = Number(/^\{"schema":\s*(\d+)/.exec(text)?.[1]);
-    const previous = this.current;
-    if (!schema || !previous || this.readOnly || this.paused) throw new Error('Open a writable local document first');
-    const room = new LiveRoom(this.engine, this.storage, work => this.serial(work), notice => {
-      if (this.room !== room) return;
-      if (notice) this.notice = notice;
-      this.emit();
-    }, () => this.installed(), token, this.presence);
-    const receipt = await room.join(id, schema, this.locks, previous.id, snapshotVersion(text), async () => {
+  async putAsset(bytes: Uint8Array) {
+    if (!this.current || this.readOnly) throw new Error('No writable scope');
+    return this.current.remote ? this.remote(this.token).assets.upload(this.current.id, bytes)
+      : this.storage.putAsset(this.current.id, bytes);
+  }
+
+  async getAsset(hash: string) {
+    if (!this.current) return null;
+    return this.current.remote ? this.remote(this.token).assets.read(this.current.id, hash)
+      : this.storage.getAsset(this.current.id, hash);
+  }
+
+  private async join(id: string, token?: string, publishedVersion?: number) {
+    if (!this.locks || this.paused) throw new Error('A shared scope needs an active editor and Web Locks');
+    const same = this.current?.id === id;
+    const release = same && this.release ? this.release : await this.locks.acquire(this.lockName(id), () => this.lost());
+    if (!release) throw new Error('Scope already open in another tab');
+    try {
+      if (this.room) {
+        await this.room.exchange();
+        if (!this.room.synced) throw new Error('Wait for sync or duplicate the document to keep unconfirmed edits.');
+      }
       await this.drain();
-      if (this.current !== previous || this.readOnly || this.paused) throw new Error('Room open interrupted');
-    }, () => {
-      this.release?.();
-      this.release = null;
-      this.readOnly = true;
-      this.current = { id, name: `Live ${id}`, created: Date.now(), modified: Date.now() };
-      this.room = room;
-      this.workspace = null;
-      this.emit();
-    });
-    if (this.room === room && this.current) this.onOpened(this.current, null);
-    return receipt;
+      const { schema, scope, version, busy } = await this.info();
+      if (publishedVersion !== undefined && (scope !== id || version !== publishedVersion))
+        throw new Error('The document changed during publication. The local edits are intact. Duplicate to share the revised version.');
+      if (busy) throw new Error('Finish the current gesture before switching scopes');
+      const stored = await this.storage.read(id);
+      const now = Date.now();
+      const meta: ScopeMeta = { ...(stored?.meta ?? { id, name: id, created: now }), modified: now, remote: true };
+      const room = new LiveRoom(this.engine, this.storage, work => this.serial(work), notice => {
+        if (this.room !== room) return;
+        if (notice) this.notice = notice;
+        this.emit();
+      }, async () => {
+        await this.installed();
+        // Reconciliation starts a new local version sequence, possibly below the old cache.
+        const snapshot = await this.engine.save();
+        const local = snapshotVersion(snapshot);
+        if (stored || await this.storage.read(id)) {
+          await this.storage.replaceSnapshot(id, snapshot, local);
+          await this.storage.writeMeta(this.current!);
+        } else await this.storage.create(meta, snapshot, local);
+        await this.storage.setLast(id);
+        this.persisted = local;
+        this.logCount = this.logBytes = 0;
+      }, token);
+      const prior = this.current;
+      const receipt = await room.join(id, schema, scope, version, async () => {
+        if (this.paused || this.current !== prior || (same && !this.release && this.readOnly))
+          throw new Error('Scope open interrupted');
+      }, () => {
+        this.room?.close();
+        if (this.release !== release) this.release?.();
+        this.release = release;
+        this.readOnly = false;
+        this.current = meta;
+        this.room = room;
+        this.token = token;
+        this.workspace = stored?.workspace ?? null;
+        this.emit();
+      });
+      this.onOpened(meta, this.workspace);
+      return receipt;
+    } catch (error) {
+      if (this.release !== release) release();
+      throw error;
+    }
   }
 
   state(): ScopeState {
@@ -153,7 +200,15 @@ export class Scopes {
         await this.openStored(stored);
         return 'opened' as const;
       }
-      if ('open' in target) return 'missing' as const;
+      if ('open' in target) {
+        if (id && this.locks && this.storage.kind === 'opfs') {
+          try { await this.join(id); return 'opened' as const; }
+          catch (error) {
+            if (this.room || !(error instanceof Error && error.message === 'Room download failed (404)')) throw error;
+          }
+        }
+        return 'missing' as const;
+      }
       await prepare();
       await this.createFromOpen('Demo');
       return 'created' as const;
@@ -176,7 +231,7 @@ export class Scopes {
   }
 
   canRestart(): boolean {
-    if (!this.room) return true;
+    if (!this.room || this.room.synced) return true;
     this.notice = 'Settings saved. Open a local document or duplicate this room before restarting.';
     this.emit();
     return false;
@@ -184,7 +239,8 @@ export class Scopes {
 
   /** The engine is being replaced: write nothing until `reopen`. */
   pause() {
-    if (this.room) { this.room.close(); this.room = null; this.current = null; this.emit(); }
+    this.room?.close();
+    this.room = null;
     this.paused = true;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
   }
@@ -202,7 +258,7 @@ export class Scopes {
 
   /** A committed change happened (`stateChanged`): write it soon. */
   changed(version: number) {
-    if (this.room) return this.room.changed(version);
+    this.room?.changed(version);
     if (!this.current || this.readOnly || this.paused || version <= this.persisted || this.timer) return;
     this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.batchMs);
   }
@@ -210,7 +266,10 @@ export class Scopes {
   /** Write what is newer than the storage now (page hidden, restart). */
   flush(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    return this.serial(() => this.room ? this.room.exchange() : this.drain());
+    return this.serial(async () => {
+      await this.room?.exchange();
+      await this.drain();
+    });
   }
 
   /** Open a saved document as a new scope (D4): it gets a fresh id. */
@@ -242,7 +301,7 @@ export class Scopes {
   /** Switch to a stored scope: the open one is written and compacted first. */
   open(id: string): Promise<void> {
     return this.serial(async () => {
-      if (!this.room && this.current?.id === id) return;
+      if (this.current?.id === id && !this.current.remote) return;
       const stored = await this.storage.read(id);
       if (!stored) throw new Error(`no scope ${id}`);
       await this.leave();
@@ -283,7 +342,7 @@ export class Scopes {
   /** The open scope's saved chats (`chats.json`), with its id; null with
    *  no scope open. */
   readChats(): Promise<{ id: string; json: string | null } | null> {
-    if (!this.current || this.room) return Promise.resolve(null);
+    if (!this.current) return Promise.resolve(null);
     const id = this.current.id;
     return this.serial(async () => ({ id, json: await this.storage.readChats(id) }));
   }
@@ -303,8 +362,8 @@ export class Scopes {
       const isCurrent = this.current?.id === id;
       if (isCurrent) {
         if (this.readOnly) throw new Error('open in another tab: delete it there');
+        await this.leave();
         if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-        this.release?.();
         this.release = null;
         this.current = null;
       } else if (this.locks) {
@@ -338,7 +397,7 @@ export class Scopes {
    *  reopen it from storage, which has that tab's last writes. */
   takeOver(): Promise<void> {
     return this.serial(async () => {
-      if (this.room || !this.current || !this.readOnly || !this.locks) return;
+      if (!this.current || !this.readOnly || !this.locks) return;
       const release = await this.locks.acquire(this.lockName(this.current.id), () => this.lost(), true);
       if (!release) return;
       const stored = await this.storage.read(this.current.id);
@@ -371,6 +430,16 @@ export class Scopes {
     }
     if (!this.readOnly) await this.storage.setLast(id);
     this.emit();
+    if (stored.meta.remote && this.release) {
+      await this.installed();
+      try { await this.join(id, this.token); return; }
+      catch (error) {
+        if (this.room) throw error;
+        this.readOnly = true;
+        this.notice = 'Showing the cached copy. Reopen to reconnect or duplicate to edit locally.';
+        this.emit();
+      }
+    }
     await this.opened(stored.meta, stored.workspace);
   }
 
@@ -386,6 +455,14 @@ export class Scopes {
     const id = newScopeId();
     const now = Date.now();
     const meta: ScopeMeta = { id, name, created: now, modified: now };
+    const source = duplicating ? this.current?.id : JSON.parse(text).scope;
+    if (source) {
+      for (const hash of snapshotImages(text)) {
+        const bytes = duplicating ? await this.getAsset(hash) : await this.storage.getAsset(source, hash);
+        if (!bytes) throw new Error(`Missing image asset ${hash}`);
+        await this.storage.putAsset(id, bytes);
+      }
+    }
     const rescue = duplicating && !!this.room;
     if (rescue) await this.storage.create(meta, text, snapshotVersion(text));
     await this.leave(duplicating);
@@ -454,13 +531,14 @@ export class Scopes {
   /** A load is waiting for the engine's next frame; until then `save`
    *  would return the document it replaces. */
   private async installed() {
-    for (let i = 0; i < 600; i++) {
-      const r: LogReply = await this.engine.call('scope_log', [this.persisted]);
-      if (!r.pending) return;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    throw new Error('the engine did not install the document');
+    if (this.engine.installed) return this.engine.installed();
+    // Synchronous hosts finish installation on the next call.
+    if ((await this.engine.call('scope_log', [this.persisted])).pending &&
+        (await this.engine.call('scope_log', [this.persisted])).pending)
+      throw new Error('The engine did not install the document');
   }
+
+  ready() { this.room?.ready(); }
 
   private async compact() {
     if (!this.current || this.readOnly || this.paused) return;
@@ -492,6 +570,8 @@ export class Scopes {
   }
 
   private lost() {
+    this.room?.close();
+    this.room = null;
     this.release = null;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.readOnly = true;
@@ -565,6 +645,11 @@ export class ScopeLibrary {
     if (!stored) throw new Error(`no scope ${id}`);
     const copy = newScopeId();
     const now = Date.now();
+    for (const hash of snapshotImages(stored.snapshot)) {
+      const bytes = await this.storage.getAsset(id, hash);
+      if (!bytes) throw new Error(`Missing image asset ${hash}`);
+      await this.storage.putAsset(copy, bytes);
+    }
     await this.storage.create({ id: copy, name: `${stored.meta.name} copy`, created: now, modified: now }, stored.snapshot, stored.version);
     if (stored.log.length) await this.storage.append(copy, stored.version + 1, stored.log.join('\n') + '\n');
     if (stored.workspace) await this.storage.writeWorkspace(copy, stored.workspace);

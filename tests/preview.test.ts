@@ -82,7 +82,7 @@ mock.module('../src-ui/runtime/wasm_loader', () => ({ wasmUrlFor: () => 'http://
 const EMPTY_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 const wasmResponse = () => new Response(EMPTY_WASM, { headers: { 'content-type': 'application/wasm' } });
 const REQUEST: PreviewRequest = { intents: '[]', composition: '#1' };
-const saved = (version: number) => async () => `{"schema": 40, "version": ${version},\n}`;
+const saved = (version: number) => async () => `{"schema": 40, "version": ${version}}`;
 const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 
 /** A worker that never answers, recording how it was left. */
@@ -227,7 +227,7 @@ describe('preview runtime', () => {
       order.push(`${name} start`);
       await wait;
       order.push(`${name} read`);
-      return `{"schema": 40, "version": ${name === 'a' ? 5 : 6},\n}`;
+      return `{"schema": 40, "version": ${name === 'a' ? 5 : 6}}`;
     };
     // No engine can be fetched, so each ends in an error answer after its snapshot.
     const a = runPreview(snapshot('a', held), 'webgl2', { intents: '[]', composition: '#1' });

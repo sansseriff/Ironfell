@@ -101,8 +101,8 @@
         <Html {spec} panel={id} />
       </div>
     {/if}
-    {#if spec.notation === "composition" && visible && doc.scope.room}
-      <PresenceLayer panel={id} />
+    {#if spec.notation === "composition" && visible && doc.scope.room && spec.source !== "timeline" && spec.source !== "library"}
+      <PresenceLayer />
     {/if}
     {#if !def.canvas && !def.html}
       <p class="unknown">No notation “{spec.notation}”.</p>

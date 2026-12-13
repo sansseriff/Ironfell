@@ -7,7 +7,7 @@ pub(crate) mod view_focus;
 pub(crate) mod commands;
 mod interaction;
 pub(crate) mod manipulate;
-mod picking;
+pub(crate) mod picking;
 mod pointer;
 pub(crate) mod select;
 mod pen;
@@ -391,6 +391,7 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
 /// Resources the FFI layer touches (Option-guarded there); initialized for every
 /// perf-grid variant so FFI behavior is uniform across cells.
 fn init_shared_resources(app: &mut App) {
+    app.add_systems(Last, select::peers::publish);
     app.init_resource::<crate::host_events::HostEvents>();
     // After RenderPlugin, which installs Bevy's quit-on-error handler.
     crate::render_loss::install(app);

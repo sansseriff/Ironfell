@@ -257,21 +257,6 @@ export class PanelManager {
         this.loadingInProgress = false;
         this.onInitialized?.();
         break;
-      case 'stateChanged':
-      case 'documentChanged':
-      case 'documentSaved':
-      case 'documentLoaded':
-      case 'documentView':
-      case 'documentCall':
-      case 'hover':
-      case 'selection':
-      case 'modelEditResult':
-      case 'modelAskResult':
-      case 'modelAskProgress':
-      case 'solveBench':
-        if (data.ty === 'selection') setSelectionCount((data.list ?? []).length);
-        this.docClient.handleMessage(data);
-        break;
       case 'tool':
         this.docClient.tool = data.tool as import('./runtime/document_client.svelte').Tool;
         break;
@@ -323,6 +308,9 @@ export class PanelManager {
         console.log(`[cadence probe] mode=${this.mode}`, JSON.stringify(data.stats, null, 2));
         break;
       default:
+        // The document client owns document event routing, including new engine events.
+        if (data.ty === 'selection') setSelectionCount((data.list ?? []).length);
+        this.docClient.handleMessage(data);
         break;
     }
   }

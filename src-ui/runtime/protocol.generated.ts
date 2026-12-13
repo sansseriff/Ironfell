@@ -2,7 +2,8 @@
 export type DocumentCommand =
   | { op: 'load'; text: string }
   | { op: 'save' }
-  | { op: 'room_open'; id: string; body: string; frames: (string)[]; previous: string; version: number; after: number; outbox: string }
+  | { op: 'scope_info' }
+  | { op: 'room_open'; request: { id: string; body: string; frames: (string)[]; previous: string | null; version: number; after: number; outbox: string } }
   | { op: 'room_exchange'; id: string; client: number; frames: (string)[] }
   | { op: 'scope_open'; id: string; snapshot: string; log: (string)[] }
   | { op: 'scope_assign'; id: string }
@@ -46,7 +47,8 @@ export type DocumentCommand =
   | { op: 'table'; spec: string }
   | { op: 'computed'; node: string }
   | { op: 'view_camera'; panel: string }
-  | { op: 'view_camera_set'; panel: string; composition: string; x: number; y: number; zoom: number }
+  | { op: 'follow_peer'; client: number }
+  | { op: 'clear_peers'; id: string; client: number }
   | { op: 'view_context'; panel: string }
   | { op: 'demo' }
   | { op: 'showcase' }
@@ -117,7 +119,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
   switch (command.op) {
     case 'load': return { fn: command.op, args: [command.text] };
     case 'save': return { fn: command.op, args: [] };
-    case 'room_open': return { fn: command.op, args: [command.id, command.body, command.frames, command.previous, command.version, command.after, command.outbox] };
+    case 'scope_info': return { fn: command.op, args: [] };
+    case 'room_open': return { fn: command.op, args: [command.request] };
     case 'room_exchange': return { fn: command.op, args: [command.id, command.client, command.frames] };
     case 'scope_open': return { fn: command.op, args: [command.id, command.snapshot, command.log] };
     case 'scope_assign': return { fn: command.op, args: [command.id] };
@@ -161,7 +164,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'table': return { fn: command.op, args: [command.spec] };
     case 'computed': return { fn: command.op, args: [command.node] };
     case 'view_camera': return { fn: command.op, args: [command.panel] };
-    case 'view_camera_set': return { fn: command.op, args: [command.panel, command.composition, command.x, command.y, command.zoom] };
+    case 'follow_peer': return { fn: command.op, args: [command.client] };
+    case 'clear_peers': return { fn: command.op, args: [command.id, command.client] };
     case 'view_context': return { fn: command.op, args: [command.panel] };
     case 'demo': return { fn: command.op, args: [] };
     case 'showcase': return { fn: command.op, args: [] };
@@ -269,13 +273,15 @@ export type EngineEvent =
   | { ty: 'selection'; list: (string)[] }
   | { ty: 'documentChanged'; version: number }
   | { ty: 'scopeReady' }
+  | { ty: 'presence'; frame: string }
+  | { ty: 'peers'; clients: (number)[]; following: number | null }
   | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
   | { ty: 'cursor'; cursor: string }
   | { ty: 'tool'; tool: string }
   | { ty: 'convertQuestion'; question: unknown }
   | { ty: 'clipboard'; text: string }
   | { ty: 'fonts'; fonts: ({ family: string; file: string })[] }
-  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[] })[]; reset: boolean }
+  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } })[]; reset: boolean }
   | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number] }
   | { ty: 'linkDrop'; spec: string; node: string; x: number; y: number }
   | { ty: 'focus'; panel: string; palette: string; keys: string; commands: string }

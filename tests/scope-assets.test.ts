@@ -3,7 +3,7 @@
 // concurrent writes, and missing/corrupt handling.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { getAsset, MemoryScopeStorage, newScopeId, OpfsScopeStorage, putAsset } from '../src-ui/runtime/scope_storage';
+import { MemoryScopeStorage, newScopeId, OpfsScopeStorage } from '../src-ui/runtime/scope_storage';
 
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const HELLO_BYTES = new TextEncoder().encode('hello');
@@ -173,7 +173,7 @@ test('byte verification protects subarrays, caller mutations, and invalid types'
   const opfs = new FakeOpfs();
   opfs.writeDelayMs = 5;
   const storage = new OpfsScopeStorage(opfs.getDirectory);
-  const scope = 'scope-bytes';
+  const scope = newScopeId(3000);
 
   // Non-zero byteOffset subarray must hash/store only the slice.
   const backing = new Uint8Array([99, 99, ...HELLO_BYTES, 88, 88]);
@@ -192,10 +192,14 @@ test('byte verification protects subarrays, caller mutations, and invalid types'
   await assert.rejects(() => storage.putAsset(scope, 'not-bytes' as unknown as Uint8Array), TypeError);
 });
 
-test('path safety rejects traversal and malformed scope/hash before touching OPFS', async () => {
+test('path safety rejects non-canonical scope ids and malformed hashes before touching OPFS', async () => {
   const opfs = new FakeOpfs();
   const storage = new OpfsScopeStorage(opfs.getDirectory);
-  const badScopes = ['', '.', '..', '../other', '..\\other', 'a/b', 'a\\b', 'a..b', '.hidden', 'end.', 'bad\0id', 'with space', 'a'.repeat(129)];
+  const valid = newScopeId(4000);
+  const badScopes = [
+    '', '.', '..', '../other', '..\\other', 'a/b', 'a\\b', 'a..b', '.hidden', 'end.', 'bad\0id', 'with space', 'a'.repeat(129),
+    'valid-scope', 'scope.1', valid.toLowerCase(), `8${valid.slice(1)}`, `0I${valid.slice(2)}`, `0L${valid.slice(2)}`, `0O${valid.slice(2)}`, `0U${valid.slice(2)}`, valid.slice(0, 25), `${valid}0`,
+  ];
   const badHashes = ['', '.', '..', '../meta.json', 'a/b', HELLO_SHA256.toUpperCase(), HELLO_SHA256.slice(0, 63), `${HELLO_SHA256}a`, 'z'.repeat(64)];
 
   for (const bad of badScopes) {
@@ -203,7 +207,7 @@ test('path safety rejects traversal and malformed scope/hash before touching OPF
     await assert.rejects(() => storage.getAsset(bad, HELLO_SHA256), RangeError);
   }
   for (const bad of badHashes) {
-    await assert.rejects(() => storage.getAsset('valid-scope', bad), RangeError);
+    await assert.rejects(() => storage.getAsset(valid, bad), RangeError);
   }
   assert.deepEqual(opfs.lookups, [], 'rejected inputs must never touch OPFS handles');
 });
@@ -211,7 +215,7 @@ test('path safety rejects traversal and malformed scope/hash before touching OPF
 test('missing and corrupt files return null, never create dirs on read, and repair on putAsset', async () => {
   const opfs = new FakeOpfs();
   const storage = new OpfsScopeStorage(opfs.getDirectory);
-  const scope = 'scope-corrupt';
+  const scope = newScopeId(5000);
 
   // Missing root/scope/assets/file returns null without creating any directories.
   assert.equal(await storage.getAsset(scope, HELLO_SHA256), null);
@@ -258,7 +262,7 @@ test('concurrent writes coalesce cleanly, deduplicate valid files, and coordinat
   const opfs = new FakeOpfs();
   opfs.writeDelayMs = 8;
   const storage = new OpfsScopeStorage(opfs.getDirectory);
-  const scope = 'scope-concurrent';
+  const scope = newScopeId(6000);
 
   // 8 concurrent writes of the same bytes -> single createWritable(), zero lock conflict.
   const hashes = await Promise.all(Array.from({ length: 8 }, () => storage.putAsset(scope, HELLO_BYTES)));
@@ -310,13 +314,8 @@ test('concurrent writes coalesce cleanly, deduplicate valid files, and coordinat
     const [ha, hb] = await Promise.all([a.putAsset(scope, sharedBytes), b.putAsset(scope, sharedBytes)]);
     assert.equal(ha, hb);
     assert.equal(opfs.file(`iron/scopes/${scope}/assets/${ha}`)!.writes, 1);
-    assert.deepEqual(await getAsset(scope, ha), sharedBytes);
-    // Standalone exported putAsset / getAsset use navigator.storage.getDirectory().
-    const direct = new TextEncoder().encode('standalone-opfs');
-    const directHash = await putAsset('standalone.scope', direct);
-    assert.deepEqual(await getAsset('standalone.scope', directHash), direct);
-    await assert.rejects(() => putAsset('../bad', direct), RangeError);
-    await assert.rejects(() => getAsset('standalone.scope', '../meta.json'), RangeError);
+    assert.deepEqual(await a.getAsset(scope, ha), sharedBytes);
+    assert.deepEqual(await b.getAsset(scope, ha), sharedBytes);
   } finally {
     if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
     else delete (globalThis as { navigator?: unknown }).navigator;
@@ -325,19 +324,23 @@ test('concurrent writes coalesce cleanly, deduplicate valid files, and coordinat
 
 test('MemoryScopeStorage matches putAsset/getAsset contract, size, isolation, and remove', async () => {
   const mem = new MemoryScopeStorage();
+  const scopeA = newScopeId(7000);
+  const scopeB = newScopeId(8000);
   const input = new Uint8Array(HELLO_BYTES);
-  const hash = await mem.putAsset('S', input);
+  const hash = await mem.putAsset(scopeA, input);
   input[0] = 0;
   assert.equal(hash, HELLO_SHA256);
-  assert.equal(await mem.size('S'), HELLO_BYTES.byteLength);
-  const got = await mem.getAsset('S', hash);
+  assert.equal(await mem.size(scopeA), HELLO_BYTES.byteLength);
+  const got = await mem.getAsset(scopeA, hash);
   assert.deepEqual(got, HELLO_BYTES);
   got![0] = 0;
-  assert.deepEqual(await mem.getAsset('S', hash), HELLO_BYTES);
-  assert.equal(await mem.getAsset('other', hash), null);
+  assert.deepEqual(await mem.getAsset(scopeA, hash), HELLO_BYTES);
+  assert.equal(await mem.getAsset(scopeB, hash), null);
   await assert.rejects(() => mem.putAsset('../bad', HELLO_BYTES), RangeError);
-  await assert.rejects(() => mem.getAsset('S', HELLO_SHA256.toUpperCase()), RangeError);
-  await mem.remove('S');
-  assert.equal(await mem.getAsset('S', hash), null);
-  assert.equal(await mem.size('S'), 0);
+  await assert.rejects(() => mem.putAsset('S', HELLO_BYTES), RangeError);
+  await assert.rejects(() => mem.putAsset(scopeA.toLowerCase(), HELLO_BYTES), RangeError);
+  await assert.rejects(() => mem.getAsset(scopeA, HELLO_SHA256.toUpperCase()), RangeError);
+  await mem.remove(scopeA);
+  assert.equal(await mem.getAsset(scopeA, hash), null);
+  assert.equal(await mem.size(scopeA), 0);
 });

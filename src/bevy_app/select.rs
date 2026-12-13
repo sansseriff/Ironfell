@@ -34,6 +34,8 @@ use crate::bevy_app::manipulate::{self, DragCameras, Gizmo3d, Manip};
 use crate::document_bridge::{DocumentPanelLayer, DocumentStore, GestureRequest, GestureRequests, NodeMap, PanelView, PanelViews, PendingTransactions, Shape2d, nest};
 use crate::vector::{DisplayList, DisplayListRebuild, Overlay, VectorLayer, VectorView, order};
 
+pub(crate) mod peers;
+
 /// A node as reached in one panel: the chain from the panel composition's
 /// top level down to it, through every group and embed on the way.
 #[derive(Clone, Debug, PartialEq)]
@@ -4629,10 +4631,12 @@ pub fn draw_select_overlay(
     geometry_revision: Res<crate::document_bridge::GeometryRevision>,
     mut geometry_cache: ResMut<SelectionGeometryCache>,
     (highlights, spatial, dpr, focus): (Res<crate::document_bridge::Highlights>, Res<crate::document_bridge::SpatialScene>, Res<crate::Dpr>, Res<crate::bevy_app::view_focus::ViewFocus>),
+    mut peer_draw: peers::PeerDraw,
 ) {
     geometry_cache.selection.retain(|panel, _| views.get(panel).is_some());
     geometry_cache.lit.retain(|panel, _| views.get(panel).is_some());
     geometry_cache.handles.retain(|panel, _| views.get(panel).is_some());
+    peers::advance_cursors(&mut peer_draw, &views, dpr.0);
     for (e, o, ..) in &overlays {
         if !panel_layers.iter().any(|(l, _)| l.panel == o.panel) {
             commands.entity(e).despawn();
@@ -4773,6 +4777,7 @@ pub fn draw_select_overlay(
         // Auto-keyframe is a visible mode (timeline.md §12.2): every view a
         // drag could key, the timeline aside, wears its frame and chip.
         let autokey = iron_document::timeline_view::autokey(geo.store) && view.composition != iron_document::timeline_view::find(geo.store);
+        let peer_chrome = peers::prepare_panel(&mut peer_draw, &geo, view, spatial.embeds(), stamp, k);
         list.rebuild(|b| {
             b.clipped(Affine::IDENTITY, view.rect.to_kurbo(), |b| {
                 for (c, width, path) in lit {
@@ -4781,6 +4786,7 @@ pub fn draw_select_overlay(
                 if autokey {
                     draw_autokey(b, view.rect.to_kurbo(), k);
                 }
+                peers::draw_selections(b, &peer_chrome, to_screen, &square, k);
                 // The hovered node's box, for what has no outline of its own.
                 if let Some(f) = hover_frame {
                     b.stroke(Affine::IDENTITY, kurbo::Stroke::new(1.5 * k), hover_tint, (to_screen * f) * square.clone());
@@ -5126,6 +5132,7 @@ pub fn draw_select_overlay(
                 if *active == ActiveTool::Pen && pen.pointer.as_ref().is_some_and(|(p, _)| p == &o.panel) {
                     draw_guides(b, to_screen, &pen.guides, true, k);
                 }
+                peers::draw_cursors_and_frame(b, &peer_chrome, view.rect.to_kurbo(), k);
             });
         });
     }
@@ -5178,6 +5185,7 @@ pub fn navigate_views(
     time: Res<Time>,
     mut gestures: ResMut<GestureRequests>,
     mut wheeling: Local<Option<(f64, String)>>,
+    mut peer_nav: peers::PeerNav,
 ) {
     let under = hits.panel.as_deref().and_then(|p| views.get(p)).filter(|v| v.dims == Dims::Two);
     // The wheel over something that listens for it (`on` with event
@@ -5298,6 +5306,7 @@ pub fn navigate_views(
             camera.pan -= d;
         }
     }
+    let mut user_navigated = under.is_some() && (scroll.delta != Vec2::ZERO || pointer.just_pressed_left || pointer.buttons.middle);
 
     // The zoom keys act on the view under the pointer, else the one holding
     // the selection, else the main viewer; Shift+2 prefers the selection's.
@@ -5309,11 +5318,22 @@ pub fn navigate_views(
         .cloned();
     let mut rest = Vec::new();
     for (key, m) in std::mem::take(&mut keys.0) {
+        if key == "escape"
+            && matches!(tool.gesture, Gesture::Idle)
+            && peer_nav.peers.as_deref().is_some_and(|p| p.is_following())
+        {
+            if let Some(p) = peer_nav.peers.as_deref_mut() {
+                p.stop_following();
+            }
+            user_navigated = true;
+            continue;
+        }
         let on_timeline = timeline.is_some() && target.as_ref().is_some_and(|v| v.composition == timeline);
         let Some(view) = target.as_ref().filter(|_| matches!(key.as_str(), "zoom-fit" | "zoom-selection" | "zoom-100" | "zoom-in" | "zoom-out") && (key == "zoom-fit" || !on_timeline)) else {
             rest.push((key, m));
             continue;
         };
+        user_navigated = true;
         let size = Vec2::new(view.rect.w, view.rect.h);
         let centre = Vec2::new(view.rect.x, view.rect.y) + size * 0.5;
         let camera = cameras.0.entry(view.panel.clone()).or_default();
@@ -5360,6 +5380,7 @@ pub fn navigate_views(
         }
     }
     keys.0 = rest;
+    peers::apply_follow(&mut peer_nav, &views, &mut cameras, &sel, &tool, &hits, dpr.0, timeline, user_navigated);
 }
 
 /// The selection's record is the store's session tier (a `selection` node

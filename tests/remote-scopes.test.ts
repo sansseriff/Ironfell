@@ -1,13 +1,16 @@
 import { test, expect } from 'bun:test';
 import { MemoryScopeStorage, newScopeId } from '../src-ui/runtime/scope_storage';
-import { remoteScopes } from '../src-ui/runtime/remote_scopes';
+import { remoteScopes, scopePath } from '../src-ui/runtime/remote_scopes';
 
-test('remote copies validate identity and schema before importing', async () => {
+test('remote copies validate identity and schema via info() without exporting and preserve exact u64 text', async () => {
   const id = newScopeId();
-  const snapshot = (scope = id, schema = 25) => JSON.stringify({ schema, scope, version: 20 });
+  const snapshot = (scope = id, schema = 25, version = '20') =>
+    `{"version": ${version}, "scope": "${scope}", "schema": ${schema}, "next_ids": {"0": 18446744073709551615, "1": 9007199254740993}}`;
   const imports: string[] = [];
+  let exportCalls = 0;
   const remote = remoteScopes({
-    exportText: async () => ({ name: 'local', text: snapshot() }),
+    info: async () => ({ schema: 25, scope: id, version: 20, busy: false }),
+    exportText: async () => { exportCalls++; return { name: 'local', text: snapshot() }; },
     importText: async text => { imports.push(text); },
   }, new MemoryScopeStorage(), 'test');
   const original = globalThis.fetch;
@@ -22,12 +25,77 @@ test('remote copies validate identity and schema before importing', async () => 
     await expect(remote.openCopy(id)).rejects.toThrow('identity');
     reply = snapshot(id, 12);
     await expect(remote.openCopy(id)).rejects.toThrow('schema');
-    await expect(remote.openCopy('../bad')).rejects.toThrow('Invalid scope');
+    reply = snapshot(id, 25, '9007199254740993');
+    await expect(remote.openCopy(id)).rejects.toThrow('safe integer version');
+    await expect(remote.openCopy('../bad')).rejects.toThrow(RangeError);
     expect(imports).toEqual([]);
     reply = snapshot();
     await remote.openCopy(id);
     expect(imports).toEqual([reply]);
+    expect(imports[0]).toContain('18446744073709551615');
+    expect(imports[0]).toContain('9007199254740993');
+    expect(exportCalls).toBe(0);
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test('publish reads structured metadata regardless of key order and sends exact u64 document text', async () => {
+  const id = newScopeId();
+  const docText = `{\n  "version": 7,\n  "next_ids": {"0": 18446744073709551615, "1": 9007199254740993},\n  "scope": "${id}",\n  "schema": 25\n}`;
+  let currentText = docText;
+  const sent: { path: string; method?: string; body: unknown }[] = [];
+  const remote = remoteScopes({
+    info: async () => ({ schema: 25, scope: id, version: 7, busy: false }),
+    exportText: async () => ({ name: 'local', text: currentText }),
+    importText: async () => {},
+  }, new MemoryScopeStorage(), 'tok');
+  const original = globalThis.fetch;
+  try {
+    let replyStatus = 201;
+    let replyBody: unknown = { id, version: 7 };
+    globalThis.fetch = (async (path: string, init: RequestInit) => {
+      sent.push({ path, method: init.method, body: init.body });
+      return new Response(JSON.stringify(replyBody), { status: replyStatus });
+    }) as typeof fetch;
+
+    expect(await remote.publish()).toEqual({ id, version: 7 });
+    expect(sent).toEqual([{ path: `/api/scopes/${id}`, method: 'PUT', body: docText }]);
+    expect(sent[0].body).toContain('18446744073709551615');
+    expect(sent[0].body).toContain('9007199254740993');
+
+    // Unnamed scope is refused before network.
+    currentText = JSON.stringify({ schema: 25, version: 7 });
+    await expect(remote.publish()).rejects.toThrow('No named scope');
+    expect(sent.length).toBe(1);
+
+    // Non-canonical scope id is refused with RangeError before network.
+    currentText = JSON.stringify({ schema: 25, scope: 'valid-scope', version: 7 });
+    await expect(remote.publish()).rejects.toThrow(RangeError);
+    expect(sent.length).toBe(1);
+
+    // Unsafe u64 version is refused before network.
+    currentText = `{"schema": 25, "scope": "${id}", "version": 9007199254740993}`;
+    await expect(remote.publish()).rejects.toThrow('safe integer version');
+    expect(sent.length).toBe(1);
+
+    // Bad receipt is rejected.
+    currentText = docText;
+    replyBody = { id, version: 8 };
+    await expect(remote.publish()).rejects.toThrow('receipt');
+
+    // Conflict surfaces clear message.
+    replyStatus = 409;
+    await expect(remote.publish()).rejects.toThrow('already exists');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('scopePath enforces canonical Crockford ScopeId rules matching storage and assets', () => {
+  const valid = newScopeId();
+  expect(scopePath(valid)).toBe(`/api/scopes/${valid}`);
+  for (const bad of ['', '../bad', 'valid-scope', 'scope.1', valid.toLowerCase(), `8${valid.slice(1)}`, `0I${valid.slice(2)}`, `${valid}0`]) {
+    expect(() => scopePath(bad)).toThrow(RangeError);
   }
 });

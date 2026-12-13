@@ -195,6 +195,7 @@ pub fn document_load(app: &mut WorkerApp, text: String) -> Result<(), String> {
 /// Queue `store` to replace the current one at the next sync.
 fn install(app: &mut WorkerApp, store: iron_document::Store) -> Result<(), String> {
     app.world_mut().remove_resource::<LiveRoom>();
+    app.world_mut().remove_resource::<crate::bevy_app::select::peers::PeerPresence>();
     let mut load = app
         .world_mut()
         .get_resource_mut::<crate::document_bridge::PendingLoad>()
@@ -212,7 +213,30 @@ struct LiveRoom {
     replica: iron_sync::Room,
 }
 
-pub fn room_open(app: &mut WorkerApp, id: String, body: String, frames: Vec<String>, previous: String, version: u64, after: u64, outbox: String) -> Result<String, String> {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomOpen {
+    id: String,
+    body: String,
+    frames: Vec<String>,
+    previous: Option<String>,
+    version: u64,
+    after: u64,
+    outbox: String,
+}
+
+pub fn scope_info(app: &mut WorkerApp) -> String {
+    let store = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
+    serde_json::json!({
+        "schema": iron_document::serial::SCHEMA,
+        "scope": store.scope().map(|id| id.to_string()),
+        "version": store.authored().version().0,
+        "busy": store.active_gesture().is_some() || app.world().resource::<crate::document_bridge::PendingLoad>().0.is_some()
+    }).to_string()
+}
+
+pub fn room_open(app: &mut WorkerApp, request: RoomOpen) -> Result<String, String> {
+    let RoomOpen { id, body, frames, previous, version, after, outbox } = request;
     let scope = scope_id(&id)?;
     let mut session = iron_sync::Session::new();
     for frame in frames {
@@ -221,16 +245,17 @@ pub fn room_open(app: &mut WorkerApp, id: String, body: String, frames: Vec<Stri
     let (replica, store, recovered) = iron_sync::Room::open(session, scope, &body, after, &outbox)
         .map_err(|_| "room recovery failed; local outbox retained")?;
     let current = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
-    if current.active_gesture().is_some() || current.scope() != Some(scope_id(&previous)?) || current.authored().version().0 != version
+    if current.active_gesture().is_some() || current.scope() != previous.as_deref().map(scope_id).transpose()? || current.authored().version().0 != version
         || app.world().resource::<crate::document_bridge::PendingLoad>().0.is_some() {
         return Err("document changed during room open".into());
     }
     let receipt = serde_json::json!({"client":replica.client(),"version":replica.version(),
         "local":store.authored().version().0, "after":replica.after(), "outbox":replica.outbox(),
-        "pending":replica.pending().len(), "pushes":recovered.push.into_iter().collect::<Vec<_>>(),
+        "pending":replica.pending_len(), "pushes":recovered.push.into_iter().collect::<Vec<_>>(),
         "rejected":recovered.rejected.len()});
     install(app, store)?;
     app.world_mut().insert_resource(LiveRoom { scope, replica });
+    app.world_mut().init_resource::<crate::bevy_app::select::peers::PeerPresence>();
     Ok(receipt.to_string())
 }
 
@@ -240,6 +265,16 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
     if !world.get_resource::<LiveRoom>().is_some_and(|room| room.scope == scope && room.replica.client() == client) {
         return Err("room replaced".into());
     }
+    let mut frames = frames;
+    let received = !frames.is_empty();
+    frames.retain(|frame| {
+        if !iron_sync::ServerMsgKind::parse(frame).is_ok_and(|kind| kind.is_presence()) { return true; }
+        if let Ok(Some(peer)) = iron_sync::decode_peer_presence_for(frame, client) {
+            crate::bevy_app::select::peers::receive(world, peer);
+        }
+        false
+    });
+    if received && frames.is_empty() { return Ok(r#"{"ephemeral":true}"#.into()); }
     let store = &world.resource::<crate::document_bridge::DocumentStore>().0;
     if store.scope() != Some(scope) || world.resource::<crate::document_bridge::PendingLoad>().0.is_some() {
         return Err("document replaced".into());
@@ -250,6 +285,7 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
     }
     let mut room = world.remove_resource::<LiveRoom>().unwrap();
     let store = &mut world.resource_mut::<crate::document_bridge::DocumentStore>().0;
+    let previous_after = room.replica.after();
     let before = store.authored().version();
     let mut pushes = Vec::new();
     let mut rejected = 0;
@@ -260,9 +296,13 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
     }
     pushes.extend(room.replica.flush(store).map_err(|_| "room log unavailable")?);
     let local = store.authored().version();
-    let reply = serde_json::json!({"local":local.0, "version":room.replica.version(),
-        "after":room.replica.after(), "outbox":room.replica.outbox(),
-        "pending":room.replica.pending().len(), "pushes":pushes, "rejected":rejected});
+    let after = room.replica.after();
+    let mut reply = serde_json::json!({"local":local.0, "version":room.replica.version(),
+        "after":after, "pending":room.replica.pending_len(), "pushes":pushes, "rejected":rejected});
+    // Remote changes can rebase the applied copy but never change the sent bytes.
+    if after != previous_after || !pushes.is_empty() {
+        reply["outbox"] = room.replica.outbox().into();
+    }
     if local != before {
         world.resource_mut::<ActivityControl>().remaining_frames = 10;
     }
@@ -1312,47 +1352,19 @@ pub fn view_camera(app: &mut WorkerApp, panel: String) -> String {
         "x":centre.x,"y":centre.y,"zoom":camera.zoom}).to_string()
 }
 
-pub fn view_camera_set(app: &mut WorkerApp, panel: String, composition: String, x: f32, y: f32, zoom: f32) -> String {
-    let world = app.world_mut();
-    let Some((shown, middle, dpr)) = camera_panel(world, &panel) else {
-        return r#"{"ok":false}"#.into();
-    };
-    let limits = crate::bevy_app::select::ZOOM;
-    let zoom = zoom.clamp(limits.0, limits.1);
-    let pan = middle - Vec2::new(x, y) * (zoom * dpr as f32);
-    if shown.to_string() != composition || !pan.is_finite() {
-        return r#"{"ok":false}"#.into();
-    }
-    let mut cameras = world.resource_mut::<crate::document_bridge::ViewCameras>();
-    let camera = cameras.0.entry(panel).or_default();
-    if camera.pan != pan || camera.zoom != zoom {
-        camera.pan = pan;
-        camera.zoom = zoom;
-        world.resource_mut::<ActivityControl>().remaining_frames = 10;
-    }
+pub fn follow_peer(app: &mut WorkerApp, client: u32) -> String {
+    if !app.world().contains_resource::<LiveRoom>() { return err_json("no shared scope"); }
+    crate::bevy_app::select::peers::follow_peer(app.world_mut(), client);
     r#"{"ok":true}"#.into()
 }
 
-#[test]
-fn following_a_view_translates_display_scales_and_ignores_replaced_compositions() {
-    use crate::document_bridge::{PanelView, PanelViews, ViewCameras};
-    let mut app = WorkerApp::new(App::new(), Entity::PLACEHOLDER);
-    let panel = "viewer".to_string();
-    app.init_resource::<ViewCameras>().insert_resource(ActivityControl::new());
-    app.insert_resource(PanelViews(vec![PanelView {
-        panel: panel.clone(), rect: PanelRect { x: 300.0, y: 50.0, w: 900.0, h: 500.0 },
-        composition: Some("#1".parse().unwrap()), dims: iron_document::composition::Dims::Two,
-        layer: 0, pan: Vec2::ZERO, zoom: 1.0, observes: None,
-    }]));
-    for scale in [1.0, 2.0] {
-        app.insert_resource(crate::Dpr(scale));
-        assert_eq!(view_camera_set(&mut app, panel.clone(), "#1".into(), -5.0, 16.0, 2.0), r#"{"ok":true}"#);
-        let pan = app.world().resource::<ViewCameras>().0[&panel].pan;
-        assert_eq!(pan, Vec2::new(450.0, 250.0) - Vec2::new(-10.0, 32.0) * scale as f32);
-        assert_eq!(view_camera_set(&mut app, panel.clone(), "#2".into(), 0.0, 0.0, 1.0), r#"{"ok":false}"#);
-        let read: serde_json::Value = serde_json::from_str(&view_camera(&mut app, panel.clone())).unwrap();
-        assert_eq!((read["x"].as_f64(), read["y"].as_f64(), read["zoom"].as_f64()), (Some(-5.0), Some(16.0), Some(2.0)));
+pub fn clear_peers(app: &mut WorkerApp, id: String, client: u32) -> String {
+    let world = app.world_mut();
+    if world.get_resource::<LiveRoom>().is_some_and(|r| r.scope.to_string() == id && r.replica.client() == client) {
+        world.remove_resource::<crate::bevy_app::select::peers::PeerPresence>();
+        world.resource_mut::<ActivityControl>().remaining_frames = 10;
     }
+    "{}".into()
 }
 
 /// What a view offers and why (contexts.md §2.7): its focus (world, open
@@ -1769,17 +1781,7 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
     let nums = |k: &str| q.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<_>>());
     if let Some(ids) = q.get("ids").and_then(|v| v.as_array()) {
         let ids: Vec<_> = ids.iter().filter_map(id).collect();
-        let ids = if let Some(panel) = q.get("visiblePanel") {
-            let world = app.world();
-            let Some((shown, ..)) = panel.as_str().and_then(|name| camera_panel(world, name)) else {
-                return "{}".into();
-            };
-            let tree = world.resource::<crate::document_bridge::DocumentStore>().0.tree();
-            ids.into_iter().filter(|&node| iron_document::composition::composition_of(tree, node) == Some(shown)).collect()
-        } else {
-            agent_current(app, &ids, true);
-            ids
-        };
+        agent_current(app, &ids, true);
         let out: serde_json::Map<String, serde_json::Value> = ids.iter().map(|i| (i.to_string(), bounds_json(app, *i))).collect();
         return serde_json::Value::Object(out).to_string();
     }

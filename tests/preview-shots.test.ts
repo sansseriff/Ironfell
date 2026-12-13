@@ -8,7 +8,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 // The real loader imports the built engine by `?url`; previews here fetch through this stub.
 mock.module('../src-ui/runtime/wasm_loader', () => ({ wasmUrlFor: () => 'http://preview.test/engine.wasm' }));
 const EMPTY_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
-const saved = (version: number) => async () => `{"schema": 40, "version": ${version},\n}`;
+const saved = (version: number) => async () => `{"schema": 40, "version": ${version}}`;
 
 interface Options {
   /** tx_apply's answer. */
@@ -167,7 +167,7 @@ describe('tx.preview shots', () => {
 
   test('a bad request answers at once, reading nothing and starting no worker', async () => {
     let reads = 0;
-    const snapshot = async () => { reads++; return '{"version": 1,\n}'; };
+    const snapshot = async () => { reads++; return '{"version": 1}'; };
     const shots = (shots: unknown[]) => ({ intents: '[]', shots }) as PreviewBatchRequest;
     const bad: [PreviewBatchRequest | PreviewRequest, RegExp][] = [
       [shots([]), /shots: pass 1–8 shots/],

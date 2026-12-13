@@ -20,7 +20,7 @@ try {
   await host.page.evaluate(() => {
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (data) {
-      if (this.url.includes('/sync/')) {
+      if (this.url.includes('/sync/') && JSON.parse(String(data)).type === 'push') {
         this.close();
         return;
       }
@@ -32,8 +32,9 @@ try {
   assert.ok(result.ok && result.returned.ok, JSON.stringify(result));
   await host.page.waitForFunction('window.__iron.scope().room === "offline"', null, { timeout: 10000 });
   assert.equal((await snapshot()).version, room.version);
-  await boot();
-  await join();
+  // The current scope URL must reopen its cached replica without a second join.
+  await host.page.reload();
+  await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current', null, {timeout: 15000});
   await host.page.waitForFunction('window.__iron.scope().room === "live"', null, { timeout: 10000 });
   const recovered = await snapshot();
   assert.equal(recovered.version, room.version + 1);

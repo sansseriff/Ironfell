@@ -15,10 +15,16 @@ def ts_type(t):
     if t in ['Value', 'serde_json::Value']: return 'unknown'
     if t == 'FontRequest': return '{ family: string; file: string }'
     if t == 'MenuItem': return '{ id: string; label: string; icon: string; chord: string; enabled: boolean; reason: string; clip: string; runs: string }'
-    if t == 'QueryRequest': return '{ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[] }'
+    if t == 'QueryRequest': return '{ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } }'
     if re.fullmatch(r'\[f32;\s*3\]',t): return '[number, number, number]'
     if t.startswith('Option<'): return ts_type(t[7:-1])+' | null'
     if t.startswith('Vec<'): return '('+ts_type(t[4:-1])+')[]'
+    # Plain named request records share the signature generator's field types.
+    name=t.removeprefix('crate::engine_api::')
+    record=re.search(r'pub struct '+re.escape(name)+r' \{([^{}]*)\}',api)
+    if record:
+        fields=[f.strip().split(':',1) for f in record.group(1).split(',') if f.strip()]
+        return '{ '+'; '.join(key+': '+ts_type(typ) for key,typ in fields)+' }'
     raise ValueError('Unsupported protocol type: '+t)
 api=read('src/engine_api.rs'); dispatch=read('src/engine_dispatch.rs')
 commands=[]

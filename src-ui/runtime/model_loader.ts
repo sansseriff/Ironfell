@@ -14,7 +14,8 @@
 
 import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, type Answer } from './answer_buffer';
 
-export type QueryRequest = { node: string; seq: number; model: string; source?: string; input: unknown; links?: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
+import type { EngineEvent } from './protocol.generated';
+export type QueryRequest = Extract<EngineEvent, { ty: 'queries' }>['requests'][number];
 
 /** How long a Model may take before the query fails. */
 const TIMEOUT_MS = 60_000;

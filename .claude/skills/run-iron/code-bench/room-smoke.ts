@@ -18,11 +18,7 @@ const authored = (text: string): Authored => {
 
 const paramValue = (doc: Authored, id: string) => doc.facets?.let?.[id]?.value;
 const namedParams = (doc: Authored, name: string) => Object.keys(doc.facets.let).filter(id => doc.facets.name[id]?.text === name).length;
-const snapshotVersion = (text: string) => {
-  const version = Number(/"version":\s*(\d+)\s*[,}]/.exec(text.split('\n', 1)[0])?.[1]);
-  assert.ok(Number.isSafeInteger(version), 'snapshot has no version');
-  return version;
-};
+import { snapshotVersion } from '../../../../src-ui/runtime/scope_storage';
 
 /** A sync connection's URL: /sync/{scope}?schema=N&protocol=2&replica=<32 hex>&after=N. */
 const syncParams = (url: string, scope: string) => {
@@ -131,7 +127,7 @@ try {
   assert.equal(await first.page.locator('[data-share-id]').textContent({ timeout: 5000 }), room.id);
   await first.page.keyboard.press('Escape');
 
-  const joinFirst = await timed(first.eval(`return await __iron.scopes.remote().join(${JSON.stringify(room.id)})`), 'first join') as any;
+  const joinFirst = wires[0].hello;
   await second.page.locator('[data-scope-menu]').click({ timeout: 5000 });
   await second.page.locator('[data-join-id]').fill(room.id, { timeout: 5000 });
   const opened = second.page.waitForEvent('websocket', { timeout: 10000 });
@@ -143,7 +139,7 @@ try {
   assert.equal(joinSecond.through, 0);
   assert.deepEqual(joinSecond.rejected, []);
   await second.page.locator('[data-scope-menu] [data-room-state="live"]').waitFor({ timeout: 10000 });
-  assert.equal(joinFirst.version, room.version);
+  assert.equal(joinFirst.head, room.version);
   assert.equal(joinSecond.head, room.version);
   assert.notEqual(joinFirst.client, joinSecond.client);
   assert.equal(wires.length, 1);

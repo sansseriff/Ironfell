@@ -41,6 +41,21 @@ try {
   assert.match(JSON.stringify(recovered), /Recovered edit/);
   assert.match(await host.eval('return await __iron.save()') as string, /Recovered edit/);
   assert.deepEqual(host.errors, []);
+  // A different browser has no local cache, lock or replica record.
+  const fresh = await PageHost.launch();
+  try {
+    await fresh.page.route('**/pair', route => route.fulfill({ status: 200, json: {} }));
+    const link = new URL(url);
+    link.searchParams.delete('new');
+    link.searchParams.set('scope', room.id);
+    await fresh.goto(link.href, 'window.__iron?.code');
+    await fresh.page.waitForFunction('window.__iron.scope().room === "live"', null, { timeout: 15000 });
+    assert.equal(await fresh.eval('return __iron.scope().current.id'), room.id);
+    assert.match(await fresh.eval('return await __iron.save()') as string, /Recovered edit/);
+    assert.deepEqual(fresh.errors, []);
+  } finally {
+    await fresh.close();
+  }
   console.log('PASS: unsent room create survives browser reload and rejoins exactly once');
 } finally {
   await host.close();

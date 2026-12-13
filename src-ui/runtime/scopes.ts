@@ -12,7 +12,7 @@
  */
 import { newScopeId, snapshotImages, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
 import { remoteScopes } from './remote_scopes';
-import { LiveRoom } from './live_room';
+import { LiveRoom, ScopeDownloadError } from './live_room';
 
 export interface ScopeEngine {
   /** A document call, its JSON reply parsed. */
@@ -204,7 +204,7 @@ export class Scopes {
         if (id && this.locks && this.storage.kind === 'opfs') {
           try { await this.join(id); return 'opened' as const; }
           catch (error) {
-            if (this.room || !(error instanceof Error && error.message === 'Room download failed (404)')) throw error;
+            if (this.room || !(error instanceof ScopeDownloadError) || error.status !== 404) throw error;
           }
         }
         return 'missing' as const;

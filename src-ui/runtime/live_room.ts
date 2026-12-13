@@ -11,6 +11,10 @@ type Reply = {
   after: number; outbox?: string;
 };
 
+export class ScopeDownloadError extends Error {
+  constructor(readonly status: number) { super('Room download failed (' + status + ')'); }
+}
+
 export class LiveRoom {
   status: NonNullable<ScopeState['room']> = 'offline';
   private record!: RoomOutbox;
@@ -69,7 +73,7 @@ export class LiveRoom {
         };
       });
       const response = await fetch(scopePath(scope), { signal: deadline, headers: this.token ? { Authorization: 'Bearer ' + this.token } : {}, redirect: 'error', cache: 'no-store' });
-      if (!response.ok) throw new Error('Room download failed (' + response.status + ')');
+      if (!response.ok) throw new ScopeDownloadError(response.status);
       const body = await response.text();
       const install = async () => {
         if (guard) await guard();

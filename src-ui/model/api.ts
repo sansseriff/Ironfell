@@ -4,7 +4,7 @@
  */
 import type { DocumentCommand } from '../runtime/protocol.generated';
 import type { Schema } from './schema';
-import type { CaptureFrame } from './capture-frame';
+import type { CaptureFrame, CaptureOptions } from './capture-frame';
 
 /** A capture: the PNG, the composition's id (`#…`) when the engine resolved it,
  *  and how its pixels map to that composition (capture-frame.ts). */
@@ -61,9 +61,9 @@ export interface StreamVerb { name: string; attrs: [string, string][]; closed: b
 export interface StreamView { prose: string; edit: string | null; verbs: StreamVerb[] }
 
 export interface DocumentApi {
-  /** A content-only GPU picture of a 2D composition, the composition's id
-   *  (`#…`) when the engine resolved it, and its pixel mapping. */
-  picture?(source: string, signal?: AbortSignal): Promise<Picture>;
+  /** A content-only GPU picture of a 2D or 3D composition, the composition's id
+   *  (`#…`) when the engine resolved it, and its pixel mapping; `options` crop a 2D one. */
+  picture?(source: string, signal?: AbortSignal, options?: CaptureOptions): Promise<Picture>;
   schema(): MaybePromise<Schema>;
   view(query: {
     scope?: string | null;
@@ -109,10 +109,11 @@ export interface DocumentApi {
 export type DocumentCall = (command: DocumentCommand) => MaybePromise<string>;
 
 /** Read a renderer snapshot, releasing its ticket on cancellation or timeout. */
-export async function capturePicture(call: DocumentCall, source: string, signal?: AbortSignal): Promise<Picture> {
+export async function capturePicture(call: DocumentCall, source: string, signal?: AbortSignal, options: CaptureOptions = {}): Promise<Picture> {
   const json = async <T>(command: DocumentCommand): Promise<T> => JSON.parse(await call(command));
   signal?.throwIfAborted();
-  const start = await json<{ ok: boolean; ticket?: number; error?: string }>({ op: 'picture', source });
+  const { region = null, density = null, panel = null } = options;
+  const start = await json<{ ok: boolean; ticket?: number; error?: string }>({ op: 'picture', source, region, density, panel });
   if (!start.ok || start.ticket === undefined) throw new Error(start.error ?? 'Could not capture composition');
   const ticket = start.ticket;
   try {
@@ -135,7 +136,7 @@ export function makeDocumentApi(call: DocumentCall): DocumentApi {
   let schema: Promise<Schema> | null = null;
   const json = async <T>(command: DocumentCommand): Promise<T> => JSON.parse(await call(command));
   return {
-    picture: (source, signal) => capturePicture(call, source, signal),
+    picture: (source, signal, options) => capturePicture(call, source, signal, options),
     schema: () => (schema ??= json<Schema>({ op: 'schema' }).catch(error => {
       schema = null;
       throw error;

@@ -4,7 +4,7 @@ use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use base64::Engine;
 use iron_document::{NodeId, composition::{self, Dims}};
 use std::collections::BTreeMap;
-use super::{DocumentStore, DocumentOrigin, SpatialScene, planes::PlaneLayer};
+use super::{DocumentStore, DocumentOrigin, PanelView, PanelViews, SpatialScene, planes::PlaneLayer};
 use crate::vector::{DisplayList, Offscreen, VectorLayer, VectorView, ViewTarget2d, order};
 
 /// Captures in flight at once.
@@ -17,6 +17,7 @@ const RESULT_TTL_SECS: f64 = 30.;
 const SETTLE_FRAMES: u32 = 3;
 /// Padding around the content, in document px.
 const PADDING: f64 = 16.;
+/// A picture's longest edge, px: what a vision model reads at full detail.
 const MAX_EDGE: f64 = 1568.;
 /// A 3D picture's size, px: 4:3, and small enough that its PNG stays under
 /// the size limit whatever it shows.
@@ -62,6 +63,10 @@ pub struct CaptureView {
     frames: u32,
     /// Frames since `frame` last changed.
     still: u32,
+    /// What a 2D picture frames; see [`Crop`].
+    crop: Crop,
+    /// The panel whose visible region `crop` holds, reported in the frame.
+    panel: Option<String>,
     /// A 2D picture's framing as last drawn; the one its pixels are read with.
     frame: Frame,
     size: UVec2,
@@ -82,7 +87,11 @@ impl CaptureView {
     /// How its pixels map to its composition. A 3D picture says only its
     /// size and camera: its pixels map to rays, not composition points.
     fn frame_json(&self) -> serde_json::Value {
-        if !self.three { return self.frame.json(self.source); }
+        if !self.three {
+            let mut json = self.frame.json(self.source);
+            if let Some(panel) = &self.panel { json["panel"] = panel.as_str().into(); }
+            return json;
+        }
         serde_json::json!({"dims": "3d", "composition": self.source.to_string(), "pixel": "corner",
             "camera": self.camera.map(|c| c.to_string()), "size": [self.size.x, self.size.y]})
     }
@@ -100,7 +109,12 @@ impl CaptureView {
     }
 }
 
-pub fn start(world: &mut World, source: &str) -> Result<u64, String> {
+/// Start a picture of `source`. A 2D one frames its content unless given a
+/// `region` (`[x0, y0, x1, y1]`, composition px) or a `panel` showing it
+/// (its visible region, at the panel's window px per composition px unless
+/// that exceeds `MAX_EDGE`); `density` sets picture px per composition px.
+/// A 3D picture takes none of them.
+pub fn start(world: &mut World, source: &str, region: Option<Vec<f64>>, density: Option<f64>, panel: Option<String>) -> Result<u64, String> {
     let store = world.resource::<DocumentStore>();
     let doc = store.0.tree();
     let node = if source.starts_with('#') { source.parse::<NodeId>().map_err(|e| e.to_string())? } else {
@@ -117,6 +131,17 @@ pub fn start(world: &mut World, source: &str) -> Result<u64, String> {
         Some(Dims::Three) => true,
         _ => return Err("expected a 2D or 3D composition, or a camera in a 3D one".into()),
     };
+    if three && (region.is_some() || density.is_some() || panel.is_some()) {
+        return Err("region, density and panel frame 2D compositions; a 3D picture is its camera's whole view".into());
+    }
+    let crop = match &panel {
+        Some(_) if region.is_some() => return Err("pass region or panel, not both".into()),
+        Some(name) => {
+            let view = world.resource::<PanelViews>().get(name).ok_or_else(|| format!("no panel named {name}"))?;
+            Crop::panel(view, id, density)?
+        }
+        None => Crop::new(region, density)?,
+    };
     let origin = world.resource::<DocumentOrigin>().0.clone();
     let now = world.resource::<Time>().elapsed_secs_f64();
     let mut captures = world.resource_mut::<Captures>();
@@ -125,7 +150,7 @@ pub fn start(world: &mut World, source: &str) -> Result<u64, String> {
     captures.next += 1;
     let ticket = captures.next;
     captures.results.insert(ticket, Entry { value: serde_json::json!({"pending": true}), at: now, origin: origin.clone() });
-    world.spawn(CaptureView { ticket, source: id, camera, three, origin, frames: 0, still: 0, frame: Frame::ZERO, size: UVec2::ONE, stride: 0, reading: false, textures: Vec::new() });
+    world.spawn(CaptureView { ticket, source: id, camera, three, origin, crop, panel, frames: 0, still: 0, frame: Frame::ZERO, size: UVec2::ONE, stride: 0, reading: false, textures: Vec::new() });
     world.resource_mut::<crate::ActivityControl>().remaining_frames = 10;
     Ok(ticket)
 }
@@ -143,6 +168,44 @@ pub fn poll(world: &mut World, ticket: u64, cancel: bool) -> serde_json::Value {
     result
 }
 
+/// What a 2D picture frames: a fixed region (composition px) or, when none,
+/// its content padded by `PADDING`; at a density, or when none, 1 or less to
+/// fit `MAX_EDGE`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Crop {
+    region: Option<kurbo::Rect>,
+    density: Option<f64>,
+}
+impl Crop {
+    /// A request's region and density, checked: a fixed region must fit
+    /// `MAX_EDGE` now; content is checked as it is framed.
+    fn new(region: Option<Vec<f64>>, density: Option<f64>) -> Result<Crop, String> {
+        if density.is_some_and(|d| !(d.is_finite() && d > 0.)) { return Err("density must be a positive number".into()); }
+        let region = match region.as_deref() {
+            None => None,
+            Some(&[x0, y0, x1, y1]) if [x0, y0, x1, y1].iter().all(|v| v.is_finite()) && x0 < x1 && y0 < y1 => Some(kurbo::Rect::new(x0, y0, x1, y1)),
+            Some(_) => return Err("region must be [x0, y0, x1, y1], finite, with x0 < x1 and y0 < y1".into()),
+        };
+        let crop = Crop { region, density };
+        if region.is_some() { Frame::new(None, crop)?; }
+        Ok(crop)
+    }
+    /// What `view` shows of composition `id` now: its visible region, at its
+    /// window px per composition px (so each picture px is one screen px), or
+    /// less to fit `MAX_EDGE`, unless `density` says otherwise.
+    fn panel(view: &PanelView, id: NodeId, density: Option<f64>) -> Result<Crop, String> {
+        if view.composition != Some(id) || view.dims != Dims::Two || view.observes.is_some() {
+            return Err(format!("panel {} does not show {id} as a 2D view", view.panel));
+        }
+        let r = view.rect;
+        if !(r.w > 0. && r.h > 0. && view.zoom > 0.) { return Err(format!("panel {} is not visible", view.panel)); }
+        let visible = view.affine().inverse().transform_rect_bbox(kurbo::Rect::new(r.x as f64, r.y as f64, (r.x + r.w) as f64, (r.y + r.h) as f64));
+        let fit = MAX_EDGE / visible.width().max(visible.height());
+        let density = density.unwrap_or((view.zoom as f64).min(fit));
+        Crop::new(Some(vec![visible.x0, visible.y0, visible.x1, visible.y1]), Some(density))
+    }
+}
+
 /// How a 2D picture's pixels map to its composition: the region drawn, at
 /// what density, into how many pixels. The renderer draws with its `layer`'s
 /// `PlaneLayer::affine`, so the metadata an agent gets is the transform the
@@ -158,10 +221,10 @@ pub(crate) struct Frame {
     /// The painted content's bounds, composition px; none when it paints
     /// nothing (the region is then a 100 px square at the origin).
     content: Option<kurbo::Rect>,
-    /// The content, padded: what the picture is framed on. Its top-left
-    /// corner is pixel `[0, 0]`.
+    /// What the picture is framed on: the requested region, or the content
+    /// padded. Its top-left corner is pixel `[0, 0]`.
     region: kurbo::Rect,
-    /// Picture px per composition px: 1, or less to fit `MAX_EDGE`.
+    /// Picture px per composition px: as requested, or 1 or less to fit `MAX_EDGE`.
     density: f64,
     /// The picture's width and height, px: the region's, rounded up.
     size: UVec2,
@@ -169,13 +232,18 @@ pub(crate) struct Frame {
 impl Frame {
     const ZERO: Frame = Frame { content: None, region: kurbo::Rect::ZERO, density: 1., size: UVec2::ONE };
 
-    /// Frame `content` (composition px): padded, at the density that fits
-    /// it in `MAX_EDGE`.
-    fn new(content: Option<kurbo::Rect>) -> Frame {
-        let region = content.unwrap_or(kurbo::Rect::new(0., 0., 100., 100.)).inflate(PADDING, PADDING);
-        let density = (MAX_EDGE / region.width().max(region.height())).min(1.);
-        let size = UVec2::new((region.width() * density).ceil().max(1.) as u32, (region.height() * density).ceil().max(1.) as u32);
-        Frame { content, region, density, size }
+    /// Frame `content` (composition px) as `crop` asks; an error when the
+    /// picture would exceed `MAX_EDGE`.
+    fn new(content: Option<kurbo::Rect>, crop: Crop) -> Result<Frame, String> {
+        let region = crop.region.unwrap_or_else(|| content.unwrap_or(kurbo::Rect::new(0., 0., 100., 100.)).inflate(PADDING, PADDING));
+        let density = crop.density.unwrap_or((MAX_EDGE / region.width().max(region.height())).min(1.));
+        // Whole pixels, forgiving the rounding of a density that just fits.
+        let edge = |len: f64| (len * density - 1e-9).ceil().max(1.);
+        let (w, h) = (edge(region.width()), edge(region.height()));
+        if w > MAX_EDGE || h > MAX_EDGE {
+            return Err(format!("the picture would be {w}×{h} px, over {MAX_EDGE} px a side: crop a smaller region or lower density"));
+        }
+        Ok(Frame { content, region, density, size: UVec2::new(w as u32, h as u32) })
     }
     /// The layer that draws `source` so framed; its `affine` maps
     /// composition px to picture px.
@@ -201,8 +269,8 @@ impl Frame {
 }
 
 /// The capture framing for `source` now.
-fn framing(spatial: &SpatialScene, source: NodeId) -> Frame {
-    Frame::new(super::nest::content_bounds(spatial, source))
+fn framing(spatial: &SpatialScene, source: NodeId, crop: Crop) -> Result<Frame, String> {
+    Frame::new(super::nest::content_bounds(spatial, source), crop)
 }
 
 /// The 3D textures under `key` (its own camera, or embeds inside it), each
@@ -247,7 +315,14 @@ pub(crate) fn advance(
         // Frame the content every frame until the pixels are read: text and
         // embeds that settle after the request change the bounds, and the
         // read waits until they have held still.
-        let frame = framing(&spatial, capture.source);
+        let frame = match framing(&spatial, capture.source, capture.crop) {
+            Ok(frame) => frame,
+            Err(error) => {
+                captures.finish(capture.ticket, serde_json::json!({"ok": false, "error": error}), now);
+                commands.entity(entity).despawn();
+                continue;
+            }
+        };
         let size = frame.size;
         if capture.frames == 1 {
             commands.entity(entity).insert((DisplayList::default(), Offscreen,
@@ -373,7 +448,7 @@ mod tests {
             kurbo::Rect::new(10.3, 20.7, 4010.3, 9020.7),
         ];
         for content in contents {
-            let frame = Frame::new(Some(content));
+            let frame = Frame::new(Some(content), Crop::default()).unwrap();
             let json = frame.json(id);
             let (to_comp, to_pixel) = read_frame(&json);
             // The renderer's transform, composition px → texture px.
@@ -410,7 +485,7 @@ mod tests {
     #[test]
     fn frame_at_one_to_one_puts_each_composition_pixel_on_one_picture_pixel() {
         let id: NodeId = "#3".parse().unwrap();
-        let frame = Frame::new(Some(kurbo::Rect::new(40., 60., 140., 110.)));
+        let frame = Frame::new(Some(kurbo::Rect::new(40., 60., 140., 110.)), Crop::default()).unwrap();
         assert_eq!(frame.density, 1.);
         assert_eq!(frame.size, UVec2::new(132, 82));
         let (to_comp, _) = read_frame(&frame.json(id));
@@ -421,11 +496,137 @@ mod tests {
 
     #[test]
     fn empty_frame_says_it_has_no_content() {
-        let frame = Frame::new(None);
+        let frame = Frame::new(None, Crop::default()).unwrap();
         let json = frame.json("#1".parse().unwrap());
         assert!(json["content"].is_null());
         assert_eq!(json["origin"], serde_json::json!([-PADDING, -PADDING]));
         assert_eq!(json["size"], serde_json::json!([132, 132]));
+    }
+
+    #[test]
+    fn a_region_is_framed_exactly_at_its_density() {
+        let id: NodeId = "#4".parse().unwrap();
+        let content = Some(kurbo::Rect::new(-50., -50., 900., 900.));
+        for density in [1., 2., 0.5, 3.25] {
+            let crop = Crop::new(Some(vec![-10.5, 20.25, 89.5, 70.25]), Some(density)).unwrap();
+            let frame = Frame::new(content, crop).unwrap();
+            let json = frame.json(id);
+            assert_eq!(json["region"], serde_json::json!([-10.5, 20.25, 89.5, 70.25]));
+            assert_eq!(json["origin"], serde_json::json!([-10.5, 20.25]));
+            assert_eq!(json["density"], density);
+            assert_eq!(frame.size, UVec2::new((100. * density).ceil() as u32, (50. * density).ceil() as u32));
+            // Content outside the region is still reported, not framed on.
+            assert_eq!(json["content"], serde_json::json!([-50., -50., 900., 900.]));
+            let (to_comp, to_pixel) = read_frame(&json);
+            let drawn = frame.layer(id).affine();
+            for pixel in [kurbo::Point::new(0., 0.), kurbo::Point::new(0.5, 0.5), kurbo::Point::new(33., 7.5)] {
+                assert!((drawn * to_comp(pixel)).distance(pixel) < 1e-9);
+                assert!(to_pixel(to_comp(pixel)).distance(pixel) < 1e-9);
+            }
+        }
+        // No density: 1, or less to fit.
+        assert_eq!(Frame::new(None, Crop::new(Some(vec![0., 0., 40., 30.]), None).unwrap()).unwrap().size, UVec2::new(40, 30));
+        let wide = Frame::new(None, Crop::new(Some(vec![0., 0., 4000., 100.]), None).unwrap()).unwrap();
+        assert_eq!((wide.density, wide.size), (MAX_EDGE / 4000., UVec2::new(1568, 40)));
+    }
+
+    #[test]
+    fn invalid_or_oversize_requests_are_refused() {
+        for region in [vec![0., 0., 10.], vec![0., 0., 10., 10., 5.], vec![10., 0., 0., 10.], vec![0., 5., 10., 5.], vec![0., 0., f64::NAN, 10.], vec![0., 0., f64::INFINITY, 10.]] {
+            assert!(Crop::new(Some(region.clone()), None).is_err(), "{region:?}");
+        }
+        for density in [0., -1., f64::NAN, f64::INFINITY] {
+            assert!(Crop::new(None, Some(density)).is_err(), "{density}");
+        }
+        // 1568 px a side is allowed; one more is not.
+        assert!(Crop::new(Some(vec![0., 0., 784., 100.]), Some(2.)).is_ok());
+        assert!(Crop::new(Some(vec![0., 0., 784.5, 100.]), Some(2.)).unwrap_err().contains("1568"));
+        // Content at a fixed density is checked as it is framed.
+        let crop = Crop::new(None, Some(4.)).unwrap();
+        assert!(Frame::new(Some(kurbo::Rect::new(0., 0., 100., 100.)), crop).is_ok());
+        assert!(Frame::new(Some(kurbo::Rect::new(0., 0., 1000., 100.)), crop).is_err());
+    }
+
+    fn panel_view(dpr: f32, pan: Vec2, zoom: f32) -> PanelView {
+        PanelView { panel: "viewer".into(), rect: crate::panels::PanelRect { x: 300. * dpr, y: 50. * dpr, w: 600. * dpr, h: 400. * dpr },
+            composition: Some("#1".parse().unwrap()), dims: Dims::Two, layer: 0, pan, zoom: zoom * dpr, observes: None }
+    }
+
+    #[test]
+    fn a_panel_is_framed_pixel_for_screen_pixel_at_1x_and_2x() {
+        let id: NodeId = "#1".parse().unwrap();
+        for dpr in [1., 2.] {
+            // A fractional pan: the panel puts document space's origin on a whole pixel.
+            let view = panel_view(dpr, Vec2::new(-120.4, 37.6) * dpr, 1.25);
+            let frame = Frame::new(None, Crop::panel(&view, id, None).unwrap()).unwrap();
+            assert_eq!(frame.density, 1.25 * dpr as f64);
+            assert_eq!(frame.size, UVec2::new(600 * dpr as u32, 400 * dpr as u32));
+            // Picture px (i, j) is window px (rect.x + i, rect.y + j).
+            let (picture, screen) = (frame.layer(id).affine(), view.affine());
+            let corner = kurbo::Vec2::new(view.rect.x as f64, view.rect.y as f64);
+            for p in [kurbo::Point::new(0., 0.), kurbo::Point::new(13.5, -7.25), kurbo::Point::new(400., 250.)] {
+                assert!((picture * p).distance(screen * p - corner) < 1e-6, "{dpr} {p:?}");
+            }
+            // The visible region round-trips through the frame an agent reads.
+            let (to_comp, _) = read_frame(&frame.json(id));
+            let far = to_comp(kurbo::Point::new(frame.size.x as f64, frame.size.y as f64));
+            let window = view.affine() * far;
+            assert!((window.x - (view.rect.x + view.rect.w) as f64).abs() < 1e-6 && (window.y - (view.rect.y + view.rect.h) as f64).abs() < 1e-6);
+            // An explicit density keeps the region.
+            let half = Frame::new(None, Crop::panel(&view, id, Some(0.5)).unwrap()).unwrap();
+            assert_eq!((half.region, half.size), (frame.region, UVec2::new(240, 160)));
+        }
+        // A panel larger than the limit is shrunk to fit, unless a density is asked for.
+        let big = panel_view(4., Vec2::ZERO, 1.);
+        assert_eq!(Frame::new(None, Crop::panel(&big, id, None).unwrap()).unwrap().size.x, 1568);
+        assert!(Crop::panel(&big, id, Some(4.)).is_err());
+    }
+
+    #[test]
+    fn a_panel_must_show_that_composition_in_2d() {
+        let id: NodeId = "#1".parse().unwrap();
+        assert!(Crop::panel(&panel_view(1., Vec2::ZERO, 1.), "#2".parse().unwrap(), None).unwrap_err().contains("does not show"));
+        let three = PanelView { dims: Dims::Three, ..panel_view(1., Vec2::ZERO, 1.) };
+        assert!(Crop::panel(&three, id, None).is_err());
+        let inspector = PanelView { observes: Some("other".into()), ..panel_view(1., Vec2::ZERO, 1.) };
+        assert!(Crop::panel(&inspector, id, None).is_err());
+        let hidden = PanelView { rect: crate::panels::PanelRect { x: 0., y: 0., w: 0., h: 0. }, ..panel_view(1., Vec2::ZERO, 1.) };
+        assert!(Crop::panel(&hidden, id, None).unwrap_err().contains("not visible"));
+    }
+
+    #[test]
+    fn start_crops_2d_only_and_checks_the_request_before_it_takes_a_slot() {
+        use iron_document::{Actor, Store, TransactionInput, edit};
+        let mut store = Store::new();
+        let plan = edit::plan_intents(&store, &serde_json::json!([
+            { "op": "create", "type": "composition", "id": "$f", "props": { "name": "flat", "dims": "2d" } },
+            { "op": "create", "type": "composition", "id": "$w", "props": { "name": "world", "dims": "3d" } },
+        ])).unwrap();
+        store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        let flat = plan.aliases["$f"];
+        let mut world = World::new();
+        world.insert_resource(DocumentStore(store));
+        world.insert_resource(DocumentOrigin("a".into()));
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(crate::ActivityControl::new());
+        world.init_resource::<Captures>();
+        world.insert_resource(PanelViews(vec![PanelView { composition: Some(flat), ..panel_view(1., Vec2::ZERO, 1.) }]));
+        let region = || Some(vec![0., 0., 100., 50.]);
+        // A 3D picture is unchanged, and takes no crop.
+        assert!(start(&mut world, "world", None, None, None).is_ok());
+        for (r, d, p) in [(region(), None, None), (None, Some(2.), None), (None, None, Some("viewer".to_string()))] {
+            assert!(start(&mut world, "world", r, d, p).unwrap_err().contains("2D"));
+        }
+        assert!(start(&mut world, "flat", region(), Some(2.), None).is_ok());
+        assert!(start(&mut world, "flat", None, None, Some("viewer".into())).is_ok());
+        assert_eq!(start(&mut world, "flat", region(), None, Some("viewer".into())).unwrap_err(), "pass region or panel, not both");
+        assert_eq!(start(&mut world, "flat", None, None, Some("nope".into())).unwrap_err(), "no panel named nope");
+        assert!(start(&mut world, "flat", Some(vec![0., 0., 2000., 10.]), Some(1.), None).is_err());
+        // Refusals took no slot: three accepted, one left.
+        assert!(start(&mut world, "flat", None, None, None).is_ok());
+        assert_eq!(start(&mut world, "flat", None, None, None).unwrap_err(), "too many pending pictures");
+        let views: Vec<_> = world.query::<&CaptureView>().iter(&world).map(|v| (v.three, v.crop.region.is_some(), v.panel.clone())).collect();
+        assert_eq!(views, [(true, false, None), (false, true, None), (false, true, Some("viewer".into())), (false, false, None)]);
     }
 
     #[test]

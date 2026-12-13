@@ -4518,10 +4518,12 @@ pub fn workspace_strip(app: &mut WorkerApp) -> String {
 }
 
 /// Request/poll a content-only GPU picture of a 2D or 3D composition (its
-/// name or `#id`), or of a 3D one through a camera node (`#id`). These only
-/// mutate session resources.
-pub fn document_picture(app: &mut WorkerApp, source: String) -> String {
-    match crate::document_bridge::capture::start(app.world_mut(), &source) {
+/// name or `#id`), or of a 3D one through a camera node (`#id`). A 2D one may
+/// crop to a `region` (`[x0, y0, x1, y1]`, composition px) or to what `panel`
+/// shows of it, at `density` picture px per composition px
+/// (`capture::start`). These only mutate session resources.
+pub fn document_picture(app: &mut WorkerApp, source: String, region: Option<Vec<f64>>, density: Option<f64>, panel: Option<String>) -> String {
+    match crate::document_bridge::capture::start(app.world_mut(), &source, region, density, panel) {
         Ok(ticket) => serde_json::json!({"ok": true, "ticket": ticket}),
         Err(error) => serde_json::json!({"ok": false, "error": error}),
     }.to_string()

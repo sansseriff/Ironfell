@@ -13,8 +13,10 @@
  */
 import type { ModelImage } from './images';
 import type { Picture } from './api';
-import { fromPixel, toPixel } from './capture-frame';
+import { fromPixel, toPixel, type CaptureOptions } from './capture-frame';
 import { discovery } from './discovery';
+import { lookAt } from './look-at';
+import { meshVisibility, type VisibilityIO, type VisibilityOptions } from './visibility';
 import { outline, type OutlineOptions } from './outline';
 import { explain, type ExplainOptions } from './explain';
 import type { DocumentCommand } from '../runtime/protocol.generated';
@@ -26,7 +28,7 @@ export interface CodeHost {
   /** Read `command` now and again whenever what it reads changes; returns stop. */
   subscribe(command: DocumentCommand, value: (result: any) => void): () => void;
   /** A content picture of a composition, its id and its pixel mapping (model/capture-frame.ts). */
-  picture(source: string): Promise<Picture>;
+  picture(source: string, options?: CaptureOptions): Promise<Picture>;
   /** Intents applied to a throwaway copy of the document, and a picture (runtime/preview.ts). */
   preview(request: PreviewRequest): Promise<PreviewAnswer>;
   selection(): string[];
@@ -1067,17 +1069,22 @@ export function makeCodeTools(host: CodeHost) {
   }
 
   type CameraView = { comp: string; camera: string; viewport: [number, number] };
-  const cameraQuery = ({ comp, camera, viewport }: CameraView, operation: object) =>
-    rpc('spatial_query', [json({ in: comp, scene3d: true, camera, viewport, ...operation })]);
+  const cameraQuery = <T>({ comp, camera, viewport }: CameraView, operation: object) =>
+    rpc<T>('spatial_query', [json({ in: comp, scene3d: true, camera, viewport, ...operation })]);
+  const spatial: VisibilityIO = {
+    unproject: (view, pixel, depth) => cameraQuery(view, { pixel, depth }),
+    pick: (view, pixel) => cameraQuery(view, { pixel }),
+    scene3d: comp => rpc('spatial_query', [json({ in: comp, scene3d: true })]),
+  };
   const iron = {
     ...discovery,
     view: (id: string | null = null, options?: OutlineOptions) => outline({ tree, get, sceneItems }, id, options),
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
     layoutIssues: layoutReport,
     project: (view: CameraView, point: number[]) => cameraQuery(view, { project: point }),
-    unproject: (view: CameraView, pixel: number[], depth: number) => cameraQuery(view, { pixel, depth }),
-    pick: (view: CameraView, pixel: number[]) => cameraQuery(view, { pixel }),
-    scene3d: (comp: string) => rpc('spatial_query', [json({ in: comp, scene3d: true })]),
+    ...spatial,
+    lookAt,
+    visibility: (view: CameraView, target: string, options?: VisibilityOptions) => meshVisibility(spatial, view, target, options),
     raycast: (comp: string, origin: number[], direction: number[]) => rpc('spatial_query', [json({ in: comp, scene3d: true, ray: { origin, direction } })]),
     index, get, query, humanDelta,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
@@ -1087,9 +1094,12 @@ export function makeCodeTools(host: CodeHost) {
     log: (...a: unknown[]) => { logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
     undo: () => host.undo(),
     /** A content picture of a composition (attached like a preview's), its id and how its
-     *  pixels map to the composition: pass `frame` to fromPixel / toPixel. */
-    async capture(source: string) {
-      const { node, frame, ...image } = await host.picture(String(source));
+     *  pixels map to the composition: pass `frame` to fromPixel / toPixel. `options`
+     *  crop a 2D one to a region or a panel's view (capture-frame.ts `CaptureOptions`). */
+    async capture(source: string, options: CaptureOptions = {}) {
+      const unknown = Object.keys(options ?? {}).filter((k) => !['region', 'density', 'panel'].includes(k));
+      if (unknown.length) throw new Error(`capture: unknown option ${unknown.join(', ')}; expected region, density or panel`);
+      const { node, frame, ...image } = await host.picture(String(source), options ?? {});
       images.push(image);
       return { node, frame, image };
     },
@@ -1114,7 +1124,7 @@ export function makeCodeTools(host: CodeHost) {
 
   /** A content picture of a 2D or 3D composition (by name or `#id`, with any 3D
    *  embeds drawn) or of a 3D composition through a camera node (`#id`). */
-  const capture = (source: string) => host.picture(source);
+  const capture = (source: string, options?: CaptureOptions) => host.picture(source, options);
 
   return { index, run, capture, humanDelta, mark, get, query, sceneItems, tree, find, library };
 }

@@ -12,6 +12,19 @@
 
 export type Box = [number, number, number, number];
 
+/** What a 2D capture frames (capture.rs `Crop`); a 3D capture takes none of these.
+ *  Without region or panel it frames the content, padded 16 px. Any picture over
+ *  1568 px a side is refused, except a default density, which shrinks to fit. */
+export interface CaptureOptions {
+  /** A fixed region, composition px: [x0, y0, x1, y1], finite, x0 < x1, y0 < y1. */
+  region?: Box;
+  /** PNG px per composition px, > 0. Default 1 (a region or content, shrunk to fit)
+   *  or the panel's window px per composition px (one PNG px per screen px). */
+  density?: number;
+  /** A workspace panel showing this composition in 2D: frame what it shows now. Not with region. */
+  panel?: string;
+}
+
 /** A 2D capture: pixel ↔ composition px. */
 export interface CaptureFrame2d {
   dims: '2d';
@@ -20,16 +33,19 @@ export interface CaptureFrame2d {
   pixel: 'corner';
   /** The PNG's width and height, px. */
   size: [number, number];
-  /** PNG px per composition px: 1, or less when the content is shrunk to fit 1568 px. */
+  /** PNG px per composition px: as requested, else 1 or less to fit 1568 px. */
   density: number;
   /** The composition point at pixel [0, 0], the PNG's top-left corner. */
   origin: [number, number];
   /** What the whole PNG covers, composition px: origin + size / density. */
   bounds: Box;
-  /** The content padded by 16 px: what it is framed on (bounds is this, rounded up to whole pixels). */
+  /** What it is framed on: the requested region (a panel's visible one), else the
+   *  content padded by 16 px. bounds is this, rounded up to whole pixels. */
   region: Box;
-  /** The painted content's bounds, composition px; null when nothing paints. */
+  /** The painted content's bounds, composition px, inside the region or not; null when nothing paints. */
   content: Box | null;
+  /** The panel whose visible region was framed, when one was asked for. */
+  panel?: string;
 }
 
 /** A 3D capture: its size and camera. Its pixels are rays, not composition points. */

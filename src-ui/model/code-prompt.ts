@@ -22,6 +22,8 @@ declare const iron: {
   explain(id: string, options?: { maxBindings?: number; maxInputs?: number; maxValue?: number }): Promise<Explanation>; // where a picked mesh/scene item/node comes from and what to edit
   layoutIssues(): Promise<Record<string, unknown> | null>;
   scene3d(comp: string): Promise<MeshInfo[]>; // evaluated meshes, not camera visibility
+  lookAt(position: Vec3, target: Vec3, up?: Vec3): Vec3; // XYZ radians for tx.camera's rotation; default +Y up, camera faces -Z
+  visibility(view: CameraView, target: string, options?: { grid?: number; near?: number }): Promise<Visibility>; // mesh id; geometric samples, NOT raster visibility. grid 1..8 per axis (4 default), near 0.1. Confirm with capture, especially for transparent or thin meshes.
   project(view: CameraView, point: Vec3): Promise<Vec3>; // [x,y,positive axial depth], top-left origin
   unproject(view: CameraView, pixel: [number, number], depth: number): Promise<Vec3>;
   pick(view: CameraView, pixel: [number, number]): Promise<MeshHit[]>; // geometric hits, not raster visibility
@@ -44,8 +46,11 @@ declare const iron: {
   atPoint(comp: string, point: [number, number]): Promise<{ id: string; bounds: [number, number, number, number] }[]>; // items whose bounds hold a composition point
   /** A content picture of a 2D or 3D composition or camera (name or id), attached to this run's result
    *  like a preview's, with frame: how its pixels map to the composition. Pixel → source:
-   *  const { frame } = await iron.capture('main'); await iron.atPoint(frame.composition, iron.fromPixel(frame, [x + 0.5, y + 0.5])) */
-  capture(source: string): Promise<{ node?: string; frame?: CaptureFrame; image: { name: string; mediaType: string; data: string } }>;
+   *  const { frame } = await iron.capture('main'); await iron.atPoint(frame.composition, iron.fromPixel(frame, [x + 0.5, y + 0.5]))
+   *  2D only, to look closer: { region: [x0, y0, x1, y1] } crops exactly that (composition px), { panel: 'viewer' }
+   *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
+   *  No overlays either way. Over 1568 px a side, or a bad region, is refused: crop smaller or lower density. */
+  capture(source: string, options?: { region?: [number, number, number, number]; density?: number; panel?: string }): Promise<{ node?: string; frame?: CaptureFrame; image: { name: string; mediaType: string; data: string } }>;
   fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
   toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
   bounds(ids: string[]): Promise<Record<string, [number, number, number, number] | null>>;   // composition px
@@ -59,13 +64,23 @@ type Vec3 = [number, number, number];
  *  2D: composition point = origin + pixel / density (exact: the transform the picture was drawn with).
  *  3D: size and camera only; its pixels are rays (iron.pick), not composition points. */
 type CaptureFrame =
-  | { dims: '2d'; composition: string; pixel: 'corner'; size: [number, number]; density: number; // PNG px per composition px (≤ 1)
+  | { dims: '2d'; composition: string; pixel: 'corner'; size: [number, number]; density: number; // PNG px per composition px
       origin: [number, number]; bounds: [number, number, number, number]; region: [number, number, number, number]; // bounds: what the whole PNG covers
-      content: [number, number, number, number] | null }   // painted content's bounds, composition px; region is it padded 16 px
+      content: [number, number, number, number] | null;   // painted content's bounds, composition px; region: as asked, else content padded 16 px
+      panel?: string }
   | { dims: '3d'; composition: string; pixel: 'corner'; size: [number, number]; camera: string | null };
 interface CameraView { comp: string; camera: string; viewport: [number, number] } // authored camera id, viewport width and height in CSS px
 interface MeshInfo { id: string; parent: string | null; asset: string; world: number[]; min: Vec3; max: Vec3 } // world: X,Y,Z axes then translation; world-space box
 interface MeshHit extends MeshInfo { distance: number; point: Vec3; triangle: number }
+interface Visibility {
+  target: string; evidence: 'geometric-samples'; near: number;
+  status: 'outside-frame' | 'no-sample-hits' | 'occluded' | 'nearest'; reason?: 'behind-near-plane' | 'off-screen';
+  screen: [number, number, number, number] | null; inFrame: [number, number, number, number] | null;
+  nearClipped: boolean; depth: [number, number] | null;
+  counts: { samples: number; nearest: number; occluded: number; miss: number };
+  occluders: { id: string; samples: number }[];
+  samples: { pixel: [number, number]; hit: 'nearest' | 'occluded' | 'miss'; depth?: number; by?: string[]; tied?: string[] }[];
+}
 interface Explanation { // kind scene-item: owner is the code model, item.key its stable key; edit the model, not the derived copy
   id: string; kind: 'scene-item' | 'code-model' | 'part' | 'node' | 'missing'; owner: { id: string; type: string; name: string; def?: string } | null;
   item?: { id: string; group: string; key: string; kind?: string; present: boolean }; model?: { id: string; status?: unknown; sourceLines: number; keyLines: { line: number; text: string }[] };

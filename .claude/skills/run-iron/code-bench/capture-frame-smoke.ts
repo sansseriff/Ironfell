@@ -47,7 +47,18 @@ for (const dpr of [1, 2]) {
       assert.ok(picked.returned.ids.includes(fixture.rect), JSON.stringify(picked.returned));
       const [backX, backY] = picked.returned.back;
       assert.ok(Math.hypot(backX - left - 4.5, backY - top - 4.5) < 1e-6);
+      const crop = await run(`return (await iron.capture('${fixture.page}', { region:[-83,31,17,81], density:2 })).frame;`);
+      assert.deepEqual(crop.returned.origin, [-83,31]);
+      assert.deepEqual(crop.returned.size, [200,100]);
+      const image = decodePng(Buffer.from(crop.images[0].data, 'base64'));
+      const offset = (21 * image.w + 21) * image.bpp;
+      assert.ok(image.data[offset] > 200 && image.data[offset + 1] < 50);
     }
+    const camera = await host.eval('return await __iron.call("view_camera", ["viewer"])') as any;
+    const panel = await run(`return (await iron.capture('${camera.composition}', { panel:"viewer" })).frame;`);
+    const [left, top, right, bottom] = panel.returned.region;
+    assert.ok(Math.hypot((left + right) / 2 - camera.x, (top + bottom) / 2 - camera.y) <= 1);
+    assert.equal(panel.returned.density, Math.min(camera.zoom * dpr, 1568 / Math.max(right - left, bottom - top)));
     assert.deepEqual(host.errors, []);
   } finally {
     await host.close();

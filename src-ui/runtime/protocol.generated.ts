@@ -51,7 +51,7 @@ export type DocumentCommand =
   | { op: 'demo' }
   | { op: 'showcase' }
   | { op: 'contexts' }
-  | { op: 'picture'; source: string }
+  | { op: 'picture'; source: string; region: (number)[] | null; density: number | null; panel: string | null }
   | { op: 'picture_poll'; ticket: number; cancel: boolean }
   | { op: 'edit_plan'; xml: string }
   | { op: 'edit_math_sources'; xml: string }
@@ -166,7 +166,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'demo': return { fn: command.op, args: [] };
     case 'showcase': return { fn: command.op, args: [] };
     case 'contexts': return { fn: command.op, args: [] };
-    case 'picture': return { fn: command.op, args: [command.source] };
+    case 'picture': return { fn: command.op, args: [command.source, command.region, command.density, command.panel] };
     case 'picture_poll': return { fn: command.op, args: [command.ticket, command.cancel] };
     case 'edit_plan': return { fn: command.op, args: [command.xml] };
     case 'edit_math_sources': return { fn: command.op, args: [command.xml] };

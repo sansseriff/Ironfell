@@ -61,9 +61,11 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
 
 ## Checkpoint and next action
 
-**Next action: M2 visual feedback.** Run the A fixture. Expose arbitrary capture regions
-and distinguish occluded objects from bounds hits. Keep M1 release verification
-open until a matched editor/server deploy. No paid trials without confirmation.
+**Next action: M2 visual feedback.** Validate the A grading controls, then run
+a fresh-agent optical trial. Andrew approved trials under 40 minutes each;
+cap at 35 minutes. Distinguish geometric samples from actual raster visibility.
+Next: view/time comparisons and blank-render diagnostics. M1 matched dev
+release remains open; do not merge without permission.
 
 - `07b4df67`: model isolation, preview settlement, startup theme guard, image
   import and reversible crop. WebGL2 pixels, undo, redo and reload passed.
@@ -148,12 +150,12 @@ The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 | 1.6 | P | Fresh-agent benchmark: run A, not merely the scripted fixture. |
 | 2.1 | W | Evaluated scene inspection. |
 | 2.2 | W | Stable generated-object queries and keys. |
-| 2.3 | P | Geometric picks exist; map actual screenshot pixels and visibility to source. |
-| 2.4 | P | Authored camera and presets; need look-at, viewport control and animation evidence. |
-| 2.5 | P | Fixed captures; need arbitrary framing, size and time. |
+| 2.3 | P | Pixel ↔ composition, bounds, 3D picks and generated-source trace verified. Raster identity remains. |
+| 2.4 | P | Authored cameras, look-at, presets and 2D viewport control. Verify animated cameras. |
+| 2.5 | P | 2D panel and arbitrary region/density captures verified. 3D sizing and time still fixed. |
 | 2.6 | W | Spatial queries, bounds and rays. |
 | 2.7 | W | Screen/world and text measurements; strengthen round-trip tests. |
-| 2.8 | P | 2D layout checks; diagnose blank renders, clipping and 3D occlusion. |
+| 2.8 | P | Layout checks, near-clipped screen bounds and sampled 3D occluders verified. Blank renders and actual raster coverage remain. |
 | 2.9 | W | Disposable previews; verify clock advancement and alternative comparisons. |
 | 3.1 | W | Indexed meshes, normals and vertex colors. |
 | 3.2 | P | Authored transforms; nested generated scenes and component placement remain. |

@@ -70,7 +70,43 @@ describe('capture frames', () => {
       return JSON.stringify((command as { cancel?: boolean }).cancel ? { ok: false } : { ok: true, node: '#5', frame, image: { name: '#5 composition', mediaType: 'image/png', data: PNG } });
     }, 'main');
     expect(picture).toEqual({ name: '#5 composition', mediaType: 'image/png', data: PNG, node: '#5', frame });
+    expect(commands[0]).toEqual({ op: 'picture', source: 'main', region: null, density: null, panel: null });
     expect(commands.at(-1)).toEqual({ op: 'picture_poll', ticket: 9, cancel: true });
+  });
+
+  test('capturePicture sends a region, density or panel, and surfaces the engine refusing one', async () => {
+    const commands: any[] = [];
+    const engine = async (command: any) => {
+      commands.push(command);
+      if (command.op === 'picture') return JSON.stringify(command.density > 10 ? { ok: false, error: 'the picture would be 2000×200 px, over 1568 px a side' } : { ok: true, ticket: 3 });
+      return JSON.stringify({ ok: true, node: '#5', frame: frameFor([0, 0, 10, 10]), image: { name: 'p', mediaType: 'image/png', data: PNG } });
+    };
+    await capturePicture(engine, 'main', undefined, { region: [10, 20, 110, 70], density: 2 });
+    await capturePicture(engine, '#5', undefined, { panel: 'viewer' });
+    expect(commands.filter(c => c.op === 'picture')).toEqual([
+      { op: 'picture', source: 'main', region: [10, 20, 110, 70], density: 2, panel: null },
+      { op: 'picture', source: '#5', region: null, density: null, panel: 'viewer' },
+    ]);
+    await expect(capturePicture(engine, 'main', undefined, { region: [0, 0, 100, 10], density: 20 })).rejects.toThrow('over 1568 px');
+  });
+
+  test('iron.capture passes crop options through and refuses unknown ones', async () => {
+    const asked: unknown[] = [];
+    const host: CodeHost = {
+      call: async (fn) => { throw new Error(`unexpected rpc ${fn}`); },
+      subscribe: () => () => {},
+      picture: async (_source, options) => { asked.push(options); return { name: 'p', mediaType: 'image/png', data: PNG, node: '#5', frame: frameFor([0, 0, 10, 10]) }; },
+      preview: async () => { throw new Error('unused'); },
+      selection: () => [],
+      undo: () => {},
+    };
+    const tools = makeCodeTools(host);
+    const ok = await tools.run(`await iron.capture('main'); await iron.capture('main', { region: [0, 0, 50, 40], density: 3 }); await iron.capture('main', { panel: 'viewer' });`);
+    expect(ok.ok).toBe(true);
+    expect(asked).toEqual([{}, { region: [0, 0, 50, 40], density: 3 }, { panel: 'viewer' }]);
+    const typo = await tools.run(`await iron.capture('main', { regoin: [0, 0, 1, 1] })`);
+    expect(typo).toMatchObject({ ok: false, error: 'Error: capture: unknown option regoin; expected region, density or panel' });
+    expect(asked.length).toBe(3);
   });
 
   test('pixel ↔ composition round-trips at 1:1 and shrunk, at any offset', () => {

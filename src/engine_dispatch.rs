@@ -62,7 +62,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "demo" => { arity(args,0)?; crate::engine_api::document_demo(app) },
         "showcase" => { arity(args,0)?; crate::engine_api::document_showcase(app) },
         "contexts" => { arity(args,0)?; crate::engine_api::document_contexts(app) },
-        "picture" => { arity(args,1)?; crate::engine_api::document_picture(app,argument::<String>(args,0)?) },
+        "picture" => { arity(args,4)?; crate::engine_api::document_picture(app,argument::<String>(args,0)?,argument::<Option<Vec<f64>>>(args,1)?,argument::<Option<f64>>(args,2)?,argument::<Option<String>>(args,3)?) },
         "picture_poll" => { arity(args,2)?; crate::engine_api::document_picture_poll(app,argument::<u64>(args,0)?,argument::<bool>(args,1)?) },
         "edit_plan" => { arity(args,1)?; crate::engine_api::document_edit_plan(app,argument::<String>(args,0)?) },
         "edit_math_sources" => { arity(args,1)?; crate::engine_api::document_edit_math_sources(app,argument::<String>(args,0)?) },

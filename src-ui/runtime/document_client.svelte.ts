@@ -277,7 +277,7 @@ export class DocumentClient {
       code: makeCodeTools({
         call: (fn, args) => this.call(fn, args),
         subscribe: (command, value) => this.subscribe(command, value),
-        picture: source => this.capturePicture(source),
+        picture: (source, options) => this.capturePicture(source, undefined, options),
         preview: request => this.preview(request),
         selection: () => [...this.selection],
         undo: () => this.undo(),
@@ -518,9 +518,9 @@ export class DocumentClient {
     return r;
   }
 
-  async capturePicture(source: string, signal?: AbortSignal) {
+  async capturePicture(source: string, signal?: AbortSignal, options?: import('../model/capture-frame').CaptureOptions) {
     const { capturePicture } = await import('../model/api');
-    return capturePicture(command => this.request('documentCall', documentArguments(command)), source, signal);
+    return capturePicture(command => this.request('documentCall', documentArguments(command)), source, signal, options);
   }
 
   /** `tx.preview`: the intents applied to a read-only copy of this document in a

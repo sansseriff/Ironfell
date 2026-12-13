@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| Integration review | 2026-12-13 · [Decisions and open work](notes/integration-audit.md). Shared picking and mesh validation, capture types and UI subscriptions. WebGL2 smokes passed. WebGPU compiled. |
 | Presence protocol | [Scopes §10.7](specs/scopes.md#107-shared-presence-protocol-and-recovery-2026-12-13) · Shared validation and typed peer events. Sync and local relay suites passed. |
 | SDK reads | 2026-12-13 · The SDK uses the editor’s document view and version guard. Scene ownership and model inputs come from resolved expressions. Live inspection passed. |
 | Sleeping and presence | [M1](bitter-lesson/mission.md): remote selections use cached visible composition bounds without pulling hidden owners. WebGL2 isolation regression passed. |
@@ -115,7 +116,7 @@ flowchart TD
 | Capture coordinates | [M2](bitter-lesson/mission.md): capture regions, density, 2D viewport, PNG ↔ document mapping and bounds verified at 1×/2×. Look-at and geometric occluders verified against an opaque WebGL2 render. Not raster picking. |
 | View control | 2026-12-13 · Peer cursors and selection share engine chrome. Following uses engine navigation. 1×/2× presence, Escape and departure passed. |
 | AI/3D rework | [Standing mission, scorecard and next action](bitter-lesson/mission.md). M1 verified locally. Next: visual feedback and unfamiliar-agent evidence. |
-| 3D image planes | 2026-12-12: toolbar import, inspector crop and reset. WebGL2 verifies pixels, undo/redo and reload. [Original goals audit](bitter-lesson/plan-2.md#original-12-audit-2026-12-12): 14 working, 19 partial, 4 outstanding. Keep tx authoring after E3. |
+| 3D image planes | 2026-12-13 · Schema 26, verified PNG assets, reversible engine handles and inspector reset. WebGL2 verifies pixels, undo/redo and reload. [Original goals audit](bitter-lesson/plan-2.md#original-12-audit-2026-12-12): 14 working, 19 partial, 4 outstanding. Keep tx authoring after E3. |
 | Worker theme startup | 2026-12-12: [Runtime checkpoint](bitter-lesson/plan-2.md#agent-authoring-checkpoint). Send theme only to prepared sessions. Verified cold start and live appearance changes; reported freeze not reproduced. |
 | Multiplayer | 2026-12-13 · [Shared scope cache](specs/scopes.md#107-shared-presence-protocol-and-recovery-2026-12-13), automatic reconnect and guarded publish. Live concurrent edits, lost acknowledgements and automatic reload passed locally. |
 | Model runtime isolation | 2026-12-12: [Plan 2](bitter-lesson/plan-2.md) resets workers across loads, waits for runtime kernels in previews and excludes browser engines from native UI builds. |

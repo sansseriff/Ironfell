@@ -9,6 +9,7 @@ finishes, or is superseded.
    every continuation. Owns the original 37 goals, evidence gates and execution
    order for the AI/3D rework, ahead of older handoff queues. Roadmap Status
    remains authoritative for what shipped.
+   See the [December integration review](notes/integration-audit.md) for architecture decisions and open follow-ups.
 1. **[`roadmap.md`](roadmap.md)**: the stage map (A–I) and its **Status** table, the one
    place that records what is done.
 2. **The handoff for your track**, the one place that says what to do next and in

@@ -5,6 +5,16 @@
 the goals, evidence, remaining work and order for the rework. [Plan 2](plan-2.md)
 and [scopes §10.6](../specs/scopes.md#106-live-rooms-integration-order) give implementation detail.
 
+## Integration checkpoint, 2026-12-13
+
+The [integration register](../notes/integration-audit.md) governs cleanup.
+Shared inspection, geometric visibility, asset-backed planes and reversible
+crop replace parallel implementations. A fresh browser opened a shared URL
+and recovered the same edit as the reloaded writer. WebGL2 checks cover
+rendered pixels. WebGPU compilation does not establish pixel parity.
+The optical trial establishes a correct edit and responsive diagram.
+It does not establish that the agent needed vision to diagnose the error.
+
 ## Why we are doing this
 
 The original question was how Iron stays useful as AI gets extremely capable.

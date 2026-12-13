@@ -245,6 +245,7 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
         return Err("document replaced".into());
     }
     if store.active_gesture().is_some() {
+        world.resource_mut::<crate::document_bridge::ui::UiChanges>().waiting = true;
         return Ok(r#"{"deferred":true}"#.into());
     }
     let mut room = world.remove_resource::<LiveRoom>().unwrap();
@@ -357,6 +358,7 @@ pub fn scope_log(app: &mut WorkerApp, since: u64) -> Result<String, String> {
         .get_resource::<crate::document_bridge::PendingLoad>()
         .is_some_and(|l| l.0.is_some())
     {
+        app.world_mut().resource_mut::<crate::document_bridge::ui::UiChanges>().waiting = true;
         return Ok(serde_json::json!({"pending": true}).to_string());
     }
     let store = &world

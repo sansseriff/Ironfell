@@ -13,6 +13,7 @@ pub(crate) struct UiInterests {
 
 #[derive(Resource, Default)]
 pub(crate) struct UiChanges {
+    pub(crate) waiting: bool,
     nodes: BTreeSet<NodeId>,
     structure: bool,
     compositions: bool,
@@ -33,6 +34,10 @@ pub(super) fn publish(
     store: Res<DocumentStore>, geometry: Res<GeometryRevision>, origin: Res<DocumentOrigin>,
     mut changes: ResMut<UiChanges>, interests: Res<UiInterests>, events: Res<crate::host_events::HostEvents>,
 ) {
+    if changes.waiting && store.0.active_gesture().is_none() {
+        changes.waiting = false;
+        events.push(crate::host_events::EngineEvent::ScopeReady);
+    }
     let version = store.0.authored().version().0 as u32;
     let session = store.0.session_version();
     let undo = store.0.history().can_undo();

@@ -202,7 +202,10 @@ interface Tx {
    *  and a picture of a 2D or 3D composition or camera (id, name, or a Ref this tx makes). The document, the person's undo
    *  and this tx are unchanged: commit it (with version to reject intervening edits) or change it and preview again.
    *  iron_run attaches the image. Width and height set the 2D layout report viewport, not the PNG dimensions. */
-  preview(o: { composition: NodeRef; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; image?: { name: string; mediaType: string; data: string }; frame?: CaptureFrame; errors?: string[]; layout?: unknown }>;
+  preview(o: { composition: NodeRef; width?: number; height?: number }): Promise<PreviewShot & { version?: number }>;
+  // 1–8 ordered compositions or cameras, including refs made in this transaction. One isolated copy.
+  // Region and density are 2D only. Successful images survive individual failures. Running clocks may advance.
+  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[] }>;
   /** Applies everything atomically. Code models touched are run once and reported (status, error, sceneItems, dataKeys).
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
    *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */

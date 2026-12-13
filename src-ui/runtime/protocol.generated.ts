@@ -268,6 +268,7 @@ export type EngineEvent =
   | { ty: 'hover'; list: (string)[] }
   | { ty: 'selection'; list: (string)[] }
   | { ty: 'documentChanged'; version: number }
+  | { ty: 'scopeReady' }
   | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
   | { ty: 'cursor'; cursor: string }
   | { ty: 'tool'; tool: string }

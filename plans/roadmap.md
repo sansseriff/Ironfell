@@ -108,6 +108,7 @@ flowchart TD
 |---|---|
 | Sleeping and presence | [M1](bitter-lesson/mission.md): remote selections use cached visible composition bounds without pulling hidden owners. WebGL2 isolation regression passed. |
 | Unfamiliar optical project | [A checkpoint](bitter-lesson/mission.md#checkpoint-and-next-action) · 9/9 controls and 11/11 preservation checks on first independent edit. Both visual probes moved. Diagnosis relied on data. Further trials paused for integration. |
+| Preview isolation | Single and batch captures share a worker per request, engine readiness events, PendingRequests and one transaction application. Browser checks cover opposing cameras, failed shots and live isolation. |
 | Capture measurements | Renderer counts transparent and differing pixels while encoding. Actual PNG bounds checked at both densities and DPRs. A uniform picture alone cannot diagnose its cause. |
 | Capture coordinates | [M2](bitter-lesson/mission.md): capture regions, density, 2D viewport, PNG ↔ document mapping and bounds verified at 1×/2×. Look-at and geometric occluders verified against an opaque WebGL2 render. Not raster picking. |
 | View control | [M1 / 2.4](bitter-lesson/mission.md): session-only 2D centre and zoom read/write, guarded against panel replacement. Verified at 1× and 2×. |

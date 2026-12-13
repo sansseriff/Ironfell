@@ -524,13 +524,19 @@ export class DocumentClient {
   }
 
   /** `tx.preview`: the intents applied to a read-only copy of this document in a
-   *  throwaway engine, and a picture of one composition (runtime/preview.ts). */
-  async preview(request: import('./preview').PreviewRequest): Promise<import('./preview').PreviewAnswer> {
+   *  throwaway engine, and pictures of one or more compositions (runtime/preview.ts). */
+  async preview(request: import('./preview').PreviewRequest): Promise<import('./preview').PreviewAnswer>;
+  async preview(request: import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewBatchAnswer>;
+  async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer>;
+  async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer> {
     if (import.meta.env.MODE !== 'native' && !isNativeHost()) {
       const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
       return runPreview(() => this.save(), await chooseBackend(), request);
     }
-    return { ok: false, version: this.version, errors: [{ message: 'preview needs the browser engine' }] };
+    const errors = [{ message: 'preview needs the browser engine' }];
+    return 'shots' in request && request.shots !== undefined
+      ? { ok: false, version: this.version, shots: [], errors }
+      : { ok: false, version: this.version, errors };
   }
 
   /** Import SVG text as a paste: under the pointer or at the view's centre,

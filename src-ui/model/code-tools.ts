@@ -20,7 +20,7 @@ import { meshVisibility, type VisibilityIO, type VisibilityOptions } from './vis
 import { outline, type OutlineOptions } from './outline';
 import { explain, type ExplainOptions } from './explain';
 import type { DocumentCommand } from '../runtime/protocol.generated';
-import type { PreviewAnswer, PreviewRequest } from '../runtime/preview';
+import type { PreviewAnswer, PreviewRequest, PreviewBatchRequest, PreviewBatchAnswer } from '../runtime/preview';
 
 export interface CodeHost {
   /** A document RPC by name, answering JSON. */
@@ -30,7 +30,7 @@ export interface CodeHost {
   /** A content picture of a composition, its id and its pixel mapping (model/capture-frame.ts). */
   picture(source: string, options?: CaptureOptions): Promise<Picture>;
   /** Intents applied to a throwaway copy of the document, and a picture (runtime/preview.ts). */
-  preview(request: PreviewRequest): Promise<PreviewAnswer>;
+  preview(request: PreviewRequest | PreviewBatchRequest): Promise<PreviewAnswer | PreviewBatchAnswer>;
   selection(): string[];
   undo(): void;
 }
@@ -971,14 +971,20 @@ export function makeCodeTools(host: CodeHost) {
       const say = (m: string) => m.replace(/\$n(\d+)/g, 'the node made by call #$1');
       return [...new Set(errors.map((e) => say(e.op === null || e.op === undefined ? e.message : `${this.calls[e.op] ?? `intent ${e.op}`}: ${e.message}`)))];
     }
-    /** This transaction applied to a throwaway copy of the document, and a picture of one 2D
-     *  composition. The live document, its undo and this transaction (refs, intents) stay as they are. */
-    async preview(o: { composition: NodeRef; width?: number; height?: number }) {
-      if (!o?.composition) throw new Error('preview: pass { composition }, a composition id, name or Ref');
-      const r = await host.preview({ intents: JSON.stringify(this.intents), composition: o.composition.toString(), width: o.width, height: o.height });
-      if (!r.ok) return { ok: false, version: r.version, errors: this.say(r.errors ?? [{ message: 'preview failed' }]) };
-      if (r.image) images.push(r.image);
-      return { ok: true, version: r.version, image: r.image, ...(r.frame ? { frame: r.frame } : {}), ...(r.layout ? { layout: r.layout } : {}) };
+    /** Apply once in a throwaway worker. Preview aliases never bind live refs. */
+    async preview(o: { composition?: NodeRef; shots?: ({ source: NodeRef } & Pick<CaptureOptions, 'region' | 'density'>)[]; width?: number; height?: number }) {
+      if (!!o?.composition === (o?.shots !== undefined)) throw new Error('preview: pass { composition } or { shots }');
+      const common = { intents: JSON.stringify(this.intents), width: o.width, height: o.height };
+      const r = await host.preview(o.composition
+        ? { ...common, composition: String(o.composition) }
+        : { ...common, shots: o.shots!.map(s => ({ ...s, source: String(s.source) })) });
+      const attach = (shot: Omit<PreviewAnswer, 'shots' | 'version'>) => {
+        if (!shot.ok) return { ok: false, errors: this.say(shot.errors ?? [{ message: 'preview failed' }]) };
+        if (shot.image) images.push(shot.image);
+        return shot;
+      };
+      if ('shots' in r) return { ok: r.ok, version: r.version, shots: r.shots.map(attach), ...(r.errors ? { errors: this.say(r.errors) } : {}) };
+      return { ...attach(r), version: r.version };
     }
     async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };

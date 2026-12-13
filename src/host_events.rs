@@ -10,6 +10,8 @@ pub enum EngineEvent {
     Hover { list: Vec<String> },
     Selection { list: Vec<String> },
     DocumentChanged { version: u32 },
+    /// A waiting scope installation or deferred exchange can continue.
+    ScopeReady,
     /// UI read invalidation, coalesced at the end of a frame.
     #[serde(rename_all = "camelCase")]
     StateChanged { version: u32, session_version: u64, resolved_version: u64, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, reset: bool, can_undo: bool, can_redo: bool },

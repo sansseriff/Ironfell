@@ -202,10 +202,10 @@ interface Tx {
   // 1–8 ordered compositions or cameras, including refs made in this transaction. One isolated copy.
   // Region and density are 2D only. Successful images survive individual failures. Running clocks may advance.
   preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[] }>;
-  /** Applies everything atomically. Code models touched are run once and reported (status, error, sceneItems, dataKeys).
+  /** Applies everything atomically. Waits for affected models. If timedOut, the edit succeeded but results may still be pending. Do not repeat the edit.
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
    *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
-  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; errors?: string[]; codeModels?: { id: string; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; errors?: string[]; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;

@@ -67,6 +67,28 @@ try {
   assert.deepEqual(result.returned.bounds[0].max, [3,2,0]);
   assert.equal(result.returned.triangle[0]?.distance, 6);
   console.log('PASS: plan, camera, outline, generated mesh, raycast, explain, param edit, stale guard and indexed triangle');
+  const chain = `
+    const page = (await iron.index()).compositions.find(c => c.name === 'main').id;
+    const tx = await iron.tx();
+    const slider = tx.place('std:slider', page, { name: 'gain', inputs: { level: 2, min: 0, max: 10, unit: 1 } });
+    const first = tx.createCodeModel(page, { name: 'first', inputs: { x: slider.out('value') },
+      source: 'function run(i) { return { data: { n: i.x * 2 }, scene: [] } }' });
+    const second = tx.createCodeModel(page, { name: 'second', inputs: { first },
+      source: 'function run(i) { return { data: { n: i.first.n + 1 }, scene: [] } }' });
+    const setup = await tx.commit('chain');
+    if (!setup.ok || setup.timedOut) throw Error(JSON.stringify(setup));
+    const update = await iron.tx();
+    update.setParam(slider.id, 7);
+    const result = await update.commit('gain');
+    return { result, ids: [first.id, second.id], data: (await iron.get(second.id)).data };
+  `;
+  const check = await host.eval(`return await __iron.code.run(${JSON.stringify(chain)})`) as any;
+  assert.ok(check.ok, JSON.stringify(check));
+  const reply = check.returned;
+  assert.equal(reply.result.timedOut, false, JSON.stringify(reply));
+  for (const id of reply.ids) assert.ok(reply.result.codeModels.some((m: any) => m.id === id), JSON.stringify(reply));
+  assert.equal(reply.data?.n, 15, JSON.stringify(reply));
+  console.log('PASS: placed slider commit waits for both external models');
 } finally {
   await host.browser.close();
 }

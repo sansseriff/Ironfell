@@ -177,3 +177,20 @@ passed 854, native engine 68 and frontend 276.
   during a pointer drag. The SDK edit survived release with one version
   increment. Separate document tests cover peer replay and rollback.
   The WebGL2 editor smoke, 279 frontend tests and document/sync suites passed.
+
+### Phase 4 · 2026-12-13 · affected models and deadlines
+
+- The engine reads committed slots, creations and solver writes through
+  the document change tracker. Placed controls reach their own kernels
+  and external readers. Each graph cell is visited at most once, with
+  no silent cutoff at 10,000. The SDK no longer tracks candidate models.
+- A successful commit reports timedOut separately and keeps busy and
+  published evidence. Both immediate and timed-out subscriptions close.
+- The browser inspection smoke reads 15 immediately after setting a
+  placed slider to 7 through two external models (double, then add one).
+  The editor smoke passed. Document and sync passed 857 tests with 12
+  ignored. All 281 frontend tests passed. Type checks reported zero
+  errors and 11 warnings.
+- Still open under §4 are document identity and version checks across
+  asynchronous work, font and asset readiness, worker restart ownership,
+  and idle UI invalidation.

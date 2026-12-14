@@ -259,7 +259,7 @@ impl Changes {
 }
 
 /// Every leaf of a facet a node has.
-fn leaves(id: NodeId, facet: &Facet) -> Vec<Leaf> {
+pub(crate) fn leaves(id: NodeId, facet: &Facet) -> Vec<Leaf> {
     let kind = facet.kind();
     facet.field_names().into_iter().filter_map(|f| LeafPath::new(kind, f).ok().map(|path| Leaf { node: id, path })).collect()
 }

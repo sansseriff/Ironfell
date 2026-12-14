@@ -316,6 +316,30 @@ export function caughtUpRule() {
   return (r: Settled) => { since ??= r.seq; return r.models.every((m) => !m.busy || (m.published ?? 0) > since!); };
 }
 
+/** The write has already succeeded. A deadline must neither imply readiness
+ *  nor invite a retry of the transaction. Keep the last observed busy models. */
+export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: string[], timeoutMs = 10_000) {
+  if (!nodes.length) return { codeModels: [], timedOut: false };
+  const caughtUp = caughtUpRule();
+  let codeModels: Settled['models'] = [];
+  let stop: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timedOut = await new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), timeoutMs);
+      stop = host.subscribe({ op: 'settled', nodes }, (r) => {
+        if (!Array.isArray(r?.models)) return;
+        codeModels = r.models;
+        if (caughtUp(r)) resolve(false);
+      });
+    });
+    return { codeModels, timedOut };
+  } finally {
+    clearTimeout(timer);
+    stop?.();
+  }
+}
+
 export function makeCodeTools(host: CodeHost) {
   let baseline: number | null = null;
   /** Marks reported by an earlier `humanDelta`, by id, until they are deleted (`outstanding`). */
@@ -545,7 +569,6 @@ export function makeCodeTools(host: CodeHost) {
     /** Which call wrote each intent, for errors. */
     private calls: string[] = [];
     private refs: Ref[] = [];
-    private models: NodeRef[] = [];
     private n = 0;
     private call = '';
     private libraryId: string | Ref | null = null;
@@ -681,7 +704,6 @@ export function makeCodeTools(host: CodeHost) {
       if (o.overrides) {
         for (const [part, patch] of Object.entries(o.overrides)) this.override(r, part, patch);
       }
-      this.models.push(r);
       return r as Ref & { out: (name?: string) => Out };
     }
     /** Copy a library or placed component into the document's library under `name` so it can be edited
@@ -697,7 +719,6 @@ export function makeCodeTools(host: CodeHost) {
     override(of: NodeRef, part: string, props: Record<string, unknown>) {
       this.begin(`override ${of} ${JSON.stringify(part)}`);
       this.push({ op: 'override', of: this.id(of), part, props: formulas(cssProps(props, { isUse: true })) });
-      this.models.push(of);
     }
     /** Define a reusable component in the document's library (`BL-20`): typed ports, optional JS kernel,
      *  child parts, and slots. Place with `tx.place(comp, parent, { inputs, overrides })`. */
@@ -858,18 +879,15 @@ export function makeCodeTools(host: CodeHost) {
             'raster.colormap': rf('colormap'), 'raster.palette': rf('palette'), 'raster.lo': rf('lo'), 'raster.hi': rf('hi') } },
         ]);
       }
-      this.models.push(m);
       return m;
     }
     setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }) {
       this.begin(`setCodeModel ${id}`);
       this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs) } : {}) } });
-      this.models.push(id);
     }
     editModel(id: string, old: string, replacement: string) {
       this.begin(`editModel ${id}`);
       this.push({ op: 'editModel', id, old, new: replacement });
-      this.models.push(id);
     }
     setParam(id: NodeRef, value: number | string | boolean) {
       this.begin(`setParam ${id}`);
@@ -985,13 +1003,11 @@ export function makeCodeTools(host: CodeHost) {
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
-      // The models it wrote, and the nodes it set: `settled` reads those as the code models they reach.
-      const written = this.intents.flatMap((i) => (i.op === 'set' && typeof i.id === 'string' ? [i.id] : []));
       this.intents = [];
       this.calls = [];
-      const models = await settle([...new Set([...this.models.map((m) => m.toString()), ...written])].filter((m) => m.startsWith('#')));
+      const readiness = await waitForModels(host, r.models);
       const layout = await layoutReport();
-      return { ok: true, version: r.version, codeModels: models, ...(layout ? { layout } : {}) };
+      return { ok: true, version: r.version, ...readiness, ...(layout ? { layout } : {}) };
     }
   }
 
@@ -1011,25 +1027,6 @@ export function makeCodeTools(host: CodeHost) {
   /** `{ formula }` props (the raw escape hatch) as the intent's `{ bind }`. */
   const formulas = (props: Record<string, unknown>) => Object.fromEntries(Object.entries(props).map(([k, v]) =>
     [k, v instanceof Out ? bind(v.formula) : v instanceof Ref ? (v.id ?? bind(`${v.alias}.node`)) : v && typeof v === 'object' && 'formula' in (v as object) ? bind((v as { formula: string }).formula) : v]));
-
-  /** Wait until the code models `nodes` stand for (`settled`, asked again as their leaves change) have
-   *  caught up (`caughtUpRule`). Then say how each stands. */
-  async function settle(nodes: string[], timeoutMs = 10_000) {
-    if (!nodes.length) return [];
-    const caughtUp = caughtUpRule();
-    const result = await new Promise<Settled>((resolve) => {
-      let last: Settled | null = null;
-      let stop: (() => void) | null = null;
-      const finish = (r: Settled | null) => {
-        clearTimeout(timer);
-        stop?.();
-        if (r) resolve(r); else rpc<Settled>('settled', [nodes]).then(resolve);
-      };
-      const timer = setTimeout(() => finish(last), timeoutMs);
-      stop = host.subscribe({ op: 'settled', nodes }, (r) => { last = r; if (r && !failed(r) && caughtUp(r)) finish(r); });
-    });
-    return result.models.map(({ busy: _, published: __, ...m }) => m);
-  }
 
   /** The node types, library root, and existing definitions' port metadata the transaction needs. */
   async function txMeta() {

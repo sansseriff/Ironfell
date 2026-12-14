@@ -475,3 +475,20 @@ fn a_drag_or_action_on_a_slider_s_value_moves_its_level() {
     store.set_through_handle(shapes[0], x, Value::Number(305.0), "x", Actor::Human, 0).unwrap().unwrap();
     assert_eq!(level_now(&store), Some(Value::Number(305.0)));
 }
+
+#[test]
+fn a_placed_slider_commit_reaches_both_external_models() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="2d"/>
+      <place def="std:slider" id="$sl" in="$c" name="lens" level="300" min="20" max="980" unit="2"/>
+      <code_model in="$c" id="$a" name="first" model="code:js" source="a" debounce="0" input="{= record(q: $sl.value)}"/>
+      <code_model in="$c" id="$b" name="second" model="code:js" source="b" debounce="0" input="{= record(a: get($a, 'data', 0))}"/>
+    </edit>"##).unwrap();
+    let slider = named(&store, "lens");
+    store.advance_queries(0.0);
+    edit(&mut store, &format!(r#"<edit><set id="{slider}" level="400"/></edit>"#)).unwrap();
+    let targets = store.committed_models(store.authored().version());
+    assert!(targets.contains(&named(&store, "first")), "{targets:?}");
+    assert!(targets.contains(&named(&store, "second")), "{targets:?}");
+}

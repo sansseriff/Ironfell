@@ -11,7 +11,7 @@ use crate::op::{Actor, Op};
 use crate::value::Slot;
 use crate::{NodeId, StoreCore, Tree, Version};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most nodes one read returns unless it asks for fewer.
 pub const LIMIT: usize = 500;
@@ -266,30 +266,45 @@ impl StoreCore {
     /// kernels across non-library roots, never definition blueprints, with no
     /// `agent_find` limit).
     pub fn live_code_models(&self) -> Vec<NodeId> {
-        let doc = self.tree();
-        self.owner_index.live_queries.iter().copied()
-            .filter(|&n| {
-                doc.is_live(n)
-                    && !n.is_session()
-                    && !crate::expand::in_repeat_template(doc, n)
-                    && doc.ty_of(n).is_some_and(|t| t.name() == "code_model")
-            })
-            .collect()
+        self.owner_index.live_queries.iter().copied().filter(|&n| self.is_live_code_model(n)).collect()
     }
 
-    /// The code models a write to `nodes` reaches (`Reactive::code_models_reading`)
-    /// that the host runs: ones it has visited, so not a definition's template.
-    pub fn code_models_reading(&self, nodes: &[NodeId]) -> Vec<NodeId> {
+    /// Models to await for a committed SDK edit. Use the same authored and
+    /// solver writes that drive document invalidation, after intent translation.
+    pub fn committed_models(&self, version: Version) -> Vec<NodeId> {
+        let Some(tx) = self.history.log.back().filter(|tx| tx.version == version) else { return vec![] };
+        let mut changes = crate::changes::Changes::default();
+        changes.note(self.tree(), &self.docs.gone, tx.ops.iter().chain(&tx.derived_ops), &tx.inverse);
+        let nodes = changes.created.into_iter().chain(changes.slots.iter().map(|l| l.node)).collect();
+        self.model_targets(nodes, changes.slots, false)
+    }
+
+    /// A placed control can feed an external model as well as its own kernels.
+    fn model_targets(&self, nodes: BTreeSet<NodeId>, mut leaves: BTreeSet<crate::expr::Leaf>, visited_only: bool) -> Vec<NodeId> {
         let doc = self.tree();
-        let mut from = Vec::new();
-        for &node in nodes {
-            for f in doc.facets_of(node) {
-                from.extend(f.field_names().into_iter().filter_map(|field| LeafPath::new(f.kind(), field).ok()).map(|path| crate::expr::Leaf { node, path }));
+        let mut models = BTreeSet::new();
+        for id in nodes {
+            if self.is_live_code_model(id) { models.insert(id); }
+            if doc.ty_of(id).is_some_and(|t| t.name() == "use") {
+                for root in std::iter::once(id).chain(crate::expand::use_entity(doc, id)) {
+                    models.extend(doc.descendants(root).into_iter().filter(|&n| self.is_live_code_model(n)));
+                    for f in doc.facets_of(root) {
+                        leaves.extend(crate::changes::leaves(root, f));
+                    }
+                }
             }
         }
-        self.reactive.code_models_reading(from, 10_000).into_iter()
-            .filter(|&m| self.is_live_code_model(m) && self.queries.published(m).is_some())
-            .collect()
+        models.extend(self.reactive.code_models_reading(leaves).into_iter().filter(|&n| self.is_live_code_model(n) && (!visited_only || self.queries.published(n).is_some())));
+        models.into_iter().collect()
+    }
+
+    /// Explicit node queries cover all the node's leaves. A commit can be
+    /// more selective because it knows which slots were written.
+    pub fn code_models_reading(&self, nodes: &[NodeId]) -> Vec<NodeId> {
+        let doc = self.tree();
+        let leaves = nodes.iter().flat_map(|&id| doc.facets_of(id)
+            .flat_map(move |f| crate::changes::leaves(id, f))).collect();
+        self.model_targets(nodes.iter().copied().collect(), leaves, true)
     }
 
     /// The newest query request made, and the newest that code model `n`

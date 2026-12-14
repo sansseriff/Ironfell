@@ -6,7 +6,7 @@ function harness() {
   const sent: any[] = [];
   const host = {
     call: async (fn: string, args: unknown[]) => fn === 'tx_apply'
-      ? (sent.push(JSON.parse(String(args[0])).intents), { ok: true, version: 2, aliases: { $n1: '#9' } })
+      ? (sent.push(JSON.parse(String(args[0])).intents), { ok: true, version: 2, models: [], aliases: { $n1: '#9' } })
       : { version: 1, nodes: [], truncated: false, total: 0 },
     subscribe: (_: unknown, cb: (v: any) => void) => (cb({ done: true, seq: 1, models: [] }), () => {}),
     picture: async () => { throw new Error('unused'); }, preview: async () => { throw new Error('unused'); }, selection: () => [], undo: () => {},

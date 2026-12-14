@@ -2579,7 +2579,7 @@ pub fn tx_apply(app: &mut WorkerApp, request_json: String) -> String {
     }
     let input = iron_document::TransactionInput { label, actor: iron_document::Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact };
     let result = match store.0.apply(input) {
-        Ok(applied) => serde_json::json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver}),
+        Ok(applied) => serde_json::json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver, "models": store.0.committed_models(applied.version)}),
         Err(errors) => {
             // An op's error, as the intent that wrote it.
             let errors: Vec<serde_json::Value> = errors.iter().map(|e| {
@@ -2639,32 +2639,11 @@ pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
     if !raw_ids.is_empty() {
         store.0.pull_nodes(&raw_ids);
     }
-    let mut ids: Vec<iron_document::NodeId> = Vec::new();
-    if all_live {
-        ids = store.0.live_code_models();
+    let ids = if all_live {
+        store.0.live_code_models()
     } else {
-        // Expand placed component `use` ids to every live derived `code_model` inside their picture or entity (`BL-20`).
-        let doc = store.0.tree();
-        for id in raw_ids {
-            if doc.ty_of(id).is_some_and(|t| t.name() == "use") {
-                for d in doc.descendants(id) {
-                    if store.0.is_live_code_model(d) && !ids.contains(&d) { ids.push(d); }
-                }
-                if let Some(e) = iron_document::expand::use_entity(doc, id) {
-                    for d in doc.descendants(e) {
-                        if store.0.is_live_code_model(d) && !ids.contains(&d) { ids.push(d); }
-                    }
-                }
-            } else {
-                // A live runtime code model (one just made has not run yet, never a definition blueprint),
-                // and the live code models a write to the node reaches.
-                let own = store.0.is_live_code_model(id).then_some(id);
-                for m in own.into_iter().chain(store.0.code_models_reading(&[id])) {
-                    if !ids.contains(&m) { ids.push(m); }
-                }
-            }
-        }
-    }
+        store.0.code_models_reading(&raw_ids)
+    };
     if !ids.is_empty() {
         store.0.pull_nodes(&ids);
     }

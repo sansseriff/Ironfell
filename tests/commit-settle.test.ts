@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { makeCodeTools, type CodeHost } from '../src-ui/model/code-tools';
+import { makeCodeTools, waitForModels, type CodeHost } from '../src-ui/model/code-tools';
 
 type Answer = { done: boolean; seq: number; models: { id: string; status: string; busy: boolean; published: number | null }[] };
 
@@ -8,7 +8,7 @@ function harness(answers: Answer[]) {
   const asked: string[][] = [];
   let shown = 0;
   const host = {
-    call: async (fn: string) => fn === 'tx_apply' ? { ok: true, version: 2, aliases: {} } : { version: 1, nodes: [], truncated: false, total: 0 },
+    call: async (fn: string) => fn === 'tx_apply' ? { ok: true, version: 2, aliases: {}, models: ['#7'] } : { version: 1, nodes: [], truncated: false, total: 0 },
     subscribe: (q: { nodes: string[] }, cb: (v: unknown) => void) => {
       asked.push(q.nodes);
       let live = true;
@@ -27,8 +27,9 @@ describe('tx.commit settles what its writes reach', () => {
     const h = harness([{ done: false, seq: 4, models: [model(true, 3)] }, { done: true, seq: 5, models: [model(false, 5)] }]);
     const r = await h.tools.run(`const tx = await iron.tx(); tx.setParam('#3', 2); return await tx.commit('resize');`);
     expect(r.ok).toBe(true);
-    expect(h.asked).toEqual([['#3']]);
-    expect((r as any).returned.codeModels).toEqual([{ id: '#7', status: 'ready' }]);
+    expect(h.asked).toEqual([['#7']]);
+    expect((r as any).returned.codeModels).toEqual([model(false, 5)]);
+    expect((r as any).returned.timedOut).toBe(false);
     expect(h.shown()).toBe(2);
   });
 
@@ -50,4 +51,25 @@ describe('tx.commit settles what its writes reach', () => {
     expect((r as any).returned.codeModels).toEqual([]);
     expect(h.shown()).toBe(1);
   });
+});
+
+test('a deadline preserves busy evidence and releases the subscription', async () => {
+  let stopped = 0;
+  const pending = model(true, 2);
+  const result = await waitForModels({ subscribe(_, cb) {
+    cb({ done: false, seq: 3, models: [pending] });
+    return () => { stopped++; };
+  } }, ['#7'], 5);
+  expect(result).toEqual({ timedOut: true, codeModels: [pending] });
+  expect(stopped).toBe(1);
+});
+
+test('an immediate answer releases its subscription too', async () => {
+  let stopped = 0;
+  const result = await waitForModels({ subscribe(_, cb) {
+    cb({ done: true, seq: 3, models: [] });
+    return () => { stopped++; };
+  } }, ['#7']);
+  expect(result.timedOut).toBe(false);
+  expect(stopped).toBe(1);
 });

@@ -1488,17 +1488,13 @@ impl Reactive {
 
     /// The code models whose input reads `from`, directly or through
     /// bindings, engine computations and other code models' answers, needed
-    /// or resting (the SDK's `settled`, after a commit's writes). At most
-    /// `limit` cells are visited.
-    pub(crate) fn code_models_reading(&self, from: impl IntoIterator<Item = Leaf>, limit: usize) -> BTreeSet<NodeId> {
+    /// or resting (the SDK's `settled`, after a commit's writes). Each cell is visited once.
+    pub(crate) fn code_models_reading(&self, from: impl IntoIterator<Item = Leaf>) -> BTreeSet<NodeId> {
         let input = |l: &Leaf| l.path.facet == FacetKind::Query && l.path.field == "input";
         let mut seen: BTreeSet<CellId> = from.into_iter().map(CellId::Leaf).collect();
         let mut stack: Vec<CellId> = seen.iter().copied().collect();
         let mut models = BTreeSet::new();
         while let Some(c) = stack.pop() {
-            if seen.len() >= limit {
-                break;
-            }
             let mut next: Vec<CellId> = self.readers_of(c).collect();
             if let CellId::Leaf(l) = c
                 && input(&l)

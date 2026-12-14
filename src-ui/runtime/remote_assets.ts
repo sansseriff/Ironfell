@@ -79,7 +79,10 @@ export class RemoteAssets {
     const key = `${scope}/${hash}`;
     let task = this.inflight.get(key);
     if (!task) {
-      task = this.download(scope, hash).finally(() => {
+      task = this.download(scope, hash).then(async bytes => {
+        if (bytes) await this.storage.putAsset(scope, bytes);
+        return bytes;
+      }).finally(() => {
         if (this.inflight.get(key) === task) this.inflight.delete(key);
       });
       this.inflight.set(key, task);
@@ -88,13 +91,26 @@ export class RemoteAssets {
     return bytes ? copyBytes(bytes) : null;
   }
 
-  private async download(scope: string, hash: string): Promise<Uint8Array | null> {
-    const res = await this.request(`/api/scopes/${scope}/assets/${hash}`, { method: 'GET' });
+  async download(scope: string, hash: string): Promise<Uint8Array | null> {
+    assertScopeId(scope);
+    assertAssetHash(hash);
+    // Keep retries inside the shared in-flight read, before verifying or caching bytes.
+    let res: Response;
+    for (let attempt = 0; ; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 150 * 4 ** (attempt - 1)));
+      try {
+        res = await this.request(`/api/scopes/${scope}/assets/${hash}`, { method: 'GET' });
+      } catch (error) {
+        if (attempt < 2 && error instanceof TypeError) continue;
+        throw error;
+      }
+      if (attempt === 2 || ![500, 502, 503, 504].includes(res.status)) break;
+      await cancelBody(res);
+    }
     if (res.status === 404) { await cancelBody(res); return null; }
     if (!res.ok) { await cancelBody(res); throw new Error(`asset download failed: HTTP ${res.status}`); }
     const bytes = await readBounded(res);
     if ((await sha256Hex(bytes)) !== hash) throw new Error('asset hash mismatch');
-    await this.storage.putAsset(scope, bytes);
     return bytes;
   }
 }

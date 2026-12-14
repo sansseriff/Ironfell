@@ -196,16 +196,20 @@ async function previewOnce(
     if ((await engine.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending) await ready;
     const applied = await engine.call('tx_apply', [JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) })]);
     if (!applied.ok) return fail(applied.errors ?? [{ message: applied.error ?? 'rejected' }], version);
-    if (readAsset) {
-      for (const hash of await engine.call('image_assets', [null])) {
+    const supplied = new Set<string>();
+    const textures = async (source: string) => {
+      if (!readAsset) return;
+      for (const hash of await engine!.call('image_demand', [source])) {
+        if (supplied.has(hash)) continue;
         const bytes = await bounded(readAsset(hash));
         if (!bytes) throw new Error(`Missing image asset ${hash}`);
-        await engine.call('image_asset', [hash, encodeBase64(bytes)]);
+        await engine!.call('image_asset', [hash, encodeBase64(bytes)]);
+        supplied.add(hash);
       }
-    }
+    };
     const aliases: Record<string, string> = applied.aliases ?? {};
     const answers: PreviewShotAnswer[] = [];
-    for (const shot of shots) answers.push(await shoot(engine, aliases, size, say, shot));
+    for (const shot of shots) answers.push(await shoot(engine, aliases, size, say, shot, textures));
     return batch
       ? { ok: answers.every((a) => a.ok), version, shots: answers }
       : { ...answers[0], version };
@@ -224,6 +228,7 @@ async function shoot(
   size: [number, number],
   say: (e: unknown) => string,
   shot: PreviewShot,
+  textures: (source: string) => Promise<void>,
 ): Promise<PreviewShotAnswer> {
   try {
     const source = aliases[shot.source] ?? shot.source;
@@ -233,6 +238,7 @@ async function shoot(
       if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
       return caughtUp(r);
     });
+    await textures(source);
     const options: CaptureOptions = {
       ...(shot.region ? { region: shot.region } : {}),
       ...(shot.density !== undefined ? { density: shot.density } : {}),

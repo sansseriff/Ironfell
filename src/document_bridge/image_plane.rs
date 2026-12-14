@@ -41,7 +41,7 @@ pub const MAX_PNG_BYTES: usize = 4 * 1024 * 1024;
 /// The longest base64 text a [`MAX_PNG_BYTES`] PNG encodes to.
 const MAX_BASE64: usize = MAX_PNG_BYTES.div_ceil(3) * 4;
 
-use iron_document::assets::{is_valid_hash, required_hashes};
+use iron_document::assets::{is_valid_hash, live_hashes};
 
 /// FIPS 180-4 SHA-256 digest formatted as 64 lowercase hex characters.
 pub(crate) fn sha256_hex(data: &[u8]) -> String {
@@ -72,7 +72,7 @@ enum AssetState {
 impl ImageAssets {
     pub(super) fn retain_document(&mut self, store: &Store) {
         if self.entries.is_empty() { return; }
-        let hashes = required_hashes(store);
+        let hashes = live_hashes(store);
         self.entries.retain(|hash, _| hashes.binary_search(hash).is_ok());
         self.arrived.retain(|hash| self.entries.contains_key(hash));
     }
@@ -152,6 +152,27 @@ pub(crate) struct ImagePlane {
     pub(crate) material: Handle<StandardMaterial>,
 }
 
+/// Vertical orientation of a rectangle's normalised local coordinates `[0, 1]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum YOrientation {
+    /// `y = 0` at the top edge, `y = 1` at the bottom edge (2D layouts, textures, Bevy `Rectangle` UVs).
+    TopDown,
+    /// `y = 0` at the bottom edge, `y = 1` at the top edge (3D local XY space).
+    #[allow(dead_code)]
+    BottomUp,
+}
+
+/// Map normalised rectangle coordinates `local01` in `[0, 1]^2` into top-left
+/// texture UV coordinates inside `source`: `uv = source.min + local01 * source.size`,
+/// with explicit vertical orientation.
+pub(crate) fn source_uv(source: kurbo::Rect, local01: [f64; 2], y_orientation: YOrientation) -> [f64; 2] {
+    let v = match y_orientation {
+        YOrientation::TopDown => local01[1],
+        YOrientation::BottomUp => 1.0 - local01[1],
+    };
+    [source.x0 + local01[0] * source.width(), source.y0 + v * source.height()]
+}
+
 /// A validated image plane from the document's typed leaves: its content hash,
 /// pixel dimensions, and normalised crop `[left, top, right, bottom]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -162,14 +183,25 @@ pub(crate) struct Plane {
 }
 
 impl Plane {
-    pub(crate) fn of(store: &Store, id: NodeId) -> Option<Plane> {
+    pub(crate) fn hash(&self) -> &str {
+        &self.hash
+    }
+
+    pub(crate) fn source_rect(&self) -> kurbo::Rect {
+        kurbo::Rect::new(self.crop[0], self.crop[1], self.crop[2], self.crop[3])
+    }
+
+    pub(crate) fn validate(store: &Store, id: NodeId) -> Result<Plane, String> {
         let read = |path: &str| store.resolved(id, path.parse().expect("declared leaf"));
-        let hash = read("mesh.image")?.as_str()?.to_owned();
-        if !is_valid_hash(&hash) {
-            return None;
-        }
-        let width = read("mesh.image_width")?.as_f64()?;
-        let height = read("mesh.image_height")?.as_f64()?;
+        let hash = read("mesh.image")
+            .and_then(|v| v.as_asset()?.hash().map(str::to_owned))
+            .ok_or_else(|| format!("{id}.mesh.image is not a valid image asset"))?;
+        let width = read("mesh.image_width")
+            .and_then(|v| v.as_f64())
+            .ok_or_else(|| format!("{id}.mesh.image_width is not a number"))?;
+        let height = read("mesh.image_height")
+            .and_then(|v| v.as_f64())
+            .ok_or_else(|| format!("{id}.mesh.image_height is not a number"))?;
         if !width.is_finite()
             || !height.is_finite()
             || width.fract() != 0.0
@@ -179,14 +211,18 @@ impl Plane {
             || width > MAX_SIDE as f64
             || height > MAX_SIDE as f64
         {
-            return None;
+            return Err(format!("{id}: invalid image dimensions ({width}x{height})"));
         }
         let size = UVec2::new(width as u32, height as u32);
         if !within(size) {
-            return None;
+            return Err(format!("{id}: image dimensions {}x{} exceed pixel limit", size.x, size.y));
         }
-        let crop = iron_document::assets::CROP.map(|path| store.resolved(id, path).and_then(|v| v.as_f64()).unwrap_or(f64::NAN));
-        iron_document::assets::valid_crop(crop).then_some(Plane { hash, size, crop })
+        let crop = iron_document::crop::crop_of(store, id)?;
+        Ok(Plane { hash, size, crop })
+    }
+
+    pub(crate) fn of(store: &Store, id: NodeId) -> Option<Plane> {
+        Self::validate(store, id).ok()
     }
 
     /// The longer side spans two local units. Keep the subtraction in f64
@@ -197,14 +233,17 @@ impl Plane {
     }
 
     pub(crate) fn cropped_half([w, h]: [f64; 2], [l, t, r, b]: [f64; 4]) -> Vec3 {
-        Vec3::new((0.5 * w * (r - l)) as f32, (0.5 * h * (b - t)) as f32, 0.0)
+        let source = kurbo::Rect::new(l, t, r, b);
+        Vec3::new((0.5 * w * source.width()) as f32, (0.5 * h * source.height()) as f32, 0.0)
     }
 
-    fn half_size(&self) -> Vec3 {
+    pub(crate) fn half_size(&self) -> Vec3 {
         Self::cropped_half(self.full_size(), self.crop)
     }
 
-    const FACES: [[u32; 3]; 2] = [[0, 3, 2], [0, 2, 1]];
+    /// Matches Bevy 0.20's `Rectangle` mesh triangle decomposition (`[TR, TL, BL]`,
+    /// `[TR, BL, BR]`) over [`Self::corners`] (`[TL, TR, BR, BL]`), CCW from +Z.
+    const FACES: [[u32; 3]; 2] = [[1, 0, 3], [1, 3, 2]];
 
     pub(crate) fn corners(half: Vec3) -> [[f32; 3]; 4] {
         let Vec3 { x: w, y: h, .. } = half;
@@ -216,15 +255,18 @@ impl Plane {
         Self::FACES.map(|face| face.map(|index| Vec3::from_array(corners[index as usize])))
     }
 
-    /// Four corners, top-left clockwise, with the crop's texture coordinates.
+    /// Build from Bevy 0.20's `Rectangle` mesh (retaining `MAIN_WORLD` CPU
+    /// vertices for picking after render extraction) and remap its top-down
+    /// unit UVs through [`source_uv`].
     fn mesh(&self) -> Mesh {
-        use bevy::mesh::{Indices, PrimitiveTopology};
-        let [left, top, right, bottom] = self.crop.map(|x| x as f32);
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, Self::corners(self.half_size()).to_vec());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4]);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[left, top], [right, top], [right, bottom], [left, bottom]]);
-        mesh.insert_indices(Indices::U32(Self::FACES.as_flattened().to_vec()));
+        let source = self.source_rect();
+        let mut mesh = Rectangle { half_size: self.half_size().truncate() }.mesh().build();
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+            for uv in uvs.iter_mut() {
+                let mapped = source_uv(source, [uv[0] as f64, uv[1] as f64], YOrientation::TopDown);
+                *uv = [mapped[0] as f32, mapped[1] as f32];
+            }
+        }
         mesh
     }
 }
@@ -299,13 +341,14 @@ fn decode_bytes(bytes: &[u8]) -> Option<Decoded> {
 /// Half an image mesh's extent before its scale, `None` while its image leaves
 /// are not a valid image plane. Reads only document leaves, so it works before
 /// PNG bytes are supplied and decodes no pixels.
+#[cfg(test)]
 pub(crate) fn image_half_size(store: &Store, id: NodeId) -> Option<Vec3> {
     Plane::of(store, id).map(|p| p.half_size())
 }
 
 pub(crate) fn nodes_for_hashes(store: &Store, hashes: &BTreeSet<String>) -> BTreeSet<NodeId> {
     if hashes.is_empty() { return BTreeSet::new(); }
-    iron_document::assets::images(store).filter_map(|(id, hash)| hashes.contains(&hash).then_some(id)).collect()
+    iron_document::assets::images(store).filter_map(|(id, hash)| hashes.contains(hash.hash()?).then_some(id)).collect()
 }
 
 /// Whether any live image mesh node referencing `hash` in `DocumentStore`
@@ -326,11 +369,14 @@ pub(crate) fn has_missing_image_entity(world: &World, hash: &str) -> bool {
 /// invalid image or an image whose asset has not arrived yet loses its mesh
 /// and box.
 pub(super) fn build(store: &Store, id: NodeId, ec: &mut EntityCommands) {
-    let Some(plane) = Plane::of(store, id) else {
-        ec.remove::<(Mesh3d, Shape, CurrentVolume, ImagePlane)>();
-        return;
+    let plane = match Plane::validate(store, id) {
+        Ok(plane) => plane,
+        Err(err) => {
+            warn!(target: "iron::mesh", "image {id}: {err}");
+            ec.remove::<(Mesh3d, Shape, CurrentVolume, ImagePlane)>();
+            return;
+        }
     };
-    ec.insert(Shape::Box(Cuboid::from_size(plane.half_size() * 2.0), Vec3::ZERO));
     ec.queue(move |mut entity: EntityWorldMut| {
         let kept = entity
             .get::<ImagePlane>()
@@ -339,7 +385,10 @@ pub(super) fn build(store: &Store, id: NodeId, ec: &mut EntityCommands) {
         let handles = match kept {
             Some(handles) => Some(handles),
             None => entity.world_scope(|world| {
-                if !world.contains_resource::<Assets<Image>>() || !world.contains_resource::<Assets<StandardMaterial>>() {
+                if !world.contains_resource::<Assets<Mesh>>()
+                    || !world.contains_resource::<Assets<Image>>()
+                    || !world.contains_resource::<Assets<StandardMaterial>>()
+                {
                     return None;
                 }
                 let Some(state) = world.get_resource_mut::<ImageAssets>()?.take_or_handles(&plane.hash) else {
@@ -378,10 +427,17 @@ pub(super) fn build(store: &Store, id: NodeId, ec: &mut EntityCommands) {
             entity.remove::<(Mesh3d, Shape, CurrentVolume, ImagePlane)>();
             return;
         };
-        let mesh = entity.world_scope(|world| world.resource_mut::<Assets<Mesh>>().add(plane.mesh()));
+        let Some(mesh) = entity.world_scope(|world| {
+            world.get_resource_mut::<Assets<Mesh>>().map(|mut meshes| meshes.add(plane.mesh()))
+        }) else {
+            entity.remove::<(Mesh3d, Shape, CurrentVolume, ImagePlane)>();
+            return;
+        };
+        let half = plane.half_size();
         entity.insert((
             Mesh3d(mesh),
             MeshMaterial3d(material.clone()),
+            Shape::Box(Cuboid::from_size(half * 2.0), Vec3::ZERO),
             ImagePlane { hash: plane.hash, image, material },
         ));
     });
@@ -443,7 +499,7 @@ mod tests {
 
     fn set_image(store: &mut Store, id: NodeId, hash: &str, size: UVec2, [left, top, right, bottom]: [f64; 4]) {
         let ops = [
-            ("mesh.image", Value::Str(hash.to_owned())),
+            ("mesh.image", Value::Asset(iron_document::AssetRef::parse(hash).unwrap())),
             ("mesh.image_width", Value::Number(size.x as f64)),
             ("mesh.image_height", Value::Number(size.y as f64)),
             ("mesh.crop_left", Value::Number(left)),
@@ -489,10 +545,11 @@ mod tests {
         set_image(&mut store, id, &hash, UVec2::new(40, 20), [1.0 - 1e-9, 0.0, 1.0, 1.0]);
         assert!(image_half_size(&store, id).unwrap().x > 0.0);
         for crop in [[0.5, 0.0, 0.5, 1.0], [0.0, 0.6, 1.0, 0.4], [-0.1, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.5], [0.0, f64::NAN, 1.0, 1.0]] {
-            assert!(!iron_document::assets::valid_crop(crop), "{crop:?}");
+            assert!(!iron_document::crop::valid_crop(crop), "{crop:?}");
         }
         // Invalid hash or dimensions.
-        set_image(&mut store, id, "not-a-hash", UVec2::new(40, 20), [0.0, 0.0, 1.0, 1.0]);
+        assert!(iron_document::AssetRef::parse("not-a-hash").is_none());
+        set_image(&mut store, id, "", UVec2::new(40, 20), [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(image_half_size(&store, id), None);
         set_image(&mut store, id, &hash, UVec2::new(0, 20), [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(image_half_size(&store, id), None);
@@ -558,14 +615,98 @@ mod tests {
         let mesh = plane.mesh();
         assert!(mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD));
         assert_eq!(mesh.triangles().unwrap().map(|t| t.vertices).collect::<Vec<_>>(), Plane::triangles(plane.half_size()));
+        // Bevy 0.20 Rectangle order: [TR, TL, BL, BR] with matching remapped top-down UVs.
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-        assert_eq!(positions, &[[-0.5, 0.25, 0.0], [0.5, 0.25, 0.0], [0.5, -0.25, 0.0], [-0.5, -0.25, 0.0]]);
+        assert_eq!(positions, &[[0.5, 0.25, 0.0], [-0.5, 0.25, 0.0], [-0.5, -0.25, 0.0], [0.5, -0.25, 0.0]]);
         let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("uvs") };
-        assert_eq!(uvs, &[[0.25, 0.0], [0.75, 0.0], [0.75, 0.5], [0.25, 0.5]]);
+        assert_eq!(uvs, &[[0.75, 0.0], [0.25, 0.0], [0.25, 0.5], [0.75, 0.5]]);
+        // Shared source_uv mapping agrees under both explicit Y orientations.
+        let source = plane.source_rect();
+        assert_eq!(source_uv(source, [0.0, 0.0], YOrientation::TopDown), [0.25, 0.0]);
+        assert_eq!(source_uv(source, [1.0, 1.0], YOrientation::TopDown), [0.75, 0.5]);
+        assert_eq!(source_uv(source, [0.0, 1.0], YOrientation::BottomUp), [0.25, 0.0]);
+        assert_eq!(source_uv(source, [1.0, 0.0], YOrientation::BottomUp), [0.75, 0.5]);
+        assert_eq!(source_uv(source, [0.5, 0.25], YOrientation::TopDown), [0.5, 0.125]);
+        assert_eq!(source_uv(source, [0.5, 0.75], YOrientation::BottomUp), [0.5, 0.125]);
         for triangle in mesh.triangles().unwrap() {
             let [a, b, c] = triangle.vertices;
             assert!((b - a).cross(c - a).z > 0.0, "counter-clockwise from +Z");
         }
+    }
+
+    #[test]
+    fn two_instances_crop_one_texture_independently_without_reupload() {
+        use super::super::materialize::{MeshMaterials, Modes, assign_mesh_materials, mesh_rebuilds, reconcile, setup_mesh_assets};
+        use super::super::{CompositionLayers, Drawables, NodeMap};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::ecs::world::CommandQueue;
+
+        let (mut store, id1) = store_with_image();
+        let (photo_hash, photo_b64) = png_b64_and_hash(UVec2::new(40, 20), png::ColorType::Rgb, |i| vec![(i % 255) as u8, 40, 180]);
+        set_image(&mut store, id1, &photo_hash, UVec2::new(40, 20), [0.0, 0.0, 0.5, 1.0]);
+        let comp = store.tree().parent_of(id1).unwrap();
+        let plan = edit::plan_intents(&store, &serde_json::json!([
+            { "op": "create", "type": "mesh", "in": comp.to_string(), "id": "$m2", "props": {
+                "name": "m2", "mesh.asset": "image", "mesh.image": photo_hash,
+                "mesh.image_width": 40, "mesh.image_height": 20,
+                "mesh.crop_left": 0.5, "mesh.crop_top": 0.25, "mesh.crop_right": 1.0, "mesh.crop_bottom": 0.75
+            } }
+        ])).unwrap();
+        store.apply(TransactionInput { label: "m2".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        let id2 = plan.aliases["$m2"];
+
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<MeshMaterials>();
+        world.init_resource::<ImageAssets>();
+        world.run_system_once(setup_mesh_assets).unwrap();
+        world.resource_mut::<ImageAssets>().insert(&photo_hash, &photo_b64).unwrap();
+        let _ = world.resource_mut::<ImageAssets>().take_arrived();
+
+        let (mut map, mut layers, mut drawables) = (NodeMap::default(), CompositionLayers::default(), Drawables::default());
+        let mut run = |world: &mut World, store: &Store, ids: BTreeSet<NodeId>, rebuild: BTreeSet<NodeId>| {
+            let assets = world.remove_resource::<super::super::MeshAssets>().unwrap();
+            let mut queue = CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, world);
+            reconcile(store, &ids, &rebuild, &mut map, &mut layers, &mut commands, &assets, &mut drawables, &Modes::default());
+            queue.apply(world);
+            world.insert_resource(assets);
+            world.run_system_once(assign_mesh_materials).unwrap();
+            (map.entity(id1).unwrap(), map.entity(id2).unwrap())
+        };
+
+        let both = BTreeSet::from([id1, id2]);
+        let (e1, e2) = run(&mut world, &store, both.clone(), both);
+        let images_after_first = world.resource::<Assets<Image>>().len();
+        let materials_after_first = world.resource::<Assets<StandardMaterial>>().len();
+
+        let (p1, p2) = (world.get::<ImagePlane>(e1).unwrap(), world.get::<ImagePlane>(e2).unwrap());
+        assert_eq!(p1.image, p2.image, "instances share one GPU texture handle");
+        assert_eq!(p1.material, p2.material, "instances share one StandardMaterial handle");
+        let (m1, m2) = (world.get::<Mesh3d>(e1).unwrap().0.clone(), world.get::<Mesh3d>(e2).unwrap().0.clone());
+        assert_ne!(m1, m2, "each crop owns its own mesh geometry");
+        let uvs_of = |w: &World, handle: &Handle<Mesh>| -> Vec<[f32; 2]> {
+            let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) = w.resource::<Assets<Mesh>>().get(handle).unwrap().attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("uvs") };
+            uvs.clone()
+        };
+        assert_eq!(uvs_of(&world, &m1), vec![[0.5, 0.0], [0.0, 0.0], [0.0, 1.0], [0.5, 1.0]]);
+        assert_eq!(uvs_of(&world, &m2), vec![[1.0, 0.25], [0.5, 0.25], [0.5, 0.75], [1.0, 0.75]]);
+
+        // Re-cropping instance 1 leaves instance 2, Image count and StandardMaterial count unchanged.
+        let _ = store.take_changes();
+        set(&mut store, id1, "mesh.crop_left", Value::Number(0.25));
+        let rebuild = mesh_rebuilds(&store.take_changes());
+        assert_eq!(rebuild, BTreeSet::from([id1]));
+        run(&mut world, &store, BTreeSet::from([id1]), rebuild);
+        assert_eq!(world.resource::<Assets<Image>>().len(), images_after_first);
+        assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), materials_after_first);
+        assert_eq!(world.get::<ImagePlane>(e1).unwrap().image, world.get::<ImagePlane>(e2).unwrap().image);
+        assert_eq!(world.get::<ImagePlane>(e1).unwrap().material, world.get::<ImagePlane>(e2).unwrap().material);
+        let m1_next = world.get::<Mesh3d>(e1).unwrap().0.clone();
+        assert_eq!(uvs_of(&world, &m1_next), vec![[0.5, 0.0], [0.25, 0.0], [0.25, 1.0], [0.5, 1.0]]);
+        assert_eq!(uvs_of(&world, &world.get::<Mesh3d>(e2).unwrap().0), vec![[1.0, 0.25], [0.5, 0.25], [0.5, 0.75], [1.0, 0.75]]);
     }
 
     #[test]
@@ -578,7 +719,7 @@ mod tests {
         let (mut store, id) = store_with_image();
         let (photo_hash, photo_b64) = png_b64_and_hash(UVec2::new(4, 2), png::ColorType::Rgba, |i| vec![255, 0, 0, if i == 0 { 0 } else { 200 }]);
         set_image(&mut store, id, &photo_hash, UVec2::new(4, 2), [0.0, 0.0, 1.0, 1.0]);
-        assert_eq!(required_hashes(&store), vec![photo_hash.clone()]);
+        assert_eq!(live_hashes(&store), vec![photo_hash.clone()]);
 
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();

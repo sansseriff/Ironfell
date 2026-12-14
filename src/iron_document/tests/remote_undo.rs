@@ -349,9 +349,11 @@ fn concurrent_crop_edges_validate_together_and_rebase_as_one_rectangle() {
     assert_eq!(a.save(), before);
     // The first op crosses the old right edge but the final crop is valid.
     a.apply(tx("translate", vec![left(0.4), right(0.9)])).unwrap();
+    // The peer wrote its left edge only; the combined rectangle is valid,
+    // and the rectangle is one conflict identity for undo.
     a.replay_remote(&last(&b), &[]).unwrap();
     assert_eq!(get(&a, id, "mesh.crop_left"), 0.6);
-    assert_eq!(get(&a, id, "mesh.crop_right"), 1.0);
+    assert_eq!(get(&a, id, "mesh.crop_right"), 0.9);
     assert!(a.undo(0).is_none(), "undo must not restore a crossed rectangle");
 
     a.begin_gesture(&[id]);
@@ -360,4 +362,17 @@ fn concurrent_crop_edges_validate_together_and_rebase_as_one_rectangle() {
     assert!(a.active_gesture().is_none());
     assert_eq!(get(&a, id, "mesh.crop_left"), 0.6);
     assert_eq!(get(&a, id, "mesh.crop_right"), 0.65);
+}
+
+#[test]
+fn undo_cannot_delete_an_input_a_peer_now_uses() {
+    let mut room = room();
+    let input = room.a.authored().next_id();
+    room.local("move", vec![set(room.r, "transform2d.y", 5.0)]);
+    room.local("input", vec![rect(input, room.comp)]);
+    room.b.replay_remote(&last(&room.a), &[]).unwrap();
+    room.remote("use input", vec![bind(room.r, "transform2d.x", &format!("{input}.transform2d.x"))]);
+    room.a.undo(0).unwrap().unwrap();
+    assert!(room.a.tree().is_live(input));
+    assert_eq!(get(&room.a, room.r, "transform2d.y"), 0.0);
 }

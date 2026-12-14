@@ -724,10 +724,9 @@ fn an_inner_entitys_argument_edit_reaches_its_copies_without_a_problem() {
 }
 
 #[test]
-fn image_manifest_tracks_bindings_instance_overrides_and_history() {
+fn image_manifest_walks_authored_references_not_evaluation() {
     let mut store = Store::new();
-    let base = "a".repeat(64);
-    let other = "b".repeat(64);
+    let [base, night, other, pose] = ['a', 'b', 'c', 'd'].map(|c| c.to_string().repeat(64));
     let names = apply(&mut store, &format!(r#"
         <model name="model"/>
         <composition id="$c" name="world" dims="2d"/>
@@ -737,14 +736,49 @@ fn image_manifest_tracks_bindings_instance_overrides_and_history() {
     let (def, comp, mesh) = (names["$d"], names["$c"], names["$m"]);
     apply(&mut store, &format!(r#"<place def="{def}" in="{comp}" id="$p" x="0" y="0"/>"#));
     let owner = *store.tree().children(comp).iter().find(|&&id| store.tree().live(id).unwrap().ty.name() == "use").unwrap();
-    let bound = Slot::bound(expr::Expr::parse(&format!("'{base}'")).unwrap());
-    store.apply(tx("bind", vec![Op::Set { id: mesh, path: "mesh.image".parse().unwrap(), slot: bound }])).unwrap();
-    let (_, change) = override_of(&store, owner, mesh, "mesh.image", Value::Str(other.clone()));
+    // Day and night: the night branch is never evaluated, yet travels.
+    let choice = Slot::bound(expr::Expr::parse(&format!("1 > 2 ? asset('{night}') : asset('{base}')")).unwrap());
+    store.apply(tx("bind", vec![Op::Set { id: mesh, path: "mesh.image".parse().unwrap(), slot: choice }])).unwrap();
+    let (_, change) = override_of(&store, owner, mesh, "mesh.image", Value::Asset(AssetRef::parse(&other).unwrap()));
     store.apply(tx("override", vec![change])).unwrap();
+    // A reference nested in a list on any leaf counts too.
+    let nested = Slot::Const(Value::list(vec![Value::Asset(AssetRef::parse(&pose).unwrap())]));
+    store.apply(tx("nested", vec![Op::Set { id: mesh, path: "mesh.geometry".parse().unwrap(), slot: nested }])).unwrap();
+
     let manifest = |s: &Store| assets::required_hashes(&Store::load(&s.save()).unwrap());
-    assert_eq!(manifest(&store), vec![base.clone(), other.clone()]);
+    let all = vec![base.clone(), night.clone(), other.clone(), pose.clone()];
+    assert_eq!(manifest(&store), all);
+    let live = assets::live_hashes(&store);
+    assert!(live.contains(&other) && !live.contains(&night) && !live.contains(&pose), "{live:?}");
+    assert!(assets::undeclared_hashes(&store).is_empty());
+
+    // Deleting the instance tombstones its override: its bytes stay private.
+    store.apply(tx("delete", vec![Op::Delete { id: owner }])).unwrap();
+    assert_eq!(manifest(&store), vec![base.clone(), night.clone(), pose.clone()]);
     store.undo(0).unwrap().unwrap();
-    assert_eq!(manifest(&store), vec![base.clone()]);
-    store.redo(0).unwrap().unwrap();
-    assert_eq!(manifest(&store), vec![base, other]);
+    assert_eq!(manifest(&store), all);
+}
+
+#[test]
+fn asset_references_are_typed_in_files_and_formulas() {
+    let hash = "e".repeat(64);
+    let e = expr::Expr::parse(&format!("asset('{hash}')")).unwrap();
+    assert_eq!(e, expr::Expr::Lit(Value::Asset(AssetRef::parse(&hash).unwrap())));
+    assert_eq!(expr::Expr::parse(&e.to_string()).unwrap(), e);
+    for bad in ["asset('E')", "asset('xyz')", "asset(1)", "asset(#1.name.text)"] {
+        assert!(expr::Expr::parse(bad).is_err(), "{bad}");
+    }
+    let v = Value::Asset(AssetRef::parse(&hash).unwrap());
+    assert_eq!(v.to_json(), serde_json::json!({ "asset": hash }));
+    assert_eq!(Value::from_json(&v.to_json()).unwrap(), v);
+    assert!(Value::from_json(&serde_json::json!({ "asset": "nope" })).is_err());
+
+    let mut store = Store::new();
+    let names = apply(&mut store, &format!(r#"<composition id="$c" name="world" dims="3d"/><mesh id="$m" in="$c" name="p" mesh.asset="image" mesh.image="{hash}"/>"#));
+    let saved = store.save();
+    assert!(saved.contains(&format!(r#"{{"asset": "{hash}"}}"#)) || saved.contains(&format!(r#"{{"asset":"{hash}"}}"#)), "{saved}");
+    assert_eq!(assets::required_hashes(&Store::load(&saved).unwrap()), vec![hash.clone()]);
+    // Text is not an asset reference.
+    let text = Op::Set { id: names["$m"], path: "mesh.image".parse().unwrap(), slot: Slot::Const(Value::Str(hash)) };
+    assert!(store.apply(tx("text", vec![text])).is_err());
 }

@@ -494,6 +494,7 @@ pub(crate) fn write_lit(v: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             if dim.is_none() { write!(f, "series({})", items.join(", ")) } else { write!(f, "(series({}) * 1 {})", items.join(", "), dim.canonical_unit()) }
         }
         Value::Fn(c) => write!(f, "({c})"),
+        Value::Asset(a) => write!(f, "asset('{}')", a.hash().unwrap_or("")),
         other => write!(f, "{other}"),
     }
 }
@@ -1442,6 +1443,15 @@ impl Parser {
                     }
                     self.next();
                     let args = if name == "record" { self.fields()? } else { self.args()? };
+                    // An asset is named by its literal content hash, so what a
+                    // formula may show is in its text, inactive branches
+                    // included (`assets::required_hashes`), without evaluating it.
+                    if name == "asset" {
+                        return match args.as_slice() {
+                            [Expr::Lit(Value::Str(hash))] => crate::value::AssetRef::parse(hash).map(|a| Expr::Lit(Value::Asset(a))).ok_or_else(|| ParseError(format!("asset('{hash}'): expected a content hash, 64 lowercase hex digits"))),
+                            _ => Err(ParseError("asset(…) takes one literal content hash, asset('<64 hex digits>')".into())),
+                        };
+                    }
                     Ok(Expr::Call(name, args))
                 }
             },

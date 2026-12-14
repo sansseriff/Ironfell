@@ -91,6 +91,31 @@ impl RecordShape {
     }
 }
 
+/// A typed reference to content-addressed bytes (an image's PNG): the
+/// lowercase hex SHA-256 of the bytes, or none. Documents hold the reference,
+/// never the bytes; `assets::required_hashes` walks these to say what a
+/// revision needs (plans/integration-recovery.md 2A).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssetRef(Arc<str>);
+
+impl AssetRef {
+    /// No asset, as an unset `mesh.image` holds (written `asset('')`).
+    pub fn none() -> AssetRef {
+        AssetRef(Arc::from(""))
+    }
+
+    /// A reference to the bytes whose hash is `hash`; `""` is none. `None`
+    /// unless `hash` is 64 lowercase hex digits.
+    pub fn parse(hash: &str) -> Option<AssetRef> {
+        (hash.is_empty() || crate::assets::is_valid_hash(hash)).then(|| AssetRef(Arc::from(hash)))
+    }
+
+    /// The content hash, unless this is none.
+    pub fn hash(&self) -> Option<&str> {
+        (!self.0.is_empty()).then_some(&*self.0)
+    }
+}
+
 /// Equality is sameness of data, as a file would hold it: NaN equals NaN
 /// (an `auto` input, an empty reading) and `PartialEq` is otherwise the
 /// fields'. Diffs and change detection rely on it: with IEEE equality a NaN
@@ -136,6 +161,8 @@ pub enum Value {
     /// form for numbers with one unit and is accepted wherever a list is.
     /// Shared, so copies are free.
     List(Arc<[Value]>),
+    /// Content-addressed bytes the document needs but does not hold.
+    Asset(AssetRef),
 }
 
 /// Floats that are the same data: equal, or both NaN.
@@ -166,6 +193,7 @@ impl PartialEq for Value {
             (Series { data: a, dim: da }, Series { data: b, dim: db }) => da == db && (Arc::ptr_eq(a, b) || same_floats(a, b)),
             (Value::Fn(a), Value::Fn(b)) => Arc::ptr_eq(a, b) || a == b,
             (List(a), List(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Asset(a), Asset(b)) => a == b,
             _ => false,
         }
     }
@@ -187,6 +215,7 @@ pub enum ValueKind {
     Series,
     Fn,
     List,
+    Asset,
     /// Only as a declared field kind: the field accepts any value. Used by
     /// clip endpoints, whose kind is the target leaf's. No value has it.
     Any,
@@ -208,6 +237,7 @@ impl ValueKind {
         ValueKind::Series,
         ValueKind::Fn,
         ValueKind::List,
+        ValueKind::Asset,
         ValueKind::Any,
     ];
 
@@ -231,6 +261,7 @@ impl ValueKind {
             ValueKind::Series => "series",
             ValueKind::Fn => "function",
             ValueKind::List => "list",
+            ValueKind::Asset => "asset",
             ValueKind::Any => "any",
         }
     }
@@ -257,6 +288,7 @@ impl Value {
             Value::Series { .. } => ValueKind::Series,
             Value::Fn(_) => ValueKind::Fn,
             Value::List(_) => ValueKind::List,
+            Value::Asset(_) => ValueKind::Asset,
         }
     }
 
@@ -425,6 +457,13 @@ impl Value {
         }
     }
 
+    pub fn as_asset(&self) -> Option<&AssetRef> {
+        match self {
+            Value::Asset(a) => Some(a),
+            _ => None,
+        }
+    }
+
     pub fn as_ref(&self) -> Option<NodeId> {
         match self {
             Value::Ref(id) => Some(*id),
@@ -475,6 +514,11 @@ impl Value {
                         .as_str()
                         .map(|s| Value::Enum(s.to_owned()))
                         .ok_or_else(|| "enum must be a string".to_owned()),
+                    "asset" => inner
+                        .as_str()
+                        .and_then(AssetRef::parse)
+                        .map(Value::Asset)
+                        .ok_or_else(|| "asset must be a content hash, 64 lowercase hex digits, or \"\"".to_owned()),
                     "ref" => inner
                         .as_str()
                         .ok_or_else(|| "ref must be a string".to_owned())?
@@ -585,6 +629,7 @@ impl fmt::Display for Value {
             Value::Vec2([x, y]) => write!(f, "{},{}", fmt_num(*x), fmt_num(*y)),
             Value::Vec3([x, y, z]) => write!(f, "{},{},{}", fmt_num(*x), fmt_num(*y), fmt_num(*z)),
             Value::Ref(id) => write!(f, "{id}"),
+            Value::Asset(a) => f.write_str(a.hash().unwrap_or("none")),
             Value::Quantity { si, dim } => f.write_str(&units::format(*si, *dim)),
             Value::Record { shape, vals } => {
                 write!(f, "{}{{", shape.kind)?;
@@ -727,6 +772,11 @@ impl Serialize for Value {
             Value::Ref(id) => {
                 let mut m = s.serialize_map(Some(1))?;
                 m.serialize_entry("ref", id)?;
+                m.end()
+            }
+            Value::Asset(a) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("asset", &*a.0)?;
                 m.end()
             }
             Value::Quantity { si, dim } => {

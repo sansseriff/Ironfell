@@ -411,6 +411,7 @@ pub fn to_plain(v: &Value) -> serde_json::Value {
         Value::Bool(b) => J::Bool(*b),
         Value::Str(s) | Value::Enum(s) => J::String(s.clone()),
         Value::Ref(id) => J::String(id.to_string()),
+        Value::Asset(a) => a.hash().map_or(J::Null, |h| J::String(h.to_owned())),
         Value::Color(c) => J::Array(c.iter().map(|x| num(*x as f64)).collect()),
         Value::Vec2(a) => J::Array(a.iter().map(|x| num(*x)).collect()),
         Value::Vec3(a) => J::Array(a.iter().map(|x| num(*x)).collect()),

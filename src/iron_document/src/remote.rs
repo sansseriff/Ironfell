@@ -14,6 +14,8 @@
 //!   counts as touching it, so an entry that would put back a formula over
 //!   a deleted input is dropped instead of failing and blocking the undo
 //!   and redo behind it.
+//! - a crop edge counts as its whole rectangle, so undo never pairs a local
+//!   edge with an edge someone else wrote.
 
 use crate::document::Document;
 use crate::expr::Leaf;
@@ -29,6 +31,9 @@ enum Key {
     Facet(NodeId, FacetKind),
     Place(NodeId),
     Rel(RelationId),
+    /// An image's crop rectangle: its four edges, and overrides of them, are
+    /// one write (`crop::crop_rectangle`).
+    Rect(NodeId),
 }
 
 /// What an op writes that a later write can collide with; `None` for the
@@ -44,6 +49,11 @@ fn key(op: &Op) -> Option<Key> {
         Op::Unlink { id } => Key::Rel(*id),
         Op::Create { .. } | Op::Delete { .. } => return None,
     })
+}
+
+/// The crop rectangle an op writes, if any.
+fn rect(doc: &Document, op: &Op) -> Option<Key> {
+    crate::crop::crop_rectangle(crate::Tree::authored_only(doc), op).map(Key::Rect)
 }
 
 /// The nodes an op names.
@@ -99,7 +109,7 @@ struct Remote {
 }
 
 impl Remote {
-    fn of(tx: &Transaction) -> Self {
+    fn of(doc: &Document, tx: &Transaction) -> Self {
         let mut r = Remote { keys: HashSet::new(), whole: HashSet::new(), any: HashSet::new(), touched: Vec::new(), deleted: Vec::new() };
         for op in tx.ops.iter().chain(&tx.derived_ops) {
             match key(op) {
@@ -113,7 +123,8 @@ impl Remote {
                 _ => {}
             }
             r.keys.extend(key(op));
-            r.touched.extend(subjects(op).into_iter().flatten());
+            r.keys.extend(rect(doc, op));
+            r.touched.extend(subjects(op).into_iter().flatten().chain(refs(op)));
             if let Op::Delete { id } = op {
                 r.deleted.push(*id);
             }
@@ -121,7 +132,10 @@ impl Remote {
         r
     }
 
-    fn collides(&self, op: &Op) -> bool {
+    fn collides(&self, doc: &Document, op: &Op) -> bool {
+        if rect(doc, op).is_some_and(|k| self.keys.contains(&k)) {
+            return true;
+        }
         match key(op) {
             Some(Key::Leaf(l)) => self.keys.contains(&Key::Leaf(l)) || self.whole.contains(&(l.node, l.path.facet)),
             Some(Key::Facet(n, k)) => self.any.contains(&(n, k)),
@@ -148,9 +162,9 @@ impl Remote {
         if self.structural(doc, entry) {
             return false;
         }
-        entry.ops.retain(|op| !self.collides(op));
-        entry.derived_ops.retain(|op| !self.collides(op));
-        entry.inverse.retain(|op| !self.collides(op));
+        entry.ops.retain(|op| !self.collides(doc, op));
+        entry.derived_ops.retain(|op| !self.collides(doc, op));
+        entry.inverse.retain(|op| !self.collides(doc, op));
         !entry.inverse.is_empty() && !(entry.ops.is_empty() && entry.derived_ops.is_empty())
     }
 }
@@ -159,7 +173,7 @@ impl Remote {
 /// (all of which precede it), after it has applied to `doc`, except those
 /// recorded at a `pending` version.
 pub(crate) fn rebase(doc: &Document, past: &mut Vec<Transaction>, future: &mut Vec<Transaction>, remote: &Transaction, pending: &[Version]) {
-    let r = Remote::of(remote);
+    let r = Remote::of(doc, remote);
     for stack in [past, future] {
         stack.retain_mut(|e| pending.contains(&e.version) || r.rebase(doc, e));
     }

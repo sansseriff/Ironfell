@@ -166,6 +166,65 @@ pub fn camera_axial_depth(cam_transform: &GlobalTransform, world_point: Vec3) ->
     -cam_transform.affine().inverse().transform_point3(world_point).z
 }
 
+/// Positive near clip distance from a perspective camera's projection matrix,
+/// falling back to [`DEFAULT_NEAR`] when unavailable.
+pub fn camera_near(camera: &Camera) -> f32 {
+    let near = camera.clip_from_view().w_axis.z;
+    if near.is_finite() && near > 0.0 { near } else { DEFAULT_NEAR }
+}
+
+/// Clip a world-space segment `[a, b]` to the half-space in front of `near`
+/// (`axial_depth >= near`). Returns `None` if both endpoints are behind `near`.
+pub fn clip_segment_to_near(
+    cam_transform: &GlobalTransform,
+    a: Vec3,
+    b: Vec3,
+    near: f32,
+) -> Option<(Vec3, Vec3)> {
+    let da = camera_axial_depth(cam_transform, a);
+    let db = camera_axial_depth(cam_transform, b);
+    if !da.is_finite() || !db.is_finite() || (da < near && db < near) {
+        return None;
+    }
+    if da >= near && db >= near {
+        return Some((a, b));
+    }
+    let t = ((near - da) / (db - da)).clamp(0.0, 1.0);
+    let cross = a.lerp(b, t);
+    if da < near { Some((cross, b)) } else { Some((a, cross)) }
+}
+
+/// Sutherland–Hodgman clip of a world-space polygon to `axial_depth >= near`.
+pub fn clip_polygon_to_near(
+    cam_transform: &GlobalTransform,
+    polygon: &[Vec3],
+    near: f32,
+) -> Vec<Vec3> {
+    if polygon.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    for i in 0..polygon.len() {
+        let a = polygon[i];
+        let b = polygon[(i + 1) % polygon.len()];
+        let da = camera_axial_depth(cam_transform, a);
+        let db = camera_axial_depth(cam_transform, b);
+        if !da.is_finite() || !db.is_finite() {
+            return Vec::new();
+        }
+        let a_in = da >= near;
+        let b_in = db >= near;
+        if a_in {
+            out.push(a);
+        }
+        if a_in != b_in {
+            let t = ((near - da) / (db - da)).clamp(0.0, 1.0);
+            out.push(a.lerp(b, t));
+        }
+    }
+    out
+}
+
 /// Project a world point into `[viewport_x, viewport_y, positive_axial_depth]`
 /// using the camera's actual `clip_from_view` matrix and logical viewport rect.
 /// Matches [`Camera::world_to_viewport_with_depth`] for points past the near plane,
@@ -184,9 +243,9 @@ pub fn project_world_point(
         return Err("point is not in front of camera".into());
     }
     let rect = camera.logical_viewport_rect().ok_or("invalid camera viewport")?;
-    let ndc = camera
-        .world_to_ndc(cam_transform, world_point)
-        .ok_or("point is not in front of camera")?;
+    // Clipped intersections can round just inside the near plane. Project
+    // the already validated view point without a second frustum rejection.
+    let ndc = camera.clip_from_view().project_point3(view_point);
     let px = (ndc.x + 1.0) * 0.5 * rect.width() + rect.min.x;
     let py = (-ndc.y + 1.0) * 0.5 * rect.height() + rect.min.y;
     let depth = -view_point.z;
@@ -372,6 +431,38 @@ pub fn ray_bevy_mesh_hit(
     Ok(nearest_triangle_hit(ray, pose, triangles.map(|triangle| triangle.vertices)))
 }
 
+/// Exact world-space AABB of an oriented box `(local_center ± half)` under `pose`.
+pub(crate) fn box_world_aabb(pose: bevy::math::Affine3A, half: Vec3, local_center: Vec3) -> Option<(Vec3, Vec3)> {
+    if !pose.is_finite() || !half.is_finite() || !local_center.is_finite() {
+        return None;
+    }
+    let center = pose.transform_point3(local_center);
+    let extent = pose.matrix3.x_axis.abs() * half.x
+        + pose.matrix3.y_axis.abs() * half.y
+        + pose.matrix3.z_axis.abs() * half.z;
+    let min = center - Vec3::from(extent);
+    let max = center + Vec3::from(extent);
+    (min.is_finite() && max.is_finite()).then_some((min, max))
+}
+
+fn points_world_aabb(pose: bevy::math::Affine3A, points: impl Iterator<Item = Vec3>) -> Option<(Vec3, Vec3)> {
+    if !pose.is_finite() {
+        return None;
+    }
+    let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    let mut any = false;
+    for point in points {
+        let world = pose.transform_point3(point);
+        if !world.is_finite() {
+            return None;
+        }
+        min = min.min(world);
+        max = max.max(world);
+        any = true;
+    }
+    (any && min.is_finite() && max.is_finite()).then_some((min, max))
+}
+
 /// Resolve once per query, before casting any visibility samples. Materialized
 /// meshes already have CPU triangles, including after render extraction.
 pub(crate) enum MeshGeometry<'a> {
@@ -382,24 +473,42 @@ pub(crate) enum MeshGeometry<'a> {
 
 impl<'a> MeshGeometry<'a> {
     pub(crate) fn resolve(
-        store: &iron_document::Store, id: NodeId, asset: &str, assets: &MeshAssets, meshes: &'a Assets<Mesh>,
+        store: &iron_document::Store,
+        id: NodeId,
+        asset: &str,
+        assets: &MeshAssets,
+        meshes: &'a Assets<Mesh>,
+        image_assets: Option<&crate::document_bridge::ImageAssets>,
     ) -> Result<Self, String> {
-        use crate::document_bridge::{MeshAsset, image_half_size, validate_indexed_geometry};
+        use crate::document_bridge::{ImagePlaneSpec, MeshAsset, validate_indexed_geometry};
         match MeshAsset::from_name(asset) {
             MeshAsset::Indexed => validate_indexed_geometry(store, id).map(Self::Indexed)
                 .map_err(|e| format!("invalid indexed geometry: {id}: {e}")),
-            MeshAsset::Image => image_half_size(store, id).map(Self::Image)
-                .ok_or_else(|| format!("invalid image plane: {id}")),
+            MeshAsset::Image => {
+                let plane = ImagePlaneSpec::validate(store, id)
+                    .map_err(|e| format!("invalid image plane: {e}"))?;
+                if image_assets.is_none_or(|loaded| loaded.size_of(plane.hash()).is_none()) {
+                    return Err(format!("image asset not loaded: {id}: {}", plane.hash()));
+                }
+                Ok(Self::Image(plane.half_size()))
+            }
             _ => meshes.get(&assets.mesh(asset).unwrap_or_else(|| assets.torus.clone()))
                 .map(Self::Mesh).ok_or_else(|| format!("mesh unavailable: {id}")),
         }
     }
 
-    pub(crate) fn bounds(&self, asset: &str, assets: &MeshAssets) -> (Vec3, Vec3) {
+    /// Exact world-space AABB derived from the same evaluated geometry as ray hits.
+    pub(crate) fn world_aabb(&self, pose: bevy::math::Affine3A) -> Option<(Vec3, Vec3)> {
         match self {
-            Self::Indexed(g) => (g.bounds.half_size, g.center),
-            Self::Image(half) => (*half, Vec3::ZERO),
-            Self::Mesh(_) => (assets.bounds(asset).half_size, Vec3::ZERO),
+            Self::Indexed(g) => points_world_aabb(pose, g.triangles().flatten()),
+            Self::Image(half) => points_world_aabb(
+                pose,
+                crate::document_bridge::ImagePlaneSpec::corners(*half).into_iter().map(Vec3::from_array),
+            ),
+            Self::Mesh(mesh) => {
+                let triangles = mesh.triangles().ok()?;
+                points_world_aabb(pose, triangles.flat_map(|t| t.vertices))
+            }
         }
     }
 
@@ -611,6 +720,7 @@ pub fn pick_world_3d_system(
     spatial: Res<crate::document_bridge::SpatialScene>,
     assets: Option<Res<MeshAssets>>,
     meshes: Option<Res<Assets<Mesh>>>,
+    image_assets: Option<Res<crate::document_bridge::ImageAssets>>,
 ) {
     hits.world3d.clear();
     let Some(view) = hits.panel.as_deref().and_then(|p| views.get(p)) else { return };
@@ -644,12 +754,14 @@ pub fn pick_world_3d_system(
         if !shown(within) {
             continue;
         }
-        let Some(aabb_dist) = ray_cast.aabb_intersection_at(&vol.0) else {
-            continue;
-        };
         let dist = if doc.live(prov.0).is_some_and(|n| n.ty.name() == "mesh")
             && let Some(meshes) = meshes.as_deref()
         {
+            // Explicit broadphase padding avoids culling flat quads at f32 boundaries;
+            // exact triangle intersection below decides the hit.
+            if !ray_hits_aabb_padded(ray, Vec3::from(vol.0.min), Vec3::from(vol.0.max)) {
+                continue;
+            }
             let pose = gt.map(|g| g.affine()).unwrap_or_else(|| {
                 let cols = store.0.world_affine3(prov.0).to_cols().map(|v| v as f32);
                 bevy::math::Affine3A::from_cols_array(&cols)
@@ -658,16 +770,29 @@ pub fn pick_world_3d_system(
                 MeshGeometry::Mesh(mesh).hit(ray, pose)
             } else if let Some(assets) = assets.as_deref() {
                 let asset = store.0.resolved(prov.0, "mesh.asset".parse().unwrap());
-                MeshGeometry::resolve(&store.0, prov.0, asset.as_ref().and_then(|v| v.as_str()).unwrap_or("torus"), assets, meshes)
-                    .and_then(|geometry| geometry.hit(ray, pose))
+                MeshGeometry::resolve(
+                    &store.0,
+                    prov.0,
+                    asset.as_ref().and_then(|v| v.as_str()).unwrap_or("torus"),
+                    assets,
+                    meshes,
+                    image_assets.as_deref(),
+                )
+                .and_then(|geometry| geometry.hit(ray, pose))
             } else {
-                Ok(Some(MeshRayHit { distance: aabb_dist, point: ray.origin + *ray.direction * aabb_dist, triangle: 0 }))
+                match ray_cast.aabb_intersection_at(&vol.0) {
+                    Some(aabb_dist) => Ok(Some(MeshRayHit { distance: aabb_dist, point: ray.origin + *ray.direction * aabb_dist, triangle: 0 })),
+                    None => Ok(None),
+                }
             };
             match refined {
                 Ok(Some(hit)) if hit.distance <= 10_000.0 => hit.distance,
                 _ => continue,
             }
         } else {
+            let Some(aabb_dist) = ray_cast.aabb_intersection_at(&vol.0) else {
+                continue;
+            };
             aabb_dist
         };
         let mut chain = prefix.clone();
@@ -780,5 +905,48 @@ mod projection_tests {
         let hit = nearest_triangle_hit(ray, bevy::math::Affine3A::IDENTITY, [face(-3.), front, face(1.)].into_iter()).unwrap();
         assert_eq!(hit.triangle, 1);
         assert_eq!(hit.distance, 1.);
+    }
+
+    #[test]
+    fn near_plane_clipping_keeps_visible_segments_and_polygons() {
+        let cam = GlobalTransform::IDENTITY;
+        let near = 0.5;
+        let (a, b) = clip_segment_to_near(&cam, Vec3::new(-1., 0., -2.), Vec3::new(1., 0., 1.), near).unwrap();
+        assert!(a.abs_diff_eq(Vec3::new(-1., 0., -2.), 1e-5));
+        assert!((camera_axial_depth(&cam, b) - near).abs() < 1e-5);
+        assert!(clip_segment_to_near(&cam, Vec3::new(0., 0., 0.1), Vec3::new(1., 0., 2.), near).is_none());
+
+        // Quad straddling near plane: 2 corners in front, 2 behind -> 4 clipped vertices all at depth >= near.
+        let quad = [
+            Vec3::new(-1., 1., -2.),
+            Vec3::new(1., 1., -2.),
+            Vec3::new(1., -1., 1.),
+            Vec3::new(-1., -1., 1.),
+        ];
+        let clipped = clip_polygon_to_near(&cam, &quad, near);
+        assert_eq!(clipped.len(), 4);
+        assert!(clipped.iter().all(|&p| camera_axial_depth(&cam, p) >= near - 1e-5));
+    }
+
+    #[test]
+    fn mesh_geometry_world_aabb_is_exact_under_rotation_and_flips() {
+        let half = Vec3::new(1.0, 0.5, 0.0);
+        let rect_mesh = Rectangle { half_size: half.truncate() }.mesh().build();
+        let pose = bevy::math::Affine3A::from_scale_rotation_translation(
+            Vec3::new(-2.0, 1.0, 1.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_4),
+            Vec3::new(3.0, -1.0, 2.0),
+        );
+        let (min_img, max_img) = MeshGeometry::Image(half).world_aabb(pose).unwrap();
+        let (min_mesh, max_mesh) = MeshGeometry::Mesh(&rect_mesh).world_aabb(pose).unwrap();
+        assert!(min_img.abs_diff_eq(min_mesh, 1e-5));
+        assert!(max_img.abs_diff_eq(max_mesh, 1e-5));
+
+        // Exact torus vertices reach ±1.0 on X and Z (wider than the old 1.75 box estimate).
+        let torus = Torus::default().mesh().major_resolution(8).minor_resolution(6).build();
+        let (tmin, tmax) = MeshGeometry::Mesh(&torus).world_aabb(bevy::math::Affine3A::IDENTITY).unwrap();
+        assert!((tmax.x - 1.0).abs() < 1e-5 && (tmin.x + 1.0).abs() < 1e-5);
+        assert!((tmax.z - 1.0).abs() < 1e-5 && (tmin.z + 1.0).abs() < 1e-5);
+        assert!(tmax.y > 0.21 && tmax.y < 0.22);
     }
 }

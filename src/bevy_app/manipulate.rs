@@ -80,7 +80,7 @@ impl Mapping {
             Mapping::Plane { camera, plane } => {
                 let (_, cam, cam_tf, rect, to_camera) = cameras.get(*camera).ok()?;
                 let local = crate::bevy_app::scene3d::to_camera_px(screen, rect, to_camera);
-                let ray = crate::bevy_app::picking::camera_ray_from_window_px(cam, cam_tf, local)?;
+                let ray = crate::bevy_app::picking::camera_ray(cam, cam_tf, local)?;
                 let (pt, p) = planes.get(*plane).ok()?;
                 let (_, q) = crate::bevy_app::picking::ray_plane_doc(ray, pt, p)?;
                 Some(Point::new(q.x as f64, q.y as f64))
@@ -652,7 +652,7 @@ impl Manip {
                 }
                 let Some((_, camera, cam_tf, rect, to_camera)) = cx.cameras.get(w.camera).ok() else { return };
                 let local = crate::bevy_app::scene3d::to_camera_px(cx.pointer.screen, rect, to_camera);
-                let Some(ray) = crate::bevy_app::picking::camera_ray_from_window_px(camera, cam_tf, local) else { return };
+                let Some(ray) = crate::bevy_app::picking::camera_ray(camera, cam_tf, local) else { return };
                 if let Some(hit) = intersect_ray_plane(ray, w.plane_origin, w.plane_normal) {
                     let p = hit + w.grab_offset;
                     if let Err(reason) = cx.store.preview_target(w.id, leaf("transform3d.pos"), Value::Vec3([p.x as f64, p.y as f64, p.z as f64])) {
@@ -749,7 +749,7 @@ pub(crate) fn hand_off(
     let at = Vec3::new(px as f32, py as f32, pz as f32);
     let mut origin = at;
     let mut grab_offset = Vec3::ZERO;
-    if let Some(ray) = crate::bevy_app::picking::camera_ray_from_window_px(cam, cam_tf, local)
+    if let Some(ray) = crate::bevy_app::picking::camera_ray(cam, cam_tf, local)
         && let Some(hit) = intersect_ray_plane(ray, origin, normal)
     {
         grab_offset = at - hit;

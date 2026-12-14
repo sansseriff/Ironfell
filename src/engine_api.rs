@@ -1070,20 +1070,7 @@ pub fn document_author(app: &mut WorkerApp, verb: String, args: String) -> Strin
                 ("add empty".into(), vec![iron_document::Op::Create { id: e, ty: iron_document::TypeId::lookup("empty").expect("registered"), parent: Some(parent), order, facets: vec![t.wrap(), name.wrap()] }], Some(shown.unwrap_or(e)))
             }
             "reset_crop" => {
-                let node = id("node")?;
-                if store.0.resolved(node, "mesh.asset".parse().unwrap()).and_then(|v| v.as_str().map(|s| s == "image")) != Some(true) {
-                    return Err("Select an image".into());
-                }
-                let defaults = iron_document::FacetKind::Mesh.default_facet();
-                let mut ops = Vec::new();
-                for path in iron_document::assets::CROP {
-                    let slot = defaults.get(path.field).expect("declared crop field");
-                    match doc.leaf(node, path) {
-                        Some(current) if current == slot => continue,
-                        Some(iron_document::Slot::Const(_)) => ops.push(iron_document::Op::Set { id: node, path, slot: slot.clone() }),
-                        _ => return Err("Cannot reset computed crop bounds".into()),
-                    }
-                }
+                let ops = iron_document::crop::reset_crop(&store.0, id("node")?)?;
                 if ops.is_empty() { return Ok(serde_json::json!({"ok": true})); }
                 ("reset crop".into(), ops, None)
             }
@@ -1657,20 +1644,36 @@ pub fn image_asset(app: &mut WorkerApp, hash: String, png: String) -> Result<Str
     Ok(serde_json::json!({"ok": true, "hash": hash, "width": size.x, "height": size.y}).to_string())
 }
 
-/// List every unique valid SHA-256 image hash required by live `mesh` nodes
-/// (`mesh.asset == "image"`) in the active (or pending-load) document as a
-/// sorted JSON string array.
-pub fn image_assets(app: &mut WorkerApp, snapshot: Option<String>) -> Result<String, String> {
-    // Evaluate the exact snapshot being transferred without mutating the open document.
-    let loaded = snapshot.as_deref().map(iron_document::Store::load).transpose().map_err(|e| e.to_string())?;
+/// The portable manifest of the captured revision
+/// `snapshot`: every content hash an authored slot of a live node names,
+/// inactive choices included, as a sorted JSON string array
+/// (`assets::required_hashes`). Not what the renderer needs now.
+pub fn image_assets(_app: &mut WorkerApp, snapshot: String) -> Result<String, String> {
+    let store = iron_document::Store::load(&snapshot).map_err(|e| e.to_string())?;
+    serde_json::to_string(&iron_document::assets::required_hashes(&store)).map_err(|e| e.to_string())
+}
+
+/// Live texture demand follows the same visible pages as materialization.
+/// A capture requests its own composition, including embedded pages.
+pub fn image_demand(app: &mut WorkerApp, source: Option<String>) -> Result<String, String> {
+    use iron_document::{composition::composition_of, assets};
     let world = app.world();
-    let store = loaded.as_ref().or_else(|| world
-        .get_resource::<crate::document_bridge::PendingLoad>()
-        .and_then(|load| load.0.as_ref()))
+    let store = world.get_resource::<crate::document_bridge::PendingLoad>()
+        .and_then(|load| load.0.as_ref())
         .or_else(|| world.get_resource::<crate::document_bridge::DocumentStore>().map(|s| &s.0))
         .ok_or_else(|| "document bridge not installed".to_owned())?;
-    let hashes = iron_document::assets::required_hashes(store);
-    serde_json::to_string(&hashes).map_err(|error| error.to_string())
+    let doc = store.tree();
+    let pages = if let Some(source) = source {
+        let id = source.parse().map_err(|_| "invalid image source")?;
+        let root = composition_of(doc, id).unwrap_or(id);
+        Some(store.pages_shown_from(root))
+    } else {
+        store.shown_compositions().map(|pages| pages.into_iter().flat_map(|c| store.pages_shown_from(c)).collect())
+    };
+    let hashes: std::collections::BTreeSet<_> = assets::images(store)
+        .filter(|(id, _)| pages.as_ref().is_none_or(|p| composition_of(doc, *id).is_some_and(|c| p.contains(&c))))
+        .filter_map(|(_, asset)| asset.hash().map(str::to_owned)).collect();
+    serde_json::to_string(&hashes).map_err(|e| e.to_string())
 }
 
 pub fn import_image_plane(app: &mut WorkerApp, composition: String, name: String, hash: String) -> Result<String, String> {
@@ -1759,25 +1762,41 @@ mod image_asset_tests {
 
         // Required hashes lists the imported hash once (even when imported twice).
         let _ = import_image_plane(&mut app, comp.to_string(), "photo-2".into(), hash.clone()).unwrap();
-        let required: Vec<String> = serde_json::from_str(&image_assets(&mut app, None).unwrap()).unwrap();
+        let required: Vec<String> = serde_json::from_str(&image_demand(&mut app, None).unwrap()).unwrap();
         assert_eq!(required, vec![hash.clone()]);
 
-        // Saved canonical JSON holds the hash and dimensions, never the PNG bytes, and uses schema 26.
+        // Saved canonical JSON holds the hash and dimensions, never the PNG bytes, and uses the current schema.
         let saved = app.world().resource::<crate::document_bridge::DocumentStore>().0.save();
         assert!(saved.starts_with(&format!("{{\"schema\": {},", iron_document::serial::SCHEMA)));
         assert!(saved.contains(&hash));
         assert!(!saved.contains(&b64));
         let store = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
-        assert_eq!(store.resolved(id, "mesh.image".parse().unwrap()), Some(Value::Str(hash.clone())));
+        assert_eq!(store.resolved(id, "mesh.image".parse().unwrap()), Some(Value::Asset(iron_document::AssetRef::parse(&hash).unwrap())));
         assert_eq!(store.resolved(id, "mesh.image_width".parse().unwrap()), Some(Value::Number(40.0)));
         assert_eq!(store.resolved(id, "mesh.image_height".parse().unwrap()), Some(Value::Number(20.0)));
         assert_eq!(crate::document_bridge::image_half_size(store, id), Some(Vec3::new(1.0, 0.5, 0.0)));
 
-        // PendingLoad is visible to `image_assets` immediately before the next sync.
+        // PendingLoad is visible to `image_demand` immediately before the next sync.
         let reloaded = Store::load(&saved).unwrap();
         app.world_mut().resource_mut::<crate::document_bridge::PendingLoad>().0 = Some(reloaded);
-        let pending_required: Vec<String> = serde_json::from_str(&image_assets(&mut app, None).unwrap()).unwrap();
+        let pending_required: Vec<String> = serde_json::from_str(&image_demand(&mut app, None).unwrap()).unwrap();
         assert_eq!(pending_required, vec![hash]);
+    }
+
+    #[test]
+    fn hidden_image_travels_with_document_but_is_only_requested_on_demand() {
+        let (mut app, comp) = app_with_3d_comp();
+        let (hash, png) = make_png(4, 2, [12, 34, 56, 255]);
+        image_asset(&mut app, hash.clone(), png).unwrap();
+        import_image_plane(&mut app, comp.to_string(), "photo".into(), hash.clone()).unwrap();
+        let snapshot = {
+            let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+            ds.0.set_observe_all(false);
+            ds.0.save()
+        };
+        assert_eq!(image_demand(&mut app, None).unwrap(), "[]");
+        assert_eq!(image_assets(&mut app, snapshot).unwrap(), json!([hash]).to_string());
+        assert_eq!(image_demand(&mut app, Some(comp.to_string())).unwrap(), json!([hash]).to_string());
     }
 
     #[test]
@@ -1791,8 +1810,8 @@ mod image_asset_tests {
         apply_ops(&mut copy, "delete", "human", vec![iron_document::Op::Delete { id }]).unwrap();
         let saved = copy.save();
         assert!(saved.contains(&hash), "the tombstone still owns a serialized facet");
-        assert_eq!(image_assets(&mut app, Some(saved)).unwrap(), "[]");
-        assert_eq!(image_assets(&mut app, None).unwrap(), json!([hash]).to_string());
+        assert_eq!(image_assets(&mut app, saved).unwrap(), "[]");
+        assert_eq!(image_demand(&mut app, None).unwrap(), json!([hash]).to_string());
     }
 
     #[test]
@@ -1816,7 +1835,7 @@ mod image_asset_tests {
         assert_eq!(reset(&mut app)["ok"], true);
         let store = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
         let last_tx = store.history().log().last().unwrap();
-        assert_eq!(last_tx.ops.len(), 4);
+        assert_eq!(last_tx.ops.len(), 2, "only the two changed edges are authored");
         assert_eq!(store.resolved(id, "mesh.crop_left".parse().unwrap()), Some(Value::Number(0.0)));
         assert_eq!(store.resolved(id, "mesh.crop_top".parse().unwrap()), Some(Value::Number(0.0)));
         assert_eq!(store.resolved(id, "mesh.crop_right".parse().unwrap()), Some(Value::Number(1.0)));
@@ -1828,7 +1847,9 @@ mod image_asset_tests {
             label: "bind".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
             ops: vec![Op::Set { id, path: "mesh.crop_left".parse().unwrap(), slot: Slot::bound(iron_document::expr::Expr::parse("0.1").unwrap()) }],
         }).unwrap();
-        assert_eq!(reset(&mut app)["ok"], false);
+        assert_eq!(reset(&mut app)["ok"], true);
+        let store = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
+        assert!(matches!(store.tree().leaf(id, "mesh.crop_left".parse().unwrap()), Some(Slot::Bound(_))));
     }
 
     #[test]
@@ -1888,7 +1909,7 @@ mod image_asset_tests {
         assert!(worker.world().get::<crate::bevy_app::scene3d::Shape>(entity).is_none());
 
         // Host discovers required hash and supplies bytes via `image_asset`.
-        let required: Vec<String> = serde_json::from_str(&image_assets(&mut worker, None).unwrap()).unwrap();
+        let required: Vec<String> = serde_json::from_str(&image_demand(&mut worker, None).unwrap()).unwrap();
         assert_eq!(required, vec![hash.clone()]);
         image_asset(&mut worker, hash.clone(), b64).unwrap();
 
@@ -2097,6 +2118,7 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
     }
     let assets = world.get_resource::<crate::document_bridge::MeshAssets>().ok_or("mesh resources unavailable")?;
     let meshes = world.get_resource::<Assets<Mesh>>().ok_or("mesh data unavailable")?;
+    let image_assets = world.get_resource::<crate::document_bridge::ImageAssets>();
 
     let mut camera_view: Option<(PerspectiveView, f64)> = None;
     let pick_ray = if let Some(camera) = query.get("camera") {
@@ -2159,17 +2181,23 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
         }
     }
     let mut entries = Vec::new();
+    let mut unavailable: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for id in doc.descendants(comp) {
         if id.is_session() || !doc.live(id).is_some_and(|node| node.ty.name() == "mesh") || iron_document::expand::in_repeat_template(doc, id) { continue; }
         let asset = store.resolved(id, "mesh.asset".parse().unwrap()).and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_else(|| "torus".into());
         let cols = store.world_affine3(id).to_cols().map(|value| value as f32);
         let pose = bevy::math::Affine3A::from_cols_array(&cols);
-        let geometry = MeshGeometry::resolve(store, id, &asset, assets, meshes)?;
-        let (half, local_center) = geometry.bounds(&asset, assets);
-        let center = pose.transform_point3(local_center);
-        let extent = pose.matrix3.x_axis.abs() * half.x + pose.matrix3.y_axis.abs() * half.y + pose.matrix3.z_axis.abs() * half.z;
-        let min = center - Vec3::from(extent);
-        let max = center + Vec3::from(extent);
+        let geometry = match MeshGeometry::resolve(store, id, &asset, assets, meshes, image_assets) {
+            Ok(geometry) => geometry,
+            Err(reason) => {
+                unavailable.insert(id.to_string(), reason);
+                continue;
+            }
+        };
+        let Some((min, max)) = geometry.world_aabb(pose) else {
+            unavailable.insert(id.to_string(), format!("invalid mesh bounds: {id}"));
+            continue;
+        };
         entries.push(Entry { id: id.to_string(), parent: doc.parent_of(id).map(|p| p.to_string()), asset, pose, min, max, geometry });
     }
 
@@ -2180,6 +2208,9 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
             _ => 4,
         };
         let Some(target_entry) = entries.iter().find(|e| e.id == target) else {
+            if let Some(reason) = unavailable.get(target) {
+                return Err(format!("visibility: {reason}"));
+            }
             return Err(format!("visibility: {target} is not an evaluated mesh in {comp} (see iron.scene3d)"));
         };
         let projected = view.project_aabb(target_entry.min, target_entry.max)?;
@@ -2308,12 +2339,13 @@ fn inspect_meshes_uses_validated_indexed_geometry_without_allocating_meshes() {
     let mut store = Store::new();
     let plan = edit::plan_intents(&store, &json!([
         { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
+        { "op": "create", "type": "camera", "in": "$c", "id": "$cam", "props": { "name": "cam", "transform3d.pos": [12.0, 1.0, 6.0] } },
         { "op": "create", "type": "mesh", "in": "$c", "id": "$m", "props": {
             "name": "sheet", "mesh.asset": "indexed", "transform3d.pos": [10.0, 0.0, 0.0]
         } },
     ])).unwrap();
     store.apply(TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
-    let (comp, mesh_id) = (plan.aliases["$c"], plan.aliases["$m"]);
+    let (comp, cam_id, mesh_id) = (plan.aliases["$c"], plan.aliases["$cam"], plan.aliases["$m"]);
     let set_geom = |store: &mut Store, geom: Value| {
         store.apply(TransactionInput {
             label: "g".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
@@ -2368,7 +2400,7 @@ fn inspect_meshes_uses_validated_indexed_geometry_without_allocating_meshes() {
     assert_eq!(miss, json!([]));
     assert_eq!(world.resource::<Assets<Mesh>>().len(), mesh_count_before);
 
-    // Invalid geometry reports the specific validation failure (including bad optional normals/colors).
+    // Invalid geometry is isolated from scene listings while targeted visibility reports the specific failure.
     for (invalid, expected) in [
         (Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 3.0]))]), "vertex index 3 out of range"),
         (Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("normals", series(vec![0.0; 3]))]), "invalid geometry.normals length"),
@@ -2376,10 +2408,185 @@ fn inspect_meshes_uses_validated_indexed_geometry_without_allocating_meshes() {
         (Value::record("indexed", [("positions", series(vec![0.0; 9])), ("indices", series(vec![0.0, 1.0, 2.0])), ("colors", series(vec![1.5; 12]))]), "geometry.colors values must be in [0, 1]"),
     ] {
         set_geom(&mut store, invalid);
-        let err = inspect_meshes(&world, &store, comp, &json!({})).unwrap_err();
-        assert!(err.starts_with(&format!("invalid indexed geometry: {mesh_id}: ")), "{err}");
+        let listed: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({})).unwrap()).unwrap();
+        assert_eq!(listed, json!([]));
+        let err = inspect_meshes(&world, &store, comp, &json!({
+            "camera": cam_id.to_string(),
+            "viewport": [400, 300],
+            "visibility": mesh_id.to_string(),
+        })).unwrap_err();
+        assert!(err.starts_with(&format!("visibility: invalid indexed geometry: {mesh_id}: ")), "{err}");
         assert!(err.contains(expected), "expected {expected:?} in {err:?}");
     }
+}
+
+#[test]
+fn inspect_meshes_isolates_invalid_and_unloaded_meshes_and_uses_exact_bounds() {
+    use base64::Engine;
+    use iron_document::{Actor, Dim, Op, Slot, Store, TransactionInput, Value, edit};
+    use serde_json::{Value as Json, json};
+
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 40, 20);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        let data: Vec<u8> = (0..(40 * 20)).flat_map(|_| [255u8, 0, 0, 255]).collect();
+        writer.write_image_data(&data).unwrap();
+    }
+    let hash = crate::document_bridge::image_plane_sha256_for_test(&png_bytes);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+
+    let mut store = Store::new();
+    let plan = edit::plan_intents(&store, &json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "world", "dims": "3d" } },
+        { "op": "create", "type": "camera", "in": "$c", "id": "$cam", "props": { "name": "cam", "transform3d.pos": [0.0, 0.0, 6.0] } },
+        { "op": "create", "type": "mesh", "in": "$c", "id": "$cube", "props": {
+            "name": "cube", "mesh.asset": "cube", "transform3d.pos": [0.0, 0.0, 0.0]
+        } },
+        { "op": "create", "type": "mesh", "in": "$c", "id": "$bad_indexed", "props": {
+            "name": "bad", "mesh.asset": "indexed", "transform3d.pos": [0.0, 0.0, 2.0]
+        } },
+        { "op": "create", "type": "mesh", "in": "$c", "id": "$img", "props": {
+            "name": "front-img", "mesh.asset": "image", "mesh.image": hash,
+            "mesh.image_width": 40, "mesh.image_height": 20, "transform3d.pos": [0.0, 0.0, 2.0]
+        } },
+        { "op": "create", "type": "mesh", "in": "$c", "id": "$bad_crop", "props": {
+            "name": "bad-crop", "mesh.asset": "image", "mesh.image": hash,
+            "mesh.image_width": 40, "mesh.image_height": 20, "transform3d.pos": [4.0, 0.0, 0.0]
+        } },
+    ])).unwrap();
+    store.apply(TransactionInput { label: "seed".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+    let comp = plan.aliases["$c"];
+    let cam = plan.aliases["$cam"];
+    let cube = plan.aliases["$cube"];
+    let bad_indexed = plan.aliases["$bad_indexed"];
+    let img = plan.aliases["$img"];
+    let bad_crop = plan.aliases["$bad_crop"];
+
+    // Make `$bad_indexed` malformed and `$bad_crop` evaluate to an invalid formula-driven crop (0.8 > 0.5).
+    store.apply(TransactionInput {
+        label: "invalid".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
+        ops: vec![
+            Op::Set {
+                id: bad_indexed,
+                path: "mesh.geometry".parse().unwrap(),
+                slot: Slot::Const(Value::record("indexed", [
+                    ("positions", Value::series(vec![0.0; 9], Dim::NONE)),
+                    ("indices", Value::series(vec![0.0, 1.0, 9.0], Dim::NONE)),
+                ])),
+            },
+            Op::Set {
+                id: bad_crop,
+                path: "mesh.crop_right".parse().unwrap(),
+                slot: Slot::Const(Value::Number(0.5)),
+            },
+            Op::Set {
+                id: bad_crop,
+                path: "mesh.crop_left".parse().unwrap(),
+                slot: Slot::bound(iron_document::expr::Expr::parse("0.8").unwrap()),
+            },
+        ],
+    }).unwrap();
+
+    let mut world = World::new();
+    let mut meshes = Assets::<Mesh>::default();
+    let cube_mesh = meshes.add(Cuboid::from_size(Vec3::ONE).mesh());
+    world.insert_resource(meshes);
+    world.insert_resource(crate::document_bridge::MeshAssets {
+        torus: cube_mesh.clone(), torus_bounds: Cuboid::from_size(Vec3::ONE),
+        cube: cube_mesh.clone(), cylinder: cube_mesh.clone(), sphere: cube_mesh,
+        material: Handle::default(), gas_material: Handle::default(),
+    });
+    world.init_resource::<crate::document_bridge::ImageAssets>();
+
+    // Before image bytes load: malformed meshes and unloaded image do not suppress or occlude the valid cube.
+    let listed: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({})).unwrap()).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["id"], json!(cube.to_string()));
+
+    let ray_hits: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "ray": { "origin": [0.0, 0.0, 6.0], "direction": [0.0, 0.0, -1.0] }
+    })).unwrap()).unwrap();
+    assert_eq!(ray_hits.as_array().unwrap().len(), 1);
+    assert_eq!(ray_hits[0]["id"], json!(cube.to_string()));
+
+    let cube_vis: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "camera": cam.to_string(), "viewport": [400, 300], "visibility": cube.to_string(), "grid": 3
+    })).unwrap()).unwrap();
+    assert_eq!(cube_vis["status"], json!("nearest"));
+    assert_eq!(cube_vis["occluders"], json!([]));
+
+    // Targeting each unavailable mesh directly names the affected object and reason.
+    let bad_idx_err = inspect_meshes(&world, &store, comp, &json!({
+        "camera": cam.to_string(), "viewport": [400, 300], "visibility": bad_indexed.to_string()
+    })).unwrap_err();
+    assert!(bad_idx_err.contains(&bad_indexed.to_string()) && bad_idx_err.contains("vertex index 9 out of range"), "{bad_idx_err}");
+    let bad_crop_err = inspect_meshes(&world, &store, comp, &json!({
+        "camera": cam.to_string(), "viewport": [400, 300], "visibility": bad_crop.to_string()
+    })).unwrap_err();
+    assert!(bad_crop_err.contains(&bad_crop.to_string()) && bad_crop_err.contains("invalid image plane"), "{bad_crop_err}");
+    let unloaded_err = inspect_meshes(&world, &store, comp, &json!({
+        "camera": cam.to_string(), "viewport": [400, 300], "visibility": img.to_string()
+    })).unwrap_err();
+    assert!(unloaded_err.contains(&img.to_string()) && unloaded_err.contains("image asset not loaded"), "{unloaded_err}");
+
+    // Supply PNG bytes: `$img` now participates in bounds, raycast and occlusion while malformed neighbors stay isolated.
+    world.resource_mut::<crate::document_bridge::ImageAssets>().insert(&hash, &b64).unwrap();
+    let listed: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({})).unwrap()).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 2);
+    let img_row = listed.as_array().unwrap().iter().find(|r| r["id"] == json!(img.to_string())).unwrap();
+    assert_eq!(img_row["min"], json!([-1.0, -0.5, 2.0]));
+    assert_eq!(img_row["max"], json!([1.0, 0.5, 2.0]));
+
+    let ray_hits: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "ray": { "origin": [0.0, 0.0, 6.0], "direction": [0.0, 0.0, -1.0] }
+    })).unwrap()).unwrap();
+    assert_eq!(ray_hits[0]["id"], json!(img.to_string()));
+    assert_eq!(ray_hits[0]["distance"], json!(4.0));
+    assert_eq!(ray_hits[1]["id"], json!(cube.to_string()));
+
+    let cube_vis_after: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "camera": cam.to_string(), "viewport": [400, 300], "visibility": cube.to_string(), "grid": 3
+    })).unwrap()).unwrap();
+    assert_eq!(cube_vis_after["status"], json!("occluded"));
+    assert_eq!(cube_vis_after["occluders"][0]["id"], json!(img.to_string()));
+
+    // Flipped transform on `$img` preserves exact bounds and two-sided ray hits.
+    store.apply(TransactionInput {
+        label: "flip".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
+        ops: vec![Op::Set { id: img, path: "transform3d.scale".parse().unwrap(), slot: Slot::Const(Value::Vec3([-1.0, 1.0, 1.0])) }],
+    }).unwrap();
+    let flipped_hits: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({
+        "ray": { "origin": [0.25, 0.1, 6.0], "direction": [0.0, 0.0, -1.0] }
+    })).unwrap()).unwrap();
+    assert_eq!(flipped_hits[0]["id"], json!(img.to_string()));
+    assert_eq!(flipped_hits[0]["distance"], json!(4.0));
+
+    // Rotated indexed triangle produces exact vertex world AABB (tighter than rotating its local box).
+    store.apply(TransactionInput {
+        label: "rot_tri".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
+        ops: vec![
+            Op::Set {
+                id: bad_indexed,
+                path: "mesh.geometry".parse().unwrap(),
+                slot: Slot::Const(Value::record("indexed", [
+                    ("positions", Value::series(vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0], Dim::NONE)),
+                    ("indices", Value::series(vec![0.0, 1.0, 2.0], Dim::NONE)),
+                ])),
+            },
+            Op::Set {
+                id: bad_indexed,
+                path: "transform3d.rot".parse().unwrap(),
+                slot: Slot::Const(Value::Vec3([0.0, 0.0, std::f64::consts::FRAC_PI_4])),
+            },
+        ],
+    }).unwrap();
+    let listed: Json = serde_json::from_str(&inspect_meshes(&world, &store, comp, &json!({})).unwrap()).unwrap();
+    let tri_row = listed.as_array().unwrap().iter().find(|r| r["id"] == json!(bad_indexed.to_string())).unwrap();
+    let max_y = tri_row["max"][1].as_f64().unwrap();
+    assert!((max_y - std::f64::consts::SQRT_2).abs() < 1e-4, "expected exact rotated max.y ≈ √2, got {max_y}");
 }
 
 /// What a page's layout gets wrong, from the spatial index (bitter-lesson

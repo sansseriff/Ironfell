@@ -145,7 +145,12 @@ fn plane_mesh(region: kurbo::Rect) -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [w, 0.0, 0.0], [w, -h, 0.0], [0.0, -h, 0.0]]);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    let full = kurbo::Rect::new(0.0, 0.0, 1.0, 1.0);
+    let uvs: Vec<[f32; 2]> = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+        .into_iter()
+        .map(|local01| super::source_uv(full, local01, super::YOrientation::TopDown).map(|c| c as f32))
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_indices(Indices::U32(vec![0, 2, 1, 0, 3, 2]));
     mesh
 }

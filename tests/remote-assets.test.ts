@@ -267,7 +267,7 @@ test('deduplicates simultaneous downloads, isolates returned buffers, and clears
   assert.deepEqual(await Promise.all(nullWaiters), [null, null]);
   assert.equal(calls404, 1);
 
-  // Failed in-flight download rejects all waiters and allows clean retry.
+  // Transient failure retries once for all waiters, then the cache satisfies later reads.
   let attempt = 0;
   const gateFail = deferred<Response>();
   const remoteRetry = new RemoteAssets(storage, async () => {
@@ -277,9 +277,7 @@ test('deduplicates simultaneous downloads, isolates returned buffers, and clears
   const failWaiters = [remoteRetry.read(scopeB, HELLO_SHA256), remoteRetry.read(scopeB, HELLO_SHA256)];
   await Promise.resolve();
   gateFail.resolve(new Response(null, { status: 503 }));
-  const settled = await Promise.allSettled(failWaiters);
-  assert.equal(attempt, 1);
-  assert.ok(settled.every(s => s.status === 'rejected'));
+  assert.deepEqual(await Promise.all(failWaiters), [HELLO_BYTES, HELLO_BYTES]);
   assert.deepEqual(await remoteRetry.read(scopeB, HELLO_SHA256), HELLO_BYTES);
   assert.equal(attempt, 2);
 });

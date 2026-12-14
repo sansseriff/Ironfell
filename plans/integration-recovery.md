@@ -364,3 +364,41 @@ tests and the WebGL2 smoke passed, including a simulated early wakeup and
 interleaved 4 MiB images, pointer events and document calls. The SDK can
 still receive an explicit refusal if the webview queue itself fills.
 Next check is undo of a creation a peer now depends on.
+
+### Reopened 1B–3B · 2026-12-13
+
+- A cache without a known journal base refuses a complete copy. A simulated
+  replay failure followed by a 404 stayed fenced through the transition to
+  stopped. Export and Duplicate preserved the original journal. Library
+  deletion requires confirmation of the exact pending record under the
+  writer lock. A later edit invalidates that confirmation. An intact store
+  can still be duplicated after journal refusal. Reconnect resets undo.
+- A peer's formula now protects the input it references from local undo.
+  The regression failed before the change. Document and sync suites passed,
+  including 685 document integration tests.
+- Schema 27 stores typed asset references. Snapshot transfer walks authored
+  constants and expression literals, including inactive choices. Dynamic
+  code can drive a choice between declared assets through a formula. Raw
+  strings cannot construct arbitrary asset references at runtime. The host
+  retains original bytes for the lifetime of a scope. No per-asset garbage
+  collection was added. Live demand follows the displayed or captured pages.
+- Editor, library and temporary files use the same verified JSON envelope.
+  Remote copies read into the destination without creating a source bucket.
+  Missing staged hashes can be restaged once for the same snapshot. Concurrent
+  downloads share bounded retries. 288 Bun tests passed. UI checks reported
+  no errors and 11 warnings.
+- Crop keeps reversible numeric leaves. Completing untouched edges was
+  removed. Validate constant rectangles after expansion and group conflicts
+  by the affected rectangle. Compatible peer edge changes can combine.
+  Invalid dynamic results are diagnosed when inspecting the affected mesh.
+  Reset removes overrides to restore inheritance. Bevy builds the 3D
+  rectangle and reuses texture and material handles. Source mapping uses
+  kurbo coordinates. Iron's 2D document has no new renderer dependency.
+- 76 native engine tests passed, seven ignored. A perspective regression
+  caught double rejection at a clipped boundary. Projecting the validated
+  view point through the camera matrix fixed it. Both WASM backends built.
+  WebGL2 passed the standard smoke, delayed takeover, inspection, visibility,
+  preview shots and image checks at 1× and 2× (including a clean-profile
+  switch to an inactive image). Visibility was rerun after the WebGPU build
+  triggered a dev-server reload. Next check is publication against the
+  matching schema and reconnect after an interrupted exchange.

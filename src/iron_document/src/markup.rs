@@ -539,6 +539,7 @@ pub(crate) fn slot(kind: ValueKind, raw: &str, names: &Names) -> Result<Slot, St
         ValueKind::Series if t == "[]" => empty_series(),
         ValueKind::Series => Value::parse_series(t).unwrap_or_else(|| Err("expected two or more numbers, then an optional unit".into()))?,
         ValueKind::Geometry => Value::Str(t.to_owned()),
+        ValueKind::Asset => Value::Asset(crate::value::AssetRef::parse(t).ok_or("expected a content hash, 64 lowercase hex digits")?),
         ValueKind::Fn => return Err("a function is written as a binding, {= x => …}".into()),
         ValueKind::List => return Err("a list is written as a binding, {= list(…)}".into()),
         ValueKind::Record => return Err("a record is set by a binding".into()),

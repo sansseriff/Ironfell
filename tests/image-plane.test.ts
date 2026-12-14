@@ -116,7 +116,7 @@ function makeFakeEngine() {
         case 'image_asset':
           engineAssets.set(cmd.hash, cmd.png);
           return { ok: true } as T;
-        case 'image_assets':
+        case 'image_demand':
           return [...referenced] as T;
         case 'import_image_plane': {
           const id = `#img${nextId++}`;
@@ -170,7 +170,7 @@ test('ephemeral demo imports, reads leaves, crops, and re-hydrates across engine
   loader.reset();
   engine.calls.length = 0;
   await loader.sync();
-  assert.deepEqual(engine.calls.map(c => c.op), ['image_assets', 'image_asset']);
+  assert.deepEqual(engine.calls.map(c => c.op), ['image_demand', 'image_asset']);
   assert.equal(engine.engineAssets.get(expectedHash), encodeBase64(png));
 });
 
@@ -196,7 +196,7 @@ test('local scope stores via Scopes.putAsset, hydrates via Scopes.getAsset, and 
   // Committed edit triggers sync(): hashA is already supplied, so zero extra getAsset/image_asset calls.
   engine.calls.length = 0;
   await loader.sync();
-  assert.deepEqual(engine.calls.map(c => c.op), ['image_assets']);
+  assert.deepEqual(engine.calls.map(c => c.op), ['image_demand']);
   assert.equal(stats().getCalls, 0);
 
   // Add hashB (plus duplicate and invalid hash) to simulate reload/paste/edit.
@@ -204,7 +204,7 @@ test('local scope stores via Scopes.putAsset, hydrates via Scopes.getAsset, and 
   engine.setReferenced([hashA, hashB, hashB, 'not-a-valid-hash']);
   engine.calls.length = 0;
   await loader.sync();
-  assert.deepEqual(engine.calls.map(c => c.op), ['image_assets', 'image_asset']);
+  assert.deepEqual(engine.calls.map(c => c.op), ['image_demand', 'image_asset']);
   assert.equal(stats().getCalls, 1);
   assert.equal(engine.engineAssets.get(hashB), encodeBase64(pngB));
 
@@ -348,7 +348,7 @@ test('import aborts if document or scope changes mid-upload, and reset cancels s
   await syncTask;
 
   assert.equal(engine2.engineAssets.size, 0);
-  assert.deepEqual(engine2.calls.map(c => c.op), ['image_assets']);
+  assert.deepEqual(engine2.calls.map(c => c.op), ['image_demand']);
 });
 
 test('hydration caps concurrent loads and coalesces overlapping sync calls', async () => {
@@ -384,6 +384,6 @@ test('hydration caps concurrent loads and coalesces overlapping sync calls', asy
 
   assert.ok(peak <= 4, `expected bounded concurrency <= 4, saw ${peak}`);
   assert.equal(engine.engineAssets.size, 9);
-  const listCalls = engine.calls.filter(c => c.op === 'image_assets').length;
-  assert.ok(listCalls <= 2, `expected coalesced image_assets scans, saw ${listCalls}`);
+  const listCalls = engine.calls.filter(c => c.op === 'image_demand').length;
+  assert.ok(listCalls <= 2, `expected coalesced image_demand scans, saw ${listCalls}`);
 });

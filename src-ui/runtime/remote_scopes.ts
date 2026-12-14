@@ -12,7 +12,7 @@ export interface RemoteScopeHost {
   imageHashes(text: string): Promise<string[]>;
   info(): Promise<ScopeInfo>;
   exportText(): Promise<{ name: string; text: string }>;
-  importText(text: string, name: string): Promise<void>;
+  importText(text: string, name: string, images: Map<string, Uint8Array>): Promise<void>;
 }
 
 export function scopePath(id: string): string {
@@ -53,9 +53,19 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
       for (const hash of hashes) {
         if (!await assets.put(id, hash, copyBytes(await read(hash)), true)) return existing();
       }
-      const response = await request(scopePath(id), {
+      const publish = () => request(scopePath(id), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text,
       });
+      let response = await publish();
+      if (response.status === 422) {
+        const { missing } = await response.json();
+        if (!Array.isArray(missing) || !missing.length || missing.some(hash => !hashes.includes(hash)))
+          throw new Error('The server requires assets outside this revision. Check the document schema.');
+        for (const hash of new Set<string>(missing)) {
+          if (!await assets.put(id, hash, copyBytes(await read(hash)), true)) return existing();
+        }
+        response = await publish();
+      }
       if (response.status === 409) {
         await response.body?.cancel?.().catch(() => {});
         return existing();
@@ -80,10 +90,13 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
       if (snapshot.scope !== id) throw new Error('Unexpected snapshot identity');
       const { schema } = await scopes.info();
       if (!isNonNegSafeInt(schema) || snapshot.schema !== schema) throw new Error('Document schema mismatch');
+      const images = new Map<string, Uint8Array>();
       for (const hash of await scopes.imageHashes(text)) {
-        if (!await assets.read(id, hash)) throw new Error(`Missing image asset ${hash}`);
+        const bytes = await storage.getAsset(id, hash) ?? await assets.download(id, hash);
+        if (!bytes) throw new Error(`Missing image asset ${hash}`);
+        images.set(hash, bytes);
       }
-      await scopes.importText(text, name);
+      await scopes.importText(text, name, images);
     },
   };
 }

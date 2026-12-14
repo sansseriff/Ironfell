@@ -1,10 +1,10 @@
 import { test, expect } from 'bun:test';
 import { MemoryScopeStorage, newScopeId } from '../src-ui/runtime/scope_storage';
-import { ScopeLibrary } from '../src-ui/runtime/scopes';
+import { Scopes, ScopeLibrary } from '../src-ui/runtime/scopes';
 import { packScopeFile, unpackScopeFile } from '../src-ui/runtime/scope_archive';
 
-test('a portable copy transfers only evaluated images and preserves exact document bytes', async () => {
-  const text = '{"schema":26,"version":2,"counter":18446744073709551615}';
+test('a portable copy transfers only declared images and preserves exact document bytes', async () => {
+  const text = '{"schema":27,"version":2,"counter":18446744073709551615}';
   const source = new MemoryScopeStorage(), dest = new MemoryScopeStorage();
   const id = newScopeId();
   const hash = await source.putAsset(id, new Uint8Array([1, 2]));
@@ -12,8 +12,16 @@ test('a portable copy transfers only evaluated images and preserves exact docume
   const read = (key: string) => source.getAsset(id, key);
   expect(await packScopeFile(text, [], read)).toBe(text);
   const file = await packScopeFile(text, [hash], read);
-  const library = new ScopeLibrary(dest, null);
-  const copy = await library.importText(file, 'copy');
+  const editor = new Scopes({
+    async call(fn) { return fn === 'image_assets' ? [hash] : { version: 2 }; },
+    async save() { return text; },
+  }, dest, null);
+  await expect(editor.importFile(text, 'missing')).rejects.toThrow('Missing image');
+  const extra = await packScopeFile(text, [hash, deleted], read);
+  await expect(editor.importFile(extra, 'extra')).rejects.toThrow('Unexpected image');
+  expect(await dest.list()).toHaveLength(0);
+  await editor.importFile(file, 'copy');
+  const copy = editor.state().current!.id;
   expect((await dest.read(copy))?.snapshot).toBe(text);
   expect(await dest.getAsset(copy, hash)).toEqual(await read(hash));
   expect(await dest.getAsset(copy, deleted)).toBeNull();
@@ -24,7 +32,7 @@ test('a portable copy transfers only evaluated images and preserves exact docume
 test('library deletion preserves unconfirmed room edits', async () => {
   const storage = new MemoryScopeStorage(), id = newScopeId();
   const library = new ScopeLibrary(storage, null);
-  const record = { scope: id, replica: '1'.repeat(32), schema: 26, after: 0, outbox: '[{"seq":1}]' };
+  const record = { scope: id, replica: '1'.repeat(32), schema: 27, after: 0, outbox: '[{"seq":1}]' };
   await storage.writeRoom(record);
   await expect(library.remove(id)).rejects.toThrow('unconfirmed');
   expect(await storage.readRoom(id)).toEqual(record);

@@ -1,5 +1,5 @@
 use crate::camera_controller::CameraController;
-use bevy::shape::{Aabb3d, Bounded3d};
+use bevy::shape::Aabb3d;
 use bevy::prelude::*;
 use bevy::camera::visibility::RenderLayers;
 use std::ops::Deref;
@@ -235,17 +235,33 @@ pub(crate) fn render_active_shapes(
 pub(crate) fn update_aabbes(
     mut commands: Commands,
     mut config_store: ResMut<bevy::gizmos::config::GizmoConfigStore>,
-    query: Query<(Entity, &Shape, &Transform), Or<(Changed<Shape>, Changed<Transform>)>>,
+    meshes: Option<Res<Assets<Mesh>>>,
+    query: Query<
+        (Entity, &Shape, &Transform, Option<&GlobalTransform>, Option<&Mesh3d>),
+        Or<(Changed<Shape>, Changed<Transform>, Changed<GlobalTransform>, Changed<Mesh3d>)>,
+    >,
 ) {
     for (_, config, _) in config_store.iter_mut() {
         config.line.width = 3.;
     }
-    for (entity, shape, transform) in query.iter() {
-        let rotation = transform.rotation;
-        let aabb = match shape {
-            Shape::Box(bounds, center) => Cuboid::from_size(bounds.size() * transform.scale.abs()).aabb_3d(Isometry3d::new(transform.transform_point(*center), rotation)),
-        };
-        commands.entity(entity).insert(CurrentVolume(aabb));
+    for (entity, shape, transform, global, mesh3d) in query.iter() {
+        let pose = global.map(|g| g.affine()).unwrap_or_else(|| {
+            bevy::math::Affine3A::from_scale_rotation_translation(transform.scale, transform.rotation, transform.translation)
+        });
+        let aabb = mesh3d
+            .and_then(|m| meshes.as_deref().and_then(|assets| assets.get(&m.0)))
+            .and_then(|mesh| crate::bevy_app::picking::MeshGeometry::Mesh(mesh).world_aabb(pose))
+            .or_else(|| match shape {
+                Shape::Box(bounds, center) => crate::bevy_app::picking::box_world_aabb(pose, bounds.half_size, *center),
+            });
+        match aabb {
+            Some((min, max)) => {
+                commands.entity(entity).insert(CurrentVolume(Aabb3d { min: min.into(), max: max.into() }));
+            }
+            None => {
+                commands.entity(entity).remove::<CurrentVolume>();
+            }
+        }
     }
 }
 
@@ -717,3 +733,40 @@ pub(crate) fn sync_view_images(
 /// The camera whose texture a composite quad pastes.
 #[derive(Component, Debug)]
 pub(crate) struct ViewCompositeOf(Entity);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn update_aabbes_matches_evaluated_mesh_bounds_under_rotation_and_flip() {
+        let mut world = World::new();
+        world.init_resource::<bevy::gizmos::config::GizmoConfigStore>();
+        let mut meshes = Assets::<Mesh>::default();
+        // Asymmetric triangle mesh: rotating its local AABB would be looser than its true vertices.
+        let mut tri = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
+        tri.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]]);
+        tri.insert_indices(bevy::mesh::Indices::U32(vec![0, 1, 2]));
+        let pose = bevy::math::Affine3A::from_scale_rotation_translation(
+            Vec3::new(-1.0, 1.0, 1.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_4),
+            Vec3::new(1.0, -2.0, 0.5),
+        );
+        let expected = crate::bevy_app::picking::MeshGeometry::Mesh(&tri).world_aabb(pose).unwrap();
+        let handle = meshes.add(tri);
+        world.insert_resource(meshes);
+
+        let e = world.spawn((
+            Mesh3d(handle),
+            Shape::Box(Cuboid::from_size(Vec3::new(2.0, 2.0, 0.0)), Vec3::new(1.0, 1.0, 0.0)),
+            Transform::from_matrix(Mat4::from(pose)),
+            GlobalTransform::from(pose),
+        )).id();
+
+        world.run_system_once(update_aabbes).unwrap();
+        let vol = world.get::<CurrentVolume>(e).expect("CurrentVolume computed");
+        assert!(Vec3::from(vol.0.min).abs_diff_eq(expected.0, 1e-5));
+        assert!(Vec3::from(vol.0.max).abs_diff_eq(expected.1, 1e-5));
+    }
+}

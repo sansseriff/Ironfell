@@ -276,6 +276,37 @@ try {
   assertFullPixels(resetCapture, "reset capture");
 
   assert.deepEqual(host.takeLogs().errors, []);
+  // Store a second PNG without ever displaying it in this profile. Both
+  // branches must travel with the file, while the view requests only one.
+  const { day, night } = await host.eval(`
+    const { OpfsScopeStorage } = await import('/Ironfell/src-ui/runtime/scope_storage.ts');
+    const canvas = document.createElement('canvas');
+    canvas.width = ${IMG_W}; canvas.height = ${IMG_H};
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0000ff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const night = await new OpfsScopeStorage().putAsset(__iron.scope().current.id, new Uint8Array(await png.arrayBuffer()));
+    const day = (await __iron.call('leaf_json', [['${planeId}'], 'mesh.image']))['${planeId}'];
+    return { day, night };
+  `) as { day: string; night: string };
+  const toggle = await runSdk(host, `
+    const tx = await iron.tx();
+    const mode = tx.createParam('${setup.sceneId}', 'night', 0);
+    const made = await tx.commit('daylight');
+    if (!made.ok) throw Error(JSON.stringify(made));
+    const bind = await iron.tx();
+    bind.set('${planeId}', { 'mesh.image': { formula: mode.id + ".let.value > 0 ? asset('${night}') : asset('${day}')" } });
+    const bound = await bind.commit('two images');
+    if (!bound.ok) throw Error(JSON.stringify(bound));
+    return mode.id;`);
+  assert.deepEqual(await host.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`), [day]);
+  const switchImage = async (target: PageHost) => {
+    const r = await runSdk(target, `const tx = await iron.tx(); tx.setParam('${toggle}', 1); return await tx.commit('night');`);
+    assert.ok(r.ok, JSON.stringify(r));
+    const pixels = await captureCamera(target, setup.cameraId);
+    assert.ok(pixels.red === 0 && pixels.blue > 5000, JSON.stringify(pixels));
+  };
   // The file must work without access to the exporting profile or the relay.
   await host.page.locator('[data-scope-menu]').click();
   const download = host.page.waitForEvent('download', { timeout: 8000 });
@@ -293,6 +324,8 @@ try {
     await offline.page.waitForFunction('window.__iron.scope().current.id !== ' + JSON.stringify(before), null, { timeout: 8000 });
     assert.equal((await readPlane(offline, planeId))?.png, originalPng);
     assertFullPixels(await captureCamera(offline, setup.cameraId), "portable copy");
+    await switchImage(offline);
+    console.log("PASS: inactive asset renders after a clean-profile switch");
     assert.deepEqual(offline.takeLogs().errors, []);
     console.log("PASS: portable file restores original PNG and pixels in a clean profile");
   } finally { await offline.close(); }
@@ -322,12 +355,15 @@ try {
       await fresh.eval(`return await __iron.scopes.remote().openCopy("${room.id}")`);
       assert.equal((await readPlane(fresh, planeId))?.png, originalPng);
       assertFullPixels(await captureCamera(fresh, setup.cameraId), "remote copy");
+      await switchImage(fresh);
       assert.deepEqual(fresh.takeLogs().errors, []);
       assert.deepEqual(host.takeLogs().errors, ["Failed to load resource: the server responded with a status of 404 (Not Found)", "Failed to load resource: the server responded with a status of 409 (Conflict)"]);
       console.log("PASS: interrupted image publication resumes and renders in a fresh browser");
     } finally { await fresh.close(); }
   }
 
+  await host.eval("return __iron.scopes.duplicate()");
+  await switchImage(host);
   const { errors } = host.takeLogs();
   assert.equal(errors.length, 0, `console/page errors: ${JSON.stringify(errors)}`);
   console.log(

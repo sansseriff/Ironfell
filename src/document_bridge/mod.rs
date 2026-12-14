@@ -62,7 +62,9 @@ pub use nest::{EmbedImage, EmbedImages, EmbedView, EmbedViews};
 pub use materialize::{Doc2d, Doc3d, Drawables, MeshAssets, MeshColor, Modes, Shape2d, path_outline};
 pub(crate) use materialize::{IndexedGeometry, MeshAsset, validate_indexed_geometry};
 pub use image_plane::ImageAssets;
-pub(crate) use image_plane::{Plane as ImagePlaneSpec, has_missing_image_entity, image_half_size};
+pub(crate) use image_plane::{Plane as ImagePlaneSpec, YOrientation, has_missing_image_entity, source_uv};
+#[cfg(test)]
+pub(crate) use image_plane::image_half_size;
 #[cfg(test)]
 pub(crate) use image_plane::sha256_hex as image_plane_sha256_for_test;
 pub use panel_views::{CompositionLayers, FocusRequests, InComposition, ViewCameras, PanelView, PanelViews};

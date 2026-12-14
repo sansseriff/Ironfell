@@ -11,7 +11,7 @@
  * state into reactive fields through `onChange`.
  */
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
-import { packScopeFile, unpackScopeFile } from './scope_archive';
+import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
 import { remoteScopes } from './remote_scopes';
 import { LiveRoom, ScopeDownloadError } from './live_room';
 
@@ -191,9 +191,14 @@ export class Scopes {
    * storage, so the caller adds nothing to it; `'missing'` that the scope
    * named does not exist (nothing was opened).
    */
-  boot(prepare: () => Promise<void>, target: { open: string } | { create: 'empty' | 'demo' } | { last: true } = { last: true }): Promise<'opened' | 'created' | 'missing'> {
+  boot(prepare: () => Promise<void>, target: { file: File } | { open: string } | { create: 'empty' | 'demo' } | { last: true } = { last: true }): Promise<'opened' | 'created' | 'missing'> {
     return this.serial(async () => {
       this.paused = false;
+      if ('file' in target) {
+        const file = await unpackScopeFile(await target.file.text());
+        await this.adopt(file.document, target.file.name.replace(/\.json$/i, ''), null, false, file.images);
+        return 'created' as const;
+      }
       if ('create' in target) {
         if (target.create === 'empty') {
           const { snapshot } = await this.engine.call('scope_template', ['empty']);
@@ -283,13 +288,13 @@ export class Scopes {
   }
 
   /** Open a saved document as a new scope (D4): it gets a fresh id. */
-  importText(text: string, name: string): Promise<void> {
-    return this.serial(() => this.adopt(text, name));
+  importText(text: string, name: string, images?: Map<string, Uint8Array>): Promise<void> {
+    return this.serial(() => this.adopt(text, name, null, false, images));
   }
 
   async importFile(text: string, name: string) {
     const file = await unpackScopeFile(text);
-    return this.serial(() => this.adopt(file.document, name, null, false, file.images));
+    return this.importText(file.document, name, file.images);
   }
 
   exportFile() {
@@ -368,7 +373,7 @@ export class Scopes {
     if (!this.current || this.readOnly) return Promise.resolve();
     const id = this.current.id;
     this.workspace = json;
-    return this.serial(() => this.storage.writeWorkspace(id, json));
+    return this.writeOwned(id, () => this.storage.writeWorkspace(id, json));
   }
 
   /** The open scope's saved chats (`chats.json`), with its id; null with
@@ -383,7 +388,14 @@ export class Scopes {
    *  tab saves nothing, as with the layout. */
   saveChats(id: string, json: string): Promise<void> {
     if (this.current?.id !== id || this.readOnly) return Promise.resolve();
-    return this.serial(() => this.storage.writeChats(id, json));
+    return this.writeOwned(id, () => this.storage.writeChats(id, json));
+  }
+
+  private writeOwned(id: string, write: () => Promise<void>) {
+    const owner = this.release;
+    return this.serial(async () => {
+      if (this.current?.id === id && this.release === owner && !this.readOnly && !this.paused) await write();
+    });
   }
 
   /** Delete a scope; it cannot be undone. Deleting the open one opens the
@@ -499,6 +511,7 @@ export class Scopes {
     const meta: ScopeMeta = { id, name, created: now, modified: now };
     const source = duplicating ? this.current?.id : JSON.parse(text).scope;
     const hashes = await this.imageHashes(text);
+    if (images) checkImages(hashes, images);
     try {
       for (const hash of hashes) {
         const bytes = images ? images.get(hash) : duplicating ? await this.getAsset(hash)
@@ -620,19 +633,24 @@ export class Scopes {
     const release: (() => void) | null = await this.locks.acquire(this.lockName(id), () => this.serial(async () => {
       // A queued request for a previous installation cannot revoke a new one.
       if (!release || this.release !== release || this.current?.id !== id || this.paused) return;
-      if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+      if (this.readOnly && !this.current.remote) {
+        this.notice = 'The previous save failed. Duplicate this document to preserve edits before transferring it.';
+        this.emit();
+        return;
+      }
       if (this.room && !this.room.synced) {
         this.notice = 'Finish syncing or duplicate before transferring this document.';
         this.emit();
         return;
       }
+      if (this.timer) { clearTimeout(this.timer); this.timer = null; }
       await this.engine.call('scope_freeze', [id, null]);
       try {
         await this.room?.exchange();
         if (this.room && !this.room.synced) throw new Error('Finish syncing or duplicate before transferring this document.');
         await this.drain();
       } catch (error) {
-        this.notice = String(error);
+        this.notice = `Transfer failed. Duplicate to preserve unsaved edits. ${error}`;
         this.readOnly = true;
         this.emit();
         return;
@@ -686,27 +704,20 @@ export class ScopeLibrary {
     return false;
   }
 
-  async remove(id: string): Promise<void> {
+  async pendingDiscard(id: string) {
+    const record = await this.storage.readRoom(id);
+    return record && JSON.parse(record.outbox).length ? JSON.stringify(record) : null;
+  }
+
+  async remove(id: string, confirmedDiscard: string | null = null): Promise<void> {
     const release = await this.locks?.acquire(`iron-scope-${id}`, () => {});
     if (this.locks && !release) throw new Error('open in another tab: close it there first');
     try {
-      const record = await this.storage.readRoom(id);
-      if (record && JSON.parse(record.outbox).length) throw new Error('Reconnect before deleting unconfirmed edits.');
+      // Recheck under the writer lock. Confirmation covers only the journal the user saw.
+      if (await this.pendingDiscard(id) !== confirmedDiscard)
+        throw new Error('Review unconfirmed edits before deleting. Reopen Delete to review them.');
       await this.storage.remove(id);
     } finally { release?.(); }
   }
 
-  async importText(text: string, name: string): Promise<string> {
-    const file = await unpackScopeFile(text);
-    const id = newScopeId();
-    const now = Date.now();
-    try {
-      for (const bytes of file.images.values()) await this.storage.putAsset(id, bytes);
-      await this.storage.create({ id, name, created: now, modified: now }, file.document, file.version);
-      return id;
-    } catch (error) {
-      await this.storage.remove(id).catch(() => {});
-      throw error;
-    }
-  }
 }

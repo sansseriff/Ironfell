@@ -369,6 +369,30 @@ fn omit_deleted_copies(doc: Tree<'_>, reactive: &crate::graph::Reactive, ops: Ve
     out
 }
 
+/// The definition's own part when expanded `id` shows it in its main
+/// template, where an edit lands on the part itself.
+pub(crate) fn main_part(doc: Tree<'_>, id: NodeId) -> Option<NodeId> {
+    let path = id.path();
+    (path.len() == 2 && main_definition(doc, path[0]).is_some()).then(|| path[1])
+}
+
+/// The authored instance and the target an override of `local`, expanded
+/// under `owner`, is written on: the outermost instance, naming the path to
+/// the part (component-model.md §7).
+pub(crate) fn override_site(doc: Tree<'_>, owner: NodeId, local: NodeId) -> Result<(NodeId, NodeId), String> {
+    let mut steps = owner.path();
+    if main_definition(doc, steps[0]).is_some() {
+        steps.remove(0);
+    }
+    if steps.is_empty() {
+        return Err(format!("{owner}: nothing to override"));
+    }
+    let owner = steps.remove(0);
+    steps.push(local);
+    let local = NodeId::from_path(&steps).ok_or_else(|| format!("{owner}: no path to {local}"))?;
+    Ok((owner, local))
+}
+
 /// Translate edits aimed at expanded nodes into authored ones (component-model.md §7).
 pub fn translate(doc: Tree<'_>, reactive: &crate::graph::Reactive, ops: Vec<Op>) -> Result<Vec<Op>, crate::op::ApplyError> {
     use crate::op::{ApplyError, ErrorKind};
@@ -406,16 +430,7 @@ pub fn translate(doc: Tree<'_>, reactive: &crate::graph::Reactive, ops: Vec<Op>)
     let mut out: Vec<Op> = Vec::with_capacity(ops.len());
     let mut made: Vec<(NodeId, NodeId, LeafPath, NodeId)> = Vec::new();
     let mut override_op = |owner: NodeId, local: NodeId, path: LeafPath, value: Value, out: &mut Vec<Op>| -> Result<(), String> {
-        let mut steps = owner.path();
-        if main_definition(doc, steps[0]).is_some() {
-            steps.remove(0);
-        }
-        if steps.is_empty() {
-            return Err(format!("{owner}: nothing to override"));
-        }
-        let owner = steps.remove(0);
-        steps.push(local);
-        let local = NodeId::from_path(&steps).ok_or_else(|| format!("{owner}: no path to {local}"))?;
+        let (owner, local) = override_site(doc, owner, local)?;
         let existing = own_overrides(doc, owner)
             .into_iter()
             .find(|(_, t, l, _)| *t == local && *l == path)
@@ -451,10 +466,7 @@ pub fn translate(doc: Tree<'_>, reactive: &crate::graph::Reactive, ops: Vec<Op>)
         }
         Ok(())
     };
-    let in_main = |id: NodeId| -> Option<NodeId> {
-        let path = id.path();
-        (path.len() == 2 && main_definition(doc, path[0]).is_some()).then(|| path[1])
-    };
+    let in_main = |id: NodeId| main_part(doc, id);
     let container = |p: NodeId| -> NodeId {
         if main_definition(doc, p).is_some() {
             return main_template(doc, p).unwrap_or(p);

@@ -186,6 +186,7 @@ fn arg_slot(kind: ValueKind, raw: &str, entity: NodeId) -> Result<Slot, String> 
         ValueKind::Str => Value::Str(raw.to_owned()),
         ValueKind::Quantity => Value::parse_quantity(t)?,
         ValueKind::Ref => Value::Ref(t.parse().map_err(|_| format!("{raw:?}: expected a node, #id"))?),
+        ValueKind::Asset => Value::Asset(crate::value::AssetRef::parse(t).ok_or_else(|| format!("{raw:?}: expected a content hash, 64 lowercase hex digits"))?),
         _ => Value::parse_quantity(t).or_else(|_| t.parse::<f64>().map(Value::Number)).unwrap_or_else(|_| Value::Str(raw.to_owned())),
     };
     Ok(Slot::Const(v))

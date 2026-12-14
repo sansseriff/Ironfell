@@ -107,6 +107,7 @@ pub(crate) fn conflict(doc: Tree<'_>, ops: &[Op], g: &ActiveGesture, drivers: &B
             Op::Create { id, .. } if g.nodes.contains(id) => format!("{id} was replaced"),
             Op::Set { id, path, .. } if drivers.contains(&Leaf { node: *id, path: *path }) => format!("{id}.{path}, which the gesture drives, was set"),
             Op::Set { id, path, slot } if watched(doc, g, *id) && (GEOMETRY.contains(&path.facet) || slot.expr().is_some()) => format!("{id}.{path} was set"),
+            _ if let Some(r) = crate::crop::crop_rectangle(doc, op).filter(|r| g.nodes.contains(r)) => format!("{r}'s crop was edited"),
             Op::Solve { leaf, .. } if drivers.contains(leaf) => format!("{leaf}, which the gesture drives, was solved"),
             Op::Solve { leaf, .. } if watched(doc, g, leaf.node) && GEOMETRY.contains(&leaf.path.facet) => format!("{leaf} was solved"),
             Op::AddFacet { id, facet } if watched(doc, g, *id) && GEOMETRY.contains(&facet.kind()) => format!("{id} gained {}", facet.kind().name()),

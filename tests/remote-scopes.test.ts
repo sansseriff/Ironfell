@@ -127,3 +127,40 @@ test('publication preflights all images and refuses a different snapshot at the 
     expect(calls).toEqual([scopePath(id) + '/assets/' + hashes[0], scopePath(id) + '/snapshot']);
   } finally { globalThis.fetch = original; }
 });
+
+test('restages only missing dependencies and never stores a remote copy under its source id', async () => {
+  const storage = new MemoryScopeStorage();
+  const id = newScopeId(), source = newScopeId();
+  const bytes = [new Uint8Array([1]), new Uint8Array([2])];
+  const hashes = await Promise.all(bytes.map(data => storage.putAsset(id, data)));
+  const text = (scope: string) => JSON.stringify({ schema: 27, scope, version: 9 });
+  let imported: Map<string, Uint8Array> | undefined;
+  const remote = remoteScopes({
+    info: async () => ({ schema: 27, scope: id, version: 9 }),
+    imageHashes: async () => hashes,
+    exportText: async () => ({ name: 'local', text: text(id) }),
+    importText: async (_, __, images) => { imported = images; },
+  }, storage);
+  const original = globalThis.fetch;
+  const uploads: string[] = [];
+  let attempts = 0;
+  try {
+    globalThis.fetch = (async (path: string, init: RequestInit) => {
+      if (path.endsWith('/snapshot')) return new Response(text(source));
+      if (path.includes('/assets/')) {
+        const hash = path.split('/').pop()!;
+        if (init.method === 'GET') return new Response(bytes[hashes.indexOf(hash)]);
+        uploads.push(hash);
+        return new Response(null, { status: 201 });
+      }
+      expect(init.body).toBe(text(id));
+      return ++attempts === 1 ? Response.json({ missing: [hashes[1]] }, { status: 422 })
+        : Response.json({ id, version: 9 }, { status: 201 });
+    }) as typeof fetch;
+    await remote.publish();
+    expect(uploads).toEqual([...hashes, hashes[1]]);
+    await remote.openCopy(source);
+    expect(imported?.size).toBe(2);
+    for (const hash of hashes) expect(await storage.getAsset(source, hash)).toBeNull();
+  } finally { globalThis.fetch = original; }
+});

@@ -19,6 +19,7 @@
 pub mod facet;
 pub mod raster;
 pub mod assets;
+pub mod crop;
 pub mod agent_api;
 pub mod library;
 #[doc(hidden)]
@@ -113,7 +114,7 @@ pub use registry::{ChildPolicy, Host, TypeId, TypeSpec};
 pub use serial::LoadError;
 pub use solve::{Finger, SolverProblem, SolverSummary, Unmet};
 pub use units::Dim;
-pub use value::{Slot, Value, ValueKind};
+pub use value::{AssetRef, Slot, Value, ValueKind};
 pub use view::{Fidelity, ViewError, ViewQuery, ViewRelation};
 pub use tree::Tree;
 
@@ -6620,7 +6621,6 @@ impl StoreCore {
                 shared = machine::shared_edit(Tree::of(&self.docs), &pin, &input.ops);
                 input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
             }
-            assets::complete_crop_writes(Tree::of(&self.docs), &mut input.ops);
         }
         // What `attachment::validate` compares against: the points attached
         // before.
@@ -6707,6 +6707,11 @@ impl StoreCore {
             // embeds created, moved, or overridden by this transaction.
             for (_, message) in validate_virtual_embeds(Tree::of(docs), &expanded) {
                 errors.push(ApplyError { op: 0, kind: ErrorKind::Cycle, message });
+            }
+            // Every image rectangle the transaction reaches, once expanded:
+            // its own meshes, copies of an edited template and overridden copies.
+            for (_, message) in crop::invalid_crops(Tree::of(docs), &input.ops, &expanded) {
+                errors.push(ApplyError { op: 0, kind: ErrorKind::Unsatisfiable, message });
             }
         }
         if errors.is_empty() {

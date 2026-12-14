@@ -2322,6 +2322,7 @@ pub struct Views3d<'w, 's> {
     panel_cams: Query<'w, 's, (Entity, &'static crate::bevy_app::scene3d::PanelCamera)>,
     embed_cams: Query<'w, 's, (Entity, &'static crate::bevy_app::scene3d::EmbedCam)>,
     embed_views: Res<'w, crate::document_bridge::EmbedViews>,
+    image_assets: Option<Res<'w, crate::document_bridge::ImageAssets>>,
     dpr: Res<'w, crate::Dpr>,
 }
 
@@ -2359,7 +2360,7 @@ pub fn select_tool_system(
         sel.selected = ids;
     }
     let space = keyboard.pressed(KeyCode::Space);
-    let Views3d { cameras, planes, panel_cams, embed_cams, embed_views, dpr } = v3d;
+    let Views3d { cameras, planes, panel_cams, embed_cams, embed_views, image_assets, dpr } = v3d;
     let k = dpr.0;
     // Keep a reach for every selected node, dropping the rest.
     {
@@ -2952,11 +2953,12 @@ pub fn select_tool_system(
             &store.0,
             want.as_ref(),
             &cameras,
+            image_assets.as_deref(),
             &pointer,
             *active == ActiveTool::Select,
             gizmo_hot_now,
             active_crop,
-            k,
+            k * tol.hit,
         );
     }
     let gizmo_hot = tool.gizmo.as_ref().is_some_and(|g| g.focused());

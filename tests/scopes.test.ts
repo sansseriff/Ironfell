@@ -216,7 +216,21 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     socket.onmessage({ data: 'ack' });
     await other.flush();
     assert.deepEqual(await storage.readRoom(local), { ...saved, after: 2, outbox: '[]' });
-    await other.close();
+    // A rewind that fails, then a terminal reconnect, must never become a rescue snapshot.
+    nextEngine.call = async (fn, args) => fn === 'room_exchange'
+      ? { reload: true, local: 9, after: saved.after, outbox: saved.outbox }
+      : nextCall(fn, args);
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async () => new Response(null, { status: 404 }) });
+    socket.onmessage({ data: 'failed replay' });
+    await other.flush();
+    assert.equal(other.state().room, 'recovering');
+    await assert.rejects(other.exportFile(), /finish recovery/);
+    for (let i = 0; i < 60 && other.state().room !== 'stopped'; i++)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(other.state().room, 'stopped');
+    await assert.rejects(other.duplicate(), /finish recovery/);
+    await assert.rejects(other.exportFile(), /finish recovery/);
+    assert.deepEqual(await storage.readRoom(local), saved);
   } finally {
     for (const [key, descriptor] of globals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -478,13 +492,39 @@ test('the library manages storage and the editor duplicates after replay', async
   assert.equal((await storage.read(copy))!.log.length, 0);
   await reopened.close();
 
-  const imported = await library.importText(await new FakeEngine().save(), 'Imported');
+  await reopened.importFile(await new FakeEngine().save(), 'Imported');
+  const imported = id(reopened);
   await library.rename(imported, '  Notes ');
   assert.equal((await library.list()).find(m => m.id === imported)!.name, 'Notes');
-  await assert.rejects(library.importText('not json', 'x'), SyntaxError);
+  await assert.rejects(reopened.importFile('not json', 'x'), SyntaxError);
 
   await app.close();
   assert.equal(await library.busy(a), false, 'closing gives the lock back');
   await library.remove(a);
   assert.deepEqual((await library.list()).map(m => m.name).sort(), ['Demo copy', 'Notes']);
+});
+
+test('an offline cache cannot silently omit a journaled edit from any copy', async () => {
+  const storage = new MemoryScopeStorage();
+  const app = new Scopes(new FakeEngine(), storage, null);
+  await app.create('empty');
+  const scope = id(app);
+  await app.close();
+  await storage.writeMeta({ ...(await storage.read(scope))!.meta, remote: true });
+  const record = { scope, schema: 16, replica: '2'.repeat(32), after: 0, outbox: '[{"seq":1}]' };
+  await storage.writeRoom(record);
+  await app.boot(async () => {}, { open: scope });
+  await assert.rejects(app.duplicate(), /pending edits/);
+  await assert.rejects(app.exportFile(), /pending edits/);
+  await assert.rejects(app.exportText(), /pending edits/);
+  assert.deepEqual(await storage.readRoom(scope), record);
+  assert.equal((await storage.list()).length, 1);
+  await app.close();
+  const library = new ScopeLibrary(storage, null);
+  await assert.rejects(library.remove(scope), /unconfirmed/);
+  const before = await library.pendingDiscard(scope);
+  await storage.writeRoom({ ...record, outbox: '[{"seq":1},{"seq":2}]' });
+  await assert.rejects(library.remove(scope, before), /unconfirmed/);
+  await library.remove(scope, await library.pendingDiscard(scope));
+  assert.equal((await storage.list()).length, 0);
 });

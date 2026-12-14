@@ -60,3 +60,16 @@ export function showScope(id: string) {
   const next = scopeUrl(id);
   if (`${location.pathname}${location.search}` !== next) history.replaceState(history.state, '', next);
 }
+
+// The library opens the editor in place. Pass the chosen file once so it
+// goes through the same engine validation as File → Import.
+let openingFile: File | undefined;
+export function importUrl(file: File) {
+  openingFile = file;
+  return newScopeUrl('empty');
+}
+export function takeOpeningFile() {
+  const file = openingFile;
+  openingFile = undefined;
+  return file;
+}

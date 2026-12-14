@@ -23,7 +23,7 @@
   import TextInput from "./lib/ui/TextInput.svelte";
   import { OpfsScopeStorage, type ScopeMeta } from "./runtime/scope_storage";
   import { ScopeLibrary, webLocks } from "./runtime/scopes";
-  import { newScopeUrl, scopeUrl } from "./route";
+  import { importUrl, newScopeUrl, scopeUrl } from "./route";
   import { warmEngine } from "./runtime/warm_engine";
 
   let { openApp }: { openApp: (url: string) => Promise<void> } = $props();
@@ -37,7 +37,7 @@
   let error = $state("");
   let renaming: string | null = $state(null);
   let draft = $state("");
-  let deleting: Row | null = $state(null);
+  let deleting: (Row & { discard: string | null }) | null = $state(null);
   let fileInput: HTMLInputElement | undefined = $state();
 
   async function refresh() {
@@ -87,7 +87,7 @@
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (file) await act(async () => library.importText(await file.text(), file.name.replace(/\.json$/i, "")));
+    if (file) await openApp(importUrl(file));
   }
 
   function bytes(n: number) {
@@ -167,7 +167,7 @@
                 <DropdownMenu.Item class="ui-menu-item" onSelect={() => openApp(scopeUrl(r.id, "duplicate"))}><Copy size={14} strokeWidth={1.75} /><span>Duplicate</span></DropdownMenu.Item>
                 <DropdownMenu.Item class="ui-menu-item" onSelect={() => openApp(scopeUrl(r.id, "export"))}><Download size={14} strokeWidth={1.75} /><span>Export</span></DropdownMenu.Item>
                 <DropdownMenu.Separator class="ui-menu-separator" />
-                <DropdownMenu.Item class="ui-menu-item is-danger" disabled={r.busy} onSelect={() => (deleting = r)}><Trash size={14} strokeWidth={1.75} /><span>Delete…</span></DropdownMenu.Item>
+                <DropdownMenu.Item class="ui-menu-item is-danger" disabled={r.busy} onSelect={() => void act(async () => { deleting = { ...r, discard: await library.pendingDiscard(r.id) }; })}><Trash size={14} strokeWidth={1.75} /><span>Delete…</span></DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -188,7 +188,7 @@
     <AlertDialog.Content class="ui-dialog">
       <AlertDialog.Title class="ui-dialog-title">Delete “{deleting?.name}”?</AlertDialog.Title>
       <div class="ui-dialog-body">
-        <AlertDialog.Description class="ui-dialog-description">Its document and history are removed from this browser. This cannot be undone.</AlertDialog.Description>
+        <AlertDialog.Description class="ui-dialog-description">{#if deleting?.discard}This removes the local copy and permanently discards its unconfirmed edits. This does not delete the shared room.{:else}Its document and history are removed from this browser.{/if} This cannot be undone.</AlertDialog.Description>
       </div>
       <div class="ui-dialog-actions">
         <AlertDialog.Cancel class="ui-button is-outline">Cancel</AlertDialog.Cancel>
@@ -198,8 +198,8 @@
           onclick={() => {
             const r = deleting;
             deleting = null;
-            if (r) void act(() => library.remove(r.id));
-          }}>Delete</AlertDialog.Action
+            if (r) void act(() => library.remove(r.id, r.discard));
+          }}>{deleting?.discard ? "Discard edits and delete" : "Delete"}</AlertDialog.Action
         >
       </div>
     </AlertDialog.Content>

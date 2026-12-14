@@ -9,6 +9,7 @@ export async function packScopeFile(document: string, hashes: string[], read: (h
   for (const hash of hashes) {
     const bytes = await read(hash);
     if (!bytes) throw new Error(`Missing image asset ${hash}`);
+    if (await sha256Hex(new Uint8Array(bytes)) !== hash) throw new Error('Image hash mismatch');
     images[hash] = encodeBase64(bytes);
   }
   return JSON.stringify({ document, images });
@@ -30,4 +31,10 @@ export async function unpackScopeFile(text: string) {
     }
   }
   return { document, version, images };
+}
+
+/** The engine decides membership, including assets in inactive choices. */
+export function checkImages(hashes: string[], images: Map<string, Uint8Array>) {
+  for (const hash of hashes) if (!images.has(hash)) throw new Error(`Missing image asset ${hash}`);
+  if (images.size !== hashes.length) throw new Error('Unexpected image outside the document');
 }

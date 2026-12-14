@@ -52,7 +52,8 @@ import { controlState, runCommand, type MenuItem } from './commands.svelte';
 import { documentArguments, type DocumentCommand } from './protocol.generated';
 import { Scopes, webLocks, type ScopeState } from './scopes';
 import { OpfsScopeStorage } from './scope_storage';
-import { persistent, scopesUrl, showScope, target } from '../route';
+import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
+import { persistent, scopesUrl, showScope, takeOpeningFile, target } from '../route';
 import { isNativeHost } from './native_host';
 import { ANTHROPIC_API_MODELS, isLoopbackOrigin, localEndpoint, type AgentProvider, type ModelEntry, type ServiceTier } from '../model/runtime-options';
 import { listLocalModels } from '../model/transport';
@@ -538,6 +539,12 @@ export class DocumentClient {
 
   async capturePicture(source: string, signal?: AbortSignal, options?: import('../model/capture-frame').CaptureOptions) {
     const { capturePicture } = await import('../model/api');
+    if (source.startsWith('#')) {
+      const hashes = await this.command<string[]>({ op: 'image_demand', source });
+      await Promise.all(hashes.map(async hash => {
+        if (!await this.imageAssets.hydrateHash(hash)) throw new Error(`Missing image asset ${hash}`);
+      }));
+    }
     return capturePicture(command => this.request('documentCall', documentArguments(command)), source, signal, options);
   }
 
@@ -679,6 +686,15 @@ export class DocumentClient {
       // page. `&export` downloads it once open (the scopes page's Export,
       // for a scope whose log needs replaying). Read before the boot
       // rewrites the address to the open scope.
+      const file = takeOpeningFile();
+      if (file) {
+        try { await this.scopes.boot(async () => {}, { file }); return; }
+        catch (error) {
+          await this.scopes.boot(async () => { await demo(); }, { create: 'empty' });
+          this.error = String(error);
+          return;
+        }
+      }
       const exporting = q.has('export');
       const r = await this.scopes.boot(async () => { await demo(); }, target());
       if (r === 'missing') location.replace(scopesUrl());
@@ -946,10 +962,17 @@ export class DocumentClient {
     }
   }
 
+  private async portableFile() {
+    if (this.scopes) return this.scopes.exportFile();
+    const snapshot = await this.save();
+    const hashes = await this.command<string[]>({ op: 'image_assets', snapshot });
+    return { name: 'iron-document', text: await packScopeFile(snapshot, hashes, hash => this.imageAssets.read(hash)) };
+  }
+
   /** Save to a download, named after the open scope (Export in the scope
    *  menu), or iron-document.json on an ephemeral page. */
   async download(): Promise<void> {
-    const { name, text } = this.scopes ? await this.scopes.exportFile() : { name: 'iron-document', text: await this.save() };
+    const { name, text } = await this.portableFile();
     const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
@@ -967,6 +990,11 @@ export class DocumentClient {
     }
     // A saved document opens as a new scope (scopes.md D4).
     if (this.scopes) await this.scopes.importFile(text, file.name.replace(/\.json$/i, ''));
-    else await this.load(text);
+    else {
+      const { document, images } = await unpackScopeFile(text);
+      checkImages(await this.command<string[]>({ op: 'image_assets', snapshot: document }), images);
+      for (const bytes of images.values()) await this.imageAssets.store(bytes);
+      await this.load(document);
+    }
   }
 }

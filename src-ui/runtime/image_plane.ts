@@ -5,7 +5,7 @@ import { decodeImagePlaneBytes, encodeBase64 } from './image_decode';
 import type { ScopeState } from './scopes';
 import { MemoryScopeStorage, newScopeId, assertAssetHash } from './scope_storage';
 
-export type ImageAssetCommand = Extract<DocumentCommand, { op: 'image_asset' | 'image_assets' | 'import_image_plane' }>;
+export type ImageAssetCommand = Extract<DocumentCommand, { op: 'image_asset' | 'image_demand' | 'import_image_plane' }>;
 
 export interface ImageAssetScopes {
   state(): ScopeState;
@@ -104,7 +104,7 @@ export class ImageAssetLoader {
   sync(): Promise<void> {
     if (this.scanning) return this.scanning;
     const token = this.captureToken();
-    const run = this.host.command<string[]>({ op: 'image_assets', snapshot: null }).then(async hashes => {
+    const run = this.host.command<string[]>({ op: 'image_demand', source: null }).then(async hashes => {
       if (this.isCurrent(token)) await Promise.all(hashes.map(hash => this.hydrateHash(hash, token)));
     }).catch(error => {
       if (this.isCurrent(token)) console.warn('[image] could not list image assets', error);

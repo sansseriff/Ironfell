@@ -76,7 +76,8 @@ export type DocumentCommand =
   | { op: 'to_path'; node: string; force: boolean }
   | { op: 'export_svg'; scope: string }
   | { op: 'image_asset'; hash: string; png: string }
-  | { op: 'image_assets'; snapshot: string | null }
+  | { op: 'image_assets'; snapshot: string }
+  | { op: 'image_demand'; source: string | null }
   | { op: 'import_image_plane'; composition: string; name: string; hash: string }
   | { op: 'import_svg'; text: string }
   | { op: 'import_svg_flat'; text: string }
@@ -196,6 +197,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'export_svg': return { fn: command.op, args: [command.scope] };
     case 'image_asset': return { fn: command.op, args: [command.hash, command.png] };
     case 'image_assets': return { fn: command.op, args: [command.snapshot] };
+    case 'image_demand': return { fn: command.op, args: [command.source] };
     case 'import_image_plane': return { fn: command.op, args: [command.composition, command.name, command.hash] };
     case 'import_svg': return { fn: command.op, args: [command.text] };
     case 'import_svg_flat': return { fn: command.op, args: [command.text] };

@@ -388,12 +388,18 @@ fn parse_indexed_geometry(geometry: &Value) -> Result<IndexedGeometry, IndexedGe
             return Err(IndexedGeometryError::IndexOutOfRange { index: index as usize, vertices: count });
         }
     }
-    let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
     for point in positions.chunks_exact(3) {
         let vertex = Vec3::new(point[0] as f32, point[1] as f32, point[2] as f32);
         if !vertex.is_finite() {
             return Err(IndexedGeometryError::NonFinite("positions"));
         }
+    }
+    // Derive exact local bounds from referenced triangle vertices so unreferenced
+    // vertices cannot inflate bounds beyond the rendered/hittable geometry.
+    let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+    for &index in indices.iter() {
+        let base = index as usize * 3;
+        let vertex = Vec3::new(positions[base] as f32, positions[base + 1] as f32, positions[base + 2] as f32);
         min = min.min(vertex);
         max = max.max(vertex);
     }
@@ -532,6 +538,24 @@ pub(super) fn build_line_meshes(
     }
 }
 
+fn mesh_local_cuboid(mesh: &Mesh) -> Cuboid {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    if let Ok(triangles) = mesh.triangles() {
+        for tri in triangles {
+            for v in tri.vertices {
+                min = min.min(v);
+                max = max.max(v);
+            }
+        }
+    }
+    if min.is_finite() && max.is_finite() {
+        Cuboid { half_size: max * 0.5 - min * 0.5 }
+    } else {
+        Cuboid::from_size(Vec3::ONE)
+    }
+}
+
 pub(crate) fn setup_mesh_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -543,13 +567,15 @@ pub(crate) fn setup_mesh_assets(
         ..default()
     });
     let gas_material = materials.add(StandardMaterial { base_color: Color::srgb(0.98, 0.6, 0.15), perceptual_roughness: 0.6, ..default() });
-    let torus = meshes.add(Torus::default().mesh().major_resolution(8).minor_resolution(6));
+    let torus_mesh = Torus::default().mesh().major_resolution(8).minor_resolution(6).build();
+    let torus_bounds = mesh_local_cuboid(&torus_mesh);
+    let torus = meshes.add(torus_mesh);
     let cube = meshes.add(Cuboid::from_size(Vec3::ONE).mesh());
     let cylinder = meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(24));
     let sphere = meshes.add(Sphere::new(0.5).mesh().ico(1).expect("icosphere"));
     commands.insert_resource(MeshAssets {
         torus,
-        torus_bounds: Cuboid::from_size(Vec3::new(1.75, 0.52, 1.75)),
+        torus_bounds,
         cube,
         cylinder,
         sphere,

@@ -196,28 +196,112 @@ choices that have never been evaluated.
   SDK rays, pointer hits, cancel and concurrent edits at 1× and 2×.
   Prove two instances can crop one texture independently without reupload.
 
-## 4. Execution and readiness — verification passed 2026-12-14
+## Reopened phases 4 and 5 · council review of 9439390a
 
-- Derive affected models from committed leaves, including downstream readers
-  of placed controls. Surface traversal limits and timeouts explicitly.
-- Bind preview, capture and model completion to document identity and version.
-  Require the relevant fonts, assets and rendering work for each request.
-- Give each worker one lifecycle owner. Cancel stale callbacks and pending
-  requests on restart. Restore selective UI invalidation for global queries.
-- Exit with delayed model and font tests, cross-scope preview cancellation,
-  worker startup failure and idle-panel traffic tests.
+The earlier verification log remains evidence for the cases it exercised.
+The following two tracks supersede the earlier exits. Work in order
+4A → 4B → 4C → 5A → 5B → 5C, closing individual findings alongside
+the foundation that owns them. Keep unrelated fixes independently testable.
 
-## 5. Protocol and SDK consolidation — verification passed 2026-12-14
+### Track A — foundations
 
-- Move remaining raw RPC calls through typed commands and replies. Delete
-  compatibility entry points as their callers move.
-- Distinguish direct editable sources, computed dependencies and scene
-  identities. Remove first-reference guesses and discovery text parsing.
-- Verify multiple views of one model, large scenes and computed inputs.
-  Remove obsolete harness paths and contradictory documentation. Retain
-  reproducible controls and tests of the actual user interaction.
-- Exit when type checking covers each migrated contract and runtime tests
-  establish agreement between SDK answers and editor behavior.
+#### 4A · Independent document access and execution
+
+Humans and agents target persistent document IDs through explicit handles.
+An installed store is one live instance of a document. Give each replacement
+a fresh runtime identity even when the scope and authored version match.
+Keep clipboard origin stable. Bind operations before their first read and
+validate the target at application. Preserve ordinary version checks within
+an instance. Keep all writes in iron_document transactions.
+
+Use the existing store and headless execution infrastructure. An agent
+can continue on A while the editor displays B. Resolve “this selection”
+once, on request. Keep selection, camera and viewport participant-local.
+A disposed instance must reject outstanding work. Reopen explicitly and
+revalidate before resuming. Centralize write permission and separate
+per-run output from document history. Test two independent agents, shared
+human/agent edits, a same-ID/version reload and an A-to-B switch with
+colliding node IDs. No scheduler, distributed compute, agent coordination
+or management UI belongs in this recovery.
+
+#### 4B · Execution and rendering readiness
+
+One operation coordinates models, fonts, textures and rendering for SDK,
+agent and preview pictures. Report observed revisions and explicit terminal
+outcomes. Reconcile acknowledgements with later notifications. Test ongoing
+peer edits, delayed resources and replacement during queued and active work.
+
+#### 4C · Worker lifecycle
+
+Own initialization, cancellation, failure and disposal together. Release
+obsolete resources, settle each job once, isolate independent work and
+preserve selective invalidation. Verify recovery and idle traffic.
+
+#### 5A · Authoritative protocol
+
+Generate paired request and reply contracts from Rust. Remove caller-selected
+reply types, redundant maps and ambiguous operation variants. Prefer
+structured payloads. Changing a Rust shape incompatibly must fail consumer
+checks, with negative type fixtures and serialization tests.
+
+#### 5B · Scene identity and editing
+
+Separate existence, placement, evaluated geometry, dependencies and writable
+sources. Check selection, picking, inspection, explanation, annotation,
+deletion and undo on transformed nested views with multiple models, arbitrary
+keys and reversible controls. Use existing document and spatial decisions.
+
+#### 5C · SDK consolidation
+
+Measure large-scene work, remove repeated scans and obsolete adapters,
+align discovery with real behavior and retain reproducible user workflows.
+Compare performance and correctness before and after each deletion.
+
+### Track B — council correctness register
+
+Each row starts open, including hypotheses. Close individually as fixed and
+verified, eliminated by consolidation with replacement evidence, or disproved
+with a reproducible check. Record the test or measurement and revision.
+A phase-level pass alone never closes a row.
+
+| ID | Priority | Regression requirement | State |
+|---|---|---|---|
+| 4A-1 | P0 | Delay SDK and chat writes across equal-version A/B switches. B remains unchanged. | Open |
+| 4A-2 | P1 | Reinstall the same scope and version. Old waits, previews and image bookkeeping cannot survive. | Open |
+| 4A-3 | P1 | Interleave scripts and verify isolated logs, images and document-local annotation history. | Open |
+| 4A-4 | P1 | Takeover, room stop, reinstall and duplication agree on effective writability. | Open |
+| 4B-1 | P1 | Commit then capture and preview before the next frame in both browser modes. | Open |
+| 4B-2 | P1 | An isolated snapshot finishes at its captured revision during peer edits. | Open |
+| 4B-3 | P1 | Chat and SDK pictures agree with delayed models, fonts and textures. | Open |
+| 4B-4 | P1 | Preserve successful commit feedback across peer edits and label later observations. | Open |
+| 4B-5 | P2 | Repeated unchanged idle font events cause no redraw loop. | Open |
+| 4C-1 | P2 | Failed worker handshake exposes no partial worker or blocked collection. | Open |
+| 4C-2 | P2 | A failed batch send preserves unrelated running jobs. | Open |
+| 4C-3 | P2 | A silent startup expires and a later job recovers. | Open |
+| 4C-4 | P2 | Message decoding failures settle model and preview requests exactly once. | Open |
+| 4C-5 | P3 | Successful previews release abort listeners on long-lived documents. | Open |
+| 5A-1 | P1 | Remove unchecked duplicate replies and catch drift at compile time. | Open |
+| 5A-2 | P1 | Distinguish spatial variants and transaction plan versus commit replies. | Open |
+| 5A-3 | P3 | Match optional and null fields across serialization and consumers. | Open |
+| 5B-1 | P1 | Enumerate visible mixed-model scenes without inventing an owner. | Open |
+| 5B-2 | P1 | Placed bounds agree with translated and scaled hits and annotations. | Open |
+| 5B-3 | P2 | Preserve Unicode and punctuation keys through explain, deletion and undo. | Open |
+| 5B-4 | P2 | Distinguish computed, instance-owned and time-driven values. | Open |
+| 5B-5 | P2 | Show correct source units and conversion for a slider with unit 10. | Open |
+| 5B-6 | P2 | Multiple figures never select an arbitrary first edit target. | Open |
+| 5B-7 | P2 | Derived kernels identify editable placed instances. | Open |
+| 5B-8 | P2 | Ordinary repeat copies direct edits to a valid template or override. | Open |
+| 5B-9 | P2 | Explain every dependency without privileging the first model. | Open |
+| 5C-1 | P2 | Measure targeted scene reads against 5,000 unrelated items. | Open |
+| 5C-2 | P2 | Remove repeated metadata queries and artificial limits including layout reports. | Open |
+| 5C-3 | P2 | Match documented status, hit and explanation fields to engine output. | Open |
+| 5C-4 | P2 | Capture documentation belongs to Frame and Pixels, not Box. | Open |
+| 5C-5 | P2 | Detect equal-length declaration edits and handle empty types and union formatting. | Open |
+| 5C-6 | P3 | Preserve engine explanations for missing nodes. | Open |
+
+Final gate: verify every row, remove superseded paths, compare performance,
+then repeat the three-member review with no outstanding high-severity bugs.
+Keep product expansion paused.
 
 ## Verification log
 

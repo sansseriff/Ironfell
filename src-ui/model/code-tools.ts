@@ -35,7 +35,6 @@ export interface CodeHost {
   /** Intents applied to a throwaway copy of the document, and a picture (runtime/preview.ts). */
   preview(request: PreviewRequest | PreviewBatchRequest): Promise<PreviewAnswer | PreviewBatchAnswer>;
   selection(): string[];
-  undo(): void;
 }
 
 // ---- What the engine answers ----------------------------------------------------
@@ -72,6 +71,8 @@ interface CodeReplies {
   counterparts: { entity: string | null; figures: { node: string; composition: string | null; name: string | null }[] };
   spatial_query: LayoutReport | SpatialHit[] | Record<string, Box | null> | MeshInfo[] | MeshHit[] | Visibility | Vec3;
   tx_apply: ApplyReply;
+  /** Undo the newest step, only on `instance`; the engine refuses another. */
+  agent_undo: { ok: boolean; error?: string };
 }
 type CodeCommand = Extract<DocumentCommand, {op: keyof CodeReplies}>;
 /** The person's view of a page at 1:1, px (the code-mode prompt says the same). */
@@ -414,7 +415,10 @@ export function makeCodeTools(host: CodeHost) {
    *  own logs and pictures and is bound to the document it began on. */
   async function run(script: string) {
     const ctx = open(true);
-    const { iron, shown } = session(host, ctx, historyOf);
+    const { iron, shown, bind } = session(host, ctx, historyOf);
+    // Bind as the run starts, before the script's first await: a replacement after
+    // this point, seen by the host or not, can't redirect its reads or writes.
+    bind();
     const console = { log: iron.log, info: iron.log, warn: iron.log, error: iron.log };
     const pictures = () => (ctx.images.length ? { images: ctx.images } : {});
     try {
@@ -448,6 +452,9 @@ export function makeCodeTools(host: CodeHost) {
 }
 
 function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity) => History) {
+  // Resolve participant context once per run, only when requested.
+  let selected: string[] | undefined;
+  const selection = () => [...(selected ??= [...host.selection()])];
   const json = (q: object) => JSON.stringify(q);
   const failed = (r: any) => r && typeof r === 'object' && !Array.isArray(r) && r.ok === false;
   /** Throws once the document this session began on is replaced. */
@@ -460,7 +467,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     return at;
   }
   /** The instance this session is bound to: the first identity it read. */
-  const bound = () => (ctx.identity ??= identify());
+  const bound = () => {
+    if (!ctx.identity) {
+      ctx.identity = identify();
+      // Whoever awaits it sees the failure; a run that never reads must not leave it unhandled.
+      ctx.identity.catch(() => {});
+    }
+    return ctx.identity;
+  };
   /** Before a read: bound, when the session binds its reads, and not replaced. */
   async function ready() {
     live();
@@ -562,7 +576,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const s = st.get(m.id);
         return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: m.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), dataKeys: s?.dataKeys ?? [], sceneItems: s?.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
       }),
-      otherNodes: other.slice(0, 60), otherNodesTotal: other.length, selection: host.selection(),
+      otherNodes: other.slice(0, 60), otherNodesTotal: other.length, selection: selection(),
     };
   }
 
@@ -673,7 +687,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     for (const id of earlier) if (!still[id]) reported.delete(id);
     for (const id of gone) reported.delete(id);
     for (const a of annotations) reported.set(a.id, a);
-    return { sinceVersion: c.since, version: c.version, ...(c.gap ? { gap: true } : {}), paramChanges, overrideChanges, deletedItems, annotations, outstanding, deleted: c.deleted, selection: host.selection() };
+    return { sinceVersion: c.since, version: c.version, ...(c.gap ? { gap: true } : {}), paramChanges, overrideChanges, deletedItems, annotations, outstanding, deleted: c.deleted, selection: selection() };
   }
 
   /** The person's changes are measured from here (the harness calls this after each agent turn). */
@@ -1120,6 +1134,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const r = await host.preview(o.composition
         ? { ...common, composition: String(o.composition) }
         : { ...common, shots: o.shots!.map(s => ({ ...s, source: String(s.source) })) });
+      // Preserve an explicit cancellation without attaching any obsolete shots.
+      if (ctx.signal?.aborted && !r.ok && r.errors?.length)
+        return { ok: false, version: r.version, errors: this.say(r.errors) };
       // A preview of a replaced document is not this run's to show.
       live();
       const attach = (shot: Omit<PreviewAnswer, 'shots' | 'version'>) => {
@@ -1138,17 +1155,19 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
       this.intents = [];
       this.calls = [];
-      // The write succeeded. Discard observations of a later revision or another
-      // instance without telling the caller to retry an already committed transaction.
+      // The write succeeded. Observations of another instance are discarded without
+      // telling the caller to retry an already committed transaction. Peer edits
+      // to the same instance keep the feedback, labelled with the version observed.
       const stale = { ok: true, version: r.version, stale: true, codeModels: [], timedOut: false };
       const replaced = () => ctx.signal?.aborted;
       try {
         const readiness = await waitForModels(host, r.models, 10000, ctx.signal);
         if (replaced()) return stale;
         const layout = await layoutReport();
+        // Read after the observations, so they reflect no edit later than `observedVersion`.
         const now = await identify();
-        if (now.instance !== this.instance || now.version !== r.version) return stale;
-        return { ok: true, version: r.version, ...readiness, ...(layout ? { layout } : {}) };
+        if (now.instance !== this.instance) return stale;
+        return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}) };
       } catch (error) {
         if (replaced() || error instanceof DocumentReplaced) return stale;
         throw error;
@@ -1241,8 +1260,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       return new Tx(instance, m.types, m.libraryId, m.defs);
     },
     log: (...a: unknown[]) => { ctx.logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
-    /** Undo is a write: never after a replacement. */
-    undo: () => { live(); host.undo(); },
+    /** Undo is a write, sent only to the bound instance: never after a replacement. */
+    async undo(): Promise<{ ok: boolean; error?: string }> {
+      const { instance } = await bound();
+      live();
+      return host.command({ op: 'agent_undo', instance });
+    },
     /** A content picture of a composition (attached like a preview's), its id and how its
      *  pixels map to the composition: pass `frame` to fromPixel / toPixel. `options`
      *  crop a 2D one to a region or a panel's view (capture-frame.ts `CaptureOptions`). */
@@ -1250,14 +1273,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const unknown = Object.keys(options ?? {}).filter((k) => !['region', 'density', 'panel'].includes(k));
       if (unknown.length) throw new Error(`capture: unknown option ${unknown.join(', ')}; expected region, density or panel`);
       await ready();
-      const { node, frame, pixels, ...image } = await host.picture(String(source), options ?? {});
+      const { node, frame, pixels, version, ...image } = await host.picture(String(source), options ?? {});
       live();
       ctx.images.push(image);
-      return { node, frame, pixels, image };
+      return { node, frame, pixels, version, image };
     },
     fromPixel,
     toPixel,
   };
 
-  return { iron, shown, index, humanDelta, mark, get, query, sceneItems, tree, find, library };
+  return { iron, shown, bind: bound, index, humanDelta, mark, get, query, sceneItems, tree, find, library };
 }

@@ -8,7 +8,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 type Box = [number, number, number, number];
 type Created = { id: string; type: string; parent: string; page?: string };
 /** One installed document: `instance` is new on every install, even of the same scope and version. */
-interface Doc { instance: string; scope: string; version: number; writes: unknown[]; created?: Created[]; bounds?: Record<string, Box> }
+interface Doc { instance: string; scope: string; version: number; writes: unknown[]; created?: Created[]; models?: string[]; bounds?: Record<string, Box> }
 const doc = (instance: string, version: number, more: Partial<Doc> = {}): Doc => ({ instance, scope: 'scope-1', version, writes: [], ...more });
 
 /** An engine whose document can be replaced, notifying the host's signal now or later. */
@@ -29,10 +29,15 @@ function engine(first: Doc) {
       const d = current;
       switch (command.op) {
         case 'version': return { version: d.version, instance: d.instance, scope: d.scope };
+        case 'agent_undo': {
+          if (command.instance !== d.instance) return { ok: false, error: 'the document was replaced' };
+          undos.push(d.instance);
+          return { ok: true };
+        }
         case 'tx_apply': {
           if (command.instance !== d.instance) return { ok: false, error: 'the document was replaced', version: d.version };
           d.writes.push(JSON.parse(command.request_json));
-          return { ok: true, version: ++d.version, aliases: {}, models: [] };
+          return { ok: true, version: ++d.version, aliases: {}, models: d.models ?? [] };
         }
         case 'doc_changes':
           since.push(command.since);
@@ -54,7 +59,6 @@ function engine(first: Doc) {
     picture: async (source) => ({ name: source, mediaType: 'image/png', data: PNG, node: '#1' }),
     preview: async () => ({ ok: true, version: current.version, image: { name: 'preview', mediaType: 'image/png', data: PNG } }),
     selection: () => [],
-    undo: () => { undos.push(current.instance); },
   };
   return {
     host, sent, since, undos, before,
@@ -141,7 +145,7 @@ describe('a run writes only the document it began on (4A-1)', () => {
     const open = gate('read');
     const running = makeCodeTools(e.host).run(`await iron.find({ type: 'let' }); await gates.read;
       try { await iron.find({ type: 'let' }); } catch (e) { console.log(e.name); }
-      try { iron.undo(); } catch (e) { console.log(e.name); }
+      try { await iron.undo(); } catch (e) { console.log(e.name); }
       try { await iron.capture('main'); } catch (e) { console.log(e.name); }`);
     await Bun.sleep(1);
     const sentBefore = e.sent.length;
@@ -176,14 +180,70 @@ describe('a run writes only the document it began on (4A-1)', () => {
   test('a run reads the identity once to bind, and once to check what it committed', async () => {
     const e = engine(doc('A', 4));
     const r = await makeCodeTools(e.host).run(`${SET} return await tx.commit();`);
-    expect(r).toMatchObject({ ok: true, returned: { ok: true, version: 5 } });
+    expect(r).toMatchObject({ ok: true, returned: { ok: true, version: 5, observedVersion: 5 } });
+    expect(r.returned).not.toHaveProperty('stale');
     expect(e.ops()[0]).toBe('version');
     expect(e.ops().filter((op) => op === 'version')).toHaveLength(2);
     expect(e.sent.find((c) => c.op === 'tx_apply')).toMatchObject({ instance: 'A' });
-    // A view's version is the binding read itself.
+    // A view reads its version after the run's binding read, before the view.
     const v = engine(doc('A', 4));
     expect((await makeCodeTools(v.host).run(`return await iron.view()`)).returned).toEqual({ text: '<document instance="A"/>', version: 4 });
-    expect(v.ops()).toEqual(['version']);
+    expect(v.ops()).toEqual(['version', 'version']);
+  });
+
+  test('a run binds as it starts, before the script\'s first await', async () => {
+    const a = doc('A', 4), b = doc('B', 4);
+    const e = engine(a);
+    const open = gate('start');
+    const running = makeCodeTools(e.host).run(`await gates.start; ${SET} return await tx.commit();`);
+    // Sent synchronously by run(), before the script has read anything.
+    expect(e.ops()).toEqual(['version']);
+    await Bun.sleep(1);
+    // A replacement the host has not seen: the write still names A, so B is refused.
+    e.replace(b, { notify: false });
+    open();
+    expect(await running).toMatchObject({ ok: true, returned: { ok: false, errors: ['the document was replaced'] } });
+    expect(e.sent.find((c) => c.op === 'tx_apply')).toMatchObject({ instance: 'A' });
+    expect(b.writes).toEqual([]);
+  });
+
+  test('undo is awaited and bound to the instance the run began on', async () => {
+    const e = engine(doc('A', 4));
+    expect(await makeCodeTools(e.host).run(`return await iron.undo();`)).toMatchObject({ ok: true, returned: { ok: true } });
+    expect(e.sent.filter((c) => c.op === 'agent_undo')).toEqual([{ op: 'agent_undo', instance: 'A' }]);
+    expect(e.undos).toEqual(['A']);
+
+    // Called before any read and replaced unseen while the binding read is answered: the engine refuses it on B.
+    const f = engine(doc('A', 4));
+    f.before.version = () => { f.before.version = undefined; f.replace(doc('B', 4), { notify: false }); };
+    const r = await makeCodeTools(f.host).run(`return await iron.undo();`);
+    expect(r).toMatchObject({ ok: true, returned: { ok: true } });
+    // The run bound to the identity it read, B; it never sees A.
+    expect(f.undos).toEqual(['B']);
+  });
+
+  test('an undo the host has not seen replaced is refused by instance', async () => {
+    const e = engine(doc('A', 4));
+    const open = gate('undo');
+    const running = makeCodeTools(e.host).run(`await gates.undo; return await iron.undo();`);
+    await Bun.sleep(1);
+    e.replace(doc('B', 4), { notify: false });
+    open();
+    expect(await running).toMatchObject({ ok: true, returned: { ok: false, error: 'the document was replaced' } });
+    expect(e.undos).toEqual([]);
+  });
+
+  test('a peer edit while a commit settles keeps its feedback, labelled with the version observed', async () => {
+    const a = doc('A', 4, { models: ['#7'] });
+    const e = engine(a);
+    const settled = { done: true, seq: 2, models: [{ id: '#7', status: 'ready', busy: false, published: 2 }] };
+    const host: CodeHost = { ...e.host, subscribe: (_, value) => { value(settled as any); return () => {}; } };
+    // After the write, while the layout report reads, the person edits A twice.
+    e.before.tx_apply = () => { e.before.doc_find = () => { e.before.doc_find = undefined; a.version += 2; }; };
+    const r = await makeCodeTools(host).run(`${SET} return await tx.commit();`);
+    expect(r).toMatchObject({ ok: true, returned: { ok: true, version: 5, observedVersion: 7, timedOut: false, codeModels: settled.models } });
+    expect(r.returned).not.toHaveProperty('stale');
+    expect(e.ops().filter((op) => op === 'tx_apply')).toHaveLength(1);
   });
 
   test('two concurrent scripts across a replacement each write only their own document', async () => {

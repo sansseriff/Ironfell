@@ -121,10 +121,10 @@ async function runAsk(api: DocumentApi, transport: ModelTransport, instruction: 
     pictures++;
     try {
       if (!api.picture) throw new Error('Composition capture is unavailable');
-      const { node, frame: _frame, pixels: _pixels, ...image } = await api.picture(source, live.signal);
+      const { node, frame: _frame, pixels: _pixels, version, ...image } = await api.picture(source, live.signal);
       trace.push({ attempt: attempts, kind: 'picture', source, ok: true });
       emit({ kind: 'picture', picture: { source, image } });
-      return { node, message: { role: 'user' as const, content: `PICTURE of ${source}. Inspect it, then refine with an edit or finish with prose.`, images: wireImages([image]) } };
+      return { node, message: { role: 'user' as const, content: `PICTURE of ${source}${version === undefined ? '' : ` at revision ${version}`}. Inspect it, then refine with an edit or finish with prose.`, images: wireImages([image]) } };
     } catch (error) {
       trace.push({ attempt: attempts, kind: 'picture', source, ok: false });
       emit({ kind: 'picture', picture: { source, error: error instanceof Error ? error.message : String(error) } });

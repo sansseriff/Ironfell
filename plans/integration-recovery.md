@@ -266,15 +266,15 @@ A phase-level pass alone never closes a row.
 
 | ID | Priority | Regression requirement | State |
 |---|---|---|---|
-| 4A-1 | P0 | Delay SDK and chat writes across equal-version A/B switches. B remains unchanged. | SDK and engine verified. Chat adapter tested without a provider. |
-| 4A-2 | P1 | Reinstall the same scope and version. Old waits, previews and image bookkeeping cannot survive. | Reset verified. Pending model and texture replay check open. |
+| 4A-1 | P0 | Delay SDK and chat writes across equal-version A/B switches. B remains unchanged. | Verified by document-target and reinstall Chrome smokes, plus code-tools-binding for delayed undo. |
+| 4A-2 | P1 | Reinstall the same scope and version. Old waits, previews and image bookkeeping cannot survive. | Verified by reinstall smoke using load and scope_open with a pending HTTP model, SDK run, preview and a hydrated texture. |
 | 4A-3 | P1 | Interleave scripts and verify isolated logs, images and document-local annotation history. | Verified in code-tools-binding tests. |
 | 4A-4 | P1 | Takeover, room stop, reinstall and duplication agree on effective writability. | Verified in scopes tests and Chrome takeover. |
-| 4B-1 | P1 | Commit then capture and preview before the next frame in both browser modes. | Open |
-| 4B-2 | P1 | An isolated snapshot finishes at its captured revision during peer edits. | Open |
-| 4B-3 | P1 | Chat and SDK pictures agree with delayed models, fonts and textures. | Open |
-| 4B-4 | P1 | Preserve successful commit feedback across peer edits and label later observations. | Open |
-| 4B-5 | P2 | Repeated unchanged idle font events cause no redraw loop. | Open |
+| 4B-1 | P1 | Commit then capture and preview before the next frame in both browser modes. | Verified by readiness smoke in worker and main modes and protocol-lifecycle before the frame. |
+| 4B-2 | P1 | An isolated snapshot finishes at its captured revision during peer edits. | Verified by readiness smoke and preview-shots. Replacement still cancels. |
+| 4B-3 | P1 | Chat and SDK pictures agree with delayed models, fonts and textures. | Verified by ready-picture delayed resource tests and identical chat and SDK PNGs in readiness smoke. |
+| 4B-4 | P1 | Preserve successful commit feedback across peer edits and label later observations. | Verified by code-tools-binding with commit revision 5 and observation at 7. |
+| 4B-5 | P2 | Repeated unchanged idle font events cause no redraw loop. | Verified by ready-picture duplicate idle events and preview-shots with five distinct changes. |
 | 4C-1 | P2 | Failed worker handshake exposes no partial worker or blocked collection. | Open |
 | 4C-2 | P2 | A failed batch send preserves unrelated running jobs. | Open |
 | 4C-3 | P2 | A silent startup expires and a later job recovers. | Open |
@@ -606,3 +606,32 @@ Next exercise a same-scope reconnect with pending model work, a preview and
 a previously supplied texture. Verify delayed chat end to end with a local
 fixture. Check SDK undo during the interval before a reset notification.
 Then continue 4B readiness and its independent Track B regressions.
+
+
+### 4A and 4B verification · 2026-12-14 · follow-up to 8b5e3907
+
+The browser SDK now runs against a named local or shared document.
+A detached run takes the writer lock, uses Scopes for storage and LiveRoom
+for shared edits, waits for relay acknowledgement and preserves last-open.
+An occupied target refuses a second writer. Use the editor SDK for a shared
+edit in the displayed store. Selection is sampled once per run when read.
+SDK undo is awaited and checks instance identity at the engine.
+
+Browser and native chat use the document client. Chat, SDK, detached and
+preview pictures share readyPicture. Acknowledged edits retire old model
+readiness before the frame arrives. A live picture retries across edits
+and reports the observed version or a retry error after three crossed draws.
+A preview retains the snapshot version. Only replacement cancels it.
+Commit feedback distinguishes the applied version from the later observation.
+
+Chrome WebGL2 passed the standard smoke without page errors, document-target,
+reinstall, readiness (main and worker), preview-shots, inspect, takeover and
+room smokes. The disposable local relay acknowledged a detached edit while
+another document remained visible. Mock chat exercised actual UI and SDK
+turns without a paid provider. Reloaded 3D captures retained 30,104 red and
+30,104 blue pixels. Bun passed 330 tests. Native library passed 79 tests
+with 7 ignored. Both WASM backends built. Project checks passed with 11
+Svelte warnings. WebGPU pixels and native webview chat were not exercised.
+
+Next start 4C-1 with a failed worker handshake and a subsequent successful
+job. Keep the remaining Track B rows separate from that check.

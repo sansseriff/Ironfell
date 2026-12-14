@@ -66,7 +66,7 @@ function makeWorker(o: Options = {}) {
           if (o.refuse?.includes(source)) return { ok: false, error: `no composition ${source}` };
           const ticket = this.tickets.size + 1;
           this.tickets.set(ticket, source);
-          if (o.fontChanges && o.fontChanges-- > 0) this.send({ ty: 'fontsLoaded', families: ['Inter'], pending: 0 });
+          if (o.fontChanges && o.fontChanges-- > 0) this.send({ ty: 'fontsLoaded', families: ['Font' + o.fontChanges], pending: 0 });
           if (o.delayFontOnce && !this.fontDelayed) {
             this.fontDelayed = true;
             this.send({ ty: 'fontsLoaded', families: [], pending: 1 });

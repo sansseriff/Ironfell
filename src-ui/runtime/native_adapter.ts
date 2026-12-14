@@ -1,10 +1,4 @@
 import type { UiRequest } from './protocol';
-import { documentArguments } from './protocol.generated';
-import { makeDocumentApi } from '../model/api';
-import { applyEdit } from '../model/edit';
-import { ask } from '../model/agent';
-import { makeModelTransport } from '../model/transport';
-import { eventBatcher, MODEL_ASK_TIMEOUT_MS } from '../model/progress';
 import { ModelLoader } from './model_loader';
 
 const MAX_BATCH_MESSAGES = 256;
@@ -64,7 +58,6 @@ export class NativeAdapter {
   private queries = new Map<number, { resolve: (text: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private core: any;
   private channel: any;
-  private asks = new Map<number, AbortController>();
   /** Models and code models run here, in the webview, as on the web; their
    *  answers go back as the same `query_result` call (bitter-lesson `BL-3`). */
   private models = new ModelLoader((node, seq, ok, payload) => {
@@ -92,28 +85,12 @@ export class NativeAdapter {
 
   postMessage(data: UiRequest) {
     if (this.disposed) return;
-    if (data.ty === 'modelAskCancel') { this.asks.get(data.askId)?.abort(); return; }
     if (data.ty === "mousemove" && this.nativePointer) return;
     if ('requestId' in data && data.requestId >= 0 && !this.publicRequests.has(data.requestId)) {
-      const replies: Record<string, string> = { documentSave: 'documentSaved', documentLoad: 'documentLoaded', modelEdit: 'modelEditResult', modelAsk: 'modelAskResult' };
+      const replies: Record<string, string> = { documentSave: 'documentSaved', documentLoad: 'documentLoaded' };
       const ty = replies[data.ty] ?? data.ty;
-      const timer = setTimeout(() => { this.publicRequests.delete(data.requestId); this.emit({ty, requestId: data.requestId, ok:false, error:'native request timed out'}); }, data.ty === 'modelAsk' ? MODEL_ASK_TIMEOUT_MS : 15000);
+      const timer = setTimeout(() => { this.publicRequests.delete(data.requestId); this.emit({ty, requestId: data.requestId, ok:false, error:'native request timed out'}); }, 15000);
       this.publicRequests.set(data.requestId, { ty, timer });
-    }
-    if (data.ty === 'modelEdit' || data.ty === 'modelAsk') {
-      let operation: Promise<any>;
-      if (data.ty === 'modelEdit') operation = applyEdit(this.documentApi(data.instance), data.xml, data.label);
-      else {
-        const controller = new AbortController();
-        const requestId = data.requestId;
-        this.asks.set(requestId, controller);
-        const progress = eventBatcher(events => this.emit({ ty: 'modelAskProgress', requestId, events }));
-        operation = ask(this.documentApi(data.instance), makeModelTransport(data), data.instruction, data, { onEvent: progress.push, signal: controller.signal })
-          .finally(() => { progress.flush(); this.asks.delete(requestId); });
-      }
-      void operation.then((result) => this.receive({ ty: data.ty + 'Result', requestId: data.requestId, ok: result.ok, ack: data.ty === 'modelEdit' && result.ok ? 'applied' : 'completed', [data.ty === 'modelEdit' ? 'outcome' : 'result']: result }))
-        .catch((e: unknown) => this.receive({ ty: data.ty + 'Result', requestId: data.requestId, ok: false, error: String(e) }));
-      return;
     }
     // The host lifetime belongs to the native window; session disposal only
     // detaches this webview generation, so reload retains the authored document.
@@ -268,9 +245,7 @@ export class NativeAdapter {
       this.postMessage({ ty: 'documentCall', requestId, fn, args });
     });
   }
-  private documentApi(instance: string) {
-    return makeDocumentApi(instance, command => { const { fn, args } = documentArguments(command); return this.query(fn, args); });
-  }
+
   private fail(error: unknown) {
     const parsed = parseBatchError(error);
     const message = parsed ? parsed.message : error instanceof Error ? error.message : String(error);
@@ -280,8 +255,6 @@ export class NativeAdapter {
   }
   dispose() {
     if (this.disposed) return;
-    for (const controller of this.asks.values()) controller.abort();
-    this.asks.clear();
     this.models.dispose();
     for (const [requestId, pending] of this.publicRequests) { clearTimeout(pending.timer); this.emit({ty:pending.ty, requestId, ok:false, error:'native session disposed'}); }
     this.publicRequests.clear();

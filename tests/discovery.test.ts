@@ -55,7 +55,7 @@ describe('iron discovery', () => {
 
   test('every documented iron member exists at runtime', async () => {
     const tools = makeCodeTools({
-      command: async () => ({ nodes: [] }), subscribe: () => () => {}, selection: () => [], undo: () => {},
+      command: async () => ({ nodes: [] }), subscribe: () => () => {}, selection: () => [],
       picture: async () => { throw new Error('no picture'); },
     } as any);
     const r = await tools.run('return Object.keys(iron)');

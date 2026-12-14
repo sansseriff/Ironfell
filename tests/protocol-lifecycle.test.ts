@@ -112,3 +112,20 @@ test('a new subscriber cannot consume the previous document at the same version'
   assert.deepEqual(answers, ['second']);
   queries.dispose();
 });
+
+test('an apply acknowledgement retires cached readiness before the frame arrives', async () => {
+  let seq = 1;
+  const queries = new QuerySubscriptions(async () => JSON.stringify({ seq }));
+  const command = { op: 'settled' as const, nodes: [] };
+  queries.start();
+  queries.subscribe(command, () => {});
+  await tick();
+  seq++;
+  queries.applied();
+  const seen: unknown[] = [];
+  queries.subscribe(command, value => seen.push(value));
+  assert.deepEqual(seen, []);
+  await tick();
+  assert.deepEqual(seen, [{ seq: 2 }]);
+  queries.dispose();
+});

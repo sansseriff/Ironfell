@@ -52,11 +52,12 @@ declare const iron: {
    *  2D only, to look closer: { region: [x0, y0, x1, y1] } crops exactly that (composition px), { panel: 'viewer' }
    *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
    *  No overlays either way. Over 1568 px a side, or a bad region, is refused: crop smaller or lower density. */
-  capture(source: string, options?: CaptureOptions): Promise<{ node?: string; frame?: CaptureFrame; pixels: CapturePixels; image: { name: string; mediaType: string; data: string } }>;
+  capture(source: string, options?: CaptureOptions): Promise<{ version: number; node?: string; frame?: CaptureFrame; pixels: CapturePixels; image: { name: string; mediaType: string; data: string } }>;
   fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
   toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
   bounds(ids: string[]): Promise<Record<string, [number, number, number, number] | null>>;   // composition px
   tx(): Promise<Tx>;
+  undo(): Promise<{ ok: boolean; error?: string }>; // undo the newest step (the person's or yours) in the document this run began on; await it
   log(...a: unknown[]): void;                 // console.log works too
 };
 
@@ -213,9 +214,12 @@ interface Tx {
   // Region and density are 2D only. Successful images survive individual failures. Running clocks may advance.
   preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[] }>;
   /** Applies everything atomically. Waits for affected models. If timedOut, the edit succeeded but results may still be pending. Do not repeat the edit.
+   *  version is the one your commit made. codeModels and layout were read after it, as of observedVersion: when that is
+   *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
+   *  stale: the document was replaced after your commit succeeded, so nothing was observed. Do not repeat the edit.
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
    *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
-  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; errors?: string[]; stale?: boolean; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;

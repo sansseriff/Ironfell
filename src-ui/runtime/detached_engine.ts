@@ -68,11 +68,12 @@ export class DetachedEngine {
   private receive(data: UiEvent) {
     if (data.ty === 'runtimeError') return this.fail(new Error(data.error));
     if (data.ty === 'fontsLoaded') {
-      this.fonts.update(data.pending ?? 0);
+      this.fonts.update(data.pending ?? 0, data.families);
       return;
     }
     if ('requestId' in data && typeof data.requestId === 'number') {
       const r = data as Reply;
+      if (r.ack === 'applied') this.onEvent?.(data);
       const err = 'error' in r && r.ok === false ? (r.error || 'engine request failed') : undefined;
       this.pending.settle(r.requestId, 1, 'text' in r ? r.text : undefined, err);
       return;

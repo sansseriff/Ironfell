@@ -15,7 +15,6 @@ function fakeHost(picture: CodeHost['picture']) {
     picture: async (source) => { sources.push(source); return picture(source); },
     preview: async () => { throw new Error('unused'); },
     selection: () => [],
-    undo: () => {},
   };
   return { tools: makeCodeTools(host), calls, sources };
 }
@@ -113,7 +112,6 @@ describe('capture frames', () => {
       picture: async (_source, options) => { asked.push(options); return { name: 'p', mediaType: 'image/png', data: PNG, node: '#5', frame: frameFor([0, 0, 10, 10]) }; },
       preview: async () => { throw new Error('unused'); },
       selection: () => [],
-      undo: () => {},
     };
     const tools = makeCodeTools(host);
     const ok = await tools.run(`await iron.capture('main'); await iron.capture('main', { region: [0, 0, 50, 40], density: 3 }); await iron.capture('main', { panel: 'viewer' });`);
@@ -179,7 +177,6 @@ describe('capture frames', () => {
       picture: async () => ({ name: '#5 composition', mediaType: 'image/png', data: PNG, node: '#5', frame }),
       preview: async () => { throw new Error('unused'); },
       selection: () => [],
-      undo: () => {},
     };
     const tools = makeCodeTools(host);
     const r = await tools.run(`

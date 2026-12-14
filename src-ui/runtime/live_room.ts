@@ -32,6 +32,8 @@ export class ScopeDownloadError extends Error {
 }
 
 export class LiveRoom {
+  private rejectedEdits = 0;
+  private readonly changes = new EventTarget();
   status: NonNullable<ScopeState['room']> = 'offline';
   private record!: RoomOutbox;
   private connection?: Connection;
@@ -56,7 +58,7 @@ export class LiveRoom {
   constructor(
     private engine: ScopeEngine, private storage: ScopeStorage,
     private serial: <T>(work: () => Promise<T>) => Promise<T>,
-    private notify: (notice?: string) => void,
+    private onChange: (notice?: string) => void,
     private installed: (reconnect?: boolean) => Promise<void>,
     private token?: string,
     private onReinstall?: () => void,
@@ -181,6 +183,7 @@ export class LiveRoom {
   private async commit(reply: RoomCommitReply, notice?: string) {
     await this.journal(reply);
     if (this.closed || this.status === 'stopped') return;
+    this.rejectedEdits += reply.rejected;
     if (reply.rejected) notice = 'The server rejected an edit. The document now reflects the accepted changes.';
     const socket = this.connection?.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN) {
@@ -276,12 +279,36 @@ export class LiveRoom {
       : 'Sync stopped. Duplicate this document to keep unsent edits before reopening the room.'));
   }
 
+  private notify(notice?: string) {
+    this.onChange(notice);
+    this.changes.dispatchEvent(new Event('change'));
+  }
+
+  /** Await the relay outside the scope queue, which processes the acknowledgement. */
+  async confirmEdits() {
+    if (this.status === 'sending') await new Promise<void>((resolve, reject) => {
+      const changed = () => {
+        if (!this.closed && this.status === 'sending') return;
+        clearTimeout(timer);
+        this.changes.removeEventListener('change', changed);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.changes.removeEventListener('change', changed);
+        reject(new Error('Room acknowledgement timed out. Reopen to reconcile pending edits.'));
+      }, 10_000);
+      this.changes.addEventListener('change', changed);
+    });
+    if (!this.synced || this.rejectedEdits) throw new Error('Room edits were not confirmed. Reopen to check the shared document.');
+  }
+
   get synced() {
     return this.status === 'live' && this.connection?.socket.readyState === WebSocket.OPEN;
   }
 
   close() {
     this.closed = true;
+    this.changes.dispatchEvent(new Event('change'));
     clearTimeout(this.retry);
     this.clearPresence();
     this.connection?.socket.close();

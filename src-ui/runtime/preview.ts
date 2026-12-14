@@ -10,7 +10,7 @@
  */
 import type { ModelImage } from '../model/images';
 import type { Box, CaptureFrame, CaptureOptions, CapturePixels } from '../model/capture-frame';
-import { capturePicture } from '../model/api';
+import { readyPicture } from './ready_picture';
 import { encodeBase64 } from './image_decode';
 type AssetReader = (hash: string) => Promise<Uint8Array | null>;
 import { snapshotVersion } from './scope_storage';
@@ -139,9 +139,24 @@ export function runPreview(snapshot: () => Promise<string>, backend: Backend, re
     const errors = problems.map((message) => ({ message }));
     return Promise.resolve(batch ? { ok: false, shots: [], errors } : { ok: false, errors });
   }
-  const run = queue.then(() => previewOnce(snapshot, backend, request, batch, deadlineMs, readAsset, revision));
+  let started = false;
+  const run = queue.then(() => {
+    started = true;
+    return previewOnce(snapshot, backend, request, batch, deadlineMs, readAsset, revision);
+  });
   queue = run.catch(() => {});
-  return run;
+  if (!revision) return run;
+  // A queued request can retire immediately even while a different document renders.
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      if (started) return; // the active worker disposes itself before returning
+      const errors = [{ message: 'document changed during preview' }];
+      resolve(batch ? { ok: false, shots: [], errors } : { ok: false, errors });
+    };
+    if (revision.aborted) cancel();
+    else revision.addEventListener('abort', cancel, { once: true });
+    run.then(resolve, reject).finally(() => revision.removeEventListener('abort', cancel));
+  });
 }
 
 async function previewOnce(
@@ -228,7 +243,7 @@ async function shoot(
       ...(shot.density !== undefined ? { density: shot.density } : {}),
     };
     const picture = await detachedPicture(engine, source, options, textures);
-    const { node, frame, pixels, ...image } = picture;
+    const { node, frame, pixels, version: _scratchVersion, ...image } = picture;
     const page = frame?.dims === '3d' ? null : await engine.command({ op: 'spatial_query', query_json: JSON.stringify({ in: node ?? source, report: size }) });
     const findings = page && page.ok !== false && (page.overlapCount || page.clippedCount || page.pastEdge?.length || page.largestEmpty);
     return { ok: true, image, ...(frame ? { frame } : {}), ...(pixels ? { pixels } : {}), ...(findings ? { layout: page } : {}) };
@@ -252,15 +267,17 @@ export function textureLoader(engine: DetachedEngine, readAsset?: AssetReader) {
 }
 
 export async function detachedPicture(engine: DetachedEngine, source: string, options: CaptureOptions, textures: (source: string) => Promise<void>) {
-  const caughtUp = caughtUpRule();
-  await engine.until(async () => {
-    const r = await engine.command({ op: 'settled', nodes: [] });
-    if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
-    return caughtUp(r);
-  });
-  await textures(source);
-  return engine.fonts.capture(engine.deadline, () => capturePicture(
-    command => engine.call(command),
-    source, engine.deadline, options,
-  ));
+  return readyPicture({
+    call: command => engine.call(command),
+    fonts: engine.fonts,
+    textures,
+    models: async () => {
+      const caughtUp = caughtUpRule();
+      await engine.until(async () => {
+        const r = await engine.command({ op: 'settled', nodes: [] });
+        if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
+        return caughtUp(r);
+      });
+    },
+  }, source, options, engine.deadline);
 }

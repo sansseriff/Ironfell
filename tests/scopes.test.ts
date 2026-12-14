@@ -936,8 +936,8 @@ test('detached execution persists only its locked target and preserves last-open
     assert.equal(await locks().acquire('iron-scope-' + key, () => {}), null);
     return read(key);
   };
-  await assert.rejects(agent.withLocalDocument(visible, async () => assert.fail()), /already open/);
-  await agent.withLocalDocument(target, async () => { engine.apply(3); });
+  await assert.rejects(agent.withDocument(visible, async () => assert.fail()), /already open/);
+  await agent.withDocument(target, async () => { engine.apply(3); });
   assert.equal(await storage.last(), visible);
   assert.equal(id(editor), visible);
   storage.read = read;

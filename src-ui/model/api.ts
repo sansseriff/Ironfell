@@ -9,7 +9,7 @@ import type { CaptureFrame, CaptureOptions, CapturePixels } from './capture-fram
 /** A capture: the PNG, the composition's id (`#…`) when the engine resolved it,
  *  how its pixels map to that composition and what they hold (capture-frame.ts).
  *  Strip `node`, `frame` and `pixels` before sending the image to a model. */
-export type Picture = import('./images').ModelImage & { node?: string; frame?: CaptureFrame; pixels?: CapturePixels };
+export type Picture = import('./images').ModelImage & { version?: number; node?: string; frame?: CaptureFrame; pixels?: CapturePixels };
 
 export interface SolverSummary {
   clusters: string[];
@@ -135,11 +135,11 @@ export async function capturePicture(call: DocumentCall, source: string, signal?
   } finally { await json({ op: 'picture_poll', ticket, cancel: true }).catch(() => {}); }
 }
 
-export function makeDocumentApi(instance: string, call: DocumentCall): DocumentApi {
+export function makeDocumentApi(instance: string, call: DocumentCall, picture?: DocumentApi['picture']): DocumentApi {
   let schema: Promise<Schema> | null = null;
   const json = async <T>(command: DocumentCommand): Promise<T> => JSON.parse(await call(command));
   return {
-    picture: (source, signal, options) => capturePicture(call, source, signal, options),
+    picture,
     schema: () => (schema ??= json<Schema>({ op: 'schema' }).catch(error => {
       schema = null;
       throw error;

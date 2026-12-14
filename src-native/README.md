@@ -61,8 +61,9 @@ button/key boundaries. Native channels carry engine events/replies; invocation
 acknowledges enqueueing, not document completion. Request IDs carry completion.
 A reload replaces the webview session while keeping the native authored document.
 Web uses the same `engine_dispatch::call` table through its single wasm
-`document_call` export. All hosts use `makeDocumentApi(instance, call)` for the model
-surface; argument construction and result decoding are shared. This consolidation
+`document_call` export. The shared document client runs chat and edits through
+`makeDocumentApi(instance, call, picture)`. Chat pictures use the SDK's model,
+texture and font readiness checks on both hosts. This consolidation
 is followed by the typed protocol implementation: generated Rust-derived named
 commands, one shared input/control dispatcher, session/disposal guards and scoped
 UI reads. Hosts retain bootstrap, surfaces, scheduling and font/file services.

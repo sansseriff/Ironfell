@@ -112,8 +112,7 @@ export class BrowserRuntime {
         return;
       default: {
         const handle = this.appHandle;
-        await dispatchEngineMessage(this.glue, handle, data, this.emit,
-          () => !this.disposed && this.appHandle === handle && handle !== 0n);
+        await dispatchEngineMessage(this.glue, handle, data, this.emit);
       }
     }
   }

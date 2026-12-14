@@ -9,7 +9,7 @@ test('visibility sends a single query through the picking camera', async () => {
       if (command.op === 'version') return { version: 1, instance: 'A', scope: null };
       const { fn, args } = documentArguments(command); calls.push([fn, JSON.parse(String(args[0]))]); return { status: 'occluded' };
     },
-    subscribe: () => () => {}, selection: () => [], undo() {},
+    subscribe: () => () => {}, selection: () => [],
     async picture() { throw Error(); }, async preview() { throw Error(); },
   });
   const view = { comp: '#1', camera: '#2', viewport: [800, 600] as [number, number] };

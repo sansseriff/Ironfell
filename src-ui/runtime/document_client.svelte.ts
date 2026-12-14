@@ -57,8 +57,8 @@ import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
 import { persistent, scopesUrl, showScope, takeOpeningFile, target } from '../route';
 import { isNativeHost } from './native_host';
 import { ANTHROPIC_API_MODELS, isLoopbackOrigin, localEndpoint, type AgentProvider, type ModelEntry, type ServiceTier } from '../model/runtime-options';
-import { listLocalModels } from '../model/transport';
-import { MODEL_ASK_TIMEOUT_MS, STOPPED, type AgentEvent, type AskLive } from '../model/progress';
+import { listLocalModels, makeModelTransport } from '../model/transport';
+import { MODEL_ASK_TIMEOUT_MS, STOPPED, eventBatcher, type AskLive } from '../model/progress';
 import { discoverLocalAgent } from '../model/local-pairing';
 import { discoverNativeAgent } from '../model/native-pairing';
 import type { ConversationOptions } from '../model/conversation';
@@ -94,15 +94,10 @@ const AGENT_CHOICE_KEY = 'iron.agent.v1';
 export class DocumentClient {
   view = $state('');
   private documentLife = new AbortController();
-  private revision = new AbortController();
   private captureFonts = new CaptureFonts();
-  private invalidateRevision(replaced = false) {
-    if (replaced) {
-      this.documentLife.abort();
-      this.documentLife = new AbortController();
-    }
-    this.revision.abort(new Error('document changed during request'));
-    this.revision = new AbortController();
+  private replaceDocument() {
+    this.documentLife.abort(new Error('Document replaced'));
+    this.documentLife = new AbortController();
   }
   version = $state(0);
   fidelity: Fidelity = $state('full');
@@ -177,8 +172,6 @@ export class DocumentClient {
 
   private post: ((data: UiRequest) => void) | null = null;
   private pending = new PendingRequests();
-  /** Progress listeners of running model turns, by request id. */
-  private askListeners = new Map<number, (event: AgentEvent) => void>();
   private subscriptions = new QuerySubscriptions(command => this.request('documentCall', documentArguments(command)), interest => this.post?.({ty:'setUiInterest', ...interest}));
   sessionVersion = $state(0);
   resolvedVersion = $state(0);
@@ -305,7 +298,7 @@ export class DocumentClient {
       ask: (instruction: string) => this.ask(instruction),
       // The agent's code mode (plans/specs/code-model-experiment.md §2.5):
       // index, run, capture, humanDelta, mark.
-      runInDocument: async (id: string, script: string) => (await import("./document_agent")).runInDocument(id, script),
+      runInDocument: async (id: string, script: string, token?: string) => (await import('./document_agent')).runInDocument(id, script, token),
       code: makeCodeTools({
         documentSignal: () => this.documentLife.signal,
         view,
@@ -314,7 +307,6 @@ export class DocumentClient {
         picture: (source, options) => this.capturePicture(source, undefined, options),
         preview: request => this.preview(request),
         selection: () => [...this.selection],
-        undo: () => this.undo(),
       }),
       configureAgent: (options: { provider: AgentProvider; endpoint?: string; token?: string; model?: string }) => this.configureAgent(options),
       agentState: () => ({ provider: this.agentProvider, endpoint: this.agentEndpoint, paired: this.agentAutoPaired, connecting: this.agentPairing, hasToken: !!this.agentToken, canAsk: this.canAsk }),
@@ -554,23 +546,26 @@ export class DocumentClient {
 
   async capturePicture(source: string, signal?: AbortSignal, options?: import('../model/capture-frame').CaptureOptions) {
     const life = this.documentLife.signal;
-    const deadline = AbortSignal.any([this.revision.signal, AbortSignal.timeout(15000), ...(signal ? [signal] : [])]);
-    const { capturePicture } = await import('../model/api');
-    deadline.throwIfAborted();
-    const ready = await waitForModels(this, undefined, 10000, deadline);
-    if (ready.timedOut) throw new Error('Models did not settle before capture');
-    deadline.throwIfAborted();
-    const hashes = await this.command<string[]>({ op: 'image_demand', source });
-    deadline.throwIfAborted();
-    await Promise.all(hashes.map(async hash => {
-      if (!await this.imageAssets.hydrateHash(hash)) throw new Error(`Missing image asset ${hash}`);
-    }));
-    return this.captureFonts.capture(deadline, () => capturePicture(
-      command => {
-        life.throwIfAborted(); // A ticket belongs only to the engine that issued it.
+    const deadline = AbortSignal.any([this.documentLife.signal, AbortSignal.timeout(15000), ...(signal ? [signal] : [])]);
+    const { readyPicture } = await import('./ready_picture');
+    return readyPicture({
+      call: command => {
+        life.throwIfAborted();
         return this.request('documentCall', documentArguments(command));
-      }, source, deadline, options,
-    ));
+      },
+      fonts: this.captureFonts,
+      models: async () => {
+        const ready = await waitForModels(this, undefined, 10000, deadline);
+        if (ready.timedOut) throw new Error('Models did not settle before capture');
+      },
+      textures: async source => {
+        const hashes = await this.command<string[]>({ op: 'image_demand', source });
+        deadline.throwIfAborted();
+        await Promise.all(hashes.map(async hash => {
+          if (!await this.imageAssets.hydrateHash(hash)) throw new Error(`Missing image asset ${hash}`);
+        }));
+      },
+    }, source, options ?? {}, deadline);
   }
 
   /** `tx.preview`: the intents applied to a read-only copy of this document in a
@@ -580,7 +575,7 @@ export class DocumentClient {
   async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer>;
   async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer> {
     if (import.meta.env.MODE !== 'native' && !isNativeHost()) {
-      const revision = this.revision.signal;
+      const revision = this.documentLife.signal;
       const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
       return runPreview(() => this.save(), await chooseBackend(), request, undefined, hash => this.imageAssets.read(hash), revision);
     }
@@ -622,7 +617,20 @@ export class DocumentClient {
     const life = this.documentLife.signal;
     const { instance } = await this.command<{ instance: string }>({ op: 'version' });
     life.throwIfAborted();
-    return this.request('modelEdit', { instance, xml, label });
+    const { applyEdit } = await import('../model/edit');
+    return applyEdit(await this.agentApi(instance, life), xml, label);
+  }
+
+  private async agentApi(instance: string, life: AbortSignal) {
+    const { makeDocumentApi } = await import('../model/api');
+    life.throwIfAborted();
+    return makeDocumentApi(instance, command => {
+      life.throwIfAborted();
+      return this.request('documentCall', documentArguments(command));
+    }, (source, signal, options) => {
+      life.throwIfAborted();
+      return this.capturePicture(source, signal, options);
+    });
   }
 
   /** One model turn: view, prompt, apply. */
@@ -642,20 +650,17 @@ export class DocumentClient {
       };
       if (live.signal?.aborted) throw new Error(STOPPED);
       const payload = { instruction, apiKey: runtime ? '' : this.apiKey, model: this.modelName, effort: runtime ? undefined : this.effectiveEffort || undefined, runtime, ...$state.snapshot(conversation) };
-      let askId = -1;
-      const cancel = () => { if (askId >= 0) this.post?.({ ty: 'modelAskCancel', askId } as UiRequest); };
-      const stop = live.signal ? AbortSignal.any([life, live.signal]) : life;
-      stop.addEventListener('abort', cancel, { once: true });
+      const signal = AbortSignal.any([life, AbortSignal.timeout(MODEL_ASK_TIMEOUT_MS), ...(live.signal ? [live.signal] : [])]);
+      const { ask } = await import('../model/agent');
+      const api = await this.agentApi(instance, life);
+      const progress = eventBatcher(events => {
+        if (!life.aborted) for (const event of events) live.onEvent?.(event);
+      });
       let result;
       try {
-        result = await this.pending.request((requestId, sessionId) => {
-          askId = requestId;
-          if (live.onEvent) this.askListeners.set(requestId, live.onEvent);
-          this.post!({ ty: 'modelAsk', requestId, sessionId, ...payload, instance } as UiRequest);
-        }, MODEL_ASK_TIMEOUT_MS);
+        result = await ask(api, makeModelTransport(payload), instruction, payload, { onEvent: progress.push, signal });
       } finally {
-        stop.removeEventListener('abort', cancel);
-        this.askListeners.delete(askId);
+        progress.flush();
       }
       life.throwIfAborted();
       if (generation === this.generation) this.lastAsk = result;
@@ -860,7 +865,7 @@ export class DocumentClient {
   }
 
   fontsLoaded(families: string[], pending = 0) {
-    this.captureFonts.update(pending);
+    this.captureFonts.update(pending, families);
     this.loadedFonts = [...new Set([...this.loadedFonts, ...families])];
   }
 
@@ -896,7 +901,7 @@ export class DocumentClient {
         this.scopes?.ready();
         return true;
       case 'stateChanged': {
-        if (data.reset || data.version !== this.version) this.invalidateRevision(data.reset);
+        if (data.reset) this.replaceDocument();
         if (data.reset) this.documentEpoch++;
         this.version = data.version;
         this.sessionVersion = data.sessionVersion;
@@ -912,7 +917,6 @@ export class DocumentClient {
         return true;
       }
       case 'documentChanged': {
-        if (data.version !== this.version) this.invalidateRevision();
         this.version = data.version;
         this.scopes?.changed(data.version);
         return true;
@@ -922,18 +926,8 @@ export class DocumentClient {
       case 'documentView':
       case 'documentCall':
       case 'solveBench': {
+        if (data.ack === 'applied') this.subscriptions.applied();
         this.pending.settle(data.requestId, data.sessionId, 'text' in data ? data.text : undefined, 'error' in data ? data.error : undefined);
-        return true;
-      }
-      case 'modelAskProgress': {
-        if (data.sessionId === undefined || data.sessionId === this.pending.session) for (const event of data.events) this.askListeners.get(data.requestId)?.(event);
-        return true;
-      }
-      case 'modelEditResult':
-      case 'modelAskResult': {
-        // Resolve with the structured outcome even on a rejected edit: the
-        // failure markup is the useful part.
-        this.pending.settle(data.requestId, data.sessionId, 'outcome' in data ? data.outcome : 'result' in data ? data.result : undefined, 'error' in data ? data.error : undefined);
         return true;
       }
       default:
@@ -942,7 +936,7 @@ export class DocumentClient {
   }
 
   dispose() {
-    this.invalidateRevision(true);
+    this.replaceDocument();
     for (const wake of this.scopeWaiters) wake();
     this.scopeWaiters.clear();
     this.captureFonts = new CaptureFonts();
@@ -970,7 +964,7 @@ export class DocumentClient {
 
   private request<T extends ClientRequest['ty']>(ty: T, payload: RequestPayload<T>): Promise<any> {
     if (!this.post) return Promise.reject(new Error('no session'));
-    return this.pending.request((requestId, sessionId) => this.post!({ ty, requestId, sessionId, ...payload } as UiRequest), ty === 'modelAsk' ? MODEL_ASK_TIMEOUT_MS : 15000);
+    return this.pending.request((requestId, sessionId) => this.post!({ ty, requestId, sessionId, ...payload } as UiRequest), 15000);
   }
 
   async refresh(): Promise<void> {

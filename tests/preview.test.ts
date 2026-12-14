@@ -20,7 +20,6 @@ function fakeHost(preview: (r: PreviewRequest) => any) {
     picture: async () => { throw new Error('no picture'); },
     preview: async (r: PreviewRequest) => { previews.push(r); return preview(r); },
     selection: () => [],
-    undo: () => {},
   };
   return { tools: makeCodeTools(host), applied, previews };
 }
@@ -273,4 +272,21 @@ describe('preview runtime', () => {
     await tick();
     expect(SilentWorker.made).toHaveLength(1);
   });
+});
+
+test('a queued document can cancel while another document still owns the renderer', async () => {
+  const controller = new AbortController();
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const request = { composition: '#1', intents: '[]' };
+  const active = runPreview(async () => { await hold; throw Error('done'); }, 'webgl2', request);
+  try {
+    const queued = runPreview(async () => { throw Error('must never read'); }, 'webgl2', request, 1000, undefined, controller.signal);
+    controller.abort();
+    const answer = await Promise.race([queued, Bun.sleep(200).then(() => null)]);
+    expect(answer?.errors?.[0].message).toContain('document changed');
+  } finally {
+    release();
+    await active;
+  }
 });

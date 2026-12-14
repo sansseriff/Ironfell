@@ -42,6 +42,18 @@ export class QuerySubscriptions {
       }
     };
   }
+  /** An apply reply can precede the frame with its touched nodes. Retire
+   * readiness answers immediately, leaving UI invalidation to the frame. */
+  applied() {
+    for (const query of this.queries.values()) {
+      if (query.command.op !== 'settled') continue;
+      query.serialized = undefined;
+      query.value = undefined;
+      query.dirty = true;
+      query.generation++;
+    }
+    this.schedule();
+  }
   invalidate(change: StateChange) {
     // The whole document's markup (the Document view) is ~70 KB that Blink
     // re-lays out in full, ~4 ms a frame on a large window. It follows

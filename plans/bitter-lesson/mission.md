@@ -7,11 +7,11 @@ and [scopes §10.6](../specs/scopes.md#106-live-rooms-integration-order) give im
 
 ## Integration checkpoint, 2026-12-14
 
-[Recovery 4A](../integration-recovery.md) now runs independent browser SDK
-edits on stored local documents. Chrome verified two writers on separate
-targets while the editor displayed a third. Next verify pending work across a
-same-scope reinstall and delayed chat, then continue 4B. Keep each council
-regression in the recovery register until its own evidence is recorded.
+[Recovery 4A and 4B](../integration-recovery.md) passed local and shared
+document execution, delayed chat, same-version reinstall and picture
+readiness checks. Chrome compared chat and SDK pixels in worker and main
+modes. Next reproduce 4C-1, a failed worker handshake followed by a fresh
+job, and continue the individual council checks in the recovery register.
 
 ## Integration checkpoint, 2026-12-13
 

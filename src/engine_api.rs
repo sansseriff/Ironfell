@@ -3054,11 +3054,14 @@ mod settled_tests {
         app.world_mut().insert_resource(PendingLoad(None));
         app.world_mut().insert_resource(replacement);
         assert!(super::tx_apply(&mut app, request.clone(), original.clone()).contains("replaced"));
+        assert!(super::agent_undo(&mut app, original.clone()).contains("replaced"));
         assert!(super::document_apply(&mut app, "{}".into(), 0, original).contains("replaced"));
         let target: Json = serde_json::from_str(&super::document_version(&mut app)).unwrap();
         assert_eq!(target["version"], 0);
         let applied: Json = serde_json::from_str(&super::tx_apply(&mut app, request, target["instance"].as_str().unwrap().into())).unwrap();
         assert_eq!(applied["ok"], true, "{applied}");
+        let undone: Json = serde_json::from_str(&super::agent_undo(&mut app, target["instance"].as_str().unwrap().into())).unwrap();
+        assert_eq!(undone["ok"], true, "{undone}");
     }
 
     #[test]
@@ -3128,8 +3131,25 @@ fn check_instance(app: &WorkerApp, instance: &str) -> Result<(), String> {
     {
         return Ok(());
     }
-    Err(serde_json::json!({"ok":false,"errors":[{"kind":"replaced","op":null,
+    Err(serde_json::json!({"ok":false,"error":"the document was replaced","errors":[{"kind":"replaced","op":null,
         "message":"Document replaced. Reopen the intended document before editing."}]}).to_string())
+}
+
+/// Check and undo synchronously. A queued keyboard action could cross a load.
+pub fn agent_undo(app: &mut WorkerApp, instance: String) -> String {
+    if let Err(reply) = check_instance(app, &instance) {
+        return reply;
+    }
+    let mut store = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+    let result = match store.0.undo(0) {
+        None => return err_json("Nothing to undo"),
+        Some(Err(errors)) => return err_json(errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
+        Some(Ok(_)) => serde_json::json!({"ok":true,"version":store.0.authored().version().0}),
+    };
+    if let Some(mut active) = app.world_mut().get_resource_mut::<ActivityControl>() {
+        active.remaining_frames = 10;
+    }
+    result.to_string()
 }
 
 pub fn document_selection(app: &mut WorkerApp) -> String {

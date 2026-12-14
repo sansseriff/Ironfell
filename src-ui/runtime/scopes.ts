@@ -173,10 +173,10 @@ export class Scopes {
       : this.storage.getAsset(this.current.id, hash);
   }
 
-  private async join(id: string, token?: string, publishedVersion?: number) {
+  private async join(id: string, token?: string, publishedVersion?: number, held?: () => void) {
     if (!this.locks || this.paused) throw new Error('A shared scope needs an active editor and Web Locks');
     const same = this.current?.id === id;
-    const release = same && this.release ? this.release : await this.acquire(id);
+    const release = held ?? (same && this.release ? this.release : await this.acquire(id));
     if (!release) throw new Error('Scope already open in another tab');
     try {
       if (this.room) {
@@ -213,7 +213,7 @@ export class Scopes {
           await this.storage.replaceSnapshot(id, snapshot, local);
           await this.storage.writeMeta(this.current!);
         } else await this.storage.create(meta, snapshot, local);
-        await this.storage.setLast(id);
+        if (!held) await this.storage.setLast(id);
         this.persisted = local;
         this.logCount = this.logBytes = 0;
       }, token, () => {
@@ -589,22 +589,29 @@ export class Scopes {
     });
   }
 
-  // ---- steps (each runs inside `serial`) -----------------------------
-
-  /** A detached worker owns one local scope for the duration of a run.
+  /** A detached worker owns one scope for the duration of a run.
    * Acquire before reading, and never navigate the human workspace. */
-  async withLocalDocument<T>(id: string, run: () => Promise<T>): Promise<T> {
+  async withDocument<T>(id: string, run: () => Promise<T>, token?: string): Promise<T> {
     if (this.current || this.release || !this.locks) throw new Error('A fresh engine with Web Locks is required');
     const release = await this.acquire(id);
     if (!release) throw new Error('Document is already open for editing');
     this.release = release;
     try {
       const stored = await this.storage.read(id);
-      if (!stored || stored.meta.id !== id || stored.meta.remote) throw new Error('Expected a stored local document');
-      await this.openStored(stored, true, false);
+      if (stored && stored.meta.id !== id) throw new Error('Unexpected stored document');
+      if (!stored || stored.meta.remote) {
+        await this.serial(() => this.join(id, token, undefined, release));
+      } else await this.serial(() => this.openStored(stored, true, false));
       if (!this.isWritable()) throw new Error('Document is read-only');
       try { return await run(); }
-      finally { await this.close(); }
+      finally {
+        if (this.room) {
+          const room = this.room;
+          await this.flush();
+          await room.confirmEdits();
+        }
+        await this.close();
+      }
     } finally {
       this.pause();
       if (this.release === release) {
@@ -613,6 +620,8 @@ export class Scopes {
       }
     }
   }
+
+  // ---- steps (each runs inside `serial`) -----------------------------
 
   private async openStored(stored: StoredScope, locked = false, remember = true) {
     const id = stored.meta.id;

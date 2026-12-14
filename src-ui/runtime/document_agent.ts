@@ -7,8 +7,8 @@ import { OpfsScopeStorage } from './scope_storage';
 import { Scopes, webLocks } from './scopes';
 import { prefetchWasm } from './wasm_loader';
 
-/** One bounded SDK run against an explicitly named local document. No editor state is borrowed. */
-export async function runInDocument(id: string, script: string) {
+/** One bounded SDK run against an explicitly named document. No editor state is borrowed. */
+export async function runInDocument(id: string, script: string, token?: string) {
   const backend = await chooseBackend();
   const module = await prefetchWasm(backend);
   const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
@@ -26,12 +26,17 @@ export async function runInDocument(id: string, script: string) {
   const subscriptions = new QuerySubscriptions(c => engine.call(c), interest => engine.post({ ty: 'setUiInterest', ...interest }));
   try {
     await engine.start(backend, module, [1024, 768]);
-    return await scopes.withLocalDocument(id, async () => {
+    return await scopes.withDocument(id, async () => {
       life.signal.throwIfAborted();
-      const read = (hash: string) => storage.getAsset(id, hash);
+      const read = (hash: string) => scopes.getAsset(hash);
       const textures = textureLoader(engine, read);
       engine.onEvent = event => {
-        if (event.ty === 'stateChanged') subscriptions.invalidate(event);
+        if (event.ty === 'documentCall' && event.ack === 'applied') subscriptions.applied();
+        if (event.ty === 'scopeReady') scopes.ready();
+        if (event.ty === 'stateChanged') {
+          if (event.reset) life.abort(new Error('Document replaced during run'));
+          subscriptions.invalidate(event);
+        }
         if (event.ty === 'stateChanged' || event.ty === 'documentChanged') scopes.changed(event.version);
       };
       subscriptions.start();
@@ -43,7 +48,6 @@ export async function runInDocument(id: string, script: string) {
         picture: (source, options = {}) => detachedPicture(engine, source, options, textures),
         preview: request => runPreview(save, backend, request, undefined, read, life.signal),
         selection: () => [],
-        undo: () => engine.post({ ty: 'command', id: 'undo' }),
       });
       try {
         return await Promise.race([tools.run(script), new Promise<never>((_, reject) =>
@@ -52,7 +56,7 @@ export async function runInDocument(id: string, script: string) {
         // Retire outstanding SDK callbacks before Scopes takes its final snapshot.
         life.abort();
       }
-    });
+    }, token);
   } finally {
     clearTimeout(timer);
     life.abort();

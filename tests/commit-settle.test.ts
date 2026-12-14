@@ -17,7 +17,7 @@ function harness(answers: Answer[]) {
       next(0);
       return () => { live = false; };
     },
-    picture: async () => { throw new Error('unused'); }, preview: async () => { throw new Error('unused'); }, selection: () => [], undo: () => {},
+    picture: async () => { throw new Error('unused'); }, preview: async () => { throw new Error('unused'); }, selection: () => [],
   } as unknown as CodeHost;
   return { tools: makeCodeTools(host), asked, shown: () => shown };
 }

@@ -5,7 +5,12 @@ export class CaptureFonts {
   private revision = 0;
   private idle = new EventTarget();
 
-  update(pending: number) {
+  private families = new Set<string>();
+
+  update(pending: number, families: string[] = []) {
+    const count = this.families.size;
+    for (const family of families) this.families.add(family);
+    if (pending === this.pending && count === this.families.size) return;
     this.pending = pending;
     this.revision++;
     if (!pending) this.idle.dispatchEvent(new Event('idle'));

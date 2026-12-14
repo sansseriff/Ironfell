@@ -59,7 +59,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "computed" => { arity(args,1)?; crate::engine_api::document_computed(app,argument::<String>(args,0)?) },
         "view_camera" => { arity(args,1)?; crate::engine_api::view_camera(app,argument::<String>(args,0)?) },
         "follow_peer" => { arity(args,1)?; crate::engine_api::follow_peer(app,argument::<u32>(args,0)?) },
-        "room_freeze" => { arity(args,2)?; crate::engine_api::room_freeze(app,argument::<String>(args,0)?,argument::<u32>(args,1)?) },
+        "scope_freeze" => { arity(args,2)?; crate::engine_api::scope_freeze(app,argument::<String>(args,0)?,argument::<Option<u32>>(args,1)?)? },
         "clear_peers" => { arity(args,2)?; crate::engine_api::clear_peers(app,argument::<String>(args,0)?,argument::<u32>(args,1)?) },
         "view_context" => { arity(args,1)?; crate::engine_api::document_view_context(app,argument::<String>(args,0)?) },
         "demo" => { arity(args,0)?; crate::engine_api::document_demo(app) },

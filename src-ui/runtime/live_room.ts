@@ -28,6 +28,10 @@ export class LiveRoom {
   private deferred = false;
   private delay = 1000;
   private closed = false;
+  // A failed replay can leave the store between rewind and reapplication.
+  // A later network failure must not turn it into a valid rescue source.
+  private requiresReload = false;
+  get canCapture() { return !this.requiresReload; }
 
   constructor(
     private engine: ScopeEngine, private storage: ScopeStorage,
@@ -88,6 +92,7 @@ export class LiveRoom {
         const request = { id: scope, body, frames: frames.splice(0), previous: previous === undefined ? scope : previous, version: version ?? this.seen, after, outbox: this.record.outbox };
         const opening = !this.client;
         const reply = await this.engine.call('room_open', [request]);
+        this.requiresReload = false;
         this.client = reply.client;
         this.dirty = false;
         this.candidate = undefined;
@@ -192,14 +197,8 @@ export class LiveRoom {
     const frames = this.connection?.frames;
     const batch = frames?.splice(0, 64) ?? [];
     try {
-      const dirty = this.dirty;
       this.dirty = false;
       const reply = await this.engine.call('room_exchange', [this.record.scope, this.client, batch]);
-      if (reply.ephemeral) {
-        this.dirty ||= dirty;
-        if (frames?.length || this.dirty) this.schedule();
-        return;
-      }
       if (reply.deferred) {
         frames?.unshift(...batch);
         if (this.status === 'live') { this.status = 'sending'; this.notify(); }
@@ -210,6 +209,7 @@ export class LiveRoom {
       if (reply.reload) {
         // The engine fenced the partially reconciled store. Resume from
         // the pre-batch cursor even if some outcomes arrived before failure.
+        this.requiresReload = true;
         this.status = 'recovering';
         this.notify('Recovering shared edits. Editing resumes after reconnect.');
         await this.journal(reply);
@@ -242,12 +242,12 @@ export class LiveRoom {
   private stop() {
     if (this.closed || this.status === 'stopped') return;
     this.status = 'stopped';
-    void this.engine.call('room_freeze', [this.record.scope, this.client]).catch(() => {});
+    void this.engine.call('scope_freeze', [this.record.scope, this.client]).catch(() => {});
     this.clearPresence();
     this.connection?.socket.close();
     this.candidate?.close();
     clearTimeout(this.retry);
-    this.notify('Sync stopped. Duplicate this document to keep unsent edits before reopening the room.');
+    this.notify(this.requiresReload ? 'Sync stopped during recovery. Reconnect to restore pending edits before copying.' : 'Sync stopped. Duplicate this document to keep unsent edits before reopening the room.');
   }
 
   get synced() {

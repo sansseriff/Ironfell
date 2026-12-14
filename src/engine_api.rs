@@ -231,6 +231,7 @@ pub fn scope_info(app: &mut WorkerApp) -> String {
         "schema": iron_document::serial::SCHEMA,
         "scope": store.scope().map(|id| id.to_string()),
         "version": store.authored().version().0,
+        "frozen": store.writes_frozen(),
         "busy": store.active_gesture().is_some() || app.world().resource::<crate::document_bridge::PendingLoad>().0.is_some()
     }).to_string()
 }
@@ -266,7 +267,6 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
         return Err("room replaced".into());
     }
     let mut frames = frames;
-    let received = !frames.is_empty();
     frames.retain(|frame| {
         if !iron_sync::ServerMsgKind::parse(frame).is_ok_and(|kind| kind.is_presence()) { return true; }
         if let Ok(Some(peer)) = iron_sync::decode_peer_presence_for(frame, client) {
@@ -274,7 +274,6 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
         }
         false
     });
-    if received && frames.is_empty() { return Ok(r#"{"ephemeral":true}"#.into()); }
     let store = &world.resource::<crate::document_bridge::DocumentStore>().0;
     if store.scope() != Some(scope) || world.resource::<crate::document_bridge::PendingLoad>().0.is_some() {
         return Err("document replaced".into());
@@ -313,18 +312,26 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
     })
 }
 
-/// A host journal refusal must fence the matching store, including an
-/// installation still queued for the next frame. Ignore stale callbacks.
-pub fn room_freeze(app: &mut WorkerApp, id: String, client: u32) -> String {
+/// Revoke authoring before releasing the browser lock. Room callbacks
+/// additionally identify the replica so a late failure cannot fence its successor.
+pub fn scope_freeze(app: &mut WorkerApp, id: String, client: Option<u32>) -> Result<String, String> {
     let world = app.world_mut();
-    if world.get_resource::<LiveRoom>().is_some_and(|r| r.scope.to_string() == id && r.replica.client() == client) {
-        if let Some(store) = world.resource_mut::<crate::document_bridge::PendingLoad>().0.as_mut() {
-            store.freeze_writes();
-        } else {
-            world.resource_mut::<crate::document_bridge::DocumentStore>().0.freeze_writes();
-        }
+    let scope = scope_id(&id)?;
+    if let Some(client) = client
+        && !world.get_resource::<LiveRoom>().is_some_and(|r| r.scope == scope && r.replica.client() == client)
+    {
+        return Err("room replaced".into());
     }
-    "{}".into()
+    let freeze = |store: &mut iron_document::Store| {
+        if store.scope() != Some(scope) { return Err("document replaced".into()); }
+        store.freeze_writes();
+        Ok(r#"{"frozen":true}"#.into())
+    };
+    if let Some(store) = world.resource_mut::<crate::document_bridge::PendingLoad>().0.as_mut() {
+        freeze(store)
+    } else {
+        freeze(&mut world.resource_mut::<crate::document_bridge::DocumentStore>().0)
+    }
 }
 
 fn scope_id(id: &str) -> Result<iron_document::ScopeId, String> {

@@ -342,3 +342,15 @@ passed 854, native engine 68 and frontend 276.
 - Still open under §4 are document identity and version checks across
   asynchronous work, font and asset readiness, worker restart ownership,
   and idle UI invalidation.
+
+### Reopened 1A and initial 1B · 2026-12-13
+
+The old two-tab fixture failed with an unflushed edit. Cooperative Web Lock
+transfer now waits for the old store to cancel its gesture, freeze and
+drain before releasing. A nonresponsive owner causes a timeout instead
+of forced takeover. In Chrome, two tabs with delayed OPFS writes kept the
+same committed demo after transfer and reload. The old engine rejected
+an SDK transaction and keyboard history did not change the snapshot.
+All 12 scope tests and the standard WebGL2 smoke passed. Duplicate and
+Export now share a guard for partial replay and uncertain cached outboxes.
+Next check is interruption between journal and cache and after failed replay.

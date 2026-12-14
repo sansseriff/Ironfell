@@ -22,23 +22,25 @@ export interface ScopeEngine {
   installed?(): Promise<void>;
 }
 
-/** Exclusive ownership of a scope across tabs. `acquire` resolves to a
- *  release function, or null when another tab holds it; `onLost` runs if
- *  another tab takes it later ("open here instead"). */
+/** A handoff request asks the holder to drain and release. Never steal
+ *  a lock from underneath a pending write. A closed tab releases automatically. */
 export interface ScopeLocks {
-  acquire(name: string, onLost: () => void, steal?: boolean): Promise<(() => void) | null>;
+  acquire(name: string, handoff: () => void, takeover?: boolean): Promise<(() => void) | null>;
 }
 
 export function webLocks(): ScopeLocks | null {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   if (!locks) return null;
   return {
-    acquire: (name, onLost, steal = false) => new Promise(resolve => {
-      const options: LockOptions = steal ? { steal: true } : { ifAvailable: true };
-      locks.request(name, options, lock => {
-        if (!lock) { resolve(null); return; }
-        return new Promise<void>(release => resolve(release));
-      }).catch(() => { resolve(null); onLost(); });
+    acquire: (name, handoff, takeover = false) => new Promise((resolve, reject) => {
+      const channel = new BroadcastChannel(name);
+      const options: LockOptions = takeover ? { signal: AbortSignal.timeout(10000) } : { ifAvailable: true };
+      void locks.request(name, options, lock => {
+        if (!lock) { channel.close(); resolve(null); return; }
+        channel.onmessage = () => handoff();
+        return new Promise<void>(release => resolve(() => { channel.close(); release(); }));
+      }).catch(() => { channel.close(); reject(new Error('Could not transfer this document. Close the other tab and retry.')); });
+      if (takeover) channel.postMessage('handoff');
     }),
   };
 }
@@ -110,7 +112,7 @@ export class Scopes {
   private async join(id: string, token?: string, publishedVersion?: number) {
     if (!this.locks || this.paused) throw new Error('A shared scope needs an active editor and Web Locks');
     const same = this.current?.id === id;
-    const release = same && this.release ? this.release : await this.locks.acquire(this.lockName(id), () => this.lost());
+    const release = same && this.release ? this.release : await this.acquire(id);
     if (!release) throw new Error('Scope already open in another tab');
     try {
       if (this.room) {
@@ -292,11 +294,8 @@ export class Scopes {
 
   exportFile() {
     return this.serial(async () => {
-      await this.drain();
-      await this.installed();
-      const text = await this.engine.save();
-      return { name: this.current?.name ?? 'iron-document',
-        text: await packScopeFile(text, await this.imageHashes(text), hash => this.getAsset(hash)) };
+      const { name, text } = await this.capture();
+      return { name, text: await packScopeFile(text, await this.imageHashes(text), hash => this.getAsset(hash)) };
     });
   }
 
@@ -326,6 +325,11 @@ export class Scopes {
     return this.serial(async () => {
       if (this.current?.id === id) {
         if (!this.current.remote) return;
+        if (this.room) {
+          await this.room.exchange();
+          if (!this.room.synced) throw new Error('Wait for sync or duplicate the document to keep unconfirmed edits.');
+          return;
+        }
         if (this.state().room === 'cached') {
           await this.join(id, this.token);
           return;
@@ -352,10 +356,8 @@ export class Scopes {
   duplicate(): Promise<void> {
     return this.serial(async () => {
       if (!this.current) return;
-      if (this.room?.status === 'recovering') throw new Error('Wait for the shared document to recover before duplicating it.');
-      const name = `${this.current.name} copy`;
-      await this.drain();
-      const snapshot = await this.engine.save();
+      const { text: snapshot, name: original } = await this.capture();
+      const name = original + ' copy';
       await this.adopt(snapshot, name, this.workspace, true);
     });
   }
@@ -414,22 +416,33 @@ export class Scopes {
     });
   }
 
-  /** The open scope as a saved document, everything written first. */
-  exportText(): Promise<{ name: string; text: string }> {
-    return this.serial(async () => {
-      await this.drain();
-      return { name: this.current?.name ?? 'iron-document', text: await this.engine.save() };
-    });
+  /** The same eligibility rule for portable files, copies and publication.
+   * A cache is not an accepted server base. Never apply the outbox to it twice. */
+  private async capture() {
+    if (!this.current || this.paused) throw new Error('No active document');
+    if (this.room && !this.room.canCapture)
+      throw new Error('Reconnect to finish recovery before copying the document.');
+    if (this.current.remote && !this.room) {
+      const record = await this.storage.readRoom(this.current.id);
+      if (record && JSON.parse(record.outbox).length)
+        throw new Error('Reconnect before copying. The cache may omit pending edits.');
+    }
+    await this.drain();
+    await this.installed();
+    const text = await this.engine.save();
+    return { name: this.current.name, text };
   }
+
+  exportText() { return this.serial(() => this.capture()); }
 
   /** "Open here instead": take the scope from the tab holding it, and
    *  reopen it from storage, which has that tab's last writes. */
   takeOver(): Promise<void> {
     return this.serial(async () => {
       if (!this.current || !this.readOnly || this.release || !this.locks) return;
-      const release = await this.locks.acquire(this.lockName(this.current.id), () => this.lost(), true);
+      const release = await this.acquire(this.current.id, true);
       if (!release) return;
-      const stored = await this.storage.read(this.current.id);
+      const stored = await this.storage.read(this.current.id).catch(error => { release(); throw error; });
       if (!stored) { release(); return; }
       this.release = release;
       await this.openStored(stored, true);
@@ -440,7 +453,7 @@ export class Scopes {
 
   private async openStored(stored: StoredScope, locked = false) {
     const id = stored.meta.id;
-    if (!locked) this.release = (await this.locks?.acquire(this.lockName(id), () => this.lost())) ?? null;
+    if (!locked) this.release = await this.acquire(id);
     this.readOnly = !!this.locks && !this.release;
     const r = await this.engine.call('scope_open', [id, stored.snapshot, stored.log, this.readOnly || !!stored.meta.remote]);
     this.current = stored.meta;
@@ -502,7 +515,7 @@ export class Scopes {
     await this.leave(duplicating);
     const r = await this.engine.call('scope_open', [id, text, [], false]);
     await this.storage.setLast(id);
-    this.release = (await this.locks?.acquire(this.lockName(id), () => this.lost())) ?? null;
+    this.release = await this.acquire(id);
     this.current = meta;
     this.readOnly = false;
     this.notice = '';
@@ -522,7 +535,7 @@ export class Scopes {
     const meta: ScopeMeta = { id, name, created: now, modified: now };
     await this.storage.create(meta, snapshot, version);
     await this.storage.setLast(id);
-    this.release = (await this.locks?.acquire(this.lockName(id), () => this.lost())) ?? null;
+    this.release = await this.acquire(id);
     this.current = meta;
     this.readOnly = false;
     this.persisted = version;
@@ -602,14 +615,37 @@ export class Scopes {
     this.release = null;
   }
 
-  private lost() {
-    this.room?.close();
-    this.room = null;
-    this.release = null;
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    this.readOnly = true;
-    this.notice = 'Opened in another tab: changes here are not saved.';
-    this.emit();
+  private async acquire(id: string, takeover = false) {
+    if (!this.locks) return null;
+    const release: (() => void) | null = await this.locks.acquire(this.lockName(id), () => this.serial(async () => {
+      // A queued request for a previous installation cannot revoke a new one.
+      if (!release || this.release !== release || this.current?.id !== id || this.paused) return;
+      if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+      if (this.room && !this.room.synced) {
+        this.notice = 'Finish syncing or duplicate before transferring this document.';
+        this.emit();
+        return;
+      }
+      await this.engine.call('scope_freeze', [id, null]);
+      try {
+        await this.room?.exchange();
+        if (this.room && !this.room.synced) throw new Error('Finish syncing or duplicate before transferring this document.');
+        await this.drain();
+      } catch (error) {
+        this.notice = String(error);
+        this.readOnly = true;
+        this.emit();
+        return;
+      }
+      this.room?.close();
+      this.room = null;
+      this.readOnly = true;
+      this.notice = 'Opened in another tab. This copy is read-only.';
+      this.release = null;
+      release();
+      this.emit();
+    }).catch(error => { this.notice = String(error); this.emit(); }), takeover);
+    return release;
   }
 }
 

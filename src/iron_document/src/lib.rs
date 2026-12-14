@@ -6559,7 +6559,7 @@ impl StoreCore {
     /// `history`: the ops are a recorded transaction's (undo, redo, replay).
     fn run(&mut self, input: TransactionInput, history: bool) -> Result<Run, Vec<ApplyError>> {
         if self.writes_frozen {
-            return Err(vec![ApplyError { op: 0, kind: ErrorKind::ReadOnly, message: "This document is read-only during recovery".into() }]);
+            return Err(vec![ApplyError { op: 0, kind: ErrorKind::ReadOnly, message: "This document is read-only".into() }]);
         }
         // An op naming a derived node on a resting page asks about it: that
         // page's repeats are made from its values as they are now, so the
@@ -6843,7 +6843,12 @@ impl StoreCore {
 
     /// Fence an unsafe store. Only loading a new store restores writes.
     pub fn freeze_writes(&mut self) {
+        self.cancel_gesture();
         self.writes_frozen = true;
+    }
+
+    pub fn writes_frozen(&self) -> bool {
+        self.writes_frozen
     }
 
     /// The scope this store's document is, if it has been given one.

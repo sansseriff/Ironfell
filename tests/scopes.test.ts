@@ -18,7 +18,9 @@ class FakeEngine implements ScopeEngine {
   failAt = 0;
   pendingFor = 0;
 
+  frozen = false;
   apply(n = 1) {
+    if (this.frozen) throw new Error("read-only");
     for (let i = 0; i < n; i++) {
       this.version++;
       this.log.push({ version: this.version, label: `edit ${this.version}` });
@@ -32,7 +34,9 @@ class FakeEngine implements ScopeEngine {
     switch (fn) {
       case 'image_assets': return [];
       case 'scope_info': return { schema: 16, scope: this.scope, version: this.version, busy: false };
+      case 'scope_freeze': this.frozen = true; return { frozen: true };
       case 'scope_open': {
+        this.frozen = args[3];
         const [id, snapshot, log] = args as [string, string, string[]];
         this.opened.push({ id, snapshot, log });
         this.version = Number(/"version": (\d+)/.exec(snapshot)![1]);
@@ -70,7 +74,7 @@ function sharedLocks() {
   const locks = (): ScopeLocks => ({
     async acquire(name, onLost, steal) {
       if (held.has(name) && !steal) return null;
-      held.get(name)?.();
+      await held.get(name)?.();
       held.set(name, onLost);
       return () => held.delete(name);
     },
@@ -317,7 +321,7 @@ test('a second tab opens the scope read-only, writes nothing, and can take it ov
   const tabB = new Scopes(b, storage, locks());
   assert.equal(await tabB.boot(async () => {}), 'opened');
   assert.ok(tabB.state().readOnly);
-  b.apply(3); await tabB.flush();
+  assert.throws(() => b.apply(3), /read-only/); await tabB.flush();
   assert.deepEqual(storage.segments(sid), [], 'the read-only tab wrote nothing');
 
   a.apply(2); await tabA.flush();
@@ -325,13 +329,14 @@ test('a second tab opens the scope read-only, writes nothing, and can take it ov
 
   // "Open here instead": B takes the lock, reopens from storage (A's writes
   // included), and A becomes read-only.
+  a.apply(); // committed inside the batching window
   await tabB.takeOver();
   assert.ok(!tabB.state().readOnly);
   assert.ok(tabA.state().readOnly);
-  assert.equal(b.version, 2);
-  a.apply(1); await tabA.flush();
+  assert.equal(b.version, 3);
+  assert.throws(() => a.apply(), /read-only/); await tabA.flush();
   b.apply(1); await tabB.flush();
-  assert.deepEqual(storage.segments(sid), [1, 3]);
+  assert.deepEqual(storage.segments(sid), [1, 3, 4]);
 });
 
 test('an engine restart writes nothing until the scope is reopened', async () => {

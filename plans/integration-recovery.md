@@ -151,3 +151,21 @@ passed 854, native engine 68 and frontend 276.
   publication retry by checking the original PNG and rendered colors.
 - Abandoned private staging bytes can remain until storage reclamation.
   Client-number allocation remains per connection, including failed opens.
+
+### Phase 3 · 2026-12-13 · evaluated geometry and picking
+
+- Reproduced a visible plane that the SDK hit but a pointer could not
+  reselect after render extraction. Image meshes now retain CPU vertices.
+  Rendering, query triangles and crop chrome share corners and extents.
+  Subtracting normalized bounds before conversion to f32 keeps narrow
+  crops near the far edge from collapsing.
+- One geometry resolver and hit routine serve SDK rays and visibility samples.
+  The pointer uses the materialized CPU mesh when present and the same
+  resolver otherwise. Indexed buffers are validated once per inspection.
+- 68 engine tests passed (7 ignored), including matching triangle order
+  and narrow-crop bounds. The image smoke at 1× and 2× now deselects and
+  clicks a rendered pixel, compares the selected identity to the SDK ray,
+  cancels a real corner drag, repeats it and verifies one commit, undo and
+  redo. Visibility and the standard WebGL2 editor smoke passed.
+- Still open: integrate crop with Manip, consolidate projection and reset,
+  and verify atomic crop validity under simultaneous edits.

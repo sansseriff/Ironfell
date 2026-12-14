@@ -104,7 +104,7 @@ async function captureCamera(host: PageHost, cameraId: string): Promise<PixelCou
   return countPixels(decodePng(Buffer.from(img.data, "base64")));
 }
 
-const host = await PageHost.launch({ size: "1200x800@1" });
+const host = await PageHost.launch({ size: process.env.SIZE ?? "1200x800@1" });
 try {
   await host.goto(URL, "window.__iron?.code");
   await host.page.waitForSelector(".loading", { state: "detached", timeout: 60_000 }).catch(() => {});
@@ -163,6 +163,59 @@ try {
   // 3. Capture through the front camera and verify both halves render.
   const initialCapture = await captureCamera(host, setup.cameraId);
   assertFullPixels(initialCapture, "initial capture");
+
+  // Pick a visible interior pixel after extraction, excluding toolbars and grips.
+  const hits = await runSdk(host, `return await iron.raycast("${setup.sceneId}", [-0.5,0,5], [0,0,-1]);`);
+  assert.equal(hits[0]?.id, planeId);
+  await host.page.keyboard.press("Escape");
+  await waitFrames(host);
+  assert.deepEqual(await host.eval('return __iron.selection()'), []);
+  const screen = decodePng(await host.page.screenshot({ scale: 'css' }));
+  const red: [number, number][] = [];
+  for (let y = 70; y < screen.h - 20; y++) {
+    for (let x = 0; x < screen.w; x++) {
+      const i = (y * screen.w + x) * screen.bpp;
+      if (screen.data[i] > 150 && screen.data[i+1] < 70 && screen.data[i+2] < 70) red.push([x, y]);
+    }
+  }
+  assert.ok(red.length > 100, 'image visible in the 3D panel');
+  const [x, y] = red[Math.floor(red.length / 2)];
+  await host.page.mouse.move(x, y);
+  await waitFrames(host);
+  await host.page.mouse.click(x, y);
+  await waitFor(host, () => host.eval(`return __iron.selection()[0] === "${planeId}"`), 'image reselected by pointer');
+  console.log('PASS: pointer and SDK select the same image after extraction');
+
+  // The top-left red corner is a projected crop handle. Drag inward, cancel,
+  // then repeat and exercise both directions of history.
+  const [cx, cy] = red.reduce((a, b) => a[0]+a[1] < b[0]+b[1] ? a : b);
+  const drag = async () => {
+    await host.page.mouse.move(cx, cy);
+    await waitFrames(host);
+    await host.page.mouse.down();
+    await waitFrames(host);
+    await host.page.mouse.move(cx + 18, cy + 16, { steps: 6 });
+    await waitFrames(host);
+  };
+  const beforeDrag = await protocolState(host);
+  await drag();
+  await host.page.keyboard.press("Escape");
+  await host.page.mouse.up();
+  await waitFrames(host);
+  assertCrop(await readPlane(host, planeId), FULL_CROP, "cancelled handle drag");
+  assert.equal((await protocolState(host)).version, beforeDrag.version);
+  await drag();
+  await host.page.mouse.up();
+  await waitFrames(host);
+  const dragged = await readPlane(host, planeId);
+  assert.ok(dragged && dragged.left > 0 && dragged.top > 0, JSON.stringify([cx,cy,dragged?.left,dragged?.top]));
+  assert.equal((await protocolState(host)).version, beforeDrag.version + 1);
+  for (const [key, expected] of [["Meta+z", FULL_CROP], ["Meta+Shift+z", dragged], ["Meta+z", FULL_CROP]] as const) {
+    await host.page.keyboard.press(key);
+    await waitFrames(host);
+    assertCrop(await readPlane(host, planeId), expected, key);
+  }
+  console.log("PASS: crop corner drag cancels, commits once, undoes and redoes");
 
   // 4. Crop to the right (blue) half; verify pixels update while original PNG stays intact.
   await cropPlane(host, planeId, RIGHT_HALF);

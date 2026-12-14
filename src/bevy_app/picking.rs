@@ -324,18 +324,6 @@ pub fn ray_hits_aabb_padded(ray: Ray3d, min: Vec3, max: Vec3) -> bool {
     RayCast3d::from_ray(ray, f32::MAX).aabb_intersection_at(&aabb).is_some()
 }
 
-/// The two triangles of an image plane quad matching `image_plane.rs`.
-pub fn image_plane_triangles(half: Vec3) -> [[Vec3; 3]; 2] {
-    let (w, h) = (half.x, half.y);
-    let (tl, tr, br, bl) = (
-        Vec3::new(-w, h, 0.0),
-        Vec3::new(w, h, 0.0),
-        Vec3::new(w, -h, 0.0),
-        Vec3::new(-w, -h, 0.0),
-    );
-    [[tl, bl, br], [tl, br, tr]]
-}
-
 /// Two-sided forward Möller–Trumbore ray-triangle intersection distance.
 pub fn triangle_distance(origin: Vec3, direction: Vec3, [first, second, third]: [Vec3; 3]) -> Option<f32> {
     let edge = second - first;
@@ -384,37 +372,42 @@ pub fn ray_bevy_mesh_hit(
     Ok(nearest_triangle_hit(ray, pose, triangles.map(|triangle| triangle.vertices)))
 }
 
-/// Ray-triangle intersection against a document `"mesh"` node (`indexed`, `image`, or
-/// standard primitive asset), shared by interactive 3D picking and `inspect_meshes`.
-pub fn ray_document_mesh_hit(
-    ray: Ray3d,
-    pose: bevy::math::Affine3A,
-    store: &iron_document::Store,
-    id: NodeId,
-    assets: &MeshAssets,
-    meshes: &Assets<Mesh>,
-) -> Result<Option<MeshRayHit>, String> {
-    let asset = store
-        .resolved(id, "mesh.asset".parse().unwrap())
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "torus".into());
-    use crate::document_bridge::MeshAsset;
-    match MeshAsset::from_name(&asset) {
-        MeshAsset::Indexed => {
-            let geometry = crate::document_bridge::validate_indexed_geometry(store, id)
-                .map_err(|e| format!("invalid indexed geometry: {id}: {e}"))?;
-            Ok(nearest_triangle_hit(ray, pose, geometry.triangles()))
+/// Resolve once per query, before casting any visibility samples. Materialized
+/// meshes already have CPU triangles, including after render extraction.
+pub(crate) enum MeshGeometry<'a> {
+    Indexed(crate::document_bridge::IndexedGeometry),
+    Image(Vec3),
+    Mesh(&'a Mesh),
+}
+
+impl<'a> MeshGeometry<'a> {
+    pub(crate) fn resolve(
+        store: &iron_document::Store, id: NodeId, asset: &str, assets: &MeshAssets, meshes: &'a Assets<Mesh>,
+    ) -> Result<Self, String> {
+        use crate::document_bridge::{MeshAsset, image_half_size, validate_indexed_geometry};
+        match MeshAsset::from_name(asset) {
+            MeshAsset::Indexed => validate_indexed_geometry(store, id).map(Self::Indexed)
+                .map_err(|e| format!("invalid indexed geometry: {id}: {e}")),
+            MeshAsset::Image => image_half_size(store, id).map(Self::Image)
+                .ok_or_else(|| format!("invalid image plane: {id}")),
+            _ => meshes.get(&assets.mesh(asset).unwrap_or_else(|| assets.torus.clone()))
+                .map(Self::Mesh).ok_or_else(|| format!("mesh unavailable: {id}")),
         }
-        MeshAsset::Image => {
-            let half = crate::document_bridge::image_half_size(store, id)
-                .ok_or_else(|| format!("invalid image plane: {id}"))?;
-            Ok(nearest_triangle_hit(ray, pose, image_plane_triangles(half).into_iter()))
+    }
+
+    pub(crate) fn bounds(&self, asset: &str, assets: &MeshAssets) -> (Vec3, Vec3) {
+        match self {
+            Self::Indexed(g) => (g.bounds.half_size, g.center),
+            Self::Image(half) => (*half, Vec3::ZERO),
+            Self::Mesh(_) => (assets.bounds(asset).half_size, Vec3::ZERO),
         }
-        _ => {
-            let mesh = meshes
-                .get(&assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone()))
-                .ok_or_else(|| format!("mesh unavailable: {id}"))?;
-            ray_bevy_mesh_hit(ray, pose, mesh).map_err(|error| format!("{id}: {error}"))
+    }
+
+    pub(crate) fn hit(&self, ray: Ray3d, pose: bevy::math::Affine3A) -> Result<Option<MeshRayHit>, String> {
+        match self {
+            Self::Indexed(g) => Ok(nearest_triangle_hit(ray, pose, g.triangles())),
+            Self::Image(half) => Ok(nearest_triangle_hit(ray, pose, crate::document_bridge::ImagePlaneSpec::triangles(*half).into_iter())),
+            Self::Mesh(mesh) => ray_bevy_mesh_hit(ray, pose, mesh),
         }
     }
 }
@@ -662,9 +655,11 @@ pub fn pick_world_3d_system(
                 bevy::math::Affine3A::from_cols_array(&cols)
             });
             let refined = if let Some(mesh) = mesh3d.and_then(|m| meshes.get(&m.0)) {
-                ray_bevy_mesh_hit(ray, pose, mesh)
+                MeshGeometry::Mesh(mesh).hit(ray, pose)
             } else if let Some(assets) = assets.as_deref() {
-                ray_document_mesh_hit(ray, pose, &store.0, prov.0, assets, meshes)
+                let asset = store.0.resolved(prov.0, "mesh.asset".parse().unwrap());
+                MeshGeometry::resolve(&store.0, prov.0, asset.as_ref().and_then(|v| v.as_str()).unwrap_or("torus"), assets, meshes)
+                    .and_then(|geometry| geometry.hit(ray, pose))
             } else {
                 Ok(Some(MeshRayHit { distance: aabb_dist, point: ray.origin + *ray.direction * aabb_dist, triangle: 0 }))
             };

@@ -60,7 +60,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use highlight::{Highlights, update_highlights};
 pub use nest::{EmbedImage, EmbedImages, EmbedView, EmbedViews};
 pub use materialize::{Doc2d, Doc3d, Drawables, MeshAssets, MeshColor, Modes, Shape2d, path_outline};
-pub(crate) use materialize::{MeshAsset, validate_indexed_geometry};
+pub(crate) use materialize::{IndexedGeometry, MeshAsset, validate_indexed_geometry};
 pub use image_plane::ImageAssets;
 pub(crate) use image_plane::{Plane as ImagePlaneSpec, has_missing_image_entity, image_half_size};
 #[cfg(test)]

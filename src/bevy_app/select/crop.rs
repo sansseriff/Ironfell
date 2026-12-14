@@ -16,7 +16,7 @@ use kurbo::{Affine, BezPath, Line, Point, Rect, RoundedRect, Shape as _, Stroke,
 use crate::bevy_app::manipulate::{DragCameras, intersect_ray_plane};
 use crate::bevy_app::picking::camera_ray_from_window_px;
 use crate::bevy_app::scene3d::{EmbedCam, PointerToCamera, ScreenRect, to_camera_px};
-use crate::document_bridge::{DocumentPanelLayer, EmbedViews, PanelViews};
+use crate::document_bridge::{DocumentPanelLayer, EmbedViews, ImagePlaneSpec, PanelViews};
 use crate::vector::{DisplayList, DisplayListBuilder, DisplayListRebuild, Overlay, VectorLayer, VectorView, order};
 
 use super::{BLUE, SelectOverlay};
@@ -116,24 +116,9 @@ pub(crate) struct PlaneData {
 }
 
 impl PlaneData {
-    /// Local half-extent `[hw, hh]` of the currently kept (cropped) plane.
-    /// Matches `document_bridge::image_plane`: longer side of the full image
-    /// spans 2 world units and the kept plane is centred on the local origin.
-    pub(crate) fn half_size(&self) -> [f64; 2] {
-        let [l, t, r, b] = self.crop;
-        [0.5 * self.full_size[0] * (r - l), 0.5 * self.full_size[1] * (b - t)]
-    }
-
-    /// Four local-space corners of the kept crop quad, clockwise from top-left.
     pub(crate) fn kept_corners_local(&self) -> [Vec3; 4] {
-        let [hw, hh] = self.half_size();
-        let (hw, hh) = (hw as f32, hh as f32);
-        [
-            Vec3::new(-hw, hh, 0.0),
-            Vec3::new(hw, hh, 0.0),
-            Vec3::new(hw, -hh, 0.0),
-            Vec3::new(-hw, -hh, 0.0),
-        ]
+        let half = ImagePlaneSpec::cropped_half(self.full_size, self.crop);
+        ImagePlaneSpec::corners(half).map(Vec3::from_array)
     }
 
     /// Four local-space corners of the full uncropped image frame relative to
@@ -172,16 +157,6 @@ impl PlaneData {
     }
 }
 
-/// Full uncropped local dimensions `[full_w, full_h]` for an image of pixel
-/// size `(w, h)`: longer side is `2.0` local world units.
-pub(crate) fn full_plane_size(w: f64, h: f64) -> Option<[f64; 2]> {
-    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-        return None;
-    }
-    let longest = w.max(h);
-    Some([2.0 * w / longest, 2.0 * h / longest])
-}
-
 /// Read an image plane's resolved dimensions, crop bounds, editability and
 /// world transform from `store`.
 pub(crate) fn read_plane(store: &Store, id: NodeId) -> Option<(ImageLeaves, PlaneData)> {
@@ -194,8 +169,8 @@ fn read_plane_with_leaves(store: &Store, id: NodeId, leaves: ImageLeaves) -> Opt
     if asset.as_str() != Some("image") {
         return None;
     }
-    let plane = crate::document_bridge::ImagePlaneSpec::of(store, id)?;
-    let full_size = full_plane_size(plane.size.x as f64, plane.size.y as f64)?;
+    let plane = ImagePlaneSpec::of(store, id)?;
+    let full_size = plane.full_size();
     let crop = plane.crop;
     let free = leaves.crop.map(|path| !matches!(store.handle(id, path), Handle::Locked(_)));
     if !free.iter().any(|&f| f) {
@@ -864,16 +839,6 @@ mod tests {
     use iron_document::{Actor, Op, Slot, TransactionInput, edit};
 
     #[test]
-    fn full_plane_size_fits_longer_side_to_two_units() {
-        let wide = full_plane_size(400.0, 200.0).unwrap();
-        assert!((wide[0] - 2.0).abs() < 1e-9 && (wide[1] - 1.0).abs() < 1e-9);
-        let tall = full_plane_size(100.0, 300.0).unwrap();
-        assert!((tall[0] - 2.0 / 3.0).abs() < 1e-9 && (tall[1] - 2.0).abs() < 1e-9);
-        assert!(full_plane_size(0.0, 100.0).is_none());
-        assert!(full_plane_size(f64::NAN, 100.0).is_none());
-    }
-
-    #[test]
     fn uncropped_and_kept_corners_agree_on_margins() {
         let plane = PlaneData {
             full_size: [2.0, 1.0],
@@ -1032,8 +997,8 @@ mod tests {
 
         let (leaves, plane) = read_plane(&store, id).expect("valid image plane");
         let bridge_half = crate::document_bridge::image_half_size(&store, id).expect("bridge half size");
-        let [hw, hh] = plane.half_size();
-        assert!((hw as f32 - bridge_half.x).abs() < 1e-6 && (hh as f32 - bridge_half.y).abs() < 1e-6);
+        let Vec3 { x: hw, y: hh, .. } = plane.kept_corners_local()[1];
+        assert!((hw - bridge_half.x).abs() < 1e-6 && (hh - bridge_half.y).abs() < 1e-6);
 
         let read = |s: &Store| leaves.crop.map(|p| s.resolved(id, p).and_then(|v| v.as_f64()).unwrap());
 
@@ -1044,8 +1009,8 @@ mod tests {
         assert_eq!(read(&store), [0.2, 0.1, 0.8, 0.9]);
         let preview_half = crate::document_bridge::image_half_size(&store, id).expect("preview half size");
         let (_, preview_plane) = read_plane(&store, id).expect("preview plane");
-        assert!((preview_plane.half_size()[0] as f32 - preview_half.x).abs() < 1e-6);
-        assert!((preview_plane.half_size()[1] as f32 - preview_half.y).abs() < 1e-6);
+        assert!((preview_plane.kept_corners_local()[1].x - preview_half.x).abs() < 1e-6);
+        assert!((preview_plane.kept_corners_local()[1].y - preview_half.y).abs() < 1e-6);
         store.cancel_gesture();
         assert_eq!(read(&store), [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(store.authored().version(), v_before);

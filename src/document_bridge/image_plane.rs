@@ -194,24 +194,42 @@ impl Plane {
         Self::valid_crop(crop).then_some(Plane { hash, size, crop })
     }
 
-    /// Half the plane's extent: the whole image's longer side spans 2 world
-    /// units, and the crop keeps its part of each side. No depth.
+    /// The longer side spans two local units. Keep the subtraction in f64
+    /// so narrow crops near the far edge survive conversion to GPU coordinates.
+    pub(crate) fn full_size(&self) -> [f64; 2] {
+        let longest = self.size.max_element() as f64;
+        self.size.to_array().map(|side| 2.0 * side as f64 / longest)
+    }
+
+    pub(crate) fn cropped_half([w, h]: [f64; 2], [l, t, r, b]: [f64; 4]) -> Vec3 {
+        Vec3::new((0.5 * w * (r - l)) as f32, (0.5 * h * (b - t)) as f32, 0.0)
+    }
+
     fn half_size(&self) -> Vec3 {
-        let longest = self.size.max_element() as f32;
-        let [left, top, right, bottom] = self.crop.map(|x| x as f32);
-        Vec3::new(self.size.x as f32 / longest * (right - left), self.size.y as f32 / longest * (bottom - top), 0.0)
+        Self::cropped_half(self.full_size(), self.crop)
+    }
+
+    const FACES: [[u32; 3]; 2] = [[0, 3, 2], [0, 2, 1]];
+
+    pub(crate) fn corners(half: Vec3) -> [[f32; 3]; 4] {
+        let Vec3 { x: w, y: h, .. } = half;
+        [[-w, h, 0.0], [w, h, 0.0], [w, -h, 0.0], [-w, -h, 0.0]]
+    }
+
+    pub(crate) fn triangles(half: Vec3) -> [[Vec3; 3]; 2] {
+        let corners = Self::corners(half);
+        Self::FACES.map(|face| face.map(|index| Vec3::from_array(corners[index as usize])))
     }
 
     /// Four corners, top-left clockwise, with the crop's texture coordinates.
     fn mesh(&self) -> Mesh {
         use bevy::mesh::{Indices, PrimitiveTopology};
-        let Vec3 { x: w, y: h, .. } = self.half_size();
         let [left, top, right, bottom] = self.crop.map(|x| x as f32);
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[-w, h, 0.0], [w, h, 0.0], [w, -h, 0.0], [-w, -h, 0.0]]);
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, Self::corners(self.half_size()).to_vec());
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4]);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[left, top], [right, top], [right, bottom], [left, bottom]]);
-        mesh.insert_indices(Indices::U32(vec![0, 3, 2, 0, 2, 1]));
+        mesh.insert_indices(Indices::U32(Self::FACES.as_flattened().to_vec()));
         mesh
     }
 }
@@ -473,6 +491,8 @@ mod tests {
             set_image(&mut store, id, &hash, size, crop);
             assert!(image_half_size(&store, id).unwrap().abs_diff_eq(half, 1e-6), "{crop:?}");
         }
+        set_image(&mut store, id, &hash, UVec2::new(40, 20), [1.0 - 1e-9, 0.0, 1.0, 1.0]);
+        assert!(image_half_size(&store, id).unwrap().x > 0.0);
         for crop in [[0.5, 0.0, 0.5, 1.0], [0.0, 0.6, 1.0, 0.4], [-0.1, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.5], [0.0, f64::NAN, 1.0, 1.0]] {
             set_image(&mut store, id, &hash, UVec2::new(40, 20), crop);
             assert_eq!(image_half_size(&store, id), None, "{crop:?}");
@@ -542,6 +562,8 @@ mod tests {
     fn plane_mesh_is_centred_faces_z_and_maps_the_crop() {
         let plane = Plane { hash: "0".repeat(64), size: UVec2::new(200, 100), crop: [0.25, 0.0, 0.75, 0.5] };
         let mesh = plane.mesh();
+        assert!(mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD));
+        assert_eq!(mesh.triangles().unwrap().map(|t| t.vertices).collect::<Vec<_>>(), Plane::triangles(plane.half_size()));
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         assert_eq!(positions, &[[-0.5, 0.25, 0.0], [0.5, 0.25, 0.0], [0.5, -0.25, 0.0], [-0.5, -0.25, 0.0]]);
         let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("uvs") };

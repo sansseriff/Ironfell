@@ -2102,7 +2102,7 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
 
 fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_document::NodeId, query: &serde_json::Value) -> Result<String, String> {
     use crate::bevy_app::picking::{
-        DEFAULT_NEAR, PerspectiveView, image_plane_triangles, nearest_triangle_hit, ray_hits_aabb_padded,
+        DEFAULT_NEAR, PerspectiveView, MeshGeometry, ray_hits_aabb_padded,
     };
     use iron_document::composition::{dims, Dims};
     use serde_json::json;
@@ -2158,27 +2158,34 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
         None
     };
 
+    struct Entry<'a> {
+        id: String,
+        parent: Option<String>,
+        asset: String,
+        pose: bevy::math::Affine3A,
+        min: Vec3,
+        max: Vec3,
+        geometry: MeshGeometry<'a>,
+    }
+    impl Entry<'_> {
+        fn hit(&self, ray: Ray3d) -> Result<Option<crate::bevy_app::picking::MeshRayHit>, String> {
+            if !ray_hits_aabb_padded(ray, self.min, self.max) { return Ok(None); }
+            self.geometry.hit(ray, self.pose).map_err(|error| format!("{}: {error}", self.id))
+        }
+    }
     let mut entries = Vec::new();
     for id in doc.descendants(comp) {
         if id.is_session() || !doc.live(id).is_some_and(|node| node.ty.name() == "mesh") || iron_document::expand::in_repeat_template(doc, id) { continue; }
         let asset = store.resolved(id, "mesh.asset".parse().unwrap()).and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_else(|| "torus".into());
         let cols = store.world_affine3(id).to_cols().map(|value| value as f32);
         let pose = bevy::math::Affine3A::from_cols_array(&cols);
-        let indexed = if crate::document_bridge::MeshAsset::from_name(&asset) == crate::document_bridge::MeshAsset::Indexed {
-            Some(crate::document_bridge::validate_indexed_geometry(store, id).map_err(|err| format!("invalid indexed geometry: {id}: {err}"))?)
-        } else { None };
-        let (half, center) = match &indexed {
-            Some(geometry) => (geometry.bounds.half_size, pose.transform_point3(geometry.center)),
-            None if asset == "image" => {
-                let half = crate::document_bridge::image_half_size(store, id).ok_or_else(|| format!("invalid image plane: {id}"))?;
-                (half, Vec3::from(pose.translation))
-            }
-            None => (assets.bounds(&asset).half_size, Vec3::from(pose.translation)),
-        };
+        let geometry = MeshGeometry::resolve(store, id, &asset, assets, meshes)?;
+        let (half, local_center) = geometry.bounds(&asset, assets);
+        let center = pose.transform_point3(local_center);
         let extent = pose.matrix3.x_axis.abs() * half.x + pose.matrix3.y_axis.abs() * half.y + pose.matrix3.z_axis.abs() * half.z;
         let min = center - Vec3::from(extent);
         let max = center + Vec3::from(extent);
-        entries.push((id, id.to_string(), doc.parent_of(id).map(|parent| parent.to_string()), asset, cols, pose, half, min, max, indexed));
+        entries.push(Entry { id: id.to_string(), parent: doc.parent_of(id).map(|p| p.to_string()), asset, pose, min, max, geometry });
     }
 
     if let Some((view, near_f64)) = camera_view {
@@ -2187,10 +2194,10 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
             Some(g) if g.is_finite() => (g.round() as i32).clamp(1, 8) as usize,
             _ => 4,
         };
-        let Some(target_entry) = entries.iter().find(|e| e.1 == target) else {
+        let Some(target_entry) = entries.iter().find(|e| e.id == target) else {
             return Err(format!("visibility: {target} is not an evaluated mesh in {comp} (see iron.scene3d)"));
         };
-        let projected = view.project_aabb(target_entry.7, target_entry.8)?;
+        let projected = view.project_aabb(target_entry.min, target_entry.max)?;
         let Some(screen) = projected.screen else {
             return Ok(json!({
                 "target": target,
@@ -2233,21 +2240,11 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
                 let ray = view.ray(Vec2::new(px, py))?;
                 let origin_offset = (ray.origin - view.transform.translation()).length();
                 let mut hits: Vec<(&str, f32, Vec3)> = Vec::new();
-                for (id, id_str, _, asset, _, pose, half, min, max, indexed) in &entries {
-                    if !ray_hits_aabb_padded(ray, *min, *max) { continue; }
-                    let hit = match indexed {
-                        Some(geometry) => nearest_triangle_hit(ray, *pose, geometry.triangles()),
-                        None if asset == "image" => nearest_triangle_hit(ray, *pose, image_plane_triangles(*half).into_iter()),
-                        None => {
-                            let mesh = meshes.get(&assets.mesh(asset).unwrap_or_else(|| assets.torus.clone())).ok_or_else(|| format!("mesh unavailable: {id}"))?;
-                            let triangles = mesh.triangles().map_err(|error| format!("{id}: {error:?}"))?;
-                            nearest_triangle_hit(ray, *pose, triangles.map(|triangle| triangle.vertices))
-                        }
-                    };
-                    if let Some(hit) = hit
+                for entry in &entries {
+                    if let Some(hit) = entry.hit(ray)?
                         && view.axial_depth(hit.point) >= view.near * (1.0 - 1e-6)
                     {
-                        hits.push((id_str.as_str(), hit.distance + origin_offset, hit.point));
+                        hits.push((entry.id.as_str(), hit.distance + origin_offset, hit.point));
                     }
                 }
                 hits.sort_by(|left, right| left.1.total_cmp(&right.1));
@@ -2290,21 +2287,11 @@ fn inspect_meshes(world: &World, store: &iron_document::Store, comp: iron_docume
     }
 
     let mut rows = Vec::new();
-    for (id, id_str, parent, asset, cols, pose, half, min, max, indexed) in entries {
-        let mut row = json!({"id":id_str, "parent":parent, "asset":asset, "world":cols,
-            "min":min.to_array(), "max":max.to_array()});
+    for entry in entries {
+        let mut row = json!({"id":entry.id, "parent":entry.parent, "asset":entry.asset, "world":entry.pose.to_cols_array(),
+            "min":entry.min.to_array(), "max":entry.max.to_array()});
         if let Some((ray, origin_offset)) = pick_ray {
-            if !ray_hits_aabb_padded(ray, min, max) { continue; }
-            let hit = match &indexed {
-                Some(geometry) => nearest_triangle_hit(ray, pose, geometry.triangles()),
-                None if asset == "image" => nearest_triangle_hit(ray, pose, image_plane_triangles(half).into_iter()),
-                None => {
-                    let mesh = meshes.get(&assets.mesh(&asset).unwrap_or_else(|| assets.torus.clone())).ok_or_else(|| format!("mesh unavailable: {id}"))?;
-                    let triangles = mesh.triangles().map_err(|error| format!("{id}: {error:?}"))?;
-                    nearest_triangle_hit(ray, pose, triangles.map(|triangle| triangle.vertices))
-                }
-            };
-            let Some(hit) = hit else { continue };
+            let Some(hit) = entry.hit(ray)? else { continue };
             row["distance"] = json!(hit.distance + origin_offset);
             row["point"] = json!(hit.point.to_array());
             row["triangle"] = json!(hit.triangle);

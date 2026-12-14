@@ -35,6 +35,8 @@ function makeWorker(o: Options = {}) {
     static made: FakeWorker[] = [];
     onmessage: ((e: { data: unknown }) => void) | null = null;
     onerror: unknown = null;
+    onmessageerror: (() => void) | null = null;
+    terminations = 0;
     terminated = false;
     calls: { fn: string; args: any[] }[] = [];
     seq = 0;
@@ -42,7 +44,7 @@ function makeWorker(o: Options = {}) {
     private loadPending = !!o.pendingLoadOnce;
     private fontDelayed = false;
     constructor() { FakeWorker.made.push(this); }
-    terminate() { this.terminated = true; }
+    terminate() { this.terminations++; this.terminated = true; }
     private send(data: unknown) { queueMicrotask(() => this.onmessage?.({ data })); }
     private reply(requestId: number, value: unknown) { this.send({ ty: 'documentCall', requestId, text: JSON.stringify(value) }); }
     postMessage(m: any) {
@@ -231,6 +233,55 @@ describe('tx.preview shots', () => {
     const r = await runPreview(saved(11), 'webgpu', { intents: '[]', composition: '#1' }, 2000);
     expect(r.ok).toBe(true);
     expect(calls('picture')).toHaveLength(6);
+  });
+
+  test('a message decoding failure settles the ticket once, closes the worker and frees the queue', async () => {
+    use({ hang: '#1' });
+    const first = runPreview(saved(4), 'webgl2', { intents: '[]', composition: '#1' }, 600);
+    const next = runPreview(saved(5), 'webgl2', { intents: '[]', composition: '#2' }, 2000);
+    for (let i = 0; i < 80 && !calls('picture_poll').length; i++) await Bun.sleep(5);
+    const worker = Fake.made[0];
+    const decode = worker.onmessageerror;
+    decode?.();
+    decode?.();
+    const result = await first;
+    expect((await next).ok).toBe(true);
+    expect(result.errors?.[0].message).toContain('decode');
+    expect(worker.terminations).toBe(1);
+    expect(worker.onmessageerror).toBeNull();
+  });
+
+  test('successful previews release deadline listeners without waiting for document replacement', async () => {
+    const document = new AbortController();
+    const active = new Set<EventTarget>();
+    const add = AbortSignal.prototype.addEventListener;
+    const remove = AbortSignal.prototype.removeEventListener;
+    const listeners = new Map<EventTarget, Set<unknown>>();
+    AbortSignal.prototype.addEventListener = function(this: AbortSignal, type: string, fn: EventListener, options?: AddEventListenerOptions) {
+      if (type === 'abort') {
+        if (!listeners.has(this)) listeners.set(this, new Set());
+        listeners.get(this)!.add(fn);
+        active.add(this);
+      }
+      return add.call(this, type, fn, options);
+    } as typeof add;
+    AbortSignal.prototype.removeEventListener = function(this: AbortSignal, type: string, fn: EventListener, options?: EventListenerOptions) {
+      if (type === 'abort') {
+        listeners.get(this)?.delete(fn);
+        if (!listeners.get(this)?.size) active.delete(this);
+      }
+      return remove.call(this, type, fn, options);
+    } as typeof remove;
+    try {
+      for (let i = 0; i < 3; i++) {
+        const result = await runPreview(saved(i), 'webgl2', { intents: '[]', composition: '#1' }, 2000, undefined, document.signal);
+        expect(result.ok).toBe(true);
+      }
+      expect(active.size).toBe(0);
+    } finally {
+      AbortSignal.prototype.addEventListener = add;
+      AbortSignal.prototype.removeEventListener = remove;
+    }
   });
 
   test('switching documents cancels active and queued previews even at the same version', async () => {

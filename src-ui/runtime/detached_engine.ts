@@ -45,18 +45,20 @@ export class DetachedEngine {
 
   private readonly expire = () => this.fail(new Error('deadline'));
 
-  constructor(private readonly worker: Worker, readonly deadline: AbortSignal, private readonly timeoutMs: number) {
+  private readonly worker: Worker;
+  private readonly lifetime = new AbortController();
+  readonly signal = this.lifetime.signal;
+  constructor(private readonly deadline: AbortSignal, private readonly timeoutMs: number) {
+    deadline.throwIfAborted();
+    const worker = this.worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
     this.pending.attach(1);
     worker.onmessage = (e: MessageEvent<UiEvent>) => this.receive(e.data);
     worker.onerror = (e) => this.fail(new Error(e.message || 'document worker failed'));
-    if (deadline.aborted) this.expire();
-    else deadline.addEventListener('abort', this.expire, { once: true });
+    worker.onmessageerror = () => this.fail(new Error('could not decode document worker message'));
+    deadline.addEventListener('abort', this.expire, { once: true });
   }
 
   close() {
-    this.deadline.removeEventListener('abort', this.expire);
-    this.worker.onmessage = null;
-    this.worker.onerror = null;
     this.fail(new Error('document worker closed'));
   }
 
@@ -66,6 +68,7 @@ export class DetachedEngine {
   }
 
   private receive(data: UiEvent) {
+    if (this.failed) return;
     if (data.ty === 'runtimeError') return this.fail(new Error(data.error));
     if (data.ty === 'fontsLoaded') {
       this.fonts.update(data.pending ?? 0, data.families);
@@ -84,8 +87,13 @@ export class DetachedEngine {
   }
 
   private fail(error: Error) {
-    this.failed ??= error;
-    this.fonts.update(0);
+    if (this.failed) return;
+    this.failed = error;
+    this.deadline.removeEventListener('abort', this.expire);
+    this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null;
+    this.worker.terminate();
+    this.onEvent = undefined;
+    this.lifetime.abort(error);
     this.pending.dispose(this.failed.message);
     for (const w of this.waiters.values()) w.reject(this.failed);
     this.waiters.clear();

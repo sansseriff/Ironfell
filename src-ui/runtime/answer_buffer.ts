@@ -56,7 +56,9 @@ export function write(buffer: SharedArrayBuffer, answer: Answer): boolean {
 /** The engine worker's side: every answer written so far, in order. */
 export function drain(buffer: SharedArrayBuffer): Answer[] {
   const h = new Int32Array(buffer, 0, 3);
-  lock(h);
+  // A terminated writer may never unlock. A live writer notifies us after
+  // publishing, so a busy buffer can wait for the next drain.
+  if (Atomics.compareExchange(h, LOCK, 0, 1) !== 0) return [];
   const used = h[USED];
   // Copied out: `TextDecoder` refuses a shared view in some browsers.
   const copy = used ? new Uint8Array(buffer, HEADER, used).slice() : null;

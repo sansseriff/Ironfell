@@ -143,6 +143,10 @@ function at(data: unknown, path: string[]): unknown {
 /** Where answers go first, when the engine can wait for them (`BL-11` step 3). */
 let shared: SharedArrayBuffer | null = null;
 
+// An unreadable input has no usable batch ID. Report it through the
+// worker error channel so the host retires this generation.
+self.onmessageerror = () => { throw new Error('could not decode code model request'); };
+
 self.onmessage = (e: MessageEvent<Batch | { shared: SharedArrayBuffer }>) => {
   if ('shared' in e.data) { shared = e.data.shared; return; }
   const { batch, jobs } = e.data;

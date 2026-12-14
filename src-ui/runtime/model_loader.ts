@@ -21,6 +21,8 @@ export type QueryRequest = Extract<EngineEvent, { ty: 'queries' }>['requests'][n
 const TIMEOUT_MS = 60_000;
 /** How long one code model's program may run before it is stopped. */
 const CODE_TIMEOUT_MS = 250;
+/** Module loading and the first dispatch can take longer than executing a program. */
+const START_TIMEOUT_MS = 10_000;
 
 /**
  * Code models (`code:js`, plans/specs/code-model-experiment.md §2.4) run in
@@ -55,10 +57,17 @@ class CodeRunner {
   private spawn(): Worker {
     if (this.worker) return this.worker;
     const w = new Worker(new URL('./code_model_worker.ts', import.meta.url), { type: 'module' });
-    this.worker = w;
-    // A new buffer per worker: one stopped mid-write may hold the old one's lock.
-    this.shared = canWait() ? new SharedArrayBuffer(ANSWER_BYTES) : null;
-    if (this.shared) w.postMessage({ shared: this.shared });
+    // Publish the pair only after setup succeeds. A failed handshake must
+    // never expose a buffer that no worker can notify.
+    try {
+      const shared = canWait() ? new SharedArrayBuffer(ANSWER_BYTES) : null;
+      if (shared) w.postMessage({ shared });
+      this.shared = shared;
+      this.worker = w;
+    } catch (error) {
+      w.terminate();
+      throw error;
+    }
     w.onmessage = (e: MessageEvent<{ batch: number; started?: string; poke?: true; result?: Answer['result'] }>) => {
       if (this.worker !== w) return;
       const { batch, started, result } = e.data;
@@ -67,17 +76,22 @@ class CodeRunner {
         if (!this.batches.get(batch)?.some((j) => j.node === started)) return;
         this.stopTimer();
         this.running = { batch, node: started };
-        this.timer = setTimeout(() => this.overrun(), CODE_TIMEOUT_MS);
+        this.timer = setTimeout(() => {
+          if (this.worker === w && this.running?.batch === batch && this.running.node === started) this.overrun();
+        }, CODE_TIMEOUT_MS);
         return;
       }
       this.drain();
       if (result) this.take(batch, result);
     };
+    w.onmessageerror = () => {
+      if (this.worker === w) this.restart(() => 'could not decode code model worker message');
+    };
     w.onerror = (e) => {
       e.preventDefault();
       if (this.worker !== w) return;
-      const running = this.running?.node;
-      this.restart(job => !running || job.node === running ? `the code model's sandbox failed: ${e.message}` : null);
+      const running = this.running;
+      this.restart((job, id) => !running || (job.node === running.node && id === running.batch) ? `the code model's sandbox failed: ${e.message}` : null);
     };
     return w;
   }
@@ -97,16 +111,29 @@ class CodeRunner {
     }
     const [job] = jobs.splice(i, 1);
     if (!jobs.length) this.batches.delete(batch);
+    if (!this.batches.size) this.stopTimer();
+    else this.watchStart();
     this.deliver(batch, job, result.ok, result.payload);
   }
 
+  /** One deadline while waiting for the first start, or the next one after
+   * an answer. New submissions must not prolong an already silent worker. */
+  private watchStart() {
+    const worker = this.worker;
+    if (!worker || this.timer !== null) return;
+    this.timer = setTimeout(() => {
+      if (this.worker === worker && !this.running) this.restart(() => 'code model worker did not start in time');
+    }, START_TIMEOUT_MS);
+  }
+
   private stopTimer() {
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
   }
 
   private deliver(batch: number, job: QueryRequest, ok: boolean, payload: unknown) {
     if (this.newest.get(job.node) !== batch) return;
+    this.newest.delete(job.node);
     if (this.sink) this.sink.push([job.node, job.seq, ok, payload]);
     else this.answer(job.node, job.seq, ok, payload);
   }
@@ -143,30 +170,27 @@ class CodeRunner {
   }
 
   private overrun() {
-    this.restart((job) => job.node === this.running?.node
+    const running = this.running;
+    this.restart((job, id) => job.node === running?.node && id === running.batch
       ? `the code model ran longer than ${CODE_TIMEOUT_MS} ms and was stopped (an endless loop, or too much work per run)`
       : null);
   }
 
   /** Replace the worker: `failed` names the jobs that fail (with why); the
    *  rest still waiting go to the new worker, in order. */
-  private restart(failed: (job: QueryRequest) => string | null) {
-    this.stopTimer();
+  private restart(failed: (job: QueryRequest, id: number) => string | null) {
     this.drain();
-    this.worker?.terminate();
-    this.worker = null;
-    this.shared = null;
+    this.retire();
     const again: QueryRequest[] = [];
     for (const [id, jobs] of this.batches) {
       for (const job of jobs) {
         if (this.newest.get(job.node) !== id) continue;
-        const why = failed(job);
+        const why = failed(job, id);
         if (why === null) again.push(job);
         else this.deliver(id, job, false, why);
       }
     }
     this.batches.clear();
-    this.running = null;
     this.run(again);
   }
 
@@ -174,13 +198,17 @@ class CodeRunner {
     if (!jobs.length) return;
     const id = ++this.next;
     for (const j of jobs) this.newest.set(j.node, id);
-    this.batches.set(id, [...jobs]);
     try {
-      this.spawn().postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
+      const worker = this.spawn();
+      worker.postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
+      this.batches.set(id, [...jobs]);
+      this.watchStart();
     } catch (error) {
-      // Do not re-enter the engine during its query callback or answer a replaced batch.
+      // A synchronous clone/send error belongs to these jobs alone. Never
+      // re-enter the engine during its query callback. deliver checks reset
+      // and supersession even for jobs that were never posted.
       queueMicrotask(() => {
-        if (this.batches.has(id)) this.restart(() => String(error));
+        for (const job of jobs) this.deliver(id, job, false, String(error));
       });
     }
   }
@@ -190,13 +218,21 @@ class CodeRunner {
    *  compiled programs, and its work must never delay (or, unwatched, hang)
    *  the new one's. */
   reset() {
-    this.stopTimer();
-    this.worker?.terminate();
-    this.worker = null;
-    this.shared = null;
+    this.retire();
     this.batches.clear();
     this.newest.clear();
+  }
+
+  private retire() {
+    this.stopTimer();
+    const worker = this.worker;
+    this.worker = null;
+    this.shared = null;
     this.running = null;
+    if (worker) {
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      worker.terminate();
+    }
   }
 
 }
@@ -204,6 +240,7 @@ class CodeRunner {
 export class ModelLoader {
   private flights = new Map<string, AbortController>();
   private code: CodeRunner;
+  private disposed = false;
 
   constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void) {
     this.code = new CodeRunner(answer);
@@ -217,17 +254,19 @@ export class ModelLoader {
   /** `reset`: the document was replaced (`EngineEvent` `queries`); what is
    *  in flight belongs to the old one and is dropped before `requests` go. */
   request(requests: QueryRequest[], reset = false) {
-    if (reset) {
-      for (const c of this.flights.values()) c.abort();
-      this.flights.clear();
-      this.code.reset();
-    }
+    if (this.disposed) return;
+    if (reset) this.reset();
     this.code.run(requests.filter((r) => r.model.startsWith('code:')));
     for (const r of requests) if (!r.model.startsWith('code:')) void this.run(r);
   }
 
   /** Abort everything in flight (the engine is going away). */
   dispose() {
+    this.disposed = true;
+    this.reset();
+  }
+
+  private reset() {
     for (const c of this.flights.values()) c.abort();
     this.flights.clear();
     this.code.reset();

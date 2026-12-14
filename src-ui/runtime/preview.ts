@@ -155,7 +155,7 @@ export function runPreview(snapshot: () => Promise<string>, backend: Backend, re
     };
     if (revision.aborted) cancel();
     else revision.addEventListener('abort', cancel, { once: true });
-    run.then(resolve, reject).finally(() => revision.removeEventListener('abort', cancel));
+    run.finally(() => revision.removeEventListener('abort', cancel)).then(resolve, reject);
   });
 }
 
@@ -174,7 +174,11 @@ async function previewOnce(
   const controller = new AbortController();
   const deadline = revision ? AbortSignal.any([controller.signal, revision]) : controller.signal;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const expired = new Promise<never>((_, reject) => deadline.addEventListener('abort', () => reject(new Error('deadline')), { once: true }));
+  let expire!: () => void;
+  const expired = new Promise<never>((_, reject) => {
+    expire = () => reject(new Error('deadline'));
+    deadline.addEventListener('abort', expire, { once: true });
+  });
   expired.catch(() => {});
   const bounded = async <T>(p: Promise<T>): Promise<T> => {
     const v = await Promise.race([p, expired]);
@@ -186,7 +190,6 @@ async function previewOnce(
     batch ? { ok: false, version, shots: [], errors } : { ok: false, version, errors };
 
   let version: number | undefined;
-  let worker: Worker | null = null;
   let engine: DetachedEngine | null = null;
   try {
     deadline.throwIfAborted();
@@ -198,8 +201,7 @@ async function previewOnce(
       if (controller.signal.aborted) forgetWasm(compiling);
       throw e;
     });
-    worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
-    engine = new DetachedEngine(worker, deadline, timeoutMs);
+    engine = new DetachedEngine(deadline, timeoutMs);
     await engine.start(backend, module, size);
     const ready = engine.event('scopeReady');
     ready.catch(() => {});
@@ -223,8 +225,9 @@ async function previewOnce(
     return fail([{ message: say(e) }], version);
   } finally {
     clearTimeout(timer);
+    deadline.removeEventListener('abort', expire);
     engine?.close();
-    worker?.terminate();
+    controller.abort();
   }
 }
 
@@ -279,5 +282,5 @@ export async function detachedPicture(engine: DetachedEngine, source: string, op
         return caughtUp(r);
       });
     },
-  }, source, options, engine.deadline);
+  }, source, options, engine.signal);
 }

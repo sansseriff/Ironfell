@@ -11,11 +11,11 @@ import { prefetchWasm } from './wasm_loader';
 export async function runInDocument(id: string, script: string, token?: string) {
   const backend = await chooseBackend();
   const module = await prefetchWasm(backend);
-  const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
   const life = new AbortController();
-  const timer = setTimeout(() => life.abort(new Error('Document run timed out')), 120_000);
   // Keep the worker alive through the final storage drain, even if the script times out.
-  const engine = new DetachedEngine(worker, AbortSignal.timeout(150_000), 30_000);
+  const engine = new DetachedEngine(AbortSignal.timeout(150_000), 30_000);
+  engine.signal.addEventListener('abort', () => life.abort(engine.signal.reason), { once: true });
+  const timer = setTimeout(() => life.abort(new Error('Document run timed out')), 120_000);
   const storage = new OpfsScopeStorage();
   const save = () => engine.request({ ty: 'documentSave' });
   const scopes = new Scopes({
@@ -62,6 +62,5 @@ export async function runInDocument(id: string, script: string, token?: string) 
     life.abort();
     subscriptions.dispose();
     engine.close();
-    worker.terminate();
   }
 }

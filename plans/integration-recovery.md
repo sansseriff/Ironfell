@@ -275,11 +275,11 @@ A phase-level pass alone never closes a row.
 | 4B-3 | P1 | Chat and SDK pictures agree with delayed models, fonts and textures. | Verified by ready-picture delayed resource tests and identical chat and SDK PNGs in readiness smoke. |
 | 4B-4 | P1 | Preserve successful commit feedback across peer edits and label later observations. | Verified by code-tools-binding with commit revision 5 and observation at 7. |
 | 4B-5 | P2 | Repeated unchanged idle font events cause no redraw loop. | Verified by ready-picture duplicate idle events and preview-shots with five distinct changes. |
-| 4C-1 | P2 | Failed worker handshake exposes no partial worker or blocked collection. | Open |
-| 4C-2 | P2 | A failed batch send preserves unrelated running jobs. | Open |
-| 4C-3 | P2 | A silent startup expires and a later job recovers. | Open |
-| 4C-4 | P2 | Message decoding failures settle model and preview requests exactly once. | Open |
-| 4C-5 | P3 | Successful previews release abort listeners on long-lived documents. | Open |
+| 4C-1 | P2 | Failed worker handshake exposes no partial worker or blocked collection. | Verified. Refused shared buffer discarded before collection. Fresh request passed. |
+| 4C-2 | P2 | A failed batch send preserves unrelated running jobs. | Verified. Failed send preserved the running job and its worker. |
+| 4C-3 | P2 | A silent startup expires and a later job recovers. | Verified. Silent startup expired and the next request succeeded. |
+| 4C-4 | P2 | Message decoding failures settle model and preview requests exactly once. | Verified. Repeated decoding failures settled once and the preview queue recovered. |
+| 4C-5 | P3 | Successful previews release abort listeners on long-lived documents. | Verified. Three successful previews left zero tracked listeners. |
 | 5A-1 | P1 | Remove unchecked duplicate replies and catch drift at compile time. | Open |
 | 5A-2 | P1 | Distinguish spatial variants and transaction plan versus commit replies. | Open |
 | 5A-3 | P3 | Match optional and null fields across serialization and consumers. | Open |
@@ -635,3 +635,14 @@ Svelte warnings. WebGPU pixels and native webview chat were not exercised.
 
 Next start 4C-1 with a failed worker handshake and a subsequent successful
 job. Keep the remaining Track B rows separate from that check.
+
+
+### 4C verification · 2026-12-14 · follow-up to 5af74565
+
+The model-loader and preview-shots tests reproduced all five failures before
+the fixes. Worker startup now has a ten-second deadline separate from the
+250 ms program limit. DetachedEngine owns termination and listener cleanup.
+338 Bun tests passed. Project checks passed with 11 existing Svelte warnings.
+WebGL2 Chrome passed smoke, idle (zero changed, encode and sync), inspect,
+preview-shots, document-target and reinstall. Failure injection used fake
+workers. Next is 5A, generating paired request and reply contracts.

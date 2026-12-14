@@ -90,3 +90,118 @@ test('worker startup failure completes each queued model once without a restart 
     assert.equal(workers.length, 2);
   } finally { loader.dispose(); globalThis.Worker = original; }
 });
+
+class ModelWorker {
+  static made: ModelWorker[] = [];
+  static failHandshake = false;
+  onmessage?: (e: { data: unknown }) => void;
+  onmessageerror?: () => void;
+  terminated = 0;
+  sent: number[] = [];
+  constructor() { ModelWorker.made.push(this); }
+  postMessage(m: { shared?: SharedArrayBuffer; batch: number; jobs: { node: string }[] }) {
+    if (m.shared) {
+      if (ModelWorker.failHandshake) throw Error('handshake refused');
+      return;
+    }
+    if (m.jobs.some(job => job.node === '#bad')) throw Error('send refused');
+    this.sent.push(m.batch);
+  }
+  finish(node: string, batch = this.sent[0]) {
+    this.onmessage?.({ data: { batch, result: { node, ok: true, payload: 1 } } });
+  }
+  terminate() { this.terminated++; }
+}
+
+async function withRunner(run: (loader: ModelLoader, workers: ModelWorker[], answers: string[]) => Promise<void>) {
+  const original = globalThis.Worker;
+  globalThis.Worker = ModelWorker as unknown as typeof Worker;
+  ModelWorker.made = [];
+  const answers: string[] = [];
+  const loader = new ModelLoader((node, seq, ok) => answers.push(node + '/' + seq + '/' + ok));
+  try { await run(loader, ModelWorker.made, answers); }
+  finally { loader.dispose(); globalThis.Worker = original; }
+}
+
+test('a refused shared buffer is never collected or reused, even before the failure callback', async () => {
+  const keys = ['WorkerGlobalScope', 'crossOriginIsolated'];
+  const old = keys.map(k => Object.getOwnPropertyDescriptor(globalThis, k));
+  try {
+    for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: true });
+    await withRunner(async (loader, workers, answers) => {
+      ModelWorker.failHandshake = true;
+      loader.request([code('#1', 1)]);
+      assert.equal(workers[0].terminated, 1);
+      assert.deepEqual(loader.collect(performance.now() + 10), []);
+      assert.deepEqual(answers, []);
+      ModelWorker.failHandshake = false;
+      loader.request([code('#2', 2)]);
+      await tick();
+      workers[1].finish('#2');
+      assert.deepEqual(answers, ['#1/1/false', '#2/2/true']);
+    });
+  } finally {
+    ModelWorker.failHandshake = false;
+    keys.forEach((key, i) => old[i] ? Object.defineProperty(globalThis, key, old[i]!) : Reflect.deleteProperty(globalThis, key));
+  }
+});
+
+test('a failed batch send leaves the running job and its worker intact', () => withRunner(async (loader, workers, answers) => {
+  loader.request([code('#1', 1)]);
+  const w = workers[0];
+  w.onmessage?.({ data: { batch: w.sent[0], started: '#1' } });
+  loader.request([code('#bad', 2)]);
+  await tick();
+  assert.deepEqual(answers, ['#bad/2/false']);
+  assert.equal(w.terminated, 0);
+  w.finish('#1');
+  assert.deepEqual(answers, ['#bad/2/false', '#1/1/true']);
+}));
+
+test('silent startup expires once and the next request starts fresh', () => withRunner(async (loader, workers, answers) => {
+  const real = globalThis.setTimeout;
+  let expire: (() => void) | undefined;
+  try {
+    globalThis.setTimeout = ((fn: () => void) => { expire = fn; return 1; }) as unknown as typeof setTimeout;
+    loader.request([code('#1', 1)]);
+  } finally { globalThis.setTimeout = real; }
+  assert.ok(expire);
+  expire();
+  loader.request([code('#2', 2)]);
+  expire();
+  workers[1].finish('#2');
+  assert.deepEqual(answers, ['#1/1/false', '#2/2/true']);
+}));
+
+test('message decoding failure retires only the failed worker and stale events cannot answer twice', () => withRunner(async (loader, workers, answers) => {
+  loader.request([code('#1', 1), code('#2', 2)]);
+  const w = workers[0];
+  const decode = w.onmessageerror;
+  assert.ok(decode);
+  decode();
+  decode();
+  assert.equal(w.terminated, 1);
+  loader.request([code('#3', 3)]);
+  workers[1].finish('#3');
+  assert.deepEqual(answers, ['#1/1/false', '#2/2/false', '#3/3/true']);
+}));
+
+test('reset and disposal suppress deferred send failures and prevent worker resurrection', () => withRunner(async (loader, workers, answers) => {
+  loader.request([code('#bad', 1)]);
+  loader.request([code('#bad', 2)], true);
+  loader.dispose();
+  loader.request([code('#3', 3)]);
+  await tick();
+  assert.deepEqual(answers, []);
+  assert.deepEqual(workers.map(w => w.terminated), [1, 1]);
+}));
+
+test('an error from a superseded job cannot fail the next run of the same node', () => withRunner(async (loader, workers, answers) => {
+  loader.request([code('#1', 1)]);
+  const first = workers[0];
+  first.onmessage?.({ data: { batch: first.sent[0], started: '#1' } });
+  loader.request([code('#1', 2)]);
+  (first as any).onerror({ preventDefault() {}, message: 'failed' });
+  workers[1].finish('#1');
+  assert.deepEqual(answers, ['#1/2/true']);
+}));

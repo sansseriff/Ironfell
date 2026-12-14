@@ -10,8 +10,8 @@ and [scopes §10.6](../specs/scopes.md#106-live-rooms-integration-order) give im
 [Recovery 4A and 4B](../integration-recovery.md) passed local and shared
 document execution, delayed chat, same-version reinstall and picture
 readiness checks. Chrome compared chat and SDK pixels in worker and main
-modes. Next reproduce 4C-1, a failed worker handshake followed by a fresh
-job, and continue the individual council checks in the recovery register.
+modes. 4C passed all five worker recovery checks and the Chrome idle test.
+Next start 5A with generated command and reply contracts.
 
 ## Integration checkpoint, 2026-12-13
 

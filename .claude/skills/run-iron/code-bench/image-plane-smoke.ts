@@ -84,7 +84,9 @@ const readPlane = (host: PageHost, id: string) => host.eval(`
   const id = ${JSON.stringify(id)};
   const leaf = async name => (await __iron.call('leaf_json', [[id], 'mesh.' + name]))[id];
   if (await leaf('asset') !== 'image') return null;
-  const bytes = await new OpfsScopeStorage().getAsset(__iron.scope().current.id, await leaf('image'));
+  const resolved = await leaf('image');
+  if (!/^[0-9a-f]{64}$/.test(resolved)) throw Error('unexpected image: ' + JSON.stringify(resolved));
+  const bytes = await new OpfsScopeStorage().getAsset(__iron.scope().current.id, resolved);
   const [left, top, right, bottom] = await Promise.all(['left','top','right','bottom'].map(k => leaf('crop_' + k)));
   return { left, top, right, bottom, png: encodeBase64(bytes) };
 `) as Promise<ImagePlaneState | null>;
@@ -293,17 +295,28 @@ try {
   const toggle = await runSdk(host, `
     const tx = await iron.tx();
     const mode = tx.createParam('${setup.sceneId}', 'night', 0);
+    const choice = tx.createCodeModel('${setup.sceneId}', { name: 'lighting', inputs: { mode },
+      source: 'function run(inputs) { return { data: { night: inputs.mode }, scene: [] }; }' });
     const made = await tx.commit('daylight');
     if (!made.ok) throw Error(JSON.stringify(made));
     const bind = await iron.tx();
-    bind.set('${planeId}', { 'mesh.image': { formula: mode.id + ".let.value > 0 ? asset('${night}') : asset('${day}')" } });
+    bind.set(choice.id, { 'query.debounce': 0.2 });
+    bind.set('${planeId}', { 'mesh.image': { formula: "get(get(" + choice.id + ".query.value, 'data', record()), 'night', 0) > 0 ? asset('${night}') : asset('${day}')" } });
     const bound = await bind.commit('two images');
     if (!bound.ok) throw Error(JSON.stringify(bound));
-    return mode.id;`);
+    return { mode: mode.id, model: choice.id };`);
   assert.deepEqual(await host.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`), [day]);
+  const verifyCopy = async (target: PageHost) => {
+    const manifest = await target.eval(`return __iron.call('image_assets', [await __iron.save()])`);
+    assert.deepEqual(manifest, [day, night].sort());
+    await waitFor(target, async () => target.eval(`return (await __iron.call('settled', [['${toggle.model}']])).done`), 'model publication');
+    await waitFor(target, async () => (await target.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`) as string[]).includes(day), 'day model answer');
+    assert.equal((await readPlane(target, planeId))?.png, originalPng);
+  };
   const switchImage = async (target: PageHost) => {
-    const r = await runSdk(target, `const tx = await iron.tx(); tx.setParam('${toggle}', 1); return await tx.commit('night');`);
-    assert.ok(r.ok, JSON.stringify(r));
+    const r = await runSdk(target, `const tx = await iron.tx(); tx.setParam('${toggle.mode}', 1); return await tx.commit('night');`);
+    assert.ok(r.ok && !r.timedOut && r.codeModels.some((m: any) => m.id === toggle.model), JSON.stringify(r));
+    assert.deepEqual(await target.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`), [night]);
     const pixels = await captureCamera(target, setup.cameraId);
     assert.ok(pixels.red === 0 && pixels.blue > 5000, JSON.stringify(pixels));
   };
@@ -322,10 +335,10 @@ try {
     await offline.page.locator('[data-scope-menu]').click();
     await offline.page.locator('input[accept=".json,application/json"]').setInputFiles(path);
     await offline.page.waitForFunction('window.__iron.scope().current.id !== ' + JSON.stringify(before), null, { timeout: 8000 });
-    assert.equal((await readPlane(offline, planeId))?.png, originalPng);
+    await verifyCopy(offline);
     assertFullPixels(await captureCamera(offline, setup.cameraId), "portable copy");
     await switchImage(offline);
-    console.log("PASS: inactive asset renders after a clean-profile switch");
+    console.log("PASS: delayed model selects the inactive asset in a clean profile");
     assert.deepEqual(offline.takeLogs().errors, []);
     console.log("PASS: portable file restores original PNG and pixels in a clean profile");
   } finally { await offline.close(); }
@@ -353,7 +366,7 @@ try {
       await fresh.goto(URL, "window.__iron?.code");
       await fresh.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
       await fresh.eval(`return await __iron.scopes.remote().openCopy("${room.id}")`);
-      assert.equal((await readPlane(fresh, planeId))?.png, originalPng);
+      await verifyCopy(fresh);
       assertFullPixels(await captureCamera(fresh, setup.cameraId), "remote copy");
       await switchImage(fresh);
       assert.deepEqual(fresh.takeLogs().errors, []);

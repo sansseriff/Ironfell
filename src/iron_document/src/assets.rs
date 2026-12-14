@@ -79,11 +79,3 @@ pub fn images(store: &Store) -> impl Iterator<Item = (NodeId, AssetRef)> + '_ {
 pub fn live_hashes(store: &Store) -> Vec<String> {
     images(store).filter_map(|(_, a)| a.hash().map(str::to_owned)).collect::<BTreeSet<_>>().into_iter().collect()
 }
-
-/// Live images whose asset no authored slot names (a code model's output
-/// that is not one of its declared inputs): a copy would lack their bytes,
-/// so publication reports them rather than ships an incomplete manifest.
-pub fn undeclared_hashes(store: &Store) -> Vec<String> {
-    let declared = authored(store.authored());
-    live_hashes(store).into_iter().filter(|h| !declared.contains(h)).collect()
-}

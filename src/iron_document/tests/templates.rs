@@ -750,7 +750,7 @@ fn image_manifest_walks_authored_references_not_evaluation() {
     assert_eq!(manifest(&store), all);
     let live = assets::live_hashes(&store);
     assert!(live.contains(&other) && !live.contains(&night) && !live.contains(&pose), "{live:?}");
-    assert!(assets::undeclared_hashes(&store).is_empty());
+    assert!(live.iter().all(|hash| all.contains(hash)));
 
     // Deleting the instance tombstones its override: its bytes stay private.
     store.apply(tx("delete", vec![Op::Delete { id: owner }])).unwrap();
@@ -778,6 +778,10 @@ fn asset_references_are_typed_in_files_and_formulas() {
     let saved = store.save();
     assert!(saved.contains(&format!(r#"{{"asset": "{hash}"}}"#)) || saved.contains(&format!(r#"{{"asset":"{hash}"}}"#)), "{saved}");
     assert_eq!(assets::required_hashes(&Store::load(&saved).unwrap()), vec![hash.clone()]);
+    // Model answers use plain JSON, never the typed document decoder.
+    for answer in [serde_json::json!(hash), v.to_json()] {
+        assert!(iron_document::query::from_plain(&answer).as_asset().is_none());
+    }
     // Text is not an asset reference.
     let text = Op::Set { id: names["$m"], path: "mesh.image".parse().unwrap(), slot: Slot::Const(Value::Str(hash)) };
     assert!(store.apply(tx("text", vec![text])).is_err());

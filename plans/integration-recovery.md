@@ -417,3 +417,15 @@ produce an invalid source region. Such a mesh is omitted until corrected,
 and a targeted visibility query reports why. A missing journal base still
 requires reconnect or explicit discard. The next design check is whether
 to expose recovery provenance and invalid regions directly in the editor.
+
+### Delayed asset verification · 2026-12-13
+
+A code model with 200 ms debounce now chooses day or night through typed
+formula literals. A fresh-profile import contains both hashes before the
+first settled read. After publication only day is demanded. Changing the
+input waits for the model and renders blue pixels from night. Duplicate
+also passed. The standard smoke and both Rust manifest tests passed.
+Plain model JSON (even an object shaped like an asset) decodes as data.
+Removed the test-only undeclared hash scan. Rechecking a reloaded snapshot
+cannot see live answers. The first run exposed a read before model
+publication, so Phase 4 must check readiness before capturing pixels.

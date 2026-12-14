@@ -402,3 +402,18 @@ Next check is undo of a creation a peer now depends on.
   switch to an inactive image). Visibility was rerun after the WebGPU build
   triggered a dev-server reload. Next check is publication against the
   matching schema and reconnect after an interrupted exchange.
+
+### Cross-process checks at 5890ab50
+
+The matching local relay passed 26 tests. In Chrome an interrupted upload
+left no visible room. Retry and a fresh remote copy rendered both image
+choices. Malformed and gap frames alongside a write reconnected once and
+sent it once. Journal refusal stopped edits. Reload restored an unsent
+creation exactly once.
+
+Remaining evidence limits are WebGPU pixels, a delayed code-model-driven
+image switch and exhaustive interruption timing. Runtime bindings can
+produce an invalid source region. Such a mesh is omitted until corrected,
+and a targeted visibility query reports why. A missing journal base still
+requires reconnect or explicit discard. The next design check is whether
+to expose recovery provenance and invalid regions directly in the editor.

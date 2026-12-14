@@ -136,6 +136,7 @@ impl Transaction {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorKind {
+    ReadOnly,
     UnknownNode,
     Tombstoned,
     BadId,

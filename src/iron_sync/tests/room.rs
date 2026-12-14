@@ -165,7 +165,7 @@ impl Server {
     /// receive collected goes to the server at once.
     fn deliver_at(&mut self, client: &mut Client, index: usize) -> Receipt {
         let frame = self.queues[client.at].remove(index).unwrap();
-        let receipt = client.room.receive(&mut client.store, &frame).unwrap();
+        let receipt = client.room.exchange(&mut client.store, &[frame]).unwrap();
         if let Some(push) = &receipt.push {
             self.push(client, push);
         }
@@ -366,8 +366,8 @@ fn an_ack_for_a_write_that_no_longer_applies_fails_closed() {
     assert_eq!(b.room.pending(), vec![1]);
     let version = server.store.authored().version().0 + 1;
     let forged = serde_json::to_string(&ServerMsg::Outcomes { outcomes: vec![Outcome::Ack { seq: 1, version }] }).unwrap();
-    match b.room.receive(&mut b.store, &forged) {
-        Err(RoomError::Diverged { unsettled, .. }) => assert_eq!(unsettled.len(), 1),
+    match b.room.exchange(&mut b.store, &[forged]) {
+        Err(RoomError::Reload { cause, outbox: None, .. }) => assert!(matches!(*cause, RoomError::Diverged { unsettled, .. } if unsettled.len() == 1)),
         other => panic!("{other:?}"),
     }
     assert!(b.room.flush(&mut b.store).is_err(), "a failed room stays failed");
@@ -530,4 +530,28 @@ fn a_stale_or_corrupt_outbox_fails_the_open() {
     assert!(matches!(server.open(a.replica, 0, "[]"), Err(RoomError::Sync(SyncError::Protocol(_)))));
     assert!(matches!(server.open(a.replica, 1, "{"), Err(RoomError::Sync(SyncError::Protocol(_)))));
     assert!(server.open(a.replica, 1, "[]").is_ok());
+}
+
+#[test]
+fn gap_after_an_ack_preserves_the_original_cursor_and_new_local_writes() {
+    let (mut server, [_, x, y]) = Server::new();
+    let mut a = server.connect();
+    a.edit(vec![rename(x, "decided")]);
+    server.flush(&mut a);
+    let ack = server.queues[a.at].pop_front().unwrap();
+    a.edit(vec![rename(y, "unsent")]);
+    let mut tx = server.store.history().log().last().unwrap().clone();
+    tx.version = Version(tx.version.0 + 2);
+    let gap = serde_json::to_string(&ServerMsg::Changes { client: 99, txs: vec![tx] }).unwrap();
+    let Err(RoomError::Reload { after, outbox: Some(outbox), .. }) = a.room.exchange(&mut a.store, &[ack, gap]) else {
+        panic!("expected the journal from before reconciliation");
+    };
+    assert_eq!((after, seqs(&outbox)), (0, vec![1, 2]));
+    assert!(a.store.apply(input(vec![rename(x, "unsafe")])).is_err());
+    assert!(a.store.undo(0).unwrap().is_err());
+    server.reconnect(&mut a, after, &outbox);
+    server.drain(&mut [&mut a]);
+    assert_eq!(server.decided[a.replica].len(), 2);
+    assert_eq!(name(&a.store, y).as_deref(), Some("unsent"));
+    converged(&server, &[&a]);
 }

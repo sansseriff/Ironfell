@@ -48,6 +48,7 @@ export type DocumentCommand =
   | { op: 'computed'; node: string }
   | { op: 'view_camera'; panel: string }
   | { op: 'follow_peer'; client: number }
+  | { op: 'room_freeze'; id: string; client: number }
   | { op: 'clear_peers'; id: string; client: number }
   | { op: 'view_context'; panel: string }
   | { op: 'demo' }
@@ -167,6 +168,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'computed': return { fn: command.op, args: [command.node] };
     case 'view_camera': return { fn: command.op, args: [command.panel] };
     case 'follow_peer': return { fn: command.op, args: [command.client] };
+    case 'room_freeze': return { fn: command.op, args: [command.id, command.client] };
     case 'clear_peers': return { fn: command.op, args: [command.id, command.client] };
     case 'view_context': return { fn: command.op, args: [command.panel] };
     case 'demo': return { fn: command.op, args: [] };

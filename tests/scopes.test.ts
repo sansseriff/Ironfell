@@ -169,6 +169,7 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     await scopes.flush();
     assert.match((await storage.readRoom(local))!.outbox, /"seq":2/);
     assert.equal(socket.sent.length, 1);
+    const beforeFailure = await storage.read(local);
     storage.writeRoom = async () => { throw new Error('quota'); };
     engine.apply();
     scopes.changed(engine.version);
@@ -188,7 +189,8 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     const cached = (await storage.read(local))!;
     assert.equal(cached.meta.remote, true);
     assert.equal(cached.meta.id, snapshot!.meta.id);
-    assert.equal(cached.version, seen);
+    assert.deepEqual(cached, beforeFailure, 'a stopped store never replaces the recovery cache');
+    assert.equal((await storage.read(id(scopes)))!.version, seen, 'the explicit rescue copy includes the unsent edit');
 
     storage.writeRoom = write;
     const saved = (await storage.readRoom(local))!;

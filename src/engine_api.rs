@@ -283,31 +283,48 @@ pub fn room_exchange(app: &mut WorkerApp, id: String, client: u32, frames: Vec<S
         world.resource_mut::<crate::document_bridge::ui::UiChanges>().waiting = true;
         return Ok(r#"{"deferred":true}"#.into());
     }
-    let mut room = world.remove_resource::<LiveRoom>().unwrap();
-    let store = &mut world.resource_mut::<crate::document_bridge::DocumentStore>().0;
-    let previous_after = room.replica.after();
-    let before = store.authored().version();
-    let mut pushes = Vec::new();
-    let mut rejected = 0;
-    for frame in frames {
-        let result = room.replica.receive(store, &frame).map_err(|_| "room reconciliation failed")?;
-        pushes.extend(result.push);
-        rejected += result.rejected.len();
+    world.resource_scope(|world, mut room: Mut<LiveRoom>| {
+        let store = &mut world.resource_mut::<crate::document_bridge::DocumentStore>().0;
+        let previous_after = room.replica.after();
+        let before = store.authored().version();
+        let receipt = match room.replica.exchange(store, &frames) {
+            Ok(receipt) => receipt,
+            Err(iron_sync::RoomError::Reload { after, outbox, .. }) => {
+                return Ok(serde_json::json!({"reload":true, "after":after, "outbox":outbox,
+                    "local":store.authored().version().0}).to_string());
+            }
+            Err(_) => {
+                store.freeze_writes();
+                return Err("room log unavailable".into());
+            }
+        };
+        let local = store.authored().version();
+        let after = room.replica.after();
+        let mut reply = serde_json::json!({"local":local.0, "version":room.replica.version(),
+            "after":after, "pending":room.replica.pending_len(), "pushes":receipt.push.iter().collect::<Vec<_>>(),
+            "rejected":receipt.rejected.len()});
+        if after != previous_after || receipt.push.is_some() {
+            reply["outbox"] = room.replica.outbox().into();
+        }
+        if local != before {
+            world.resource_mut::<ActivityControl>().remaining_frames = 10;
+        }
+        Ok(reply.to_string())
+    })
+}
+
+/// A host journal refusal must fence the matching store, including an
+/// installation still queued for the next frame. Ignore stale callbacks.
+pub fn room_freeze(app: &mut WorkerApp, id: String, client: u32) -> String {
+    let world = app.world_mut();
+    if world.get_resource::<LiveRoom>().is_some_and(|r| r.scope.to_string() == id && r.replica.client() == client) {
+        if let Some(store) = world.resource_mut::<crate::document_bridge::PendingLoad>().0.as_mut() {
+            store.freeze_writes();
+        } else {
+            world.resource_mut::<crate::document_bridge::DocumentStore>().0.freeze_writes();
+        }
     }
-    pushes.extend(room.replica.flush(store).map_err(|_| "room log unavailable")?);
-    let local = store.authored().version();
-    let after = room.replica.after();
-    let mut reply = serde_json::json!({"local":local.0, "version":room.replica.version(),
-        "after":after, "pending":room.replica.pending_len(), "pushes":pushes, "rejected":rejected});
-    // Remote changes can rebase the applied copy but never change the sent bytes.
-    if after != previous_after || !pushes.is_empty() {
-        reply["outbox"] = room.replica.outbox().into();
-    }
-    if local != before {
-        world.resource_mut::<ActivityControl>().remaining_frames = 10;
-    }
-    world.insert_resource(room);
-    Ok(reply.to_string())
+    "{}".into()
 }
 
 fn scope_id(id: &str) -> Result<iron_document::ScopeId, String> {

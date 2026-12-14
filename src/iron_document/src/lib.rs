@@ -522,6 +522,8 @@ struct Run {
 const CATCH_UP_ROUNDS: usize = 4;
 
 pub struct StoreCore {
+    /// Session-only. A failed replica cannot accept edits until replaced.
+    writes_frozen: bool,
     /// The authored document plus lean lexical virtual views (`EN-13`).
     docs: tree::Docs,
     /// Recorded-read owners and shared template cache (`EN-13`).
@@ -791,6 +793,7 @@ impl StoreCore {
             #[cfg(feature = "differential")]
             full_views: self.full_views,
             history: History { horizon: DEFAULT_HORIZON, ..Default::default() },
+            writes_frozen: false,
             recent_keys: VecDeque::new(),
             reactive,
             times: self.times.clone(),
@@ -973,6 +976,7 @@ impl StoreCore {
                 horizon: DEFAULT_HORIZON,
                 ..Default::default()
             },
+            writes_frozen: false,
             recent_keys: VecDeque::new(),
             reactive: graph::Reactive::default(),
             times: BTreeMap::new(),
@@ -6553,6 +6557,9 @@ impl StoreCore {
     /// document with its journal open (reactive-engine handoff §4.3).
     /// `history`: the ops are a recorded transaction's (undo, redo, replay).
     fn run(&mut self, input: TransactionInput, history: bool) -> Result<Run, Vec<ApplyError>> {
+        if self.writes_frozen {
+            return Err(vec![ApplyError { op: 0, kind: ErrorKind::ReadOnly, message: "This document is read-only during recovery".into() }]);
+        }
         // An op naming a derived node on a resting page asks about it: that
         // page's repeats are made from its values as they are now, so the
         // node exists (or not) as it does where everything is observed
@@ -6831,6 +6838,11 @@ impl StoreCore {
 
 
     // ---- Scopes (plans/specs/scopes.md) ---------------------------------
+
+    /// Fence an unsafe store. Only loading a new store restores writes.
+    pub fn freeze_writes(&mut self) {
+        self.writes_frozen = true;
+    }
 
     /// The scope this store's document is, if it has been given one.
     pub fn scope(&self) -> Option<ScopeId> {

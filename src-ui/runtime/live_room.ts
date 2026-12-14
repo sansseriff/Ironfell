@@ -44,7 +44,6 @@ export class LiveRoom {
       const stored = await this.storage.readRoom(id);
       if (stored && stored.schema !== schema) throw new Error('Room outbox schema mismatch; local edits retained');
       this.record = stored ?? { scope: id, schema, replica: crypto.randomUUID().replaceAll('-', ''), after: 0, outbox: '[]' };
-      if (!stored) await this.storage.writeRoom(this.record);
       return await this.connect(previous, version, guard, adopt);
     } catch (error) {
       if (!this.client) this.close();
@@ -81,6 +80,8 @@ export class LiveRoom {
         if (this.closed || this.status === 'stopped' || socket.readyState !== WebSocket.OPEN || this.deferred || after !== this.record.after)
           throw new Error('Room open interrupted');
         const request = { id: scope, body, frames: frames.splice(0), previous: previous === undefined ? scope : previous, version: version ?? this.seen, after, outbox: this.record.outbox };
+        // Don't create a replica record for a missing or unreachable scope.
+        if (!this.client) await this.storage.writeRoom(this.record);
         const reply = await this.engine.call('room_open', [request]);
         this.client = reply.client;
         this.dirty = false;
@@ -132,13 +133,17 @@ export class LiveRoom {
     if (this.client) void this.engine.call('clear_peers', [this.record.scope, this.client]).catch(() => {});
   }
 
-  private async commit(reply: Reply, notice?: string) {
+  private async journal(reply: { local: number; after: number; outbox?: string | null }) {
     this.seen = reply.local;
-    if (reply.outbox !== undefined && (reply.after !== this.record.after || reply.outbox !== this.record.outbox)) {
+    if (reply.outbox != null && (reply.after !== this.record.after || reply.outbox !== this.record.outbox)) {
       const next = { ...this.record, after: reply.after, outbox: reply.outbox };
       await this.storage.writeRoom(next);
       this.record = next;
     }
+  }
+
+  private async commit(reply: Reply, notice?: string) {
+    await this.journal(reply);
     if (this.closed || this.status === 'stopped') return;
     if (reply.rejected) notice = 'The server rejected an edit. The document now reflects the accepted changes.';
     const socket = this.connection?.socket;
@@ -176,7 +181,7 @@ export class LiveRoom {
   }
 
   async exchange() {
-    if (this.closed || this.status === 'stopped') return;
+    if (this.closed || this.status === 'stopped' || this.status === 'recovering') return;
     const frames = this.connection?.frames;
     const batch = frames?.splice(0, 64) ?? [];
     try {
@@ -195,6 +200,15 @@ export class LiveRoom {
         return;
       }
       this.deferred = false;
+      if (reply.reload) {
+        // The engine fenced the partially reconciled store. Resume from
+        // the pre-batch cursor even if some outcomes arrived before failure.
+        this.status = 'recovering';
+        this.notify('Recovering shared edits. Editing resumes after reconnect.');
+        await this.journal(reply);
+        this.disconnected();
+        return;
+      }
       await this.commit(reply);
       if (frames?.length || this.dirty) this.schedule();
     } catch { this.stop(); }
@@ -206,7 +220,7 @@ export class LiveRoom {
     this.clearPresence();
     this.connection = undefined;
     current?.socket.close();
-    if (this.status !== 'offline') {
+    if (this.status !== 'offline' && this.status !== 'recovering') {
       this.status = 'offline';
       this.notify('Offline. Edits queue locally and sync when the connection returns.');
     }
@@ -221,6 +235,7 @@ export class LiveRoom {
   private stop() {
     if (this.closed || this.status === 'stopped') return;
     this.status = 'stopped';
+    void this.engine.call('room_freeze', [this.record.scope, this.client]).catch(() => {});
     this.clearPresence();
     this.connection?.socket.close();
     this.candidate?.close();

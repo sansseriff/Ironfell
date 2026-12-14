@@ -43,7 +43,7 @@ export function webLocks(): ScopeLocks | null {
 }
 
 export interface ScopeState {
-  room?: 'live' | 'sending' | 'offline' | 'stopped';
+  room?: 'live' | 'sending' | 'offline' | 'recovering' | 'stopped';
   current: ScopeMeta | null;
   readOnly: boolean;
   notice: string;
@@ -124,6 +124,7 @@ export class Scopes {
       const meta: ScopeMeta = { ...(stored?.meta ?? { id, name: id, created: now }), modified: now, remote: true };
       const room = new LiveRoom(this.engine, this.storage, work => this.serial(work), notice => {
         if (this.room !== room) return;
+        this.readOnly = room.status === 'recovering' || room.status === 'stopped';
         if (notice) this.notice = notice;
         this.emit();
       }, async () => {
@@ -323,6 +324,7 @@ export class Scopes {
   duplicate(): Promise<void> {
     return this.serial(async () => {
       if (!this.current) return;
+      if (this.room?.status === 'recovering') throw new Error('Wait for the shared document to recover before duplicating it.');
       const name = `${this.current.name} copy`;
       await this.drain();
       const snapshot = await this.engine.save();

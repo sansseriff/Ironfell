@@ -11,7 +11,7 @@ Keep renderer resources, host transport and document semantics separate.
 A phase closes only when its exit checks pass. Keep independent fixes small
 enough to review and revert separately.
 
-## 1. Correctness and durability — active
+## 1. Correctness and durability — complete
 
 - Apply authoring transforms only to fresh edits. Replay the same finalized
   transactions unpinned, pinned and scrubbing. Compare serialized documents.
@@ -27,7 +27,7 @@ enough to review and revert separately.
 - Prevent invalid crop clamps for every accepted rectangle and modifier.
   Test oversized native image transfers without terminating the session.
 
-## 2. Scope and asset lifecycles
+## 2. Scope and asset lifecycles — active
 
 - Define document-owned asset reachability for live use and retained history.
   Replace raw facet scans and whole-directory copies. Cover deleted images,
@@ -98,10 +98,17 @@ passed 68 with 7 ignored. The WebGL2 editor smoke passed. The image smoke
 timed out once waiting for its composition menu, then passed on rerun.
 It exercises the crop command. It does not drive the handles.
 
-**Next durability gate.** Exercise a failing inbound frame in the same
-exchange as a new local edit. Capture pending writes before reconciliation
-can rewind them, preserve the receipt cursor and prevent an incomplete
-store from replacing the cache. A failed room is poisoned by its guard,
-so restoring the resource alone cannot resume it. Reload a fresh session
-against the saved replica and verify exactly-once outcomes under failure.
-Test refusal of further writes when the journal itself cannot be saved.
+### Phase 1 exit · 2026-12-13
+
+A failed exchange now fences the old store and reconnects from the cursor
+and undecided bytes captured before reconciliation. A journal refusal stops
+the room, prevents further document writes and leaves the previous cache
+intact. A local rescue copy remains possible after a storage failure.
+An edit whose first journal write fails cannot survive process loss.
+
+The Rust gap test injects an acknowledgement followed by a version gap
+beside a new local edit. Chrome injected malformed and gap frames and
+verified one reconnect and one server application per edit under the same
+replica. A forced journal refusal blocked the next commit and sent nothing.
+Room, reload, presence and editor smokes passed. Document and sync tests
+passed 854, native engine 68 and frontend 276.

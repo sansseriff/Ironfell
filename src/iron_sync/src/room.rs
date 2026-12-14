@@ -36,11 +36,14 @@ use std::collections::VecDeque;
 use iron_document::id::Version;
 use iron_document::{ScopeId, Store, Transaction};
 
-use crate::protocol::{ClientMsg, Pending, ServerMsg};
+use crate::protocol::{ClientMsg, Pending};
 use crate::session::{Event, Session, SyncError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RoomError {
+    /// Discard this session and resume from the pre-batch journal. None
+    /// means the host already has the complete journal at this cursor.
+    Reload { after: u64, outbox: Option<String>, cause: Box<RoomError> },
     /// The store is mid-gesture. Nothing was consumed: call again after it
     /// ends with the same frame.
     Busy,
@@ -159,19 +162,27 @@ impl Room {
         self.guard(store, |room, store| room.collect(store))
     }
 
-    /// Take one text frame from the server: collect unsent local writes
-    /// first, then reconcile the store in server order.
-    pub fn receive(&mut self, store: &mut Store, frame: &str) -> Result<Receipt, RoomError> {
+    /// Collect once before the first frame can advance the decision cursor
+    /// or rewind local ops. Never expose a partial batch as a new checkpoint.
+    pub fn exchange(&mut self, store: &mut Store, frames: &[String]) -> Result<Receipt, RoomError> {
+        let push = self.flush(store)?;
+        let after = self.after();
+        let checkpoint = (push.is_some() && !frames.is_empty()).then(|| self.outbox());
+        let mut receipt = Receipt { push, ..Receipt::default() };
+        if frames.is_empty() { return Ok(receipt); }
         self.guard(store, |room, store| {
-            let msg: ServerMsg = serde_json::from_str(frame).map_err(|_| SyncError::Protocol("invalid frame".into()))?;
-            let events = room.session.receive(msg)?;
-            let mut receipt = Receipt { push: room.collect(store)?, ..Receipt::default() };
-            for event in events {
-                room.event(store, event, &mut receipt)?;
+            for frame in frames {
+                let msg = serde_json::from_str(frame).map_err(|_| SyncError::Protocol("invalid frame".into()))?;
+                for event in room.session.receive(msg)? {
+                    room.event(store, event, &mut receipt)?;
+                }
+                receipt.changed |= room.forward(store, room.pending.len())?;
+                room.seen = store.authored().version();
             }
-            receipt.changed |= room.forward(store, room.pending.len())?;
-            room.seen = store.authored().version();
             Ok(receipt)
+        }).map_err(|cause| {
+            store.freeze_writes();
+            RoomError::Reload { after, outbox: checkpoint, cause: Box::new(cause) }
         })
     }
 

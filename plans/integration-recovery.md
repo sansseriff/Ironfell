@@ -11,44 +11,192 @@ Keep renderer resources, host transport and document semantics separate.
 A phase closes only when its exit checks pass. Keep independent fixes small
 enough to review and revert separately.
 
-## 1. Correctness and durability — complete
+## Reopened checks after review of 21790c5b
 
-- Apply authoring transforms only to fresh edits. Replay the same finalized
-  transactions unpinned, pinned and scrubbing. Compare serialized documents.
-- Preserve pending writes through damaged cache recovery and compaction.
-  Test both in-memory and browser file layouts.
-- Preserve pending bytes and decision cursors on reconciliation failure.
-  Recover by reloading accepted state and retrying undecided writes with the
-  same identity. Prevent further writable edits if recovery is unsafe.
-  Inject gaps, rejection, disconnection and failed persistence. Verify each
-  local transaction reaches a durable decision exactly once.
-- Use document reference traversal for remote undo and redo dependencies.
-  A peer deleting a formula input must leave unrelated history usable.
-- Prevent invalid crop clamps for every accepted rectangle and modifier.
-  Test oversized native image transfers without terminating the session.
+Keep the verified changes below. The earlier exits covered individual
+workflows. Reopen their intersections in order 1A → 1B → 1C → 2A → 2B →
+3A → 3B. Resume Phase 4 after these gates. Start each increment with a
+reproduction, distinguish observed failures from source-review risks, and
+record the removed path and the next unmet check in the verification log.
+No implementation change is implied by this plan.
 
-## 2. Scope and asset lifecycles — complete
+### Shared design decisions
 
-- Define document-owned asset reachability for live use and retained history.
-  Replace raw facet scans and whole-directory copies. Cover deleted images,
-  bindings, overrides, unopened logs, duplication, export and import.
-- Make publication atomic or resumable across interrupted uploads and
-  concurrent edits. Do not expose partial scopes or overwrite newer edits.
-- Separate offline recovery, lock contention, terminal errors and cached
-  views. Keep browser transport and storage under engine recovery decisions.
-- Exit when a fresh browser opens each published fixture with all required
-  assets, retries are safe and failed opens leave no orphan replicas.
+- Iron owns authored meaning, identity, transactions and reversible edits.
+  Share document values and local coordinates between views. Iron's 2D
+  layout, drawing and spatial queries continue using their existing paths.
+  Bevy consumes evaluated geometry in 3D only. Neither a GPU handle nor
+  the current tab determines what belongs in a saved document.
+- Start with the smallest existing operation that has two consumers.
+  Reuse reference traversal, point/rectangle math, transform inversion,
+  handle resolution and transaction validation. Require a second concrete
+  use before extracting a generic framework. A gradient needs endpoints,
+  a trim needs an ordered interval, and a curve needs control points.
+  They can share drag, cancellation and history without becoming rectangles.
+- Change serialized types once per verified format change, bump SCHEMA,
+  update all producers, consumers and fixtures together, and remove the old
+  representation. No parallel persistence, compatibility readers or migrations.
 
-## 3. Geometry and manipulation — complete
+## 1. Correctness and durability — reopened
 
-- Share evaluated geometry across materialization, bounds, visibility,
-  pointer picking and SDK rays. Keep CPU geometry available after GPU extraction.
-- Integrate crop handles into manipulation. Remove duplicate projection,
-  hit testing and reset logic. Validate the rectangle atomically on merge.
-- Exit when pointer and SDK hits agree after extraction and real handle
-  drags at 1× and 2× pass cancel, undo, redo and concurrent edit checks.
+### 1A. One decision about permission to edit
 
-## 4. Execution and readiness — active
+**First failing check.** In two real tabs, start a drag in A, take over
+in B, then try pointer, inspector, SDK, undo and redo writes in A. Assert
+no authored version advance or late storage append. Repeat with an unsaved
+committed edit and a deliberately delayed storage write.
+
+- The browser owns the lock. The installed store enforces write permission
+  at the transaction boundary and reports the reason. Derive UI capabilities
+  from that result. Replace the independent read-only decisions in
+  [Scopes](../src-ui/runtime/scopes.ts) and LiveRoom. A disconnected room
+  with a working journal may still edit. A lost lock may not.
+- Prefer cooperative handoff. Stop new edits, cancel the active gesture,
+  flush accepted work and release before the next owner reads. Associate
+  asynchronous work with the installed scope and ownership generation.
+  Reject stale completions even on reopening the same ID. If takeover is
+  forced, show exactly what was last durable. Never promise recovery of
+  bytes that were only in a lost process.
+- Keep the existing pinned/scrubbed replay checks. Only fresh authoring
+  interprets local session state.
+
+### 1B. One recoverable revision for every copy
+
+- Preserve the pre-exchange journal and decision cursor. Use existing room
+  replay to recover a consistent revision from an identified base plus
+  undecided writes. A partially rewound store cannot be a rescue source.
+  Do not replay a journal blindly over a cache that may include those edits.
+- Give Duplicate and Export one snapshot operation. Report scope, revision,
+  pending coverage and whether the result is accepted, locally committed,
+  cache-only or unavailable. Preserve in-memory rescue after a failed
+  journal write when the store is still intact. If the base is unavailable,
+  refuse a complete-copy claim and retain the journal for retry. Allow
+  explicit discard separately from ordinary cache cleanup.
+- Interrupt commit, journal, cache append, acknowledgement and remote
+  replay in turn. Reopen offline, then retry online. Compare values in
+  both copies and the original. Verify each write reaches one decision.
+  Include failed reconnect after rewind, cache quarantine, repeated room
+  selection and continuous peer presence while local edits await flushing.
+
+### 1C. Undo and transport boundaries
+
+- Apply the same reference walk in both directions to undo and redo.
+  Test remote deletion of a local input and a remote formula referring
+  to a locally created node. Undo must preserve the peer's valid work and
+  leave independent entries usable. Test move versus peer fill before and
+  after acknowledgement. Document reconnect's current history reset until
+  inverses can be proved valid against the recovered base.
+- Distinguish a permanently oversized message from a temporarily full
+  native mailbox. Split oversized batches, reject only an impossible
+  single payload, and resume temporary refusals in order on capacity.
+  Keep one bounded queue and one sequence owner. Test bursts of valid
+  images interleaved with pointer, keyboard and room messages. Assert
+  ordered delivery, no session loss and bounded memory.
+
+## 2. Scope and asset lifecycles — reopened
+
+### 2A. Authored references and live demand
+
+Use the existing dependency machinery at two different times. A reactive
+read tells us what affects the current result. Saving must also retain
+choices that have never been evaluated.
+
+| Question | Owner | Rule |
+| --- | --- | --- |
+| What must travel with this revision? | Document | Walk typed references in the live authored snapshot, including inactive choices. |
+| What does this view need now? | Evaluation and renderer | Follow resolved inputs and request missing bytes when needed. |
+| What can be reused or evicted? | Host and renderer | Cache verified bytes by content hash and textures by renderer lifetime. Eviction never edits the document. |
+
+- Replace arbitrary image hash strings with a typed asset reference backed
+  by the existing content hash. Extend slot and expression traversal beside
+  `Expr::deps` and `refs_to`. Start with a deterministic walk at snapshot
+  time. Add an incremental index only if measured costs justify it, using
+  the existing change feed. No second reactive graph or hash regex scan.
+- Walk constants, nested data, both formula branches, definitions, overrides,
+  ports and poses without evaluating code or materializing every view.
+  Code models select among declared asset inputs. Report undeclared outputs
+  explicitly. Exclude tombstones and session state. Retain locally undoable
+  bytes separately from portable membership. Avoid garbage collection while
+  a pending journal, history entry or in-flight copy still needs them.
+- Replace the evaluated-only manifest in publication and portable files.
+  Keep live demand separate from transfer. Remove eager document-wide
+  fetching where per-view demand suffices. Coalesce requests, retry transient
+  failures and ignore late results for another scope.
+- Test day/night images with the inactive choice never rendered, a hidden
+  page, nested overrides and delayed code-model output. Publish, duplicate
+  and export, then switch choices in clean destinations. Verify deleted-only
+  bytes stay private. Measure requests separately so a large hidden page
+  need not fetch or decode its images on open.
+
+### 2B. One portable document contract
+
+- Build on 1B and 2A. Editor, library, temporary documents and remote copies
+  use the same revision, manifest and byte verification. Keep storage and
+  transport adapters thin. Remove raw temporary-page downloads, unchecked
+  library import and reliance on an unlisted source bucket during open-copy.
+  Preserve exact document bytes. A missing asset must be named before a
+  complete copy is accepted. Keep the source editable and recoverable.
+- Publication stages verified dependencies for that exact revision and
+  commits them together. Distinguish missing staged assets from an existing
+  scope. Restage only missing bytes, and resume only the matching revision.
+- Round-trip through every entry point with missing, extra and damaged
+  bytes, an unopened log and an interrupted upload. Race a local edit
+  against publication. Verify no orphan bucket, partial room or overwritten
+  edit. Repeat in a fresh browser with the source cache unavailable.
+
+## 3. Geometry and manipulation — reopened
+
+### 3A. One rectangle edit through every authoring path
+
+- Reuse `kurbo::Rect` in f64 for local geometry, as Iron already does for
+  layout and spatial queries. Separate destination bounds in document
+  units from a source region in normalized top-left texture coordinates.
+  A full source is [0, 0, 1, 1]. Validate finite, ordered, positive bounds
+  inside the unit square before conversion. A generic layout rectangle
+  need not obey that policy. Keep existing transform and sizing semantics.
+- Make the source rectangle one logical write with named edge access.
+  Prototype a typed rectangle slot with edge projections against existing
+  reversible bindings first. Require one owner and one conflict identity
+  through component translation, direct overrides, recording, replay and
+  undo. If projecting a slot would duplicate the solver, keep addressable
+  leaves and group them at the document edit boundary instead. Ship one
+  representation only. Never copy inherited edges into permanent overrides
+  merely to complete a transaction or rewrite untouched formulas.
+- Validate the final affected rectangles after expansion, including nested
+  instances. Reject invalid authored changes atomically. For invalid runtime
+  values report the affected object without breaking unrelated queries.
+  Drag and Reset use the same capability decision. Reset an override to
+  inheritance and preserve bindings. Remove the post-translation edge
+  completion workaround once equivalence tests pass.
+- Cross two peers' left 0.6 and right 0.3 edits on ordinary, nested,
+  overridden and argument-driven images. Require one complete valid result
+  or explicit rejection, unchanged template and siblings, and consistent
+  undo, redo, save and reload. Test tiny crops and every handle modifier.
+
+### 3B. Share geometry and manipulation, keep renderers independent
+
+- A textured rectangle is a use of geometry, an asset and a source region.
+  No image-specific rectangle hierarchy. Share the local mapping
+  `uv = source.min + local01 * source.size` with explicit Y orientation.
+  Use existing Iron 2D image drawing where applicable. No new 2D feature
+  or Bevy dependency is required to close this phase.
+- In 3D compare Bevy 0.20's Rectangle mesh and remapped UVs against the
+  existing quad. Reuse the builder if winding, corner orientation, CPU
+  picking and triangle identity agree. Otherwise retain one tested quad
+  conversion. Reuse Image and StandardMaterial handles across crops.
+  Never mutate a shared material to store a per-instance region.
+- Derive exact bounds, visibility and ray hits from the same evaluated
+  geometry. Keep padding explicit for pointer affordances only. Missing
+  textures and malformed meshes must have consistent visibility and pick
+  behavior without suppressing valid neighbors.
+- Compare ordinary resize and crop through Manip. Share local grip math,
+  projection, pointer capture, cancellation and history. Leave source-bound
+  constraints and the uncropped ghost specific to crop. Test viewport-edge
+  drags, perspective, flipped transforms, GPU extraction, delayed textures,
+  SDK rays, pointer hits, cancel and concurrent edits at 1× and 2×.
+  Prove two instances can crop one texture independently without reupload.
+
+## 4. Execution and readiness — paused after the first increment
 
 - Derive affected models from committed leaves, including downstream readers
   of placed controls. Surface traversal limits and timeouts explicitly.

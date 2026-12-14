@@ -28,7 +28,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use iron_document::{LeafPath, NodeId, Store};
+use iron_document::{NodeId, Store};
 
 use crate::bevy_app::scene3d::{CurrentVolume, Shape};
 
@@ -41,10 +41,7 @@ pub const MAX_PNG_BYTES: usize = 4 * 1024 * 1024;
 /// The longest base64 text a [`MAX_PNG_BYTES`] PNG encodes to.
 const MAX_BASE64: usize = MAX_PNG_BYTES.div_ceil(3) * 4;
 
-/// Whether `hash` is a valid content-addressed asset hash: 64 lowercase hex digits.
-pub(crate) fn is_valid_hash(hash: &str) -> bool {
-    hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
+use iron_document::assets::{is_valid_hash, required_hashes};
 
 /// FIPS 180-4 SHA-256 digest formatted as 64 lowercase hex characters.
 pub(crate) fn sha256_hex(data: &[u8]) -> String {
@@ -293,53 +290,9 @@ pub(crate) fn image_half_size(store: &Store, id: NodeId) -> Option<Vec3> {
     Plane::of(store, id).map(|p| p.half_size())
 }
 
-/// Sorted, deduplicated list of valid SHA-256 image hashes required by live
-/// non-session `mesh` nodes with `mesh.asset == "image"` in `store`.
-pub(crate) fn required_hashes(store: &Store) -> Vec<String> {
-    let doc = store.tree();
-    let asset_path: LeafPath = "mesh.asset".parse().expect("declared leaf");
-    let image_path: LeafPath = "mesh.image".parse().expect("declared leaf");
-    let mut hashes = BTreeSet::new();
-    for node in doc.live_nodes() {
-        if node.id.is_session() || node.ty.name() != "mesh" {
-            continue;
-        }
-        if store.resolved(node.id, asset_path).and_then(|v| v.as_str().map(|s| s == "image")) != Some(true) {
-            continue;
-        }
-        if let Some(hash) = store.resolved(node.id, image_path).and_then(|v| v.as_str().map(str::to_owned))
-            && is_valid_hash(&hash)
-        {
-            hashes.insert(hash);
-        }
-    }
-    hashes.into_iter().collect()
-}
-
-/// Every live non-session `mesh` node with `mesh.asset == "image"` whose
-/// resolved `mesh.image` is in `hashes`.
 pub(crate) fn nodes_for_hashes(store: &Store, hashes: &BTreeSet<String>) -> BTreeSet<NodeId> {
-    if hashes.is_empty() {
-        return BTreeSet::new();
-    }
-    let doc = store.tree();
-    let asset_path: LeafPath = "mesh.asset".parse().expect("declared leaf");
-    let image_path: LeafPath = "mesh.image".parse().expect("declared leaf");
-    let mut nodes = BTreeSet::new();
-    for node in doc.live_nodes() {
-        if node.id.is_session() || node.ty.name() != "mesh" {
-            continue;
-        }
-        if store.resolved(node.id, asset_path).and_then(|v| v.as_str().map(|s| s == "image")) != Some(true) {
-            continue;
-        }
-        if let Some(hash) = store.resolved(node.id, image_path)
-            && hash.as_str().is_some_and(|h| hashes.contains(h))
-        {
-            nodes.insert(node.id);
-        }
-    }
-    nodes
+    if hashes.is_empty() { return BTreeSet::new(); }
+    iron_document::assets::images(store).filter_map(|(id, hash)| hashes.contains(&hash).then_some(id)).collect()
 }
 
 /// Whether any live image mesh node referencing `hash` in `DocumentStore`

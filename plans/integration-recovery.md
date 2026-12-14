@@ -112,3 +112,22 @@ verified one reconnect and one server application per edit under the same
 replica. A forced journal refusal blocked the next commit and sent nothing.
 Room, reload, presence and editor smokes passed. Document and sync tests
 passed 854, native engine 68 and frontend 276.
+
+### Phase 2 · 2026-12-13 · first slice
+
+- Rendering, active duplication, publish and open-copy use the document's
+  evaluated live image set. Deleted mesh facets stay out of transfers.
+  Publication preflights local bytes and retries interrupted uploads only
+  against an identical server snapshot. Joining by ID protects local forks.
+- The engine freezes cached and lock-contended opens. A cached replica can
+  reconnect under its own lock. A browser test forces a failed download,
+  checks refusal of an edit and rejoins without advancing the server.
+- Verified 69 engine tests (7 ignored), 277 Bun tests and frontend checks
+  (11 existing warnings). WebGL2 editor, room, recovery, reload and image
+  smokes passed. Interrupting the first asset PUT and retrying produced
+  the original PNG and correct rendered colors in a fresh browser.
+- Remaining work includes atomic relay visibility, failed-install replica
+  cleanup, bindings and overrides fixtures, and retained-history policy.
+  The engine-free library still duplicates the verified local asset bucket
+  alongside unopened logs. Raw JSON export alone carries no PNGs. Resolve
+  these together with a document-owned archive manifest before phase exit.

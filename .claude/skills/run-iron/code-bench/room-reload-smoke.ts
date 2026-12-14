@@ -41,6 +41,18 @@ try {
   assert.match(JSON.stringify(recovered), /Recovered edit/);
   assert.match(await host.eval('return await __iron.save()') as string, /Recovered edit/);
   assert.deepEqual(host.errors, []);
+  // A cached replica owns its lock even when the relay is unavailable.
+  const path = '**/api/scopes/' + room.id;
+  await host.page.route(path, route => route.fulfill({ status: 503 }));
+  await host.page.reload();
+  await host.page.waitForFunction('window.__iron?.scope().room === "cached"', null, { timeout: 15000 });
+  const refused = await host.eval(`return await __iron.code.run('const tx = await iron.tx(); tx.createComposition("Forbidden", "2d"); return await tx.commit("cached");')`) as any;
+  assert.ok(!(refused.ok && refused.returned.ok));
+  assert.doesNotMatch(await host.eval('return await __iron.save()') as string, /Forbidden/);
+  await host.page.unroute(path);
+  await host.eval(`return await __iron.scopes.open("${room.id}")`);
+  await host.page.waitForFunction('window.__iron.scope().room === "live"', null, { timeout: 10000 });
+  assert.equal((await snapshot()).version, recovered.version);
   // A different browser has no local cache, lock or replica record.
   const fresh = await PageHost.launch();
   try {

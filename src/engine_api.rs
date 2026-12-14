@@ -337,7 +337,7 @@ fn scope_id(id: &str) -> Result<iron_document::ScopeId, String> {
 /// loaded; the reply says where, so the host can set the rest aside.
 /// `{"version", "replayed", "skipped", "failed": null | {"index", "message"}}`,
 /// `index` counting `log` lines.
-pub fn scope_open(app: &mut WorkerApp, id: String, snapshot: String, log: Vec<String>) -> Result<String, String> {
+pub fn scope_open(app: &mut WorkerApp, id: String, snapshot: String, log: Vec<String>, read_only: bool) -> Result<String, String> {
     let id = scope_id(&id)?;
     let mut store = iron_document::Store::load(&snapshot).map_err(|e| e.to_string())?;
     let (mut replayed, mut skipped, mut failed) = (0usize, 0usize, serde_json::Value::Null);
@@ -366,6 +366,7 @@ pub fn scope_open(app: &mut WorkerApp, id: String, snapshot: String, log: Vec<St
         replayed += 1;
     }
     store.clear_history();
+    if read_only { store.freeze_writes(); }
     store.set_scope(Some(id));
     let version = store.authored().version().0;
     install(app, store)?;
@@ -1634,20 +1635,22 @@ pub fn image_asset(app: &mut WorkerApp, hash: String, png: String) -> Result<Str
 /// List every unique valid SHA-256 image hash required by live `mesh` nodes
 /// (`mesh.asset == "image"`) in the active (or pending-load) document as a
 /// sorted JSON string array.
-pub fn image_assets(app: &mut WorkerApp) -> Result<String, String> {
+pub fn image_assets(app: &mut WorkerApp, snapshot: Option<String>) -> Result<String, String> {
+    // Evaluate the exact snapshot being transferred without mutating the open document.
+    let loaded = snapshot.as_deref().map(iron_document::Store::load).transpose().map_err(|e| e.to_string())?;
     let world = app.world();
-    let store = world
+    let store = loaded.as_ref().or_else(|| world
         .get_resource::<crate::document_bridge::PendingLoad>()
-        .and_then(|load| load.0.as_ref())
+        .and_then(|load| load.0.as_ref()))
         .or_else(|| world.get_resource::<crate::document_bridge::DocumentStore>().map(|s| &s.0))
         .ok_or_else(|| "document bridge not installed".to_owned())?;
-    let hashes = crate::document_bridge::required_image_hashes(store);
+    let hashes = iron_document::assets::required_hashes(store);
     serde_json::to_string(&hashes).map_err(|error| error.to_string())
 }
 
 pub fn import_image_plane(app: &mut WorkerApp, composition: String, name: String, hash: String) -> Result<String, String> {
     use iron_document::composition::{Dims, dims};
-    if !crate::document_bridge::is_valid_image_hash(&hash) {
+    if !iron_document::assets::is_valid_hash(&hash) {
         return Err("Invalid image hash".into());
     }
     let size = app
@@ -1694,7 +1697,7 @@ pub fn crop_image_plane(app: &mut WorkerApp, node: String, bounds: Vec<f64>) -> 
     }
     let has_image = matches!(
         tree.leaf(id, "mesh.image".parse().unwrap()),
-        Some(Slot::Const(value)) if value.as_str().is_some_and(crate::document_bridge::is_valid_image_hash)
+        Some(Slot::Const(value)) if value.as_str().is_some_and(iron_document::assets::is_valid_hash)
     );
     if !has_image {
         return Err("Missing image source".into());
@@ -1773,7 +1776,7 @@ mod image_asset_tests {
 
         // Required hashes lists the imported hash once (even when imported twice).
         let _ = import_image_plane(&mut app, comp.to_string(), "photo-2".into(), hash.clone()).unwrap();
-        let required: Vec<String> = serde_json::from_str(&image_assets(&mut app).unwrap()).unwrap();
+        let required: Vec<String> = serde_json::from_str(&image_assets(&mut app, None).unwrap()).unwrap();
         assert_eq!(required, vec![hash.clone()]);
 
         // Saved canonical JSON holds the hash and dimensions, never the PNG bytes, and uses schema 26.
@@ -1790,8 +1793,23 @@ mod image_asset_tests {
         // PendingLoad is visible to `image_assets` immediately before the next sync.
         let reloaded = Store::load(&saved).unwrap();
         app.world_mut().resource_mut::<crate::document_bridge::PendingLoad>().0 = Some(reloaded);
-        let pending_required: Vec<String> = serde_json::from_str(&image_assets(&mut app).unwrap()).unwrap();
+        let pending_required: Vec<String> = serde_json::from_str(&image_assets(&mut app, None).unwrap()).unwrap();
         assert_eq!(pending_required, vec![hash]);
+    }
+
+    #[test]
+    fn snapshot_dependencies_exclude_deleted_images_without_changing_the_live_view() {
+        let (mut app, comp) = app_with_3d_comp();
+        let (hash, png) = make_png(4, 2, [12, 34, 56, 255]);
+        image_asset(&mut app, hash.clone(), png).unwrap();
+        let imported: Json = serde_json::from_str(&import_image_plane(&mut app, comp.to_string(), "photo".into(), hash.clone()).unwrap()).unwrap();
+        let id = imported["id"].as_str().unwrap().parse().unwrap();
+        let mut copy = Store::load(&app.world().resource::<crate::document_bridge::DocumentStore>().0.save()).unwrap();
+        apply_ops(&mut copy, "delete", "human", vec![iron_document::Op::Delete { id }]).unwrap();
+        let saved = copy.save();
+        assert!(saved.contains(&hash), "the tombstone still owns a serialized facet");
+        assert_eq!(image_assets(&mut app, Some(saved)).unwrap(), "[]");
+        assert_eq!(image_assets(&mut app, None).unwrap(), json!([hash]).to_string());
     }
 
     #[test]
@@ -1886,7 +1904,7 @@ mod image_asset_tests {
         assert!(worker.world().get::<crate::bevy_app::scene3d::Shape>(entity).is_none());
 
         // Host discovers required hash and supplies bytes via `image_asset`.
-        let required: Vec<String> = serde_json::from_str(&image_assets(&mut worker).unwrap()).unwrap();
+        let required: Vec<String> = serde_json::from_str(&image_assets(&mut worker, None).unwrap()).unwrap();
         assert_eq!(required, vec![hash.clone()]);
         image_asset(&mut worker, hash.clone(), b64).unwrap();
 

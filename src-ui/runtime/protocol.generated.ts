@@ -5,7 +5,7 @@ export type DocumentCommand =
   | { op: 'scope_info' }
   | { op: 'room_open'; request: { id: string; body: string; frames: (string)[]; previous: string | null; version: number; after: number; outbox: string } }
   | { op: 'room_exchange'; id: string; client: number; frames: (string)[] }
-  | { op: 'scope_open'; id: string; snapshot: string; log: (string)[] }
+  | { op: 'scope_open'; id: string; snapshot: string; log: (string)[]; read_only: boolean }
   | { op: 'scope_assign'; id: string }
   | { op: 'scope_template'; kind: string }
   | { op: 'narrative_list' }
@@ -76,7 +76,7 @@ export type DocumentCommand =
   | { op: 'to_path'; node: string; force: boolean }
   | { op: 'export_svg'; scope: string }
   | { op: 'image_asset'; hash: string; png: string }
-  | { op: 'image_assets' }
+  | { op: 'image_assets'; snapshot: string | null }
   | { op: 'import_image_plane'; composition: string; name: string; hash: string }
   | { op: 'crop_image_plane'; node: string; bounds: (number)[] }
   | { op: 'import_svg'; text: string }
@@ -125,7 +125,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'scope_info': return { fn: command.op, args: [] };
     case 'room_open': return { fn: command.op, args: [command.request] };
     case 'room_exchange': return { fn: command.op, args: [command.id, command.client, command.frames] };
-    case 'scope_open': return { fn: command.op, args: [command.id, command.snapshot, command.log] };
+    case 'scope_open': return { fn: command.op, args: [command.id, command.snapshot, command.log, command.read_only] };
     case 'scope_assign': return { fn: command.op, args: [command.id] };
     case 'scope_template': return { fn: command.op, args: [command.kind] };
     case 'narrative_list': return { fn: command.op, args: [] };
@@ -196,7 +196,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'to_path': return { fn: command.op, args: [command.node, command.force] };
     case 'export_svg': return { fn: command.op, args: [command.scope] };
     case 'image_asset': return { fn: command.op, args: [command.hash, command.png] };
-    case 'image_assets': return { fn: command.op, args: [] };
+    case 'image_assets': return { fn: command.op, args: [command.snapshot] };
     case 'import_image_plane': return { fn: command.op, args: [command.composition, command.name, command.hash] };
     case 'crop_image_plane': return { fn: command.op, args: [command.node, command.bounds] };
     case 'import_svg': return { fn: command.op, args: [command.text] };

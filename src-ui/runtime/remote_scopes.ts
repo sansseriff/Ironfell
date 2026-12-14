@@ -1,5 +1,5 @@
 import { RemoteAssets } from './remote_assets';
-import { snapshotImages, assertScopeId, isNonNegSafeInt, readSnapshotMeta, type ScopeStorage } from './scope_storage';
+import { assertScopeId, isNonNegSafeInt, readSnapshotMeta, type ScopeStorage } from './scope_storage';
 
 export interface ScopeInfo {
   schema: number;
@@ -9,6 +9,7 @@ export interface ScopeInfo {
 }
 
 export interface RemoteScopeHost {
+  imageHashes(text: string): Promise<string[]>;
   info(): Promise<ScopeInfo>;
   exportText(): Promise<{ name: string; text: string }>;
   importText(text: string, name: string): Promise<void>;
@@ -26,32 +27,40 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
     return fetch(path, { ...init, headers, redirect: 'error', mode: 'same-origin', cache: 'no-store' });
   };
   const assets = new RemoteAssets(storage, request);
+  const matches = async (id: string, text: string) => {
+    const existing = await request(`${scopePath(id)}/snapshot`);
+    return existing.ok && await existing.text() === text;
+  };
   return {
-    assets,
+    assets, matches,
     async publish() {
       const { text } = await scopes.exportText();
       const { scope: id, version } = readSnapshotMeta(text);
       if (id === null) throw new Error('No named scope is open');
+      const hashes = await scopes.imageHashes(text);
+      // Check before creating the scope. Re-read during upload to bound memory.
+      const read = async (hash: string) => {
+        const bytes = await storage.getAsset(id, hash);
+        if (!bytes) throw new Error(`Missing image asset ${hash}`);
+        return bytes;
+      };
+      for (const hash of hashes) await read(hash);
       const response = await request(scopePath(id), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text,
       });
       if (response.status === 409) {
         await response.body?.cancel?.().catch(() => {});
-        throw new Error('Scope already exists; duplicate locally to publish a new copy');
-      }
-      if (response.status !== 201) {
+        // Only an identical snapshot may resume interrupted content-addressed PUTs.
+        if (!await matches(id, text))
+          throw new Error('Scope already exists; duplicate locally to publish a new copy');
+      } else if (response.status === 201) {
+        const receipt = await response.json();
+        if (receipt?.id !== id || receipt.version !== version) throw new Error('Unexpected upload receipt');
+      } else {
         await response.body?.cancel?.().catch(() => {});
         throw new Error(`Scope upload failed (${response.status})`);
       }
-      const receipt = await response.json();
-      if (!receipt || typeof receipt !== 'object' || receipt.id !== id || receipt.version !== version) {
-        throw new Error('Unexpected upload receipt');
-      }
-      for (const hash of snapshotImages(text)) {
-        const bytes = await storage.getAsset(id, hash);
-        if (!bytes) throw new Error(`Missing image asset ${hash}`);
-        await assets.upload(id, bytes);
-      }
+      for (const hash of hashes) await assets.upload(id, await read(hash));
       return { id, version };
     },
     async openCopy(id: string, name = `Copy of ${id}`) {
@@ -66,7 +75,7 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
       if (snapshot.scope !== id) throw new Error('Unexpected snapshot identity');
       const { schema } = await scopes.info();
       if (!isNonNegSafeInt(schema) || snapshot.schema !== schema) throw new Error('Document schema mismatch');
-      for (const hash of snapshotImages(text)) {
+      for (const hash of await scopes.imageHashes(text)) {
         if (!await assets.read(id, hash)) throw new Error(`Missing image asset ${hash}`);
       }
       await scopes.importText(text, name);

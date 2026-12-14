@@ -219,6 +219,36 @@ try {
   const resetCapture = await captureCamera(host, setup.cameraId);
   assertFullPixels(resetCapture, "reset capture");
 
+  assert.deepEqual(host.takeLogs().errors, []);
+  if (process.env.IRON_TEST_RELAY) {
+    // Interrupt the first asset PUT after the relay has accepted the document.
+    const room = await host.eval(`
+      const remote = __iron.scopes.remote();
+      const send = window.fetch;
+      try {
+        window.fetch = (path, init) => String(path).includes('/assets/') && init?.method === 'PUT'
+          ? Promise.resolve(new Response(null, { status: 503 })) : send(path, init);
+        await remote.publish();
+        throw Error("expected an interrupted upload");
+      } catch (e) {
+        if (!String(e).includes("asset upload failed")) throw e;
+      } finally { window.fetch = send; }
+      return await remote.publish();
+    `) as { id: string };
+    const fresh = await PageHost.launch();
+    try {
+      await fresh.page.route('**/pair', route => route.fulfill({ status: 200, json: {} }));
+      await fresh.goto(URL, "window.__iron?.code");
+      await fresh.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
+      await fresh.eval(`return await __iron.scopes.remote().openCopy("${room.id}")`);
+      assert.equal((await readPlane(fresh, planeId))?.png, originalPng);
+      assertFullPixels(await captureCamera(fresh, setup.cameraId), "remote copy");
+      assert.deepEqual(fresh.takeLogs().errors, []);
+      assert.deepEqual(host.takeLogs().errors, ["Failed to load resource: the server responded with a status of 409 (Conflict)"]);
+      console.log("PASS: interrupted image publication resumes and renders in a fresh browser");
+    } finally { await fresh.close(); }
+  }
+
   const { errors } = host.takeLogs();
   assert.equal(errors.length, 0, `console/page errors: ${JSON.stringify(errors)}`);
   console.log(

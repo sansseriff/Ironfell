@@ -218,7 +218,9 @@
               {#if doc.scope.notice}
                 <p class="notice">{doc.scope.notice}</p>
               {/if}
-              {#if doc.scope.readOnly && !room}
+              {#if room === "cached" && current}
+                <Button variant="primary" class="take-over" disabled={busy} onclick={() => act(() => doc.scopes!.open(current!.id))}>Reconnect</Button>
+              {:else if doc.scope.readOnly && !room}
                 <Button variant="primary" class="take-over" disabled={busy} onclick={() => act(() => doc.scopes!.takeOver())}>Open here instead</Button>
               {/if}
               <div class="actions">

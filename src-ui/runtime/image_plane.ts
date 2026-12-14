@@ -105,7 +105,7 @@ export class ImageAssetLoader {
   sync(): Promise<void> {
     if (this.scanning) return this.scanning;
     const token = this.captureToken();
-    const run = this.host.command<string[]>({ op: 'image_assets' }).then(async hashes => {
+    const run = this.host.command<string[]>({ op: 'image_assets', snapshot: null }).then(async hashes => {
       if (this.isCurrent(token)) await Promise.all(hashes.map(hash => this.hydrateHash(hash, token)));
     }).catch(error => {
       if (this.isCurrent(token)) console.warn('[image] could not list image assets', error);

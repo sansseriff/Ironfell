@@ -9,6 +9,7 @@ test('remote copies validate identity and schema via info() without exporting an
   const imports: string[] = [];
   let exportCalls = 0;
   const remote = remoteScopes({
+    imageHashes: async () => [],
     info: async () => ({ schema: 25, scope: id, version: 20, busy: false }),
     exportText: async () => { exportCalls++; return { name: 'local', text: snapshot() }; },
     importText: async text => { imports.push(text); },
@@ -46,6 +47,7 @@ test('publish reads structured metadata regardless of key order and sends exact 
   let currentText = docText;
   const sent: { path: string; method?: string; body: unknown }[] = [];
   const remote = remoteScopes({
+    imageHashes: async () => [],
     info: async () => ({ schema: 25, scope: id, version: 7, busy: false }),
     exportText: async () => ({ name: 'local', text: currentText }),
     importText: async () => {},
@@ -98,4 +100,30 @@ test('scopePath enforces canonical Crockford ScopeId rules matching storage and 
   for (const bad of ['', '../bad', 'valid-scope', 'scope.1', valid.toLowerCase(), `8${valid.slice(1)}`, `0I${valid.slice(2)}`, `${valid}0`]) {
     expect(() => scopePath(bad)).toThrow(RangeError);
   }
+});
+
+test('publication preflights all images and refuses a different snapshot at the same version', async () => {
+  const storage = new MemoryScopeStorage();
+  const id = newScopeId();
+  const text = JSON.stringify({ schema: 26, scope: id, version: 9 });
+  const hashes = [await storage.putAsset(id, new Uint8Array([1])), 'a'.repeat(64)];
+  const remote = remoteScopes({
+    info: async () => ({ schema: 26, scope: id, version: 9 }),
+    imageHashes: async snapshot => { expect(snapshot).toBe(text); return hashes; },
+    exportText: async () => ({ name: 'local', text }),
+    importText: async () => {},
+  }, storage);
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = (async (path: string) => {
+      calls.push(path);
+      return path.endsWith('/snapshot') ? new Response(text + ' ') : new Response(null, { status: 409 });
+    }) as typeof fetch;
+    await expect(remote.publish()).rejects.toThrow('Missing image asset');
+    expect(calls).toEqual([]);
+    hashes.pop();
+    await expect(remote.publish()).rejects.toThrow('already exists');
+    expect(calls).toEqual([scopePath(id), scopePath(id) + '/snapshot']);
+  } finally { globalThis.fetch = original; }
 });

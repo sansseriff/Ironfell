@@ -197,7 +197,7 @@ async function previewOnce(
     const applied = await engine.call('tx_apply', [JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) })]);
     if (!applied.ok) return fail(applied.errors ?? [{ message: applied.error ?? 'rejected' }], version);
     if (readAsset) {
-      for (const hash of await engine.call('image_assets', [])) {
+      for (const hash of await engine.call('image_assets', [null])) {
         const bytes = await bounded(readAsset(hash));
         if (!bytes) throw new Error(`Missing image asset ${hash}`);
         await engine.call('image_asset', [hash, encodeBase64(bytes)]);

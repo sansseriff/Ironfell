@@ -110,13 +110,6 @@ export function newScopeId(now = Date.now()): string {
   return out;
 }
 
-/** Only constant mesh image slots are external PNG references. Never rewrite the snapshot. */
-export function snapshotImages(text: string): string[] {
-  const meshes: Record<string, { image?: unknown }> = JSON.parse(text).facets?.mesh ?? {};
-  return [...new Set(Object.values(meshes).flatMap(({ image }) =>
-    typeof image === 'string' && ASSET_HASH_RE.test(image) ? [image] : []))];
-}
-
 export function snapshotVersion(snapshot: string): number {
   const version = JSON.parse(snapshot)?.version;
   if (!isNonNegSafeInt(version)) throw new Error('snapshot has no safe integer version');

@@ -201,7 +201,7 @@ Following the typed protocol (new call: an `engine_api` function, a dispatch arm
 
 | Call | Does |
 |---|---|
-| `scope_open(id, name, snapshot, log[])` | load and replay; set the scope id; replaces `document_load` for scopes |
+| `scope_open(id, snapshot, log[], read_only)` | load and replay; set the scope id; replaces `document_load` for scopes |
 | `scope_import(text, id, name)` | load any readable schema as a new scope |
 | `document_save` | unchanged, now writes schema 9 |
 | a committed-transactions event | the host's feed for appends: the serialised transactions since the last event, with their versions |
@@ -296,7 +296,7 @@ scope; schema 9 writes `"scope"` second in the header, and a file without one lo
 none. `Store::set_scope` (not an op: no version bump, no history), `Store::clear_history`,
 and `Store::log_since(version)`, which returns the logged transactions after `version`
 or `None` when the horizon has dropped some. Engine calls (`engine_api.rs`):
-`scope_open(id, snapshot, log)` loads, replays each line newer than the snapshot with
+`scope_open(id, snapshot, log, read_only)` loads, replays each line newer than the snapshot with
 `Store::replay` (no solving), stops at the first that fails or does not follow on,
 clears history, names the scope and queues the store; `scope_assign(id)` names what is
 open (or the load waiting to install); `scope_log(since)` is the feed. `PendingLoad`
@@ -326,7 +326,7 @@ Wired in `document_client.svelte.ts`; `__iron.scope()`, `__iron.flush()`,
    snapshot strings crossing `postMessage` ever cost too much.
 3. **The feed is pulled, not pushed** (§5): `scope_log(since)` on each `stateChanged`,
    batched, instead of a committed-transactions event. `scope_info` is folded into it
-   (scope, version, count). `scope_import` is `scope_open(fresh id, text, [])`.
+   (scope, version, count). `scope_import` is `scope_open(fresh id, text, [], false)`.
 4. **Opening a `.json` makes a new scope** (D4). A plain `document_load`
    (`__iron.load`, as the smoke and tests use) replaces the open scope's contents: the
    controller sees the scope change in the feed, names the new document with the open
@@ -501,9 +501,12 @@ storage and previews parse metadata without reserializing the original snapshot.
 
 `await remote.assets.upload(id, bytes)` returns a SHA-256 digest. `read(id, hash)` on
 the same assets object reads verified bytes from OPFS or fetches and verifies them on
-demand (32 MiB per asset). Opening a copy fetches image hashes found in the
-serialized mesh fields under the original scope and copies their bytes into the
-new local scope. This scan misses computed references and can include tombstones.
+demand (32 MiB per asset). The editor evaluates the transferred snapshot in an isolated document.
+Rendering, publication and open copies use the same live image dependencies.
+Copies fetch verified bytes under the original scope before local adoption.
+Publication checks local bytes before creating the scope. A retry after a
+conflict can repeat asset PUTs only for a byte-identical server snapshot.
+The relay can still expose the document while those uploads are pending.
 [Phase 2](../integration-recovery.md) owns reachability and resumable publication.
 
 `iron_sync` defines the shared wire messages and tracks a connection's ordered outcomes.
@@ -612,7 +615,9 @@ version. A concurrent local edit cancels the switch. Opening a cached
 remote scope reconnects automatically, including on reload. The scope has
 its own normal Web Lock, workspace, chats, log and snapshot. A reconnect
 replaces the cache because the server may start at a lower local version.
-If a cold reconnect fails, the cached copy opens read-only for recovery.
+The engine freezes cached documents before installation. If a cold reconnect
+fails, Reconnect reuses the held lock. Only a competing tab offers takeover.
+Joining by ID cannot silently replace a divergent local document.
 
 The engine owns sequencing, rebases, recovery, peer state and follow.
 Browser code owns the socket and OPFS. It wakes on incoming frames,

@@ -30,6 +30,7 @@ class FakeEngine implements ScopeEngine {
   }
   async call(fn: string, args: any[]): Promise<any> {
     switch (fn) {
+      case 'image_assets': return [];
       case 'scope_info': return { schema: 16, scope: this.scope, version: this.version, busy: false };
       case 'scope_open': {
         const [id, snapshot, log] = args as [string, string, string[]];
@@ -130,7 +131,9 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     for (const [key, value] of Object.entries({ WebSocket: Socket, location: new URL('https://example.test'), fetch: async () => new Response('{}') })) {
       Object.defineProperty(globalThis, key, { configurable: true, value });
     }
-    await scopes.remote().join(local);
+    await assert.rejects(scopes.remote().join(local), /replace a local document/);
+    assert.equal(await storage.readRoom(local), null);
+    await scopes.remote().join(local, engine.version);
     scopes.changed(seen);
     await scopes.exportText();
     assert.equal(exchanges.length, 0);

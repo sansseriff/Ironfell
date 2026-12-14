@@ -49,7 +49,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/code-bench/presence-smoke.ts` (same room setup) | ~7 s; expect `PASS: 1x/2x room cursors, selection, follow, Escape and departure without document or undo changes` |
 | `bun .claude/skills/run-iron/code-bench/room-smoke.ts` (disposable sync server, Vite on 5197; scopes §10.6) | ~4 s; expect `PASS: bidirectional sync, concurrent writes, snapshot agreement, remote-safe undo, lost ack and offline reconnect exactly once, local recovery, delayed join guard` |
 | `bun .claude/skills/run-iron/code-bench/room-recovery-smoke.ts` (same setup) | ~10 s. Expect one reconnect and one push for each malformed or gap frame, then journal refusal stops writes. |
-| `bun .claude/skills/run-iron/code-bench/room-reload-smoke.ts` (same setup) | ~5–10 s including a fresh browser opening the scope URL. Expect `PASS: unsent room create survives browser reload and rejoins exactly once` |
+| `bun .claude/skills/run-iron/code-bench/room-reload-smoke.ts` (same setup) | ~10–15 s including cached edit refusal, reconnect and a fresh browser opening the scope URL. Expect `PASS: unsent room create survives browser reload and rejoins exactly once` |
 | `BACKENDS=webgl2 build.sh`, warm, after a source change | ~45 s (cargo ~25 s) |
 | ⏱ `build.sh` (both backends), warm | ~1–1.5 min (1m 04s, 2026-11-04; ~55 s after a `web_ffi.rs` edit, 2026-11-06) |
 | ⏱ `build.sh` after a dependency or feature change | ~3.5 min |
@@ -100,7 +100,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `cargo test -p iron_document --target aarch64-apple-darwin`, cold isolated document-test cache | ~15 s (14.42 s, 2026-11-03) |
 | `agent-vision.ts`, one browser backend/runtime/DPR | ~3–5 s warm; 29.5 s with a cold worktree GPU capture (2026-11-10) |
 | `image-usability-check.ts`, one DPR (pill hover, SVG and HEIC attachments) | ~5–12 s (2026-11-10) |
-| `bun code-bench/image-plane-smoke.ts` (Vite 5196, WebGL2) | ~5–10 s; expect `PASS: image plane import, capture, crop, undo, redo, reload, reset`, red and blue → blue only → both on reset |
+| `bun code-bench/image-plane-smoke.ts` (Vite 5196, WebGL2) | ~5–10 s; expect `PASS: image plane import, capture, crop, undo, redo, reload, reset`, red and blue → blue only → both on reset. With a local relay and `IRON_TEST_RELAY=1` (~10–15 s), also expect `PASS: interrupted image publication resumes and renders in a fresh browser` |
 | `transform-controls.ts`, each DPR, warm | ~10–15 s (2026-11-13): pivot creation/relocation, tag and rotation drags, snapping, undo/refusals and scaled controls |
 | `multi-properties.ts`, each DPR, warm | ~5 s (4.48 s, 2026-11-11; selection-wide edits, paint picker, mixed values and undo) |
 | `frontend-refresh.ts`, each DPR, warm | ~5 s (2026-11-13; settings, theme, default panel headers and recovery) |

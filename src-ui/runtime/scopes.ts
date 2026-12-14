@@ -10,7 +10,7 @@
  * (no runes) so it runs under `bun test`; the document client mirrors its
  * state into reactive fields through `onChange`.
  */
-import { newScopeId, snapshotImages, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
+import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
 import { remoteScopes } from './remote_scopes';
 import { LiveRoom, ScopeDownloadError } from './live_room';
 
@@ -43,7 +43,7 @@ export function webLocks(): ScopeLocks | null {
 }
 
 export interface ScopeState {
-  room?: 'live' | 'sending' | 'offline' | 'recovering' | 'stopped';
+  room?: 'cached' | 'live' | 'sending' | 'offline' | 'recovering' | 'stopped';
   current: ScopeMeta | null;
   readOnly: boolean;
   notice: string;
@@ -86,6 +86,8 @@ export class Scopes {
   sendPresence(frame: string) { this.room?.sendPresence(frame); }
   info() { return this.engine.call('scope_info', []); }
 
+  imageHashes(text: string): Promise<string[]> { return this.engine.call('image_assets', [text]); }
+
   private token?: string;
 
   remote(token?: string) {
@@ -120,6 +122,10 @@ export class Scopes {
         throw new Error('The document changed during publication. The local edits are intact. Duplicate to share the revised version.');
       if (busy) throw new Error('Finish the current gesture before switching scopes');
       const stored = await this.storage.read(id);
+      if (stored && !stored.meta.remote && publishedVersion === undefined) {
+        if (!same || !await this.remote(token).matches(id, await this.engine.save()))
+          throw new Error('Joining would replace a local document. Duplicate it before joining.');
+      }
       const now = Date.now();
       const meta: ScopeMeta = { ...(stored?.meta ?? { id, name: id, created: now }), modified: now, remote: true };
       const room = new LiveRoom(this.engine, this.storage, work => this.serial(work), notice => {
@@ -164,7 +170,7 @@ export class Scopes {
   }
 
   state(): ScopeState {
-    return { current: this.current && { ...this.current }, readOnly: this.readOnly, notice: this.notice, storage: this.storage.kind, ...(this.room && { room: this.room.status }) };
+    return { current: this.current && { ...this.current }, readOnly: this.readOnly, notice: this.notice, storage: this.storage.kind, room: this.room?.status ?? (this.readOnly && this.release && this.current?.remote ? 'cached' : undefined) };
   }
   private emit() { this.onChange(this.state()); }
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -302,7 +308,13 @@ export class Scopes {
   /** Switch to a stored scope: the open one is written and compacted first. */
   open(id: string): Promise<void> {
     return this.serial(async () => {
-      if (this.current?.id === id && !this.current.remote) return;
+      if (this.current?.id === id) {
+        if (!this.current.remote) return;
+        if (this.state().room === 'cached') {
+          await this.join(id, this.token);
+          return;
+        }
+      }
       const stored = await this.storage.read(id);
       if (!stored) throw new Error(`no scope ${id}`);
       await this.leave();
@@ -399,7 +411,7 @@ export class Scopes {
    *  reopen it from storage, which has that tab's last writes. */
   takeOver(): Promise<void> {
     return this.serial(async () => {
-      if (!this.current || !this.readOnly || !this.locks) return;
+      if (!this.current || !this.readOnly || this.release || !this.locks) return;
       const release = await this.locks.acquire(this.lockName(this.current.id), () => this.lost(), true);
       if (!release) return;
       const stored = await this.storage.read(this.current.id);
@@ -415,7 +427,7 @@ export class Scopes {
     const id = stored.meta.id;
     if (!locked) this.release = (await this.locks?.acquire(this.lockName(id), () => this.lost())) ?? null;
     this.readOnly = !!this.locks && !this.release;
-    const r = await this.engine.call('scope_open', [id, stored.snapshot, stored.log]);
+    const r = await this.engine.call('scope_open', [id, stored.snapshot, stored.log, this.readOnly || !!stored.meta.remote]);
     this.current = stored.meta;
     this.persisted = r.version;
     this.logCount = r.replayed;
@@ -431,14 +443,14 @@ export class Scopes {
       }
     }
     if (!this.readOnly) await this.storage.setLast(id);
+    if (stored.meta.remote) this.readOnly = true;
     this.emit();
     if (stored.meta.remote && this.release) {
       await this.installed();
       try { await this.join(id, this.token); return; }
       catch (error) {
         if (this.room) throw error;
-        this.readOnly = true;
-        this.notice = 'Showing the cached copy. Reopen to reconnect or duplicate to edit locally.';
+        this.notice = 'Showing the cached copy. Reconnect or duplicate to edit locally.';
         this.emit();
       }
     }
@@ -459,7 +471,7 @@ export class Scopes {
     const meta: ScopeMeta = { id, name, created: now, modified: now };
     const source = duplicating ? this.current?.id : JSON.parse(text).scope;
     if (source) {
-      for (const hash of snapshotImages(text)) {
+      for (const hash of await this.imageHashes(text)) {
         const bytes = duplicating ? await this.getAsset(hash) : await this.storage.getAsset(source, hash);
         if (!bytes) throw new Error(`Missing image asset ${hash}`);
         await this.storage.putAsset(id, bytes);
@@ -468,7 +480,7 @@ export class Scopes {
     const rescue = duplicating && !!this.room;
     if (rescue) await this.storage.create(meta, text, snapshotVersion(text));
     await this.leave(duplicating);
-    const r = await this.engine.call('scope_open', [id, text, []]);
+    const r = await this.engine.call('scope_open', [id, text, [], false]);
     if (!rescue) await this.storage.create(meta, text, r.version);
     await this.storage.setLast(id);
     this.release = (await this.locks?.acquire(this.lockName(id), () => this.lost())) ?? null;
@@ -649,9 +661,7 @@ export class ScopeLibrary {
     const now = Date.now();
     // An unopened scope may have added images since its snapshot. Copy the
     // asset bucket with the log rather than interpreting transactions here.
-    const hashes = new Set(snapshotImages(stored.snapshot));
-    if (stored.log.length) for (const hash of await this.storage.assetHashes(id)) hashes.add(hash);
-    for (const hash of hashes) {
+    for (const hash of await this.storage.assetHashes(id)) {
       const bytes = await this.storage.getAsset(id, hash);
       if (!bytes) throw new Error(`Missing image asset ${hash}`);
       await this.storage.putAsset(copy, bytes);

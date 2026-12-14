@@ -76,13 +76,14 @@ export class SessionAdapter {
       console.warn('SessionAdapter: canvas already attached');
       return;
     }
-    this.bridge = new AdapterBridge(this.mode, canvas);
+    try { this.bridge = new AdapterBridge(this.mode, canvas); }
+    catch (error) { this.handleBridgeMessage({ ty: 'runtimeError', error: String(error) }); return; }
     this.backendName = backend;
     this.bridge.setHandler((data: any) => this.handleBridgeMessage(data));
     this.pendingInit = { canvas, dpr: pixelRatio() };
     if (import.meta.env.MODE !== 'native' && this.mode !== 'native') {
       const bridge = this.bridge;
-      void import('./wasm_loader').then(({ WasmLoader }) => { if (!this.disposed) return new WasmLoader().sendToAdapter(bridge, backend); }).catch(e => { if (!this.disposed) { this.messageHandler?.({ty:'runtimeError', error:String(e), sessionId:this.id}); } });
+      void import('./wasm_loader').then(({ WasmLoader }) => { if (!this.disposed) return new WasmLoader().sendToAdapter(bridge, backend); }).catch(e => { this.handleBridgeMessage({ ty: 'runtimeError', error: String(e) }); });
     }
   }
 
@@ -221,11 +222,12 @@ export class SessionAdapter {
         this.bridge.post({ ty: 'init', canvas: offscreen, devicePixelRatio: dpr, tick, tickBusy, hold, halfRate }, [offscreen as any]);
         return;
       } catch (e: any) {
-        console.error('Offscreen transfer failed, falling back to direct canvas:', e);
+        this.handleBridgeMessage({ ty: 'runtimeError', error: 'Offscreen transfer failed: ' + String(e) });
+        return;
       }
     }
     // The engine draws on the page itself: there is no worker frame to time.
-    frameMode.set('off', this.mode === 'worker' ? 'the canvas could not move to the worker' : 'the main-thread runtime (Settings → Runtime: worker for frame modes)');
+    frameMode.set('off', 'the main-thread runtime (Settings → Runtime: worker for frame modes)');
     this.bridge.post({ ty: 'init', canvas, devicePixelRatio: dpr });
   }
 }

@@ -68,3 +68,25 @@ test('a reset replaces the code worker, busy or idle', async () => {
     (globalThis as { Worker?: unknown }).Worker = original;
   }
 });
+
+test('worker startup failure completes each queued model once without a restart loop', () => {
+  const original = globalThis.Worker;
+  const workers: any[] = [];
+  globalThis.Worker = class {
+    constructor() { workers.push(this); }
+    terminate() {}
+    postMessage() {}
+  } as any;
+  const answers: unknown[] = [];
+  const loader = new ModelLoader((node, seq, ok) => answers.push([node, seq, ok]));
+  try {
+    loader.request([code('#1', 1), code('#2', 2)]);
+    const failed = workers[0].onerror;
+    failed({ preventDefault() {}, message: 'startup failed' });
+    failed({ preventDefault() {}, message: 'stale' });
+    assert.equal(workers.length, 1);
+    assert.deepEqual(answers, [['#1', 1, false], ['#2', 2, false]]);
+    loader.request([code('#1', 3)]);
+    assert.equal(workers.length, 2);
+  } finally { loader.dispose(); globalThis.Worker = original; }
+});

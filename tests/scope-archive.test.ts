@@ -12,8 +12,12 @@ test('a portable copy transfers only declared images and preserves exact documen
   const read = (key: string) => source.getAsset(id, key);
   expect(await packScopeFile(text, [], read)).toBe(text);
   const file = await packScopeFile(text, [hash], read);
+  let scope: unknown;
   const editor = new Scopes({
-    async call(fn) { return fn === 'image_assets' ? [hash] : { version: 2 }; },
+    async call(fn, args) {
+      if (fn === 'scope_open') scope = args[0];
+      return fn === 'image_assets' ? [hash] : { version: 2, scope, frozen: false };
+    },
     async save() { return text; },
   }, dest, null);
   await expect(editor.importFile(text, 'missing')).rejects.toThrow('Missing image');

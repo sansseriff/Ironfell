@@ -73,3 +73,42 @@ test('whole-document readers watch authored changes without mirroring every node
   assert.equal(reads, before + 2);
   queries.dispose();
 });
+
+test('idle workspace and narrative panels do not observe or reread every animated node', async () => {
+  let reads = 0, all = false;
+  const queries = new QuerySubscriptions(async () => { reads++; return '{}'; }, interest => { all = interest.all; });
+  queries.subscribe({ op: 'workspace_strip' }, () => {});
+  queries.subscribe({ op: 'narrative_list' }, () => {});
+  queries.start();
+  await tick();
+  assert.equal(all, false);
+  queries.invalidate(change([], { reset: true }));
+  await tick();
+  const baseline = reads;
+  for (let i = 0; i < 10; i++) {
+    queries.invalidate(change(['#animated'], { resolvedVersion: i + 2 }));
+    await tick();
+  }
+  assert.equal(reads, baseline);
+  queries.invalidate(change([], { version: 2 }));
+  await tick();
+  assert.equal(reads, baseline + 2);
+  queries.dispose();
+});
+
+test('a new subscriber cannot consume the previous document at the same version', async () => {
+  let source = 'first';
+  const queries = new QuerySubscriptions(async () => JSON.stringify(source));
+  const command = { op: 'inspect', node: '#1' } as const;
+  queries.start();
+  queries.subscribe(command, () => {});
+  await tick();
+  source = 'second';
+  queries.invalidate(change([], { reset: true }));
+  const answers: unknown[] = [];
+  queries.subscribe(command, value => answers.push(value));
+  assert.deepEqual(answers, []);
+  await tick();
+  assert.deepEqual(answers, ['second']);
+  queries.dispose();
+});

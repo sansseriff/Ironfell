@@ -207,6 +207,7 @@ export class PanelManager {
     session.onMessage((data) => { if (this.session === session) this.handleSessionMessage(data); });
     this.docClient.init(data => session.post(data), session.id);
     session.attachCanvas(this.canvas!, this.backend);
+    if (this.session !== session) return;
     session.resizeCanvas(...this.canvasPhysicalSize(), pixelRatio());
     this.syncAllPanels();
 
@@ -301,7 +302,7 @@ export class PanelManager {
         this.docClient.textEdit = { active: !!data.active, node: data.node ?? '', anchor: data.anchor ?? 0, focus: data.focus ?? 0 };
         break;
       case 'fontsLoaded':
-        this.docClient.fontsLoaded(data.families ?? []);
+        this.docClient.fontsLoaded(data.families ?? [], data.pending);
         break;
       case 'probeStats':
         (window as any).__lastProbeStats = data.stats;

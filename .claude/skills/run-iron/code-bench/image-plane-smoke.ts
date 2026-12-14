@@ -309,8 +309,8 @@ try {
   const verifyCopy = async (target: PageHost) => {
     const manifest = await target.eval(`return __iron.call('image_assets', [await __iron.save()])`);
     assert.deepEqual(manifest, [day, night].sort());
-    await waitFor(target, async () => target.eval(`return (await __iron.call('settled', [['${toggle.model}']])).done`), 'model publication');
-    await waitFor(target, async () => (await target.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`) as string[]).includes(day), 'day model answer');
+    assertFullPixels(await captureCamera(target, "ImagePlaneSmoke"), "model-backed copy by name");
+    assert.deepEqual(await target.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`), [day]);
     assert.equal((await readPlane(target, planeId))?.png, originalPng);
   };
   const switchImage = async (target: PageHost) => {
@@ -336,7 +336,6 @@ try {
     await offline.page.locator('input[accept=".json,application/json"]').setInputFiles(path);
     await offline.page.waitForFunction('window.__iron.scope().current.id !== ' + JSON.stringify(before), null, { timeout: 8000 });
     await verifyCopy(offline);
-    assertFullPixels(await captureCamera(offline, setup.cameraId), "portable copy");
     await switchImage(offline);
     console.log("PASS: delayed model selects the inactive asset in a clean profile");
     assert.deepEqual(offline.takeLogs().errors, []);
@@ -367,7 +366,6 @@ try {
       await fresh.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
       await fresh.eval(`return await __iron.scopes.remote().openCopy("${room.id}")`);
       await verifyCopy(fresh);
-      assertFullPixels(await captureCamera(fresh, setup.cameraId), "remote copy");
       await switchImage(fresh);
       assert.deepEqual(fresh.takeLogs().errors, []);
       assert.deepEqual(host.takeLogs().errors, ["Failed to load resource: the server responded with a status of 404 (Not Found)", "Failed to load resource: the server responded with a status of 409 (Conflict)"]);

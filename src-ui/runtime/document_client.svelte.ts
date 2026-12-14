@@ -45,6 +45,7 @@
  * demo opens unsaved, as before scopes.
  */
 import { QuerySubscriptions } from './query_subscriptions';
+import { CaptureFonts } from './capture_fonts';
 import { PendingRequests } from './pending_requests';
 import type { ClientRequest, RequestPayload, UiRequest, UiEvent } from './protocol';
 import { lastCopied } from './clipboard';
@@ -61,7 +62,7 @@ import { MODEL_ASK_TIMEOUT_MS, STOPPED, type AgentEvent, type AskLive } from '..
 import { discoverLocalAgent } from '../model/local-pairing';
 import { discoverNativeAgent } from '../model/native-pairing';
 import type { ConversationOptions } from '../model/conversation';
-import { makeCodeTools } from '../model/code-tools';
+import { makeCodeTools, waitForModels } from '../model/code-tools';
 import { ImageAssetLoader } from './image_plane';
 
 /** Whether this page keeps its document (scopes.md D11). */
@@ -92,6 +93,17 @@ const AGENT_CHOICE_KEY = 'iron.agent.v1';
 
 export class DocumentClient {
   view = $state('');
+  private documentLife = new AbortController();
+  private revision = new AbortController();
+  private captureFonts = new CaptureFonts();
+  private invalidateRevision(replaced = false) {
+    if (replaced) {
+      this.documentLife.abort();
+      this.documentLife = new AbortController();
+    }
+    this.revision.abort(new Error('document changed during request'));
+    this.revision = new AbortController();
+  }
   version = $state(0);
   fidelity: Fidelity = $state('full');
   depth: number | null = $state(null);
@@ -293,6 +305,7 @@ export class DocumentClient {
       // The agent's code mode (plans/specs/code-model-experiment.md §2.5):
       // index, run, capture, humanDelta, mark.
       code: makeCodeTools({
+        documentSignal: () => this.documentLife.signal,
         view,
         call: (fn, args) => this.call(fn, args),
         subscribe: (command, value) => this.subscribe(command, value),
@@ -538,14 +551,24 @@ export class DocumentClient {
   }
 
   async capturePicture(source: string, signal?: AbortSignal, options?: import('../model/capture-frame').CaptureOptions) {
+    const life = this.documentLife.signal;
+    const deadline = AbortSignal.any([this.revision.signal, AbortSignal.timeout(15000), ...(signal ? [signal] : [])]);
     const { capturePicture } = await import('../model/api');
-    if (source.startsWith('#')) {
-      const hashes = await this.command<string[]>({ op: 'image_demand', source });
-      await Promise.all(hashes.map(async hash => {
-        if (!await this.imageAssets.hydrateHash(hash)) throw new Error(`Missing image asset ${hash}`);
-      }));
-    }
-    return capturePicture(command => this.request('documentCall', documentArguments(command)), source, signal, options);
+    deadline.throwIfAborted();
+    const ready = await waitForModels(this, undefined, 10000, deadline);
+    if (ready.timedOut) throw new Error('Models did not settle before capture');
+    deadline.throwIfAborted();
+    const hashes = await this.command<string[]>({ op: 'image_demand', source });
+    deadline.throwIfAborted();
+    await Promise.all(hashes.map(async hash => {
+      if (!await this.imageAssets.hydrateHash(hash)) throw new Error(`Missing image asset ${hash}`);
+    }));
+    return this.captureFonts.capture(deadline, () => capturePicture(
+      command => {
+        life.throwIfAborted(); // A ticket belongs only to the engine that issued it.
+        return this.request('documentCall', documentArguments(command));
+      }, source, deadline, options,
+    ));
   }
 
   /** `tx.preview`: the intents applied to a read-only copy of this document in a
@@ -555,8 +578,9 @@ export class DocumentClient {
   async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer>;
   async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer> {
     if (import.meta.env.MODE !== 'native' && !isNativeHost()) {
+      const revision = this.revision.signal;
       const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
-      return runPreview(() => this.save(), await chooseBackend(), request, undefined, hash => this.imageAssets.read(hash));
+      return runPreview(() => this.save(), await chooseBackend(), request, undefined, hash => this.imageAssets.read(hash), revision);
     }
     const errors = [{ message: 'preview needs the browser engine' }];
     return 'shots' in request && request.shots !== undefined
@@ -740,12 +764,14 @@ export class DocumentClient {
   private readonly scopeWaiters = new Set<() => void>();
   private async settled() {
     // Subscribe before asking so a frame finishing during the RPC cannot be lost.
+    const session = this.generation;
     const { promise, resolve } = Promise.withResolvers<void>();
     this.scopeWaiters.add(resolve);
     const timeout = setTimeout(resolve, 15000);
     try {
       if ((await this.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending) {
         await promise;
+        if (this.generation !== session) throw new Error('session disposed');
         if ((await this.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending)
           throw new Error('The engine did not install the document');
       }
@@ -823,7 +849,8 @@ export class DocumentClient {
     this.post?.({ ty: 'textToggle', what });
   }
 
-  fontsLoaded(families: string[]) {
+  fontsLoaded(families: string[], pending = 0) {
+    this.captureFonts.update(pending);
     this.loadedFonts = [...new Set([...this.loadedFonts, ...families])];
   }
 
@@ -859,6 +886,7 @@ export class DocumentClient {
         this.scopes?.ready();
         return true;
       case 'stateChanged': {
+        if (data.reset || data.version !== this.version) this.invalidateRevision(data.reset);
         if (data.reset) this.documentEpoch++;
         this.version = data.version;
         this.sessionVersion = data.sessionVersion;
@@ -874,6 +902,7 @@ export class DocumentClient {
         return true;
       }
       case 'documentChanged': {
+        if (data.version !== this.version) this.invalidateRevision();
         this.version = data.version;
         this.scopes?.changed(data.version);
         return true;
@@ -903,6 +932,10 @@ export class DocumentClient {
   }
 
   dispose() {
+    this.invalidateRevision(true);
+    for (const wake of this.scopeWaiters) wake();
+    this.scopeWaiters.clear();
+    this.captureFonts = new CaptureFonts();
     this.post = null;
     this.pending.dispose();
     this.stopCounterparts?.();

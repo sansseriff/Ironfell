@@ -15,7 +15,7 @@ enough to review and revert separately.
 
 Keep the verified changes below. The earlier exits covered individual
 workflows. Reopen their intersections in order 1A → 1B → 1C → 2A → 2B →
-3A → 3B. Resume Phase 4 after these gates. Start each increment with a
+3A → 3B. Phase 4 resumed after the delayed asset check. Start each increment with a
 reproduction, distinguish observed failures from source-review risks, and
 record the removed path and the next unmet check in the verification log.
 No implementation change is implied by this plan.
@@ -196,7 +196,7 @@ choices that have never been evaluated.
   SDK rays, pointer hits, cancel and concurrent edits at 1× and 2×.
   Prove two instances can crop one texture independently without reupload.
 
-## 4. Execution and readiness — paused after the first increment
+## 4. Execution and readiness — verification passed 2026-12-14
 
 - Derive affected models from committed leaves, including downstream readers
   of placed controls. Surface traversal limits and timeouts explicitly.
@@ -429,3 +429,32 @@ Plain model JSON (even an object shaped like an asset) decodes as data.
 Removed the test-only undeclared hash scan. Rechecking a reloaded snapshot
 cannot see live answers. The first run exposed a read before model
 publication, so Phase 4 must check readiness before capturing pixels.
+
+
+### Phase 4 · 2026-12-14 · capture and worker lifetime
+
+- Live pictures and previews wait for model publication and image bytes,
+  then accept a frame only if the font set stayed idle throughout the draw.
+  Five simulated font changes forced a sixth frame. The old fourth-frame
+  success shortcut is gone. Capture and image demand share the same Rust
+  lookup for composition names, IDs and cameras.
+- Document replacement or a newer authored revision cancels obsolete
+  pictures and previews. Chrome switched scopes with a preview worker
+  held at startup. It terminated with no attached image. A replacement
+  during model settlement returns a successful commit marked stale and
+  omits new-document observations. Reusing a version number cannot reuse
+  a previous document's query cache. Installation checks engine identity,
+  frozen state and lock ownership before resuming room edits.
+- A startup failure used to repeatedly respawn the model worker. The test
+  now sees one failure per queued model and no replacement until new work.
+  Session startup and bridge errors share disposal. Idle strip and narrative
+  subscriptions no longer request every node. Ten animation updates caused
+  zero new list reads and the next commit refreshed both lists.
+- 295 Bun tests and 76 active native engine tests passed (seven ignored).
+  UI checks had no errors and 11 warnings. Both WASM variants built.
+  WebGL2 checks covered standard smoke, previews, delayed model images,
+  named capture, inspection, visibility and takeover.
+- Limits: readiness currently considers all live models and pending fonts
+  in the engine. Font fetch failures still use the engine's fallback.
+  WebGPU compilation provides no pixel evidence. Next is Phase 5's typed
+  protocol and SDK consolidation.

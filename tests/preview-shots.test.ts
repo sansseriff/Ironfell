@@ -23,6 +23,7 @@ interface Options {
   three?: string[];
   /** Simulate pending font fetch on the first capture, then emit fontsLoaded pending: 0. */
   delayFontOnce?: boolean;
+  fontChanges?: number;
   /** Simulate a pending documentLoad settled by a scopeReady event. */
   pendingLoadOnce?: boolean;
 }
@@ -64,6 +65,7 @@ function makeWorker(o: Options = {}) {
           if (o.refuse?.includes(source)) return { ok: false, error: `no composition ${source}` };
           const ticket = this.tickets.size + 1;
           this.tickets.set(ticket, source);
+          if (o.fontChanges && o.fontChanges-- > 0) this.send({ ty: 'fontsLoaded', families: ['Inter'], pending: 0 });
           if (o.delayFontOnce && !this.fontDelayed) {
             this.fontDelayed = true;
             this.send({ ty: 'fontsLoaded', families: [], pending: 1 });
@@ -221,5 +223,32 @@ describe('tx.preview shots', () => {
     expect(r.ok).toBe(true);
     expect(calls('scope_log')).toHaveLength(1);
     expect(calls('picture')).toHaveLength(2);
+  });
+
+  test('never returns a stale fourth frame if fonts keep changing', async () => {
+    use({ fontChanges: 5 });
+    const r = await runPreview(saved(11), 'webgpu', { intents: '[]', composition: '#1' }, 2000);
+    expect(r.ok).toBe(true);
+    expect(calls('picture')).toHaveLength(6);
+  });
+
+  test('switching documents cancels active and queued previews even at the same version', async () => {
+    use({ hang: '#1' });
+    const revision = new AbortController();
+    const start = (snapshot: () => Promise<string>) => runPreview(snapshot, 'webgpu',
+      { intents: '[]', composition: '#1' }, 2000, undefined, revision.signal);
+    const first = start(saved(1));
+    let reads = 0;
+    const second = start(async () => { reads++; return saved(1)(); });
+    for (let i = 0; i < 100 && !calls('picture').length; i++) await new Promise(r => setTimeout(r, 5));
+    expect(calls('picture')).toHaveLength(1);
+    revision.abort();
+    for (const result of await Promise.all([first, second])) {
+      expect(result.ok).toBe(false);
+      expect(result.errors?.[0].message).toContain('document changed');
+    }
+    expect(reads).toBe(0);
+    expect(Fake.made).toHaveLength(1);
+    expect(Fake.made[0].terminated).toBe(true);
   });
 });

@@ -1664,8 +1664,7 @@ pub fn image_demand(app: &mut WorkerApp, source: Option<String>) -> Result<Strin
         .ok_or_else(|| "document bridge not installed".to_owned())?;
     let doc = store.tree();
     let pages = if let Some(source) = source {
-        let id = source.parse().map_err(|_| "invalid image source")?;
-        let root = composition_of(doc, id).unwrap_or(id);
+        let (root, _, _) = crate::document_bridge::capture::target(doc, &source)?;
         Some(store.pages_shown_from(root))
     } else {
         store.shown_compositions().map(|pages| pages.into_iter().flat_map(|c| store.pages_shown_from(c)).collect())
@@ -1797,6 +1796,8 @@ mod image_asset_tests {
         assert_eq!(image_demand(&mut app, None).unwrap(), "[]");
         assert_eq!(image_assets(&mut app, snapshot).unwrap(), json!([hash]).to_string());
         assert_eq!(image_demand(&mut app, Some(comp.to_string())).unwrap(), json!([hash]).to_string());
+        assert_eq!(image_demand(&mut app, Some("World".into())).unwrap(), json!([hash]).to_string());
+        assert!(image_demand(&mut app, Some("missing".into())).unwrap_err().contains("no composition"));
     }
 
     #[test]

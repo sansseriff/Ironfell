@@ -73,3 +73,23 @@ test('an immediate answer releases its subscription too', async () => {
   expect(result.timedOut).toBe(false);
   expect(stopped).toBe(1);
 });
+
+test('a replacement cancels model settlement without retrying a successful write', async () => {
+  const lifetime = new AbortController();
+  let writes = 0, stops = 0;
+  const host = {
+    documentSignal: () => lifetime.signal,
+    call: async (fn: string) => {
+      if (fn !== 'tx_apply') return { version: 1, nodes: [], total: 0 };
+      writes++;
+      return { ok: true, version: 2, aliases: {}, models: ['#7'] };
+    },
+    subscribe: () => {
+      queueMicrotask(() => lifetime.abort());
+      return () => { stops++; };
+    },
+  } as unknown as CodeHost;
+  const r = await makeCodeTools(host).run("const tx = await iron.tx(); tx.setParam('#3', 2); return await tx.commit();");
+  expect(r).toMatchObject({ ok: true, returned: { ok: true, version: 2, stale: true, codeModels: [] } });
+  expect([writes, stops]).toEqual([1, 1]);
+});

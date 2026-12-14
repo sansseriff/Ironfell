@@ -133,11 +133,13 @@ export class Scopes {
       const meta: ScopeMeta = { ...(stored?.meta ?? { id, name: id, created: now }), modified: now, remote: true };
       const room = new LiveRoom(this.engine, this.storage, work => this.serial(work), notice => {
         if (this.room !== room) return;
-        this.readOnly = room.status === 'recovering' || room.status === 'stopped';
+        // A failed exchange fences immediately. Only an installed engine
+        // can grant editing again, never a socket status transition.
+        if (!room.canCapture || room.status === 'stopped') this.readOnly = true;
         if (notice) this.notice = notice;
         this.emit();
       }, async () => {
-        await this.installed();
+        await this.confirmInstallation(id);
         // Reconciliation starts a new local version sequence, possibly below the old cache.
         const snapshot = await this.engine.save();
         const local = snapshotVersion(snapshot);
@@ -157,7 +159,7 @@ export class Scopes {
         this.room?.close();
         if (this.release !== release) this.release?.();
         this.release = release;
-        this.readOnly = false;
+        this.readOnly = true;
         this.current = meta;
         this.room = room;
         this.token = token;
@@ -497,9 +499,22 @@ export class Scopes {
     await this.opened(stored.meta, stored.workspace);
   }
 
+  private async confirmInstallation(id: string) {
+    const owner = this.release;
+    await this.installed();
+    const info = await this.info();
+    if (info.scope !== id || this.current?.id !== id || this.paused || owner !== this.release)
+      throw new Error('Document changed during installation');
+    const readOnly = info.frozen || (this.locks !== null && !owner) || this.room?.status === 'stopped';
+    if (this.readOnly !== readOnly) {
+      this.readOnly = readOnly;
+      this.emit();
+    }
+  }
+
   /** Tell the dock, once the engine holds the scope's document. */
   private async opened(meta: ScopeMeta, workspace: string | null) {
-    await this.installed();
+    await this.confirmInstallation(meta.id);
     this.workspace = workspace;
     if (this.current?.id === meta.id) this.onOpened(meta, workspace);
   }

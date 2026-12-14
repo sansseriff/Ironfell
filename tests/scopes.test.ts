@@ -33,7 +33,7 @@ class FakeEngine implements ScopeEngine {
   async call(fn: string, args: any[]): Promise<any> {
     switch (fn) {
       case 'image_assets': return [];
-      case 'scope_info': return { schema: 16, scope: this.scope, version: this.version, busy: false };
+      case 'scope_info': return { schema: 16, scope: this.scope, version: this.version, busy: false, frozen: this.frozen };
       case 'scope_freeze': this.frozen = true; return { frozen: true };
       case 'scope_open': {
         this.frozen = args[3];
@@ -205,6 +205,7 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     nextEngine.call = async (fn, args) => {
       if (fn === 'room_open') {
         assert.deepEqual([args[0].after, args[0].outbox], [saved.after, saved.outbox]);
+        nextEngine.scope = local;
         return { client: 6, version: 8, local: 9, pending: 1, after: 1, outbox: saved.outbox, pushes: ['resume'] };
       }
       if (fn === 'room_exchange') return { local: 9, pending: 0, after: 2, outbox: '[]', pushes: [] };
@@ -527,4 +528,19 @@ test('an offline cache cannot silently omit a journaled edit from any copy', asy
   await assert.rejects(library.remove(scope, before), /unconfirmed/);
   await library.remove(scope, await library.pendingDiscard(scope));
   assert.equal((await storage.list()).length, 0);
+});
+
+test('an installed engine can withhold editing even when the tab owns the lock', async () => {
+  const engine = new FakeEngine();
+  const call = engine.call.bind(engine);
+  engine.call = async (fn, args) => {
+    const reply = await call(fn, args);
+    if (fn === 'scope_open') engine.frozen = true;
+    return reply;
+  };
+  const app = new Scopes(engine, new MemoryScopeStorage(), sharedLocks()());
+  await app.create('empty');
+  assert.equal(app.state().readOnly, true);
+  await assert.rejects(app.putAsset(new Uint8Array()), /writable/);
+  await app.close();
 });

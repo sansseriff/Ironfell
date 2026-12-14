@@ -109,14 +109,8 @@ impl CaptureView {
     }
 }
 
-/// Start a picture of `source`. A 2D one frames its content unless given a
-/// `region` (`[x0, y0, x1, y1]`, composition px) or a `panel` showing it
-/// (its visible region, at the panel's window px per composition px unless
-/// that exceeds `MAX_EDGE`); `density` sets picture px per composition px.
-/// A 3D picture takes none of them.
-pub fn start(world: &mut World, source: &str, region: Option<Vec<f64>>, density: Option<f64>, panel: Option<String>) -> Result<u64, String> {
-    let store = world.resource::<DocumentStore>();
-    let doc = store.0.tree();
+/// Resolve once by the same rules for texture demand and picture creation.
+pub(crate) fn target(doc: iron_document::Tree<'_>, source: &str) -> Result<(NodeId, Option<NodeId>, bool), String> {
     let node = if source.starts_with('#') { source.parse::<NodeId>().map_err(|e| e.to_string())? } else {
         iron_document::composition::compositions(doc).into_iter()
             .find(|&id| doc.get::<iron_document::facet::Name>(id)
@@ -131,6 +125,18 @@ pub fn start(world: &mut World, source: &str, region: Option<Vec<f64>>, density:
         Some(Dims::Three) => true,
         _ => return Err("expected a 2D or 3D composition, or a camera in a 3D one".into()),
     };
+    Ok((id, camera, three))
+}
+
+/// Start a picture of `source`. A 2D one frames its content unless given a
+/// `region` (`[x0, y0, x1, y1]`, composition px) or a `panel` showing it
+/// (its visible region, at the panel's window px per composition px unless
+/// that exceeds `MAX_EDGE`); `density` sets picture px per composition px.
+/// A 3D picture takes none of them.
+pub fn start(world: &mut World, source: &str, region: Option<Vec<f64>>, density: Option<f64>, panel: Option<String>) -> Result<u64, String> {
+    let store = world.resource::<DocumentStore>();
+    let doc = store.0.tree();
+    let (id, camera, three) = target(doc, source)?;
     if three && (region.is_some() || density.is_some() || panel.is_some()) {
         return Err("region, density and panel frame 2D compositions; a 3D picture is its camera's whole view".into());
     }

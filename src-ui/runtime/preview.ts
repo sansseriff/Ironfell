@@ -15,6 +15,7 @@ import { encodeBase64 } from './image_decode';
 type AssetReader = (hash: string) => Promise<Uint8Array | null>;
 import { snapshotVersion } from './scope_storage';
 import { caughtUpRule } from '../model/code-tools';
+import { CaptureFonts } from './capture_fonts';
 import { PendingRequests } from './pending_requests';
 import { documentArguments } from './protocol.generated';
 import type { UiEvent, UiRequest } from './protocol';
@@ -131,17 +132,17 @@ let queue: Promise<unknown> = Promise.resolve();
 
 /** Run one preview after any already running; `snapshot` is read when its turn comes.
  *  Invalid requests fail immediately without queueing or reading the document. */
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewBatchAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewAnswer | PreviewBatchAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader): Promise<PreviewAnswer | PreviewBatchAnswer> {
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer>;
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewBatchAnswer>;
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer | PreviewBatchAnswer>;
+export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer | PreviewBatchAnswer> {
   const batch = isBatch(request);
   const problems = previewProblems(request);
   if (problems.length) {
     const errors = problems.map((message) => ({ message }));
     return Promise.resolve(batch ? { ok: false, shots: [], errors } : { ok: false, errors });
   }
-  const run = queue.then(() => previewOnce(snapshot, backend, request, batch, deadlineMs, readAsset));
+  const run = queue.then(() => previewOnce(snapshot, backend, request, batch, deadlineMs, readAsset, revision));
   queue = run.catch(() => {});
   return run;
 }
@@ -153,12 +154,13 @@ async function previewOnce(
   batch: boolean,
   deadlineMs?: number,
   readAsset?: AssetReader,
+  revision?: AbortSignal,
 ): Promise<PreviewAnswer | PreviewBatchAnswer> {
   const size = previewSize(request.width, request.height);
   const shots: PreviewShot[] = batch ? (request as PreviewBatchRequest).shots : [{ source: (request as PreviewRequest).composition }];
   const timeoutMs = deadlineMs ?? PREVIEW_DEADLINE_MS + (shots.length - 1) * PREVIEW_SHOT_MS;
   const controller = new AbortController();
-  const deadline = controller.signal;
+  const deadline = revision ? AbortSignal.any([controller.signal, revision]) : controller.signal;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const expired = new Promise<never>((_, reject) => deadline.addEventListener('abort', () => reject(new Error('deadline')), { once: true }));
   expired.catch(() => {});
@@ -167,7 +169,7 @@ async function previewOnce(
     if (deadline.aborted) throw new Error('deadline');
     return v;
   };
-  const say = (e: unknown) => (deadline.aborted ? `preview took longer than ${timeoutMs / 1000} s` : e instanceof Error ? e.message : String(e));
+  const say = (e: unknown) => (revision?.aborted ? 'document changed during preview' : deadline.aborted ? `preview took longer than ${timeoutMs / 1000} s` : e instanceof Error ? e.message : String(e));
   const fail = (errors: PreviewError[], version?: number): PreviewAnswer | PreviewBatchAnswer =>
     batch ? { ok: false, version, shots: [], errors } : { ok: false, version, errors };
 
@@ -175,12 +177,13 @@ async function previewOnce(
   let worker: Worker | null = null;
   let engine: PreviewEngine | null = null;
   try {
+    deadline.throwIfAborted();
     const text = await bounded(snapshot());
     version = snapshotVersion(text);
     const { prefetchWasm, forgetWasm } = await bounded(import('./wasm_loader'));
     const compiling = prefetchWasm(backend);
     const module = await bounded(compiling).catch((e) => {
-      if (deadline.aborted) forgetWasm(compiling);
+      if (controller.signal.aborted) forgetWasm(compiling);
       throw e;
     });
     worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
@@ -209,7 +212,11 @@ async function previewOnce(
     };
     const aliases: Record<string, string> = applied.aliases ?? {};
     const answers: PreviewShotAnswer[] = [];
-    for (const shot of shots) answers.push(await shoot(engine, aliases, size, say, shot, textures));
+    for (const shot of shots) {
+      answers.push(await shoot(engine, aliases, size, say, shot, textures));
+      // A deadline may leave usable shots. A document switch invalidates all of them.
+      revision?.throwIfAborted();
+    }
     return batch
       ? { ok: answers.every((a) => a.ok), version, shots: answers }
       : { ...answers[0], version };
@@ -243,18 +250,10 @@ async function shoot(
       ...(shot.region ? { region: shot.region } : {}),
       ...(shot.density !== undefined ? { density: shot.density } : {}),
     };
-    let picture;
-    for (let tries = 0; ; tries++) {
-      const seen = engine.fontEvents;
-      picture = await capturePicture(
-        (command) => engine.request({ ty: 'documentCall', ...documentArguments(command) }),
-        source,
-        engine.deadline,
-        options,
-      );
-      if (tries === 3 || (engine.fontsPending === 0 && engine.fontEvents === seen)) break;
-      await engine.waitFonts();
-    }
+    const picture = await engine.fonts.capture(engine.deadline, () => capturePicture(
+      (command) => engine.request({ ty: 'documentCall', ...documentArguments(command) }),
+      source, engine.deadline, options,
+    ));
     const { node, frame, pixels, ...image } = picture;
     const page = frame?.dims === '3d' ? null : await engine.call('spatial_query', [JSON.stringify({ in: node ?? source, report: size })]);
     const findings = page && page.ok !== false && (page.overlapCount || page.clippedCount || page.pastEdge?.length || page.largestEmpty);
@@ -271,8 +270,7 @@ class PreviewEngine {
   private pending = new PendingRequests();
   private waiters = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
   private failed: Error | null = null;
-  fontsPending = 0;
-  fontEvents = 0;
+  readonly fonts = new CaptureFonts();
 
   private readonly expire = () => this.fail(new Error('deadline'));
 
@@ -299,9 +297,7 @@ class PreviewEngine {
   private receive(data: UiEvent) {
     if (data.ty === 'runtimeError') return this.fail(new Error(data.error));
     if (data.ty === 'fontsLoaded') {
-      this.fontsPending = data.pending ?? 0;
-      this.fontEvents++;
-      if (this.fontsPending === 0) this.wake('fontsIdle');
+      this.fonts.update(data.pending ?? 0);
       return;
     }
     if ('requestId' in data && typeof data.requestId === 'number') {
@@ -316,18 +312,15 @@ class PreviewEngine {
 
   private fail(error: Error) {
     this.failed ??= error;
+    this.fonts.update(0);
     this.pending.dispose(this.failed.message);
     for (const w of this.waiters.values()) w.reject(this.failed);
     this.waiters.clear();
   }
 
-  event(key: 'workerIsReady' | 'enginePrepared' | 'scopeReady' | 'fontsIdle' | 'step'): Promise<void> {
+  event(key: 'workerIsReady' | 'enginePrepared' | 'scopeReady' | 'step'): Promise<void> {
     if (this.failed) return Promise.reject(this.failed);
     return new Promise((resolve, reject) => this.waiters.set(key, { resolve, reject }));
-  }
-
-  waitFonts(): Promise<void> {
-    return this.fontsPending === 0 ? Promise.resolve() : this.event('fontsIdle');
   }
 
   request(message: { ty: 'documentLoad'; text: string } | { ty: 'documentCall'; fn: string; args: unknown[] }): Promise<string> {

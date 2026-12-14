@@ -61,10 +61,19 @@ export class QuerySubscriptions {
     }
     for (const query of this.queries.values()) {
       const op = query.command.op;
-      const relevant = change.reset || (wholeDocument(query.command) || op === 'workspace_strip' || op === 'narrative_list' ? committed : op === 'compositions' ? change.compositions
+      const relevant = change.reset || (wholeDocument(query.command) || commitOnly(query.command) ? committed : op === 'compositions' ? change.compositions
         : change.structure || (op === 'composition_info' ? change.compositions
         : !query.dependencies.size || change.nodes.some(node => query.dependencies.has(node))));
-      if (relevant) { query.dirty = true; query.generation++; }
+      // A new subscriber must not synchronously consume the previous
+      // revision's cached answer while the replacement read is in flight.
+      if (relevant) {
+        if (change.reset || op === 'settled') {
+          query.serialized = undefined;
+          query.value = undefined;
+        }
+        query.dirty = true;
+        query.generation++;
+      }
     }
     this.schedule();
   }
@@ -81,6 +90,7 @@ export class QuerySubscriptions {
     let all = false, compositions = false;
     const nodes = new Set<string>();
     for (const query of this.queries.values()) {
+      if (commitOnly(query.command)) continue;
       if (query.command.op === 'compositions' || query.command.op === 'composition_info') compositions = true;
       else if (!query.dependencies.size) all = true;
       for (const node of query.dependencies) nodes.add(node);
@@ -140,4 +150,9 @@ function dependencies(command: DocumentCommand): Set<string> {
 
 function wholeDocument(command: DocumentCommand): boolean {
   return command.op === 'view' && JSON.parse(command.query_json).scope == null;
+}
+
+// These lists change on commit/reset. No resolved-node feed is needed.
+function commitOnly(command: DocumentCommand) {
+  return command.op === 'workspace_strip' || command.op === 'narrative_list';
 }

@@ -65,6 +65,13 @@ const WORKER_PROBE = `(() => {
       entry.alive = alive();
       this.__entry = entry;
     }
+    postMessage(...args) {
+      if (this.__entry.engine && globalThis.__holdPreview && args[0]?.ty === 'wasmData') {
+        globalThis.__holdPreview();
+        return;
+      }
+      return super.postMessage(...args);
+    }
     terminate() { this.__entry.terminated = true; return super.terminate(); }
   };
 })();`;
@@ -325,6 +332,25 @@ try {
     assert.deepEqual(s.counts, { "composition:ShotsScene": 1, "composition:ShotsPage": 1, "camera:Front": 1, "camera:Back": 1, "rect:Red": 1, "rect:Blue": 1 },
       "commit after previews did not apply exactly the tx's intents");
   });
+
+  // Hold startup in a disposable worker. A scope switch must release it
+  // without waiting for the deadline or returning the previous scope's pixels.
+  const switched = await runSdk(host, `
+    const tx = await iron.tx(), page = tx.createComposition("Interrupted", "2d");
+    const baseline = globalThis.__engineWorkersAlive();
+    const started = new Promise(resolve => globalThis.__holdPreview = resolve);
+    try {
+      const pending = tx.preview({ shots: [{ source: page }] });
+      await Promise.race([started, pending.then(() => { throw Error("preview ended before worker start"); })]);
+      await globalThis.__iron.scopes.create('empty');
+      return { result: await pending, baseline, alive: globalThis.__engineWorkersAlive() };
+    } finally { delete globalThis.__holdPreview; }
+  `);
+  assert.equal(switched.returned.result.ok, false);
+  assert.match(JSON.stringify(switched.returned.result.errors), /document changed/);
+  assert.equal(switched.returned.alive, switched.returned.baseline);
+  assert.equal(switched.images.length, 0);
+  console.log("PASS: scope switch cancels preview during worker startup");
 
   const { errors } = host.takeLogs();
   if (errors.length) failures.push(`console/page errors: ${JSON.stringify(errors)}`);

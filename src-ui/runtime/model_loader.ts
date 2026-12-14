@@ -55,6 +55,7 @@ class CodeRunner {
   private spawn(): Worker {
     if (this.worker) return this.worker;
     const w = new Worker(new URL('./code_model_worker.ts', import.meta.url), { type: 'module' });
+    this.worker = w;
     // A new buffer per worker: one stopped mid-write may hold the old one's lock.
     this.shared = canWait() ? new SharedArrayBuffer(ANSWER_BYTES) : null;
     if (this.shared) w.postMessage({ shared: this.shared });
@@ -75,9 +76,9 @@ class CodeRunner {
     w.onerror = (e) => {
       e.preventDefault();
       if (this.worker !== w) return;
-      this.restart((job) => job.node === this.running?.node ? `the code model's sandbox failed: ${e.message}` : null);
+      const running = this.running?.node;
+      this.restart(job => !running || job.node === running ? `the code model's sandbox failed: ${e.message}` : null);
     };
-    this.worker = w;
     return w;
   }
 
@@ -174,7 +175,14 @@ class CodeRunner {
     const id = ++this.next;
     for (const j of jobs) this.newest.set(j.node, id);
     this.batches.set(id, [...jobs]);
-    this.spawn().postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
+    try {
+      this.spawn().postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
+    } catch (error) {
+      // Do not re-enter the engine during its query callback or answer a replaced batch.
+      queueMicrotask(() => {
+        if (this.batches.has(id)) this.restart(() => String(error));
+      });
+    }
   }
 
   /** The document was replaced: forget every batch and replace the worker,

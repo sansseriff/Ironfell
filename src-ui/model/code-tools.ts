@@ -23,6 +23,8 @@ import type { PreviewAnswer, PreviewRequest, PreviewBatchRequest, PreviewBatchAn
 
 type ViewOptions = { depth?: number; fidelity?: 'summary' | 'skeleton' | 'full'; expand?: string[]; connections?: string[] };
 export interface CodeHost {
+  /** Changes on document replacement, including another scope at the same version. */
+  documentSignal?(): AbortSignal;
   view(query: ViewOptions & { scope: string | null; fidelity: 'summary' | 'skeleton' | 'full'; omit_defaults: boolean }): Promise<string>;
   /** A document RPC by name, answering JSON. */
   call(fn: string, args: unknown[]): Promise<any>;
@@ -318,16 +320,21 @@ export function caughtUpRule() {
 
 /** The write has already succeeded. A deadline must neither imply readiness
  *  nor invite a retry of the transaction. Keep the last observed busy models. */
-export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: string[], timeoutMs = 10_000) {
-  if (!nodes.length) return { codeModels: [], timedOut: false };
+export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: string[] | undefined, timeoutMs = 10_000, signal?: AbortSignal) {
+  // No commit targets means no work. Capture requests all live models.
+  if (nodes?.length === 0) return { codeModels: [], timedOut: false };
   const caughtUp = caughtUpRule();
+  let abort: (() => void) | undefined;
   let codeModels: Settled['models'] = [];
   let stop: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const timedOut = await new Promise<boolean>((resolve) => {
+    const timedOut = await new Promise<boolean>((resolve, reject) => {
+      signal?.throwIfAborted();
+      abort = () => reject(signal?.reason);
+      signal?.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => resolve(true), timeoutMs);
-      stop = host.subscribe({ op: 'settled', nodes }, (r) => {
+      stop = host.subscribe({ op: 'settled', nodes: nodes ?? [] }, (r) => {
         if (!Array.isArray(r?.models)) return;
         codeModels = r.models;
         if (caughtUp(r)) resolve(false);
@@ -335,6 +342,7 @@ export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: st
     });
     return { codeModels, timedOut };
   } finally {
+    if (abort) signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
     stop?.();
   }
@@ -999,15 +1007,26 @@ export function makeCodeTools(host: CodeHost) {
     }
     async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };
+      const document = host.documentSignal?.();
       const r = await host.call('tx_apply', [json({ label, intents: this.intents, expectVersion })]);
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
       this.intents = [];
       this.calls = [];
-      const readiness = await waitForModels(host, r.models);
-      const layout = await layoutReport();
-      return { ok: true, version: r.version, ...readiness, ...(layout ? { layout } : {}) };
+      // The write succeeded. Discard observations of a later revision without
+      // telling the caller to retry an already committed transaction.
+      const stale = { ok: true, version: r.version, stale: true, codeModels: [], timedOut: false };
+      try {
+        const readiness = await waitForModels(host, r.models, 10000, document);
+        if (document?.aborted) return stale;
+        const layout = await layoutReport();
+        if (document && (await version() !== r.version || document.aborted)) return stale;
+        return { ok: true, version: r.version, ...readiness, ...(layout ? { layout } : {}) };
+      } catch (error) {
+        if (document?.aborted) return stale;
+        throw error;
+      }
     }
   }
 

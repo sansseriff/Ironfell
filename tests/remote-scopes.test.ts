@@ -124,6 +124,6 @@ test('publication preflights all images and refuses a different snapshot at the 
     expect(calls).toEqual([]);
     hashes.pop();
     await expect(remote.publish()).rejects.toThrow('already exists');
-    expect(calls).toEqual([scopePath(id), scopePath(id) + '/snapshot']);
+    expect(calls).toEqual([scopePath(id) + '/assets/' + hashes[0], scopePath(id) + '/snapshot']);
   } finally { globalThis.fetch = original; }
 });

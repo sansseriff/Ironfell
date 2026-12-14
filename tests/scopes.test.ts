@@ -449,7 +449,7 @@ test('the app opens the scope its URL names, a new one, or says the scope is mis
   assert.equal(fourth.state().current, null);
 });
 
-test('the scopes page lists, renames, duplicates, imports, exports and deletes without an engine', async () => {
+test('the library manages storage and the editor duplicates after replay', async () => {
   const storage = new MemoryScopeStorage();
   const locks = sharedLocks();
   const engine = new FakeEngine();
@@ -463,25 +463,20 @@ test('the scopes page lists, renames, duplicates, imports, exports and deletes w
   assert.deepEqual((await library.list()).map(m => m.name), ['Demo']);
   assert.equal(await library.busy(a), true, 'the app holds it');
   await assert.rejects(library.remove(a), /another tab/);
-  assert.equal(await library.exportText(a), null, 'its log needs the engine to replay');
-
-  const bytes = new Uint8Array([4, 7, 9]);
-  const hash = await storage.putAsset(a, bytes);
-  const copy = await library.duplicate(a);
-  assert.deepEqual(await storage.getAsset(copy, hash), bytes, 'assets added after the snapshot follow the log');
-  const stored = await storage.read(copy);
-  assert.equal(stored!.meta.name, 'Demo copy');
-  assert.equal(stored!.log.length, 2, 'the log came along');
   const next = new FakeEngine();
-  const reopened = new Scopes(next, storage, null);
-  await reopened.boot(async () => {}, { open: copy });
-  assert.equal(next.version, 5, 'the copy replays to where the original was');
+  const reopened = new Scopes(next, storage, locks());
+  await reopened.boot(async () => {}, { open: a });
+  await reopened.duplicate();
+  const copy = id(reopened);
+  assert.notEqual(copy, a);
+  assert.equal(next.version, 5, 'the copy includes edits from the log');
+  assert.equal((await storage.read(copy))!.log.length, 0);
+  await reopened.close();
 
   const imported = await library.importText(await new FakeEngine().save(), 'Imported');
   await library.rename(imported, '  Notes ');
   assert.equal((await library.list()).find(m => m.id === imported)!.name, 'Notes');
-  assert.ok((await library.exportText(imported))!.text.includes('"version": 0'), 'a scope with no log exports its snapshot');
-  await assert.rejects(library.importText('not json', 'x'), /not an Iron document/);
+  await assert.rejects(library.importText('not json', 'x'), SyntaxError);
 
   await app.close();
   assert.equal(await library.busy(a), false, 'closing gives the lock back');

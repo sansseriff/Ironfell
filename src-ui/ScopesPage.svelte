@@ -3,8 +3,8 @@
   // scope, opened by a click. It reads browser storage only; the engine's
   // wasm and the app's code are fetched in the background once the page is
   // idle (warm_engine.ts), and opening a scope swaps to the app in place
-  // (`openApp`, main.ts), so they are used as fetched. New, New demo and an
-  // Export that needs the log replayed open the app to do it.
+  // (`openApp`, main.ts), so they are used as fetched. New, New demo, Duplicate and
+  // Export open the app to do it.
   import { onMount } from "svelte";
   import { AlertDialog, Button as BitsButton, DropdownMenu } from "bits-ui";
   import Plus from "@lucide/svelte/icons/plus";
@@ -81,17 +81,6 @@
     const id = renaming;
     renaming = null;
     if (id) void act(() => library.rename(id, draft));
-  }
-
-  async function exportScope(r: Row) {
-    const out = await library.exportText(r.id);
-    // Its log needs replaying into one document: the app does it.
-    if (!out) return openApp(scopeUrl(r.id, true));
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([out.text], { type: "application/json" }));
-    a.download = `${out.name.replace(/[^\w.-]+/g, "-") || "iron-document"}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
   }
 
   async function onFile(e: Event) {
@@ -175,8 +164,8 @@
               <DropdownMenu.Content class="ui-menu" sideOffset={4} align="end">
                 <DropdownMenu.Item class="ui-menu-item" onSelect={() => open(r.id)}><FolderOpen size={14} strokeWidth={1.75} /><span>Open</span></DropdownMenu.Item>
                 <DropdownMenu.Item class="ui-menu-item" onSelect={() => startRename(r)}><Pencil size={14} strokeWidth={1.75} /><span>Rename</span></DropdownMenu.Item>
-                <DropdownMenu.Item class="ui-menu-item" onSelect={() => act(() => library.duplicate(r.id))}><Copy size={14} strokeWidth={1.75} /><span>Duplicate</span></DropdownMenu.Item>
-                <DropdownMenu.Item class="ui-menu-item" onSelect={() => act(() => exportScope(r))}><Download size={14} strokeWidth={1.75} /><span>Export .json</span></DropdownMenu.Item>
+                <DropdownMenu.Item class="ui-menu-item" onSelect={() => openApp(scopeUrl(r.id, "duplicate"))}><Copy size={14} strokeWidth={1.75} /><span>Duplicate</span></DropdownMenu.Item>
+                <DropdownMenu.Item class="ui-menu-item" onSelect={() => openApp(scopeUrl(r.id, "export"))}><Download size={14} strokeWidth={1.75} /><span>Export</span></DropdownMenu.Item>
                 <DropdownMenu.Separator class="ui-menu-separator" />
                 <DropdownMenu.Item class="ui-menu-item is-danger" disabled={r.busy} onSelect={() => (deleting = r)}><Trash size={14} strokeWidth={1.75} /><span>Delete…</span></DropdownMenu.Item>
               </DropdownMenu.Content>

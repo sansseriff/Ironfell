@@ -722,3 +722,29 @@ fn an_inner_entitys_argument_edit_reaches_its_copies_without_a_problem() {
     assert_eq!(number(&store, copy, "args.g"), 5.0);
     assert!(store.expansion_problems().is_empty(), "{:?}", store.expansion_problems());
 }
+
+#[test]
+fn image_manifest_tracks_bindings_instance_overrides_and_history() {
+    let mut store = Store::new();
+    let base = "a".repeat(64);
+    let other = "b".repeat(64);
+    let names = apply(&mut store, &format!(r#"
+        <model name="model"/>
+        <composition id="$c" name="world" dims="2d"/>
+        <library name="library"><definition id="$d" name="photo">
+          <template notation="free"><mesh id="$m" name="image" mesh.asset="image" mesh.image="{base}"/></template>
+        </definition></library>"#));
+    let (def, comp, mesh) = (names["$d"], names["$c"], names["$m"]);
+    apply(&mut store, &format!(r#"<place def="{def}" in="{comp}" id="$p" x="0" y="0"/>"#));
+    let owner = *store.tree().children(comp).iter().find(|&&id| store.tree().live(id).unwrap().ty.name() == "use").unwrap();
+    let bound = Slot::bound(expr::Expr::parse(&format!("'{base}'")).unwrap());
+    store.apply(tx("bind", vec![Op::Set { id: mesh, path: "mesh.image".parse().unwrap(), slot: bound }])).unwrap();
+    let (_, change) = override_of(&store, owner, mesh, "mesh.image", Value::Str(other.clone()));
+    store.apply(tx("override", vec![change])).unwrap();
+    let manifest = |s: &Store| assets::required_hashes(&Store::load(&s.save()).unwrap());
+    assert_eq!(manifest(&store), vec![base.clone(), other.clone()]);
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(manifest(&store), vec![base.clone()]);
+    store.redo(0).unwrap().unwrap();
+    assert_eq!(manifest(&store), vec![base, other]);
+}

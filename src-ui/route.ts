@@ -12,7 +12,7 @@
 import { opfsAvailable } from './runtime/scope_storage';
 
 /** Parameters that say which scope the app opens, dropped between pages. */
-const ROUTE_KEYS = ['scope', 'new', 'export'];
+const ROUTE_KEYS = ['scope', 'new', 'export', 'duplicate'];
 
 /** Whether this page keeps its work in a scope (OPFS). */
 export function persistent(): boolean {
@@ -50,8 +50,8 @@ function url(set: Record<string, string>): string {
 
 /** The scopes page. */
 export const scopesUrl = () => url({});
-/** The app on a stored scope; `exporting` downloads it once open. */
-export const scopeUrl = (id: string, exporting = false) => url(exporting ? { scope: id, export: '' } : { scope: id });
+/** The app on a stored scope; run any requested action after replay. */
+export const scopeUrl = (id: string, action?: 'export' | 'duplicate') => url(action ? { scope: id, [action]: '' } : { scope: id });
 /** The app making a new scope. */
 export const newScopeUrl = (kind: 'empty' | 'demo') => url({ new: kind });
 

@@ -27,7 +27,7 @@ enough to review and revert separately.
 - Prevent invalid crop clamps for every accepted rectangle and modifier.
   Test oversized native image transfers without terminating the session.
 
-## 2. Scope and asset lifecycles — active
+## 2. Scope and asset lifecycles — complete
 
 - Define document-owned asset reachability for live use and retained history.
   Replace raw facet scans and whole-directory copies. Cover deleted images,
@@ -39,7 +39,7 @@ enough to review and revert separately.
 - Exit when a fresh browser opens each published fixture with all required
   assets, retries are safe and failed opens leave no orphan replicas.
 
-## 3. Geometry and manipulation
+## 3. Geometry and manipulation — active
 
 - Share evaluated geometry across materialization, bounds, visibility,
   pointer picking and SDK rays. Keep CPU geometry available after GPU extraction.
@@ -131,3 +131,23 @@ passed 854, native engine 68 and frontend 276.
   The engine-free library still duplicates the verified local asset bucket
   alongside unopened logs. Raw JSON export alone carries no PNGs. Resolve
   these together with a document-owned archive manifest before phase exit.
+
+### Phase 2 exit · 2026-12-13
+
+- Publication stages verified images privately. Creating the scope links exactly
+  the evaluated dependencies in one transaction. A missing image rolls back
+  creation. An identical retry succeeds, while a different snapshot cannot
+  replace a local or published document. A failed engine open creates no OPFS
+  replica journal. Existing journals survive refused opens and deletion guards.
+- Duplicate and Export on the library page now open the editor for replay.
+  There is one evaluation path, with no bucket enumeration or manifest cache.
+  A local scope keeps its bytes through undo and redo until scope deletion.
+  Portable files and new copies carry only live dependencies at save time.
+  The file wrapper preserves original snapshot text and verifies each PNG hash.
+- Evidence includes 675 document suite tests (9 ignored), 279 Bun tests,
+  frontend checks, WebGL2 editor, sync, recovery, reload, presence and image
+  smokes. A linked template test covers bound and overridden image leaves
+  across save, undo and redo. Two clean profiles verified portable import and
+  publication retry by checking the original PNG and rendered colors.
+- Abandoned private staging bytes can remain until storage reclamation.
+  Client-number allocation remains per connection, including failed opens.

@@ -225,14 +225,15 @@ export class DocumentClient {
       this.pageHooks = true;
       // The address names the open scope, so a reload reopens it.
       this.scopes.onChange = state => {
-        const reconnected = this.scope.room === 'offline' && (state.room === 'live' || state.room === 'sending');
+        const connected = state.room === 'live' || state.room === 'sending';
+        const reconnected = connected && (this.scope.room === 'offline' || this.scope.room === 'recovering');
         this.scope = state;
         if (state.current) showScope(state.current.id);
-        if (!state.room || state.room === 'stopped' || state.room === 'offline') this.peers = { clients: [], following: null };
+        if (!connected) this.peers = { clients: [], following: null };
         if (reconnected) void this.imageAssets.sync();
       };
       window.addEventListener('beforeunload', event => {
-        if (this.scope.room && this.scope.room !== 'live') {
+        if (this.scope.room && this.scope.room !== 'live' && this.scope.room !== 'cached') {
           event.preventDefault();
           event.returnValue = true;
         }
@@ -681,7 +682,8 @@ export class DocumentClient {
       const exporting = q.has('export');
       const r = await this.scopes.boot(async () => { await demo(); }, target());
       if (r === 'missing') location.replace(scopesUrl());
-      else if (exporting) void this.download();
+      else if (exporting) await this.download();
+      else if (q.has('duplicate')) await this.scopes.duplicate();
       return;
     }
     if (this.carried !== null) {
@@ -947,7 +949,7 @@ export class DocumentClient {
   /** Save to a download, named after the open scope (Export in the scope
    *  menu), or iron-document.json on an ephemeral page. */
   async download(): Promise<void> {
-    const { name, text } = this.scopes ? await this.scopes.exportText() : { name: 'iron-document', text: await this.save() };
+    const { name, text } = this.scopes ? await this.scopes.exportFile() : { name: 'iron-document', text: await this.save() };
     const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
@@ -964,7 +966,7 @@ export class DocumentClient {
       return;
     }
     // A saved document opens as a new scope (scopes.md D4).
-    if (this.scopes) await this.scopes.importText(text, file.name.replace(/\.json$/i, ''));
+    if (this.scopes) await this.scopes.importFile(text, file.name.replace(/\.json$/i, ''));
     else await this.load(text);
   }
 }

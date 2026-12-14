@@ -220,8 +220,28 @@ try {
   assertFullPixels(resetCapture, "reset capture");
 
   assert.deepEqual(host.takeLogs().errors, []);
+  // The file must work without access to the exporting profile or the relay.
+  await host.page.locator('[data-scope-menu]').click();
+  const download = host.page.waitForEvent('download', { timeout: 8000 });
+  await host.page.locator('[data-action="export"]').click();
+  const path = await (await download).path();
+  assert.ok(path);
+  const offline = await PageHost.launch();
+  try {
+    await offline.page.route('**/pair', route => route.fulfill({ status: 200, json: {} }));
+    await offline.goto(URL, "window.__iron?.code");
+    await offline.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
+    const before = await offline.eval('return __iron.scope().current.id');
+    await offline.page.locator('[data-scope-menu]').click();
+    await offline.page.locator('input[accept=".json,application/json"]').setInputFiles(path);
+    await offline.page.waitForFunction('window.__iron.scope().current.id !== ' + JSON.stringify(before), null, { timeout: 8000 });
+    assert.equal((await readPlane(offline, planeId))?.png, originalPng);
+    assertFullPixels(await captureCamera(offline, setup.cameraId), "portable copy");
+    assert.deepEqual(offline.takeLogs().errors, []);
+    console.log("PASS: portable file restores original PNG and pixels in a clean profile");
+  } finally { await offline.close(); }
   if (process.env.IRON_TEST_RELAY) {
-    // Interrupt the first asset PUT after the relay has accepted the document.
+    // An interrupted asset PUT must leave no visible document.
     const room = await host.eval(`
       const remote = __iron.scopes.remote();
       const send = window.fetch;
@@ -233,6 +253,9 @@ try {
       } catch (e) {
         if (!String(e).includes("asset upload failed")) throw e;
       } finally { window.fetch = send; }
+      const id = __iron.scope().current.id;
+      if ((await send('/api/scopes/' + id)).status !== 404) throw Error("partial scope visible");
+      await remote.publish();
       return await remote.publish();
     `) as { id: string };
     const fresh = await PageHost.launch();
@@ -244,7 +267,7 @@ try {
       assert.equal((await readPlane(fresh, planeId))?.png, originalPng);
       assertFullPixels(await captureCamera(fresh, setup.cameraId), "remote copy");
       assert.deepEqual(fresh.takeLogs().errors, []);
-      assert.deepEqual(host.takeLogs().errors, ["Failed to load resource: the server responded with a status of 409 (Conflict)"]);
+      assert.deepEqual(host.takeLogs().errors, ["Failed to load resource: the server responded with a status of 404 (Not Found)", "Failed to load resource: the server responded with a status of 409 (Conflict)"]);
       console.log("PASS: interrupted image publication resumes and renders in a fresh browser");
     } finally { await fresh.close(); }
   }

@@ -52,14 +52,23 @@ export class RemoteAssets {
     const data = copyBytes(bytes);
     const hash = await this.storage.putAsset(scope, data);
     assertAssetHash(hash);
+    await this.put(scope, hash, data, false);
+    return hash;
+  }
+
+  /** A conflict while staging means the scope already exists. */
+  async put(scope: string, hash: string, data: Uint8Array<ArrayBuffer>, stage: boolean) {
+    assertScopeId(scope);
+    assertAssetHash(hash);
     const res = await this.request(`/api/scopes/${scope}/assets/${hash}`, {
       method: 'PUT',
-      headers: { 'content-type': 'application/octet-stream' },
+      headers: { 'content-type': 'application/octet-stream', ...(stage && { 'x-iron-stage': '1' }) },
       body: data,
     });
     await cancelBody(res);
+    if (stage && res.status === 409) return false;
     if (!res.ok) throw new Error(`asset upload failed: HTTP ${res.status}`);
-    return hash;
+    return true;
   }
 
   async read(scope: string, hash: string): Promise<Uint8Array | null> {

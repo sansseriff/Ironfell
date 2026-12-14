@@ -504,9 +504,17 @@ the same assets object reads verified bytes from OPFS or fetches and verifies th
 demand (32 MiB per asset). The editor evaluates the transferred snapshot in an isolated document.
 Rendering, publication and open copies use the same live image dependencies.
 Copies fetch verified bytes under the original scope before local adoption.
-Publication checks local bytes before creating the scope. A retry after a
-conflict can repeat asset PUTs only for a byte-identical server snapshot.
-The relay can still expose the document while those uploads are pending.
+Publication verifies local bytes and stages asset PUTs with X-Iron-Stage
+before creating the scope. Staged bytes cannot be downloaded. Creation
+links the evaluated dependencies atomically. Conflicts count as successful
+retries only for byte-identical snapshots.
+
+Library Duplicate and Export open the editor to replay any log. Portable
+JSON files with images contain the opaque snapshot string in `document`
+and a hash-to-base64 map in `images`. Files without images are ordinary
+snapshots. Import verifies hashes before adoption. Undo and redo retain
+access to the source scope's assets until deletion. Copies have fresh
+history and carry only the current image set.
 [Phase 2](../integration-recovery.md) owns reachability and resumable publication.
 
 `iron_sync` defines the shared wire messages and tracks a connection's ordered outcomes.

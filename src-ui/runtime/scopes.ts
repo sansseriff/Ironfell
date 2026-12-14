@@ -11,6 +11,7 @@
  * state into reactive fields through `onChange`.
  */
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
+import { packScopeFile, unpackScopeFile } from './scope_archive';
 import { remoteScopes } from './remote_scopes';
 import { LiveRoom, ScopeDownloadError } from './live_room';
 
@@ -284,6 +285,21 @@ export class Scopes {
     return this.serial(() => this.adopt(text, name));
   }
 
+  async importFile(text: string, name: string) {
+    const file = await unpackScopeFile(text);
+    return this.serial(() => this.adopt(file.document, name, null, false, file.images));
+  }
+
+  exportFile() {
+    return this.serial(async () => {
+      await this.drain();
+      await this.installed();
+      const text = await this.engine.save();
+      return { name: this.current?.name ?? 'iron-document',
+        text: await packScopeFile(text, await this.imageHashes(text), hash => this.getAsset(hash)) };
+    });
+  }
+
   // ---- the scope menu (§6) ---------------------------------------------
 
   /** Every stored scope, most recently modified first, with its size. */
@@ -380,13 +396,12 @@ export class Scopes {
         if (this.timer) { clearTimeout(this.timer); this.timer = null; }
         this.release = null;
         this.current = null;
-      } else if (this.locks) {
-        const release = await this.locks.acquire(this.lockName(id), () => {});
-        if (!release) throw new Error('open in another tab: delete it there');
-        release();
+      } else {
+        await new ScopeLibrary(this.storage, this.locks).remove(id);
+        this.emit();
+        return;
       }
       await this.storage.remove(id);
-      if (!isCurrent) { this.emit(); return; }
       const rest = await this.storage.list();
       const next = rest.sort((a, b) => b.modified - a.modified)[0];
       const stored = next ? await this.storage.read(next.id) : null;
@@ -465,23 +480,27 @@ export class Scopes {
   }
 
   /** Make `text` a new scope and open it (inside `serial`). */
-  private async adopt(text: string, name: string, workspace: string | null = null, duplicating = false) {
+  private async adopt(text: string, name: string, workspace: string | null = null, duplicating = false, images?: Map<string, Uint8Array>) {
     const id = newScopeId();
     const now = Date.now();
     const meta: ScopeMeta = { id, name, created: now, modified: now };
     const source = duplicating ? this.current?.id : JSON.parse(text).scope;
-    if (source) {
-      for (const hash of await this.imageHashes(text)) {
-        const bytes = duplicating ? await this.getAsset(hash) : await this.storage.getAsset(source, hash);
+    const hashes = await this.imageHashes(text);
+    try {
+      for (const hash of hashes) {
+        const bytes = images ? images.get(hash) : duplicating ? await this.getAsset(hash)
+          : source ? await this.storage.getAsset(source, hash) : null;
         if (!bytes) throw new Error(`Missing image asset ${hash}`);
         await this.storage.putAsset(id, bytes);
       }
+      await this.storage.create(meta, text, snapshotVersion(text));
+    } catch (error) {
+      await this.storage.remove(id).catch(() => {});
+      throw error;
     }
-    const rescue = duplicating && !!this.room;
-    if (rescue) await this.storage.create(meta, text, snapshotVersion(text));
+    // The new copy is durable before a stopped room or a local lock is released.
     await this.leave(duplicating);
     const r = await this.engine.call('scope_open', [id, text, [], false]);
-    if (!rescue) await this.storage.create(meta, text, r.version);
     await this.storage.setLast(id);
     this.release = (await this.locks?.acquire(this.lockName(id), () => this.lost())) ?? null;
     this.current = meta;
@@ -632,52 +651,26 @@ export class ScopeLibrary {
   }
 
   async remove(id: string): Promise<void> {
-    if (await this.busy(id)) throw new Error('open in another tab: close it there first');
-    await this.storage.remove(id);
+    const release = await this.locks?.acquire(`iron-scope-${id}`, () => {});
+    if (this.locks && !release) throw new Error('open in another tab: close it there first');
+    try {
+      const record = await this.storage.readRoom(id);
+      if (record && JSON.parse(record.outbox).length) throw new Error('Reconnect before deleting unconfirmed edits.');
+      await this.storage.remove(id);
+    } finally { release?.(); }
   }
 
-  /** A saved document (an export, a `.json`) as a new scope; its id is
-   *  assigned when the app opens it (`scope_open`). Returns the new id. */
   async importText(text: string, name: string): Promise<string> {
-    let version: number;
-    try {
-      JSON.parse(text);
-      version = snapshotVersion(text);
-    } catch {
-      throw new Error('not an Iron document');
-    }
+    const file = await unpackScopeFile(text);
     const id = newScopeId();
     const now = Date.now();
-    await this.storage.create({ id, name, created: now, modified: now }, text, version);
-    return id;
-  }
-
-  /** A copy under a new id: the newest snapshot, then its log as one
-   *  segment. Returns the new id. */
-  async duplicate(id: string): Promise<string> {
-    const stored = await this.storage.read(id);
-    if (!stored) throw new Error(`no scope ${id}`);
-    const copy = newScopeId();
-    const now = Date.now();
-    // An unopened scope may have added images since its snapshot. Copy the
-    // asset bucket with the log rather than interpreting transactions here.
-    for (const hash of await this.storage.assetHashes(id)) {
-      const bytes = await this.storage.getAsset(id, hash);
-      if (!bytes) throw new Error(`Missing image asset ${hash}`);
-      await this.storage.putAsset(copy, bytes);
+    try {
+      for (const bytes of file.images.values()) await this.storage.putAsset(id, bytes);
+      await this.storage.create({ id, name, created: now, modified: now }, file.document, file.version);
+      return id;
+    } catch (error) {
+      await this.storage.remove(id).catch(() => {});
+      throw error;
     }
-    await this.storage.create({ id: copy, name: `${stored.meta.name} copy`, created: now, modified: now }, stored.snapshot, stored.version);
-    if (stored.log.length) await this.storage.append(copy, stored.version + 1, stored.log.join('\n') + '\n');
-    if (stored.workspace) await this.storage.writeWorkspace(copy, stored.workspace);
-    return copy;
-  }
-
-  /** The scope as a saved document, when its snapshot is all of it (no log
-   *  since); `null` when the engine must replay the log first. */
-  async exportText(id: string): Promise<{ name: string; text: string } | null> {
-    const stored = await this.storage.read(id);
-    if (!stored) throw new Error(`no scope ${id}`);
-    return stored.log.length ? null : { name: stored.meta.name, text: stored.snapshot };
   }
 }
-

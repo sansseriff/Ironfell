@@ -1,5 +1,5 @@
 import { RemoteAssets } from './remote_assets';
-import { assertScopeId, isNonNegSafeInt, readSnapshotMeta, type ScopeStorage } from './scope_storage';
+import { copyBytes, assertScopeId, isNonNegSafeInt, readSnapshotMeta, type ScopeStorage } from './scope_storage';
 
 export interface ScopeInfo {
   schema: number;
@@ -38,21 +38,27 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
       const { scope: id, version } = readSnapshotMeta(text);
       if (id === null) throw new Error('No named scope is open');
       const hashes = await scopes.imageHashes(text);
-      // Check before creating the scope. Re-read during upload to bound memory.
+      // Stage verified bytes before the single request that makes the scope visible.
+      const existing = async () => {
+        if (!await matches(id, text))
+          throw new Error('Scope already exists; duplicate locally to publish a new copy');
+        return { id, version };
+      };
       const read = async (hash: string) => {
         const bytes = await storage.getAsset(id, hash);
         if (!bytes) throw new Error(`Missing image asset ${hash}`);
         return bytes;
       };
       for (const hash of hashes) await read(hash);
+      for (const hash of hashes) {
+        if (!await assets.put(id, hash, copyBytes(await read(hash)), true)) return existing();
+      }
       const response = await request(scopePath(id), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text,
       });
       if (response.status === 409) {
         await response.body?.cancel?.().catch(() => {});
-        // Only an identical snapshot may resume interrupted content-addressed PUTs.
-        if (!await matches(id, text))
-          throw new Error('Scope already exists; duplicate locally to publish a new copy');
+        return existing();
       } else if (response.status === 201) {
         const receipt = await response.json();
         if (receipt?.id !== id || receipt.version !== version) throw new Error('Unexpected upload receipt');
@@ -60,7 +66,6 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
         await response.body?.cancel?.().catch(() => {});
         throw new Error(`Scope upload failed (${response.status})`);
       }
-      for (const hash of hashes) await assets.upload(id, await read(hash));
       return { id, version };
     },
     async openCopy(id: string, name = `Copy of ${id}`) {

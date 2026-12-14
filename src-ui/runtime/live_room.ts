@@ -65,14 +65,20 @@ export class LiveRoom {
       await new Promise<void>((resolve, reject) => {
         const fail = () => reject(new Error('Room connection failed'));
         deadline.addEventListener('abort', fail, { once: true });
-        socket.onclose = fail;
+        socket.onclose = event => {
+          if (event.code === 1008 && this.client) this.stop();
+          fail();
+        };
         socket.onmessage = event => {
           frames.push(event.data);
           resolve();
         };
       });
       const response = await fetch(scopePath(scope), { signal: deadline, headers: this.token ? { Authorization: 'Bearer ' + this.token } : {}, redirect: 'error', cache: 'no-store' });
-      if (!response.ok) throw new ScopeDownloadError(response.status);
+      if (!response.ok) {
+        if (this.client && [401, 403, 404, 409].includes(response.status)) this.stop();
+        throw new ScopeDownloadError(response.status);
+      }
       const body = await response.text();
       const install = async () => {
         if (guard) await guard();
@@ -80,8 +86,7 @@ export class LiveRoom {
         if (this.closed || this.status === 'stopped' || socket.readyState !== WebSocket.OPEN || this.deferred || after !== this.record.after)
           throw new Error('Room open interrupted');
         const request = { id: scope, body, frames: frames.splice(0), previous: previous === undefined ? scope : previous, version: version ?? this.seen, after, outbox: this.record.outbox };
-        // Don't create a replica record for a missing or unreachable scope.
-        if (!this.client) await this.storage.writeRoom(this.record);
+        const opening = !this.client;
         const reply = await this.engine.call('room_open', [request]);
         this.client = reply.client;
         this.dirty = false;
@@ -102,6 +107,8 @@ export class LiveRoom {
           this.schedule();
         };
         try {
+          // Only a successfully installed replica owns a journal. Persist before any push.
+          if (opening) await this.storage.writeRoom(this.record);
           await this.commit(reply, 'Live room. Edits are shared with everyone connected.');
           await this.installed(!adopt);
         } catch (error) {

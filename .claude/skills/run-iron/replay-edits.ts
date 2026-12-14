@@ -24,7 +24,7 @@ try {
   await page.goto(url);
   await page.waitForSelector('.loading', { state: 'detached', timeout: 60000 });
   await page.waitForFunction(async () => {
-    try { return !!(await (window as any).__iron.call('schema')).types; } catch { return false; }
+    try { return !!(await (window as any).__iron.command({ op: 'schema' })).types; } catch { return false; }
   }, undefined, { timeout: 30000 });
   await page.waitForTimeout(1500);
   for (const [i, xml] of edits.entries()) {

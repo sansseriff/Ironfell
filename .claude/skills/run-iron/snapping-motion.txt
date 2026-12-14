@@ -5,7 +5,7 @@
 nav
 ready
 eval __iron.snapping(true)
-eval __iron.call('clock_set',[JSON.stringify({t:1.0, rate:0.0001, playing:true})])
+eval __iron.command({ op: 'clock_set', fields: JSON.stringify({t:1.0, rate:0.0001, playing:true}) })
 sleep 600
 eval (async () => { const v = await __iron.view({fidelity:'full'}); return v.match(/<rect[^>]*name="square"[^>]*>/)[0].replace(/ rot=.*/, ''); })()
 dmove 575 625
@@ -19,7 +19,7 @@ up
 sleep 500
 key Meta+z
 sleep 500
-eval __iron.call('clock_set',[JSON.stringify({t:1.0, playing:false, rate:1})])
+eval __iron.command({ op: 'clock_set', fields: JSON.stringify({t:1.0, playing:false, rate:1}) })
 sleep 600
 dmove 575 625
 down

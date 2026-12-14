@@ -17,6 +17,7 @@ import { fromPixel, toPixel, type CaptureOptions } from './capture-frame';
 import { discovery } from './discovery';
 import { lookAt } from './look-at';
 
+import type { ModelInput, NodeOwner as Owner, CameraView, Vec3, MeshHit, MeshInfo, Visibility } from './discovery.generated';
 import { explain, type ExplainOptions } from './explain';
 import type { DocumentCommand } from '../runtime/protocol.generated';
 import type { PreviewAnswer, PreviewRequest, PreviewBatchRequest, PreviewBatchAnswer } from '../runtime/preview';
@@ -26,10 +27,9 @@ export interface CodeHost {
   /** Changes on document replacement, including another scope at the same version. */
   documentSignal?(): AbortSignal;
   view(query: ViewOptions & { scope: string | null; fidelity: 'summary' | 'skeleton' | 'full'; omit_defaults: boolean }): Promise<string>;
-  /** A document RPC by name, answering JSON. */
-  call(fn: string, args: unknown[]): Promise<any>;
+  command<C extends CodeCommand>(command: C): Promise<CodeReplies[C["op"]]>;
   /** Read `command` now and again whenever what it reads changes; returns stop. */
-  subscribe(command: DocumentCommand, value: (result: any) => void): () => void;
+  subscribe(command: Extract<DocumentCommand, { op: 'settled' }>, value: (result: Settled) => void): () => void;
   /** A content picture of a composition, its id and its pixel mapping (model/capture-frame.ts). */
   picture(source: string, options?: CaptureOptions): Promise<Picture>;
   /** Intents applied to a throwaway copy of the document, and a picture (runtime/preview.ts). */
@@ -42,7 +42,7 @@ export interface CodeHost {
 
 type Leaf = { authored: unknown; resolved: unknown };
 interface NodeDto {
-  sceneOf?: string; inputs?: Record<string, string>;
+  sceneOf?: string; inputs?: ModelInput[]; owners?: Owner[];
   id: string; type: string; name?: string; parent: string | null; page?: string;
   /** A placed picture's or entity's definition (`std:<key>` or an id), and a picture's entity. */
   def?: string; entity?: string;
@@ -51,6 +51,28 @@ interface NodeDto {
 }
 interface TreeAnswer { version: number; nodes: NodeDto[]; truncated: boolean; total: number }
 type Box = [number, number, number, number];
+type SceneItem = { id: string; key: string; kind: string; name?: string; meta?: unknown; bounds: Box; drag: boolean };
+type SceneView = { group: string; model: string; composition: string; items: SceneItem[] };
+type ChangeNode = { id: string; type: string; name?: string; parent: string; page?: string };
+type SpatialHit = { id: string; bounds: Box; sceneItem?: string };
+export type LayoutReport = { ok?: boolean; overlapCount: number; clippedCount: number; pastEdge?: unknown[]; largestEmpty?: unknown };
+export type ApplyReply = { ok: boolean; error?: string; errors?: { op?: number | null; message: string }[]; aliases?: Record<string, string>; models?: string[]; version: number };
+interface CodeReplies {
+  version: { version: number };
+  doc_tree: TreeAnswer;
+  doc_find: TreeAnswer;
+  scene_views: SceneView[];
+  doc_changes: { since: number; version: number; gap: boolean; leaves: (ChangeNode & { leaf: string; before: unknown; after: unknown })[]; created: ChangeNode[]; deleted: ChangeNode[] };
+  leaf_json: Record<string, unknown>;
+  settled: { done: boolean; models: { id: string; status: string; error?: string; warnings?: string[]; dataKeys: string[]; sceneItems: number }[] };
+  library_list: { name: string; title: string; about: string }[];
+  library_describe: { text: string };
+  connections: { driven_by?: unknown[]; drives?: unknown[] } | null;
+  counterparts: { entity: string | null; figures: { node: string; composition: string | null; name: string | null }[] };
+  spatial_query: LayoutReport | SpatialHit[] | Record<string, Box | null> | MeshInfo[] | MeshHit[] | Visibility | Vec3;
+  tx_apply: ApplyReply;
+}
+type CodeCommand = Extract<DocumentCommand, {op: keyof CodeReplies}>;
 /** The person's view of a page at 1:1, px (the code-mode prompt says the same). */
 const VIEW: [number, number] = [1600, 1000];
 type LeafFilter = boolean | string[];
@@ -60,6 +82,8 @@ interface ReadOptions { depth?: number; includeDerived?: boolean; includeBounds?
 export class TreeNode {
   constructor(private readonly dto: NodeDto, private readonly all: Map<string, TreeNode>) {}
   get id() { return this.dto.id; }
+  get owners() { return this.dto.owners ?? []; }
+  get inputs() { return this.dto.inputs ?? []; }
   get sceneOf() { return this.dto.sceneOf; }
   get def() { return this.dto.def ?? null; }
   get entity() { return this.dto.entity ?? null; }
@@ -362,16 +386,22 @@ export function makeCodeTools(host: CodeHost) {
 
   const json = (q: object) => JSON.stringify(q);
   const failed = (r: any) => r && typeof r === 'object' && !Array.isArray(r) && r.ok === false;
-  async function rpc<T>(fn: string, args: unknown[]): Promise<T> {
-    const r = await host.call(fn, args);
-    if (failed(r)) throw new Error(r.error ?? JSON.stringify(r.errors));
-    return r as T;
+  async function rpc<C extends CodeCommand>(command: C): Promise<CodeReplies[C['op']]> {
+    const r = await host.command(command);
+    if (failed(r)) {
+      const error = r as { error?: string; errors?: unknown };
+      throw new Error(error.error ?? JSON.stringify(error.errors));
+    }
+    return r;
   }
-  const version = async (): Promise<number> => (await host.call('version', [])).version;
-  const readTree = (q: object) => rpc<TreeAnswer>('doc_tree', [json(q)]);
-  const readFind = (q: object) => rpc<TreeAnswer>('doc_find', [json(q)]);
-  const leaves = async (ids: string[], leaf: string): Promise<Record<string, any>> => (ids.length ? host.call('leaf_json', [ids, leaf]) : {});
-  const status = async (models: string[]) => (models.length ? (await rpc<{ done: boolean; models: any[] }>('settled', [models])).models : []);
+  const version = async () => (await rpc({ op: 'version' })).version;
+  const readTree = (q: object) => rpc({ op: 'doc_tree', query_json: json(q) });
+  const readFind = (q: object) => rpc({ op: 'doc_find', query_json: json(q) });
+  // Internal inventories must see every match. Public tree/find keep the interactive default.
+  const inventory = (q: object) => readFind({ limit: 0xffffffff, ...q });
+  const leaves = (nodes: string[], leaf: string) => rpc({ op: 'leaf_json', nodes, leaf });
+  const status = async (nodes: string[]) => nodes.length ? (await rpc({ op: 'settled', nodes })).models : [];
+  const spatial = <T extends CodeReplies['spatial_query']>(query: object) => rpc({ op: 'spatial_query', query_json: json(query) }) as Promise<T>;
 
   /** A subtree: `scope` (or the whole document) to `depth`, at most `limit` nodes (500). */
   async function tree(scope?: string, o: ReadOptions = {}): Promise<Tree> {
@@ -383,45 +413,42 @@ export function makeCodeTools(host: CodeHost) {
   }
   /** The component library: what can be placed, and each one's inputs and outputs as TypeScript. */
   const library = {
-    list: (): Promise<{ name: string; title: string; about: string }[]> => host.call('library_list', []),
-    async describe(name: string): Promise<string> { return (await rpc<{ text: string }>('library_describe', [name])).text; },
+    list: (): Promise<{ name: string; title: string; about: string }[]> => rpc({ op: 'library_list' }),
+    async describe(name: string): Promise<string> { return (await rpc({ op: 'library_describe', name })).text; },
   };
   /** What drives a node and what it drives (bindings, producers, relations), and why each leaf has its value. */
-  const connections = (id: string) => host.call('connections', [id]);
+  const connections = (id: string) => rpc({ op: 'connections', node: id });
   const drivenBy = async (id: string) => (await connections(id))?.driven_by ?? [];
   const drives = async (id: string) => (await connections(id))?.drives ?? [];
   /** The figures that show an entity (or the entity a figure shows, and its other figures). */
-  const figures = (id: string) => host.call('counterparts', [id]);
+  const figures = (id: string) => rpc({ op: 'counterparts', node: id });
   /** 2D spatial reads in a composition's px, current as of the last commit. */
-  const inRect = (comp: string, rect: Box): Promise<{ id: string; bounds: Box }[]> => rpc('spatial_query', [json({ in: comp, rect })]);
-  const atPoint = (comp: string, point: [number, number]): Promise<{ id: string; bounds: Box }[]> => rpc('spatial_query', [json({ in: comp, point })]);
-  const near = (comp: string, point: [number, number], radius: number): Promise<{ id: string; bounds: Box }[]> => rpc('spatial_query', [json({ in: comp, point, radius })]);
-  const bounds = (ids: string[]): Promise<Record<string, Box | null>> => rpc('spatial_query', [json({ ids })]);
+  const inRect = (comp: string, rect: Box): Promise<SpatialHit[]> => spatial({ in: comp, rect });
+  const atPoint = (comp: string, point: [number, number]): Promise<SpatialHit[]> => spatial({ in: comp, point });
+  const near = (comp: string, point: [number, number], radius: number): Promise<SpatialHit[]> => spatial({ in: comp, point, radius });
+  const bounds = (ids: string[]): Promise<Record<string, Box | null>> => spatial({ ids });
 
-  /** Every code model's scene group: model id -> group id. */
-  async function sceneGroups(): Promise<Map<string, string>> {
-    const groups = await readFind({ type: 'group', leaves: ['repeat.each'], authoredOnly: true });
-    return new Map(groups.nodes.flatMap((g) => { const m = g.sceneOf; return m ? [[m, g.id] as [string, string]] : []; }));
-  }
+  const sceneViews = (include_items = false, model_id: string | null = null) => rpc({ op: 'scene_views', include_items, model_id });
+  const placedItems = (views: SceneView[]) => views.flatMap(({ items, ...view }) => items.map(item => ({ ...view, ...item })));
 
   const isOverrides = (v: unknown) => v === '{}' || (v !== null && typeof v === 'object' && !Array.isArray(v));
 
   async function index() {
     const [comps, lets, sliders, models, clocks, groups] = await Promise.all([
-      readFind({ type: 'composition', leaves: ['composition.dims'] }), readFind({ type: 'let', leaves: ['let.value'] }),
-      readFind({ type: 'slider', leaves: ['slider.value', 'slider.min', 'slider.max'] }), readFind({ type: 'code_model', leaves: ['query.input', 'query.source'] }),
-      readFind({ type: 'accumulate', leaves: ['accumulate.value'] }), sceneGroups(),
+      inventory({ type: 'composition', leaves: ['composition.dims'] }), inventory({ type: 'let', leaves: ['let.value'] }),
+      inventory({ type: 'slider', leaves: ['slider.value', 'slider.min', 'slider.max'] }), inventory({ type: 'code_model', leaves: ['query.input', 'query.source'] }),
+      inventory({ type: 'accumulate', leaves: ['accumulate.value'] }), sceneViews(),
     ]);
     // Placed library components, and each one's inputs (its entity's args).
-    const [uses, entities] = await Promise.all([readFind({ type: 'use' }), readFind({ type: 'entity', leaves: ['args'] })]);
+    const [uses, entities] = await Promise.all([inventory({ type: 'use' }), inventory({ type: 'entity', leaves: ['args'] })]);
     const argsOf = new Map(entities.nodes.map((e) => [e.id, Object.fromEntries(Object.entries(e.leaves ?? {}).map(([k, l]) => [k.replace(/^args\./, ''), l.resolved]))]));
     const placed = uses.nodes.filter((u) => u.def).map((u) => ({ id: u.id, def: u.def!, name: u.name ?? '', composition: u.page ?? null, entity: u.entity ?? null, inputs: (u.entity && argsOf.get(u.entity)) || {} }));
-    const scene = new Set(groups.values());
+    const scene = new Set(groups.map(v => v.group));
     const known = new Set(['let', 'slider', 'code_model', 'accumulate', 'library', 'model', 'palette', 'narrative', 'use']);
     const st = new Map((await status(models.nodes.map((m) => m.id))).map((s) => [s.id, s]));
     const dims = (c: NodeDto) => (c.leaves?.['composition.dims']?.resolved as '2d' | '3d') ?? '2d';
     // Each composition's own children, one level: what else is on the page.
-    const pages = await Promise.all(comps.nodes.map((c) => readTree({ scope: c.id, depth: 1 })));
+    const pages = await Promise.all(comps.nodes.map((c) => readTree({ scope: c.id, depth: 1, limit: 0xffffffff })));
     const other = pages.flatMap((p) => p.nodes.slice(1)).filter((n) => !known.has(n.type) && !scene.has(n.id))
       .map((n) => ({ id: n.id, type: n.type, name: n.name, parent: n.parent, ...(n.childCount ? { children: n.childCount } : {}) }));
     const value = (n: NodeDto, l: string) => n.leaves?.[l]?.resolved;
@@ -437,27 +464,27 @@ export function makeCodeTools(host: CodeHost) {
       placed: placed.filter((p) => p.def !== 'std:slider').slice(0, 60),
       overrides: lets.nodes.filter((n) => isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, entries: value(n, 'let.value') === '{}' ? {} : value(n, 'let.value') })),
       codeModels: models.nodes.map((m) => {
-        const s = st.get(m.id) ?? {};
-        return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: m.inputs ?? {}, status: s.status, ...(s.error ? { error: s.error } : {}), dataKeys: s.dataKeys ?? [], sceneItems: s.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
+        const s = st.get(m.id);
+        return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: m.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), dataKeys: s?.dataKeys ?? [], sceneItems: s?.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
       }),
       otherNodes: other.slice(0, 60), otherNodesTotal: other.length, selection: host.selection(),
     };
   }
 
   async function get(id: string) {
-    if (/\/~/.test(id)) {
-      // A code model's scene item: '#scene/~key'.
-      const hit = (await sceneItems()).find((s) => s.id === id);
-      if (hit) return hit;
-    }
     const a = await readTree({ scope: id, depth: 1, leaves: ['-query.value'] }).catch(() => null);
     const n = a?.nodes[0];
     if (!n) throw new Error(`no node ${id}`);
+    const item = n.owners?.find(o => o.kind === 'item' && o.model && o.item === id);
+    if (item?.kind === 'item') {
+      const hit = (await sceneItems(item.model)).find(s => s.id === id);
+      if (hit) return hit;
+    }
     const out: Record<string, unknown> = { id, type: n.type, name: n.name ?? '', parent: n.parent, composition: n.page ?? null, children: n.children ?? [], leaves: n.leaves ?? {} };
     if (n.type === 'code_model') {
       const [v, [s]] = await Promise.all([leaves([id], 'query.value'), status([id])]);
       const l = { ...(n.leaves ?? {}) };
-      Object.assign(out, { source: l['query.source']?.resolved, inputs: n.inputs ?? {}, status: s?.status, ...(s?.error ? { error: s.error } : {}), data: v[id]?.data, sceneItems: s?.sceneItems ?? 0, warnings: s?.warnings });
+      Object.assign(out, { source: l['query.source']?.resolved, inputs: n.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), data: (v[id] as { data?: unknown } | null)?.data, sceneItems: s?.sceneItems ?? 0, warnings: s?.warnings });
       for (const k of Object.keys(l)) if (k.startsWith('query.')) delete l[k];
       out.leaves = l;
     }
@@ -466,32 +493,20 @@ export function makeCodeTools(host: CodeHost) {
     return out;
   }
 
-  type SceneItemInfo = { id: string; model: string; composition: string | null; key: string; kind: string; name?: string; meta?: unknown; bounds: Box; drag: boolean };
-  /** Scene items of every code model (or one), with their bounds in composition px. */
-  async function sceneItems(model?: string): Promise<SceneItemInfo[]> {
-    const [groups, models] = await Promise.all([sceneGroups(), model ? readTree({ scope: model, depth: 0 }) : readFind({ type: 'code_model' })]);
-    const ms = models.nodes.filter((m) => m.type === 'code_model');
-    const [values, omits] = await Promise.all([leaves(ms.map((m) => m.id), 'query.value'), leaves([...groups.values()], 'repeat.omit')]);
-    return ms.flatMap((m) => {
-      const group = groups.get(m.id);
-      // Items the person deleted are not drawn (BL-14).
-      const omit = new Set(group && Array.isArray(omits[group]) ? (omits[group] as string[]) : []);
-      return ((values[m.id]?.scene ?? []) as any[]).filter((s) => !omit.has(s.id)).map((s) => ({
-        id: group ? `${group}/~${s.id}` : s.id, model: m.id, composition: m.page ?? null, key: s.key, kind: s.kind,
-        ...(s.name ? { name: s.name } : {}), ...(s.meta ? { meta: s.meta } : {}), bounds: s.bb, drag: !!s.drag,
-      }));
-    });
+  async function sceneItems(model?: string) {
+    return placedItems(await sceneViews(true, model));
   }
 
   /** Nodes (searched in Rust) and code models' scene items (`type: 'scene'`) matching every filter. */
   async function query(q: { in?: string; type?: string; name?: string; hasMeta?: Record<string, unknown>; key?: string } = {}) {
     const items = !q.type || q.type === 'scene';
-    const groups = [...(await sceneGroups()).values()];
+    const views = await sceneViews(items);
+    const groups = new Set(views.map(v => v.group));
     const nodes = q.hasMeta || q.key || q.type === 'scene' ? [] : (await readFind({ in: q.in, type: q.type, name: q.name })).nodes
-      .filter((n) => !groups.some((g) => n.id === g || n.parent === g))
+      .filter((n) => !groups.has(n.id) && !groups.has(n.parent ?? ""))
       .map((n) => ({ id: n.id, type: n.type, name: n.name ?? '', parent: n.parent }));
     const metaMatch = (m: any) => !q.hasMeta || (m && Object.entries(q.hasMeta).every(([k, v]) => v === undefined || m[k] === v));
-    const scene = items ? (await sceneItems()).filter((s) => (!q.in || s.model === q.in || s.composition === q.in) && (!q.name || (s.name ?? s.key).includes(q.name)) && metaMatch(s.meta) && (!q.key || s.key === q.key || s.id === q.key))
+    const scene = items ? placedItems(views).filter((s) => (!q.in || s.model === q.in || s.group === q.in || s.composition === q.in) && (!q.name || (s.name ?? s.key).includes(q.name)) && metaMatch(s.meta) && (!q.key || s.key === q.key || s.id === q.key))
       .map((s) => ({ ...s, type: 'scene' as const })) : [];
     return [...nodes, ...scene];
   }
@@ -509,7 +524,7 @@ export function makeCodeTools(host: CodeHost) {
   /** What changed since `mark()` (the harness marks after each agent turn), from the log. */
   async function humanDelta() {
     const since = baseline ?? await version();
-    const c = await rpc<{ since: number; version: number; gap: boolean; leaves: any[]; created: any[]; deleted: any[] }>('doc_changes', [since]);
+    const c = await rpc({ op: 'doc_changes', since });
     // Params and sliders, and a placed component's inputs (a std:slider's drag writes its entity's args.level).
     const values = c.leaves.filter((l) => l.leaf === 'let.value' || l.leaf === 'slider.value' || (l.type === 'entity' && l.leaf.startsWith('args.')))
       .map((l) => (l.type === 'entity' ? { ...l, name: `${l.name ?? l.id}.${l.leaf.slice(5)}` } : l));
@@ -521,14 +536,14 @@ export function makeCodeTools(host: CodeHost) {
       for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) entries[k] = { before: b[k] ?? null, after: a[k] ?? null };
       return { id: l.id, name: l.name ?? '', entries };
     });
-    const byGroup = new Map([...(await sceneGroups())].map(([m, g]) => [g, m]));
+    const byGroup = new Map((await sceneViews()).map(v => [v.group, v.model]));
     const groups = new Set(byGroup.keys());
     // Drawn items the person deleted (BL-14): their keys in the scene's repeat.omit.
     const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
     const deletedItems = c.leaves.filter((l) => l.leaf === 'repeat.omit' && byGroup.has(l.id)).flatMap((l) => {
       const was = new Set(list(l.before)), now = list(l.after);
-      return [...now.filter((k) => !was.has(k)).map((key) => ({ model: byGroup.get(l.id)!, key, restored: false })),
-        ...[...was].filter((k) => !now.includes(k)).map((key) => ({ model: byGroup.get(l.id)!, key, restored: true }))];
+      return [...now.filter((k) => !was.has(k)).map((key) => ({ group: l.id, model: byGroup.get(l.id)!, key, restored: false })),
+        ...[...was].filter((k) => !now.includes(k)).map((key) => ({ group: l.id, model: byGroup.get(l.id)!, key, restored: true }))];
     });
     const marks = c.created.filter((m) => SHAPES.has(m.type) && !groups.has(m.parent));
     const annotations: any[] = [];
@@ -540,7 +555,7 @@ export function makeCodeTools(host: CodeHost) {
         const b = box[m.id] ?? null;
         // What lies under it (Rust's spatial index), as scene items: a hit inside an item is that item.
         const hits = b && m.page ? await inRect(m.page, b) : [];
-        const under = [...new Set(hits.map((h) => /^(.*?\/~[^/]+)/.exec(h.id)?.[1]).filter((i): i is string => !!i && byId.has(i)))].map((i) => byId.get(i)!);
+        const under = [...new Set(hits.map((h) => h.sceneItem).filter((i): i is string => !!i && byId.has(i)))].map((i) => byId.get(i)!);
         // Nearest the mark's centre first: an X over a via names the via before the traces its box also touches.
         const centre = (r: Box) => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
         const away = (r: Box) => { const [a, c] = [centre(b!), centre(r)]; return Math.hypot(a[0] - c[0], a[1] - c[1]); };
@@ -983,7 +998,7 @@ export function makeCodeTools(host: CodeHost) {
     }
 
     async plan() {
-      return host.call('tx_apply', [json({ planIntents: this.intents })]);
+      return host.command({ op: 'tx_apply', request_json: json({ planIntents: this.intents }) });
     }
     /** `tx_apply`'s errors, each named by the call that wrote its intent. */
     private say(errors: { op?: number | null; message: string }[]) {
@@ -1008,7 +1023,7 @@ export function makeCodeTools(host: CodeHost) {
     async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };
       const document = host.documentSignal?.();
-      const r = await host.call('tx_apply', [json({ label, intents: this.intents, expectVersion })]);
+      const r = await host.command({ op: 'tx_apply', request_json: json({ label, intents: this.intents, expectVersion }) });
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
@@ -1038,7 +1053,7 @@ export function makeCodeTools(host: CodeHost) {
       .filter((c) => c.leaves?.['composition.dims']?.resolved !== '3d' && c.childCount > 0);
     const out: Record<string, unknown> = {};
     for (const c of comps) {
-      const r = await rpc<any>('spatial_query', [json({ in: c.id, report: VIEW })]);
+      const r = await spatial<LayoutReport>({ in: c.id, report: VIEW });
       if (r.overlapCount || r.clippedCount || r.pastEdge?.length || r.largestEmpty) out[`${c.name ?? c.id} (${c.id})`] = r;
     }
     return Object.keys(out).length ? out : null;
@@ -1051,11 +1066,11 @@ export function makeCodeTools(host: CodeHost) {
   async function txMeta() {
     const out = new Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>();
     const [comps, groups, libs, defs, nodes] = await Promise.all([
-      readFind({ type: 'composition', leaves: ['composition.dims'] }),
-      readFind({ type: 'group', leaves: ['layout.mode'] }),
-      readFind({ type: 'library' }),
-      readFind({ type: 'definition' }),
-      Promise.all(['let', 'slider', 'code_model', 'accumulate', 'use'].map((type) => readFind({ type }))),
+      inventory({ type: 'composition', leaves: ['composition.dims'] }),
+      inventory({ type: 'group', leaves: ['layout.mode'] }),
+      inventory({ type: 'library' }),
+      inventory({ type: 'definition' }),
+      Promise.all(['let', 'slider', 'code_model', 'accumulate', 'use'].map((type) => inventory({ type }))),
     ]);
     const dims = new Map(comps.nodes.map((c) => [c.id, (c.leaves?.['composition.dims']?.resolved as '2d' | '3d') ?? '2d']));
     for (const c of comps.nodes) out.set(c.id, { type: 'composition', dims: dims.get(c.id)!, parent: c.parent });
@@ -1083,9 +1098,8 @@ export function makeCodeTools(host: CodeHost) {
     return { types: out, libraryId: libs.nodes[0]?.id ?? null, defs: defMap };
   }
 
-  type CameraView = { comp: string; camera: string; viewport: [number, number] };
-  const cameraQuery = <T>({ comp, camera, viewport }: CameraView, operation: object) =>
-    rpc<T>('spatial_query', [json({ in: comp, scene3d: true, camera, viewport, ...operation })]);
+  const cameraQuery = <T extends Vec3 | MeshHit[] | Visibility>({ comp, camera, viewport }: CameraView, operation: object) =>
+    spatial<T>({ in: comp, scene3d: true, camera, viewport, ...operation });
   const iron = {
     ...discovery,
     async view(scope: string | null = null, options: ViewOptions = {}) {
@@ -1096,14 +1110,14 @@ export function makeCodeTools(host: CodeHost) {
     },
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
     layoutIssues: layoutReport,
-    project: (view: CameraView, point: number[]) => cameraQuery(view, { project: point }),
-    unproject: (view: CameraView, pixel: [number, number], depth: number) => cameraQuery(view, { pixel, depth }),
-    pick: (view: CameraView, pixel: [number, number]) => cameraQuery(view, { pixel }),
-    scene3d: (comp: string) => rpc('spatial_query', [json({ in: comp, scene3d: true })]),
+    project: (view: CameraView, point: number[]) => cameraQuery<Vec3>(view, { project: point }),
+    unproject: (view: CameraView, pixel: [number, number], depth: number) => cameraQuery<Vec3>(view, { pixel, depth }),
+    pick: (view: CameraView, pixel: [number, number]) => cameraQuery<MeshHit[]>(view, { pixel }),
+    scene3d: (comp: string) => spatial<MeshInfo[]>({ in: comp, scene3d: true }),
     lookAt,
     visibility: (view: CameraView, target: string, { grid, near }: { grid?: number; near?: number } = {}) =>
-      cameraQuery(view, { visibility: target, grid, near }),
-    raycast: (comp: string, origin: number[], direction: number[]) => rpc('spatial_query', [json({ in: comp, scene3d: true, ray: { origin, direction } })]),
+      cameraQuery<Visibility>(view, { visibility: target, grid, near }),
+    raycast: (comp: string, origin: number[], direction: number[]) => spatial<MeshHit[]>({ in: comp, scene3d: true, ray: { origin, direction } }),
     index, get, query, humanDelta,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
     /** The scene items of the code models, with bounds (composition px). */

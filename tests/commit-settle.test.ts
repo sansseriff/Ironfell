@@ -8,7 +8,7 @@ function harness(answers: Answer[]) {
   const asked: string[][] = [];
   let shown = 0;
   const host = {
-    call: async (fn: string) => fn === 'tx_apply' ? { ok: true, version: 2, aliases: {}, models: ['#7'] } : { version: 1, nodes: [], truncated: false, total: 0 },
+    command: async ({ op: fn }) => fn === 'tx_apply' ? { ok: true, version: 2, aliases: {}, models: ['#7'] } : { version: 1, nodes: [], truncated: false, total: 0 },
     subscribe: (q: { nodes: string[] }, cb: (v: unknown) => void) => {
       asked.push(q.nodes);
       let live = true;
@@ -79,7 +79,7 @@ test('a replacement cancels model settlement without retrying a successful write
   let writes = 0, stops = 0;
   const host = {
     documentSignal: () => lifetime.signal,
-    call: async (fn: string) => {
+    command: async ({ op: fn }) => {
       if (fn !== 'tx_apply') return { version: 1, nodes: [], total: 0 };
       writes++;
       return { ok: true, version: 2, aliases: {}, models: ['#7'] };

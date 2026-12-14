@@ -85,6 +85,7 @@ export type DocumentCommand =
   | { op: 'selection' }
   | { op: 'version' }
   | { op: 'doc_tree'; query_json: string }
+  | { op: 'scene_views'; include_items: boolean; model_id: string | null }
   | { op: 'doc_find'; query_json: string }
   | { op: 'doc_changes'; since: number }
   | { op: 'spatial_query'; query_json: string }
@@ -205,6 +206,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'selection': return { fn: command.op, args: [] };
     case 'version': return { fn: command.op, args: [] };
     case 'doc_tree': return { fn: command.op, args: [command.query_json] };
+    case 'scene_views': return { fn: command.op, args: [command.include_items, command.model_id] };
     case 'doc_find': return { fn: command.op, args: [command.query_json] };
     case 'doc_changes': return { fn: command.op, args: [command.since] };
     case 'spatial_query': return { fn: command.op, args: [command.query_json] };

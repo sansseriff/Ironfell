@@ -22,7 +22,7 @@ for (const m of idx.codeModels) {
   // composition is null for component kernels (the library's and the document's own); page models have one.
   models.push({ id: m.id, name: m.name, composition: m.composition, page: !!m.composition, status: m.status, error: m.error, src: String(full?.source ?? ''), data: full?.data ?? {} });
 }
-const values = await window.__iron.call('leaf_json', [idx.codeModels.map((m) => m.id), 'query.value']).catch(() => ({}));
+const values = await window.__iron.command({ op: 'leaf_json', nodes: idx.codeModels.map((m) => m.id), leaf: 'query.value' }).catch(() => ({}));
 const flat = (recs) => (recs ?? []).flatMap((r) => [r, ...flat(r.children)]);
 const recordsOf = (comp) => models.filter((m) => !comp || m.composition === comp).flatMap((m) => flat(values?.[m.id]?.scene));
 let items = null;
@@ -65,7 +65,7 @@ const H = {
   },
   /** The engine's layout report for main, as the agent's commits see it (BL-16): overlapping texts, clipped texts, past the 1600×1000 view. Reads only. */
   async layout() {
-    const r = await window.__iron.call('spatial_query', [JSON.stringify({ in: main, report: [1600, 1000] })]);
+    const r = await window.__iron.command({ op: 'spatial_query', query_json: JSON.stringify({ in: main, report: [1600, 1000] }) });
     return { overlaps: r?.overlapCount ?? 0, clipped: r?.clippedCount ?? 0, past: r?.pastEdge ?? [], examples: (r?.overlappingTexts ?? []).slice(0, 3).map((o) => o.texts) };
   },
 };

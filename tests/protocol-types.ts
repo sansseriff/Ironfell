@@ -16,3 +16,22 @@ const missingResult: CommandReply = { ty: 'documentView', requestId: 1, ok: true
 // @ts-expect-error Applied/complete do not promise pixels have been presented.
 const badAck: CommandReply = { ty: 'documentCall', requestId: 1, text: '{}', ack: 'rendered' };
 void [badEvent, missingResult, badAck];
+
+import type { CodeHost } from '../src-ui/model/code-tools';
+import type { ScopeEngine } from '../src-ui/runtime/scopes';
+
+async function checkReads(code: CodeHost, scope: ScopeEngine) {
+  const views = await code.command({ op: 'scene_views', include_items: true, model_id: null });
+  const group: string = views[0].group;
+  // @ts-expect-error View membership belongs to a placement, not the model status.
+  void views[0].busy;
+  // @ts-expect-error The scene filter takes a model ID or null.
+  await code.command({ op: 'scene_views', include_items: true, model_id: 1 });
+  const log = await scope.command({ op: 'scope_log', since: 1 });
+  // @ts-expect-error A pending install has no replay log.
+  if (log.pending) void log.ndjson;
+  // @ts-expect-error The scope engine cannot perform SDK transactions.
+  await scope.command({ op: 'tx_apply', request_json: '{}' });
+  return group;
+}
+void checkReads;

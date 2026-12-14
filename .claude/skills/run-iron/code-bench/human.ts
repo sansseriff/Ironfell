@@ -33,7 +33,7 @@ async function ironState(h: PageHost) {
   // 3D items' full poses (bounds hold only x, y): their scene records' p3/r3/s3.
   return h.eval(`const i = await __iron.code.index(); const items = await __iron.code.sceneItems(); const data = {};
     for (const m of i.codeModels) data[m.id] = (await __iron.code.get(m.id)).data;
-    const v = await __iron.call('leaf_json', [i.codeModels.map(m => m.id), 'query.value']);
+    const v = await __iron.command({ op: 'leaf_json', nodes: i.codeModels.map(m => m.id), leaf: 'query.value' });
     const poses = {}; for (const [m, val] of Object.entries(v)) for (const r of (val?.scene ?? [])) if (r.p3) poses[m + ':' + r.key] = [r.p3, r.r3, r.s3];
     for (const it of items) if (it.kind === 'mesh3d') it.bounds = poses[it.model + ':' + it.key] ?? it.bounds;
     return { i, items, data }`) as Promise<{ i: any; items: any[]; data: Record<string, unknown> }>;

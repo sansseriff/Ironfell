@@ -173,7 +173,7 @@ class Machines {
     // Inside the component a click selects a part; the component itself
     // selected would be dragged whole instead.
     const doc = controllerManager.docClient;
-    if (this.view?.main_of && doc.selection.length === 1 && doc.selection[0] === this.view.main_of) await doc.call("select", ["[]", "replace"]).catch(() => {});
+    if (this.view?.main_of && doc.selection.length === 1 && doc.selection[0] === this.view.main_of) await doc.replaceSelection([]).catch(() => {});
     return { ok: true };
   }
 
@@ -228,7 +228,7 @@ class Machines {
     if (!shown) return;
     const doc = controllerManager.docClient;
     const nodes = add ? [...new Set([...doc.selection, shown])] : [shown];
-    void doc.call("select", [JSON.stringify(nodes.map((node) => ({ node }))), "replace"]).catch(() => {});
+    void doc.replaceSelection(nodes).catch(() => {});
   }
 
   async patch(node: string, values: Record<string, string>, label: string) {

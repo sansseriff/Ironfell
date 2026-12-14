@@ -26,11 +26,11 @@ try {
   assert.equal(model.seen, true);
   const read = `const id = ${JSON.stringify(model.id)}; return (await iron.get(id)).data;`;
   assert.deepEqual(await run(read), {flag: 0, seen: true});
-  const before = await host.eval(`return (await __iron.call('settled', [[${JSON.stringify(model.id)}]])).seq`);
+  const before = await host.eval(`return (await __iron.command({ op: 'settled', nodes: [${JSON.stringify(model.id)}] })).seq`);
   await host.eval('const app = window.__iron; await app.load(await app.save()); return true');
   const deadline = Date.now() + 5000;
   for (;;) {
-    const result = await host.eval(`return await __iron.call('settled', [[${JSON.stringify(model.id)}]])`) as any;
+    const result = await host.eval(`return await __iron.command({ op: 'settled', nodes: [${JSON.stringify(model.id)}] })`) as any;
     if (result.done && result.models.length === 1 && result.models[0].published > Number(before)) break;
     assert.ok(Date.now() < deadline, JSON.stringify([result,host.errors,host.logs.slice(-5)]));
     await host.page.waitForTimeout(30);

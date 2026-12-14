@@ -11,7 +11,7 @@ page.setDefaultTimeout(10000);
 const errors: string[] = [];
 page.on('pageerror', e => errors.push(String(e)));
 const assert = (ok: unknown, why: string) => { if (!ok) throw new Error(why); };
-const call = (name: string, args: unknown[]) => page.evaluate(([name, args]) => (window as any).__iron.call(name, args), [name, args] as const);
+const call = (command: import('../../../src-ui/runtime/protocol.generated').DocumentCommand) => page.evaluate(c => (window as any).__iron.command(c), command);
 const save = () => page.evaluate(async () => JSON.parse(await (window as any).__iron.save()));
 const until = async (check: () => Promise<boolean>) => { const end = Date.now() + 5000; while (Date.now() < end) { if (await check()) return; await page.waitForTimeout(40); } throw new Error('state did not settle'); };
 const edit = async (xml: string) => { const r = await page.evaluate(xml => (window as any).__iron.edit(xml), xml); assert(r.ok, JSON.stringify(r)); };
@@ -22,7 +22,7 @@ try {
   await page.goto(process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo&layout=default');
   await page.waitForSelector('.loading', { state: 'detached', timeout: 60000 });
   await until(async () => {
-    try { await call('schema', []); return (await page.evaluate(() => (window as any).__iron.view({ fidelity: 'full' }))).includes('name="controls"'); }
+    try { await call({ op: 'schema' }); return (await page.evaluate(() => (window as any).__iron.view({ fidelity: 'full' }))).includes('name="controls"'); }
     catch { return false; }
   });
   const view = await page.evaluate(() => (window as any).__iron.view({ fidelity: 'full' }));
@@ -38,7 +38,7 @@ try {
   const id = (name: string): string => Object.keys(initial.facets.name).find(k => initial.facets.name[k].text === name)!;
   const [a, b, c, t, u] = ['multi A', 'multi B', 'multi C', 'multi text A', 'multi text B'].map(id);
   const select = async (nodes: string[]) => {
-    const r = await call('select', [JSON.stringify(nodes.map(node => ({ node, panel: 'controls' }))), 'replace']);
+    const r = await call({ op: 'select', items_json: JSON.stringify(nodes.map(node => ({ node, panel: 'controls' }))), mode: 'replace' });
     assert(r.ok, JSON.stringify(r));
     await until(async () => await page.locator('.inspector').getAttribute('data-selection') === nodes.join(' '));
     await until(async () => (await page.locator('.title-name').textContent()) === (nodes.length > 1 ? `${nodes.length} selected` : initial.facets.name[nodes[0]].text));
@@ -133,16 +133,16 @@ try {
   console.log('selection colors replace matching paints only');
   // Validation happens before applying any member of a batch.
   const before = await save();
-  const rejected = await call('inspect_patch', [a, JSON.stringify({ nodes: [a, '#zzzzzz'], values: { 'stroke.width': '9' } })]);
+  const rejected = await call({ op: 'inspect_patch', node: a, patch: JSON.stringify({ nodes: [a, '#zzzzzz'], values: { 'stroke.width': '9' } }) });
   assert(!rejected.ok && JSON.stringify(await save()) === JSON.stringify(before), 'invalid multi-edit partially applied');
   await edit(`<edit><set id="${a}" stroke.width="{= ${b}.stroke.width * 2}"/></edit>`);
   const linkedBefore = JSON.stringify(await save());
-  const conflict = await call('inspect_patch', [a, JSON.stringify({ nodes: [a, b], values: { 'stroke.width': '8' } })]);
+  const conflict = await call({ op: 'inspect_patch', node: a, patch: JSON.stringify({ nodes: [a, b], values: { 'stroke.width': '8' } }) });
   assert(!conflict.ok && JSON.stringify(await save()) === linkedBefore, 'conflicting source writes partially applied');
   const options = JSON.stringify({ nodes: [a, b] });
-  const gesture = await call('inspect_scrub', [a, 'stroke.width', 'begin', 0, 0, options]);
+  const gesture = await call({ op: 'inspect_scrub', node: a, leaf: 'stroke.width', phase: 'begin', token: 0, value: 0, options: options });
   assert(gesture.ok, 'bound scrub did not begin');
-  const scrubConflict = await call('inspect_scrub', [a, 'stroke.width', 'move', gesture.token, 8, options]);
+  const scrubConflict = await call({ op: 'inspect_scrub', node: a, leaf: 'stroke.width', phase: 'move', token: gesture.token, value: 8, options: options });
   assert(!scrubConflict.ok && JSON.stringify(await save()) === linkedBefore, 'conflicting scrub changed the document');
   await undo();
   await until(async () => (await save()).facets.stroke[a].width === 2);

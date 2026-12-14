@@ -42,7 +42,7 @@ async function ready() {
     await page.waitForTimeout(200);
   }
   await page.waitForSelector('.loading', { state: 'detached', timeout: 15000 });
-  await page.waitForFunction(async () => { try { return !!(await (window as any).__iron.call('schema')).types; } catch { return false; } }, undefined, { timeout: 15000 });
+  await page.waitForFunction(async () => { try { return !!(await (window as any).__iron.command({ op: 'schema' })).types; } catch { return false; } }, undefined, { timeout: 15000 });
   await page.getByRole('button', { name: 'Model (the agent)', exact: true }).first().click();
   await page.evaluate(({ endpoint, token }) => (window as any).__iron.configureAgent({ provider: 'codex', endpoint, token }), { endpoint, token });
 }

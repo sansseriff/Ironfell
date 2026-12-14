@@ -27,7 +27,7 @@ async function ready() {
   await page.getByRole('button', { name: 'Model (the agent)', exact: true }).first().waitFor({ timeout: 15000 });
   await page.waitForSelector('.loading', { state: 'detached', timeout: 15000 });
   await page.waitForFunction(async () => {
-    try { return !!(await (window as any).__iron.call('schema')).types; } catch { return false; }
+    try { return !!(await (window as any).__iron.command({ op: 'schema' })).types; } catch { return false; }
   });
   await page.getByRole('button', { name: 'Model (the agent)', exact: true }).first().click();
 }

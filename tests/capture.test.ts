@@ -1,3 +1,4 @@
+import { documentArguments } from '../src-ui/runtime/protocol.generated';
 import { describe, expect, test } from 'bun:test';
 import { makeCodeTools, type CodeHost } from '../src-ui/model/code-tools';
 import { capturePicture } from '../src-ui/model/api';
@@ -9,7 +10,7 @@ function fakeHost(picture: CodeHost['picture']) {
   const calls: [string, unknown[]][] = [];
   const sources: string[] = [];
   const host: CodeHost = {
-    call: async (fn, args) => { calls.push([fn, args]); throw new Error(`unexpected rpc ${fn}`); },
+    command: async (command) => { const { fn, args } = documentArguments(command); calls.push([fn, args]); throw new Error(`unexpected rpc ${fn}`); },
     subscribe: () => () => {},
     picture: async (source) => { sources.push(source); return picture(source); },
     preview: async () => { throw new Error('unused'); },
@@ -107,7 +108,7 @@ describe('capture frames', () => {
   test('iron.capture passes crop options through and refuses unknown ones', async () => {
     const asked: unknown[] = [];
     const host: CodeHost = {
-      call: async (fn) => { throw new Error(`unexpected rpc ${fn}`); },
+      command: async ({ op: fn }) => { throw new Error(`unexpected rpc ${fn}`); },
       subscribe: () => () => {},
       picture: async (_source, options) => { asked.push(options); return { name: 'p', mediaType: 'image/png', data: PNG, node: '#5', frame: frameFor([0, 0, 10, 10]) }; },
       preview: async () => { throw new Error('unused'); },
@@ -167,7 +168,7 @@ describe('capture frames', () => {
     const frame = frameFor([-412.25, 87.5, -12.75, 391]);
     const queries: any[] = [];
     const host: CodeHost = {
-      call: async (fn, args) => {
+      command: async (command) => { const { fn, args } = documentArguments(command);
         if (fn !== 'spatial_query') throw new Error(`unexpected rpc ${fn}`);
         const q = JSON.parse(args[0] as string);
         queries.push(q);

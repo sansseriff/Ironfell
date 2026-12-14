@@ -8,7 +8,7 @@ page.setDefaultTimeout(15000);
 const errors:string[]=[];page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.text().includes('panicked at'))errors.push(m.text());});
 const assert=(ok:unknown,why:string)=>{if(!ok)throw new Error(why);};
 const wait=()=>page.waitForTimeout(600);
-const call=async(name:string,args:unknown[]=[])=>page.evaluate(async({name,args})=>await (window as any).__iron.call(name,args),{name,args});
+const call = (command: import('../../../src-ui/runtime/protocol.generated').DocumentCommand) => page.evaluate(c => (window as any).__iron.command(c), command);
 const save=()=>page.evaluate(async()=>JSON.parse(await (window as any).__iron.save()));
 try {
 await page.goto(process.env.URL??'http://localhost:5186/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default');
@@ -28,7 +28,7 @@ const r=await page.evaluate(()=>(window as any).__iron.edit(`<edit>
 let d=await save();const named=(name:string)=>Object.entries(d.facets.name).find(([id,n]:any)=>n.text===name)![0];
 const comp=named('attachment bench'),roots=['fiber','shadow','endpoint A','endpoint B'].map(name=>Object.entries(d.facets.name).find(([id,n]:any)=>n.text===name && d.nodes[id].parent===comp)![0]);
 await page.evaluate(comp=>(window as any).__dock.addPanel({id:'attachment-bench',component:'view',title:'Attachment bench',params:{spec:{source:comp,notation:'composition'}},position:{referencePanel:'viewer',direction:'within'}}),comp);
-const made=await call('make_component',[JSON.stringify(roots),'fiber and shadow']);assert(made.ok,JSON.stringify(made));await wait();
+const made=await call({ op: 'make_component', ids: JSON.stringify(roots), name: 'fiber and shadow' });assert(made.ok,JSON.stringify(made));await wait();
 await page.getByRole('button',{name:'Attach points to control',exact:true}).click();await wait();
 const task=page.locator('[data-attachment-task]');
 for(const i of [0,1])await task.getByRole('button',{name:'Point 1',exact:true}).nth(i).click();
@@ -40,8 +40,8 @@ for(const i of [0,1])await task.getByRole('button',{name:'Point 2',exact:true}).
 await task.getByRole('button',{name:'Attach 2 points',exact:true}).click();await wait();
 await task.getByRole('button',{name:'Expose as output port',exact:true}).click();await wait();
 d=await save();assert(Object.keys(d.facets.attachment??{}).length===4,'did not attach both ends');
-let info=await call('author',['attachment_info',JSON.stringify({target:made.picture})]);assert(info.ok,JSON.stringify(info));const b=info.controls.find((c:any)=>c.name==='endpoint B');
-const patch=await call('inspect_patch',[b.id,JSON.stringify({values:{'transform2d.y':'260'},label:'move endpoint'})]);assert(patch.ok,JSON.stringify(patch));await wait();
+let info=await call({ op: 'author', verb: 'attachment_info', args: JSON.stringify({target:made.picture}) });assert(info.ok,JSON.stringify(info));const b=info.controls.find((c:any)=>c.name==='endpoint B');
+const patch=await call({ op: 'inspect_patch', node: b.id, patch: JSON.stringify({values:{'transform2d.y':'260'},label:'move endpoint'}) });assert(patch.ok,JSON.stringify(patch));await wait();
 await task.getByRole('button',{name:'Edit offset',exact:true}).first().click();await task.getByRole('textbox',{name:'Attachment Y offset',exact:true}).fill('14');await task.getByRole('button',{name:'Save offset',exact:true}).click();await wait();
 await task.getByRole('button',{name:'Detach',exact:true}).first().click();await wait();d=await save();assert(Object.keys(d.facets.attachment??{}).length===3,'detach failed');
 await page.evaluate(()=>(window as any).__iron.undo());await wait();d=await save();assert(Object.keys(d.facets.attachment??{}).length===4,'detach undo failed');

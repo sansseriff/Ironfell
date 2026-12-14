@@ -2033,6 +2033,38 @@ pub fn doc_tree(app: &mut WorkerApp, query_json: String) -> String {
     }
 }
 
+/// All placed scene views, independent of the bounded document browser.
+/// Read actual expanded items so omissions and repeat budgets match the editor.
+pub fn scene_views(app: &mut WorkerApp, include_items: bool, model_id: Option<String>) -> String {
+    use iron_document::{composition::composition_of, handle::scene_model_of, query::to_plain};
+    use serde_json::json;
+    agent_current(app, &[], false);
+    let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
+    let doc = store.0.tree();
+    let path = "item.value".parse().unwrap();
+    let mut views = vec![];
+    for node in doc.live_nodes().filter(|n| n.ty.name() == "group" && !n.id.is_session() && !n.id.is_item_scope()) {
+        let group = node.id;
+        let Some(model) = scene_model_of(doc, store.0.reactive(), group) else { continue };
+        if model_id.as_ref().is_some_and(|id| *id != model.to_string()) {
+            continue;
+        }
+        let Some(page) = composition_of(doc, group) else { continue };
+        let mut items = vec![];
+        if include_items {
+            for &id in doc.children(group).iter().filter(|id| id.is_item_scope()) {
+                if let Some(value) = store.0.resolved(id, path) {
+                    let v = to_plain(&value);
+                    items.push(json!({"id": id, "key": v["key"], "kind": v["kind"], "name": v["name"],
+                        "meta": v["meta"], "bounds": v["bb"], "drag": !v["drag"].is_null() && v["drag"] != false}));
+                }
+            }
+        }
+        views.push(json!({"group": group, "model": model, "composition": page, "items": items}));
+    }
+    json!(views).to_string()
+}
+
 /// Nodes matching a filter (`agent_api::FindQuery`, plus `includeBounds`).
 pub fn doc_find(app: &mut WorkerApp, query_json: String) -> String {
     let raw: serde_json::Value = match serde_json::from_str(&query_json) { Ok(v) => v, Err(e) => return err_json(e) };
@@ -2102,7 +2134,19 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
             let dy = (b.y0 - p.y).max(0.0).max(p.y - b.y1);
             dx * dx + dy * dy <= r * r
         }))
-        .map(|(h, b)| serde_json::json!({"id": h.to_string(), "bounds": [b.x0, b.y0, b.x1, b.y1]}))
+        .map(|(h, b)| {
+            let mut hit = serde_json::json!({"id": h.to_string(), "bounds": [b.x0, b.y0, b.x1, b.y1]});
+            if h.is_expanded() {
+                use iron_document::agent_api::{owners, OwnerDto};
+                if let Some(item) = owners(store.0.tree(), store.0.reactive(), h).into_iter().find_map(|o| match o {
+                    OwnerDto::Item { model: Some(_), item, .. } => Some(item),
+                    _ => None,
+                }) {
+                    hit["sceneItem"] = item.into();
+                }
+            }
+            hit
+        })
         .collect();
     serde_json::Value::Array(hits).to_string()
 }
@@ -2985,6 +3029,24 @@ mod settled_tests {
         let bp_only_res = parse_settled(&mut bp_app, vec![]);
         assert_eq!(bp_only_res["done"], json!(true));
         assert_eq!(bp_only_res["models"], json!([]));
+    }
+
+    #[test]
+    fn scene_views_preserve_multiple_placements_beyond_find_limit() {
+        let mut store = Store::new();
+        let mut intents = vec![
+            json!({"op":"create","type":"composition","id":"$c","props":{"name":"Main","dims":"2d"}}),
+            json!({"op":"create","type":"code_model","id":"$m","in":"$c","props":{"name":"m","model":"code:js","source":"run()","debounce":0,"input":{"bind":"record()"}}}),
+        ];
+        for i in 0..505 {
+            intents.push(json!({"op":"create","type":"group","in":"$c","props":{"name":format!("g{i}"),"repeat.each":{"bind":"get($m, 'scene', list())"}}}));
+        }
+        apply(&mut store, Json::Array(intents));
+        let mut app = app_with(store);
+        let views: Vec<Json> = serde_json::from_str(&super::scene_views(&mut app, false, None)).unwrap();
+        assert_eq!(views.len(), 505);
+        assert_eq!(views[0]["model"], views[504]["model"]);
+        assert_ne!(views[0]["group"], views[504]["group"]);
     }
 
     #[test]

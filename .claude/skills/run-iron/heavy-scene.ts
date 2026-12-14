@@ -26,7 +26,7 @@ try {
   await page.waitForFunction(() => !!(window as any).__iron?.selection, {}, { timeout: 60000 });
   await page.bringToFront();
   await page.waitForTimeout(2000);
-  results.build = await page.evaluate(async () => (await (window as any).__iron.call('frame_stats', [])) ?? null).catch(() => null);
+  results.build = await page.evaluate(async () => (await (window as any).__iron.command({ op: 'frame_stats' })) ?? null).catch(() => null);
   // TAB=<title>: import into and interact with that dock tab's view (e.g.
   // Pendulum, Controls) instead of the main view, which shows several
   // compositions through embeds.

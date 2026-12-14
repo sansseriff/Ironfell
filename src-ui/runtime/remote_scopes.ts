@@ -5,7 +5,8 @@ export interface ScopeInfo {
   schema: number;
   scope: string | null;
   version: number;
-  busy?: boolean;
+  frozen: boolean;
+  busy: boolean;
 }
 
 export interface RemoteScopeHost {

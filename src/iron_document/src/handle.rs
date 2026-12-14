@@ -169,23 +169,29 @@ fn input_leaf(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId, name
 pub fn model_of_scene(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::NodeId) -> Option<crate::id::NodeId> {
     let expr = |l: Leaf| reactive.expr_of(l).or_else(|| doc.leaf(l.node, l.path).and_then(|s| s.expr()));
     let mut todo = vec![Leaf { node: scene, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()? }];
-    for _ in 0..8 {
-        let mut next = Vec::new();
-        for l in todo {
-            for d in expr(l).map(|e| e.deps()).unwrap_or_default() {
-                match d.path.facet {
-                    crate::facet::FacetKind::Query => return Some(d.node),
-                    crate::facet::FacetKind::Let => next.push(d),
-                    _ => {}
+    // A computed list may read several models. It cannot identify a unique
+    // owner for a drag or an SDK edit, regardless of dependency order.
+    let mut seen = std::collections::BTreeSet::new();
+    let mut owner = None;
+    while let Some(leaf) = todo.pop() {
+        if !seen.insert(leaf) {
+            continue;
+        }
+        let Some(expression) = expr(leaf) else { continue };
+        for d in expression.deps() {
+            match d.path.facet {
+                crate::facet::FacetKind::Query => {
+                    if owner.is_some_and(|id| id != d.node) {
+                        return None;
+                    }
+                    owner = Some(d.node);
                 }
+                crate::facet::FacetKind::Let => todo.push(d),
+                _ => {}
             }
         }
-        if next.is_empty() {
-            return None;
-        }
-        todo = next;
     }
-    None
+    owner
 }
 
 /// The code model whose `'scene'` list `group` repeats (`get(#m, 'scene', …)`
@@ -201,25 +207,24 @@ pub fn scene_model_of(doc: Tree<'_>, reactive: &Reactive, group: NodeId) -> Opti
     is_scene.then(|| model_of_scene(doc, reactive, group)).flatten()
 }
 
-fn first_ref_node(expr: &Expr) -> Option<NodeId> {
-    match expr {
-        Expr::Ref(l) => Some(l.node),
-        Expr::Lit(Value::Ref(id)) => Some(*id),
-        Expr::Neg(a) | Expr::Not(a) | Expr::Get(a, _) | Expr::Lambda(_, a) => first_ref_node(a),
-        Expr::Bin(_, a, b) => first_ref_node(a).or_else(|| first_ref_node(b)),
-        Expr::If(c, a, b) => first_ref_node(c).or_else(|| first_ref_node(a)).or_else(|| first_ref_node(b)),
-        Expr::Call(_, args) => args.iter().find_map(first_ref_node),
-        Expr::Apply(f, args) => first_ref_node(f).or_else(|| args.iter().find_map(first_ref_node)),
-        Expr::With(bs, body) => bs.iter().find_map(|(_, e)| first_ref_node(e)).or_else(|| first_ref_node(body)),
-        Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) | Expr::Token(_) => None,
-    }
+/// One named input of a code model: what an entry of its `query.input`
+/// record (`record(name: expr, …)`) reads, and what to write to change it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelInput {
+    pub name: String,
+    /// The authored leaf an edit writes to change this input: the entry is a
+    /// plain reference whose handle is direct, an alias, or linear in one
+    /// constant (a placed slider's `value` is its entity's `args.level` times
+    /// its unit). None for an input computed from other leaves, another
+    /// model's data, a clock, or a leaf inside an instance.
+    pub source: Option<Leaf>,
+    /// Every leaf the entry's formula reads, once each.
+    pub reads: Vec<Leaf>,
 }
 
-/// A code model's named input nodes from its `query.input` binding
-/// (`record(name: expr, …)`), in declaration order. A derived output port of
-/// a placed component (`#entity/port.port.signal`) resolves to its placed
-/// `use` figure when one exists so edits reach it directly.
-pub fn model_inputs(doc: Tree<'_>, reactive: &Reactive, model: NodeId) -> Vec<(String, NodeId)> {
+/// A code model's named inputs from its `query.input` binding, in
+/// declaration order (see [`ModelInput`]).
+pub fn model_inputs(doc: Tree<'_>, reactive: &Reactive, model: NodeId) -> Vec<ModelInput> {
     let Ok(path) = crate::facet::LeafPath::new(crate::facet::FacetKind::Query, "input") else { return Vec::new() };
     let leaf = Leaf { node: model, path };
     let Some(Expr::Call(f, args)) = reactive.expr_of(leaf).or_else(|| doc.leaf(model, path).and_then(|s| s.expr())) else {
@@ -231,14 +236,16 @@ pub fn model_inputs(doc: Tree<'_>, reactive: &Reactive, model: NodeId) -> Vec<(S
     args.chunks(2)
         .filter_map(|p| match p {
             [Expr::Lit(Value::Str(k) | Value::Enum(k)), expr] => {
-                let mut node = first_ref_node(expr)?;
-                if doc.ty_of(node).is_some_and(|t| t.name() == "port")
-                    && let Some(entity) = node.expanded_root()
-                    && doc.ty_of(entity).is_some_and(|t| t.name() == "entity")
-                {
-                    node = crate::composition::figures_of(doc, entity).into_iter().next().unwrap_or(entity);
+                let source = match expr {
+                    Expr::Ref(l) => match handle(doc, reactive, *l) {
+                        Handle::Direct => Some(*l),
+                        Handle::Alias { source } | Handle::Linear { source, .. } => Some(source),
+                        _ => None,
+                    },
+                    _ => None,
                 }
-                Some((k.clone(), node))
+                .filter(|s| !s.node.is_expanded() && !s.node.is_session());
+                Some(ModelInput { name: k.clone(), source, reads: expr.deps().into_iter().collect() })
             }
             _ => None,
         })

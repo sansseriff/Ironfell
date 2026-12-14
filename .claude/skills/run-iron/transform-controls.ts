@@ -9,7 +9,7 @@ const page = await browser.newPage({viewport:{width:1680,height:1000},deviceScal
 page.setDefaultTimeout(15000);
 const errors:string[]=[]; page.on('pageerror',e=>errors.push(String(e))); page.on('console',m=>{if(m.text().includes('panicked at'))errors.push(m.text());});
 const assert=(ok:unknown,why:string)=>{if(!ok)throw new Error(why);};
-const call=(name:string,args:unknown[]=[])=>page.evaluate(({name,args})=>(window as any).__iron.call(name,args),{name,args});
+const call = (command: import('../../../src-ui/runtime/protocol.generated').DocumentCommand) => page.evaluate(c => (window as any).__iron.command(c), command);
 const save=()=>page.evaluate(async()=>JSON.parse(await (window as any).__iron.save()));
 const until=async(test:()=>Promise<boolean>)=>{const end=Date.now()+10000;while(Date.now()<end){if(await test())return;await page.waitForTimeout(50);}throw new Error('state did not settle');};
 const wait=()=>page.waitForTimeout(180);
@@ -32,7 +32,7 @@ try {
   const xy=(x:number,y:number)=>({x:box!.x+x,y:box!.y+y});
   const click=async(x:number,y:number)=>{const p=xy(x,y);await page.mouse.move(p.x,p.y);await wait();await page.mouse.down();await wait();await page.mouse.up();await wait();};
   const drag=async(x:number,y:number,u:number,v:number)=>{const p=xy(x,y),q=xy(u,v);await page.mouse.move(p.x,p.y);await wait();await page.mouse.down();await wait();await page.mouse.move(q.x,q.y,{steps:12});await wait();await page.mouse.up();await wait();};
-  const select=async(ids:string[])=>{const r=await call('select',[JSON.stringify(ids.map(node=>({node,panel:'pivot-bench'}))),'replace']);assert(r.ok,JSON.stringify(r));await until(async()=>await page.locator('.inspector').getAttribute('data-selection')===ids.join(' '));await wait();};
+  const select=async(ids:string[])=>{const r=await call({ op: 'select', items_json: JSON.stringify(ids.map(node=>({node,panel:'pivot-bench'}))), mode: 'replace' });assert(r.ok,JSON.stringify(r));await until(async()=>await page.locator('.inspector').getAttribute('data-selection')===ids.join(' '));await wait();};
   const create=()=>page.getByRole('button',{name:'Create control',exact:true}).click();
   await select([a,b]);
   let snapshot=content(await save());
@@ -64,7 +64,7 @@ try {
   await until(async()=>Math.abs((await save()).facets.transform2d[control].rot)>1.4);
   d=await save();assert(Math.abs(d.facets.transform2d[control].x-160)<0.1 && Math.abs(d.facets.transform2d[control].y-220)<0.1,'rotation moved actual origin');
   await undo();
-  const scaled=await call('inspect_patch',[control,JSON.stringify({values:{'transform2d.sx':'3','transform2d.sy':'0.5'},label:'scale control'})]);assert(scaled.ok,JSON.stringify(scaled));await wait();
+  const scaled=await call({ op: 'inspect_patch', node: control, patch: JSON.stringify({values:{'transform2d.sx':'3','transform2d.sy':'0.5'},label:'scale control'}) });assert(scaled.ok,JSON.stringify(scaled));await wait();
   await drag(160,186,194,220);
   await until(async()=>Math.abs((await save()).facets.transform2d[control].rot)>1.4);
   d=await save();assert(Math.abs(d.facets.transform2d[control].x-160)<0.1,'scaled control handle shifted origin');

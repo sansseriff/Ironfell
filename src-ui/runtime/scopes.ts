@@ -10,14 +10,57 @@
  * (no runes) so it runs under `bun test`; the document client mirrors its
  * state into reactive fields through `onChange`.
  */
+import type { DocumentCommand } from './protocol.generated';
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
 import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
-import { remoteScopes } from './remote_scopes';
-import { LiveRoom, ScopeDownloadError } from './live_room';
+import { remoteScopes, type ScopeInfo } from './remote_scopes';
+import { LiveRoom, ScopeDownloadError, type RoomExchangeReply, type RoomOpenReply } from './live_room';
+
+export type { ScopeInfo, RoomOpenReply, RoomExchangeReply };
+
+export interface ScopeOpenReply {
+  version: number;
+  replayed: number;
+  skipped: number;
+  failed: { index: number; message: string } | null;
+}
+
+export type ScopeLogReply =
+  | { pending: true }
+  | { pending: false; scope: string | null; version: number; gap: boolean; ndjson: string; count: number };
+
+export type ScopeCommand = Extract<DocumentCommand, {
+  op:
+    | 'scope_info'
+    | 'scope_open'
+    | 'scope_assign'
+    | 'scope_template'
+    | 'scope_log'
+    | 'scope_freeze'
+    | 'image_assets'
+    | 'room_open'
+    | 'room_exchange'
+    | 'clear_peers';
+}>;
+
+export interface ScopeReplyMap {
+  scope_info: ScopeInfo;
+  scope_open: ScopeOpenReply;
+  scope_assign: { scope: string | null };
+  scope_template: { snapshot: string };
+  scope_log: ScopeLogReply;
+  scope_freeze: { frozen: boolean };
+  image_assets: string[];
+  room_open: RoomOpenReply;
+  room_exchange: RoomExchangeReply;
+  clear_peers: Record<string, never>;
+}
+
+export type ScopeReply<C extends ScopeCommand> = ScopeReplyMap[C['op']];
 
 export interface ScopeEngine {
-  /** A document call, its JSON reply parsed. */
-  call(fn: string, args: unknown[]): Promise<any>;
+  /** A typed scope/room document command, its JSON reply parsed. */
+  command<C extends ScopeCommand>(command: C): Promise<ScopeReply<C>>;
   save(): Promise<string>;
   installed?(): Promise<void>;
 }
@@ -53,8 +96,6 @@ export interface ScopeState {
   storage: 'opfs' | 'memory' | 'off';
 }
 
-interface LogReply { pending: boolean; scope?: string | null; version?: number; gap?: boolean; ndjson?: string; count?: number }
-
 export class Scopes {
   /** When the log is long enough to fold into a snapshot (§4.2). */
   compactAt = { transactions: 2000, bytes: 2 * 1024 * 1024 };
@@ -87,9 +128,9 @@ export class Scopes {
 
   private room: LiveRoom | null = null;
   sendPresence(frame: string) { this.room?.sendPresence(frame); }
-  info() { return this.engine.call('scope_info', []); }
+  info() { return this.engine.command({ op: 'scope_info' }); }
 
-  imageHashes(text: string): Promise<string[]> { return this.engine.call('image_assets', [text]); }
+  imageHashes(text: string): Promise<string[]> { return this.engine.command({ op: 'image_assets', snapshot: text }); }
 
   private token?: string;
 
@@ -203,7 +244,7 @@ export class Scopes {
       }
       if ('create' in target) {
         if (target.create === 'empty') {
-          const { snapshot } = await this.engine.call('scope_template', ['empty']);
+          const { snapshot } = await this.engine.command({ op: 'scope_template', kind: 'empty' });
           await this.adopt(snapshot, 'Untitled');
         } else {
           await prepare();
@@ -322,7 +363,7 @@ export class Scopes {
   /** A new scope from a template (`scope_template`): `empty` or `demo`. */
   create(kind: 'empty' | 'demo', name = kind === 'demo' ? 'Demo' : 'Untitled'): Promise<void> {
     return this.serial(async () => {
-      const { snapshot } = await this.engine.call('scope_template', [kind]);
+      const { snapshot } = await this.engine.command({ op: 'scope_template', kind });
       await this.adopt(snapshot, name);
     });
   }
@@ -424,7 +465,7 @@ export class Scopes {
       if (stored) {
         await this.openStored(stored);
       } else {
-        const { snapshot } = await this.engine.call('scope_template', ['empty']);
+        const { snapshot } = await this.engine.command({ op: 'scope_template', kind: 'empty' });
         await this.adopt(snapshot, 'Untitled');
       }
     });
@@ -469,7 +510,7 @@ export class Scopes {
     const id = stored.meta.id;
     if (!locked) this.release = await this.acquire(id);
     this.readOnly = !!this.locks && !this.release;
-    const r = await this.engine.call('scope_open', [id, stored.snapshot, stored.log, this.readOnly || !!stored.meta.remote]);
+    const r = await this.engine.command({ op: 'scope_open', id, snapshot: stored.snapshot, log: stored.log, read_only: this.readOnly || !!stored.meta.remote });
     this.current = stored.meta;
     this.persisted = r.version;
     this.logCount = r.replayed;
@@ -541,7 +582,7 @@ export class Scopes {
     }
     // The new copy is durable before a stopped room or a local lock is released.
     await this.leave(duplicating);
-    const r = await this.engine.call('scope_open', [id, text, [], false]);
+    const r = await this.engine.command({ op: 'scope_open', id, snapshot: text, log: [], read_only: false });
     await this.storage.setLast(id);
     this.release = await this.acquire(id);
     this.current = meta;
@@ -556,7 +597,7 @@ export class Scopes {
 
   private async createFromOpen(name: string) {
     const id = newScopeId();
-    await this.engine.call('scope_assign', [id]);
+    await this.engine.command({ op: 'scope_assign', id });
     const snapshot = await this.engine.save();
     const version = snapshotVersion(snapshot);
     const now = Date.now();
@@ -575,7 +616,7 @@ export class Scopes {
   /** The engine's feed, until it has nothing newer. */
   private async drain(): Promise<void> {
     if (!this.current || this.readOnly || this.paused) return;
-    const r: LogReply = await this.engine.call('scope_log', [this.persisted]);
+    const r = await this.engine.command({ op: 'scope_log', since: this.persisted });
     if (r.pending) {
       await this.installed();
       return this.drain();
@@ -583,7 +624,7 @@ export class Scopes {
     if (r.scope !== this.current.id) {
       // A plain `load` replaced the document: it becomes this scope's
       // contents, as a new snapshot.
-      await this.engine.call('scope_assign', [this.current.id]);
+      await this.engine.command({ op: 'scope_assign', id: this.current.id });
       await this.compact();
       return;
     }
@@ -594,11 +635,11 @@ export class Scopes {
       return;
     }
     if (!r.count) return;
-    const first = r.version! - r.count + 1;
-    await this.storage.append(this.current.id, first, r.ndjson!);
-    this.persisted = r.version!;
+    const first = r.version - r.count + 1;
+    await this.storage.append(this.current.id, first, r.ndjson);
+    this.persisted = r.version;
     this.logCount += r.count;
-    this.logBytes += r.ndjson!.length;
+    this.logBytes += r.ndjson.length;
     if (this.logCount >= this.compactAt.transactions || this.logBytes >= this.compactAt.bytes) await this.compact();
   }
 
@@ -607,8 +648,8 @@ export class Scopes {
   private async installed() {
     if (this.engine.installed) return this.engine.installed();
     // Synchronous hosts finish installation on the next call.
-    if ((await this.engine.call('scope_log', [this.persisted])).pending &&
-        (await this.engine.call('scope_log', [this.persisted])).pending)
+    if ((await this.engine.command({ op: 'scope_log', since: this.persisted })).pending &&
+        (await this.engine.command({ op: 'scope_log', since: this.persisted })).pending)
       throw new Error('The engine did not install the document');
   }
 
@@ -659,7 +700,7 @@ export class Scopes {
         return;
       }
       if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-      await this.engine.call('scope_freeze', [id, null]);
+      await this.engine.command({ op: 'scope_freeze', id, client: null });
       try {
         await this.room?.exchange();
         if (this.room && !this.room.synced) throw new Error('Finish syncing or duplicate before transferring this document.');

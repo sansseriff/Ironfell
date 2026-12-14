@@ -51,7 +51,7 @@ import type { ClientRequest, RequestPayload, UiRequest, UiEvent } from './protoc
 import { lastCopied } from './clipboard';
 import { controlState, runCommand, type MenuItem } from './commands.svelte';
 import { documentArguments, type DocumentCommand } from './protocol.generated';
-import { Scopes, webLocks, type ScopeState } from './scopes';
+import { Scopes, webLocks, type ScopeLogReply, type ScopeState } from './scopes';
 import { OpfsScopeStorage } from './scope_storage';
 import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
 import { persistent, scopesUrl, showScope, takeOpeningFile, target } from '../route';
@@ -211,7 +211,7 @@ export class DocumentClient {
   /** The open scope, kept durable; null on an ephemeral page. One per page,
    *  across engine restarts. */
   readonly scopes: Scopes | null = persistent()
-    ? new Scopes({ call: (fn, args) => this.call(fn, args), save: () => this.save(), installed: () => this.settled() }, new OpfsScopeStorage(), webLocks())
+    ? new Scopes({ command: command => this.command(command), save: () => this.save(), installed: () => this.settled() }, new OpfsScopeStorage(), webLocks())
     : null;
   /** Content-addressed image asset storage, remote sync, and engine hydration. */
   readonly imageAssets = new ImageAssetLoader({
@@ -278,7 +278,8 @@ export class DocumentClient {
     const view = (q: ViewQuery) => this.request('documentView', { query: { scope: null, depth: null, ...q } });
     (window as any).__iron = {
       // Diagnostic access to JSON-returning operations, including contract errors.
-      call: (name: string, args: unknown[] = []) => this.call(name, args),
+      command: (command: DocumentCommand) => this.command(command),
+      rawDocumentCall: async (fn: string, args: unknown[]) => JSON.parse(await this.request('documentCall', { fn, args })),
       subscriptions: () => this.subscriptions.stats(),
       protocolState: () => ({ generation: this.generation, pending: this.pending.size, session: this.sessionId, version: this.version, sessionVersion: this.sessionVersion, resolvedVersion: this.resolvedVersion, canUndo: this.canUndo, canRedo: this.canRedo }),
       save: () => this.save(),
@@ -307,7 +308,7 @@ export class DocumentClient {
       code: makeCodeTools({
         documentSignal: () => this.documentLife.signal,
         view,
-        call: (fn, args) => this.call(fn, args),
+        command: command => this.command(command),
         subscribe: (command, value) => this.subscribe(command, value),
         picture: (source, options) => this.capturePicture(source, undefined, options),
         preview: request => this.preview(request),
@@ -655,14 +656,14 @@ export class DocumentClient {
     }
   }
 
+  replaceSelection(nodes: string[]) {
+    const items_json = JSON.stringify(nodes.map(node => ({ node })));
+    return this.command<{ ok: boolean; error?: string }>({ op: 'select', items_json, mode: 'replace' });
+  }
+
   /** Checked, named payloads at the shell boundary; positional FFI stays here. */
   async command<T = any>(command: DocumentCommand): Promise<T> {
     return JSON.parse(await this.request('documentCall', documentArguments(command)));
-  }
-
-  /** Diagnostic compatibility entry, intentionally checked by Rust at runtime. */
-  async call(fn: string, args: unknown[]): Promise<any> {
-    return JSON.parse(await this.request('documentCall', { fn, args }));
   }
 
   /** Link two pictures (ECM §7.2). A merge question is kept in `question`
@@ -769,10 +770,10 @@ export class DocumentClient {
     this.scopeWaiters.add(resolve);
     const timeout = setTimeout(resolve, 15000);
     try {
-      if ((await this.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending) {
+      if ((await this.command<ScopeLogReply>({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending) {
         await promise;
         if (this.generation !== session) throw new Error('session disposed');
-        if ((await this.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending)
+        if ((await this.command<ScopeLogReply>({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending)
           throw new Error('The engine did not install the document');
       }
     } finally {

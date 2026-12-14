@@ -60,7 +60,7 @@ eval "after delete: tab open " + !!__dock.getPanel('Pendulum')
 key Meta+z
 sleep 600
 logs applied
-eval (async () => "after undo: " + JSON.stringify((await __iron.call('compositions', [])).filter(c => !c.session).map(c => c.name)))()
+eval (async () => "after undo: " + JSON.stringify((await __iron.command({ op: 'compositions' })).filter(c => !c.session).map(c => c.name)))()
 eval (() => { __dock.addPanel({ id: 'ghost', component: 'view', title: 'Ghost', params: { spec: { source: 'ghost', notation: 'composition' } } }); return 1 })()
 sleep 500
 eval "missing view shown: " + !!document.querySelector('.missing')

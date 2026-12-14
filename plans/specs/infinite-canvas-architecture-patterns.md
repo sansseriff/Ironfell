@@ -361,7 +361,8 @@ Native build: 231 s cold, 21 s warm; dispatcher test: 178 s cold; native workspa
   arity, argument order and signature types, failing on unsupported syntax/types.
   `bun run check` rejects stale generated types and runs negative type fixtures.
   UI/model code uses named command objects; raw string/positional dispatch is
-  confined to transport and the intentionally untyped `__iron.call` diagnostic.
+  confined to transport and `__iron.rawDocumentCall` for malformed dispatch tests.
+  Browser controls use `__iron.command({ op, … })`.
 - `PendingRequests` bounds pending calls and settles them on replacement,
   disposal, send failure or timeout. Session envelopes, transport disposal guards,
   guarded async authoring and per-query generations prevent stale publication.

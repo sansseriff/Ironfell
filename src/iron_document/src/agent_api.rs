@@ -47,9 +47,14 @@ pub struct NodeDto {
     /// The code model whose scene this group repeats (`handle::scene_model_of`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene_of: Option<String>,
-    /// A code model's named input nodes (`handle::model_inputs`).
+    /// A code model's named inputs, in declaration order (`handle::model_inputs`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub inputs: Option<serde_json::Map<String, serde_json::Value>>,
+    pub inputs: Option<Vec<InputDto>>,
+    /// What derives this node, innermost first: each repeat item and each
+    /// instance it is a part of (`NodeId::expanded_parts`). Empty for an
+    /// authored node.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owners: Vec<OwnerDto>,
     /// Its children, in order, when the read went into them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<String>>,
@@ -59,6 +64,113 @@ pub struct NodeDto {
     /// Leaves written away from their facet's default.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub leaves: BTreeMap<String, LeafDto>,
+}
+
+/// A leaf of a node: `{ id: "#8", leaf: "let.value" }`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LeafRef {
+    pub id: String,
+    pub leaf: String,
+}
+
+impl LeafRef {
+    fn of(l: crate::expr::Leaf) -> Self {
+        LeafRef { id: l.node.to_string(), leaf: l.path.to_string() }
+    }
+}
+
+/// One named input of a code model.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct InputDto {
+    pub name: String,
+    /// The authored leaf to write to change it (`handle::ModelInput::source`);
+    /// absent for a computed input, which changes only through `reads`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceDto>,
+    /// Every leaf the input's formula reads.
+    pub reads: Vec<LeafRef>,
+}
+
+/// An input's editable leaf, and the placed `use` that shows it when the
+/// leaf is a component instance's argument (`args.level` of a placed slider).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SourceDto {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub leaf: String,
+    #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
+    pub figure: Option<String>,
+}
+
+/// One step of what derives a node (`NodeDto::owners`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OwnerDto {
+    /// An item of a repeat (or conditional) group `of`: `item` is the
+    /// item's own node, `key` its key, and `model` the code model whose
+    /// scene the group draws, if it draws one.
+    #[serde(rename_all = "camelCase")]
+    Item {
+        of: String,
+        derived: bool,
+        item: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// A part of instance `of` (a placed `use` or an entity): `part` is the
+    /// definition node it copies and `name` that node's name; `def` is what
+    /// `of` is an instance of. `derived` when `of` is itself a part of an
+    /// outer instance or item, and so not edited directly.
+    #[serde(rename_all = "camelCase")]
+    Part {
+        of: String,
+        derived: bool,
+        part: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        def: Option<String>,
+    },
+}
+
+/// What derives `id`, innermost first, from its id's path and the
+/// document's groups and instances; works for an id no longer live, as long
+/// as its owners are.
+pub fn owners(doc: Tree<'_>, reactive: &crate::graph::Reactive, id: NodeId) -> Vec<OwnerDto> {
+    let mut out = Vec::new();
+    let mut cur = id;
+    while let Some((of, local)) = cur.expanded_parts() {
+        if crate::expand::is_item_owner(doc, of) {
+            out.push(OwnerDto::Item {
+                of: of.to_string(),
+                derived: of.is_expanded(),
+                item: cur.to_string(),
+                key: cur.item_of(of).unwrap_or_default(),
+                model: crate::handle::scene_model_of(doc, reactive, of).map(|m| m.to_string()),
+            });
+        } else if !of.is_item_scope() {
+            // An item's own node holds its copies; the next step names the item.
+            out.push(OwnerDto::Part { of: of.to_string(), derived: of.is_expanded(), part: local.to_string(), name: name(doc, local), def: instance_of(doc, of) });
+        }
+        cur = of;
+    }
+    out
+}
+
+/// Why a scope is not in the document, from what would derive it: a
+/// repeat item no longer drawn, or a part its instance no longer has.
+fn missing(doc: Tree<'_>, reactive: &crate::graph::Reactive, id: NodeId) -> String {
+    let why = owners(doc, reactive, id).into_iter().find_map(|o| match o {
+        OwnerDto::Item { of, key, model, .. } if doc.is_live(of.parse().ok()?) => Some(match model {
+            Some(m) => format!(": code model {m} does not draw item key '{key}' in its scene {of} now"),
+            None => format!(": group {of} has no item key '{key}' now"),
+        }),
+        OwnerDto::Part { of, .. } if doc.is_live(of.parse().ok()?) => Some(format!(": instance {of} has no such part now")),
+        _ => None,
+    });
+    format!("no node {id}{}", why.unwrap_or_default())
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -199,7 +311,19 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
     let inputs = (node.ty.name() == "code_model").then(|| {
         crate::handle::model_inputs(doc, store.reactive(), id)
             .into_iter()
-            .map(|(k, n)| (k, serde_json::Value::String(n.to_string())))
+            .map(|i| InputDto {
+                name: i.name,
+                source: i.source.map(|l| SourceDto {
+                    id: l.node.to_string(),
+                    ty: doc.ty_of(l.node).map_or("?", |t| t.name()).to_owned(),
+                    leaf: l.path.to_string(),
+                    figure: (doc.ty_of(l.node).is_some_and(|t| t.name() == "entity"))
+                        .then(|| crate::composition::figures_of(doc, l.node).into_iter().next())
+                        .flatten()
+                        .map(|u| u.to_string()),
+                }),
+                reads: i.reads.into_iter().map(LeafRef::of).collect(),
+            })
             .collect()
     });
     let mut out = NodeDto {
@@ -212,6 +336,7 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
         entity: (node.ty.name() == "use").then(|| crate::expand::use_entity(doc, id)).flatten().map(|e| e.to_string()),
         scene_of,
         inputs,
+        owners: owners(doc, store.reactive(), id),
         children: go_in.then(shown_children),
         child_count: authored_kids.len() - session_count,
         derived_count,
@@ -329,7 +454,7 @@ impl StoreCore {
             Some(s) => {
                 let id = parse_id(s)?;
                 if !doc.is_live(id) {
-                    return Err(format!("no node {s}"));
+                    return Err(missing(doc, self.reactive(), id));
                 }
                 vec![id]
             }

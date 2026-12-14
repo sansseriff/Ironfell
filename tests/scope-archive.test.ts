@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { MemoryScopeStorage, newScopeId } from '../src-ui/runtime/scope_storage';
-import { Scopes, ScopeLibrary } from '../src-ui/runtime/scopes';
+import { Scopes, ScopeLibrary, type ScopeCommand, type ScopeReply, type ScopeReplyMap } from '../src-ui/runtime/scopes';
 import { packScopeFile, unpackScopeFile } from '../src-ui/runtime/scope_archive';
 
 test('a portable copy transfers only declared images and preserves exact document bytes', async () => {
@@ -12,11 +12,25 @@ test('a portable copy transfers only declared images and preserves exact documen
   const read = (key: string) => source.getAsset(id, key);
   expect(await packScopeFile(text, [], read)).toBe(text);
   const file = await packScopeFile(text, [hash], read);
-  let scope: unknown;
+  let scope: string | null = null;
   const editor = new Scopes({
-    async call(fn, args) {
-      if (fn === 'scope_open') scope = args[0];
-      return fn === 'image_assets' ? [hash] : { version: 2, scope, frozen: false };
+    async command<C extends ScopeCommand>(cmd: C): Promise<ScopeReply<C>> {
+      const reply = ((): ScopeReplyMap[ScopeCommand['op']] => {
+        switch (cmd.op) {
+          case 'scope_open':
+            scope = cmd.id;
+            return { version: 2, replayed: 0, skipped: 0, failed: null };
+          case 'scope_info':
+            return { schema: 27, scope, version: 2, frozen: false, busy: false };
+          case 'scope_log':
+            return { pending: false, scope, version: 2, gap: false, ndjson: '', count: 0 };
+          case 'image_assets':
+            return [hash];
+          default:
+            throw new Error(`unexpected command ${cmd.op}`);
+        }
+      })();
+      return reply as ScopeReply<C>;
     },
     async save() { return text; },
   }, dest, null);

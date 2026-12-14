@@ -46,7 +46,7 @@ try {
   await page.goto(url);
   await page.waitForSelector('.loading', { state: 'detached', timeout: 60000 });
   await page.waitForFunction(async () => {
-    try { return !!(await (window as any).__iron.call('schema')).types; } catch { return false; }
+    try { return !!(await (window as any).__iron.command({ op: 'schema' })).types; } catch { return false; }
   }, undefined, { timeout: 30000 });
   // The overlay leaves before the scope's document is in.
   await page.waitForFunction(() => (globalThis as any).__documentOpened !== undefined, undefined, { timeout: 60000 }).catch(() => {});
@@ -162,7 +162,7 @@ async function timeInteractions(page: Page) {
   let t = performance.now();
   await page.waitForTimeout(2000);
   report(`at rest, fit (zoom ${s.toFixed(3)})`, await timings(true), performance.now() - t);
-  if (process.env.RASTER_REPORT) console.log(`  chunks at rest: ${JSON.stringify(await page.evaluate(() => (window as any).__iron.call('render_inspector', ['viewer']))).slice(0, 1500)}`);
+  if (process.env.RASTER_REPORT) console.log(`  chunks at rest: ${JSON.stringify(await page.evaluate(() => (window as any).__iron.command({ op: 'render_inspector', panel: 'viewer' }))).slice(0, 1500)}`);
 
   // A drag the user's way: press, then the pointer moving every 16 ms for
   // `ms`, along `path(f)` (f from 0 to 1), in document coordinates.
@@ -185,7 +185,7 @@ async function timeInteractions(page: Page) {
       // so content changes on consecutive frames as in a hand drag.
       await page.waitForTimeout(MOVE_MS);
     }
-    if (process.env.RASTER_REPORT) console.log(`  chunks mid-drag: ${JSON.stringify(await page.evaluate(() => (window as any).__iron.call('render_inspector', ['viewer']))).slice(0, 3000)}`);
+    if (process.env.RASTER_REPORT) console.log(`  chunks mid-drag: ${JSON.stringify(await page.evaluate(() => (window as any).__iron.command({ op: 'render_inspector', panel: 'viewer' }))).slice(0, 3000)}`);
     const r = await timings(true);
     const took = performance.now() - started;
     await page.mouse.up();

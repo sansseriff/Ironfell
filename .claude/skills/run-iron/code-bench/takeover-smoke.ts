@@ -39,12 +39,12 @@ try {
   await a.mouse.down();
   await a.waitForTimeout(120);
   await a.mouse.move(panel.x + 640, panel.y + 400, { steps: 5 });
-  await a.waitForFunction('async () => (await __iron.call("scope_info", [])).busy', null, { timeout: 4000 });
+  await a.waitForFunction('async () => (await __iron.command({ op: "scope_info" })).busy', null, { timeout: 4000 });
   await b.evaluate('__iron.scopes.takeOver()');
   await a.mouse.up();
   assert.equal(await run('return __iron.scope().readOnly'), true);
   assert.equal(await b.evaluate('__iron.scope().readOnly'), false);
-  assert.equal(await run('return (await __iron.call("scope_info", [])).frozen'), true);
+  assert.equal(await run('return (await __iron.command({ op: "scope_info" })).frozen'), true);
   assert.equal(await b.evaluate('__iron.save()') === saved, true, 'handoff lost committed edits or included drag preview');
   assert.equal((await write()).returned?.ok, false);
   await a.keyboard.press('Meta+z');

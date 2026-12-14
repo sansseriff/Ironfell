@@ -1,10 +1,11 @@
+import { documentArguments } from '../src-ui/runtime/protocol.generated';
 import { expect, test } from 'bun:test';
 import { makeCodeTools } from '../src-ui/model/code-tools';
 
 test('visibility sends a single query through the picking camera', async () => {
   const calls: unknown[] = [];
   const iron = makeCodeTools({
-    async call(fn, args) { calls.push([fn, JSON.parse(String(args[0]))]); return { status: 'occluded' }; },
+    async command(command) { const { fn, args } = documentArguments(command); calls.push([fn, JSON.parse(String(args[0]))]); return { status: 'occluded' }; },
     subscribe: () => () => {}, selection: () => [], undo() {},
     async picture() { throw Error(); }, async preview() { throw Error(); },
   });

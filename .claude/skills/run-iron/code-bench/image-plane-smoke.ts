@@ -82,7 +82,7 @@ const readPlane = (host: PageHost, id: string) => host.eval(`
   const { OpfsScopeStorage } = await import('/Ironfell/src-ui/runtime/scope_storage.ts');
   const { encodeBase64 } = await import('/Ironfell/src-ui/runtime/image_decode.ts');
   const id = ${JSON.stringify(id)};
-  const leaf = async name => (await __iron.call('leaf_json', [[id], 'mesh.' + name]))[id];
+  const leaf = async name => (await __iron.command({ op: 'leaf_json', nodes: [id], leaf: 'mesh.' + name }))[id];
   if (await leaf('asset') !== 'image') return null;
   const resolved = await leaf('image');
   if (!/^[0-9a-f]{64}$/.test(resolved)) throw Error('unexpected image: ' + JSON.stringify(resolved));
@@ -270,7 +270,7 @@ try {
   assertRightHalfPixels(reloadedCapture, "reloaded capture");
 
   // 8. Reset crop back to full bounds; verify original uncropped two-color image renders again.
-  const reply = await host.eval(`return await __iron.call("author", ["reset_crop", JSON.stringify({node:"${planeId}"})]);`) as any;
+  const reply = await host.eval(`return await __iron.command({ op: "author", verb: "reset_crop", args: JSON.stringify({node:"${planeId}"}) });`) as any;
   assert.ok(reply.ok, JSON.stringify(reply));
   const reset = assertCrop(await readPlane(host, planeId), FULL_CROP, "after reset");
   assert.equal(reset.png, originalPng, "reset mutated original png");
@@ -289,7 +289,7 @@ try {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     const night = await new OpfsScopeStorage().putAsset(__iron.scope().current.id, new Uint8Array(await png.arrayBuffer()));
-    const day = (await __iron.call('leaf_json', [['${planeId}'], 'mesh.image']))['${planeId}'];
+    const day = (await __iron.command({ op: 'leaf_json', nodes: ['${planeId}'], leaf: 'mesh.image' }))['${planeId}'];
     return { day, night };
   `) as { day: string; night: string };
   const toggle = await runSdk(host, `
@@ -305,18 +305,18 @@ try {
     const bound = await bind.commit('two images');
     if (!bound.ok) throw Error(JSON.stringify(bound));
     return { mode: mode.id, model: choice.id };`);
-  assert.deepEqual(await host.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`), [day]);
+  assert.deepEqual(await host.eval(`return __iron.command({ op: 'image_demand', source: '${setup.cameraId}' })`), [day]);
   const verifyCopy = async (target: PageHost) => {
-    const manifest = await target.eval(`return __iron.call('image_assets', [await __iron.save()])`);
+    const manifest = await target.eval(`return __iron.command({ op: 'image_assets', snapshot: await __iron.save() })`);
     assert.deepEqual(manifest, [day, night].sort());
     assertFullPixels(await captureCamera(target, "ImagePlaneSmoke"), "model-backed copy by name");
-    assert.deepEqual(await target.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`), [day]);
+    assert.deepEqual(await target.eval(`return __iron.command({ op: 'image_demand', source: '${setup.cameraId}' })`), [day]);
     assert.equal((await readPlane(target, planeId))?.png, originalPng);
   };
   const switchImage = async (target: PageHost) => {
     const r = await runSdk(target, `const tx = await iron.tx(); tx.setParam('${toggle.mode}', 1); return await tx.commit('night');`);
     assert.ok(r.ok && !r.timedOut && r.codeModels.some((m: any) => m.id === toggle.model), JSON.stringify(r));
-    assert.deepEqual(await target.eval(`return __iron.call('image_demand', ['${setup.cameraId}'])`), [night]);
+    assert.deepEqual(await target.eval(`return __iron.command({ op: 'image_demand', source: '${setup.cameraId}' })`), [night]);
     const pixels = await captureCamera(target, setup.cameraId);
     assert.ok(pixels.red === 0 && pixels.blue > 5000, JSON.stringify(pixels));
   };

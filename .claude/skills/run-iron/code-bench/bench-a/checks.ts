@@ -92,7 +92,7 @@ for (const m of idx.codeModels) {
   for (const [k, v] of Object.entries(full?.data ?? {})) if (['number', 'boolean', 'string'].includes(typeof v)) data[k] = v;
   models.push({ id: m.id, name: m.name, composition: m.composition ?? null, status: m.status, error: m.error, srcHash: hash(src), srcLen: src.length, data });
 }
-const values = await window.__iron.call('leaf_json', [idx.codeModels.map((m) => m.id), 'query.value']).catch(() => ({}));
+const values = await window.__iron.command({ op: 'leaf_json', nodes: idx.codeModels.map((m) => m.id), leaf: 'query.value' }).catch(() => ({}));
 const { records, texts } = evaluatedRecords(values, idx.codeModels);
 const items = (await iron.sceneItems()).map((s) => ({ comp: s.composition, model: s.model, key: s.key, kind: s.kind, bounds: s.bounds }));
 const meshes = [];
@@ -125,7 +125,7 @@ for (const c of idx.compositions) {
 }
 for (const p of idx.placed) for (const k of ['label', 'title']) if (typeof p.inputs?.[k] === 'string') texts.push({ comp: p.composition ?? '', content: p.inputs[k] });
 const main = idx.compositions.find((c) => c.name === 'main')?.id;
-const lay = main ? await window.__iron.call('spatial_query', [JSON.stringify({ in: main, report: [1600, 1000] })]).catch(() => null) : null;
+const lay = main ? await window.__iron.command({ op: 'spatial_query', query_json: JSON.stringify({ in: main, report: [1600, 1000] }) }).catch(() => null) : null;
 return {
   version: idx.version,
   compositions: idx.compositions.map((c) => ({ id: c.id, name: c.name, dims: c.dims })),

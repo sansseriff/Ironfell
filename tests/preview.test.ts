@@ -1,3 +1,4 @@
+import { documentArguments } from '../src-ui/runtime/protocol.generated';
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { makeCodeTools } from '../src-ui/model/code-tools';
 import { previewSize, runPreview, PREVIEW_DEFAULT, type PreviewRequest } from '../src-ui/runtime/preview';
@@ -10,7 +11,7 @@ function fakeHost(preview: (r: PreviewRequest) => any) {
   const applied: any[] = [];
   const previews: PreviewRequest[] = [];
   const host = {
-    call: async (fn: string, args: unknown[]) => {
+    command: async (command) => { const { fn, args } = documentArguments(command);
       if (fn === 'tx_apply') { applied.push(JSON.parse(args[0] as string)); return { ok: true, version: 8, models: [], aliases: { $n1: '#40' } }; }
       if (fn === 'version') return { version: 7 };
       return { version: 7, nodes: [], truncated: false, total: 0 };

@@ -62,7 +62,7 @@
     if (!row.bars?.length) return;
     const add = e.shiftKey || e.metaKey;
     const nodes = add ? [...new Set([...doc.selection, ...row.bars])] : row.bars;
-    void doc.call("select", [JSON.stringify(nodes.map((node) => ({ node }))), "replace"]).catch(() => {});
+    void doc.replaceSelection(nodes).catch(() => {});
   }
   // A property that follows the transition (added after its timing was
   // made) gets a slice of its own.

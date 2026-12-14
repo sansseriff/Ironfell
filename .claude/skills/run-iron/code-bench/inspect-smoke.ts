@@ -51,7 +51,7 @@ try {
   assert.equal(explained.item?.present, true);
   assert.deepEqual(explained.owner, { id: modelId, type: 'code_model', name: 'Sample' });
   const sizeInput = explained.inputs.find((i: any) => i.name === 'size');
-  assert.deepEqual(sizeInput, { name: 'size', id: sizeId, type: 'let', value: '1', edit: `tx.setParam('${sizeId}', value)` });
+  assert.deepEqual(sizeInput, { name: 'size', computed: false, id: sizeId, type: 'let', leaf: 'let.value', reads: [sizeId + '.let.value'], value: '1', edit: `tx.setParam('${sizeId}', value)` });
   assert.ok(resized.ok, JSON.stringify(resized));
   assert.deepEqual(resized.codeModels.map((m: any) => m.id), [modelId], 'setParam settles the model reading the param');
   assert.deepEqual(resizedMeshes[0]?.min, [-1,-1,-1], JSON.stringify(resizedMeshes));

@@ -51,7 +51,7 @@ try {
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
   await dialog.waitFor();
   const documentBefore = await page.evaluate(() => (window as any).__iron.save());
-  const autokeyBefore = await page.evaluate(async () => (await (window as any).__iron.call('clock_read', [])).autokey);
+  const autokeyBefore = await page.evaluate(async () => (await (window as any).__iron.command({ op: 'clock_read' })).autokey);
   const dockBefore = await page.evaluate(() => JSON.stringify((window as any).__dock.toJSON()));
   await page.getByRole('button', { name: 'Theme', exact: true }).click();
   await page.getByRole('option', { name: 'Dark', exact: true }).click();
@@ -82,7 +82,7 @@ try {
   await page.keyboard.press('Shift+K');
   await page.keyboard.press('Backspace');
   assert(await page.evaluate(() => (window as any).__iron.save()) === documentBefore, 'modal keys must not edit the document');
-  assert(await page.evaluate(async () => (await (window as any).__iron.call('clock_read', [])).autokey) === autokeyBefore, 'modal keys must not toggle auto-keyframe');
+  assert(await page.evaluate(async () => (await (window as any).__iron.command({ op: 'clock_read' })).autokey) === autokeyBefore, 'modal keys must not toggle auto-keyframe');
   // Vertical tabs support keyboard navigation; focus stays inside the modal.
   await page.getByRole('tab', { name: 'Appearance', exact: true }).focus();
   await page.keyboard.press('ArrowDown');

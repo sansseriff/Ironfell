@@ -207,7 +207,7 @@ choices that have never been evaluated.
 - Exit with delayed model and font tests, cross-scope preview cancellation,
   worker startup failure and idle-panel traffic tests.
 
-## 5. Protocol and SDK consolidation
+## 5. Protocol and SDK consolidation — verification passed 2026-12-14
 
 - Move remaining raw RPC calls through typed commands and replies. Delete
   compatibility entry points as their callers move.
@@ -458,3 +458,38 @@ publication, so Phase 4 must check readiness before capturing pixels.
   in the engine. Font fetch failures still use the engine's fallback.
   WebGPU compilation provides no pixel evidence. Next is Phase 5's typed
   protocol and SDK consolidation.
+
+
+### Phase 5 · 2026-12-14 · Protocol and SDK consolidation
+
+- Scopes, rooms, previews, selection and code tools use generated command
+  objects. Operation-specific reply types and negative compile fixtures
+  cover scene reads and room storage. Removed the public document client's
+  positional call method. Only the two deliberately malformed dispatch
+  fixtures use the raw diagnostic. Named requests still lower to the
+  existing transport. JSON payloads and Rust replies do not all have
+  generated schemas.
+- The document now returns the ownership chain and each model input's
+  dependencies and optional writable source. SDK consumers must read
+  the input array by name. A computed input has no implied write target.
+  Ambiguous scene dependencies have no single owner. Nested components
+  point to the outer editable instance without inventing an override path.
+- Scene reads enumerate expanded items per placement. Removed the
+  one-group-per-model map, fabricated IDs and hit-ID parsing. A native
+  regression found all 505 views. In Chrome two views in different
+  compositions returned three distinct items after one omission.
+  The second view's spatial hit, scoped query and get agreed. A two-input
+  sum exposed both dependencies and no editable source.
+- Discovery indexes TypeScript declarations at build time. Chrome caught
+  a difference in Unicode escaping with raw templates under Bun and Vite.
+  The regular template passed both environments. The new scene-views
+  smoke checks overloads and a scene-kind signature in the browser.
+- Verification passed 300 Bun tests, 868 document and sync tests and 77
+  native engine tests. Sixteen Rust tests were ignored. Type checking
+  reported zero errors and 11 existing warnings. Both WASM variants built.
+  Chrome WebGL2 passed standard smoke, malformed dispatch and atomic reload,
+  scene views, inspection and parameter edits, visibility, takeover, preview
+  shots and image-plane pointer, archive and pixel checks.
+- Next unmet evidence is WebGPU pixel parity. Broad SDK inventories still
+  read all matches. Profile them before replacing those reads with a
+  transaction-specific metadata query. Feature trials remain paused.

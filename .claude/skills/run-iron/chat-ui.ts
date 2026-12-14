@@ -58,7 +58,7 @@ try {
   await page.getByRole('button', { name: 'Model (the agent)', exact: true }).first().waitFor();
   await page.waitForSelector('.loading', { state: 'detached', timeout: 15000 });
   await page.waitForFunction(async () => {
-    try { return !!(await (window as any).__iron.call('schema')).types; } catch { return false; }
+    try { return !!(await (window as any).__iron.command({ op: 'schema' })).types; } catch { return false; }
   }, undefined, { timeout: 15000 });
   await page.getByRole('button', { name: 'Model (the agent)', exact: true }).first().click();
   await page.evaluate(({ endpoint, token }) => (window as any).__iron.configureAgent({ provider: 'codex', endpoint, token }), { endpoint, token });
@@ -143,7 +143,7 @@ try {
   await page.evaluate(() => (window as any).__narrative.get('lesson').askWith('<edit><write narrative="lesson" after="end">Generated shared-chat review paragraph.</write></edit>', 'Add a paragraph'));
   assert.ok(await page.locator('.nb-changed').count() > 0);
   await page.getByRole('button', { name: 'Revert', exact: true }).click();
-  await page.waitForFunction(async () => !(await (window as any).__iron.call('narrative_read', ['lesson'])).blocks.some((block: any) => block.text === 'Generated shared-chat review paragraph.'));
+  await page.waitForFunction(async () => !(await (window as any).__iron.command({ op: 'narrative_read', source: 'lesson' })).blocks.some((block: any) => block.text === 'Generated shared-chat review paragraph.'));
   await page.evaluate(() => (window as any).__narrative.get('lesson').askWith('<edit><write narrative="lesson" after="end">Another model paragraph.</write></edit>', 'Add another paragraph'));
   await page.evaluate(async () => {
     const panel = (window as any).__narrative.get('lesson');

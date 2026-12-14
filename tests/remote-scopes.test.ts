@@ -10,7 +10,7 @@ test('remote copies validate identity and schema via info() without exporting an
   let exportCalls = 0;
   const remote = remoteScopes({
     imageHashes: async () => [],
-    info: async () => ({ schema: 25, scope: id, version: 20, busy: false }),
+    info: async () => ({ schema: 25, scope: id, version: 20, frozen: false, busy: false }),
     exportText: async () => { exportCalls++; return { name: 'local', text: snapshot() }; },
     importText: async text => { imports.push(text); },
   }, new MemoryScopeStorage(), 'test');
@@ -48,7 +48,7 @@ test('publish reads structured metadata regardless of key order and sends exact 
   const sent: { path: string; method?: string; body: unknown }[] = [];
   const remote = remoteScopes({
     imageHashes: async () => [],
-    info: async () => ({ schema: 25, scope: id, version: 7, busy: false }),
+    info: async () => ({ schema: 25, scope: id, version: 7, frozen: false, busy: false }),
     exportText: async () => ({ name: 'local', text: currentText }),
     importText: async () => {},
   }, new MemoryScopeStorage(), 'tok');
@@ -108,7 +108,7 @@ test('publication preflights all images and refuses a different snapshot at the 
   const text = JSON.stringify({ schema: 26, scope: id, version: 9 });
   const hashes = [await storage.putAsset(id, new Uint8Array([1])), 'a'.repeat(64)];
   const remote = remoteScopes({
-    info: async () => ({ schema: 26, scope: id, version: 9 }),
+    info: async () => ({ schema: 26, scope: id, version: 9, frozen: false, busy: false }),
     imageHashes: async snapshot => { expect(snapshot).toBe(text); return hashes; },
     exportText: async () => ({ name: 'local', text }),
     importText: async () => {},
@@ -136,7 +136,7 @@ test('restages only missing dependencies and never stores a remote copy under it
   const text = (scope: string) => JSON.stringify({ schema: 27, scope, version: 9 });
   let imported: Map<string, Uint8Array> | undefined;
   const remote = remoteScopes({
-    info: async () => ({ schema: 27, scope: id, version: 9 }),
+    info: async () => ({ schema: 27, scope: id, version: 9, frozen: false, busy: false }),
     imageHashes: async () => hashes,
     exportText: async () => ({ name: 'local', text: text(id) }),
     importText: async (_, __, images) => { imported = images; },

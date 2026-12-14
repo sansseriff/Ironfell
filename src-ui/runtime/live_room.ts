@@ -6,10 +6,26 @@ import type { RoomOutbox, ScopeStorage } from './scope_storage';
 const PRESENCE_BACKLOG = 64 * 1024;
 
 type Connection = { socket: WebSocket; frames: string[]; heartbeat: ReturnType<typeof setInterval> };
-type Reply = {
-  local: number; pending: number; pushes: string[]; rejected: number;
-  after: number; outbox?: string;
-};
+
+export interface RoomCommitReply {
+  local: number;
+  pending: number;
+  pushes: string[];
+  rejected: number;
+  after: number;
+  outbox?: string;
+}
+
+export interface RoomOpenReply extends RoomCommitReply {
+  client: number;
+  version: number;
+  outbox: string;
+}
+
+export type RoomExchangeReply =
+  | { deferred: true; reload?: false }
+  | { deferred?: false; reload: true; local: number; after: number; outbox: string }
+  | (RoomCommitReply & { deferred?: false; reload?: false; version: number });
 
 export class ScopeDownloadError extends Error {
   constructor(readonly status: number) { super('Room download failed (' + status + ')'); }
@@ -91,7 +107,7 @@ export class LiveRoom {
           throw new Error('Room open interrupted');
         const request = { id: scope, body, frames: frames.splice(0), previous: previous === undefined ? scope : previous, version: version ?? this.seen, after, outbox: this.record.outbox };
         const opening = !this.client;
-        const reply = await this.engine.call('room_open', [request]);
+        const reply = await this.engine.command({ op: 'room_open', request });
         this.requiresReload = false;
         this.client = reply.client;
         this.dirty = false;
@@ -142,7 +158,7 @@ export class LiveRoom {
   private clearPresence() {
     clearInterval(this.connection?.heartbeat);
     this.lastPresence = '';
-    if (this.client) void this.engine.call('clear_peers', [this.record.scope, this.client]).catch(() => {});
+    if (this.client) void this.engine.command({ op: 'clear_peers', id: this.record.scope, client: this.client }).catch(() => {});
   }
 
   private async journal(reply: { local: number; after: number; outbox?: string | null }) {
@@ -154,7 +170,7 @@ export class LiveRoom {
     }
   }
 
-  private async commit(reply: Reply, notice?: string) {
+  private async commit(reply: RoomCommitReply, notice?: string) {
     await this.journal(reply);
     if (this.closed || this.status === 'stopped') return;
     if (reply.rejected) notice = 'The server rejected an edit. The document now reflects the accepted changes.';
@@ -198,7 +214,7 @@ export class LiveRoom {
     const batch = frames?.splice(0, 64) ?? [];
     try {
       this.dirty = false;
-      const reply = await this.engine.call('room_exchange', [this.record.scope, this.client, batch]);
+      const reply = await this.engine.command({ op: 'room_exchange', id: this.record.scope, client: this.client, frames: batch });
       if (reply.deferred) {
         frames?.unshift(...batch);
         if (this.status === 'live') { this.status = 'sending'; this.notify(); }
@@ -242,7 +258,7 @@ export class LiveRoom {
   private stop() {
     if (this.closed || this.status === 'stopped') return;
     this.status = 'stopped';
-    void this.engine.call('scope_freeze', [this.record.scope, this.client]).catch(() => {});
+    void this.engine.command({ op: 'scope_freeze', id: this.record.scope, client: this.client }).catch(() => {});
     this.clearPresence();
     this.connection?.socket.close();
     this.candidate?.close();

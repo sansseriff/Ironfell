@@ -16,8 +16,9 @@
     "wasm:smallfast": "./build-wasm.sh webgpu && ./build-wasm.sh webgl2",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "python3 scripts/generate-ui-protocol.py --check && tsc -p tsconfig.protocol.json && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
-    "protocol": "python3 scripts/generate-ui-protocol.py"
+    "check": "python3 scripts/generate-ui-protocol.py --check && bun scripts/generate-sdk-discovery.ts --check && tsc -p tsconfig.protocol.json && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+    "protocol": "python3 scripts/generate-ui-protocol.py && bun scripts/generate-sdk-discovery.ts",
+    "discovery": "bun scripts/generate-sdk-discovery.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",

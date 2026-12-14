@@ -7,7 +7,7 @@
 
 import { CAPTURE_DECLARATIONS } from '../runtime/protocol.generated';
 
-export const IRON_D_TS = String.raw`// ---- iron.d.ts ------------------------------------------------------------
+export const IRON_D_TS = `// ---- iron.d.ts ------------------------------------------------------------
 // A document is a tree of nodes with ids like "#12". A composition is a page:
 // 2D (px, origin top left, y down; the person's view shows about x 0..1600,
 // y 0..1000 at 1:1) or 3D. Durable state changes only through tx.commit():
@@ -38,7 +38,7 @@ declare const iron: {
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
                                               // nodes, and code models' scene items (type 'scene': id, model, key, meta, bounds)
-  sceneItems(model?: string): Promise<{ id: string; model: string; key: string; kind: string; meta?: any; bounds: [number, number, number, number]; drag: boolean }[]>;
+  sceneItems(model?: string): Promise<{ id: string; group: string; composition: string; model: string; key: string; kind: string; meta?: any; bounds: [number, number, number, number]; drag: boolean }[]>;
   humanDelta(): Promise<HumanDelta>;          // what the person did since your last turn (also iron_human_delta)
   tree(scope?: string, o?: ReadOptions): Promise<TreeNode & { truncated: boolean; total: number }>;  // a subtree; at most 500 nodes
   find(q: { in?: string; type?: string; name?: string; def?: string } & ReadOptions): Promise<TreeNode[]>;
@@ -84,14 +84,24 @@ interface Visibility {
 interface Explanation { // kind scene-item: owner is the code model, item.key its stable key; edit the model, not the derived copy
   id: string; kind: 'scene-item' | 'code-model' | 'part' | 'node' | 'missing'; owner: { id: string; type: string; name: string; def?: string } | null;
   item?: { id: string; group: string; key: string; kind?: string; present: boolean }; model?: { id: string; status?: unknown; sourceLines: number; keyLines: { line: number; text: string }[] };
-  bindings: { leaf: string; formula: string; value: string }[]; inputs: { name: string; id: string; type: string; value?: string; edit: string }[]; edit: string[];
+  bindings: { leaf: string; formula: string; value: string }[]; owners: NodeOwner[]; inputs: { name: string; computed: boolean; id: string | null; type: string | null; leaf?: string; value?: string; reads: string[]; edit: string }[]; edit: string[];
 }
 interface ReadOptions {
   depth?: number;                             // levels below the scope (all by default)
   leaves?: boolean | string[];                // written leaves: all, or 'facet' / 'facet.field' names ('-x' leaves one out)
   includeBounds?: boolean; includeDerived?: boolean; limit?: number;
 }
+interface ModelInput {
+  name: string;
+  source?: { id: string; type: string; leaf: string; use?: string };
+  reads: { id: string; leaf: string }[];
+}
+type NodeOwner =
+  | { kind: 'item'; of: string; derived: boolean; item: string; key: string; model?: string }
+  | { kind: 'part'; of: string; derived: boolean; part: string; name?: string; def?: string };
 interface TreeNode {
+  owners: NodeOwner[]; inputs: ModelInput[]; // innermost owner first; only source names an editable input
+
   id: string; type: string; name: string; page: string | null; childCount: number;
   leaves: Record<string, { authored: unknown; resolved: unknown }>;   // authored is { bind } for a formula
   bounds: [number, number, number, number] | null;
@@ -108,7 +118,7 @@ interface Index {
   sliders: { id: string; name: string; value: number; min: number; max: number }[];   // native and placed std:slider
   placed: { id: string; def: string; name: string; entity: string; inputs: Record<string, unknown> }[];   // other placed parts
   overrides: { id: string; name: string; entries: Record<string, Record<string, number>> }[];
-  codeModels: { id: string; name: string; composition: string; inputs: Record<string, string>; status: 'ready' | 'error' | 'pending'; error?: string; dataKeys: string[]; sceneItems: number }[];
+  codeModels: { id: string; name: string; composition: string; inputs: ModelInput[]; status: 'ready' | 'error' | 'pending'; error?: string; dataKeys: string[]; sceneItems: number }[];
   otherNodes: { id: string; type: string; name?: string; parent: string }[];   // text, shapes, buttons, annotations…
   selection: string[];
 }
@@ -118,7 +128,7 @@ interface HumanDelta {
   overrideChanges: { id: string; name: string; entries: Record<string, { before: unknown; after: unknown }> }[];  // drags
   // Scene items they deleted: Iron no longer draws that key (it is in the scene group's repeat.omit; set it
   // to [] to bring them back). Your model still computes them: drop them from data too if they matter.
-  deletedItems: { model: string; key: string; restored: boolean }[];
+  deletedItems: { group: string; model: string; key: string; restored: boolean }[];
   // Shapes they drew (redlines, notes): instructions to you, not part of the design. target: the key of
   // the scene item the mark is centred on (or null); covers: every item under it, nearest the centre first.
   annotations: Annotation[];
@@ -205,7 +215,7 @@ interface Tx {
   /** Applies everything atomically. Waits for affected models. If timedOut, the edit succeeded but results may still be pending. Do not repeat the edit.
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
    *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
-  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; errors?: string[]; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; errors?: string[]; stale?: boolean; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;

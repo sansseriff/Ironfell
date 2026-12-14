@@ -96,6 +96,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "selection" => { arity(args,0)?; crate::engine_api::document_selection(app) },
         "version" => { arity(args,0)?; crate::engine_api::document_version(app) },
         "doc_tree" => { arity(args,1)?; crate::engine_api::doc_tree(app,argument::<String>(args,0)?) },
+        "scene_views" => { arity(args,2)?; crate::engine_api::scene_views(app,argument::<bool>(args,0)?,argument::<Option<String>>(args,1)?) },
         "doc_find" => { arity(args,1)?; crate::engine_api::doc_find(app,argument::<String>(args,0)?) },
         "doc_changes" => { arity(args,1)?; crate::engine_api::doc_changes(app,argument::<u64>(args,0)?) },
         "spatial_query" => { arity(args,1)?; crate::engine_api::spatial_query(app,argument::<String>(args,0)?) },

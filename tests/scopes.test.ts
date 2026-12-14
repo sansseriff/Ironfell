@@ -4,7 +4,10 @@
 // `scope_assign`); the Rust side is tests/scopes.rs in iron_document.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ScopeLibrary, Scopes, type ScopeEngine, type ScopeLocks } from '../src-ui/runtime/scopes';
+import {
+  ScopeLibrary, Scopes,
+  type ScopeCommand, type ScopeEngine, type ScopeLocks, type ScopeReply, type ScopeReplyMap,
+} from '../src-ui/runtime/scopes';
 import { MemoryScopeStorage } from '../src-ui/runtime/scope_storage';
 
 /** A store: a version, the scope it names, and a horizon-bounded log. */
@@ -30,17 +33,20 @@ class FakeEngine implements ScopeEngine {
   async save() {
     return `{"schema": 16,${this.scope ? ` "scope": "${this.scope}",` : ''} "next_ids": {}, "next_rels": {}, "version": ${this.version},\n "nodes": {}}`;
   }
-  async call(fn: string, args: any[]): Promise<any> {
-    switch (fn) {
+  async command<C extends ScopeCommand>(command: C): Promise<ScopeReply<C>> {
+    return this.handle(command) as Promise<ScopeReply<C>>;
+  }
+  private async handle(command: ScopeCommand): Promise<ScopeReplyMap[ScopeCommand['op']]> {
+    switch (command.op) {
       case 'image_assets': return [];
       case 'scope_info': return { schema: 16, scope: this.scope, version: this.version, busy: false, frozen: this.frozen };
       case 'scope_freeze': this.frozen = true; return { frozen: true };
       case 'scope_open': {
-        this.frozen = args[3];
-        const [id, snapshot, log] = args as [string, string, string[]];
+        this.frozen = command.read_only;
+        const { id, snapshot, log } = command;
         this.opened.push({ id, snapshot, log });
         this.version = Number(/"version": (\d+)/.exec(snapshot)![1]);
-        let replayed = 0, skipped = 0, failed: any = null;
+        let replayed = 0, skipped = 0, failed: { index: number; message: string } | null = null;
         for (const [index, line] of log.entries()) {
           const t = JSON.parse(line);
           if (t.version <= this.version) { skipped++; continue; }
@@ -52,20 +58,33 @@ class FakeEngine implements ScopeEngine {
         this.pendingFor = 1;
         return { version: this.version, replayed, skipped, failed };
       }
-      case 'scope_assign': this.scope = args[0] || null; return { scope: this.scope };
-      case 'scope_template': return { snapshot: `{"schema": 16, "next_ids": {}, "next_rels": {}, "version": ${args[0] === 'demo' ? 30 : 1},\n "nodes": {}}` };
+      case 'scope_assign': this.scope = command.id || null; return { scope: this.scope };
+      case 'scope_template': return { snapshot: `{"schema": 16, "next_ids": {}, "next_rels": {}, "version": ${command.kind === 'demo' ? 30 : 1},\n "nodes": {}}` };
       case 'scope_log': {
         if (this.pendingFor > 0) { this.pendingFor--; return { pending: true }; }
-        const since = args[0] as number;
-        const base = { pending: false, scope: this.scope, version: this.version };
+        const since = command.since;
+        const base = { pending: false as const, scope: this.scope, version: this.version };
         if (this.version <= since) return { ...base, gap: false, ndjson: '', count: 0 };
         if (!this.log.length || this.log[0].version > since + 1) return { ...base, gap: true, ndjson: '', count: 0 };
         const txs = this.log.filter(t => t.version > since);
         return { ...base, gap: false, ndjson: txs.map(t => JSON.stringify(t) + '\n').join(''), count: txs.length };
       }
+      case 'clear_peers': return {};
+      default: throw new Error(`unexpected command ${command.op}`);
     }
-    throw new Error(`unexpected call ${fn}`);
   }
+}
+
+type ScopeHandlers = {
+  [K in ScopeCommand['op']]?: (command: Extract<ScopeCommand, { op: K }>) => ScopeReplyMap[K] | Promise<ScopeReplyMap[K]>;
+};
+
+function overrideCommands(engine: FakeEngine, handlers: ScopeHandlers) {
+  const base = engine.command.bind(engine);
+  engine.command = (async <C extends ScopeCommand>(command: C): Promise<ScopeReply<C>> => {
+    const handler = handlers[command.op] as ((command: C) => ScopeReply<C> | Promise<ScopeReply<C>>) | undefined;
+    return handler ? await handler(command) : base(command);
+  }) as ScopeEngine['command'];
 }
 
 /** Web Locks across "tabs" sharing one storage. */
@@ -110,27 +129,26 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     send(frame: string) { order.push('sent'); this.sent.push(frame); }
     close() { if (this.readyState === 1) { this.readyState = 3; this.onclose({ code: 1006 }); } }
   }
-  const call = engine.call.bind(engine);
   const exchanges: string[][] = [];
   let deferred = false, pending = 0, seen = engine.version, after = 0;
   const queued = '[{"seq":1,"tx":{"id":9007199254740993}}]';
-  engine.call = async (fn, args) => {
-    if (fn === 'room_open') {
-      assert.deepEqual(args[0].frames, ['hello']);
-      assert.deepEqual([args[0].after, args[0].outbox], [0, '[]']);
-      return { version: seen, client: 5, local: seen, after, outbox: '[]', pending, pushes: [] };
-    }
-    if (fn !== 'room_exchange') return call(fn, args);
-    const frames = args[2] as string[];
-    exchanges.push(frames);
-    if (deferred) return { deferred: true };
-    if (frames.includes('ack')) { after += pending; pending = 0; }
-    const pushes = seen === engine.version ? [] : ['{"id":9007199254740993}'];
-    seen = engine.version;
-    pending += pushes.length;
-    const outbox = Array.from({ length: pending }, (_, index) => queued.slice(1, -1).replace('"seq":1', '"seq":' + (after + index + 1)));
-    return { local: seen, pushes, pending, after, outbox: '[' + outbox.join(',') + ']' };
-  };
+  overrideCommands(engine, {
+    room_open({ request }) {
+      assert.deepEqual(request.frames, ['hello']);
+      assert.deepEqual([request.after, request.outbox], [0, '[]']);
+      return { version: seen, client: 5, local: seen, after, outbox: '[]', pending, pushes: [], rejected: 0 };
+    },
+    room_exchange({ frames }) {
+      exchanges.push(frames);
+      if (deferred) return { deferred: true };
+      if (frames.includes('ack')) { after += pending; pending = 0; }
+      const pushes = seen === engine.version ? [] : ['{"id":9007199254740993}'];
+      seen = engine.version;
+      pending += pushes.length;
+      const outbox = Array.from({ length: pending }, (_, index) => queued.slice(1, -1).replace('"seq":1', '"seq":' + (after + index + 1)));
+      return { local: seen, version: seen, pushes, pending, rejected: 0, after, outbox: '[' + outbox.join(',') + ']' };
+    },
+  });
   try {
     for (const [key, value] of Object.entries({ WebSocket: Socket, location: new URL('https://example.test'), fetch: async () => new Response('{}') })) {
       Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -201,16 +219,15 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
 
     storage.writeRoom = write;
     const saved = (await storage.readRoom(local))!;
-    const nextCall = nextEngine.call.bind(nextEngine);
-    nextEngine.call = async (fn, args) => {
-      if (fn === 'room_open') {
-        assert.deepEqual([args[0].after, args[0].outbox], [saved.after, saved.outbox]);
+    const baseNext = nextEngine.command.bind(nextEngine);
+    overrideCommands(nextEngine, {
+      room_open({ request }) {
+        assert.deepEqual([request.after, request.outbox], [saved.after, saved.outbox]);
         nextEngine.scope = local;
-        return { client: 6, version: 8, local: 9, pending: 1, after: 1, outbox: saved.outbox, pushes: ['resume'] };
-      }
-      if (fn === 'room_exchange') return { local: 9, pending: 0, after: 2, outbox: '[]', pushes: [] };
-      return nextCall(fn, args);
-    };
+        return { client: 6, version: 8, local: 9, pending: 1, rejected: 0, after: 1, outbox: saved.outbox, pushes: ['resume'] };
+      },
+      room_exchange: () => ({ local: 9, version: 8, pending: 0, rejected: 0, after: 2, outbox: '[]', pushes: [] }),
+    });
     await other.remote().join(local);
     assert.deepEqual(socket.sent, ['resume']);
     assert.equal(other.state().room, 'sending');
@@ -218,9 +235,10 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
     await other.flush();
     assert.deepEqual(await storage.readRoom(local), { ...saved, after: 2, outbox: '[]' });
     // A rewind that fails, then a terminal reconnect, must never become a rescue snapshot.
-    nextEngine.call = async (fn, args) => fn === 'room_exchange'
-      ? { reload: true, local: 9, after: saved.after, outbox: saved.outbox }
-      : nextCall(fn, args);
+    nextEngine.command = baseNext;
+    overrideCommands(nextEngine, {
+      room_exchange: () => ({ reload: true, local: 9, after: saved.after, outbox: saved.outbox }),
+    });
     Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async () => new Response(null, { status: 404 }) });
     socket.onmessage({ data: 'failed replay' });
     await other.flush();
@@ -532,15 +550,37 @@ test('an offline cache cannot silently omit a journaled edit from any copy', asy
 
 test('an installed engine can withhold editing even when the tab owns the lock', async () => {
   const engine = new FakeEngine();
-  const call = engine.call.bind(engine);
-  engine.call = async (fn, args) => {
-    const reply = await call(fn, args);
-    if (fn === 'scope_open') engine.frozen = true;
-    return reply;
-  };
+  const base = engine.command.bind(engine);
+  overrideCommands(engine, {
+    async scope_open(command) {
+      const reply = await base(command);
+      engine.frozen = true;
+      return reply;
+    },
+  });
   const app = new Scopes(engine, new MemoryScopeStorage(), sharedLocks()());
   await app.create('empty');
   assert.equal(app.state().readOnly, true);
   await assert.rejects(app.putAsset(new Uint8Array()), /writable/);
   await app.close();
+});
+
+test('typed scope/room commands and replies reject non-scope ops and narrow discriminated replies', async () => {
+  const engine = new FakeEngine();
+  const info = await engine.command({ op: 'scope_info' });
+  assert.equal(typeof info.frozen, 'boolean');
+  assert.equal(typeof info.busy, 'boolean');
+  const log = await engine.command({ op: 'scope_log', since: 0 });
+  if (!log.pending) assert.equal(log.count, 0);
+  const assets: string[] = await engine.command({ op: 'image_assets', snapshot: '{}' });
+  assert.deepEqual(assets, []);
+  const checkTypes = (typed: ScopeEngine) => {
+    // @ts-expect-error Non-scope commands cannot cross ScopeEngine.
+    void typed.command({ op: 'demo' });
+    // @ts-expect-error Wrong argument type for scope_log.
+    void typed.command({ op: 'scope_log', since: '0' });
+    // @ts-expect-error room_open requires the full request payload.
+    void typed.command({ op: 'room_open', request: { id: 'x' } });
+  };
+  void checkTypes;
 });

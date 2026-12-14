@@ -86,7 +86,7 @@
     }
     const a = docAxis;
     if (a) setTimeout(() => void doc.command({ op: "timeline_axis", fields: JSON.stringify(a) }), 150);
-    setTimeout(() => void doc.call("select", [JSON.stringify(savedSelection.map((node) => ({ node }))), "replace"]).catch(() => {}), 200);
+    setTimeout(() => void doc.replaceSelection(savedSelection).catch(() => {}), 200);
   });
 
   // One machine at a time (the first, or the one chosen).
@@ -126,7 +126,7 @@
     // carried over would name the old leg's slices.
     // And a part selected while shaping a state gives way, so the
     // Inspector shows the transition.
-    if (doc.selection.length) void doc.call("select", ["[]", "replace"]).catch(() => {});
+    if (doc.selection.length) void doc.replaceSelection([]).catch(() => {});
     setFocus(mm, { kind: "pair", from, to });
     // The main shows the transition from its start, and the timeline is
     // inside it; fitted to the panel once the engine has built it.

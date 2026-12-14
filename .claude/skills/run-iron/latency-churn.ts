@@ -22,13 +22,13 @@ try {
   await page.waitForTimeout(2000);
   await page.evaluate(async () => {
     const iron = (window as any).__iron;
-    await iron.call('clock_set', [JSON.stringify({ loop_in: 0.5, loop_out: 2.5, rate: 4, t: 0.5, playing: true })]);
+    await iron.command({ op: 'clock_set', fields: JSON.stringify({ loop_in: 0.5, loop_out: 2.5, rate: 4, t: 0.5, playing: true }) });
   });
   if (process.env.SELECT) {
     // Click the demo square (paused first, so it holds still) so the
     // Inspector follows its animated values. Document space is viewer-panel
     // pixels at the default zoom.
-    await page.evaluate(() => (window as any).__iron.call('clock_set', [JSON.stringify({ playing: false })]));
+    await page.evaluate(() => (window as any).__iron.command({ op: 'clock_set', fields: JSON.stringify({ playing: false }) }));
     await page.waitForTimeout(300);
     const at = await page.evaluate(async () => {
       const v: string = await (window as any).__iron.view({ fidelity: 'full' });
@@ -43,7 +43,7 @@ try {
     }
     await page.waitForTimeout(500);
     console.log(`select: ${JSON.stringify(await page.evaluate(() => (window as any).__iron.selection()))}`);
-    await page.evaluate(() => (window as any).__iron.call('clock_set', [JSON.stringify({ playing: true })]));
+    await page.evaluate(() => (window as any).__iron.command({ op: 'clock_set', fields: JSON.stringify({ playing: true }) }));
     await page.waitForTimeout(1000);
   }
   await page.waitForTimeout(1000);

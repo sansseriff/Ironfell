@@ -17,7 +17,9 @@ import { snapshotVersion } from './scope_storage';
 import { caughtUpRule } from '../model/code-tools';
 import { CaptureFonts } from './capture_fonts';
 import { PendingRequests } from './pending_requests';
-import { documentArguments } from './protocol.generated';
+import type { ScopeLogReply } from "./scopes";
+import type { ApplyReply, LayoutReport, Settled } from "../model/code-tools";
+import { documentArguments, type DocumentCommand } from './protocol.generated';
 import type { UiEvent, UiRequest } from './protocol';
 import type { Backend } from './backend_policy';
 
@@ -196,17 +198,17 @@ async function previewOnce(
     const ready = engine.event('scopeReady');
     ready.catch(() => {});
     await engine.request({ ty: 'documentLoad', text });
-    if ((await engine.call('scope_log', [Number.MAX_SAFE_INTEGER])).pending) await ready;
-    const applied = await engine.call('tx_apply', [JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) })]);
+    if ((await engine.command({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending) await ready;
+    const applied = await engine.command({ op: 'tx_apply', request_json: JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) }) });
     if (!applied.ok) return fail(applied.errors ?? [{ message: applied.error ?? 'rejected' }], version);
     const supplied = new Set<string>();
     const textures = async (source: string) => {
       if (!readAsset) return;
-      for (const hash of await engine!.call('image_demand', [source])) {
+      for (const hash of await engine!.command({ op: 'image_demand', source })) {
         if (supplied.has(hash)) continue;
         const bytes = await bounded(readAsset(hash));
         if (!bytes) throw new Error(`Missing image asset ${hash}`);
-        await engine!.call('image_asset', [hash, encodeBase64(bytes)]);
+        await engine!.command({ op: 'image_asset', hash, png: encodeBase64(bytes) });
         supplied.add(hash);
       }
     };
@@ -241,7 +243,7 @@ async function shoot(
     const source = aliases[shot.source] ?? shot.source;
     const caughtUp = caughtUpRule();
     await engine.until(async () => {
-      const r = await engine.call('settled', [[]]);
+      const r = await engine.command({ op: 'settled', nodes: [] });
       if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
       return caughtUp(r);
     });
@@ -255,7 +257,7 @@ async function shoot(
       source, engine.deadline, options,
     ));
     const { node, frame, pixels, ...image } = picture;
-    const page = frame?.dims === '3d' ? null : await engine.call('spatial_query', [JSON.stringify({ in: node ?? source, report: size })]);
+    const page = frame?.dims === '3d' ? null : await engine.command({ op: 'spatial_query', query_json: JSON.stringify({ in: node ?? source, report: size }) });
     const findings = page && page.ok !== false && (page.overlapCount || page.clippedCount || page.pastEdge?.length || page.largestEmpty);
     return { ok: true, image, ...(frame ? { frame } : {}), ...(pixels ? { pixels } : {}), ...(findings ? { layout: page } : {}) };
   } catch (e) {
@@ -266,6 +268,15 @@ async function shoot(
 type Reply = Extract<UiEvent, { requestId: number }>;
 
 /** Preview worker transport backed by shared `PendingRequests` and event waiters. */
+interface PreviewReplies {
+  scope_log: ScopeLogReply;
+  tx_apply: ApplyReply;
+  image_demand: string[];
+  image_asset: unknown;
+  settled: Settled & { ok?: boolean; error?: string };
+  spatial_query: LayoutReport;
+}
+
 class PreviewEngine {
   private pending = new PendingRequests();
   private waiters = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
@@ -331,8 +342,8 @@ class PreviewEngine {
     );
   }
 
-  async call(fn: string, args: unknown[]): Promise<any> {
-    return JSON.parse(await this.request({ ty: 'documentCall', fn, args }));
+  async command<C extends Extract<DocumentCommand, { op: keyof PreviewReplies }>>(command: C): Promise<PreviewReplies[C['op']]> {
+    return JSON.parse(await this.request({ ty: 'documentCall', ...documentArguments(command) }));
   }
 
   /** Re-check `done` on engine state events (25 ms fallback when silent) until it holds or fails. */

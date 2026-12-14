@@ -294,3 +294,98 @@ fn live_code_models_tracks_runtime_kernels_not_definition_blueprints_or_find_lim
     assert!(truncated.truncated && truncated.nodes.len() == 500);
     assert_eq!(many.live_code_models().len(), 505);
 }
+
+/// Integration recovery Phase 5: a code model's inputs say which leaf an edit
+/// writes (a param, the param a linear binding reads, a placed slider's
+/// level) and what a computed input reads instead, never a first-reference guess.
+#[test]
+fn model_inputs_separate_editable_sources_from_computed_dependencies() {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$p", "props": { "name": "pitch", "value": 1.3 } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$q", "props": { "name": "twice", "value": { "bind": "2 * $p" } } },
+        { "op": "create", "type": "accumulate", "in": "$c", "id": "$t", "props": { "name": "time", "next": { "bind": "$t + $t.accumulate.dt" } } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$m2", "props": { "name": "other", "model": "code:js", "source": "run()", "debounce": 0 } },
+        { "op": "place", "def": "std:slider", "in": "$c", "id": "$sl", "props": { "name": "gap", "level": 3, "min": 0, "max": 10, "unit": 1 } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$m", "props": { "name": "solver", "model": "code:js", "source": "run()", "debounce": 0,
+          "input": { "bind": "record(pitch: $p, twice: $q, sum: $p + $q, other: get($m2.query.value, 'data', 0), time: $t.accumulate.value, gap: $sl.value)" } } },
+    ]));
+    // The clock runs: the store publishes its value.
+    store.advance_steps(0.0);
+    store.advance_steps(0.05);
+    let (p, q, t, m2, sl) = (a["$p"].to_string(), a["$q"].to_string(), a["$t"].to_string(), a["$m2"].to_string(), a["$sl"].to_string());
+    let entity = store.agent_tree(&TreeQuery { scope: Some(sl.clone()), depth: Some(0), ..Default::default() }).unwrap().nodes[0].entity.clone().unwrap();
+    let t_ans = store.agent_tree(&TreeQuery { scope: Some(a["$m"].to_string()), depth: Some(0), ..Default::default() }).unwrap();
+    let inputs = serde_json::to_value(&t_ans.nodes[0].inputs).unwrap();
+    let leaf = |id: &str, leaf: &str| json!({ "id": id, "leaf": leaf });
+    assert_eq!(inputs[0], json!({ "name": "pitch", "source": { "id": p, "type": "let", "leaf": "let.value" }, "reads": [leaf(&p, "let.value")] }));
+    assert_eq!(inputs[1], json!({ "name": "twice", "source": { "id": p, "type": "let", "leaf": "let.value" }, "reads": [leaf(&q, "let.value")] }), "a linear binding edits what it reads");
+    assert_eq!(inputs[2]["name"], "sum");
+    assert!(inputs[2].get("source").is_none(), "a formula of two params is computed: {}", inputs[2]);
+    let mut sum_reads: Vec<String> = inputs[2]["reads"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_owned()).collect();
+    sum_reads.sort();
+    let mut pq = vec![p.clone(), q.clone()];
+    pq.sort();
+    assert_eq!(sum_reads, pq);
+    assert_eq!(inputs[3], json!({ "name": "other", "reads": [leaf(&m2, "query.value")] }), "another model's data is a dependency, not a source");
+    assert_eq!(inputs[4], json!({ "name": "time", "reads": [leaf(&t, "accumulate.value")] }), "a clock is driven by time");
+    assert_eq!(inputs[5]["source"], json!({ "id": entity, "type": "entity", "leaf": "args.level", "use": sl }), "a placed slider's value edits its level: {}", inputs[5]);
+    assert_eq!(inputs[5]["reads"].as_array().unwrap().len(), 1);
+}
+
+/// Integration recovery Phase 5: a node's owners come from the document, not
+/// its id's text. A copy a code model's scene draws names the item, its key
+/// and the model; a part of a placed component's own repeat names the item
+/// and then the placed instance; an id no longer drawn says why.
+#[test]
+fn owners_name_scene_items_and_nested_parts_of_placed_components() {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$m", "props": { "name": "solver", "model": "code:js", "source": "run()", "debounce": 0 } },
+        { "op": "create", "type": "group", "in": "$c", "id": "$s", "props": { "name": "solver scene", "repeat.each": { "bind": "get($m, 'scene', list())" }, "repeat.max": 50 },
+          "children": [{ "type": "path", "id": "$shape", "props": { "name": "shape", "d": { "bind": "$s.repeat.item.d" }, "x": { "bind": "$s.repeat.item.x" } } }] },
+    ]));
+    let (m, s, shape) = (a["$m"], a["$s"], a["$shape"]);
+    let due = store.advance_queries(0.0);
+    let scene = json!({ "data": {}, "scene": [{ "id": "wheel-2", "x": 10.0, "d": "M 0 0 L 1 0" }] });
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&scene))));
+    store.advance_queries(0.1);
+    let copy = NodeId::item(s, "wheel-2", shape).unwrap();
+    let read = |store: &Store, id: NodeId| store.agent_tree(&TreeQuery { scope: Some(id.to_string()), depth: Some(0), include_derived: true, ..Default::default() });
+    let owners = serde_json::to_value(&read(&store, copy).unwrap().nodes[0].owners).unwrap();
+    assert_eq!(owners, json!([{ "kind": "item", "of": s.to_string(), "derived": false, "item": NodeId::item_scope(s, "wheel-2").unwrap().to_string(), "key": "wheel-2", "model": m.to_string() }]));
+    assert!(read(&store, s).unwrap().nodes[0].owners.is_empty(), "an authored node has no owner");
+    let gone = read(&store, NodeId::item(s, "wheel-9", shape).unwrap()).unwrap_err();
+    assert!(gone.contains(&format!("code model {m} does not draw item key 'wheel-9' in its scene {s}")), "{gone}");
+
+    // A placed plot's legend label: an item of the plot's own derived
+    // repeat, inside the placed instance a person edits.
+    let p = apply(&mut store, Actor::Model, json!([
+        { "op": "place", "def": "std:plot", "in": a["$c"].to_string(), "id": "$p", "props": { "name": "bode", "x": 40, "y": 40, "w": 420, "h": 240,
+          "data": { "bind": "record(x: series(0, 1, 2), y: series(0, 1, 4))" }, "xKey": "x", "columns": { "bind": "list('y')" } } },
+    ]))["$p"];
+    crate::kernels::settle(&mut store);
+    let doc = store.tree();
+    let label = doc.descendants(p).into_iter().find(|&n| n.is_expanded() && n.repeat_item().is_some() && !n.is_item_scope()).expect("a drawn copy inside the plot");
+    let owners = serde_json::to_value(&read(&store, label).unwrap().nodes[0].owners).unwrap();
+    let chain = owners.as_array().unwrap();
+    assert!(chain.len() >= 2, "{owners}");
+    assert_eq!(chain[0]["kind"], "item");
+    assert_eq!(chain[0]["derived"], true, "the plot's own repeat is derived: {owners}");
+    let last = chain.last().unwrap();
+    assert_eq!((last["kind"].as_str(), last["of"].as_str(), last["derived"].as_bool(), last["def"].as_str()), (Some("part"), Some(p.to_string().as_str()), Some(false), Some("std:plot")), "{owners}");
+}
+
+#[test]
+fn a_scene_with_two_model_dependencies_has_no_single_edit_owner() {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$a", "props": { "name": "a", "model": "code:js", "source": "run()" } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$b", "props": { "name": "b", "model": "code:js", "source": "run()" } },
+        { "op": "create", "type": "group", "in": "$c", "id": "$g", "props": { "name": "mixed", "repeat.each": { "bind": "get($a, 'scene', get($b, 'scene', list()))" } } }
+    ]));
+    assert_eq!(iron_document::handle::scene_model_of(store.tree(), store.reactive(), a["$g"]), None);
+}

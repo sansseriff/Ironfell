@@ -5,7 +5,7 @@ import { PageHost } from './page-host';
 const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0';
 const [leader, follower] = await Promise.all(['1440x980@1', '1280x890@2'].map(size => PageHost.launch({ size })));
 const layer = '[data-panel-id="viewer"]';
-const camera = (host: PageHost) => host.eval('return await __iron.call("view_camera", ["viewer"])') as Promise<{x:number;y:number;zoom:number;composition:string}>;
+const camera = (host: PageHost) => host.eval('return await __iron.command({ op: "view_camera", panel: "viewer" })') as Promise<{x:number;y:number;zoom:number;composition:string}>;
 const snapshot = (host: PageHost) => host.eval('return [await __iron.save(), __iron.protocolState().canUndo, __iron.protocolState().canRedo]');
 try {
   await Promise.all([leader, follower].map(async host => {
@@ -36,7 +36,7 @@ try {
   const target = await followerPanel.boundingBox();
   assert.ok(bounds && target);
   const {visible} = created.returned;
-  const selected = await leader.eval(`return await __iron.call("select", [JSON.stringify([{node:"${visible}",panel:"viewer"}]), "replace"])`) as any;
+  const selected = await leader.eval(`return await __iron.command({ op: "select", items_json: JSON.stringify([{node:"${visible}",panel:"viewer"}]), mode: "replace" })`) as any;
   assert.ok(selected.ok, JSON.stringify(selected));
   const from = await camera(leader), to = await camera(follower);
   const expectedX = target.x + target.width / 2 + (from.x + (291 - bounds.width / 2) / from.zoom - to.x) * to.zoom;
@@ -53,7 +53,7 @@ try {
   }
   await peer.click({ timeout: 5000 });
   await follower.page.waitForFunction(async goal => {
-    const current = await (window as any).__iron.call('view_camera', ['viewer']);
+    const current = await (window as any).__iron.command({ op: 'view_camera', panel: 'viewer' });
     return Math.hypot(current.x - goal.x, current.y - goal.y) < 1 && current.zoom === goal.zoom;
   }, from, { timeout: 5000 });
   await follower.page.keyboard.press('Escape');

@@ -31,7 +31,7 @@
       ['next_ids', ['wrong type'], 'argument 0'],
     ]) {
       let error = '';
-      try { await timed(__iron.call(name, args)); } catch (e) { error = String(e); }
+      try { await timed(__iron.rawDocumentCall(name, args)); } catch (e) { error = String(e); }
       check('document dispatch rejects ' + name + ' ' + JSON.stringify(args), error.includes(expected), error);
     }
     check('invalid dispatch leaves authored state unchanged', await timed(__iron.save()) === baseline);

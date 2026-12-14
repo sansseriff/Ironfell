@@ -1,6 +1,7 @@
 /** Browser bootstrap and frame driver, originally based on
  * https://github.com/jinleili/bevy-in-web-worker.
  * Ordinary input/control semantics live in Rust's engine_protocol. */
+import { documentArguments } from './protocol.generated';
 import { loadGlue, type Glue } from './glue';
 import { FrameHoldWriter } from './frame_hold';
 import { CadenceProbe } from './cadence_probe';
@@ -43,7 +44,8 @@ export class BrowserRuntime {
   private tickStart = -Infinity;
   private models = new ModelLoader((node, seq, ok, payload) => {
     if (this.disposed || this.appHandle === 0n) return;
-    this.engine.document_call(this.appHandle, 'query_result', JSON.stringify([node, seq, ok, payload]));
+    const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload });
+    this.engine.document_call(this.appHandle, fn, JSON.stringify(args));
   });
 
   constructor(private readonly mode: BrowserMode) {

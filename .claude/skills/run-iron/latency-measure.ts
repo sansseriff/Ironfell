@@ -62,7 +62,7 @@ if (browserName === 'chrome') {
       if (process.env.RENDER_SCALE) await context.addInitScript((renderScale) => localStorage.setItem('iron.settings.v1', JSON.stringify({ renderScale })), process.env.RENDER_SCALE);
       await page.goto(url(runtime, layout));
       await page.waitForFunction(() => document.querySelector('[data-latency-view]')?.getAttribute('data-ready') === 'true', {}, { timeout: 60000 });
-      const build = await page.evaluate(async () => { try { return JSON.parse(await (window as any).__iron.call('build_info', [])); } catch { return null; } });
+      const build = await page.evaluate(async () => { try { return JSON.parse(await (window as any).__iron.command({ op: 'build_info' })); } catch { return null; } });
       // CONTINUOUS=1: the view's composition renders every frame.
       if (process.env.CONTINUOUS) await page.getByRole('switch', { name: 'Continuous rendering' }).click();
       await page.bringToFront();

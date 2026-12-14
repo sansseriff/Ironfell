@@ -37,7 +37,7 @@ eval (async()=>{await __iron.timings(true);return 1})()
 pdrag Perf 175 150 450 400 90
 eval (async()=>{const t=await __iron.timings(false);window.__drag=t.phases;return 'drag: advance p50 '+t.phases.advance.p50+' ms, frame p50 '+t.phases.frame.p50+' ms'})()
 assert window.__drag.advance.p50 < 1
-eval (async()=>{await __iron.call('clock_set',[JSON.stringify({loop_in:0,loop_out:4,playing:true})]);await __iron.timings(true);await new Promise(r=>setTimeout(r,1500));const t=await __iron.timings(false);await __iron.call('clock_set',[JSON.stringify({playing:false})]);window.__play=t.phases;return 'playing: advance p50 '+t.phases.advance.p50+' ms over '+t.phases.advance.n+' frames, frame p50 '+t.phases.frame.p50+' ms'})()
+eval (async()=>{await __iron.command({ op: 'clock_set', fields: JSON.stringify({loop_in:0,loop_out:4,playing:true}) });await __iron.timings(true);await new Promise(r=>setTimeout(r,1500));const t=await __iron.timings(false);await __iron.command({ op: 'clock_set', fields: JSON.stringify({playing:false}) });window.__play=t.phases;return 'playing: advance p50 '+t.phases.advance.p50+' ms over '+t.phases.advance.n+' frames, frame p50 '+t.phases.frame.p50+' ms'})()
 assert window.__play.advance.n > 20 && window.__play.advance.p50 < 5
 clickel .dv-groupview:has(.dv-tab:has-text("Perf")) button[aria-label="Open a view"]
 sleep 300

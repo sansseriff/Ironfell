@@ -46,6 +46,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/capture-frame-smoke.ts` (Vite on 5197) | ~3 s; expect `PASS: 1x/2x PNG pixels map to authored rectangles at full and reduced density` |
 | `bun code-bench/takeover-smoke.ts` (Vite 5198 WebGL2, or set IRON_URL) | ~8 s. Expect `PASS: two-tab transfer drains delayed edits, cancels drag and refuses stale writes`. |
+| `bun code-bench/scene-views-smoke.ts` (WebGL2, set IRON_URL for the local port) | ~5 s. Expect `PASS: two views, independent omission, concrete item IDs and computed dependencies`. Also checks nested spatial hits and SDK discovery in Chrome. |
 | `bun code-bench/inspect-smoke.ts` (WebGL2, set IRON_URL for the local port) | ~5 s. Expect `PASS: plan, camera, outline, generated mesh, raycast, explain, param edit, stale guard and indexed triangle` and `PASS: placed slider commit waits for both external models`. |
 | `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" bun .claude/skills/run-iron/code-bench/preview-shots-smoke.ts` | ~6 s. Expect `PASS: scope switch cancels preview during worker startup` and `PASS: tx.preview shots: opposing lookAt cameras, 2D region/density mapping, bad middle shots isolated, one worker per preview, live and tx isolation` plus pixel counts. |
 | `bun .claude/skills/run-iron/code-bench/presence-smoke.ts` (same room setup) | ~7 s; expect `PASS: 1x/2x room cursors, selection, follow, Escape and departure without document or undo changes` |
@@ -358,6 +359,8 @@ one version later), then `(no page errors)`. `screenshots/query-again.png` shows
 periods of a sine in the plot. Without the server the status reads `error`.
 
 ## Code models and the code-mode benchmark (2026-12-08)
+
+Run `bun run protocol` from the repository root after changing dispatch or SDK declarations. The compiler indexes declarations for discovery at build time. `bun run check` verifies both generated files. Use `__iron.command({ op, … })` for document controls. Only the malformed dispatch fixtures use `__iron.rawDocumentCall` to deliberately send invalid arguments.
 
 `plans/specs/code-model-experiment.md`. A `code_model` node is a query whose Model
 is JavaScript in `query.source` (`query.model` `code:js`), run in
@@ -798,7 +801,7 @@ optimized artifacts served for the owner; a normal build replaces them.
 ## Problems and the engine log (2026-12-03)
 
 A document's broken bindings are state, not log lines (`plans/handoff-render.md` §11):
-`__iron.call('problems', [])` lists them by cause (`{causes: [{node, shown, select,
+`__iron.command({ op: 'problems' })` lists them by cause (`{causes: [{node, shown, select,
 name, composition, composition_name, leaf, message, readers, line}]}`), and the
 engine's `problems` event (`{causes, compositions}`) marks those compositions' tabs and
 the Settings gear. Settings → Problems shows the list (Show selects the node in its
@@ -806,7 +809,7 @@ composition); the inspector shows the selected node's causes. The engine logs a 
 once, when it appears (`WARN … iron::problems …`), never again while it stands.
 
 The engine's warnings and errors go to an in-memory log (`src/engine_log.rs`, 500 lines,
-back-to-back repeats folded into a count): `__iron.call('engine_log', [0])` reads it
+back-to-back repeats folded into a count): `__iron.command({ op: 'engine_log', since: 0 })` reads it
 (`{entries: [{seq, at, level, target, message, count}], last, errors, warnings, now}`),
 `engine_log_clear` empties it, and Settings → Log shows it. On the web Iron installs its
 own logger in place of Bevy's `LogPlugin` (no tracing-wasm, so no performance-timeline
@@ -3170,9 +3173,9 @@ plans/specs/layers-panel.md phase 1. The default layout's left group has a
 **Layers** tab in front (`src-ui/views/html/LayersView.svelte`, notation `layers`,
 source `follow` or a pinned composition id): a Compositions section, then one
 composition's drawing tree. Rows come from the engine's `layers` call
-(`__iron.call('layers', [source, JSON.stringify(openKeys)])` → `{ok, composition,
+(`__iron.command({ op: 'layers', source: source, open_json: JSON.stringify(openKeys) })` → `{ok, composition,
 dims, rows, total}`); a row's `key` is the select tool's chain. `select`
-(`__iron.call('select', [itemsJson, 'replace'|'add'|'toggle'])`, items `{node,
+(`__iron.command({ op: 'select', items_json: itemsJson, mode: 'replace'|'add'|'toggle' })`, items `{node,
 panel, chain?}`) sets the session selection from HTML. Rows are absolutely
 positioned in a scroll container; only those in view are in the DOM. Driver
 helpers in the fixture: `__row(name)`, `__sel()`, `__mark(name)` (then
@@ -3205,7 +3208,7 @@ Authoring / Hybrid / Exploration. A model turn's changed blocks are marked with
 Show / Keep / Revert. Driver: `__narrative.get('lesson')` →
 `{editor(), mode(m?), flush(), askWith(xml, text), turns(), keep(i), revert(i),
 status()}`; engine calls `narrative_list/read/edit/create/markdown/values/targets/probe`
-through `__iron.call` (a model's `<write>` and `<rewrite>` are edit verbs, planned by
+through `__iron.command` (a model's `<write>` and `<rewrite>` are edit verbs, planned by
 `edit_plan`).
 
 `narrative-resize.ts` checks that resizing the left divider preserves the central
@@ -3375,7 +3378,7 @@ button held ends the press (`InputManager`'s `releaseLost`), so the playhead sta
 view's settings menu has **Show FPS** (`[data-show-fps]`), a readout in the
 view's lower right corner (`[data-fps="<panel>"]`) of the frames that view
 rendered per second, from the `frame_stats` engine call
-(`__iron.call('frame_stats', [])`: per-panel render counts and `t`). Checked
+(`__iron.command({ op: 'frame_stats' })`: per-panel render counts and `t`). Checked
 2026-11-04: idle, Main and Timeline read 0; playing, both 60 and a hidden tab
 0. Nothing in the default layout is a live source now. Each composition view has a settings button (top right,
 `aria-label="Composition settings"`) with Run: Auto / Always / On demand;

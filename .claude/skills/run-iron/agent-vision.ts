@@ -45,15 +45,15 @@ try {
     const edit = await api.edit('<edit><composition id="$c" name="vision-test" notation="free" dims="2d"/><rect in="$c" x="0" y="0" w="100" h="60" color="#ff0000"/></edit>');
     if (!edit.ok) throw new Error(JSON.stringify(edit));
     const before = await api.save();
-    const invalid = await api.call('picture', ['not-a-composition']);
+    const invalid = await api.command({ op: 'picture', source: 'not-a-composition', region: null, density: null, panel: null });
     if (invalid.ok) throw new Error('Invalid composition accepted');
-    const cancelled = await api.call('picture', ['vision-test']);
-    await api.call('picture_poll', [cancelled.ticket, true]);
-    if ((await api.call('picture_poll', [cancelled.ticket, false])).ok) throw new Error('Cancelled capture survived');
-    const start = await api.call('picture', ['vision-test']);
+    const cancelled = await api.command({ op: 'picture', source: 'vision-test', region: null, density: null, panel: null });
+    await api.command({ op: 'picture_poll', ticket: cancelled.ticket, cancel: true });
+    if ((await api.command({ op: 'picture_poll', ticket: cancelled.ticket, cancel: false })).ok) throw new Error('Cancelled capture survived');
+    const start = await api.command({ op: 'picture', source: 'vision-test', region: null, density: null, panel: null });
     if (!start.ok) throw new Error(JSON.stringify(start));
     for (let n = 0; n < 300; n++) {
-      const result = await api.call('picture_poll', [start.ticket, false]);
+      const result = await api.command({ op: 'picture_poll', ticket: start.ticket, cancel: false });
       if (!result.pending) {
         if (!result.ok) throw new Error(JSON.stringify(result));
         if (before !== await api.save()) throw new Error('Capture mutated the document');

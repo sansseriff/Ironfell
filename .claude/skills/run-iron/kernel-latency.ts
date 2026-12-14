@@ -38,7 +38,7 @@ try {
   const label = (node: string) => Object.entries(ids).find(([, v]) => v === node)?.[0] ?? (node.includes("/") ? "plot kernel" : node);
   let late = 0;
   const take = async () => {
-    const r = (await h.eval(`return await window.__iron.call('query_lags', [])`)) as { lags: [string, number][]; late: number };
+    const r = (await h.eval(`return await window.__iron.command({ op: 'query_lags' })`)) as { lags: [string, number][]; late: number };
     late = r.late;
     return r.lags;
   };
@@ -56,7 +56,7 @@ try {
   // What waiting for answers inside the frame costs (BL-11 step 3): the
   // engine's \`kernel_wait\` phase, against its whole frames, since the last reset.
   const timings = async (phase: string) => {
-    const t = (await h.eval(`return await window.__iron.call('timings', [true])`)) as any;
+    const t = (await h.eval(`return await window.__iron.command({ op: 'timings', reset: true })`)) as any;
     const p = t.phases ?? t;
     const f = (x: any) => `n=${x.n} p50 ${x.p50} p95 ${x.p95} max ${x.max} ms`;
     console.log(`${phase.padEnd(5)} kernel wait ${f(p.kernel_wait)}; frame ${f(p.frame)}`);

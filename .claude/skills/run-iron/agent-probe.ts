@@ -113,7 +113,7 @@ try {
   await page.waitForFunction(() => !!(window as any).__iron, undefined, { timeout: 30000 });
   await page.waitForSelector('.loading', { state: 'detached', timeout: 30000 });
   await page.waitForFunction(async () => {
-    try { return !!(await (window as any).__iron.call('schema')).types; } catch { return false; }
+    try { return !!(await (window as any).__iron.command({ op: 'schema' })).types; } catch { return false; }
   }, undefined, { timeout: 30000 });
   // The left side's view strip (its tab bar is hidden) switches to the Model chat.
   await page.getByRole('button', { name: 'Model (the agent)', exact: true }).first().click();
@@ -175,11 +175,11 @@ try {
     // agent's own <look picture>), whether or not a tab shows it.
     for (const source of (process.env.SHOW ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
       const png = await page.evaluate(async source => {
-        const call = (name: string, a: unknown[]) => (window as any).__iron.call(name, a);
-        const start = await call('picture', [source]);
+        const call = (window as any).__iron.command;
+        const start = await call({ op: 'picture', source, region: null, density: null, panel: null });
         if (!start.ok) return `error: ${start.error}`;
         for (const end = Date.now() + 20000; Date.now() < end;) {
-          const r = await call('picture_poll', [start.ticket, false]);
+          const r = await call({ op: 'picture_poll', ticket: start.ticket, cancel: false });
           if (!r.pending) return r.ok ? r.image.data as string : `error: ${r.error}`;
           await new Promise(ok => setTimeout(ok, 50));
         }

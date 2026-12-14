@@ -45,7 +45,7 @@ for (let n = 0; n < repeat; n++) for (const hold of cases) {
       if (!id) return 'no square';
       const r = await iron.edit(`<edit><set id="${id}" fill.color="#ffd600ff"/></edit>`);
       if (!r.ok) return JSON.stringify(r);
-      await iron.call('clock_set', [JSON.stringify({ loop_in: 0.5, loop_out: 2.5, rate, t: 0.5, playing: true })]);
+      await iron.command({ op: 'clock_set', fields: JSON.stringify({ loop_in: 0.5, loop_out: 2.5, rate, t: 0.5, playing: true }) });
       return 'ok ' + id;
     }, rate);
     if (!setup.startsWith('ok')) throw new Error(`setup: ${setup}`);

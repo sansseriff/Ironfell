@@ -1,9 +1,12 @@
 /**
- * `iron.explain(id)`: where an id comes from and what to edit to change it. A
- * picked mesh or a scene item (`#group/~key/…`) resolves to the code model
- * that generates it, its stable item key, the bindings on the picked node and
- * the model's editable inputs; a placed part (`#use/part`) to its component; any
- * other node to its own bindings and the call that edits it.
+ * `iron.explain(id)`: where an id comes from and what to edit to change it.
+ * The engine names what derives a node (`owners`: each repeat item and
+ * instance it is part of), so nothing is read from the id's text. A copy a
+ * code model's scene draws resolves to that model, its stable item key, the
+ * bindings on the picked node and the model's inputs, each either the
+ * authored leaf an edit writes or computed from what it reads; a part
+ * resolves to the placed component a person edits, however deeply nested;
+ * any other node to its own bindings and the call that edits it.
  *
  * Built only on the SDK's public reads (`tree`, `get`, `sceneItems`), each
  * bounded: one node's leaves, `maxBindings` bindings, `maxInputs` inputs, and
@@ -37,16 +40,17 @@ function formatValue(v: unknown, leaf = '', max = 80): string {
 }
 
 
-
 type Leaf = { authored: unknown; resolved: unknown };
+import type { ModelInput, NodeOwner as Owner } from './discovery.generated';
 interface ExplainNode {
-  readonly sceneOf?: string;
   readonly id: string; readonly type: string; readonly name: string; readonly page: string | null;
   readonly def?: string | null; readonly entity?: string | null; readonly leaves: Record<string, Leaf>;
+  readonly owners: readonly Owner[];
 }
 type Item = { id: string; key: string; kind: string; name?: string; meta?: unknown; drag: boolean };
 
-/** The part of the `iron` SDK explain reads. */
+/** The part of the `iron` SDK explain reads. `tree` rejects an id that is
+ *  not in the document with the engine's reason. */
 export interface ExplainReads {
   tree(scope: string, o: { depth?: number; leaves?: boolean | string[] }): Promise<ExplainNode>;
   get(id: string): Promise<Record<string, unknown>>;
@@ -67,67 +71,80 @@ export interface Explanation {
   node: { type: string; name: string; composition: string | null } | null;
   /** What owns it: the code model, or the placed component. */
   owner: { id: string; type: string; name: string; def?: string } | null;
+  /** What derives it, innermost first: each repeat item and instance it is part of. */
+  owners: Owner[];
   item?: { id: string; group: string; key: string; kind?: string; name?: string; meta?: unknown; drag?: boolean; present: boolean };
   model?: { id: string; status?: unknown; error?: unknown; sourceLines: number; dataKeys: string[]; sceneItems?: unknown;
     /** Source lines that mention the item's key stem: what to `editModel`. */
     keyLines: { line: number; text: string }[] };
   /** The node's leaves written as formulas, with their live values. */
   bindings: { leaf: string; formula: string; value: string }[];
-  inputs: { name: string; id: string; type: string; value?: string; edit: string }[];
+  /** Each model input: the authored leaf an edit writes (`id`, `leaf`), or
+   *  `computed` with the leaves it reads (`reads`, as `#id.facet.field`). */
+  inputs: { name: string; computed: boolean; id: string | null; type: string | null; leaf?: string; value?: string; reads: string[]; edit: string }[];
   /** What to call next, most direct first. */
   edit: string[];
   truncated: boolean;
 }
 
-/** A scene group repeats `get(#model, 'scene', list())` (code-tools.ts `sceneModel`). */
 const bindOf = (l?: Leaf) => (l?.authored && typeof l.authored === 'object' && typeof (l.authored as { bind?: unknown }).bind === 'string'
   ? (l.authored as { bind: string }).bind : null);
 const q = (s: string) => `'${s}'`;
 
 export async function explain(reads: ExplainReads, id: string, o: ExplainOptions = {}): Promise<Explanation> {
   const { maxBindings = 16, maxInputs = 8, maxValue = 80 } = o;
-  const read = (scope: string, leaves: boolean | string[] = true) => reads.tree(scope, { depth: 0, leaves }).catch(() => null);
-  const out: Explanation = { id, kind: 'node', node: null, owner: null, bindings: [], inputs: [], edit: [], truncated: false };
+  let why = '';
+  const read = (scope: string, leaves: boolean | string[] = true) => reads.tree(scope, { depth: 0, leaves })
+    .catch((e: unknown) => { if (scope === id) why = e instanceof Error ? e.message : String(e); return null; });
+  const out: Explanation = { id, kind: 'node', node: null, owner: null, owners: [], bindings: [], inputs: [], edit: [], truncated: false };
   const node = await read(id);
-  if (node) {
-    out.node = { type: node.type, name: node.name, composition: node.page };
-    const bound = Object.entries(node.leaves).flatMap(([leaf, l]) => { const f = bindOf(l); return f ? [{ leaf, formula: f, value: formatValue(l.resolved, leaf, maxValue) }] : []; });
-    out.bindings = bound.slice(0, maxBindings);
-    out.truncated ||= bound.length > maxBindings;
-  }
-
-  // A scene item or a part of one: the innermost `/~key` whose group repeats a code model's scene.
-  for (const m of [...id.matchAll(/\/~([\w-]+)/g)].reverse()) {
-    const group = id.slice(0, m.index), itemId = `${group}/~${m[1]}`;
-    const model = (await read(group, []))?.sceneOf;
-    if (!model) continue;
-    const hit = (await reads.sceneItems(model).catch(() => [] as Item[])).find((s) => s.id === itemId);
-    out.kind = 'scene-item';
-    out.item = { id: itemId, group, key: hit?.key ?? m[1], ...(hit ? { kind: hit.kind, ...(hit.name ? { name: hit.name } : {}), ...(hit.meta ? { meta: hit.meta } : {}), drag: hit.drag } : {}), present: !!hit };
-    await describeModel(model, out.item.key);
-    out.edit.unshift(`Generated by code model ${model} as item key ${q(out.item.key)}: the copy ${id} is derived, so edit the model, not the copy. Read the source with (await iron.get(${q(model)})).source, then tx.editModel(${q(model)}, old, replacement).`);
-    if (!hit) out.edit.push(`Key ${q(out.item.key)} is not in ${model}'s current scene (omitted, or the model has not run): check iron.get(${q(model)}).status.`);
-    return out;
-  }
-
   if (!node) {
     out.kind = 'missing';
-    out.edit.push(`No node ${id}. Find ids with iron.pick(view, pixel), iron.scene3d(comp), iron.query({ name }) or await iron.view().`);
+    out.edit.push(`${why || `No node ${id}`}. Find ids with iron.pick(view, pixel), iron.scene3d(comp), iron.query({ name }) or await iron.view().`);
     return out;
   }
+  out.node = { type: node.type, name: node.name, composition: node.page };
+  out.owners = [...(node.owners ?? [])];
+  const bound = Object.entries(node.leaves).flatMap(([leaf, l]) => { const f = bindOf(l); return f ? [{ leaf, formula: f, value: formatValue(l.resolved, leaf, maxValue) }] : []; });
+  out.bindings = bound.slice(0, maxBindings);
+  out.truncated ||= bound.length > maxBindings;
+  // The placed instance a person edits: the outermost part owner that is not itself derived.
+  const placed = out.owners.findLast((w): w is Extract<Owner, { kind: 'part' }> => w.kind === 'part' && !w.derived);
+
+  // A copy a code model's scene draws: the innermost item whose group draws a model's scene.
+  const at = out.owners.findIndex((w) => w.kind === 'item' && !!w.model);
+  if (at >= 0) {
+    const scene = out.owners[at] as Extract<Owner, { kind: 'item' }>, model = scene.model!;
+    const hit = (await reads.sceneItems(model).catch(() => [] as Item[])).find((s) => s.id === scene.item);
+    out.kind = 'scene-item';
+    out.item = { id: scene.item, group: scene.of, key: scene.key, ...(hit ? { kind: hit.kind, ...(hit.name ? { name: hit.name } : {}), ...(hit.meta ? { meta: hit.meta } : {}), drag: hit.drag } : {}), present: !!hit };
+    await describeModel(model, scene.key);
+    // A component's own kernel: its source is the definition's, so edit the placed instance.
+    const outer = out.owners.slice(at + 1).some((w) => w.kind === 'part') ? placed : undefined;
+    out.edit.unshift(outer
+      ? `Generated by code model ${model} inside placed ${outer.def ?? 'component'} ${outer.of} as item key ${q(scene.key)}: set its inputs with tx.set(${q(outer.of)}, { … })${outer.def ? ` (await iron.library.describe(${q(outer.def)}) lists them)` : ''}.`
+      : `Generated by code model ${model} as item key ${q(scene.key)}: the copy ${id} is derived, so edit the model, not the copy. Read the source with (await iron.get(${q(model)})).source, then tx.editModel(${q(model)}, old, replacement).`);
+    if (!hit) out.edit.push(`Key ${q(scene.key)} is not in ${model}'s current scene items: check iron.get(${q(model)}).status.`);
+    return out;
+  }
+
   if (node.type === 'code_model') {
     out.kind = 'code-model';
     await describeModel(id, null);
     out.edit.unshift(`Edit its source with tx.editModel(${q(id)}, old, replacement) or its inputs with tx.setCodeModel(${q(id)}, { inputs }).`);
     return out;
   }
-  // A placed component's part (`#use/part`): its owner is the use.
-  const use = /^(#[^/]+)\/[^~]/.exec(id)?.[1];
-  const ownerNode = use ? await read(use, false) : null;
-  if (ownerNode?.def) {
+  const part = out.owners.find((w): w is Extract<Owner, { kind: 'part' }> => w.kind === 'part');
+  if (part) {
     out.kind = 'part';
-    out.owner = { id: use!, type: ownerNode.type, name: ownerNode.name, def: ownerNode.def };
-    out.edit.push(`A part of placed ${ownerNode.def} ${use}: set its inputs with tx.set(${q(use!)}, { … }) (await iron.library.describe(${q(ownerNode.def)}) lists them), or override this part on this instance only with tx.override(${q(use!)}, ${JSON.stringify(node.name)}, { … }).`);
+    const root = placed ?? part;
+    const ownerNode = await read(root.of, false);
+    const def = root.def ?? ownerNode?.def ?? undefined;
+    out.owner = { id: root.of, type: ownerNode?.type ?? 'missing', name: ownerNode?.name ?? '', ...(def ? { def } : {}) };
+    const inputs = `set its inputs with tx.set(${q(root.of)}, { … })${def ? ` (await iron.library.describe(${q(def)}) lists them)` : ''}`;
+    if (root.derived) out.edit.push(`A part of ${root.of}, itself a copy its repeat derives: edit the repeat's template, not the copy.`);
+    else if (part === root) out.edit.push(`A part of placed ${def ?? 'component'} ${root.of}: ${inputs}, or override this part on this instance only with tx.override(${q(root.of)}, ${JSON.stringify(part.name ?? node.name)}, { … }).`);
+    else out.edit.push(`Part ${JSON.stringify(part.name ?? node.name)} of ${part.def ?? 'instance'} ${part.of}, inside placed ${def ?? 'component'} ${root.of}: ${inputs}.`);
   } else out.edit.push(editFor(id, node.type, node.def));
   for (const b of out.bindings) out.edit.push(`${b.leaf} is the formula ${b.formula}: change what it reads, or tx.set(${q(id)}, { … }) to replace it.`);
   out.edit.splice(3);
@@ -142,24 +159,37 @@ export async function explain(reads: ExplainReads, id: string, o: ExplainOptions
     const keyLines = stem.length >= 2 ? source.flatMap((text, i) => { const at = text.indexOf(stem); return at < 0 ? [] : [{ line: i + 1, text: text.slice(Math.max(0, at - maxValue), at + maxValue).trim() }]; }) : [];
     out.model = { id: model, status: m.status, ...(m.error ? { error: m.error } : {}), sourceLines: source.length,
       dataKeys: m.data && typeof m.data === 'object' ? Object.keys(m.data).slice(0, 24) : [], sceneItems: m.sceneItems, keyLines: keyLines.slice(0, 3) };
-    const inputs = Object.entries((m.inputs ?? {}) as Record<string, string>);
+    const inputs = (Array.isArray(m.inputs) ? m.inputs : []) as ModelInput[];
     out.truncated ||= inputs.length > maxInputs || keyLines.length > 3;
-    for (const [name, input] of inputs.slice(0, maxInputs)) {
-      const n = await read(input);
-      const args = n?.entity ? (await read(n.entity, ['args']))?.leaves : null;
-      const v = n?.leaves['let.value'] ?? n?.leaves['slider.value'] ?? (args ? { authored: null, resolved: Object.fromEntries(Object.entries(args).map(([k, l]) => [k.replace(/^args\./, ''), l.resolved])) } : undefined);
-      out.inputs.push({ name, id: input, type: n?.type ?? 'missing', ...(v ? { value: formatValue(v.resolved, '', maxValue) } : {}), edit: editFor(input, n?.type ?? 'missing', n?.def) });
+    for (const input of inputs.slice(0, maxInputs)) {
+      const names = input.reads.map((r) => `${r.id}.${r.leaf}`);
+      const s = input.source;
+      if (!s) {
+        const from = input.reads.find((r) => r.leaf === 'query.value')?.id;
+        out.inputs.push({ name: input.name, computed: true, id: null, type: null, reads: names, edit: from
+          ? `another model's data: iron.explain(${q(from)})`
+          : `computed from ${names.join(', ') || 'constants'}: change what it reads, or rewire with tx.setCodeModel(${q(model)}, { inputs })` });
+        continue;
+      }
+      const v = (await read(s.id, [s.leaf]))?.leaves[s.leaf];
+      out.inputs.push({ name: input.name, computed: false, id: s.id, type: s.type, leaf: s.leaf, ...(v ? { value: formatValue(v.resolved, s.leaf, maxValue) } : {}), reads: names, edit: editSource(s) });
     }
-    if (out.inputs[0]) out.edit.push(`Or change an input: ${out.inputs[0].edit}`);
+    const first = out.inputs.find((i) => !i.computed);
+    if (first) out.edit.push(`Or change an input: ${first.edit}`);
   }
+}
+
+/** The call that writes an input's source leaf. */
+function editSource(s: NonNullable<ModelInput['source']>): string {
+  if (s.use && s.leaf.startsWith('args.')) return `tx.set(${q(s.use)}, { ${s.leaf.slice(5)}: value })`;
+  if (s.leaf === 'let.value' || s.leaf === 'slider.value') return `tx.setParam(${q(s.id)}, value)`;
+  return `tx.set(${q(s.id)}, { ${JSON.stringify(s.leaf)}: value })`;
 }
 
 /** The call that edits a node of this type. */
 function editFor(id: string, type: string, def?: string | null): string {
   if (type === 'let' || type === 'slider' || def === 'std:slider') return `tx.setParam(${q(id)}, value)`;
   if (type === 'use' && def) return `tx.set(${q(id)}, { <input>: value }) (inputs: await iron.library.describe(${q(def)}))`;
-  if (type === 'code_model') return `iron.explain(${q(id)}): another model's data; edit it with tx.editModel`;
   if (type === 'accumulate') return `a clock: driven by time, not set directly`;
-  if (type === 'missing') return `no node ${id}: rewire with tx.setCodeModel(model, { inputs })`;
   return `tx.set(${q(id)}, { … }) (await iron.view(${q(id)}) shows its props)`;
 }

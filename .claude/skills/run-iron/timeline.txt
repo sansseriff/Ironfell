@@ -11,12 +11,12 @@ ready
 sleep 1000
 # No smart guides: a drag's y would snap to a neighbour's edge.
 eval JSON.stringify(__iron.snapping(false))
-eval (async()=>{const c=await __iron.call('clock_read',[]);const r=await __iron.call('timeline_rows',['timeline']);return 'clock at '+c.t+', auto-keyframe '+c.autokey+', last key at '+c.end+'; rows '+JSON.stringify(r.rows.map(x=>x.kind[0]+':'+x.label))})()
+eval (async()=>{const c=await __iron.command({ op: 'clock_read' });const r=await __iron.command({ op: 'timeline_rows', panel: 'timeline' });return 'clock at '+c.t+', auto-keyframe '+c.autokey+', last key at '+c.end+'; rows '+JSON.stringify(r.rows.map(x=>x.kind[0]+':'+x.label))})()
 shot timeline-start
 # Press anywhere on the ruler and drag: the playhead follows.
 pdrag timeline 300 20 420 20
 sleep 300
-eval (async()=>{const c=await __iron.call('clock_read',[]);const v=await __iron.view({fidelity:'full'});return 'scrubbed to '+c.t.toFixed(2)+' s; square at x '+v.match(/name="square" x="([0-9.]+)"/)[1]+'; version '+__iron.protocolState().version})()
+eval (async()=>{const c=await __iron.command({ op: 'clock_read' });const v=await __iron.view({fidelity:'full'});return 'scrubbed to '+c.t.toFixed(2)+' s; square at x '+v.match(/name="square" x="([0-9.]+)"/)[1]+'; version '+__iron.protocolState().version})()
 # A bar retimes its clip; undo.
 pdrag timeline 300 137 400 137
 sleep 400
@@ -37,11 +37,11 @@ sleep 300
 clickel [data-timeline-column] [data-row=object][data-target="#M"] .name
 sleep 300
 eval 'name click selects '+JSON.stringify(__iron.selection())
-eval (async()=>{await __iron.call('clock_set',[JSON.stringify({t:1})]);await new Promise(r=>setTimeout(r,300));return 'at 1 s'})()
+eval (async()=>{await __iron.command({ op: 'clock_set', fields: JSON.stringify({t:1}) });await new Promise(r=>setTimeout(r,300));return 'at 1 s'})()
 clickel [data-timeline-column] [data-prop="transform2d.x"] [data-key=next]
 sleep 300
-eval (async()=>{const a=(await __iron.call('clock_read',[])).t;document.querySelector('[data-timeline-column] [data-prop="transform2d.x"] [data-key=prev]').click();await new Promise(r=>setTimeout(r,400));const b=(await __iron.call('clock_read',[])).t;return '› to '+a.toFixed(2)+', ‹ back to '+b.toFixed(2)})()
-eval (async()=>{await __iron.call('clock_set',[JSON.stringify({t:1.5})]);await new Promise(r=>setTimeout(r,400));return 'at 1.5 s'})()
+eval (async()=>{const a=(await __iron.command({ op: 'clock_read' })).t;document.querySelector('[data-timeline-column] [data-prop="transform2d.x"] [data-key=prev]').click();await new Promise(r=>setTimeout(r,400));const b=(await __iron.command({ op: 'clock_read' })).t;return '› to '+a.toFixed(2)+', ‹ back to '+b.toFixed(2)})()
+eval (async()=>{await __iron.command({ op: 'clock_set', fields: JSON.stringify({t:1.5}) });await new Promise(r=>setTimeout(r,400));return 'at 1.5 s'})()
 clickel [data-timeline-column] [data-prop="transform2d.x"] [data-key=toggle]
 sleep 500
 eval (async()=>{const v=await __iron.view({fidelity:'full'});const c=v.slice(v.indexOf('name="slide"'));const n=[...c.slice(0,c.indexOf('</clip>')).matchAll(/<key /g)].length;const keyed=document.querySelector('[data-timeline-column] [data-prop="transform2d.x"] [data-key=toggle]').dataset.state;return '◇ added: '+n+' keys, button '+keyed})()
@@ -60,7 +60,7 @@ sleep 300
 # same drag adds a key at the playhead instead.
 key Shift+K
 sleep 400
-eval (async()=>{const c=await __iron.call('clock_read',[]);return 'Shift+K: auto-keyframe '+c.autokey+', button '+document.querySelector('[data-action=autokey]').dataset.state})()
+eval (async()=>{const c=await __iron.command({ op: 'clock_read' });return 'Shift+K: auto-keyframe '+c.autokey+', button '+document.querySelector('[data-action=autokey]').dataset.state})()
 shot timeline-autokey
 ddrag 660 470 710 470
 sleep 400
@@ -80,13 +80,13 @@ eval (async()=>{const v=await __iron.view({fidelity:'full'});return 'after undo:
 # A scrub whose release never reaches the page (let go over another app or
 # off the screen's edge): the next move without the button ends it, so the
 # playhead stays where it was left instead of following the pointer.
-eval (async()=>{await __iron.call('clock_set',[JSON.stringify({t:2})]);return 'at 2 s'})()
+eval (async()=>{await __iron.command({ op: 'clock_set', fields: JSON.stringify({t:2}) });return 'at 2 s'})()
 pmove timeline 360 20
 down
 pmove timeline 200 20
 pmove timeline 100 20
 sleep 300
-eval (async()=>{const c=document.getElementById('bevy-canvas');const p=document.querySelector('[data-timeline-column]').getBoundingClientRect();for(const x of [300,600,700])c.dispatchEvent(new PointerEvent('pointerrawupdate',{clientX:p.left+x,clientY:p.top+20,buttons:0,bubbles:true}));await new Promise(r=>setTimeout(r,400));return 'lost release: playhead at '+(await __iron.call('clock_read',[])).t})()
+eval (async()=>{const c=document.getElementById('bevy-canvas');const p=document.querySelector('[data-timeline-column]').getBoundingClientRect();for(const x of [300,600,700])c.dispatchEvent(new PointerEvent('pointerrawupdate',{clientX:p.left+x,clientY:p.top+20,buttons:0,bubbles:true}));await new Promise(r=>setTimeout(r,400));return 'lost release: playhead at '+(await __iron.command({ op: 'clock_read' })).t})()
 up
 sleep 300
 logs applied

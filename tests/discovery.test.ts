@@ -3,9 +3,10 @@ import { discovery } from '../src-ui/model/discovery';
 import { IRON_D_TS } from '../src-ui/model/code-prompt';
 import { makeCodeTools } from '../src-ui/model/code-tools';
 import { ui } from '../src-ui/model/scene';
+import { render } from '../scripts/generate-sdk-discovery';
 
 const names = discovery.capabilities();
-const kinds = [...new Set([...IRON_D_TS.matchAll(/\| \{ kind: '(\w+)'/g)].map((m) => m[1]))];
+const kinds = [...new Set([...discovery.describe("SceneItem").matchAll(/\| \{ kind: '(\w+)'/g)].map((m) => m[1]))];
 
 describe('iron discovery', () => {
   test('a member carries the doc comment written above it, not the next one', () => {
@@ -54,13 +55,32 @@ describe('iron discovery', () => {
 
   test('every documented iron member exists at runtime', async () => {
     const tools = makeCodeTools({
-      call: async () => ({ nodes: [] }), subscribe: () => () => {}, selection: () => [], undo: () => {},
+      command: async () => ({ nodes: [] }), subscribe: () => () => {}, selection: () => [], undo: () => {},
       picture: async () => { throw new Error('no picture'); },
     } as any);
     const r = await tools.run('return Object.keys(iron)');
     expect(r.ok).toBe(true);
     const runtime = new Set(r.returned as string[]);
     for (const name of names.filter((n) => /^iron\.\w+$/.test(n))) expect(runtime).toContain(name.slice(5));
+  });
+
+  test('the generated spans match IRON_D_TS (bun scripts/generate-sdk-discovery.ts)', async () => {
+    expect(await Bun.file(new URL('../src-ui/model/discovery.generated.ts', import.meta.url)).text()).toBe(render());
+  });
+
+  test('a top-level declaration carries the comment directly above it and its trailing block', () => {
+    expect(discovery.describe('LayoutItem')).toStartWith('// Per-element CSS/SVG properties');
+    expect(discovery.describe('Justify')).not.toContain('Per-element');
+    expect(discovery.describe('Interactive')).toContain('Every item needs a key that is stable');
+    expect(discovery.describe('iron')).toStartWith('declare const iron: {');
+    expect(discovery.describe('SceneItem')).toStartWith('type SceneItem =');
+  });
+
+  test('overloads share one entry', () => {
+    const preview = discovery.describe('tx.preview');
+    expect(preview).toStartWith('/** Look before you commit');
+    expect(preview.match(/^preview\(/gm)).toHaveLength(2);
+    expect(discovery.describe('tx.commit')).toStartWith('/** Applies everything atomically');
   });
 
   test('unknown names point at matches', () => {

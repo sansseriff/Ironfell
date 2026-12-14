@@ -13,7 +13,7 @@ function fakeHost(preview: (r: PreviewRequest) => any) {
   const host = {
     command: async (command) => { const { fn, args } = documentArguments(command);
       if (fn === 'tx_apply') { applied.push(JSON.parse(args[0] as string)); return { ok: true, version: 8, models: [], aliases: { $n1: '#40' } }; }
-      if (fn === 'version') return { version: 7 };
+      if (fn === 'version') return { version: 7, instance: 'A', scope: null };
       return { version: 7, nodes: [], truncated: false, total: 0 };
     },
     subscribe: () => () => {},
@@ -112,6 +112,7 @@ class ClockWorker extends SilentWorker {
     if (m.ty === 'documentLoad') return this.reply(m.requestId, null);
     if (m.ty === 'documentCall') this.calls.push({ fn: m.fn, args: m.args });
     const answers: Record<string, () => unknown> = {
+      version: () => ({ instance: 'scratch', version: 1 }),
       scope_log: () => ({ pending: false }),
       tx_apply: () => ({ ok: true, aliases: {} }),
       settled: () => { this.settledAsks++; this.seq++; return { done: false, seq: this.seq, models: [{ id: '#7', busy: true, published: this.seq - 1 }] }; },
@@ -138,6 +139,7 @@ function makeSettledWorker(onSettled: (ask: number, args: unknown[]) => unknown)
       if (m.ty === 'documentLoad') return this.reply(m.requestId, null);
       if (m.ty === 'documentCall') this.calls.push({ fn: m.fn, args: m.args });
       const answers: Record<string, () => unknown> = {
+        version: () => ({ instance: 'scratch', version: 1 }),
         scope_log: () => ({ pending: false }),
         tx_apply: () => ({ ok: true, aliases: {} }),
         settled: () => onSettled(++this.settledAsks, m.args),

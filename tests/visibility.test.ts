@@ -5,7 +5,10 @@ import { makeCodeTools } from '../src-ui/model/code-tools';
 test('visibility sends a single query through the picking camera', async () => {
   const calls: unknown[] = [];
   const iron = makeCodeTools({
-    async command(command) { const { fn, args } = documentArguments(command); calls.push([fn, JSON.parse(String(args[0]))]); return { status: 'occluded' }; },
+    async command(command) {
+      if (command.op === 'version') return { version: 1, instance: 'A', scope: null };
+      const { fn, args } = documentArguments(command); calls.push([fn, JSON.parse(String(args[0]))]); return { status: 'occluded' };
+    },
     subscribe: () => () => {}, selection: () => [], undo() {},
     async picture() { throw Error(); }, async preview() { throw Error(); },
   });

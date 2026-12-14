@@ -51,6 +51,7 @@ function makeWorker(o: Options = {}) {
       if (m.ty === 'documentLoad') return this.reply(m.requestId, null);
       this.calls.push({ fn: m.fn, args: m.args });
       const answers: Record<string, () => unknown> = {
+        version: () => ({ instance: 'scratch', version: 1 }),
         scope_log: () => {
           if (!this.loadPending) return { pending: false };
           this.loadPending = false;

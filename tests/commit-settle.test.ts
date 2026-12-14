@@ -6,9 +6,10 @@ type Answer = { done: boolean; seq: number; models: { id: string; status: string
 /** A host whose `settled` subscription answers `answers` in turn, a tick apart. */
 function harness(answers: Answer[]) {
   const asked: string[][] = [];
-  let shown = 0;
+  let shown = 0, version = 1;
   const host = {
-    command: async ({ op: fn }) => fn === 'tx_apply' ? { ok: true, version: 2, aliases: {}, models: ['#7'] } : { version: 1, nodes: [], truncated: false, total: 0 },
+    command: async ({ op: fn }) => fn === 'tx_apply' ? { ok: true, version: version = 2, aliases: {}, models: ['#7'] }
+      : fn === 'version' ? { version, instance: 'A', scope: null } : { version, nodes: [], truncated: false, total: 0 },
     subscribe: (q: { nodes: string[] }, cb: (v: unknown) => void) => {
       asked.push(q.nodes);
       let live = true;
@@ -80,6 +81,7 @@ test('a replacement cancels model settlement without retrying a successful write
   const host = {
     documentSignal: () => lifetime.signal,
     command: async ({ op: fn }) => {
+      if (fn === 'version') return { version: 1, instance: 'A', scope: null };
       if (fn !== 'tx_apply') return { version: 1, nodes: [], total: 0 };
       writes++;
       return { ok: true, version: 2, aliases: {}, models: ['#7'] };

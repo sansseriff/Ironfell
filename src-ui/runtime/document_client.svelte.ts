@@ -305,6 +305,7 @@ export class DocumentClient {
       ask: (instruction: string) => this.ask(instruction),
       // The agent's code mode (plans/specs/code-model-experiment.md §2.5):
       // index, run, capture, humanDelta, mark.
+      runInDocument: async (id: string, script: string) => (await import("./document_agent")).runInDocument(id, script),
       code: makeCodeTools({
         documentSignal: () => this.documentLife.signal,
         view,
@@ -617,8 +618,11 @@ export class DocumentClient {
   }
 
   /** Apply `<edit>` markup as the model would. Resolves with the outcome. */
-  edit(xml: string, label?: string): Promise<any> {
-    return this.request('modelEdit', { xml, label });
+  async edit(xml: string, label?: string): Promise<any> {
+    const life = this.documentLife.signal;
+    const { instance } = await this.command<{ instance: string }>({ op: 'version' });
+    life.throwIfAborted();
+    return this.request('modelEdit', { instance, xml, label });
   }
 
   /** One model turn: view, prompt, apply. */
@@ -626,9 +630,12 @@ export class DocumentClient {
     const generation = this.generation;
     if (this.asking) throw new Error('a model turn is already running');
     this.asking = true;
+    const life = this.documentLife.signal;
     try {
+      const { instance } = await this.command<{ instance: string }>({ op: 'version' });
       if (this.agentProvider !== 'anthropic') await this.connectLocalAgent();
       if (generation !== this.generation) throw new Error('session disposed');
+      life.throwIfAborted();
       if (!this.canAsk) throw new Error(this.agentProvider === 'anthropic' ? 'no API key set' : 'start the local agent bridge and connect in Agent settings');
       const runtime = this.agentProvider === 'anthropic' ? undefined : {
         provider: this.agentProvider, endpoint: this.agentEndpoint, token: this.agentToken, model: this.agentModel || undefined, effort: this.effectiveEffort || undefined, serviceTier: this.effectiveTier || undefined,
@@ -637,18 +644,20 @@ export class DocumentClient {
       const payload = { instruction, apiKey: runtime ? '' : this.apiKey, model: this.modelName, effort: runtime ? undefined : this.effectiveEffort || undefined, runtime, ...$state.snapshot(conversation) };
       let askId = -1;
       const cancel = () => { if (askId >= 0) this.post?.({ ty: 'modelAskCancel', askId } as UiRequest); };
-      live.signal?.addEventListener('abort', cancel, { once: true });
+      const stop = live.signal ? AbortSignal.any([life, live.signal]) : life;
+      stop.addEventListener('abort', cancel, { once: true });
       let result;
       try {
         result = await this.pending.request((requestId, sessionId) => {
           askId = requestId;
           if (live.onEvent) this.askListeners.set(requestId, live.onEvent);
-          this.post!({ ty: 'modelAsk', requestId, sessionId, ...payload } as UiRequest);
+          this.post!({ ty: 'modelAsk', requestId, sessionId, ...payload, instance } as UiRequest);
         }, MODEL_ASK_TIMEOUT_MS);
       } finally {
-        live.signal?.removeEventListener('abort', cancel);
+        stop.removeEventListener('abort', cancel);
         this.askListeners.delete(askId);
       }
+      life.throwIfAborted();
       if (generation === this.generation) this.lastAsk = result;
       return result;
     } finally {

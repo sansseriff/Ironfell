@@ -15,14 +15,14 @@ export async function dispatchEngineMessage(
   try {
     if (!glue || handle === 0n) throw new Error('engine is not attached');
     if (data.ty === 'modelEdit') {
-      const outcome = await modelEdit(glue, handle, data.xml, data.label, alive);
+      const outcome = await modelEdit(glue, handle, data.instance, data.xml, data.label, alive);
       emit({ ty: 'modelEditResult', requestId: data.requestId, ok: outcome.ok, outcome, ack: outcome.ok ? 'applied' : 'completed' });
     } else if (data.ty === 'modelAsk') {
       const controller = new AbortController();
       asks.set(data.requestId, controller);
       const progress = eventBatcher(events => emit({ ty: 'modelAskProgress', requestId: data.requestId, sessionId: data.sessionId, events }));
       try {
-        const result = await modelAsk(glue, handle, data.instruction, data, alive, { onEvent: progress.push, signal: controller.signal });
+        const result = await modelAsk(glue, handle, data.instance, data.instruction, data, alive, { onEvent: progress.push, signal: controller.signal });
         progress.flush();
         emit({ ty: 'modelAskResult', requestId: data.requestId, ok: result.ok, result, ack: 'completed' });
       } finally {

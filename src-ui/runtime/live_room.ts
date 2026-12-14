@@ -48,6 +48,10 @@ export class LiveRoom {
   // A later network failure must not turn it into a valid rescue source.
   private requiresReload = false;
   get canCapture() { return !this.requiresReload; }
+  /** Whether this room permits new local edits and journaling. */
+  get writable() {
+    return !this.closed && !this.requiresReload && this.status !== 'stopped' && this.status !== 'recovering';
+  }
 
   constructor(
     private engine: ScopeEngine, private storage: ScopeStorage,
@@ -55,6 +59,7 @@ export class LiveRoom {
     private notify: (notice?: string) => void,
     private installed: (reconnect?: boolean) => Promise<void>,
     private token?: string,
+    private onReinstall?: () => void,
   ) {}
 
   async join(id: string, schema: number, previous: string | null, version: number,
@@ -107,6 +112,7 @@ export class LiveRoom {
           throw new Error('Room open interrupted');
         const request = { id: scope, body, frames: frames.splice(0), previous: previous === undefined ? scope : previous, version: version ?? this.seen, after, outbox: this.record.outbox };
         const opening = !this.client;
+        const wasRecovering = this.requiresReload;
         const reply = await this.engine.command({ op: 'room_open', request });
         this.requiresReload = false;
         this.client = reply.client;
@@ -117,7 +123,8 @@ export class LiveRoom {
         }, 4000);
         this.connection = { socket, frames, heartbeat };
         this.delay = 1000;
-        adopt?.();
+        if (adopt) adopt();
+        else this.onReinstall?.();
         socket.onclose = event => {
           if (this.connection?.socket !== socket) return;
           if (event.code === 1008) this.stop();
@@ -133,6 +140,7 @@ export class LiveRoom {
           await this.commit(reply, 'Live room. Edits are shared with everyone connected.');
           await this.installed(!adopt);
         } catch (error) {
+          if (wasRecovering) this.requiresReload = true;
           this.stop();
           throw error;
         }
@@ -189,7 +197,7 @@ export class LiveRoom {
   }
 
   changed(version: number) {
-    if (this.closed || this.status === 'stopped' || version <= this.seen) return;
+    if (!this.writable || version <= this.seen) return;
     this.dirty = true;
     if (this.status === 'live') { this.status = 'sending'; this.notify(); }
     this.schedule();
@@ -200,7 +208,7 @@ export class LiveRoom {
   }
 
   private schedule() {
-    if (this.closed || this.scheduled || this.deferred || this.status === 'stopped') return;
+    if (!this.writable || this.scheduled || this.deferred) return;
     this.scheduled = true;
     void this.serial(async () => {
       this.scheduled = false;
@@ -209,7 +217,7 @@ export class LiveRoom {
   }
 
   async exchange() {
-    if (this.closed || this.status === 'stopped' || this.status === 'recovering') return;
+    if (!this.writable) return;
     const frames = this.connection?.frames;
     const batch = frames?.splice(0, 64) ?? [];
     try {
@@ -243,7 +251,7 @@ export class LiveRoom {
     this.clearPresence();
     this.connection = undefined;
     current?.socket.close();
-    if (this.status !== 'offline' && this.status !== 'recovering') {
+    if (this.status !== 'offline' && !this.requiresReload) {
       this.status = 'offline';
       this.notify('Offline. Edits queue locally and sync when the connection returns.');
     }
@@ -255,7 +263,7 @@ export class LiveRoom {
     this.delay = Math.min(30000, this.delay * 2);
   }
 
-  private stop() {
+  stop(notice?: string) {
     if (this.closed || this.status === 'stopped') return;
     this.status = 'stopped';
     void this.engine.command({ op: 'scope_freeze', id: this.record.scope, client: this.client }).catch(() => {});
@@ -263,7 +271,9 @@ export class LiveRoom {
     this.connection?.socket.close();
     this.candidate?.close();
     clearTimeout(this.retry);
-    this.notify(this.requiresReload ? 'Sync stopped during recovery. Reconnect to restore pending edits before copying.' : 'Sync stopped. Duplicate this document to keep unsent edits before reopening the room.');
+    this.notify(notice ?? (this.requiresReload
+      ? 'Sync stopped during recovery. Reconnect to restore pending edits before copying.'
+      : 'Sync stopped. Duplicate this document to keep unsent edits before reopening the room.'));
   }
 
   get synced() {

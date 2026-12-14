@@ -58,7 +58,8 @@ type SpatialHit = { id: string; bounds: Box; sceneItem?: string };
 export type LayoutReport = { ok?: boolean; overlapCount: number; clippedCount: number; pastEdge?: unknown[]; largestEmpty?: unknown };
 export type ApplyReply = { ok: boolean; error?: string; errors?: { op?: number | null; message: string }[]; aliases?: Record<string, string>; models?: string[]; version: number };
 interface CodeReplies {
-  version: { version: number };
+  /** `scope` is the stored document an installed instance came from, when it has one. */
+  version: { version: number; instance: string; scope: string | null };
   doc_tree: TreeAnswer;
   doc_find: TreeAnswer;
   scene_views: SceneView[];
@@ -76,6 +77,8 @@ type CodeCommand = Extract<DocumentCommand, {op: keyof CodeReplies}>;
 /** The person's view of a page at 1:1, px (the code-mode prompt says the same). */
 const VIEW: [number, number] = [1600, 1000];
 type LeafFilter = boolean | string[];
+type QueryOptions = { in?: string; type?: string; name?: string; hasMeta?: Record<string, unknown>; key?: string };
+type FindOptions = { in?: string; type?: string; name?: string; def?: string } & ReadOptions;
 interface ReadOptions { depth?: number; includeDerived?: boolean; includeBounds?: boolean; leaves?: LeafFilter; authoredOnly?: boolean; limit?: number }
 
 /** A node a read returned: plain data, with its loaded neighbours at hand. */
@@ -372,29 +375,121 @@ export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: st
   }
 }
 
-export function makeCodeTools(host: CodeHost) {
-  let baseline: number | null = null;
-  /** Marks reported by an earlier `humanDelta`, by id, until they are deleted (`outstanding`). */
-  const reported = new Map<string, any>();
-  let logs: string[] = [];
-  /** Pictures previews took during this run: sent as images, not as base64 in the text. */
-  let images: ModelImage[] = [];
-  const shown = (_: string, v: unknown) => {
-    const i = images.indexOf(v as ModelImage);
-    return i < 0 ? v : `[${(v as ModelImage).name}: image ${i + 1}, attached]`;
-  };
+/** Which installed document answered: `instance` is fresh on every install, even of the same scope at the same version. */
+export type DocumentIdentity = CodeReplies['version'];
 
+/** One run of the agent's tools: its output, and the document it is bound to.
+ *  A script run binds before its first read; a write goes only to that instance. */
+interface Session {
+  /** Aborts when the host replaces the document (`CodeHost.documentSignal`), as of the session's start. */
+  signal?: AbortSignal;
+  /** Bind before the first read (a script run). One-shot reads only watch the signal. */
+  bindReads: boolean;
+  identity?: Promise<DocumentIdentity>;
+  logs: string[];
+  /** Pictures the run took: sent as images, not as base64 in the text. */
+  images: ModelImage[];
+}
+/** What the person did is measured per installed document: `mark`'s baseline and the marks
+ *  `humanDelta` reported. Another instance starts afresh. */
+interface History { instance: string | null; baseline: number | null; reported: Map<string, any> }
+
+export class DocumentReplaced extends Error {
+  name = 'DocumentReplaced';
+  constructor() { super('the document was replaced since this run began; nothing more was read or written'); }
+}
+
+export function makeCodeTools(host: CodeHost) {
+  let history: History = { instance: null, baseline: null, reported: new Map() };
+  /** The history of `at`'s instance, replacing another instance's. */
+  const historyOf = (at: DocumentIdentity) => {
+    if (history.instance !== at.instance) history = { instance: at.instance, baseline: null, reported: new Map() };
+    return history;
+  };
+  const open = (bindReads: boolean): Session => ({ signal: host.documentSignal?.(), bindReads, logs: [], images: [] });
+  /** A one-shot read outside a script: its own session. */
+  const once = () => session(host, open(false), historyOf);
+
+  /** Run an agent script: `iron` and `console` in scope, top-level await allowed. Each run has its
+   *  own logs and pictures and is bound to the document it began on. */
+  async function run(script: string) {
+    const ctx = open(true);
+    const { iron, shown } = session(host, ctx, historyOf);
+    const console = { log: iron.log, info: iron.log, warn: iron.log, error: iron.log };
+    const pictures = () => (ctx.images.length ? { images: ctx.images } : {});
+    try {
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      const value = await new AsyncFunction('iron', 'console', script)(iron, console);
+      return { ok: true, logs: ctx.logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value, shown)), ...pictures() };
+    } catch (e) {
+      return { ok: false, logs: ctx.logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ...pictures() };
+    }
+  }
+
+  /** A content picture of a 2D or 3D composition (by name or `#id`, with any 3D
+   *  embeds drawn) or of a 3D composition through a camera node (`#id`). */
+  const capture = (source: string, options?: CaptureOptions) => host.picture(source, options);
+
+  return {
+    run, capture,
+    index: () => once().index(),
+    humanDelta: () => once().humanDelta(),
+    mark: () => once().mark(),
+    get: (id: string) => once().get(id),
+    query: (q?: QueryOptions) => once().query(q),
+    sceneItems: (model?: string) => once().sceneItems(model),
+    tree: (scope?: string, o?: ReadOptions) => once().tree(scope, o),
+    find: (q?: FindOptions) => once().find(q),
+    library: {
+      list: () => once().library.list(),
+      describe: (name: string) => once().library.describe(name),
+    },
+  };
+}
+
+function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity) => History) {
   const json = (q: object) => JSON.stringify(q);
   const failed = (r: any) => r && typeof r === 'object' && !Array.isArray(r) && r.ok === false;
+  /** Throws once the document this session began on is replaced. */
+  const live = () => { if (ctx.signal?.aborted) throw new DocumentReplaced(); };
+  /** The engine's identity, read now. */
+  async function identify(): Promise<DocumentIdentity> {
+    live();
+    const at = await host.command({ op: 'version' });
+    live();
+    return at;
+  }
+  /** The instance this session is bound to: the first identity it read. */
+  const bound = () => (ctx.identity ??= identify());
+  /** Before a read: bound, when the session binds its reads, and not replaced. */
+  async function ready() {
+    live();
+    if (ctx.bindReads) await bound();
+    live();
+  }
   async function rpc<C extends CodeCommand>(command: C): Promise<CodeReplies[C['op']]> {
+    await ready();
     const r = await host.command(command);
+    live();
     if (failed(r)) {
       const error = r as { error?: string; errors?: unknown };
       throw new Error(error.error ?? JSON.stringify(error.errors));
     }
     return r;
   }
-  const version = async () => (await rpc({ op: 'version' })).version;
+  /** The current identity. The session's first read binds it; a later one must name the same instance. */
+  async function current(): Promise<DocumentIdentity> {
+    if (!ctx.identity) return bound();
+    const [at, now] = [await ctx.identity, await identify()];
+    if (now.instance !== at.instance) throw new DocumentReplaced();
+    return now;
+  }
+  const version = async () => (await current()).version;
+  /** A JSON replacer naming this session's pictures instead of inlining them. */
+  const shown = (_: string, v: unknown) => {
+    const i = ctx.images.indexOf(v as ModelImage);
+    return i < 0 ? v : `[${(v as ModelImage).name}: image ${i + 1}, attached]`;
+  };
   const readTree = (q: object) => rpc({ op: 'doc_tree', query_json: json(q) });
   const readFind = (q: object) => rpc({ op: 'doc_find', query_json: json(q) });
   // Internal inventories must see every match. Public tree/find keep the interactive default.
@@ -408,7 +503,7 @@ export function makeCodeTools(host: CodeHost) {
     return linked(await readTree({ scope, ...o }), scope);
   }
   /** Nodes matching every filter, searched in Rust. */
-  async function find(q: { in?: string; type?: string; name?: string; def?: string } & ReadOptions = {}): Promise<TreeNode[]> {
+  async function find(q: FindOptions = {}): Promise<TreeNode[]> {
     return linked(await readFind(q)).nodes;
   }
   /** The component library: what can be placed, and each one's inputs and outputs as TypeScript. */
@@ -498,7 +593,7 @@ export function makeCodeTools(host: CodeHost) {
   }
 
   /** Nodes (searched in Rust) and code models' scene items (`type: 'scene'`) matching every filter. */
-  async function query(q: { in?: string; type?: string; name?: string; hasMeta?: Record<string, unknown>; key?: string } = {}) {
+  async function query(q: QueryOptions = {}) {
     const items = !q.type || q.type === 'scene';
     const views = await sceneViews(items);
     const groups = new Set(views.map(v => v.group));
@@ -523,8 +618,10 @@ export function makeCodeTools(host: CodeHost) {
 
   /** What changed since `mark()` (the harness marks after each agent turn), from the log. */
   async function humanDelta() {
-    const since = baseline ?? await version();
-    const c = await rpc({ op: 'doc_changes', since });
+    // One identity read binds the session and says whose baseline and marks apply.
+    const at = await current();
+    const { baseline, reported } = historyOf(at);
+    const c = await rpc({ op: 'doc_changes', since: baseline ?? at.version });
     // Params and sliders, and a placed component's inputs (a std:slider's drag writes its entity's args.level).
     const values = c.leaves.filter((l) => l.leaf === 'let.value' || l.leaf === 'slider.value' || (l.type === 'entity' && l.leaf.startsWith('args.')))
       .map((l) => (l.type === 'entity' ? { ...l, name: `${l.name ?? l.id}.${l.leaf.slice(5)}` } : l));
@@ -581,8 +678,9 @@ export function makeCodeTools(host: CodeHost) {
 
   /** The person's changes are measured from here (the harness calls this after each agent turn). */
   async function mark() {
-    baseline = await version();
-    return baseline;
+    const at = await current();
+    historyOf(at).baseline = at.version;
+    return at.version;
   }
 
   // ---- Writing ---------------------------------------------------------------
@@ -598,6 +696,8 @@ export function makeCodeTools(host: CodeHost) {
     private plotCols = new Map<string, { props: Record<string, unknown>; cols: string[] }>();
     private defs: Map<string, { id: string; inDefaults: Record<string, unknown>; outSpecs: Record<string, string> }>;
     constructor(
+      /** The installed document the transaction read, and the only one it may write. */
+      private instance: string,
       private types: Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>,
       libraryId: string | null = null,
       defs: Map<string, { id: string; inDefaults: Record<string, unknown>; outSpecs: Record<string, string> }> = new Map(),
@@ -997,8 +1097,15 @@ export function makeCodeTools(host: CodeHost) {
       return r;
     }
 
+    /** `tx_apply` to the bound instance; the engine refuses another. Nothing is sent once replaced. */
+    private async apply(request: object) {
+      live();
+      return host.command({ op: 'tx_apply', instance: this.instance, request_json: json(request) });
+    }
     async plan() {
-      return host.command({ op: 'tx_apply', request_json: json({ planIntents: this.intents }) });
+      const r = await this.apply({ planIntents: this.intents });
+      live();
+      return r;
     }
     /** `tx_apply`'s errors, each named by the call that wrote its intent. */
     private say(errors: { op?: number | null; message: string }[]) {
@@ -1009,12 +1116,15 @@ export function makeCodeTools(host: CodeHost) {
     async preview(o: { composition?: NodeRef; shots?: ({ source: NodeRef } & Pick<CaptureOptions, 'region' | 'density'>)[]; width?: number; height?: number }) {
       if (!!o?.composition === (o?.shots !== undefined)) throw new Error('preview: pass { composition } or { shots }');
       const common = { intents: JSON.stringify(this.intents), width: o.width, height: o.height };
+      await ready();
       const r = await host.preview(o.composition
         ? { ...common, composition: String(o.composition) }
         : { ...common, shots: o.shots!.map(s => ({ ...s, source: String(s.source) })) });
+      // A preview of a replaced document is not this run's to show.
+      live();
       const attach = (shot: Omit<PreviewAnswer, 'shots' | 'version'>) => {
         if (!shot.ok) return { ok: false, errors: this.say(shot.errors ?? [{ message: 'preview failed' }]) };
-        if (shot.image) images.push(shot.image);
+        if (shot.image) ctx.images.push(shot.image);
         return shot;
       };
       if ('shots' in r) return { ok: r.ok, version: r.version, shots: r.shots.map(attach), ...(r.errors ? { errors: this.say(r.errors) } : {}) };
@@ -1022,24 +1132,25 @@ export function makeCodeTools(host: CodeHost) {
     }
     async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };
-      const document = host.documentSignal?.();
-      const r = await host.command({ op: 'tx_apply', request_json: json({ label, intents: this.intents, expectVersion }) });
+      const r = await this.apply({ label, intents: this.intents, expectVersion });
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
       this.intents = [];
       this.calls = [];
-      // The write succeeded. Discard observations of a later revision without
-      // telling the caller to retry an already committed transaction.
+      // The write succeeded. Discard observations of a later revision or another
+      // instance without telling the caller to retry an already committed transaction.
       const stale = { ok: true, version: r.version, stale: true, codeModels: [], timedOut: false };
+      const replaced = () => ctx.signal?.aborted;
       try {
-        const readiness = await waitForModels(host, r.models, 10000, document);
-        if (document?.aborted) return stale;
+        const readiness = await waitForModels(host, r.models, 10000, ctx.signal);
+        if (replaced()) return stale;
         const layout = await layoutReport();
-        if (document && (await version() !== r.version || document.aborted)) return stale;
+        const now = await identify();
+        if (now.instance !== this.instance || now.version !== r.version) return stale;
         return { ok: true, version: r.version, ...readiness, ...(layout ? { layout } : {}) };
       } catch (error) {
-        if (document?.aborted) return stale;
+        if (replaced() || error instanceof DocumentReplaced) return stale;
         throw error;
       }
     }
@@ -1106,6 +1217,7 @@ export function makeCodeTools(host: CodeHost) {
       // Read the version first so a concurrent edit can only make a later commit stale.
       const at = await version();
       const text = await host.view({ depth: 3, fidelity: 'summary', omit_defaults: true, ...options, scope });
+      live();
       return { text, version: at };
     },
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
@@ -1122,41 +1234,30 @@ export function makeCodeTools(host: CodeHost) {
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
     /** The scene items of the code models, with bounds (composition px). */
     sceneItems,
-    async tx() { const m = await txMeta(); return new Tx(m.types, m.libraryId, m.defs); },
-    log: (...a: unknown[]) => { logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
-    undo: () => host.undo(),
+    /** Bound before its first read (`txMeta`): it writes only the instance it read. */
+    async tx() {
+      const { instance } = await bound();
+      const m = await txMeta();
+      return new Tx(instance, m.types, m.libraryId, m.defs);
+    },
+    log: (...a: unknown[]) => { ctx.logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
+    /** Undo is a write: never after a replacement. */
+    undo: () => { live(); host.undo(); },
     /** A content picture of a composition (attached like a preview's), its id and how its
      *  pixels map to the composition: pass `frame` to fromPixel / toPixel. `options`
      *  crop a 2D one to a region or a panel's view (capture-frame.ts `CaptureOptions`). */
     async capture(source: string, options: CaptureOptions = {}) {
       const unknown = Object.keys(options ?? {}).filter((k) => !['region', 'density', 'panel'].includes(k));
       if (unknown.length) throw new Error(`capture: unknown option ${unknown.join(', ')}; expected region, density or panel`);
+      await ready();
       const { node, frame, pixels, ...image } = await host.picture(String(source), options ?? {});
-      images.push(image);
+      live();
+      ctx.images.push(image);
       return { node, frame, pixels, image };
     },
     fromPixel,
     toPixel,
   };
 
-  /** Run an agent script: `iron` and `console` in scope, top-level await allowed. */
-  async function run(script: string) {
-    logs = [];
-    images = [];
-    const console = { log: iron.log, info: iron.log, warn: iron.log, error: iron.log };
-    const pictures = () => (images.length ? { images } : {});
-    try {
-      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-      const value = await new AsyncFunction('iron', 'console', script)(iron, console);
-      return { ok: true, logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value, shown)), ...pictures() };
-    } catch (e) {
-      return { ok: false, logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ...pictures() };
-    }
-  }
-
-  /** A content picture of a 2D or 3D composition (by name or `#id`, with any 3D
-   *  embeds drawn) or of a 3D composition through a camera node (`#id`). */
-  const capture = (source: string, options?: CaptureOptions) => host.picture(source, options);
-
-  return { index, run, capture, humanDelta, mark, get, query, sceneItems, tree, find, library };
+  return { iron, shown, index, humanDelta, mark, get, query, sceneItems, tree, find, library };
 }

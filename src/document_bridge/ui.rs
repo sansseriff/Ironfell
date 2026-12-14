@@ -42,9 +42,9 @@ pub(super) fn publish(
     let session = store.0.session_version();
     let undo = store.0.history().can_undo();
     let redo = store.0.history().can_redo();
-    let stamp = (version, session, geometry.0, undo, redo, origin.0.clone());
+    let stamp = (version, session, geometry.0, undo, redo, origin.instance.clone());
     if changes.previous.as_ref() == Some(&stamp) && changes.nodes.is_empty() { return; }
-    let reset = changes.previous.as_ref().is_none_or(|p| p.5 != origin.0);
+    let reset = changes.previous.as_ref().is_none_or(|p| p.5 != origin.instance);
     // A live Stats composition must not wake the shell sixty times a second
     // unless a consumer actually reads it. Authored versions and history still
     // notify globally; resolved-only updates follow active read interests.
@@ -72,6 +72,24 @@ pub(super) fn publish(
 mod tests {
     use super::*;
     use crate::host_events::{EngineEvent, HostEvents};
+    #[test]
+    fn same_scope_and_version_still_reset_consumers_on_replacement() {
+        let mut app = App::new();
+        app.insert_resource(DocumentStore(Store::new()))
+            .init_resource::<GeometryRevision>()
+            .init_resource::<UiChanges>()
+            .init_resource::<UiInterests>()
+            .init_resource::<HostEvents>()
+            .add_systems(Update, publish);
+        let scope = Some(iron_document::ScopeId::from_u128(42));
+        for _ in 0..2 {
+            app.insert_resource(DocumentOrigin::for_scope(scope));
+            app.update();
+            assert!(matches!(&app.world().resource::<HostEvents>().drain()[..],
+                [EngineEvent::StateChanged { reset: true, .. }]));
+        }
+    }
+
     #[test]
     fn resolved_revision_and_history_state_do_not_create_transactions() {
         let mut app = App::new();

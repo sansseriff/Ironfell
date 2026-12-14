@@ -135,7 +135,7 @@ export async function capturePicture(call: DocumentCall, source: string, signal?
   } finally { await json({ op: 'picture_poll', ticket, cancel: true }).catch(() => {}); }
 }
 
-export function makeDocumentApi(call: DocumentCall): DocumentApi {
+export function makeDocumentApi(instance: string, call: DocumentCall): DocumentApi {
   let schema: Promise<Schema> | null = null;
   const json = async <T>(command: DocumentCommand): Promise<T> => JSON.parse(await call(command));
   return {
@@ -145,7 +145,11 @@ export function makeDocumentApi(call: DocumentCall): DocumentApi {
       throw error;
     })),
     view: q => call({ op: 'view', query_json: JSON.stringify({ scope: null, depth: null, ...q }) }),
-    version: async () => (await json<{ version: number }>({ op: 'version' })).version,
+    version: async () => {
+      const current = await json<{ version: number; instance: string }>({ op: 'version' });
+      if (current.instance !== instance) throw new Error('Document replaced during agent turn');
+      return current.version;
+    },
     plan: async xml => {
       if (!/<typeset-math[\s/>]/.test(xml)) return json({ op: 'edit_plan', xml });
       const sources = await json<[number, string, string][]>({ op: 'edit_math_sources', xml });
@@ -161,7 +165,7 @@ export function makeDocumentApi(call: DocumentCall): DocumentApi {
       }
       return json({ op: 'edit_plan_math', xml, equations });
     },
-    apply: (tx, expect) => json({ op: 'apply', transaction_json: JSON.stringify(tx), expect_version: expect }),
+    apply: (tx, expect) => json({ op: 'apply', instance, transaction_json: JSON.stringify(tx), expect_version: expect }),
     logSince: async since => {
       const r = await json<{ pending?: boolean; gap?: boolean; ndjson?: string; version?: number }>({ op: 'scope_log', since });
       return { gap: !!r.pending || !!r.gap, ndjson: r.ndjson ?? '', version: r.version ?? 0 };

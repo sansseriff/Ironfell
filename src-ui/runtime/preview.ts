@@ -15,12 +15,7 @@ import { encodeBase64 } from './image_decode';
 type AssetReader = (hash: string) => Promise<Uint8Array | null>;
 import { snapshotVersion } from './scope_storage';
 import { caughtUpRule } from '../model/code-tools';
-import { CaptureFonts } from './capture_fonts';
-import { PendingRequests } from './pending_requests';
-import type { ScopeLogReply } from "./scopes";
-import type { ApplyReply, LayoutReport, Settled } from "../model/code-tools";
-import { documentArguments, type DocumentCommand } from './protocol.generated';
-import type { UiEvent, UiRequest } from './protocol';
+import { DetachedEngine } from './detached_engine';
 import type { Backend } from './backend_policy';
 
 /** `op` indexes the intent a `tx_apply` error is about. */
@@ -177,7 +172,7 @@ async function previewOnce(
 
   let version: number | undefined;
   let worker: Worker | null = null;
-  let engine: PreviewEngine | null = null;
+  let engine: DetachedEngine | null = null;
   try {
     deadline.throwIfAborted();
     const text = await bounded(snapshot());
@@ -189,29 +184,16 @@ async function previewOnce(
       throw e;
     });
     worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
-    engine = new PreviewEngine(worker, deadline, timeoutMs);
-    worker.postMessage({ ty: 'wasmData', backend, wasmData: module, variantFlags: 0 } satisfies UiRequest);
-    await engine.event('workerIsReady');
-    const canvas = new OffscreenCanvas(size[0], size[1]);
-    worker.postMessage({ ty: 'init', canvas, devicePixelRatio: 1, tick: 'raf' } satisfies UiRequest, [canvas]);
-    await engine.event('enginePrepared');
+    engine = new DetachedEngine(worker, deadline, timeoutMs);
+    await engine.start(backend, module, size);
     const ready = engine.event('scopeReady');
     ready.catch(() => {});
     await engine.request({ ty: 'documentLoad', text });
     if ((await engine.command({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending) await ready;
-    const applied = await engine.command({ op: 'tx_apply', request_json: JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) }) });
+    const { instance } = await engine.command({ op: 'version' });
+    const applied = await engine.command({ op: 'tx_apply', instance, request_json: JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) }) });
     if (!applied.ok) return fail(applied.errors ?? [{ message: applied.error ?? 'rejected' }], version);
-    const supplied = new Set<string>();
-    const textures = async (source: string) => {
-      if (!readAsset) return;
-      for (const hash of await engine!.command({ op: 'image_demand', source })) {
-        if (supplied.has(hash)) continue;
-        const bytes = await bounded(readAsset(hash));
-        if (!bytes) throw new Error(`Missing image asset ${hash}`);
-        await engine!.command({ op: 'image_asset', hash, png: encodeBase64(bytes) });
-        supplied.add(hash);
-      }
-    };
+    const textures = textureLoader(engine, readAsset && (hash => bounded(readAsset(hash))));
     const aliases: Record<string, string> = applied.aliases ?? {};
     const answers: PreviewShotAnswer[] = [];
     for (const shot of shots) {
@@ -232,7 +214,7 @@ async function previewOnce(
 }
 
 async function shoot(
-  engine: PreviewEngine,
+  engine: DetachedEngine,
   aliases: Record<string, string>,
   size: [number, number],
   say: (e: unknown) => string,
@@ -241,21 +223,11 @@ async function shoot(
 ): Promise<PreviewShotAnswer> {
   try {
     const source = aliases[shot.source] ?? shot.source;
-    const caughtUp = caughtUpRule();
-    await engine.until(async () => {
-      const r = await engine.command({ op: 'settled', nodes: [] });
-      if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
-      return caughtUp(r);
-    });
-    await textures(source);
     const options: CaptureOptions = {
       ...(shot.region ? { region: shot.region } : {}),
       ...(shot.density !== undefined ? { density: shot.density } : {}),
     };
-    const picture = await engine.fonts.capture(engine.deadline, () => capturePicture(
-      (command) => engine.request({ ty: 'documentCall', ...documentArguments(command) }),
-      source, engine.deadline, options,
-    ));
+    const picture = await detachedPicture(engine, source, options, textures);
     const { node, frame, pixels, ...image } = picture;
     const page = frame?.dims === '3d' ? null : await engine.command({ op: 'spatial_query', query_json: JSON.stringify({ in: node ?? source, report: size }) });
     const findings = page && page.ok !== false && (page.overlapCount || page.clippedCount || page.pastEdge?.length || page.largestEmpty);
@@ -265,101 +237,30 @@ async function shoot(
   }
 }
 
-type Reply = Extract<UiEvent, { requestId: number }>;
-
-/** Preview worker transport backed by shared `PendingRequests` and event waiters. */
-interface PreviewReplies {
-  scope_log: ScopeLogReply;
-  tx_apply: ApplyReply;
-  image_demand: string[];
-  image_asset: unknown;
-  settled: Settled & { ok?: boolean; error?: string };
-  spatial_query: LayoutReport;
+export function textureLoader(engine: DetachedEngine, readAsset?: AssetReader) {
+  const supplied = new Set<string>();
+  return async (source: string) => {
+    if (!readAsset) return;
+    for (const hash of await engine.command({ op: 'image_demand', source })) {
+      if (supplied.has(hash)) continue;
+      const bytes = await readAsset(hash);
+      if (!bytes) throw new Error(`Missing image asset ${hash}`);
+      await engine.command({ op: 'image_asset', hash, png: encodeBase64(bytes) });
+      supplied.add(hash);
+    }
+  };
 }
 
-class PreviewEngine {
-  private pending = new PendingRequests();
-  private waiters = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
-  private failed: Error | null = null;
-  readonly fonts = new CaptureFonts();
-
-  private readonly expire = () => this.fail(new Error('deadline'));
-
-  constructor(private readonly worker: Worker, readonly deadline: AbortSignal, private readonly timeoutMs: number) {
-    this.pending.attach(1);
-    worker.onmessage = (e: MessageEvent<UiEvent>) => this.receive(e.data);
-    worker.onerror = (e) => this.fail(new Error(e.message || 'the preview worker failed'));
-    if (deadline.aborted) this.expire();
-    else deadline.addEventListener('abort', this.expire, { once: true });
-  }
-
-  close() {
-    this.deadline.removeEventListener('abort', this.expire);
-    this.worker.onmessage = null;
-    this.worker.onerror = null;
-    this.fail(new Error('the preview ended'));
-  }
-
-  private wake(key: string) {
-    const w = this.waiters.get(key);
-    if (w) { this.waiters.delete(key); w.resolve(); }
-  }
-
-  private receive(data: UiEvent) {
-    if (data.ty === 'runtimeError') return this.fail(new Error(data.error));
-    if (data.ty === 'fontsLoaded') {
-      this.fonts.update(data.pending ?? 0);
-      return;
-    }
-    if ('requestId' in data && typeof data.requestId === 'number') {
-      const r = data as Reply;
-      const err = 'error' in r && r.ok === false ? (r.error || 'engine request failed') : undefined;
-      this.pending.settle(r.requestId, 1, 'text' in r ? r.text : undefined, err);
-      return;
-    }
-    this.wake(data.ty);
-    if (data.ty === 'stateChanged' || data.ty === 'documentChanged') this.wake('step');
-  }
-
-  private fail(error: Error) {
-    this.failed ??= error;
-    this.fonts.update(0);
-    this.pending.dispose(this.failed.message);
-    for (const w of this.waiters.values()) w.reject(this.failed);
-    this.waiters.clear();
-  }
-
-  event(key: 'workerIsReady' | 'enginePrepared' | 'scopeReady' | 'step'): Promise<void> {
-    if (this.failed) return Promise.reject(this.failed);
-    return new Promise((resolve, reject) => this.waiters.set(key, { resolve, reject }));
-  }
-
-  request(message: { ty: 'documentLoad'; text: string } | { ty: 'documentCall'; fn: string; args: unknown[] }): Promise<string> {
-    if (this.failed) return Promise.reject(this.failed);
-    return this.pending.request(
-      (requestId) => this.worker.postMessage({ ...message, requestId } satisfies UiRequest),
-      this.timeoutMs,
-    );
-  }
-
-  async command<C extends Extract<DocumentCommand, { op: keyof PreviewReplies }>>(command: C): Promise<PreviewReplies[C['op']]> {
-    return JSON.parse(await this.request({ ty: 'documentCall', ...documentArguments(command) }));
-  }
-
-  /** Re-check `done` on engine state events (25 ms fallback when silent) until it holds or fails. */
-  async until(done: () => Promise<boolean>) {
-    while (!(await done())) {
-      if (this.failed) throw this.failed;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          this.event('step'),
-          new Promise<void>((resolve) => { timer = setTimeout(resolve, 25); }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-        this.waiters.delete('step');
-      }
-    }
-  }
+export async function detachedPicture(engine: DetachedEngine, source: string, options: CaptureOptions, textures: (source: string) => Promise<void>) {
+  const caughtUp = caughtUpRule();
+  await engine.until(async () => {
+    const r = await engine.command({ op: 'settled', nodes: [] });
+    if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
+    return caughtUp(r);
+  });
+  await textures(source);
+  return engine.fonts.capture(engine.deadline, () => capturePicture(
+    command => engine.call(command),
+    source, engine.deadline, options,
+  ));
 }

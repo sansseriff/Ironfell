@@ -96,23 +96,25 @@ impl PendingTransactions {
     }
 }
 
-/// This document in this session, as a token: a fragment copied under the
-/// same token keeps its references to nodes outside it when pasted, and one
-/// from another tab or an earlier document freezes them
-/// (`iron_document::copy`). Renewed whenever a document is loaded.
+/// A scope keeps its clipboard identity across reloads. Work addressed to a
+/// particular store must expire even on a same-scope, same-version reload.
 #[derive(Resource)]
-pub struct DocumentOrigin(pub String);
+pub struct DocumentOrigin {
+    pub clipboard: String,
+    pub instance: String,
+}
 
 impl DocumentOrigin {
-    pub fn fresh() -> DocumentOrigin {
-        DocumentOrigin(crate::host_services::origin_token())
+    pub fn fresh() -> Self {
+        Self::for_scope(None)
     }
 
-    /// A scope's documents share its id as their origin (scopes.md §3), so
-    /// a fragment copied before a reload, or in another tab on the same
-    /// scope, keeps its references. Without a scope, a fresh token.
-    pub fn for_scope(scope: Option<iron_document::ScopeId>) -> DocumentOrigin {
-        scope.map_or_else(DocumentOrigin::fresh, |s| DocumentOrigin(format!("scope:{s}")))
+    pub fn for_scope(scope: Option<iron_document::ScopeId>) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let instance = format!("{}-{}", crate::host_services::origin_token(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let clipboard = scope.map_or_else(|| instance.clone(), |s| format!("scope:{s}"));
+        Self { clipboard, instance }
     }
 }
 

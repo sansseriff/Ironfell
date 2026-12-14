@@ -10,8 +10,8 @@ export type UiRequest = (Exclude<EngineRequest, { ty: 'resize' }> |
   // on the scopes page (`prefetchWasm`; structured-cloned, not transferred).
   { ty: 'wasmData'; backend: Backend; wasmData: ArrayBuffer | WebAssembly.Module; variantFlags: number } |
   { ty: 'init'; canvas: HTMLCanvasElement | OffscreenCanvas; devicePixelRatio: number; tick?: string; hold?: SharedArrayBuffer; tickBusy?: number; halfRate?: boolean } |
-  { ty: 'modelEdit'; requestId: number; xml: string; label?: string } |
-  ({ ty: 'modelAsk'; requestId: number; instruction: string } & ModelOptions) |
+  { ty: 'modelEdit'; instance: string; requestId: number; xml: string; label?: string } |
+  ({ ty: 'modelAsk'; instance: string; requestId: number; instruction: string } & ModelOptions) |
   // Stop the model turn `requestId`; its modelAskResult still arrives.
   { ty: 'modelAskCancel'; askId: number }
 ) & { sessionId?: number };

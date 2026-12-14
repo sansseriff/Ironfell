@@ -102,13 +102,13 @@ export class NativeAdapter {
     }
     if (data.ty === 'modelEdit' || data.ty === 'modelAsk') {
       let operation: Promise<any>;
-      if (data.ty === 'modelEdit') operation = applyEdit(this.documentApi(), data.xml, data.label);
+      if (data.ty === 'modelEdit') operation = applyEdit(this.documentApi(data.instance), data.xml, data.label);
       else {
         const controller = new AbortController();
         const requestId = data.requestId;
         this.asks.set(requestId, controller);
         const progress = eventBatcher(events => this.emit({ ty: 'modelAskProgress', requestId, events }));
-        operation = ask(this.documentApi(), makeModelTransport(data), data.instruction, data, { onEvent: progress.push, signal: controller.signal })
+        operation = ask(this.documentApi(data.instance), makeModelTransport(data), data.instruction, data, { onEvent: progress.push, signal: controller.signal })
           .finally(() => { progress.flush(); this.asks.delete(requestId); });
       }
       void operation.then((result) => this.receive({ ty: data.ty + 'Result', requestId: data.requestId, ok: result.ok, ack: data.ty === 'modelEdit' && result.ok ? 'applied' : 'completed', [data.ty === 'modelEdit' ? 'outcome' : 'result']: result }))
@@ -268,8 +268,8 @@ export class NativeAdapter {
       this.postMessage({ ty: 'documentCall', requestId, fn, args });
     });
   }
-  private documentApi() {
-    return makeDocumentApi(command => { const { fn, args } = documentArguments(command); return this.query(fn, args); });
+  private documentApi(instance: string) {
+    return makeDocumentApi(instance, command => { const { fn, args } = documentArguments(command); return this.query(fn, args); });
   }
   private fail(error: unknown) {
     const parsed = parseBatchError(error);

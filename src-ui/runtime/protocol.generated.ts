@@ -27,7 +27,7 @@ export type DocumentCommand =
   | { op: 'narrative_values'; source: string }
   | { op: 'scope_log'; since: number }
   | { op: 'view'; query_json: string }
-  | { op: 'apply'; transaction_json: string; expect_version: number }
+  | { op: 'apply'; transaction_json: string; expect_version: number; instance: string }
   | { op: 'build_info' }
   | { op: 'frame_stats' }
   | { op: 'problems' }
@@ -89,7 +89,7 @@ export type DocumentCommand =
   | { op: 'doc_find'; query_json: string }
   | { op: 'doc_changes'; since: number }
   | { op: 'spatial_query'; query_json: string }
-  | { op: 'tx_apply'; request_json: string }
+  | { op: 'tx_apply'; request_json: string; instance: string }
   | { op: 'query_lags' }
   | { op: 'settled'; nodes: (string)[] }
   | { op: 'inspect_list'; node: string; input: string; edit: string }
@@ -148,7 +148,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'narrative_values': return { fn: command.op, args: [command.source] };
     case 'scope_log': return { fn: command.op, args: [command.since] };
     case 'view': return { fn: command.op, args: [command.query_json] };
-    case 'apply': return { fn: command.op, args: [command.transaction_json, command.expect_version] };
+    case 'apply': return { fn: command.op, args: [command.transaction_json, command.expect_version, command.instance] };
     case 'build_info': return { fn: command.op, args: [] };
     case 'frame_stats': return { fn: command.op, args: [] };
     case 'problems': return { fn: command.op, args: [] };
@@ -210,7 +210,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'doc_find': return { fn: command.op, args: [command.query_json] };
     case 'doc_changes': return { fn: command.op, args: [command.since] };
     case 'spatial_query': return { fn: command.op, args: [command.query_json] };
-    case 'tx_apply': return { fn: command.op, args: [command.request_json] };
+    case 'tx_apply': return { fn: command.op, args: [command.request_json, command.instance] };
     case 'query_lags': return { fn: command.op, args: [] };
     case 'settled': return { fn: command.op, args: [command.nodes] };
     case 'inspect_list': return { fn: command.op, args: [command.node, command.input, command.edit] };

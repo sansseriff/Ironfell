@@ -470,7 +470,10 @@ pub fn document_view(app: &mut WorkerApp, query_json: String) -> Result<String, 
     store.0.view_current(&query).map_err(|e| e.to_string())
 }
 
-pub fn document_apply(app: &mut WorkerApp, transaction_json: String, expect_version: u32) -> String {
+pub fn document_apply(app: &mut WorkerApp, transaction_json: String, expect_version: u32, instance: String) -> String {
+    if let Err(reply) = check_instance(app, &instance) {
+        return reply;
+    }
     let input: iron_document::TransactionInput = match serde_json::from_str(&transaction_json) {
         Ok(t) => t,
         Err(e) => {
@@ -2819,7 +2822,10 @@ fn layout_report(store: &iron_document::Store, scene: &crate::document_bridge::S
 /// `{"label", "intents"}` → `{"ok": true, "version", "aliases"}` or
 /// `{"ok": false, "version", "errors": [{op, kind, message}]}`, `op`
 /// counting intents from 0.
-pub fn tx_apply(app: &mut WorkerApp, request_json: String) -> String {
+pub fn tx_apply(app: &mut WorkerApp, request_json: String, instance: String) -> String {
+    if let Err(reply) = check_instance(app, &instance) {
+        return reply;
+    }
     let req: serde_json::Value = match serde_json::from_str(&request_json) { Ok(v) => v, Err(e) => return err_json(e) };
     let label = req.get("label").and_then(|l| l.as_str()).unwrap_or("agent script").to_owned();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
@@ -3032,6 +3038,30 @@ mod settled_tests {
     }
 
     #[test]
+    fn agent_writes_are_bound_to_one_store_even_at_the_same_version() {
+        use crate::document_bridge::{DocumentOrigin, PendingLoad};
+        let scope = Some(iron_document::ScopeId::from_u128(7));
+        let mut app = app_with(Store::new());
+        let origin = DocumentOrigin::for_scope(scope);
+        let original = origin.instance.clone();
+        let replacement = DocumentOrigin::for_scope(scope);
+        assert_eq!(origin.clipboard, replacement.clipboard);
+        assert_ne!(original, replacement.instance);
+        app.world_mut().insert_resource(origin);
+        let request = json!({"expectVersion":0,"intents":[{"op":"create","type":"composition","props":{"name":"A","dims":"2d"}}]}).to_string();
+        app.world_mut().insert_resource(PendingLoad(Some(Store::new())));
+        assert!(super::tx_apply(&mut app, request.clone(), original.clone()).contains("replaced"));
+        app.world_mut().insert_resource(PendingLoad(None));
+        app.world_mut().insert_resource(replacement);
+        assert!(super::tx_apply(&mut app, request.clone(), original.clone()).contains("replaced"));
+        assert!(super::document_apply(&mut app, "{}".into(), 0, original).contains("replaced"));
+        let target: Json = serde_json::from_str(&super::document_version(&mut app)).unwrap();
+        assert_eq!(target["version"], 0);
+        let applied: Json = serde_json::from_str(&super::tx_apply(&mut app, request, target["instance"].as_str().unwrap().into())).unwrap();
+        assert_eq!(applied["ok"], true, "{applied}");
+    }
+
+    #[test]
     fn scene_views_preserve_multiple_placements_beyond_find_limit() {
         let mut store = Store::new();
         let mut intents = vec![
@@ -3078,8 +3108,28 @@ mod settled_tests {
 
 /// The document's version: `{"version": N}` (0 before a store exists).
 pub fn document_version(app: &mut WorkerApp) -> String {
-    let version = app.world().get_resource::<crate::document_bridge::DocumentStore>().map_or(0, |s| s.0.authored().version().0);
-    serde_json::json!({"version": version}).to_string()
+    use crate::document_bridge::{DocumentOrigin, DocumentStore};
+    let world = app.world();
+    let store = &world.resource::<DocumentStore>().0;
+    serde_json::json!({
+        "version": store.authored().version().0,
+        "scope": store.scope(),
+        "instance": world.resource::<DocumentOrigin>().instance,
+    }).to_string()
+}
+
+/// Runs on the engine thread immediately before planning or applying. A queued
+/// load retires the old target before the next frame swaps stores.
+fn check_instance(app: &WorkerApp, instance: &str) -> Result<(), String> {
+    use crate::document_bridge::{DocumentOrigin, PendingLoad};
+    let world = app.world();
+    if world.get_resource::<DocumentOrigin>().is_some_and(|o| o.instance == instance)
+        && !world.get_resource::<PendingLoad>().is_some_and(|p| p.0.is_some())
+    {
+        return Ok(());
+    }
+    Err(serde_json::json!({"ok":false,"errors":[{"kind":"replaced","op":null,
+        "message":"Document replaced. Reopen the intended document before editing."}]}).to_string())
 }
 
 pub fn document_selection(app: &mut WorkerApp) -> String {

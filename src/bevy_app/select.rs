@@ -2601,7 +2601,7 @@ pub fn select_tool_system(
                 Err(e) => info!("duplicate: {e}"),
             },
             "copy" | "cut" => {
-                let text = match copy::fragment(&store.0, &sel.selected, &origin.0) {
+                let text = match copy::fragment(&store.0, &sel.selected, &origin.clipboard) {
                     Ok(frag) => {
                         for note in &frag.dropped {
                             info!("copy: {note}");
@@ -2778,7 +2778,7 @@ pub fn select_tool_system(
             info!("{verb}: no 2D view to paste into");
             continue;
         };
-        match copy::paste(&store.0, &frag, &place, &origin.0) {
+        match copy::paste(&store.0, &frag, &place, &origin.clipboard) {
             Ok(pasted) => {
                 for note in pasted.notes.iter().chain(&frag.dropped) {
                     info!("{verb}: {note}");

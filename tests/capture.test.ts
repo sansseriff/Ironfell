@@ -108,7 +108,7 @@ describe('capture frames', () => {
   test('iron.capture passes crop options through and refuses unknown ones', async () => {
     const asked: unknown[] = [];
     const host: CodeHost = {
-      command: async ({ op: fn }) => { throw new Error(`unexpected rpc ${fn}`); },
+      command: async ({ op: fn }) => { if (fn === 'version') return { version: 1, instance: 'A', scope: null }; throw new Error(`unexpected rpc ${fn}`); },
       subscribe: () => () => {},
       picture: async (_source, options) => { asked.push(options); return { name: 'p', mediaType: 'image/png', data: PNG, node: '#5', frame: frameFor([0, 0, 10, 10]) }; },
       preview: async () => { throw new Error('unused'); },
@@ -169,6 +169,7 @@ describe('capture frames', () => {
     const queries: any[] = [];
     const host: CodeHost = {
       command: async (command) => { const { fn, args } = documentArguments(command);
+        if (fn === 'version') return { version: 1, instance: 'A', scope: null };
         if (fn !== 'spatial_query') throw new Error(`unexpected rpc ${fn}`);
         const q = JSON.parse(args[0] as string);
         queries.push(q);

@@ -38,7 +38,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "narrative_values" => { arity(args,1)?; crate::engine_api::narrative_values(app,argument::<String>(args,0)?) },
         "scope_log" => { arity(args,1)?; crate::engine_api::scope_log(app,argument::<u64>(args,0)?)? },
         "view" => { arity(args,1)?; crate::engine_api::document_view(app,argument::<String>(args,0)?)? },
-        "apply" => { arity(args,2)?; crate::engine_api::document_apply(app,argument::<String>(args,0)?,argument::<u32>(args,1)?) },
+        "apply" => { arity(args,3)?; crate::engine_api::document_apply(app,argument::<String>(args,0)?,argument::<u32>(args,1)?,argument::<String>(args,2)?) },
         "build_info" => { arity(args,0)?; crate::engine_api::document_build_info(app) },
         "frame_stats" => { arity(args,0)?; crate::engine_api::document_frame_stats(app) },
         "problems" => { arity(args,0)?; crate::engine_api::document_problems(app) },
@@ -100,7 +100,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "doc_find" => { arity(args,1)?; crate::engine_api::doc_find(app,argument::<String>(args,0)?) },
         "doc_changes" => { arity(args,1)?; crate::engine_api::doc_changes(app,argument::<u64>(args,0)?) },
         "spatial_query" => { arity(args,1)?; crate::engine_api::spatial_query(app,argument::<String>(args,0)?) },
-        "tx_apply" => { arity(args,1)?; crate::engine_api::tx_apply(app,argument::<String>(args,0)?) },
+        "tx_apply" => { arity(args,2)?; crate::engine_api::tx_apply(app,argument::<String>(args,0)?,argument::<String>(args,1)?) },
         "query_lags" => { arity(args,0)?; crate::engine_api::query_lags(app) },
         "settled" => { arity(args,1)?; crate::engine_api::settled(app,argument::<Vec<String>>(args,0)?) },
         "inspect_list" => { arity(args,3)?; crate::engine_api::document_inspect_list(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<String>(args,2)?) },
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(call(&mut app, "missing", &[]).unwrap_err(), "unknown document operation: missing");
         assert_eq!(call(&mut app, "stress", &[]).unwrap_err(), "expected 1 arguments, got 0");
         assert!(call(&mut app, "stress", &[json!("wrong type")]).unwrap_err().starts_with("argument 0:"));
-        assert!(call(&mut app, "apply", &[json!("{}"), json!(-1)]).unwrap_err().starts_with("argument 1:"));
+        assert!(call(&mut app, "apply", &[json!("{}"), json!(-1), json!("instance")]).unwrap_err().starts_with("argument 1:"));
         assert!(call(&mut app, "load", &[json!("not json")]).is_err());
         // No document store is installed: bad arguments must be rejected before
         // an operation can access it. A valid process-level read still works.

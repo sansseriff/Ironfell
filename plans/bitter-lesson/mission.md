@@ -5,6 +5,14 @@
 the goals, evidence, remaining work and order for the rework. [Plan 2](plan-2.md)
 and [scopes §10.6](../specs/scopes.md#106-live-rooms-integration-order) give implementation detail.
 
+## Integration checkpoint, 2026-12-14
+
+[Recovery 4A](../integration-recovery.md) now runs independent browser SDK
+edits on stored local documents. Chrome verified two writers on separate
+targets while the editor displayed a third. Next verify pending work across a
+same-scope reinstall and delayed chat, then continue 4B. Keep each council
+regression in the recovery register until its own evidence is recorded.
+
 ## Integration checkpoint, 2026-12-13
 
 The [recovery plan](../integration-recovery.md) owns the current queue.

@@ -266,10 +266,10 @@ A phase-level pass alone never closes a row.
 
 | ID | Priority | Regression requirement | State |
 |---|---|---|---|
-| 4A-1 | P0 | Delay SDK and chat writes across equal-version A/B switches. B remains unchanged. | Open |
-| 4A-2 | P1 | Reinstall the same scope and version. Old waits, previews and image bookkeeping cannot survive. | Open |
-| 4A-3 | P1 | Interleave scripts and verify isolated logs, images and document-local annotation history. | Open |
-| 4A-4 | P1 | Takeover, room stop, reinstall and duplication agree on effective writability. | Open |
+| 4A-1 | P0 | Delay SDK and chat writes across equal-version A/B switches. B remains unchanged. | SDK and engine verified. Chat adapter tested without a provider. |
+| 4A-2 | P1 | Reinstall the same scope and version. Old waits, previews and image bookkeeping cannot survive. | Reset verified. Pending model and texture replay check open. |
+| 4A-3 | P1 | Interleave scripts and verify isolated logs, images and document-local annotation history. | Verified in code-tools-binding tests. |
+| 4A-4 | P1 | Takeover, room stop, reinstall and duplication agree on effective writability. | Verified in scopes tests and Chrome takeover. |
 | 4B-1 | P1 | Commit then capture and preview before the next frame in both browser modes. | Open |
 | 4B-2 | P1 | An isolated snapshot finishes at its captured revision during peer edits. | Open |
 | 4B-3 | P1 | Chat and SDK pictures agree with delayed models, fonts and textures. | Open |
@@ -577,3 +577,32 @@ publication, so Phase 4 must check readiness before capturing pixels.
 - Next unmet evidence is WebGPU pixel parity. Broad SDK inventories still
   read all matches. Profile them before replacing those reads with a
   transaction-specific metadata query. Feature trials remain paused.
+
+### 4A checkpoint · 2026-12-14 · local document execution
+
+A browser SDK run can name a persistent local document with
+`runInDocument(id, script)`. Each run uses the same detached engine as
+preview, a separate participant with empty selection, and normal Scopes
+storage. Acquire the Web Lock before reading. Reject locked, remote or
+partially replayed targets. Drain before release and leave last-open alone.
+The run has a two-minute deadline after WASM preparation. In-editor code
+continues to share the editor store. No remote background execution yet.
+
+The engine checks instance identity on both apply paths, including while a
+replacement is queued. Clipboard identity stays stable across a reload.
+The SDK owns logs and pictures per run and annotation history per instance.
+Effective writability uses confirmed engine state, lock and room state.
+
+Evidence from WebGL2 Chrome in document-target-smoke, takeover-smoke,
+inspect-smoke, scene-views-smoke, preview-shots-smoke and the standard smoke
+(no page errors). Two concurrent runs persisted separate compositions in A
+and C while the editor stayed on a third document. Reopening confirmed the
+contents. An equal-version switch rejected a delayed SDK edit. Reloading the
+same scope changed the instance and rejected both stale apply calls.
+320 Bun tests passed. Native library tests passed 79 with 7 ignored.
+The generated contracts and TypeScript checks passed with 11 Svelte warnings.
+
+Next exercise a same-scope reconnect with pending model work, a preview and
+a previously supplied texture. Verify delayed chat end to end with a local
+fixture. Check SDK undo during the interval before a reset notification.
+Then continue 4B readiness and its independent Track B regressions.

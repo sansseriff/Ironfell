@@ -148,7 +148,7 @@ pub fn start(world: &mut World, source: &str, region: Option<Vec<f64>>, density:
         }
         None => Crop::new(region, density)?,
     };
-    let origin = world.resource::<DocumentOrigin>().0.clone();
+    let origin = world.resource::<DocumentOrigin>().instance.clone();
     let now = world.resource::<Time>().elapsed_secs_f64();
     let mut captures = world.resource_mut::<Captures>();
     captures.prune(now, &origin);
@@ -300,7 +300,7 @@ pub(crate) fn advance(
         // The same scope can be reloaded with the origin unchanged: a deleted
         // composition would otherwise render as a blank white success.
         let gone = !store.0.tree().is_live(capture.source) || capture.camera.is_some_and(|c| !store.0.tree().is_live(c));
-        if capture.frames > 600 || gone || capture.origin != origin.0 || !captures.results.contains_key(&capture.ticket) {
+        if capture.frames > 600 || gone || capture.origin != origin.instance || !captures.results.contains_key(&capture.ticket) {
             let error = if gone { "the composition no longer exists" } else { "picture capture expired or document changed" };
             captures.finish(capture.ticket, serde_json::json!({"ok": false, "error": error}), now);
             commands.entity(entity).despawn();
@@ -667,7 +667,7 @@ mod tests {
         let flat = plan.aliases["$f"];
         let mut world = World::new();
         world.insert_resource(DocumentStore(store));
-        world.insert_resource(DocumentOrigin("a".into()));
+        world.insert_resource(DocumentOrigin::fresh());
         world.insert_resource(Time::<()>::default());
         world.insert_resource(crate::ActivityControl::new());
         world.init_resource::<Captures>();

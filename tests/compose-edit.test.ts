@@ -11,7 +11,7 @@ import { fakePlanner, plan as planOf, planned, reader, said } from './fixtures/p
 function fake(answer: (name: string, args: unknown[]) => unknown = () => ({ ok: true })) {
   const calls: [string, unknown[]][] = [];
   const plan = fakePlanner(() => 3);
-  const api = makeDocumentApi(command => {
+  const api = makeDocumentApi('installed', command => {
     const { fn: name, args } = documentArguments(command);
     calls.push([name, args]);
     // A scoped view of any node shows it as a rect.
@@ -19,7 +19,7 @@ function fake(answer: (name: string, args: unknown[]) => unknown = () => ({ ok: 
     if (name === 'view') return scope ? `<document version="3">\n  <rect id="${scope}"/>\n</document>` : `<document version="3"/>${JSON.stringify(args)}`;
     if (name === 'schema') return JSON.stringify({ types: { rect: { facets: [{ kind: 'transform2d', required: true }], default_host: '2d', children: 'any' } }, facets: { transform2d: { x: 'number', y: 'number' }, on: { x: 'number' } }, standard: [{ key: 'laser', ports: [{ name: 'power', dir: 'in', kind: 'value', default: '10 mW' }] }] });
     if (name === 'selection') return '[]';
-    if (name === 'version') return JSON.stringify({ version: 3 });
+    if (name === 'version') return JSON.stringify({ version: 3, instance: 'installed' });
     if (name === 'reply_read') return JSON.stringify(reader.reply(String(args[0])));
     if (name === 'reply_stream') return JSON.stringify(reader.stream(String(args[0])));
     if (name === 'edit_revise') return JSON.stringify(reader.revise(String(args[0]), String(args[1])));

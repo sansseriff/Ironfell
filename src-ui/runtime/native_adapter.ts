@@ -7,6 +7,39 @@ import { makeModelTransport } from '../model/transport';
 import { eventBatcher, MODEL_ASK_TIMEOUT_MS } from '../model/progress';
 import { ModelLoader } from './model_loader';
 
+const MAX_BATCH_MESSAGES = 256;
+// Fits a valid 4 MiB PNG in base64 (~5.34 MiB) plus its JSON request envelope.
+const MAX_BATCH_BYTES = 6 * 1024 * 1024;
+const MAX_QUEUE_MESSAGES = 2048;
+const MAX_QUEUE_BYTES = 64 * 1024 * 1024;
+const CAPACITY_RETRY_MS = 1000;
+
+type BatchErrorKind = 'batchTooLarge' | 'messageTooLarge' | 'mailboxFull' | 'fatal';
+
+export interface NativeAdapterOptions {
+  maxQueueMessages?: number;
+  maxQueueBytes?: number;
+  capacityRetryMs?: number;
+}
+
+interface QueuedMessage {
+  message: UiRequest;
+  bytes: number;
+}
+
+function isImageTransfer(request: UiRequest): boolean {
+  return request.ty === 'documentCall' && request.fn === 'image_asset';
+}
+
+function parseBatchError(error: unknown): { kind: BatchErrorKind; message: string } | null {
+  if (!error || typeof error !== 'object' || !('kind' in error)) return null;
+  const { kind, message } = error as { kind?: unknown; message?: unknown };
+  if (kind === 'batchTooLarge' || kind === 'messageTooLarge' || kind === 'mailboxFull' || kind === 'fatal') {
+    return { kind, message: typeof message === 'string' ? message : String(message ?? kind) };
+  }
+  return null;
+}
+
 /** Same UI protocol as the web adapters. Native display callbacks drive Bevy;
  * this adapter batches control traffic and never sends frame ticks. */
 export class NativeAdapter {
@@ -14,8 +47,17 @@ export class NativeAdapter {
   private nativePointer = false;
   private generation = 0;
   private sequence = 0;
-  private pending: UiRequest[] = [];
-  private sending = false;
+  private readonly queue: QueuedMessage[] = [];
+  private queueBytes = 0;
+  private inFlight = 0;
+  private flushing = false;
+  private flushScheduled = false;
+  private capacityEpoch = 0;
+  private capacityWake: (() => void) | null = null;
+  private capacityTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly maxQueueMessages: number;
+  private readonly maxQueueBytes: number;
+  private readonly capacityRetryMs: number;
   private disposed = false;
   private requestId = -1;
   private publicRequests = new Map<number, { ty: string; timer: ReturnType<typeof setTimeout> }>();
@@ -29,8 +71,11 @@ export class NativeAdapter {
     this.query('query_result', [node, seq, ok, payload]).catch((e) => console.warn('query_result', e));
   });
 
-  constructor(core = (window as any).__TAURI__.core) {
+  constructor(core = (window as any).__TAURI__.core, options?: NativeAdapterOptions) {
     this.core = core;
+    this.maxQueueMessages = options?.maxQueueMessages ?? MAX_QUEUE_MESSAGES;
+    this.maxQueueBytes = options?.maxQueueBytes ?? MAX_QUEUE_BYTES;
+    this.capacityRetryMs = options?.capacityRetryMs ?? CAPACITY_RETRY_MS;
     this.channel = new this.core.Channel();
     const early: any[] = [];
     this.channel.onmessage = (data: any) => this.generation ? this.receive(data) : early.push(data);
@@ -38,9 +83,12 @@ export class NativeAdapter {
       this.generation = generation;
       if (this.disposed) { void this.core.invoke('close_session', { generation }); return; }
       for (const data of early) this.receive(data);
-      this.flush();
+      this.scheduleFlush();
     }).catch((e: unknown) => this.fail(e));
   }
+
+  get bufferedMessages(): number { return this.queue.length; }
+  get bufferedBytes(): number { return this.queueBytes; }
 
   postMessage(data: UiRequest) {
     if (this.disposed) return;
@@ -70,50 +118,137 @@ export class NativeAdapter {
     // The host lifetime belongs to the native window; session disposal only
     // detaches this webview generation, so reload retains the authored document.
     if (['init', 'wasmData', 'releaseApp', 'stopRunning', 'startRunning'].includes(data.ty)) return;
-    if (data.ty === 'mousemove' && this.pending.at(-1)?.ty === 'mousemove') this.pending[this.pending.length - 1] = structuredClone(data);
-    else this.pending.push(structuredClone(data));
-    if (this.pending.length > 1024) { this.fail('native control queue full'); return; }
-    queueMicrotask(() => this.flush());
-  }
-
-  // Only Rust measures the wire payload. A capacity refusal consumes no
-  // sequence and queues no messages, so splitting preserves delivery order.
-  private async send(messages: UiRequest[]): Promise<void> {
-    if (this.disposed) return;
-    const sequence = this.sequence + 1;
-    try {
-      await this.core.invoke('send_batch', { generation: this.generation, sequence, messages });
-      this.sequence = sequence;
-    } catch (error) {
-      if (!error || typeof error !== 'object' || !('capacity' in error)) throw error;
-      if (messages.length > 1) {
-        const mid = Math.floor(messages.length / 2);
-        await this.send(messages.slice(0, mid));
-        return this.send(messages.slice(mid));
+    const cloned = structuredClone(data);
+    const bytes = new TextEncoder().encode(JSON.stringify(cloned)).byteLength;
+    if (cloned.ty === 'mousemove' && this.bufferedMessages > this.inFlight) {
+      const tail = this.queue[this.queue.length - 1];
+      if (tail?.message.ty === 'mousemove') {
+        this.queueBytes += bytes - tail.bytes;
+        this.queue[this.queue.length - 1] = { message: cloned, bytes };
+        this.scheduleFlush();
+        return;
       }
-      const request = messages[0];
-      if (!('requestId' in request)) throw error;
-      const requestId = request.requestId;
-      const ty = this.publicRequests.get(requestId)?.ty ?? request.ty;
-      this.receive({ ty, requestId, ok: false, error: String(error.capacity) });
     }
+    if (this.bufferedMessages === 0 && bytes > this.maxQueueBytes) {
+      this.rejectRequest(cloned, 'control message exceeds maximum size');
+      return;
+    }
+    if (this.bufferedMessages >= this.maxQueueMessages || this.queueBytes + bytes > this.maxQueueBytes) {
+      if ('requestId' in cloned) {
+        this.rejectRequest(cloned, 'native control queue full');
+        return;
+      }
+      this.fail('native control queue full');
+      return;
+    }
+    this.queue.push({ message: cloned, bytes });
+    this.queueBytes += bytes;
+    this.scheduleFlush();
   }
 
+  private shiftQueue(count: number) {
+    for (const entry of this.queue.splice(0, count)) this.queueBytes -= entry.bytes;
+  }
+
+  private selectBatchCount(limit: number): number {
+    if (isImageTransfer(this.queue[0].message)) return 1;
+    let i = 0, bytes = 2;
+    for (; i < Math.min(limit, this.queue.length); i++) {
+      const entry = this.queue[i];
+      bytes += entry.bytes + (i ? 1 : 0);
+      if (i && (isImageTransfer(entry.message) || bytes > MAX_BATCH_BYTES)) break;
+    }
+    return i;
+  }
+
+  private rejectRequest(request: UiRequest, error: string) {
+    if (!('requestId' in request)) {
+      console.warn('Native adapter rejected oversized message', request.ty, error);
+      return;
+    }
+    const requestId = request.requestId;
+    const ty = this.publicRequests.get(requestId)?.ty ?? request.ty;
+    this.receive({ ty, requestId, ok: false, error });
+  }
+
+  private waitForCapacity(epochBefore: number): Promise<void> {
+    if (this.disposed || this.capacityEpoch !== epochBefore) return Promise.resolve();
+    return new Promise<void>(resolve => {
+      const done = () => {
+        if (this.capacityTimer !== null) { clearTimeout(this.capacityTimer); this.capacityTimer = null; }
+        if (this.capacityWake === done) this.capacityWake = null;
+        resolve();
+      };
+      this.capacityWake = done;
+      this.capacityTimer = setTimeout(done, this.capacityRetryMs);
+    });
+  }
+
+  private scheduleFlush() {
+    if (this.flushScheduled || this.flushing || this.disposed || !this.generation || !this.bufferedMessages) return;
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      void this.flush();
+    });
+  }
+
+  // Single bounded queue and single sequence owner: items stay at the head of
+  // `this.queue` until Rust accepts them, so batch splits and temporary mailbox
+  // backpressure resume strictly in order without dropping valid messages.
   private async flush() {
-    if (!this.generation || this.sending || this.disposed || !this.pending.length) return;
-    this.sending = true;
+    if (!this.generation || this.flushing || this.disposed || !this.bufferedMessages) return;
+    this.flushing = true;
+    let limit = MAX_BATCH_MESSAGES;
     try {
-      while (this.pending.length && !this.disposed) {
-        // Keep large image payloads out of ordinary control batches.
-        const image = this.pending.findIndex(r => r.ty === 'documentCall' && r.fn === 'image_asset');
-        const count = image < 0 ? 256 : Math.min(256, image || 1);
-        await this.send(this.pending.splice(0, count));
+      while (this.bufferedMessages && !this.disposed) {
+        const count = this.selectBatchCount(limit);
+        const messages = this.queue.slice(0, count).map(entry => entry.message);
+        const sequence = this.sequence + 1;
+        const epochBefore = this.capacityEpoch;
+        this.inFlight = count;
+        try {
+          await this.core.invoke('send_batch', { generation: this.generation, sequence, messages });
+          this.inFlight = 0;
+          if (this.disposed) return;
+          this.sequence = sequence;
+          this.shiftQueue(count);
+          limit = MAX_BATCH_MESSAGES;
+        } catch (error) {
+          this.inFlight = 0;
+          if (this.disposed) return;
+          const parsed = parseBatchError(error);
+          if (!parsed || parsed.kind === 'fatal') throw error;
+          if (parsed.kind === 'mailboxFull') {
+            limit = count;
+            await this.waitForCapacity(epochBefore);
+            continue;
+          }
+          if (count > 1) {
+            limit = Math.floor(count / 2);
+            continue;
+          }
+          const rejected = this.queue[0].message;
+          this.shiftQueue(1);
+          limit = MAX_BATCH_MESSAGES;
+          this.rejectRequest(rejected, parsed.message);
+        }
       }
-    } catch (e) { this.fail(e); }
-    finally { this.sending = false; }
+    } catch (e) {
+      if (!this.disposed) this.fail(e);
+    } finally {
+      this.inFlight = 0;
+      this.flushing = false;
+      if (this.bufferedMessages && !this.disposed) this.scheduleFlush();
+    }
   }
   private emit(data: any) { if (!this.disposed) this.onmessage?.({ data }); }
   private receive(data: any) {
+    if (data.ty === 'nativeCapacity') {
+      this.capacityEpoch++;
+      this.capacityWake?.();
+      return;
+    }
     if (data.ty === "enginePrepared") this.nativePointer = data.pointerSource === "native";
     if (data.ty === 'queries') { this.models.request(data.requests, data.reset); return; }
     const pending = this.publicRequests.get(data.requestId);
@@ -137,8 +272,10 @@ export class NativeAdapter {
     return makeDocumentApi(command => { const { fn, args } = documentArguments(command); return this.query(fn, args); });
   }
   private fail(error: unknown) {
+    const parsed = parseBatchError(error);
+    const message = parsed ? parsed.message : error instanceof Error ? error.message : String(error);
     console.error('Native adapter failed', error);
-    this.emit({ty:'runtimeError', error:String(error)});
+    this.emit({ty:'runtimeError', error:message});
     this.dispose();
   }
   dispose() {
@@ -148,7 +285,11 @@ export class NativeAdapter {
     this.models.dispose();
     for (const [requestId, pending] of this.publicRequests) { clearTimeout(pending.timer); this.emit({ty:pending.ty, requestId, ok:false, error:'native session disposed'}); }
     this.publicRequests.clear();
-    this.disposed = true; this.pending = [];
+    this.disposed = true;
+    this.capacityWake?.();
+    this.queue.length = 0;
+    this.queueBytes = 0;
+    this.inFlight = 0;
     for (const query of this.queries.values()) { clearTimeout(query.timer); query.reject(new Error('native session disposed')); }
     this.queries.clear();
     if (this.generation) void this.core.invoke('close_session', { generation: this.generation });

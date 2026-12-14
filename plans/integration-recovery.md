@@ -354,3 +354,13 @@ an SDK transaction and keyboard history did not change the snapshot.
 All 12 scope tests and the standard WebGL2 smoke passed. Duplicate and
 Export now share a guard for partial replay and uncertain cached outboxes.
 Next check is interruption between journal and cache and after failed replay.
+
+### Reopened 1C transport · 2026-12-13
+
+The native mailbox now distinguishes temporary congestion from an impossible
+message. Its capacity signal wakes the single bounded webview queue. Accepted
+batches alone advance the sequence. Six Rust bridge tests, eight adapter
+tests and the WebGL2 smoke passed, including a simulated early wakeup and
+interleaved 4 MiB images, pointer events and document calls. The SDK can
+still receive an explicit refusal if the webview queue itself fills.
+Next check is undo of a creation a peer now depends on.

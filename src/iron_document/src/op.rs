@@ -458,6 +458,25 @@ pub(crate) fn check_created(doc: Tree<'_>, index: usize, op: &Op, stamp: Version
         return Ok(());
     }
     let cx = Ctx { index, stamp };
+    // Check the final rectangle, so a translation may set either edge first.
+    // Dynamic bindings are checked against their evaluated values by the renderer.
+    let mesh = match op {
+        Op::Set { id, path, .. } if crate::assets::CROP.contains(path) => Some(*id),
+        Op::Create { id, ty, .. } if ty.name() == "mesh" => Some(*id),
+        Op::AddFacet { id, facet } if facet.kind() == FacetKind::Mesh => Some(*id),
+        _ => None,
+    };
+    if let Some(id) = mesh.filter(|&id| doc.is_live(id)) {
+        let mut bounds = [0.0, 0.0, 1.0, 1.0];
+        for (i, path) in crate::assets::CROP.into_iter().enumerate() {
+            if let Some(value) = doc.leaf(id, path).and_then(Slot::constant).and_then(Value::as_f64) {
+                bounds[i] = value;
+            }
+        }
+        if !crate::assets::valid_crop(bounds) {
+            return Err(cx.err(ErrorKind::Unsatisfiable, format!("{id}: crop must have positive area inside the image")));
+        }
+    }
     // A path is packed or expanded, never both; whichever op could make it
     // both is checked once the transaction has applied, so expanding (an
     // emptied `d` and new contours) may come in any order.

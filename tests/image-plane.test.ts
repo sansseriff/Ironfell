@@ -2,7 +2,6 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import {
   ImageAssetLoader,
-  cropImagePlane,
   importImagePlane,
   type ImageAssetCommand,
   type ImageAssetHost,
@@ -132,12 +131,6 @@ function makeFakeEngine() {
           referenced = [...referenced, cmd.hash];
           return { ok: true, id, version: nextId } as T;
         }
-        case 'crop_image_plane': {
-          const leaves = nodes.get(cmd.node);
-          assert.ok(leaves, `missing node ${cmd.node}`);
-          [leaves['mesh.crop_left'], leaves['mesh.crop_top'], leaves['mesh.crop_right'], leaves['mesh.crop_bottom']] = cmd.bounds;
-          return { ok: true } as T;
-        }
 
       }
     },
@@ -170,9 +163,6 @@ test('ephemeral demo imports, reads leaves, crops, and re-hydrates across engine
   assert.deepEqual(engine.calls.map(c => c.op), ['image_asset', 'import_image_plane']);
   assert.deepEqual(engine.calls[1], { op: 'import_image_plane', composition: '#comp3d', name: 'diagram', hash: expectedHash });
   assert.equal(engine.engineAssets.get(expectedHash), encodeBase64(png));
-
-  await cropImagePlane(id, { left: 0.1, top: 0.2, right: 0.8, bottom: 0.9 }, loader);
-  assert.deepEqual(engine.calls.at(-1), { op: 'crop_image_plane', node: id, bounds: [0.1, 0.2, 0.8, 0.9] });
 
   // Engine restart drops engine memory; ephemeral MemoryScopeStorage re-hydrates on open.
   engine.engineAssets.clear();

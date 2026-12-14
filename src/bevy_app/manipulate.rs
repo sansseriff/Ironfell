@@ -362,6 +362,7 @@ pub(crate) enum Manip {
     /// 2D content dragged on a plane in 3D, through `Store::begin_drag`.
     Plane { handle: DragHandle, mapping: Mapping, press: Vec2, ty: String },
     World(World),
+    Crop(super::select::crop::CropDrag),
     /// The 3D transform gizmo (`Gizmo3d`), on the selected meshes.
     Gizmo { targets: Vec<NodeId>, kind: Option<&'static str> },
 }
@@ -402,6 +403,7 @@ impl Manip {
             Manip::ShapeGrip { grip, .. } => if matches!(grip, ShapeGrip::Corner(_)) { "round corners" } else { "edit arc" }.into(),
             Manip::Slider { .. } => "set slider".into(),
             Manip::Plane { ty, .. } => format!("move {ty}"),
+            Manip::Crop(_) => "crop image".into(),
             Manip::World(w) => format!("move {}", ty(w.id)),
             Manip::Gizmo { targets, kind } => {
                 let what = if targets.len() == 1 { ty(targets[0]).to_owned() } else { format!("{} nodes", targets.len()) };
@@ -643,6 +645,7 @@ impl Manip {
                 let Some(p) = mapping.point(cx.pointer.screen, cx.views, cx.cameras, cx.planes) else { return };
                 cx.store.drag_to(handle, [p.x, p.y]);
             }
+            Manip::Crop(c) => c.update(cx.store, cx.pointer, cx.cameras),
             Manip::World(w) => {
                 if cx.pointer.screen.distance(w.press) <= SLOP {
                     return;

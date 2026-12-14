@@ -716,8 +716,6 @@ enum Gesture {
     /// width, through their bindings (a timeline bar's clip start and
     /// duration, timeline.md §6).
     Ends(Ends),
-    /// Dragging a crop handle on a selected 3D image plane.
-    ImageCrop(crop::CropDrag),
 }
 
 pub(crate) struct Ends {
@@ -1831,25 +1829,41 @@ fn occurrences(doc: Tree<'_>, view: &PanelView, embeds: &[NodeId], id: NodeId) -
         .collect()
 }
 
+fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
+    let ab = b - a;
+    let l2 = ab.hypot2();
+    if l2 < 1e-12 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / l2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+/// Corners win over edges. If grips overlap, prefer the closest editable one.
+fn resize_hit<T: Copy>(corners: [T; 4], edges: [T; 4], k: f64, distance: impl Fn(T) -> Option<f64>) -> Option<T> {
+    for (grips, radius) in [(corners, CORNER_HIT), (edges, EDGE_HIT)] {
+        if let Some((_, grip)) = grips.into_iter()
+            .filter_map(|g| distance(g).map(|d| (d, g)))
+            .filter(|(d, _)| *d <= radius * k)
+            .min_by(|a, b| a.0.total_cmp(&b.0)) {
+            return Some(grip);
+        }
+    }
+    None
+}
+
 /// The grip under a window point for a box `frame` (window px), with `k`
 /// window px per CSS px.
 fn grip_at(frame: Affine, p: Point, resizable: bool, rotatable: bool, k: f64) -> Option<Grip> {
     let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
     let at = |u: f64, v: f64| frame * Point::new(u, v);
-    if resizable {
-        for &(u, v) in &corners {
-            if at(u, v).distance(p) <= CORNER_HIT * k {
-                return Some(Grip::Resize(u, v));
-            }
-        }
-        for &(u, v) in &[(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)] {
-            let (a, b) = if u == 0.5 { (at(0.0, v), at(1.0, v)) } else { (at(u, 0.0), at(u, 1.0)) };
-            let seg = kurbo::Line::new(a, b);
-            let t = ((p - a).dot(b - a) / (b - a).hypot2().max(1e-9)).clamp(0.0, 1.0);
-            if seg.eval(t).distance(p) <= EDGE_HIT * k {
-                return Some(Grip::Resize(u, v));
-            }
-        }
+    let edges = [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)];
+    if resizable && let Some((u, v)) = resize_hit(corners, edges, k, |(u, v)| Some(
+        if u == 0.5 { segment_distance(p, at(0.0, v), at(1.0, v)) }
+        else if v == 0.5 { segment_distance(p, at(u, 0.0), at(u, 1.0)) }
+        else { at(u, v).distance(p) }
+    )) {
+        return Some(Grip::Resize(u, v));
     }
     let q = frame.inverse() * p;
     let inside = (0.0..=1.0).contains(&q.x) && (0.0..=1.0).contains(&q.y);
@@ -2495,7 +2509,7 @@ pub fn select_tool_system(
                         }
                     }
                     Gesture::Sequence(_) => store.0.set_layout_preview(None),
-                    Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Orbit { .. } | Gesture::ImageCrop(_) => store.0.cancel_gesture(),
+                    Gesture::Drive(_) | Gesture::Ends(_) | Gesture::Action { .. } | Gesture::Orbit { .. } => store.0.cancel_gesture(),
                     g @ Gesture::Stroke { .. } => stroke_cancel(&mut store.0, &g, &mods),
                     _ => {}
                 }
@@ -2916,7 +2930,7 @@ pub fn select_tool_system(
         let reaches = selected_reaches(&sel, tool);
         let want = gizmo_target(store.0.tree(), &reaches, &views, &panel_cams, &embed_cams, &embed_views);
         let editing = matches!(tool.gesture, Gesture::Edit(Manip::Gizmo { .. }));
-        let cropping = matches!(tool.gesture, Gesture::ImageCrop(_));
+        let cropping = matches!(tool.gesture, Gesture::Edit(Manip::Crop(_)));
         match want.as_ref() {
             Some((panel, camera, targets, clip)) if *active == ActiveTool::Select && !cropping => {
                 if !editing && tool.gizmo.as_ref().is_none_or(|g| g.panel != *panel || g.camera != *camera || g.targets != *targets) {
@@ -2931,7 +2945,7 @@ pub fn select_tool_system(
         }
         let gizmo_hot_now = tool.gizmo.as_ref().is_some_and(|g| g.focused());
         let active_crop = match &tool.gesture {
-            Gesture::ImageCrop(c) => Some(c),
+            Gesture::Edit(Manip::Crop(c)) => Some(c),
             _ => None,
         };
         tool.image_crop = crop::frame(
@@ -2972,7 +2986,7 @@ pub fn select_tool_system(
             }
             // A selected image plane's perimeter crop handles.
             if let Some(drag) = crop::begin_drag(&mut store.0, tool.image_crop.as_ref(), &pointer, &cameras) {
-                tool.gesture = Gesture::ImageCrop(drag);
+                tool.gesture = Gesture::Edit(Manip::Crop(drag));
                 break 'press;
             }
             let geo = Geo { store: &store.0, drawables: &drawables, spatial: &spatial };
@@ -3569,7 +3583,7 @@ pub fn select_tool_system(
         Gesture::Stroke { view, .. } => follow(view),
         Gesture::Orbit { view, .. } => follow(view),
         Gesture::Ends(e) => follow(&mut e.view),
-        Gesture::ImageCrop(c) => views.get(&c.panel).is_none(),
+        Gesture::Edit(Manip::Crop(c)) => views.get(&c.panel).is_none(),
         Gesture::Edit(m) => m.view_mut().is_some_and(follow),
         _ => false,
     };
@@ -3888,7 +3902,6 @@ pub fn select_tool_system(
                 let mut cx = manipulate::Cx { store: &mut store.0, pointer: &pointer, views: &views, drawables: &drawables, spatial: &spatial, cameras: &cameras, planes: &planes, gizmo: tool.gizmo.as_mut() };
                 m.update(&mut cx);
             }
-            Gesture::ImageCrop(c) => c.update(&mut store.0, &pointer, &cameras),
             Gesture::PathMarquee { view, start, base } => {
                 let geo = Geo { store: &store.0, drawables: &drawables, spatial: &spatial };
                 let rect = Rect::from_points(*start, doc_point(view));
@@ -3930,7 +3943,7 @@ pub fn select_tool_system(
 
     // The first preview or drag of a document gesture starts the store's
     // gesture; this tool owns it from then until release.
-    let edits = matches!(tool.gesture, Gesture::Edit(_) | Gesture::ImageCrop(_));
+    let edits = matches!(tool.gesture, Gesture::Edit(_));
     if edits && tool.owned.is_none() {
         tool.owned = store.0.active_gesture();
     }
@@ -4059,7 +4072,6 @@ pub fn select_tool_system(
             Gesture::Orbit { .. } => gestures.0.push(GestureRequest::Commit("orbit".into())),
             Gesture::Action { label, .. } => gestures.0.push(GestureRequest::Commit(if label.is_empty() { "drag".into() } else { label })),
             Gesture::Ends(e) => gestures.0.push(GestureRequest::Commit(e.label)),
-            Gesture::ImageCrop(_) => gestures.0.push(GestureRequest::Commit("crop image".into())),
             // Dropped where it started: nothing to write.
             Gesture::Sequence(q) => {
                 store.0.set_layout_preview(None);
@@ -4252,7 +4264,7 @@ pub fn select_tool_system(
             events.cursor("grabbing".into());
             tool.cursor = "grabbing".into();
         }
-        if let Gesture::ImageCrop(c) = &tool.gesture && tool.cursor != c.cursor() {
+        if let Gesture::Edit(Manip::Crop(c)) = &tool.gesture && tool.cursor != c.cursor() {
             let cur = c.cursor().to_owned();
             events.cursor(cur.clone());
             tool.cursor = cur;

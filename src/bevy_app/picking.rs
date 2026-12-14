@@ -713,20 +713,34 @@ pub fn pick_world_3d_system(
 /// Where a ray meets a plane: the distance along the ray and the point as
 /// document px in the plane's composition (not limited to its region).
 pub fn ray_plane_doc(ray: Ray3d, plane_transform: &GlobalTransform, plane: &EmbedPlane) -> Option<(f32, kurbo::Point)> {
-    let inv = plane_transform.affine().inverse();
-    let o = inv.transform_point3(ray.origin);
-    let d = inv.transform_vector3(*ray.direction);
-    if d.z.abs() < 1e-6 {
+    let (distance, [x, y]) = ray_plane_local(ray, plane_transform.affine())?;
+    Some((distance, kurbo::Point::new(plane.region.x0 + x * PX_PER_UNIT, plane.region.y0 - y * PX_PER_UNIT)))
+}
+
+/// Intersect a 3D world ray with the image plane's local XY plane (`z = 0`),
+/// returning local `(x, y)` even when `scale.z == 0`.
+pub(crate) fn ray_plane_local(ray: Ray3d, world_from_local: bevy::math::Affine3A) -> Option<(f32, [f64; 2])> {
+    let origin = Vec3::from(world_from_local.translation);
+    let ax = Vec3::from(world_from_local.matrix3.x_axis);
+    let ay = Vec3::from(world_from_local.matrix3.y_axis);
+    let normal = ax.cross(ay).normalize_or_zero();
+    if normal.length_squared() < 1e-10 {
         return None;
     }
-    let t = -o.z / d.z;
-    if t <= 0.0 {
+    let hit = super::manipulate::intersect_ray_plane(ray, origin, normal)?;
+    let d = hit - origin;
+    let a = ax.dot(ax) as f64;
+    let b = ax.dot(ay) as f64;
+    let c = ay.dot(ay) as f64;
+    let det = a * c - b * b;
+    if det.abs() < 1e-12 {
         return None;
     }
-    let local = o + d * t;
-    let p = kurbo::Point::new(plane.region.x0 + local.x as f64 * PX_PER_UNIT, plane.region.y0 - local.y as f64 * PX_PER_UNIT);
-    let world = plane_transform.transform_point(local);
-    Some((world.distance(ray.origin), p))
+    let rx = d.dot(ax) as f64;
+    let ry = d.dot(ay) as f64;
+    let lx = (c * rx - b * ry) / det;
+    let ly = (a * ry - b * rx) / det;
+    (lx.is_finite() && ly.is_finite()).then_some((hit.distance(ray.origin), [lx, ly]))
 }
 
 /// One panel is under the pointer, so at most one of the two pickers hit.

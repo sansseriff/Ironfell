@@ -11,10 +11,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use iron_document::{Handle, LeafPath, NodeId, Store, Value};
-use kurbo::{Affine, BezPath, Line, Point, Rect, RoundedRect, Shape as _, Stroke, Vec2 as KVec2};
+use kurbo::{Affine, BezPath, Line, Point, Rect, RoundedRect, Shape as _, Stroke};
 
-use crate::bevy_app::manipulate::{DragCameras, intersect_ray_plane};
-use crate::bevy_app::picking::camera_ray_from_window_px;
+use crate::bevy_app::manipulate::DragCameras;
+use crate::bevy_app::picking::{camera_ray_from_window_px, project_world_point, ray_plane_local};
 use crate::bevy_app::scene3d::{EmbedCam, PointerToCamera, ScreenRect, to_camera_px};
 use crate::document_bridge::{DocumentPanelLayer, EmbedViews, ImagePlaneSpec, PanelViews};
 use crate::vector::{DisplayList, DisplayListBuilder, DisplayListRebuild, Overlay, VectorLayer, VectorView, order};
@@ -25,8 +25,6 @@ use super::{BLUE, SelectOverlay};
 const MIN_CROP: f64 = 0.01;
 /// Snap crop values within this epsilon of `0.0` or `1.0` to exact bounds.
 const EDGE_SNAP_EPS: f64 = 1e-4;
-/// Hit radius in CSS px (scaled by DPR `k`).
-const HANDLE_HIT_CSS: f64 = 9.0;
 /// Corner handle square size in CSS px.
 const CORNER_SIZE_CSS: f64 = 8.0;
 /// Edge pill length and thickness in CSS px.
@@ -47,6 +45,19 @@ pub(crate) enum CropHandle {
 }
 
 impl CropHandle {
+    fn editable(self, free: [bool; 4]) -> bool {
+        match self {
+            CropHandle::Left => free[0],
+            CropHandle::Top => free[1],
+            CropHandle::Right => free[2],
+            CropHandle::Bottom => free[3],
+            CropHandle::TopLeft => free[0] || free[1],
+            CropHandle::TopRight => free[2] || free[1],
+            CropHandle::BottomRight => free[2] || free[3],
+            CropHandle::BottomLeft => free[0] || free[3],
+        }
+    }
+
     const CORNERS: [CropHandle; 4] = [
         CropHandle::TopLeft,
         CropHandle::TopRight,
@@ -92,12 +103,7 @@ impl ImageLeaves {
     pub(crate) fn lookup() -> Option<Self> {
         Some(Self {
             asset: "mesh.asset".parse().ok()?,
-            crop: [
-                "mesh.crop_left".parse().ok()?,
-                "mesh.crop_top".parse().ok()?,
-                "mesh.crop_right".parse().ok()?,
-                "mesh.crop_bottom".parse().ok()?,
-            ],
+            crop: iron_document::assets::CROP,
         })
     }
 }
@@ -143,18 +149,7 @@ impl PlaneData {
         l > EDGE_SNAP_EPS || t > EDGE_SNAP_EPS || r < 1.0 - EDGE_SNAP_EPS || b < 1.0 - EDGE_SNAP_EPS
     }
 
-    pub(crate) fn handle_editable(&self, h: CropHandle) -> bool {
-        match h {
-            CropHandle::Left => self.free[0],
-            CropHandle::Top => self.free[1],
-            CropHandle::Right => self.free[2],
-            CropHandle::Bottom => self.free[3],
-            CropHandle::TopLeft => self.free[0] || self.free[1],
-            CropHandle::TopRight => self.free[2] || self.free[1],
-            CropHandle::BottomRight => self.free[2] || self.free[3],
-            CropHandle::BottomLeft => self.free[0] || self.free[3],
-        }
-    }
+
 }
 
 /// Read an image plane's resolved dimensions, crop bounds, editability and
@@ -225,50 +220,16 @@ impl ProjectedQuad {
         let [tl, tr, br, bl] = self.kept;
         let x_dir = ((tr - tl) + (br - bl)) * 0.5;
         let y_dir = ((bl - tl) + (br - tr)) * 0.5;
-        let unit = |v: KVec2| if v.hypot() > 1e-6 { v.normalize() } else { KVec2::ZERO };
         let (sx, sy) = h.sides();
-        let dir = unit(x_dir) * (sx as f64) + unit(y_dir) * (sy as f64);
-        let deg = if dir.hypot() > 1e-6 {
-            dir.y.atan2(dir.x).to_degrees().rem_euclid(180.0)
-        } else {
-            0.0
-        };
-        format!("resize:{deg:.0}")
+        let frame = Affine::new([x_dir.x, x_dir.y, y_dir.x, y_dir.y, 0.0, 0.0]);
+        super::cursor_for(frame, Some(super::Grip::Resize((sx + 1) as f64 / 2.0, (sy + 1) as f64 / 2.0)))
     }
 
-    /// Hit-test the eight handles in window physical px, corners before edges.
     pub(crate) fn hit(&self, screen: Point, free: [bool; 4], k: f64) -> Option<CropHandle> {
-        let dummy = PlaneData {
-            full_size: [2.0, 2.0],
-            crop: [0.0, 0.0, 1.0, 1.0],
-            free,
-            world_from_local: Affine3A::IDENTITY,
-        };
-        let radius = HANDLE_HIT_CSS * k;
-        let mut best_corner: Option<(f64, CropHandle)> = None;
-        for h in CropHandle::CORNERS {
-            if !dummy.handle_editable(h) {
-                continue;
-            }
-            let d = self.handle_pos(h).distance(screen);
-            if d <= radius && best_corner.is_none_or(|(bd, _)| d < bd) {
-                best_corner = Some((d, h));
-            }
-        }
-        if let Some((_, h)) = best_corner {
-            return Some(h);
-        }
-        let mut best_edge: Option<(f64, CropHandle)> = None;
-        for h in CropHandle::EDGES {
-            if !dummy.handle_editable(h) {
-                continue;
-            }
-            let d = self.edge_pill_distance(h, screen, k);
-            if d <= radius && best_edge.is_none_or(|(bd, _)| d < bd) {
-                best_edge = Some((d, h));
-            }
-        }
-        best_edge.map(|(_, h)| h)
+        super::resize_hit(CropHandle::CORNERS, CropHandle::EDGES, k, |h| {
+            h.editable(free).then(|| if h.is_corner() { self.handle_pos(h).distance(screen) }
+                else { self.edge_pill_distance(h, screen, k) })
+        })
     }
 
     /// Distance from `screen` to the edge midpoint pill segment.
@@ -286,41 +247,8 @@ impl ProjectedQuad {
         let dir = span / len;
         let p0 = mid - dir * half_pill;
         let p1 = mid + dir * half_pill;
-        point_segment_distance(screen, p0, p1)
+        super::segment_distance(screen, p0, p1)
     }
-}
-
-fn point_segment_distance(p: Point, a: Point, b: Point) -> f64 {
-    let ab = b - a;
-    let l2 = ab.hypot2();
-    if l2 < 1e-12 {
-        return p.distance(a);
-    }
-    let t = ((p - a).dot(ab) / l2).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
-}
-
-/// Project a world-space 3D point through `camera` into window physical px.
-fn project_world_to_window(
-    camera: &Camera,
-    cam_tf: &GlobalTransform,
-    rect: &ScreenRect,
-    to_camera: Option<&PointerToCamera>,
-    world: Vec3,
-) -> Option<Point> {
-    let cam_px = camera.world_to_viewport(cam_tf, world).ok()?;
-    if !(cam_px.x.is_finite() && cam_px.y.is_finite()) {
-        return None;
-    }
-    let to_cam = match to_camera {
-        Some(p) => p.0,
-        None => Affine::translate((-(rect.pos.x as f64), -(rect.pos.y as f64))),
-    };
-    if to_cam.determinant().abs() < 1e-12 {
-        return None;
-    }
-    let win = to_cam.inverse() * Point::new(cam_px.x as f64, cam_px.y as f64);
-    (win.x.is_finite() && win.y.is_finite()).then_some(win)
 }
 
 fn project_quad(
@@ -330,43 +258,22 @@ fn project_quad(
     rect: &ScreenRect,
     to_camera: Option<&PointerToCamera>,
 ) -> Option<ProjectedQuad> {
+    let to_cam = crate::bevy_app::scene3d::window_to_camera(Some(rect), to_camera);
+    if to_cam.determinant().abs() < 1e-12 { return None; }
+    let to_window = to_cam.inverse();
     let project_four = |locals: [Vec3; 4]| -> Option<[Point; 4]> {
         let mut out = [Point::ORIGIN; 4];
         for (i, local) in locals.into_iter().enumerate() {
             let world = plane.world_from_local.transform_point3(local);
-            out[i] = project_world_to_window(camera, cam_tf, rect, to_camera, world)?;
+            let pixel = project_world_point(camera, cam_tf, world).ok()?;
+            out[i] = to_window * Point::new(pixel.x as f64, pixel.y as f64);
+            if !out[i].is_finite() { return None; }
         }
         Some(out)
     };
     let kept = project_four(plane.kept_corners_local())?;
     let uncropped = project_four(plane.uncropped_corners_local());
     Some(ProjectedQuad { kept, uncropped })
-}
-
-/// Intersect a 3D world ray with the image plane's local XY plane (`z = 0`),
-/// returning local `(x, y)` even when `scale.z == 0`.
-pub(crate) fn ray_to_plane_local(ray: Ray3d, world_from_local: Affine3A) -> Option<[f64; 2]> {
-    let origin = Vec3::from(world_from_local.translation);
-    let ax = Vec3::from(world_from_local.matrix3.x_axis);
-    let ay = Vec3::from(world_from_local.matrix3.y_axis);
-    let normal = ax.cross(ay).normalize_or_zero();
-    if normal.length_squared() < 1e-10 {
-        return None;
-    }
-    let hit = intersect_ray_plane(ray, origin, normal)?;
-    let d = hit - origin;
-    let a = ax.dot(ax) as f64;
-    let b = ax.dot(ay) as f64;
-    let c = ay.dot(ay) as f64;
-    let det = a * c - b * b;
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let rx = d.dot(ax) as f64;
-    let ry = d.dot(ay) as f64;
-    let lx = (c * rx - b * ry) / det;
-    let ly = (a * ry - b * rx) / det;
-    (lx.is_finite() && ly.is_finite()).then_some([lx, ly])
 }
 
 /// Compute updated crop `[left, top, right, bottom]` when dragging `handle` by
@@ -506,7 +413,7 @@ pub(crate) fn solve_crop_drag(
         if v != old && (v - edge).abs() <= EDGE_SNAP_EPS { edge } else { v }
     };
     let crop = [snap(l, l0, 0.), snap(t, t0, 0.), snap(r, r0, 1.), snap(b, b0, 1.)];
-    if crate::document_bridge::ImagePlaneSpec::valid_crop(crop) { crop } else { start_crop }
+    if iron_document::assets::valid_crop(crop) { crop } else { start_crop }
 }
 
 /// Snapshot kept on `SelectTool` for the currently selected image plane.
@@ -544,7 +451,7 @@ impl CropDrag {
         let Ok((_, camera, cam_tf, rect, to_camera)) = cameras.get(self.camera) else { return };
         let local_px = to_camera_px(pointer.screen, rect, to_camera);
         let Some(ray) = camera_ray_from_window_px(camera, cam_tf, local_px) else { return };
-        let Some(now_local) = ray_to_plane_local(ray, self.world_from_local) else { return };
+        let Some((_, now_local)) = ray_plane_local(ray, self.world_from_local) else { return };
         let delta = [now_local[0] - self.press_local[0], now_local[1] - self.press_local[1]];
         let next = solve_crop_drag(
             self.handle,
@@ -631,7 +538,7 @@ pub(crate) fn begin_drag(
     let Ok((_, camera, cam_tf, rect, to_camera)) = cameras.get(state.camera) else { return None };
     let local_px = to_camera_px(pointer.screen, rect, to_camera);
     let ray = camera_ray_from_window_px(camera, cam_tf, local_px)?;
-    let press_local = ray_to_plane_local(ray, state.plane.world_from_local)?;
+    let (_, press_local) = ray_plane_local(ray, state.plane.world_from_local)?;
     let cursor = state.quad.cursor_for(handle);
     store.begin_gesture(&[state.node]);
     Some(CropDrag {
@@ -793,7 +700,7 @@ pub(crate) fn draw_crop_chrome(
     // 4. Four edge midpoint pill handles.
     let stroke = Stroke::new(1.5 * k);
     for h in CropHandle::EDGES {
-        if !plane.handle_editable(h) {
+        if !h.editable(plane.free) {
             continue;
         }
         let Some((a, c)) = quad.edge_endpoints(h) else { continue };
@@ -822,7 +729,7 @@ pub(crate) fn draw_crop_chrome(
     )
     .to_path(0.1);
     for h in CropHandle::CORNERS {
-        if !plane.handle_editable(h) {
+        if !h.editable(plane.free) {
             continue;
         }
         let pos = quad.handle_pos(h);
@@ -937,7 +844,7 @@ mod tests {
         let target_world = tf.transform_point3(Vec3::new(0.5, -0.4, 0.0));
         let ray_origin = target_world + Vec3::new(5.0, 0.0, 0.0);
         let ray = Ray3d::new(ray_origin, Dir3::new((target_world - ray_origin).normalize()).unwrap());
-        let local = ray_to_plane_local(ray, tf).expect("hit");
+        let (_, local) = ray_plane_local(ray, tf).expect("hit");
         assert!((local[0] - 0.5).abs() < 1e-4 && (local[1] + 0.4).abs() < 1e-4, "{local:?}");
     }
 

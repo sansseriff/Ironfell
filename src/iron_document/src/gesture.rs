@@ -75,6 +75,7 @@ pub(crate) struct Suspended {
 /// pointer into values. A change to one of these under a gesture is a
 /// conflict; a colour or a name is not.
 const GEOMETRY: &[FacetKind] = &[
+    FacetKind::Mesh,
     FacetKind::Transform2d,
     FacetKind::Transform3d,
     FacetKind::Size,

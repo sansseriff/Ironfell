@@ -162,10 +162,6 @@ pub(crate) struct Plane {
 }
 
 impl Plane {
-    pub(crate) fn valid_crop([left, top, right, bottom]: [f64; 4]) -> bool {
-        0.0 <= left && left < right && right <= 1.0 && 0.0 <= top && top < bottom && bottom <= 1.0
-    }
-
     pub(crate) fn of(store: &Store, id: NodeId) -> Option<Plane> {
         let read = |path: &str| store.resolved(id, path.parse().expect("declared leaf"));
         let hash = read("mesh.image")?.as_str()?.to_owned();
@@ -189,9 +185,8 @@ impl Plane {
         if !within(size) {
             return None;
         }
-        let crop = ["mesh.crop_left", "mesh.crop_top", "mesh.crop_right", "mesh.crop_bottom"]
-            .map(|k| read(k).and_then(|v| v.as_f64()).unwrap_or(f64::NAN));
-        Self::valid_crop(crop).then_some(Plane { hash, size, crop })
+        let crop = iron_document::assets::CROP.map(|path| store.resolved(id, path).and_then(|v| v.as_f64()).unwrap_or(f64::NAN));
+        iron_document::assets::valid_crop(crop).then_some(Plane { hash, size, crop })
     }
 
     /// The longer side spans two local units. Keep the subtraction in f64
@@ -494,8 +489,7 @@ mod tests {
         set_image(&mut store, id, &hash, UVec2::new(40, 20), [1.0 - 1e-9, 0.0, 1.0, 1.0]);
         assert!(image_half_size(&store, id).unwrap().x > 0.0);
         for crop in [[0.5, 0.0, 0.5, 1.0], [0.0, 0.6, 1.0, 0.4], [-0.1, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.5], [0.0, f64::NAN, 1.0, 1.0]] {
-            set_image(&mut store, id, &hash, UVec2::new(40, 20), crop);
-            assert_eq!(image_half_size(&store, id), None, "{crop:?}");
+            assert!(!iron_document::assets::valid_crop(crop), "{crop:?}");
         }
         // Invalid hash or dimensions.
         set_image(&mut store, id, "not-a-hash", UVec2::new(40, 20), [0.0, 0.0, 1.0, 1.0]);
@@ -671,14 +665,9 @@ mod tests {
         assert_ne!(plane.image, image);
         assert_eq!(world.resource::<Assets<StandardMaterial>>().get(&plane.material).unwrap().alpha_mode, AlphaMode::Opaque);
 
-        // An invalid crop has no mesh and no box.
-        set(&mut store, id, "mesh.crop_right", Value::Number(0.0));
-        let e = run(&mut world, &store, BTreeSet::from([id]), BTreeSet::from([id]));
-        assert!(world.get::<Mesh3d>(e).is_none() && world.get::<Shape>(e).is_none() && world.get::<ImagePlane>(e).is_none());
-
-        // Fixing the crop restores using cached handles; switching to cube restores colour.
-        set(&mut store, id, "mesh.crop_right", Value::Number(1.0));
-        run(&mut world, &store, BTreeSet::from([id]), BTreeSet::from([id]));
+        // A rejected crop leaves the last valid mesh intact.
+        let invalid = Op::Set { id, path: "mesh.crop_right".parse().unwrap(), slot: Slot::Const(Value::Number(0.0)) };
+        assert!(store.apply(TransactionInput { label: "crop".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false, ops: vec![invalid] }).is_err());
         assert!(world.get::<ImagePlane>(e).is_some());
         set(&mut store, id, "mesh.asset", Value::Str("cube".into()));
         let e = run(&mut world, &store, BTreeSet::from([id]), BTreeSet::from([id]));

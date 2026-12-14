@@ -89,11 +89,6 @@ const readPlane = (host: PageHost, id: string) => host.eval(`
   return { left, top, right, bottom, png: encodeBase64(bytes) };
 `) as Promise<ImagePlaneState | null>;
 
-const cropPlane = (host: PageHost, id: string, crop: CropBounds) => host.eval(`
-  const {left,top,right,bottom} = ${JSON.stringify(crop)};
-  return await __iron.call('crop_image_plane', [${JSON.stringify(id)}, [left,top,right,bottom]]);
-`);
-
 async function captureCamera(host: PageHost, cameraId: string): Promise<PixelCounts> {
   await waitFrames(host, 6);
   const img = (await host.eval(`return await window.__iron.code.capture(${JSON.stringify(cameraId)})`)) as ModelImage;
@@ -218,9 +213,16 @@ try {
   console.log("PASS: crop corner drag cancels, commits once, undoes and redoes");
 
   // 4. Crop to the right (blue) half; verify pixels update while original PNG stays intact.
-  await cropPlane(host, planeId, RIGHT_HALF);
+  const beforeConflict = await protocolState(host);
+  await drag();
+  const edit = await runSdk(host, `const tx = await iron.tx(); tx.set("${planeId}", {"mesh.crop_left":0.5}); return await tx.commit("crop");`);
+  await host.page.mouse.up();
+  await waitFrames(host);
+  assert.equal((await protocolState(host)).version, beforeConflict.version + 1, "concurrent SDK write cancels handle commit");
+  assert.ok(edit.ok, JSON.stringify(edit));
   await waitFor(host, async () => (await readPlane(host, planeId))?.left === 0.5, 'crop applied');
   const cropped = assertCrop(await readPlane(host, planeId), RIGHT_HALF, "after crop");
+  console.log("PASS: concurrent SDK crop cancels the pointer edit");
   assert.equal(cropped.png, originalPng, "crop mutated original png");
   const croppedCapture = await captureCamera(host, setup.cameraId);
   assertRightHalfPixels(croppedCapture, "cropped capture");
@@ -266,7 +268,8 @@ try {
   assertRightHalfPixels(reloadedCapture, "reloaded capture");
 
   // 8. Reset crop back to full bounds; verify original uncropped two-color image renders again.
-  await cropPlane(host, planeId, FULL_CROP);
+  const reply = await host.eval(`return await __iron.call("author", ["reset_crop", JSON.stringify({node:"${planeId}"})]);`) as any;
+  assert.ok(reply.ok, JSON.stringify(reply));
   const reset = assertCrop(await readPlane(host, planeId), FULL_CROP, "after reset");
   assert.equal(reset.png, originalPng, "reset mutated original png");
   const resetCapture = await captureCamera(host, setup.cameraId);

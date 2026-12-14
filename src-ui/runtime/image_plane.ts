@@ -5,8 +5,7 @@ import { decodeImagePlaneBytes, encodeBase64 } from './image_decode';
 import type { ScopeState } from './scopes';
 import { MemoryScopeStorage, newScopeId, assertAssetHash } from './scope_storage';
 
-export type ImageCrop = { left: number; top: number; right: number; bottom: number };
-export type ImageAssetCommand = Extract<DocumentCommand, { op: 'image_asset' | 'image_assets' | 'import_image_plane' | 'crop_image_plane' }>;
+export type ImageAssetCommand = Extract<DocumentCommand, { op: 'image_asset' | 'image_assets' | 'import_image_plane' }>;
 
 export interface ImageAssetScopes {
   state(): ScopeState;
@@ -156,18 +155,6 @@ export class ImageAssetLoader {
     return result.id;
   }
 
-  /** Update a mesh image plane's normalized crop leaves through `crop_image_plane`. */
-  async cropPlane(node: string, crop: ImageCrop): Promise<void> {
-    const { left, top, right, bottom } = crop;
-    const reply = await this.host.command<{ ok?: boolean; error?: string }>({
-      op: 'crop_image_plane',
-      node,
-      bounds: [left, top, right, bottom],
-    });
-    if (reply && reply.ok === false) {
-      throw new Error(reply.error ?? 'Could not crop image.');
-    }
-  }
 }
 
 async function defaultLoader(): Promise<ImageAssetLoader> {
@@ -177,9 +164,4 @@ async function defaultLoader(): Promise<ImageAssetLoader> {
 
 export async function importImagePlane(composition: string, file: File, loader?: ImageAssetLoader): Promise<string> {
   return (loader ?? await defaultLoader()).importPlane(composition, file);
-}
-
-
-export async function cropImagePlane(node: string, crop: ImageCrop, loader?: ImageAssetLoader): Promise<void> {
-  return (loader ?? await defaultLoader()).cropPlane(node, crop);
 }

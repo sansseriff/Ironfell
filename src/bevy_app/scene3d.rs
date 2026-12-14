@@ -549,14 +549,16 @@ pub(crate) struct PointerToCamera(pub kurbo::Affine);
 
 /// Window px → this camera's own target px: through the embed's mapping, or
 /// offset by the panel rectangle's corner.
+pub(crate) fn window_to_camera(rect: Option<&ScreenRect>, pointer: Option<&PointerToCamera>) -> kurbo::Affine {
+    pointer.map_or_else(|| {
+        let pos = rect.map_or(Vec2::ZERO, |s| s.pos.as_vec2());
+        kurbo::Affine::translate((-(pos.x as f64), -(pos.y as f64)))
+    }, |p| p.0)
+}
+
 pub(crate) fn to_camera_px(screen: Vec2, rect: Option<&ScreenRect>, pointer: Option<&PointerToCamera>) -> Vec2 {
-    match pointer {
-        Some(p) => {
-            let q = p.0 * kurbo::Point::new(screen.x as f64, screen.y as f64);
-            Vec2::new(q.x as f32, q.y as f32)
-        }
-        None => screen - rect.map_or(Vec2::ZERO, |s| s.pos.as_vec2()),
-    }
+    let q = window_to_camera(rect, pointer) * kurbo::Point::new(screen.x as f64, screen.y as f64);
+    Vec2::new(q.x as f32, q.y as f32)
 }
 
 /// Keep each texture-backed camera's target, viewport and composite equal to

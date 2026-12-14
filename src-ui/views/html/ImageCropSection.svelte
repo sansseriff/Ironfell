@@ -1,7 +1,6 @@
 <script lang="ts">
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { controllerManager } from "../../controller-manager.svelte";
-  import { cropImagePlane } from "../../runtime/image_plane";
   import Button from "../../lib/ui/Button.svelte";
   import Section from "../../lib/ui/Section.svelte";
 
@@ -24,7 +23,10 @@
     const id = node;
     error = "";
     try {
-      await cropImagePlane(id, { left: 0, top: 0, right: 1, bottom: 1 });
+      const result = await doc.command<{ ok: boolean; error?: string }>({
+        op: "author", verb: "reset_crop", args: JSON.stringify({ node: id }),
+      });
+      if (!result.ok) throw new Error(result.error ?? "Could not reset crop");
     } catch (e) {
       if (id === node) error = String(e);
     }

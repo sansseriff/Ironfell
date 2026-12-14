@@ -1062,6 +1062,24 @@ pub fn document_author(app: &mut WorkerApp, verb: String, args: String) -> Strin
                 let shown = if iron_document::expand::main_definition(doc, parent).is_some() { iron_document::NodeId::expanded(parent, e) } else { None };
                 ("add empty".into(), vec![iron_document::Op::Create { id: e, ty: iron_document::TypeId::lookup("empty").expect("registered"), parent: Some(parent), order, facets: vec![t.wrap(), name.wrap()] }], Some(shown.unwrap_or(e)))
             }
+            "reset_crop" => {
+                let node = id("node")?;
+                if store.0.resolved(node, "mesh.asset".parse().unwrap()).and_then(|v| v.as_str().map(|s| s == "image")) != Some(true) {
+                    return Err("Select an image".into());
+                }
+                let defaults = iron_document::FacetKind::Mesh.default_facet();
+                let mut ops = Vec::new();
+                for path in iron_document::assets::CROP {
+                    let slot = defaults.get(path.field).expect("declared crop field");
+                    match doc.leaf(node, path) {
+                        Some(current) if current == slot => continue,
+                        Some(iron_document::Slot::Const(_)) => ops.push(iron_document::Op::Set { id: node, path, slot: slot.clone() }),
+                        _ => return Err("Cannot reset computed crop bounds".into()),
+                    }
+                }
+                if ops.is_empty() { return Ok(serde_json::json!({"ok": true})); }
+                ("reset crop".into(), ops, None)
+            }
             "new_composition" => {
                 // A root composition (ECM §5), made from the "+" menu's New
                 // composition: a name no other composition has, 2D or 3D, and
@@ -1671,54 +1689,12 @@ pub fn import_image_plane(app: &mut WorkerApp, composition: String, name: String
              "mesh.look": "unlit",
              "mesh.image": hash,
              "mesh.image_width": size.x,
-             "mesh.image_height": size.y,
-             "mesh.crop_left": 0.0,
-             "mesh.crop_top": 0.0,
-             "mesh.crop_right": 1.0,
-             "mesh.crop_bottom": 1.0
+             "mesh.image_height": size.y
          }}
     ])).map_err(|error| error.message())?;
     let id = plan.aliases["$image"];
     let version = apply_ops(&mut doc.0, "Import image", "human", plan.ops)?;
     Ok(serde_json::json!({"ok":true, "id":id.to_string(), "version":version}).to_string())
-}
-
-pub fn crop_image_plane(app: &mut WorkerApp, node: String, bounds: Vec<f64>) -> Result<String, String> {
-    use iron_document::{Op, Slot, Value};
-    let bounds: [f64; 4] = bounds.try_into().map_err(|_| "Expected four crop bounds")?;
-    if !crate::document_bridge::ImagePlaneSpec::valid_crop(bounds) {
-        return Err("Crop must have positive area inside the image".into());
-    }
-    let mut doc = image_store(app)?;
-    let id = node.parse::<iron_document::NodeId>().map_err(|_| "Invalid image id")?;
-    let tree = iron_document::Tree::authored_only(doc.0.authored());
-    if !matches!(tree.leaf(id, "mesh.asset".parse().unwrap()), Some(Slot::Const(asset)) if asset.as_str() == Some("image")) {
-        return Err("Select an imported image".into());
-    }
-    let has_image = matches!(
-        tree.leaf(id, "mesh.image".parse().unwrap()),
-        Some(Slot::Const(value)) if value.as_str().is_some_and(iron_document::assets::is_valid_hash)
-    );
-    if !has_image {
-        return Err("Missing image source".into());
-    }
-    let paths = ["mesh.crop_left", "mesh.crop_top", "mesh.crop_right", "mesh.crop_bottom"];
-    let mut ops = Vec::with_capacity(4);
-    for (leaf, value) in paths.into_iter().zip(bounds) {
-        let path = leaf.parse().unwrap();
-        let Some(Slot::Const(current)) = tree.leaf(id, path) else {
-            return Err("Cannot crop computed crop bounds".into());
-        };
-        let next = Value::Number(value);
-        if *current != next {
-            ops.push(Op::Set { id, path, slot: Slot::Const(next) });
-        }
-    }
-    if ops.is_empty() {
-        return Ok(serde_json::json!({"ok": true}).to_string());
-    }
-    let version = apply_ops(&mut doc.0, "Crop image", "human", ops)?;
-    Ok(serde_json::json!({"ok": true, "version": version}).to_string())
 }
 
 #[cfg(test)]
@@ -1813,7 +1789,7 @@ mod image_asset_tests {
     }
 
     #[test]
-    fn crop_image_plane_writes_only_changed_crop_leaves_and_validates() {
+    fn reset_crop_writes_one_rectangle_and_preserves_bindings() {
         let (mut app, comp) = app_with_3d_comp();
         let (hash, b64) = make_png(40, 20, [0, 128, 255, 255]);
         image_asset(&mut app, hash.clone(), b64).unwrap();
@@ -1823,28 +1799,29 @@ mod image_asset_tests {
 
         // No-op crop leaves version unchanged.
         let v_before = app.world().resource::<crate::document_bridge::DocumentStore>().0.authored().version().0;
-        let noop: Json = serde_json::from_str(&crop_image_plane(&mut app, id_str.clone(), vec![0.0, 0.0, 1.0, 1.0]).unwrap()).unwrap();
-        assert_eq!(noop, json!({"ok": true}));
+        let reset = |app: &mut WorkerApp| serde_json::from_str::<Json>(&document_author(app, "reset_crop".into(), json!({"node":id_str}).to_string())).unwrap();
+        assert_eq!(reset(&mut app), json!({"ok":true}));
         assert_eq!(app.world().resource::<crate::document_bridge::DocumentStore>().0.authored().version().0, v_before);
-
-        // Cropping left + bottom writes only those two leaves.
-        let cropped: Json = serde_json::from_str(&crop_image_plane(&mut app, id_str.clone(), vec![0.25, 0.0, 1.0, 0.5]).unwrap()).unwrap();
-        assert_eq!(cropped["ok"], json!(true));
+        let changes = [("mesh.crop_left", 0.25), ("mesh.crop_bottom", 0.5)].map(|(path, v)| Op::Set {
+            id, path: path.parse().unwrap(), slot: Slot::Const(Value::Number(v)),
+        });
+        apply_ops(&mut app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>().0, "crop", "human", changes.to_vec()).unwrap();
+        assert_eq!(reset(&mut app)["ok"], true);
         let store = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
         let last_tx = store.history().log().last().unwrap();
-        assert_eq!(last_tx.ops.len(), 2);
-        assert_eq!(store.resolved(id, "mesh.crop_left".parse().unwrap()), Some(Value::Number(0.25)));
+        assert_eq!(last_tx.ops.len(), 4);
+        assert_eq!(store.resolved(id, "mesh.crop_left".parse().unwrap()), Some(Value::Number(0.0)));
         assert_eq!(store.resolved(id, "mesh.crop_top".parse().unwrap()), Some(Value::Number(0.0)));
         assert_eq!(store.resolved(id, "mesh.crop_right".parse().unwrap()), Some(Value::Number(1.0)));
-        assert_eq!(store.resolved(id, "mesh.crop_bottom".parse().unwrap()), Some(Value::Number(0.5)));
-        assert_eq!(crate::document_bridge::image_half_size(store, id), Some(Vec3::new(0.75, 0.25, 0.0)));
+        assert_eq!(store.resolved(id, "mesh.crop_bottom".parse().unwrap()), Some(Value::Number(1.0)));
+        assert_eq!(crate::document_bridge::image_half_size(store, id), Some(Vec3::new(1.0, 0.5, 0.0)));
 
-        // Bound crop leaf cannot be overwritten by `crop_image_plane`.
+        // Bound crop leaf cannot be overwritten by reset.
         app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>().0.apply(TransactionInput {
             label: "bind".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false,
             ops: vec![Op::Set { id, path: "mesh.crop_left".parse().unwrap(), slot: Slot::bound(iron_document::expr::Expr::parse("0.1").unwrap()) }],
         }).unwrap();
-        assert!(crop_image_plane(&mut app, id_str, vec![0.2, 0.0, 1.0, 1.0]).is_err());
+        assert_eq!(reset(&mut app)["ok"], false);
     }
 
     #[test]
@@ -1916,7 +1893,8 @@ mod image_asset_tests {
 
         // Cropping updates the plane's mesh and box on sync.
         let first_mesh = worker.world().get::<Mesh3d>(entity).unwrap().0.clone();
-        crop_image_plane(&mut worker, id.to_string(), vec![0.5, 0.0, 1.0, 1.0]).unwrap();
+        apply_ops(&mut worker.world_mut().resource_mut::<crate::document_bridge::DocumentStore>().0, "crop", "human",
+            vec![Op::Set { id, path: "mesh.crop_left".parse().unwrap(), slot: Slot::Const(Value::Number(0.5)) }]).unwrap();
         worker.world_mut().run_system(sync).unwrap();
         assert_ne!(worker.world().get::<Mesh3d>(entity).unwrap().0, first_mesh);
         let crate::bevy_app::scene3d::Shape::Box(bounds, _) = worker.world().get::<crate::bevy_app::scene3d::Shape>(entity).unwrap().clone();

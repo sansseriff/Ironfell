@@ -328,3 +328,36 @@ fn a_remote_delete_of_a_formula_input_leaves_later_redo_usable() {
     assert_eq!((get(&room.a, r, "transform2d.x"), get(&room.a, r, "transform2d.y")), (0.0, 1.0));
     assert!(!room.a.history().can_redo());
 }
+
+#[test]
+fn concurrent_crop_edges_validate_together_and_rebase_as_one_rectangle() {
+    let mut a = Store::new();
+    let plan = edit::plan_intents(&a, &serde_json::json!([
+        {"op":"create","type":"composition","id":"$c","props":{"name":"photo","dims":"3d"}},
+        {"op":"create","type":"mesh","in":"$c","id":"$m","props":{"name":"plane","mesh.asset":"image"}}
+    ])).unwrap();
+    let id = plan.aliases["$m"];
+    a.apply(tx("setup", plan.ops)).unwrap();
+    let mut b = Store::load(&a.save()).unwrap();
+    b.set_client(2);
+    let left = |x| set(id, "mesh.crop_left", x);
+    let right = |x| set(id, "mesh.crop_right", x);
+    a.apply(tx("narrow", vec![right(0.3)])).unwrap();
+    b.apply(tx("other edge", vec![left(0.6)])).unwrap();
+    let before = a.save();
+    assert!(a.apply(tx("crossed", vec![left(0.6)])).is_err());
+    assert_eq!(a.save(), before);
+    // The first op crosses the old right edge but the final crop is valid.
+    a.apply(tx("translate", vec![left(0.4), right(0.9)])).unwrap();
+    a.replay_remote(&last(&b), &[]).unwrap();
+    assert_eq!(get(&a, id, "mesh.crop_left"), 0.6);
+    assert_eq!(get(&a, id, "mesh.crop_right"), 1.0);
+    assert!(a.undo(0).is_none(), "undo must not restore a crossed rectangle");
+
+    a.begin_gesture(&[id]);
+    a.preview_target(id, path("mesh.crop_left"), Value::Number(0.7)).unwrap();
+    a.apply(tx("concurrent edit", vec![right(0.65)])).unwrap();
+    assert!(a.active_gesture().is_none());
+    assert_eq!(get(&a, id, "mesh.crop_left"), 0.6);
+    assert_eq!(get(&a, id, "mesh.crop_right"), 0.65);
+}

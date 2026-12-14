@@ -6620,6 +6620,7 @@ impl StoreCore {
                 shared = machine::shared_edit(Tree::of(&self.docs), &pin, &input.ops);
                 input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
             }
+            assets::complete_crop_writes(Tree::of(&self.docs), &mut input.ops);
         }
         // What `attachment::validate` compares against: the points attached
         // before.

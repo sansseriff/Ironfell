@@ -78,7 +78,6 @@ export type DocumentCommand =
   | { op: 'image_asset'; hash: string; png: string }
   | { op: 'image_assets'; snapshot: string | null }
   | { op: 'import_image_plane'; composition: string; name: string; hash: string }
-  | { op: 'crop_image_plane'; node: string; bounds: (number)[] }
   | { op: 'import_svg'; text: string }
   | { op: 'import_svg_flat'; text: string }
   | { op: 'focus'; node: string }
@@ -198,7 +197,6 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'image_asset': return { fn: command.op, args: [command.hash, command.png] };
     case 'image_assets': return { fn: command.op, args: [command.snapshot] };
     case 'import_image_plane': return { fn: command.op, args: [command.composition, command.name, command.hash] };
-    case 'crop_image_plane': return { fn: command.op, args: [command.node, command.bounds] };
     case 'import_svg': return { fn: command.op, args: [command.text] };
     case 'import_svg_flat': return { fn: command.op, args: [command.text] };
     case 'focus': return { fn: command.op, args: [command.node] };

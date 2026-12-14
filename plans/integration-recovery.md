@@ -39,7 +39,7 @@ enough to review and revert separately.
 - Exit when a fresh browser opens each published fixture with all required
   assets, retries are safe and failed opens leave no orphan replicas.
 
-## 3. Geometry and manipulation — active
+## 3. Geometry and manipulation — complete
 
 - Share evaluated geometry across materialization, bounds, visibility,
   pointer picking and SDK rays. Keep CPU geometry available after GPU extraction.
@@ -48,7 +48,7 @@ enough to review and revert separately.
 - Exit when pointer and SDK hits agree after extraction and real handle
   drags at 1× and 2× pass cancel, undo, redo and concurrent edit checks.
 
-## 4. Execution and readiness
+## 4. Execution and readiness — active
 
 - Derive affected models from committed leaves, including downstream readers
   of placed controls. Surface traversal limits and timeouts explicitly.
@@ -167,5 +167,13 @@ passed 854, native engine 68 and frontend 276.
   clicks a rendered pixel, compares the selected identity to the SDK ray,
   cancels a real corner drag, repeats it and verifies one commit, undo and
   redo. Visibility and the standard WebGL2 editor smoke passed.
-- Still open: integrate crop with Manip, consolidate projection and reset,
-  and verify atomic crop validity under simultaneous edits.
+- Crop now uses Manip and shares grip selection, projection and plane
+  intersection with ordinary editing. Reset uses authored facet defaults.
+  Each authored crop carries all four slots through history and replay,
+  so concurrent edits cannot combine different rectangles. Final constant
+  bounds are validated after the transaction. Formula-driven edges still
+  require evaluation-time checks.
+- The 1× and 2× browser runs also passed with a simultaneous SDK crop
+  during a pointer drag. The SDK edit survived release with one version
+  increment. Separate document tests cover peer replay and rollback.
+  The WebGL2 editor smoke, 279 frontend tests and document/sync suites passed.

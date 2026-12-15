@@ -139,6 +139,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `bun run native:build`, cold native Bevy/Tauri graph (`dev-opt`) | ~6 min (6m 04s in a fresh worktree, 2026-10-27) |
 | `bun run native:build`, warm, after workspace test changes | ~21 s |
 | `bun run native:build`, warm, after native Rust / plugin-selection changes | ~20–45 s |
+| ⏱ `bun run native:build`, warm, after a `src-native` source or `test/*.js` change (agent host, 2026-12-14) | ~2–2.3 min (2m 20s) |
 | ⏱ `bun run native:build`, after shared engine + native IPC changes | ~2 min (1m 59s, 2026-11-04) |
 | native Rust bin tests, warm (2 mailbox + 5 frame-budget checks) | ~3 s |
 | ⏱ native Rust bin tests, cold test/build feature graph | ~2 min (2m 00s for native connection test, 2026-11-04) |
@@ -439,7 +440,33 @@ in `code-bench/`. `images.py` needs Pillow.
 Round 1 was regenerated through steps 3–6 from its original runs. The rebuilt pairs
 and key matched the ones the judges saw exactly.
 
-## Local agent runtime bootstrap
+## Native agents: the agent host (NA-1, plans/specs/native-agents.md)
+
+The native app starts `src-agent/` itself (`src-native/src/agent_host.rs`): the
+bundled `iron-agent-host` beside the executable, `IRON_AGENT_HOST_BIN`, or in a
+checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
+(`agent-host/threads/*.json`). In the native app the Model view is the agent panel.
+
+- **Build the sidecar:** `bun run agent:build` (~0.2 s) writes
+  `src-native/binaries/iron-agent-host-aarch64-apple-darwin` (gitignored, ~72 MB);
+  `native:build` runs it.
+- **Dev page:** `IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun run agent:dev` prints
+  `IRON_AGENT_HOST_READY {"port":4319}`, then the Claude Code path; open the Vite page
+  with `&agents` to show the agent panel there (it pairs over `POST /pair`).
+- **Live test (paid, Haiku, ~3–30 s):**
+  `IRON_LIVE_AGENT=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun test tests/agent-host.live.test.ts`
+  → `2 pass`: a supervised Write waits for an approval and lands after it; Stop
+  interrupts a running `sleep 60`. Without `IRON_LIVE_AGENT` both skip.
+- **Packaged native self-test (paid, one short turn, ~25 s after `native:build`):**
+  `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
+  → one `IRON_NATIVE_TEST` line with 5 passing checks (host started, editor loads, Model
+  view is the agent panel, panel connects, Claude replies `pong`) and empty `errors`; the
+  app closes itself and no `iron-agent-host` process is left. It reloads once with
+  `&layout=default`. If a check fails, the report adds `sections`, `rail`, `url` and
+  `connection`; the host's saved threads (`~/Library/Application Support/org.ironfell.native-probe/agent-host/threads/`)
+  show whether Claude answered regardless of the UI.
+
+## Local agent runtime bootstrap (old bridge; NA-5 deletes it)
 
 Native with the second Claude profile: `bun run native:agent` (warm native
 build/run, then stays open). Expected banner includes `Native agent bridge ready`,

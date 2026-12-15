@@ -160,7 +160,8 @@ Thin wrappers over what exists; no new floor functions.
 
 Each item deletes what it replaces. Budgets are net lines.
 
-- **NA-1 Sidecar skeleton and Claude.** `iron-agent-host` with WS protocol, the event
+- **NA-1 Sidecar skeleton and Claude.** *Done 2026-12-14* (see "NA-1 evidence" below).
+  Scope: `iron-agent-host` with WS protocol, the event
   model, and the Claude driver (streaming input, interrupt, resume, `canUseTool` →
   approval and question cards). Tauri spawns it. Chat panel renders items and cards.
   *Exit:* native app, Claude Code edits a file in a test folder after an in-app approval,
@@ -171,7 +172,12 @@ Each item deletes what it replaces. Budgets are net lines.
   `iron_capture` returns pixels. Budget +1,200.
 - **NA-3 Codex driver.** app-server thread/turn, approvals, `mcp_servers.iron`
   overrides, `additionalContext` instructions. *Exit:* same as NA-2 with Codex. Budget +900.
-- **NA-4 Setup and providers settings.** Probe, version manifest, auth status and
+- **NA-4 Setup and providers settings.** First, a **welcome on first launch** (asked
+  2026-12-14): one page with two choices side by side, *Start creating* (set up AI
+  later) and *Integrate your agents*. The second walks through adding a provider
+  (Claude Code, Codex or Antigravity) with T3's wizard flow below; the first goes
+  straight to the editor, and the agent panel offers the same setup later. Then:
+  probe, version manifest, auth status and
   sign-in, model lists, vendor install; Svelte wizard and status cards, styled per
   AGENTS.md. *Exit:* a machine without `codex` installs and signs it in from Iron.
   Budget +1,800.
@@ -217,3 +223,44 @@ Side research: [`../notes/t3-provider-traps.md`](../notes/t3-provider-traps.md) 
 trap catalogue mined from T3's adapters, fix history and replay fixtures) and
 [`../notes/bun-compute.md`](../notes/bun-compute.md) (whether native code models
 should run in Bun; a side plan, not scheduled).
+
+## NA-1 evidence (2026-12-14)
+
+**Built.**
+- `src-agent/`: `main.ts`, `host.ts`, `claude.ts`, `instructions.ts`, `resolve.ts` (moved
+  from the bridge). Threads persist in the app data folder, `agent-host/threads/*.json`.
+- `src-ui/agent/`: `protocol.ts`, `client.svelte.ts`, `AgentPanel.svelte`,
+  `AgentItem.svelte`, `RequestCard.svelte`. On native the Model view is this panel;
+  `?agents` shows it on a dev page beside `bun run agent:dev`.
+- `src-native/src/agent_host.rs`: starts the sidecar with a fresh token, serves
+  `agent_host` to the main window only, and stops it on exit; the host also exits when
+  its stdin closes. `agent:build` compiles it (`bun build --compile`, ~72 MB) and the
+  bundle carries it as an `externalBin`. CSP allows `ws://127.0.0.1:*`.
+- Traps applied from [`../notes/t3-provider-traps.md`](../notes/t3-provider-traps.md):
+  TR-CL-4/5 (turn status from `is_error`/`terminal_reason`), TR-CL-38 (strip parent
+  Claude session variables), Stop gated on the turn starting, and every terminal path
+  settles open tools and requests.
+
+**Checks.**
+- `tests/agent-host.live.test.ts` (real Claude Code, Haiku): a supervised Write waits for
+  approval and lands; Stop interrupts a running `sleep 60`. 2 pass.
+- The compiled binary detected Claude Code 2.1.347, replied, and saved the thread.
+- Chrome (`&agents`): AskUserQuestion rendered as a card, the answer reached Claude,
+  and it replied "You chose Blue."; no page errors. The default smoke passed.
+- Packaged app (`IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1`,
+  `src-native/test/agent-host.js`): host started, panel connected, Claude replied;
+  5 checks, 3 runs out of 3.
+
+**Found.**
+- The native UI build had been broken since `8b5e3907`: `document_agent.ts` pulled the
+  browser engine into the native bundle. Native builds now alias it to
+  `document_agent_native.ts`, which refuses clearly. So **background documents do not run
+  natively yet**: `runInDocument` needs the wasm engine, which native builds exclude.
+  NA-2 must give the native engine a second, detached document (or a native
+  `runInDocument`) before `iron_run({document})` works there.
+- Open: in the packaged demo layout the Lesson tab sometimes comes back in front of the
+  Model view during a turn, unmounting the panel (the turn itself completes). The self-test
+  brings the Model tab forward again; the cause is not yet found.
+
+**Next unmet check:** NA-2, Claude in the native app builds a composition through
+`iron_run`, the person undoes it in one step, and `iron_capture` returns pixels.

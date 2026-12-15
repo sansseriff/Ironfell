@@ -46,3 +46,4 @@ dist-ssr
 
 /dist-native
 /src-native/gen/
+src-native/binaries/

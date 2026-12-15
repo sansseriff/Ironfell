@@ -2,7 +2,7 @@ import { validImages } from '../../src-ui/model/images';
 import { createServer, type IncomingMessage } from 'node:http';
 import { timingSafeEqual, randomBytes } from 'node:crypto';
 import { codexRuntime, claudeRuntime, codexModels, claudeModels, claudeAuth, type ModelEntry, type ModelLister, type Runtime, type RuntimeSession } from './runtimes';
-import { resolveClaude, resolveCodex } from './resolve';
+import { resolveClaude, resolveCodex } from '../../src-agent/resolve';
 import { agentLog, agentLogDir, type AgentLog } from './log';
 import { fileURLToPath } from 'node:url';
 import type { CompletionRequest } from '../../src-ui/model/runtime-options';

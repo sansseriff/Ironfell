@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { createAgentBridge } from './agent-bridge/server';
 import { agentLog, agentLogDir } from './agent-bridge/log';
 import { claudeRuntime, claudeModels, codexRuntime, codexModels } from './agent-bridge/runtimes';
-import { resolveClaude, resolveCodex } from './agent-bridge/resolve';
+import { resolveClaude, resolveCodex } from '../src-agent/resolve';
 
 export function nativeAgentEnvironment(base: NodeJS.ProcessEnv = process.env, home = homedir()): NodeJS.ProcessEnv & { CLAUDE_CONFIG_DIR: string; IRON_CLAUDE_AUTH: 'subscription' } {
   return { ...base, CLAUDE_CONFIG_DIR: resolve(base.IRON_CLAUDE_CONFIG_DIR ?? join(home, '.claude_2nd')), IRON_CLAUDE_AUTH: 'subscription' };

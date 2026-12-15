@@ -1,5 +1,6 @@
 //! Tauri owns the window/event loop; the shared Iron engine owns all product state.
 mod agent;
+mod agent_host;
 mod bridge;
 mod display_link;
 mod frame_budget;
@@ -448,6 +449,7 @@ fn main() {
             close_session,
             send_batch,
             agent::agent_connection,
+            agent_host::agent_host,
             native_test
         ])
         .on_page_load(|webview, payload| {
@@ -458,7 +460,9 @@ fn main() {
                 if film && !payload.url().query_pairs().any(|(k,v)| k == "latencyFilm" && v == "1") {
                     return;
                 }
-                let script = if std::env::var_os("IRON_NATIVE_AGENT_TEST").is_some() {
+                let script = if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {
+                    include_str!("../test/agent-host.js")
+                } else if std::env::var_os("IRON_NATIVE_AGENT_TEST").is_some() {
                     println!("IRON_NATIVE_AGENT_PHASE page-loaded");
                     include_str!("../test/agent.js")
                 } else if film {
@@ -474,6 +478,8 @@ fn main() {
             }
         })
         .setup(move |app| {
+            let data = app.path().app_data_dir()?.join("agent-host");
+            app.manage(agent_host::AgentHost::start(data));
             let native = app
                 .get_webview_window("main")
                 .ok_or("missing native window")?;
@@ -543,7 +549,7 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("native host construction failed");
-    app.run_return(move |_, event| match event {
+    app.run_return(move |handle, event| match event {
         RunEvent::MainEventsCleared if expose_diagnostic => {
             let window = HOST.with(|slot| slot.borrow().as_ref().map(|h| h.native.clone()));
             if let Some(window) = window {
@@ -608,6 +614,11 @@ fn main() {
                 host.shutdown();
             }
         }),
+        RunEvent::Exit => {
+            if let Some(agents) = handle.try_state::<Arc<agent_host::AgentHost>>() {
+                agents.stop();
+            }
+        }
         _ => {}
     });
 }

@@ -5,9 +5,9 @@ import { createServer } from 'vite';
 import { createAgentBridge } from './agent-bridge/server';
 import { agentLog, agentLogDir } from './agent-bridge/log';
 import { codexRuntime, claudeRuntime, codexModels, claudeModels, claudeAuth, type Runtime } from './agent-bridge/runtimes';
-import { resolveClaude, resolveCodex } from './agent-bridge/resolve';
+import { resolveClaude, resolveCodex } from '../src-agent/resolve';
 
-export { resolveCodex, resolveClaude } from './agent-bridge/resolve';
+export { resolveCodex, resolveClaude } from '../src-agent/resolve';
 
 // vite.config.ts serves the app cross-origin isolated, which the worker
 // frame hold needs (plans/rendering/worker-frame-hold.md §5), unless IRON_COI=0.

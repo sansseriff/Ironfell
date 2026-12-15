@@ -7,22 +7,25 @@
     "dev": "vite --host 0.0.0.0",
     "dev:agent": "bun scripts/dev-agent.ts",
     "dev:agent:demo": "bun scripts/dev-agent.ts --demo",
-    "native:run": "bun run native:ui && MACOSX_DEPLOYMENT_TARGET=14.0 cargo run -p iron-native --bin iron-native --profile dev-opt --target aarch64-apple-darwin",
+    "native:run": "bun run native:ui && bun run agent:build && MACOSX_DEPLOYMENT_TARGET=14.0 cargo run -p iron-native --bin iron-native --profile dev-opt --target aarch64-apple-darwin",
     "native:agent": "bun scripts/native-agent.ts",
-    "native:build": "bun run native:ui && cd src-native && bunx --bun @tauri-apps/cli@2 build --debug --target aarch64-apple-darwin --bundles app --no-sign -- --profile dev-opt --bin iron-native",
+    "native:build": "bun run native:ui && bun run agent:build && cd src-native && bunx --bun @tauri-apps/cli@2 build --debug --target aarch64-apple-darwin --bundles app --no-sign -- --profile dev-opt --bin iron-native",
     "native:ui": "vite build --mode native",
     "wasm": ".claude/skills/run-iron/build.sh",
     "wasm:fast": "PROFILE=wasm-bench .claude/skills/run-iron/build.sh",
     "wasm:smallfast": "./build-wasm.sh webgpu && ./build-wasm.sh webgl2",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "python3 scripts/generate-ui-protocol.py --check && bun scripts/generate-sdk-discovery.ts --check && tsc -p tsconfig.protocol.json && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+    "check": "python3 scripts/generate-ui-protocol.py --check && bun scripts/generate-sdk-discovery.ts --check && tsc -p tsconfig.protocol.json && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json && tsc -p src-agent/tsconfig.json",
     "protocol": "python3 scripts/generate-ui-protocol.py && bun scripts/generate-sdk-discovery.ts",
-    "discovery": "bun scripts/generate-sdk-discovery.ts"
+    "discovery": "bun scripts/generate-sdk-discovery.ts",
+    "agent:dev": "bun src-agent/main.ts --dev",
+    "agent:build": "bun build --compile --minify src-agent/main.ts --outfile src-native/binaries/iron-agent-host-aarch64-apple-darwin"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "@tsconfig/svelte": "^5.0.4",
+    "@types/bun": "^1.4.5",
     "@types/node": "^26.6.5",
     "svelte": "^5.46.4",
     "svelte-check": "^4.1.4",
@@ -30,6 +33,7 @@
     "vite": "^6.2.0"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.347",
     "@anthropic-ai/sdk": "^0.127.0",
     "@lucide/svelte": "^1.57.0",
     "@mathjax/mathjax-fira-font": "4.1.3",

@@ -47,6 +47,31 @@
     }
   }
   const scheduleClip = () => { if (!clipFrame) clipFrame = requestAnimationFrame(clipTabs); };
+
+  // A sash drag must not select text. WebKit (the native app) starts a text
+  // selection from the sash's mousedown and extends it over both panes as the
+  // pointer moves; dockview guards its tab drags against this but not its
+  // sashes. So, until the button is released: no user-select on the page, and
+  // `selectstart` refused (user-select alone is not enough on WebKit).
+  function guardSashDrag(event: PointerEvent) {
+    if (event.button !== 0 || !(event.target as Element).closest?.(".dv-sash")) return;
+    const root = document.documentElement;
+    const before = root.style.getPropertyValue("-webkit-user-select");
+    root.style.setProperty("-webkit-user-select", "none");
+    root.style.setProperty("user-select", "none");
+    const refuse = (e: Event) => e.preventDefault();
+    const release = () => {
+      document.removeEventListener("selectstart", refuse, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
+      if (before) root.style.setProperty("-webkit-user-select", before);
+      else root.style.removeProperty("-webkit-user-select");
+      root.style.removeProperty("user-select");
+    };
+    document.addEventListener("selectstart", refuse, true);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+  }
   let clipObservers: { disconnect(): void }[] = [];
 
   onMount(() => {
@@ -54,6 +79,7 @@
     api.onDidLayoutChange(scheduleClip);
     api.onDidActivePanelChange(scheduleClip);
     el.addEventListener("scroll", scheduleClip, true);
+    el.addEventListener("pointerdown", guardSashDrag, true);
     const resize = new ResizeObserver(scheduleClip);
     resize.observe(el);
     // Only tab strips' own changes: not every edit inside an HTML view.

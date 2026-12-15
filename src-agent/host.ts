@@ -12,6 +12,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ServerWebSocket } from 'bun';
 import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type ProviderStatus, type Question, type RequestResponse, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
 import { claudeSession, type ProviderSession } from './claude';
+import { codexSession } from './codex';
 import { instructions } from './instructions';
 import { McpRegistry } from './mcp/registry';
 import { createMcpHandler } from './mcp/server';
@@ -42,6 +43,7 @@ export interface HostOptions {
   origins: string[];
   dataDir: string;
   claude: { executable: string | null; version?: string; env: Record<string, string | undefined> };
+  codex?: { executable: string | null; version?: string; env: Record<string, string | undefined> };
   port?: number;
   /** Dev only: `POST /pair` hands the token to a loopback dev page. */
   allowPairing?: boolean;
@@ -81,10 +83,16 @@ export async function startHost(options: HostOptions) {
   let boundPort = options.port ?? 0;
   const mcpRegistry = new McpRegistry(() => `http://127.0.0.1:${boundPort}/mcp`);
 
-  const providers = (): ProviderStatus[] => [{
-    id: 'claude', label: 'Claude Code', installed: !!options.claude.executable, version: options.claude.version,
-    path: options.claude.executable ?? undefined, error: options.claude.executable ? undefined : 'Claude Code was not found on this computer.',
-  }];
+  const providers = (): ProviderStatus[] => [
+    {
+      id: 'claude', label: 'Claude Code', installed: !!options.claude.executable, version: options.claude.version,
+      path: options.claude.executable ?? undefined, error: options.claude.executable ? undefined : 'Claude Code was not found on this computer.',
+    },
+    {
+      id: 'codex', label: 'Codex', installed: !!options.codex?.executable, version: options.codex?.version,
+      path: options.codex?.executable ?? undefined, error: options.codex?.executable ? undefined : 'Codex CLI was not found on this computer.',
+    },
+  ];
 
   const broadcast = (message: HostMessage) => {
     const text = JSON.stringify(message);
@@ -215,25 +223,36 @@ export async function startHost(options: HostOptions) {
 
   function session(thread: Thread): ProviderSession {
     if (thread.session) return thread.session;
-    if (!options.claude.executable) throw new Error('Claude Code is not installed.');
-    const mcp = options.disableMcp ? undefined : mcpRegistry.issue({ threadId: thread.thread.id, provider: thread.thread.provider });
-    thread.mcpSessionId = mcp?.sessionId;
-    thread.session = claudeSession(thread.thread, {
-      item(item) { upsertItem(thread, item); },
-      delta(itemId, text) {
+    const sink = {
+      item(item: Item) { upsertItem(thread, item); },
+      delta(itemId: string, text: string) {
         const item = thread.items.find(existing => existing.id === itemId);
         if (item && (item.kind === 'assistant' || item.kind === 'reasoning')) item.text += text;
         broadcast({ type: 'delta', threadId: thread.thread.id, itemId, text });
       },
-      turn(turn) {
+      turn(turn: Turn) {
         const index = thread.turns.findIndex(existing => existing.id === turn.id);
         if (index >= 0) thread.turns[index] = turn; else thread.turns.push(turn);
         if (turn.status !== 'running') cancelThreadMcpQuestions(thread.thread.id, 'The turn ended.');
         broadcast({ type: 'turn', threadId: thread.thread.id, turn });
         save(thread);
       },
-      thread(change) { patch(thread, change); },
-    }, {
+      thread(change: Partial<ThreadInfo>) { patch(thread, change); },
+    };
+    const mcp = options.disableMcp ? undefined : mcpRegistry.issue({ threadId: thread.thread.id, provider: thread.thread.provider });
+    thread.mcpSessionId = mcp?.sessionId;
+    if (thread.thread.provider === 'codex') {
+      if (!options.codex?.executable) throw new Error('Codex CLI is not installed.');
+      thread.session = codexSession(thread.thread, sink, {
+        executable: options.codex.executable,
+        env: options.codex.env,
+        instructions: instructions({ hasIronMcp: !!mcp }),
+        mcp,
+      });
+      return thread.session;
+    }
+    if (!options.claude.executable) throw new Error('Claude Code is not installed.');
+    thread.session = claudeSession(thread.thread, sink, {
       executable: options.claude.executable,
       env: options.claude.env,
       instructions: instructions({ hasIronMcp: !!mcp }),

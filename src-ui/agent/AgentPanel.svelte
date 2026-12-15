@@ -12,14 +12,19 @@
   import TextInput from '../lib/ui/TextInput.svelte';
   import AgentItem from './AgentItem.svelte';
   import { agentClient } from './client.svelte';
-  import { PERMISSION_MODES, type PermissionMode } from './protocol';
+  import { PERMISSION_MODES, type PermissionMode, type ProviderId } from './protocol';
   import { shouldSubmit } from '../chat/conversation';
 
   const agents = agentClient();
   const current = $derived(agents.current);
   const busy = $derived(agents.running());
   const connected = $derived(agents.connection.status === 'connected');
-  const claude = $derived(agents.providers.find(p => p.id === 'claude'));
+  let selectedProvider = $state<ProviderId>('claude');
+  const activeProviderId = $derived<ProviderId>(current?.thread.provider ?? selectedProvider);
+  const activeProvider = $derived(agents.providers.find(p => p.id === activeProviderId));
+  const providerItems = $derived(
+    agents.providers.map(p => ({ value: p.id, label: p.label, hint: p.installed ? (p.version ?? '') : 'Not installed' })),
+  );
   let draft = $state('');
   let editingFolder = $state(false);
   let folder = $state('');
@@ -29,28 +34,37 @@
   const mode = $derived<PermissionMode>(current?.thread.mode ?? 'full-access');
   const cwd = $derived(current?.thread.cwd ?? agents.home);
   const shortCwd = $derived(agents.home && cwd.startsWith(agents.home) ? `~${cwd.slice(agents.home.length)}` : cwd);
+  const providerLabel = $derived(activeProvider?.label ?? (activeProviderId === 'codex' ? 'Codex' : 'Claude Code'));
   const status = $derived.by(() => {
     const thread = current?.thread;
     if (!thread || !busy) return '';
-    if (thread.status === 'starting') return thread.phase === 'resume' ? 'Resuming Claude Code…' : 'Starting Claude Code…';
+    if (thread.status === 'starting') return thread.phase === 'resume' ? `Resuming ${providerLabel}…` : `Starting ${providerLabel}…`;
     return 'Working…';
   });
 
   function send() {
     const text = draft.trim();
-    if (!text || busy || !connected || !claude?.installed) return;
-    agents.send(text);
+    if (!text || busy || !connected || !activeProvider?.installed) return;
+    agents.send(text, activeProviderId);
     draft = '';
   }
+  function setProvider(next: ProviderId) {
+    selectedProvider = next;
+    if (!current || current.turns.length > 0) agents.create(next);
+    else {
+      agents.remove(current.thread.id);
+      agents.create(next);
+    }
+  }
   function setMode(next: PermissionMode) {
-    if (!current) agents.create();
+    if (!current) agents.create(activeProviderId);
     agents.configure({ mode: next });
   }
   function saveFolder() {
     editingFolder = false;
     const next = folder.trim();
     if (!next || next === cwd) return;
-    if (!current) agents.create();
+    if (!current) agents.create(activeProviderId);
     agents.configure({ cwd: next });
   }
 
@@ -71,16 +85,16 @@
     {:else}<span class="title">New chat</span>{/if}
     <span class="spacer"></span>
     {#if current}<IconButton icon={Trash} label="Delete this chat" disabled={busy} onclick={() => agents.remove(agents.currentId)} />{/if}
-    <IconButton icon={Plus} label="New chat" disabled={!connected} onclick={() => agents.create()} />
+    <IconButton icon={Plus} label="New chat" disabled={!connected} onclick={() => agents.create(activeProviderId)} />
   </header>
 
   <div class="transcript" bind:this={scroller}>
     {#if agents.connection.status !== 'connected'}
       <p class="empty">{agents.connection.status === 'connecting' ? 'Connecting to the agent host…' : agents.connection.reason}</p>
-    {:else if claude && !claude.installed}
-      <p class="empty">{claude.error} Install it from claude.ai/download, then restart Iron.</p>
+    {:else if activeProvider && !activeProvider.installed}
+      <p class="empty">{activeProvider.error}</p>
     {:else if !current?.items.length}
-      <p class="empty">Claude Code {claude?.version ?? ''} works in {shortCwd} with your own login and tools.</p>
+      <p class="empty">{providerLabel} {activeProvider?.version ?? ''} works in {shortCwd} with your own login and tools.</p>
     {/if}
     {#if current}
       <div class="column">
@@ -99,9 +113,12 @@
   <form class="composer" onsubmit={(event) => { event.preventDefault(); send(); }}>
     <div class="surface">
       {#if agents.lastError}<p class="notice" role="alert">{agents.lastError}</p>{/if}
-      <TextInput multiline rows={2} aria-label="Message the agent" placeholder="Ask Claude Code to do something…" bind:value={draft}
+      <TextInput multiline rows={2} aria-label="Message the agent" placeholder={`Ask ${providerLabel} to do something…`} bind:value={draft}
         onkeydown={(event: KeyboardEvent) => { if (shouldSubmit(event)) { event.preventDefault(); send(); } }} />
       <div class="footer">
+        {#if providerItems.length > 1}
+          <Select variant="quiet" label="Provider" value={activeProviderId} items={providerItems} onChange={setProvider} disabled={!connected || busy} />
+        {/if}
         <Select variant="quiet" label="Permission mode" value={mode} items={PERMISSION_MODES} onChange={setMode} disabled={!connected} />
         {#if editingFolder}
           <TextInput class="folder-input" aria-label="Working folder" bind:value={folder} autofocus
@@ -113,7 +130,7 @@
         {#if busy}
           <IconButton icon={Square} large class="round stop" type="button" onclick={() => agents.interrupt()} label="Stop the agent" />
         {:else}
-          <IconButton icon={ArrowUp} size={16} large class="round send" type="submit" disabled={!draft.trim() || !connected || !claude?.installed} label="Send message" title="Send · Enter (Shift+Enter for a new line)" />
+          <IconButton icon={ArrowUp} size={16} large class="round send" type="submit" disabled={!draft.trim() || !connected || !activeProvider?.installed} label="Send message" title="Send · Enter (Shift+Enter for a new line)" />
         {/if}
       </div>
     </div>

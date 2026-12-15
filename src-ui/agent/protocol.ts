@@ -6,7 +6,7 @@
  * appends streamed text to an item the panel already has.
  */
 
-export type ProviderId = 'claude';
+export type ProviderId = 'claude' | 'codex';
 
 /** The provider's own permission modes, never emulated (§4). */
 export type PermissionMode = 'full-access' | 'auto-edit' | 'supervised';

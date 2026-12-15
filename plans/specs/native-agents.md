@@ -170,7 +170,7 @@ Each item deletes what it replaces. Budgets are net lines.
   table above, webview tool relay, instruction append. *Exit:* Claude in the native app
   builds a small composition with `iron_run`, the person undoes it in one step, and
   `iron_capture` returns pixels. Budget +1,200.
-- **NA-3 Codex driver.** app-server thread/turn, approvals, `mcp_servers.iron`
+- **NA-3 Codex driver.** *Harness done 2026-12-15; live Codex inference pending quota reset* (see "NA-3 evidence" below). app-server thread/turn, approvals, `mcp_servers.iron`
   overrides, `additionalContext` instructions. *Exit:* same as NA-2 with Codex. Budget +900.
 - **NA-4 Setup and providers settings.** First, a **welcome on first launch** (asked
   2026-12-14): one page with two choices side by side, *Start creating* (set up AI
@@ -281,4 +281,21 @@ should run in Bun; a side plan, not scheduled).
 - Cause of NA-1's "Lesson tab jumps in front of Model view" identified: `src-ui/views/workspace.ts` inserts the first narrative asynchronously at `index: 0` with `inactive: false`.
 - Native background documents (`runInDocument` for an offscreen scope) remain stubbed in `document_agent_native.ts`; `iron_run({document})` routes to the open document when `document` matches or is omitted, and uses `runInDocument` in browser mode.
 
-**Next unmet check:** NA-3, Codex driver (`codex app-server`) builds a composition through `iron_run`, the person undoes it in one step, and `iron_capture` returns pixels.
+## NA-3 evidence (2026-12-15)
+
+**Built.**
+- `src-agent/codex.ts`: `CodexAppServerClient` + `codexSession` driving `codex app-server --listen stdio:// -c thread_unload_delay_secs=0` with chunked UTF-8 line framing (128 MiB cap, stray non-JSON line tolerance, stderr error extraction, exit-code race, RPC timeouts, SIGTERM→SIGKILL), `initialize` (`experimentalApi: true`, `optOutNotificationMethods: ['turn/diff/updated']`), `thread/start` and `thread/resume` (`excludeTurns: true`, per-thread `mcp_servers.iron` overrides with 65 min timeout and 10 s startup grace), `turn/start` (`additionalContext.iron`, lone-surrogate sanitization, granular full-access policy), approvals (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `mcpServer/elicitation/request`, per-thread session allowances), `item/tool/requestUserInput`, `serverRequest/resolved`, `willRetry` tolerance, quota classification (`usage_limit`), and `turn/interrupt` + background terminal cleanup.
+- Wired `codex` into `protocol.ts`, `host.ts`, `main.ts` (`resolveCodex`), `client.svelte.ts`, and `AgentPanel.svelte` (provider picker in composer footer).
+- Updated Tauri in `Cargo.lock` to the latest 2.x release (`tauri 2.13.1`, `tauri-build 2.8.1`, `tauri-runtime-wry 2.14.0`, `wry 0.58.2`, `tao 0.38.0`).
+
+**Checks.**
+- `tests/agent-codex.test.ts` (4 pass, 21 assertions):
+  - Full mock `codex app-server` end-to-end against the real `iron` HTTP `/mcp` server and WebSocket relay (`iron_run` + `iron_capture`, lone surrogate stripping, `additionalContext`, stray stdout warning line, `willRetry`, supervised approval with `allow-session` memory, `requestUserInput`, `usageLimitExceeded` classification + open tool settlement, and mid-turn `interrupt`).
+  - Real installed `codex-cli 0.178.0-alpha.5` `app-server` zero-quota handshake (`initialize`, `initialized`, `account/read`, `model/list`).
+- `cargo check -p iron-native --bin iron-native --profile dev-opt --target aarch64-apple-darwin` passed against Tauri 2.13.1.
+- `bun run check`, `bun run agent:build`, and full JS suite (`bun test tests/`) passed.
+
+**Pending.**
+- Live Codex inference exit check (`iron_run` + `iron_capture` + undo with real Codex) is deferred because the machine's Codex account is currently out of usage.
+
+**Next unmet check:** NA-4, welcome on first launch + provider setup wizard, probes, auth, model lists and vendor install.

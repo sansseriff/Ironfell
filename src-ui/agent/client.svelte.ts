@@ -6,7 +6,7 @@
  * host started by `bun run agent:dev`.
  */
 import { isNativeHost } from '../runtime/native_host';
-import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type PermissionMode, type ProviderStatus, type RequestResponse, type ThreadSnapshot } from './protocol';
+import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type PermissionMode, type ProviderId, type ProviderStatus, type RequestResponse, type ThreadSnapshot } from './protocol';
 
 const DEV_HOST = 'http://127.0.0.1:4319';
 const LAST_THREAD = 'iron.agent.thread';
@@ -131,17 +131,19 @@ export class AgentClient {
     try { localStorage.setItem(LAST_THREAD, id); } catch { /* storage may be blocked */ }
   }
 
-  /** A new thread with the last one's folder and mode (full access first). */
-  create(): string {
+  /** A new thread with the chosen (or last) provider, folder and mode (full access first). */
+  create(provider?: ProviderId): string {
     const id = crypto.randomUUID();
     const prior = this.current?.thread;
-    this.post({ type: 'create', thread: { id, provider: 'claude', cwd: prior?.cwd ?? this.home, mode: prior?.mode ?? 'full-access', model: prior?.model } });
+    const chosen: ProviderId = provider ?? prior?.provider ?? this.providers.find(p => p.installed)?.id ?? 'claude';
+    const model = prior && prior.provider === chosen ? prior.model : undefined;
+    this.post({ type: 'create', thread: { id, provider: chosen, cwd: prior?.cwd ?? this.home, mode: prior?.mode ?? 'full-access', model } });
     this.open(id);
     return id;
   }
 
-  send(text: string) {
-    const id = this.current ? this.currentId : this.create();
+  send(text: string, provider?: ProviderId) {
+    const id = this.current ? this.currentId : this.create(provider);
     this.post({ type: 'send', threadId: id, text });
   }
 

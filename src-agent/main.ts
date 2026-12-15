@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startHost } from './host';
-import { resolveClaude } from './resolve';
+import { resolveClaude, resolveCodex } from './resolve';
 
 const dev = process.argv.includes('--dev');
 const token = process.env.IRON_AGENT_HOST_TOKEN ?? (dev ? randomBytes(24).toString('hex') : '');
@@ -28,7 +28,8 @@ async function version(executable: string): Promise<string | undefined> {
     const timer = setTimeout(() => child.kill(), 5000);
     const text = await new Response(child.stdout).text();
     clearTimeout(timer);
-    return text.trim().split(/\s+/)[0] || undefined;
+    const match = text.match(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/);
+    return match?.[0] ?? text.trim().split(/\s+/)[0] ?? undefined;
   } catch { return undefined; }
 }
 
@@ -39,17 +40,25 @@ for (const name of ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_MESSAGI
 // Iron's Claude may use its own profile (as `bun run native:agent` did).
 if (process.env.IRON_CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = resolve(process.env.IRON_CLAUDE_CONFIG_DIR);
 
-const claudePath = await resolveClaude().catch(() => null);
+const [claudePath, codexPath] = await Promise.all([
+  resolveClaude().catch(() => null),
+  resolveCodex().catch(() => null),
+]);
+const [claudeVersion, codexVersion] = await Promise.all([
+  claudePath ? version(claudePath) : Promise.resolve(undefined),
+  codexPath ? version(codexPath) : Promise.resolve(undefined),
+]);
 const host = await startHost({
   token,
   origins: process.env.IRON_AGENT_ORIGINS?.split(',') ?? (dev ? [...native, ...devPages] : native),
   dataDir: process.env.IRON_AGENT_DATA_DIR ?? join(homedir(), '.iron', 'agent-host'),
-  claude: { executable: claudePath, version: claudePath ? await version(claudePath) : undefined, env },
+  claude: { executable: claudePath, version: claudeVersion, env },
+  codex: { executable: codexPath, version: codexVersion, env },
   port: dev ? Number(process.env.IRON_AGENT_HOST_PORT ?? 4319) : 0,
   allowPairing: dev,
 });
 console.log(`IRON_AGENT_HOST_READY ${JSON.stringify({ port: host.port })}`);
-if (dev) console.log(`Iron agent host (dev): ws://127.0.0.1:${host.port}/ws\nClaude Code: ${claudePath ?? 'not found'}\nLoopback dev pages pair automatically.`);
+if (dev) console.log(`Iron agent host (dev): ws://127.0.0.1:${host.port}/ws\nClaude Code: ${claudePath ?? 'not found'}\nCodex: ${codexPath ?? 'not found'}\nLoopback dev pages pair automatically.`);
 
 const stop = () => { host.stop(); process.exit(0); };
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, stop);

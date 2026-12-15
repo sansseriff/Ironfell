@@ -492,6 +492,11 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
 - **Another platform's top row in a browser:** `?chrome=windows` (or `linux`, `mac`) draws
   that platform's corners: Windows/Linux get Iron's window buttons top right
   (`WindowControls.svelte`); the window calls do nothing outside Tauri.
+- **Native window resize (free, ~12 s):** `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_RESIZE_TEST=1 <binary> | python3 .claude/skills/run-iron/resize-count.py`
+  sweeps the window through 90 sizes, one a frame (~1.5 s), and prints what the engine got
+  between the sweep marks. Expect `viewPositions` ≈ 2 × steps (both canvas views every
+  frame; 176 on 2026-12-15, was 32 under the web's 100 ms throttle) and `surfaceResizes`
+  ≈ 80. The host prints `IRON_PANEL_VIEWPORT` only under this test.
 - **Native workspace self-test (free, ~30 s):** `IRON_NATIVE_SELF_TEST=1` and the same
   binary → 23 passing checks (2 of 3 runs on 2026-12-15; the third stopped at "idle
   submits no GPU frames", 37 frames drawn in 1.35 s, probably the real cursor moving over

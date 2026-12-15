@@ -37,11 +37,19 @@ impl NativeSurface {
         // for each surface, including the temporary adapter-selection surface.
         let metal = objc2_quartz_core::CAMetalLayer::new();
         metal.setContentsScale(native_window.backingScaleFactor());
+        // While the window is being resized, the view takes its new size
+        // before the next frame is drawn at that size. Keep the last frame
+        // pinned at the top left meanwhile, as the page's own layout is,
+        // instead of stretching it to the new size.
+        metal.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityTopLeft });
         view.setLayer(Some(&metal));
         view.setWantsLayer(true);
         // Hidden until a page's engine session has drawn (Host::tick): pages
         // without a session (the scopes page) must never show a stale frame.
         view.setAlphaValue(0.0);
+        // Resize with the window at once, as the webview does, rather than
+        // on the next frame's `sync`.
+        view.setAutoresizingMask(webview.autoresizingMask());
         parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(&webview));
         let mut raw = RawHandleWrapper::new(&WindowWrapper::new(window.clone()))?;
         // The parent view retains this child for the Tauri window's lifetime;

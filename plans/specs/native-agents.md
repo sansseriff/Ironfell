@@ -460,6 +460,16 @@ All seven items are built. Not yet verified or decided:
    background is a drag surface. Forcing light or dark in Settings sets the window's
    appearance too (`theme.svelte.ts`, `setTheme`); "system" follows macOS, through
    `prefers-color-scheme`, which the web view takes from the window's appearance.
+11. ~~The canvas lagging the HTML while the window is resized~~ **Fixed 2026-12-15** (the
+   user: "jerky", worse than the web). `panel_manager.ts` throttled window resizes to one
+   per 100 ms, and suppressed the views' own updates meanwhile: right for the web, where a
+   resize reconfigures the worker's canvas, but on native the host resizes its surface
+   every frame by itself, so the canvas views were drawn at stale places for most of a
+   drag. Native now re-measures once per animation frame, identical rects are not resent,
+   the surface view autoresizes with the window at once, and its layer keeps the last
+   frame pinned top left (`kCAGravityTopLeft`) until the next is drawn at the new size,
+   instead of stretching it. Resize sweep (90 sizes, 1.5 s): view positions received 32 →
+   176 (both views every frame); captures mid-sweep show canvas and HTML aligned.
 
 ## Live harness checks (2026-12-15)
 

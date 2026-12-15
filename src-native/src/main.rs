@@ -230,6 +230,10 @@ impl Host {
             let Some(request) = self.deferred_release.take().or_else(|| self.bridge.pop()) else {
                 break;
             };
+            // The resize self-test counts how often view positions arrive.
+            if matches!(request, Request::SetPanelViewport { .. }) && std::env::var_os("IRON_NATIVE_RESIZE_TEST").is_some() {
+                println!("IRON_PANEL_VIEWPORT");
+            }
             // Native motion and HTML button ownership arrive independently. Let
             // tools preview the final held pose before committing a release. A
             // short gesture can otherwise collapse to a click between ticks.
@@ -471,6 +475,12 @@ fn native_test(
         "resize" => window
             .set_size(tauri::PhysicalSize::new(1800, 1200))
             .map_err(|e| e.to_string())?,
+        // `{w, h}` in logical px: a resize test sweeps the window through sizes.
+        "size" => {
+            let size = report.as_ref().ok_or("size needs {w, h}")?;
+            let (w, h) = (size["w"].as_f64().ok_or("w")?, size["h"].as_f64().ok_or("h")?);
+            window.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?
+        }
         "minimize" => window.minimize().map_err(|e| e.to_string())?,
         "restore" => {
             window.unminimize().map_err(|e| e.to_string())?;
@@ -518,6 +528,8 @@ fn main() {
                     include_str!("../test/surface.js")
                 } else if std::env::var_os("IRON_NATIVE_CHROME_TEST").is_some() {
                     include_str!("../test/chrome.js")
+                } else if std::env::var_os("IRON_NATIVE_RESIZE_TEST").is_some() {
+                    include_str!("../test/resize.js")
                 } else if film {
                     include_str!("../test/film.js")
                 } else if std::env::var_os("IRON_NATIVE_CURSOR_TEST").is_some() {

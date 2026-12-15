@@ -39,6 +39,9 @@ impl NativeSurface {
         metal.setContentsScale(native_window.backingScaleFactor());
         view.setLayer(Some(&metal));
         view.setWantsLayer(true);
+        // Hidden until a page's engine session has drawn (Host::tick): pages
+        // without a session (the scopes page) must never show a stale frame.
+        view.setAlphaValue(0.0);
         parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(&webview));
         let mut raw = RawHandleWrapper::new(&WindowWrapper::new(window.clone()))?;
         // The parent view retains this child for the Tauri window's lifetime;
@@ -61,6 +64,19 @@ impl NativeSurface {
     }
     pub fn view(&self) -> &NSView {
         &self.view
+    }
+    /// Show or hide the GPU view. The engine renders on demand and an idle
+    /// frame keeps the last picture, so hiding is the only way to take a
+    /// session's frame off screen. By alpha, not `setHidden`: the display link
+    /// that drives every frame belongs to this view and stops firing while the
+    /// view is hidden, so a hidden surface could never draw the frame that
+    /// shows it again.
+    pub fn set_shown(&self, shown: bool) {
+        let alpha = if shown { 1.0 } else { 0.0 };
+        if self.view.alphaValue() != alpha {
+            self.view.setAlphaValue(alpha);
+            println!("IRON_SURFACE_SHOWN {shown}");
+        }
     }
     /// Diagnostic only: keep the native surface and its parent unchanged.
     pub fn probe_webview(&self, mode: &str) -> serde_json::Value {

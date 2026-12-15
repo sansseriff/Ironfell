@@ -9,6 +9,12 @@ use bevy::window::CursorMoved;
 
 /// A replacement host session keeps authored state but loses its old viewports
 /// and input ownership. Cancellation still runs through the ordinary tool system.
+/// The views the host session has open (a native host shows its surface
+/// once the page's views have drawn).
+pub fn panel_count(app: &WorkerApp) -> usize {
+    app.world().get_resource::<Panels>().map_or(0, |panels| panels.iter().count())
+}
+
 pub fn reset_host_session(app: &mut WorkerApp) {
     if let Some(mut changes) = app.world_mut().get_resource_mut::<crate::document_bridge::ui::UiChanges>() { changes.reset_reader(); }
     if let Some(mut interests) = app.world_mut().get_resource_mut::<crate::document_bridge::ui::UiInterests>() { *interests = Default::default(); }

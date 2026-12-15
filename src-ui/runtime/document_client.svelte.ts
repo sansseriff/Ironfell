@@ -441,7 +441,7 @@ export class DocumentClient {
     const planned = await api.plan(xml);
     if (!planned.ok) return { ok: false, failure: planned.failure ?? 'edit plan failed', errors: planned.errors ?? [] };
     const { ops, expect_version, aliases, summary } = planned.plan;
-    const tx = { actor: 'agent', label: label ?? summary[0] ?? 'edit', ops };
+    const tx = { actor: 'model', ts: Date.now(), label: label ?? summary[0] ?? 'edit', ops };
     const applied = await api.apply(tx, expect_version);
     if (!applied.ok) return { ok: false, failure: applied.errors?.map(e => e.message).join('; ') || 'edit rejected', errors: applied.errors ?? [] };
     return { ok: true, version: applied.version, aliases, summary, solver: applied.solver };

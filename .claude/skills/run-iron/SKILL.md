@@ -466,6 +466,15 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   `IRON_LIVE_AGENT=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun test tests/agent-host.live.test.ts`
   → `2 pass`: a supervised Write waits for an approval and lands after it; Stop
   interrupts a running `sleep 60`. Without `IRON_LIVE_AGENT` both skip.
+- **Native surface lifetime (free, ~15 s after `native:build` or `native:dmg`):**
+  `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_SURFACE_TEST=1 "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
+  → `IRON_SURFACE_SHOWN true`, `IRON_SURFACE_SHOWN false`, then one `IRON_NATIVE_TEST`
+  line with 6 passing checks: the scopes page has no surface session and is opaque, the
+  app (an unsaved `?demo`) shows the surface after it draws and is transparent over it,
+  and back on the scopes page the surface is gone and the page opaque again.
+- **Native workspace self-test (free, ~30 s):** `IRON_NATIVE_SELF_TEST=1` and the same
+  binary → 11 checks; 10 pass as of 2026-12-15, keyboard undo fails (native spec, Still
+  open 9).
 - **Packaged native self-test (paid, one short turn, ~15–25 s after `native:build`):**
   `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
   → one `IRON_NATIVE_TEST` line with 9 passing checks (host started, editor loads, Model

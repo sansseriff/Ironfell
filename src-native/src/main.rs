@@ -26,6 +26,9 @@ struct Host {
     frames: u64,
     rendered_frames: u64,
     session_opened: bool,
+    /// Frames the current session has rendered with its views open, until
+    /// the surface is shown (`SURFACE_SHOW_FRAMES`); None once it is shown.
+    surface_pending: Option<u32>,
     trace: Option<simulation_probe::Trace>,
     surface: native_surface::NativeSurface,
     input: Option<native_input::NativeInput>,
@@ -112,6 +115,7 @@ impl Host {
             frames: 0,
             rendered_frames: 0,
             session_opened: false,
+            surface_pending: None,
             trace,
             surface,
             input,
@@ -129,7 +133,24 @@ impl Host {
             ironfell::engine_api::reset_host_session(&mut self.app);
             self.deferred_release = None;
             self.session_opened = true;
+            // Every session starts hidden: the surface still holds the last
+            // session's picture until this one's views have drawn.
+            self.surface.set_shown(false);
+            self.surface_pending = Some(0);
         }
+    }
+    /// The page that held the session is gone (the webview is loading another
+    /// page, or the page closed its session). The engine outlives pages, so
+    /// take its views and its picture off screen and stop the frame loop,
+    /// instead of leaving the document showing, and animating, under a page
+    /// that cannot see it. The next session's `prepare_session` starts over.
+    fn end_session(&mut self) {
+        ironfell::engine_api::reset_host_session(&mut self.app);
+        self.deferred_release = None;
+        self.session_opened = false;
+        self.surface_pending = None;
+        self.surface.set_shown(false);
+        self.driver.pause();
     }
     fn wake(&mut self) {
         self.prepare_session();
@@ -296,6 +317,19 @@ impl Host {
         }
         if self.app.rendered_last_frame() {
             self.rendered_frames += 1;
+            // Rendering is pipelined: the first frame submitted with the
+            // page's views may not be on screen yet, so show after the second.
+            if let Some(drawn) = self.surface_pending
+                && ironfell::engine_api::panel_count(&self.app) > 0
+            {
+                if drawn + 1 >= SURFACE_SHOW_FRAMES {
+                    self.surface_pending = None;
+                    self.surface.set_shown(true);
+                    self.bridge.send(json!({"ty":"surfaceShown"}));
+                } else {
+                    self.surface_pending = Some(drawn + 1);
+                }
+            }
         }
         if opened {
             let version = self
@@ -363,11 +397,22 @@ impl Host {
         self.pacing.save();
     }
 }
+/// Frames a new session renders with its views before its surface is shown.
+const SURFACE_SHOW_FRAMES: u32 = 2;
 pub(crate) fn tick(timing: pacing::DisplayTiming) {
     HOST.with(|host| {
         if let Some(host) = host.borrow_mut().as_mut() {
             host.tick(timing);
         }
+    });
+}
+fn end_session(app: &tauri::AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        HOST.with(|host| {
+            if let Some(host) = host.borrow_mut().as_mut() {
+                host.end_session();
+            }
+        })
     });
 }
 fn wake(app: &tauri::AppHandle) {
@@ -390,8 +435,10 @@ fn open_session(
     generation
 }
 #[tauri::command]
-fn close_session(bridge: tauri::State<'_, Arc<Bridge>>, generation: u32) {
-    bridge.close(generation);
+fn close_session(app: tauri::AppHandle, bridge: tauri::State<'_, Arc<Bridge>>, generation: u32) {
+    if bridge.close(generation) {
+        end_session(&app);
+    }
 }
 #[tauri::command]
 fn send_batch(
@@ -452,6 +499,12 @@ fn main() {
             native_test
         ])
         .on_page_load(|webview, payload| {
+            // A page load ends the old page's session, whatever it did
+            // before going (a reload, back to the scopes page, a crash).
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                webview.state::<Arc<Bridge>>().end();
+                end_session(webview.app_handle());
+            }
             if std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
                 && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
             {
@@ -461,6 +514,8 @@ fn main() {
                 }
                 let script = if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {
                     include_str!("../test/agent-host.js")
+                } else if std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_some() {
+                    include_str!("../test/surface.js")
                 } else if film {
                     include_str!("../test/film.js")
                 } else if std::env::var_os("IRON_NATIVE_CURSOR_TEST").is_some() {
@@ -499,6 +554,7 @@ fn main() {
                 && std::env::var_os("IRON_NATIVE_AGENT_TOKEN").is_none()
                 && std::env::var_os("IRON_NATIVE_FILM").is_none()
                 && std::env::var_os("IRON_NATIVE_LATENCY").is_none()
+                && std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_none()
             {
                 let mut url = native.url()?;
                 url.query_pairs_mut().append_pair("demo", "");

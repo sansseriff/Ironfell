@@ -417,13 +417,28 @@ All seven items are built. Not yet verified or decided:
    behind. The native self-test also waits for `__documentOpened`.
 5. ~~Antigravity full access~~ **Decided 2026-12-15:** the exception in §4. Iron answers
    ACP permissions by mode.
+6. **A real registry install** of a third-party agent (for example Gemini CLI) has not been
+   run; the installer is verified against the loopback fixture only.
 7. **Codex trusts some of the person's own MCP servers.** In supervised mode Codex wrote a
    file through the ChatGPT app's bundled `node_repl` server without asking. That is
    Codex's trust decision for a server in `~/.codex/config.toml`, and Iron does not
    override the person's config, so supervised Codex asks before shell commands and edits
    but not before tools Codex already trusts.
-6. **A real registry install** of a third-party agent (for example Gemini CLI) has not been
-   run; the installer is verified against the loopback fixture only.
+8. ~~The engine's last frame showing through the scopes page~~ **Fixed 2026-12-15.** The
+   native engine and its surface outlive page loads, and every native page was
+   transparent, so going back to the scopes page (a reload) showed the scope's last frame.
+   Now the surface is shown only while a page holds an engine session that has drawn
+   (two rendered frames with its views); a page load, or `close_session`, ends the
+   session, removes its views, hides the surface by alpha (the display link is the
+   view's and stops while it is hidden) and pauses the frame loop. Pages are opaque on
+   native unless the host's `surfaceShown` marks them `data-surface` (app.css), so a page
+   added later (accounts, projects) needs nothing. Self-test: `IRON_NATIVE_SURFACE_TEST`
+   (run-iron skill).
+9. **The native workspace self-test had been stale since 2026-11-16.** It stopped at its
+   third check (`next_ids` was removed), so nothing after it ran. With that fixed it found
+   that NA-5 broke `__iron.edit` (actor `agent`, no `ts`; fixed: `model`, `ts`). It now
+   passes 10 of 11; **keyboard undo** (Cmd+Z dispatched to the window after focusing the
+   canvas) does not remove the edit. Not investigated; unrelated to the surface change.
 
 ## Live harness checks (2026-12-15)
 

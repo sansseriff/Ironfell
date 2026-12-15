@@ -27,8 +27,8 @@
     check('real document loaded', baseline.length > 1000, baseline.length);
     for (const [name, args, expected] of [
       ['not_a_document_command', [], 'unknown document operation'],
-      ['next_ids', [], 'expected 1 arguments'],
-      ['next_ids', ['wrong type'], 'argument 0'],
+      ['netlists', [], 'expected 1 arguments'],
+      ['netlists', ['wrong type'], 'argument 0'],
     ]) {
       let error = '';
       try { await timed(__iron.rawDocumentCall(name, args)); } catch (e) { error = String(e); }

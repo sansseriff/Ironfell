@@ -1,5 +1,7 @@
 # Local agent runtimes: Codex and Claude
 
+> **Superseded 2026-12-14** by [`native-agents.md`](native-agents.md) (`NA-*`): native CLI agents with tools, an `iron` MCP server and in-app chat. NA-5 deletes this bridge.
+
 **Status:** Bootstrap implemented 2026-11-03/04 in the `agent-runtimes` worktree,
 initially based on `0d8e416`; current main (`fcba711`) integrated before merge
 validation. The main checkout's unrelated work was preserved. This is LLM agent integration, not the computational Model

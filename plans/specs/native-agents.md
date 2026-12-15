@@ -1,0 +1,200 @@
+# Native agents: CLI agents with full computer access, chat and control surface in Iron
+
+**Status:** drafted 2026-12-14 from a read of T3 Code (`pingdotgg/t3code` at `6592bfc5`,
+MIT, cloned at `~/Documents/PROGRAM_LOCAL/t3code`). Nothing built yet. Keys `NA-*`.
+Supersedes [`agent-runtimes.md`](agent-runtimes.md) and, once NA-5 lands, the markup
+agent described in [`agent-streaming.md`](agent-streaming.md) and `manifest.ts`.
+
+## 1. The flip
+
+**Today** Iron encloses the agent. The chat calls a model (browser Anthropic SDK, or the
+loopback `scripts/agent-bridge` running `claude -p --tools ''` / `codex app-server`),
+receives `<edit>`/`<look>` markup as plain text and applies it. The model has no tools,
+no shell, no files. The code-mode SDK (`iron.tx()`, `iron_run`, `iron_capture`) reaches a
+model only through the benchmark's stdio MCP server and a headless Chrome page.
+
+**Target** (T3's shape): the user picks Claude Code, Codex or an ACP agent (Antigravity,
+Gemini CLI, Kiro, …) in Iron's chat. Iron runs that CLI natively as a normal agent with
+its own login, its own tools and full access to the machine in the chosen permission
+mode. Iron gives it one more MCP server, `iron`, bound to the chat thread: the document
+SDK, captures, dialogs, cards. The chat UI, approvals and questions render in Iron.
+
+This is the bitter-lesson split applied to the harness: the agent owns its loop, shell,
+files and algorithms; Iron owns the boundary (identity, undo, ports, the document, what
+the person sees and approves).
+
+Web stays deprioritized (§7).
+
+## 2. How T3 does it (what we copy)
+
+Three pieces, all inside T3's server process (`apps/server`, Effect 4, ~400k lines):
+
+1. **Provider adapters** turn each CLI's native protocol into one event model.
+   - Claude Code: `@anthropic-ai/claude-agent-sdk` `query()` in streaming-input mode,
+     `pathToClaudeCodeExecutable` = the user's installed `claude`. `canUseTool` turns
+     permission prompts, `AskUserQuestion` and `ExitPlanMode` into cards.
+     (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`, 18k lines of edge cases.)
+   - Codex: `codex app-server` JSON-RPC over stdio: `thread/start`, `turn/start` with
+     approval and sandbox policy, server requests for approvals and `requestUserInput`.
+     (`CodexAdapter.ts`, 11k lines; generated protocol in `packages/effect-codex-app-server`.)
+   - Everyone else: ACP (`initialize`, `session/new`, `session/prompt`,
+     `session/request_permission`), with the ACP Registry
+     (`cdn.agentclientprotocol.com/registry/v1/latest/registry.json`) for discovery and
+     pinned installs. Antigravity is `agy acp`; Gemini CLI comes through the registry.
+2. **An MCP server for the app's own tools**, streamable HTTP on loopback at `/mcp`.
+   Each provider session gets a random bearer token whose SHA-256 maps to
+   `{thread, session, capabilities}`; handlers read the caller from the token, never
+   from arguments. `tools/list` is filtered per token, and every handler re-checks the
+   capability. Injection: Claude SDK `mcpServers: {type:"http", url, headers}` plus
+   `allowedTools: ["mcp__t3-code__*"]`; Codex `-c mcp_servers.t3-code={url,http_headers,tool_timeout_sec}`;
+   ACP `session/new.mcpServers`, through a tiny stdio→HTTP relay for agents without HTTP
+   MCP. (`apps/server/src/mcp/McpSessionRegistry.ts`, `McpHttpServer.ts:388-470`,
+   `AcpMcpStdioBridge.ts`.)
+   - Blocking user tools (`request_secret`, questions) write a pending card, keep the
+     HTTP call open until the card resolves, and cancel the card if the call drops.
+     Tool timeouts are ~65 min for this.
+   - Chat-rendered results (`html_render`) return `{attachmentId}` in structured output;
+     the UI reads it off the tool item.
+3. **Instructions** appended only when the server is attached: Claude
+   `systemPrompt: {type:"preset", preset:"claude_code", append}`; Codex `turn/start`
+   `additionalContext` entries (≤1,000 tokens each).
+   (`packages/provider-core/src/server/orchestrationInstructions.ts`.)
+
+**Setup flow** (the part to replicate nearly identically): detect the binary on PATH
+(including volta/mise shims) → read its version against a manifest of supported and
+broken ranges → passive auth probe (`claude auth status --json`, Codex
+`account/read`) → sign in when needed (`claude auth login`, Codex `account/login/start`,
+ACP auth methods), relaying URL or one-time code into a card → list models (Claude:
+`initializationResult()` from a never-yielding `query()`, no API call; Codex `model/list`;
+ACP lazily advertised options) → offer the vendor's own installer when missing. The UI is
+a wizard (`apps/web/src/components/settings/AddProviderInstanceDialog.tsx`: Provider →
+Identity → Config → Sign in) plus a status card per instance.
+
+## 3. What can be copied, and what can't
+
+T3's code is MIT, but **its name, logo and branding are not** (`TRADEMARK.md`). Copied
+files keep their MIT notice in a header and a `third-party-licenses/t3code.txt`; no T3
+naming in UI.
+
+Every T3 package is built on Effect 4 (a patched 4.2.0) and the orchestration-v2 event
+store. Adopting Effect to lift code verbatim would import a framework, a patch and a
+second architecture; the liftable packages are mostly generated protocol schemas that
+upstream SDKs already provide. So: **copy logic and wire formats, not the framework.**
+
+| T3 source | Lines | Iron use |
+|---|---|---|
+| `effect-acp`, `effect-codex-app-server` | 25k / 60k (mostly generated) | **Don't lift.** Use `@agentclientprotocol/sdk` and `codex app-server generate-ts` types |
+| `apps/server/src/mcp/McpSessionRegistry.ts` | 249 | Port: token issue/hash/idle-expiry/revoke, `Map` + `crypto` instead of Effect refs |
+| `apps/server/src/mcp/AcpMcpStdioBridge.ts` | 473 | Port as a ~100-line fetch relay (sidecar subcommand) |
+| `provider-core/src/server/mcpSession.ts` | 98 | Copy shapes (config, header names) |
+| `provider-core/src/server/orchestrationInstructions.ts`, `runtimeInstructions.ts` | 184 / 107 | Template for Iron's instructions; rewrite the text |
+| `provider-acp/src/server/clientPolicy.ts` | 369 | Port: runtime mode → allow/ask/deny with symlink-safe path containment |
+| `apps/server/src/provider/localBinaryProbe.ts`, `provider-core/src/server/snapshotProbe.ts` | 162 / 347 | Port: PATH + shim resolution, fingerprint, passive probe under deadline |
+| `apps/server/src/provider/ClaudeAuth.ts`, `CodexCliAuth.ts` | 327 / 227 | Port: auth status and sign-in flows |
+| `packages/shared/src/vendorCliInstall.ts` | 81 | Copy: vendor install scripts |
+| `apps/server/src/provider/model-manifest.json` | 1,000 | Copy the `compatibility` + model structure; trim to our three drivers |
+| `provider-acp-registry/.../AcpRegistrySupport.ts` | 2,431 | Port the registry schema and npx/uvx/binary + sha256 install, later (NA-7) |
+| Claude/Codex/ACP adapters | 18k / 11k / 14.5k | **Don't copy.** Read as the catalogue of traps (§6) |
+| `AddProviderInstanceDialog.tsx`, `ProviderInstanceCard.tsx` | 825 / 1,612 | Re-implement the same flow in Svelte with Bits UI |
+| orchestration-v2, SQLite, checkpoints | 116k | **Skip.** Transcripts in Iron's scope storage; providers resume natively |
+
+## 4. Architecture
+
+```
+Svelte chat (webview)  ──WS, loopback, token──▶  iron-agent-host (Bun sidecar, Tauri externalBin)
+   ▲  renders events, cards                          ├─ providers/claude.ts  (claude-agent-sdk → user's `claude`)
+   │  answers approvals/questions                    ├─ providers/codex.ts   (`codex app-server`, JSON-RPC)
+   │  runs SDK calls (code-tools) ◀── tool relay ──  ├─ providers/acp.ts     (`@agentclientprotocol/sdk`)
+   ▼                                                 ├─ setup/  probe, auth, install, manifest
+Iron engine (native, in-process)                     └─ mcp/   streamable HTTP /mcp, per-thread tokens
+```
+
+- **Sidecar, not Rust.** The CLIs' first-class integrations are TypeScript SDKs, and
+  `scripts/agent-bridge` already proves the loopback-plus-token shape. Ship it as
+  `bun build --compile` under `src-native` `externalBin`; Tauri starts it, passes port and
+  token to the main window only (as `agent.rs` does today), and kills it on exit.
+  `scripts/agent-bridge` is deleted, not kept alongside.
+- **Tool calls run in the webview.** The SDK (`src-ui/model/code-tools.ts`,
+  `makeCodeTools` over `DocumentClient`) already runs against the native engine through
+  `native_adapter.ts`. The sidecar's MCP handlers forward `{threadId, tool, args}` over
+  the WebSocket; the webview runs it on that thread's document and replies. One SDK
+  implementation, and every write stays a transaction through `iron_document` with undo
+  and provenance. If no window owns the thread, the tool fails with a clear message.
+- **One event model**, trimmed from T3's: session `{status, startupPhase}`; turn
+  `{id, status}`; items upserted by id (`user_message`, `assistant_message`, `reasoning`,
+  `command`, `file_change`, `tool_call`, `subagent`, `todo_list`, `plan`, `error`);
+  runtime requests `{id, kind, options (native ids), status}`; and `turn.terminal`
+  `{completed|interrupted|failed|usage_limit}` that settles every open item and request.
+- **Permission modes** are the provider's native ones only (T3's mapping:
+  supervised → Claude `default` / Codex `untrusted`; auto-edit → `acceptEdits` /
+  `on-request`+workspace-write; full access → `bypassPermissions` / `danger-full-access`).
+  Never emulate a mode by auto-answering.
+- **Working directory.** A thread's cwd is the document's project folder (a native
+  scope on disk) or a folder the person picks. Attachments go to an app-data folder,
+  never into the project.
+
+### The `iron` MCP tools (first cut)
+
+Thin wrappers over what exists; no new floor functions.
+
+| Tool | Backs onto |
+|---|---|
+| `iron_run(script)` | `code.run`: the TS SDK (`iron.*`, `iron.tx()` → `tx_apply`) |
+| `iron_capture(target?)` | `code.capture` → image content |
+| `iron_help(query?)` | `iron.help/describe/examples` from `discovery.generated.ts` |
+| `iron_undo()` | `agent_undo` |
+| `send_to_user(markdown)` | chat card |
+| `ask_user(questions)` | blocking card, T3's request-secret pattern |
+| `show_html(html)` | chat iframe from structured `{attachmentId}` |
+
+## 5. Work order
+
+Each item deletes what it replaces. Budgets are net lines.
+
+- **NA-1 Sidecar skeleton and Claude.** `iron-agent-host` with WS protocol, the event
+  model, and the Claude driver (streaming input, interrupt, resume, `canUseTool` →
+  approval and question cards). Tauri spawns it. Chat panel renders items and cards.
+  *Exit:* native app, Claude Code edits a file in a test folder after an in-app approval,
+  and Stop works mid-turn. Budget +2,000.
+- **NA-2 `iron` MCP server.** Per-thread tokens (port of `McpSessionRegistry`), the
+  table above, webview tool relay, instruction append. *Exit:* Claude in the native app
+  builds a small composition with `iron_run`, the person undoes it in one step, and
+  `iron_capture` returns pixels. Budget +1,200.
+- **NA-3 Codex driver.** app-server thread/turn, approvals, `mcp_servers.iron`
+  overrides, `additionalContext` instructions. *Exit:* same as NA-2 with Codex. Budget +900.
+- **NA-4 Setup and providers settings.** Probe, version manifest, auth status and
+  sign-in, model lists, vendor install; Svelte wizard and status cards, styled per
+  AGENTS.md. *Exit:* a machine without `codex` installs and signs it in from Iron.
+  Budget +1,800.
+- **NA-5 Delete the enclosed agent.** Remove markup `ask` (`model/agent.ts`,
+  `manifest.ts`, `edit.ts`, `merge.ts`, `transport.ts`, `runtime-options.ts`,
+  pairing files, `reply` parsing in Rust), the browser API-key path and
+  `scripts/agent-bridge`. The benchmark's MCP server shares the `iron` tool definitions.
+  Expected net negative.
+- **NA-6 ACP.** `agy acp` (Antigravity) first, then the registry list, stdio relay for
+  agents without HTTP MCP, `clientPolicy` port. Budget +1,200.
+- **NA-7 Registry installs and multiple instances** (two accounts on one driver).
+
+## 6. Traps T3 learned (from `docs/internals/03_providers.md` and the adapters)
+
+Honest capabilities (declare only what the provider enforces; every request declinable).
+Passive health probes (never start a session, MCP or login to check status). Wait for
+lazily advertised options; `"Default"` is not a model id. Gate Stop on the turn-started
+signal. Subagents and background work report after a turn ends: route by subagent and
+don't idle-kill. Settle everything on every terminal path. Classify quota errors as
+`usage_limit` with reset time. Canonicalize cwd (macOS `/tmp`). Claude `query()` boot can
+take a minute: time-box MCP registration. Codex hangs on a lone surrogate in prompt text.
+Update a CLI only through the installer that provably owns its path.
+
+## 7. Web (deferred)
+
+The browser has no local agent. Later: a cloud agent on API credits, talking to the same
+`iron` MCP surface over an authenticated tunnel, possibly working in a cloud VM. Nothing
+in NA-1–NA-7 blocks that: the tool surface and event model are transport-independent.
+
+## 8. Open decisions
+
+1. Sidecar runtime: Bun compiled binary (proposed) versus Node.
+2. Does a thread need a document open in a window, or should the sidecar run SDK calls
+   on a detached engine? Proposed: require a window (simpler; matches "chat in the app").
+3. Default permission mode for a new thread: supervised (proposed).

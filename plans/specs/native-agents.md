@@ -181,12 +181,12 @@ Each item deletes what it replaces. Budgets are net lines.
   sign-in, model lists, vendor install; Svelte wizard and status cards, styled per
   AGENTS.md. *Exit:* a machine without `codex` installs and signs it in from Iron.
   Budget +1,800.
-- **NA-5 Delete the enclosed agent.** Remove markup `ask` (`model/agent.ts`,
+- **NA-5 Delete the enclosed agent.** *Done 2026-12-15* (see "NA-5 evidence" below). Remove markup `ask` (`model/agent.ts`,
   `manifest.ts`, `edit.ts`, `merge.ts`, `transport.ts`, `runtime-options.ts`,
   pairing files, `reply` parsing in Rust), the browser API-key path and
   `scripts/agent-bridge`. The benchmark's MCP server shares the `iron` tool definitions.
   Expected net negative.
-- **NA-6 ACP.** `agy acp` (Antigravity) first, then the registry list, stdio relay for
+- **NA-6 ACP.** *Done 2026-12-15* (see "NA-6 evidence" below). `agy acp` (Antigravity) first, then the registry list, stdio relay for
   agents without HTTP MCP, `clientPolicy` port. Budget +1,200.
 - **NA-7 Registry installs and multiple instances** (two accounts on one driver).
 
@@ -318,7 +318,7 @@ should run in Bun; a side plan, not scheduled).
 - Full JS suite (`bun test tests/`): 352 pass, 0 fail. `bun run check`: 0 errors. Default `smoke.txt`: 6 assertions passed, no page errors.
 - Packaged native app rebuilt cleanly on Tauri 2.13.1 (`bun run native:build`, `wry 0.58.2`, `tao 0.38.0`). Startup, `on_page_load` reload, `agent_host` IPC, and `editor-loaded` passed; full display-ticked self-test awaits an awake display (`CVDisplayLink unavailable (no active display)` while the Mac screen is asleep; the 9/9 NA-2 self-test passed immediately prior while the display was awake).
 
-**Next unmet check:** NA-6, ACP driver (`agy acp`), stdio→HTTP MCP relay, and `clientPolicy` (plus live Codex inference turn for NA-3 once Codex usage resets).
+**Next unmet check:** NA-7, ACP Registry installs (`npx`/`uvx`/binary + sha256) and multiple provider instances (plus live Codex inference turn for NA-3 once Codex usage resets).
 
 ## NA-5 evidence (2026-12-15)
 
@@ -336,3 +336,16 @@ should run in Bun; a side plan, not scheduled).
 - `cargo check -p iron-native --bin iron-native --profile dev-opt --target aarch64-apple-darwin`: passed.
 - `BACKENDS=webgl2 zsh .claude/skills/run-iron/build.sh` + `smoke.txt` on port 5185: 6/6 assertions passed, no page errors.
 - `bun run agent:build`: compiled `iron-agent-host-aarch64-apple-darwin`.
+
+## NA-6 evidence (2026-12-15)
+
+**Built.**
+- `src-agent/rpc-stdio.ts`: extracted shared NDJSON JSON-RPC 2.0 stdio transport (chunked UTF-8 line framing, 128 MiB cap, stray/blank line tolerance, int32 request IDs, notifications without `id`, synchronous `onServerRequest` dispatch, 250 ms exit-code race, POSIX process-group SIGTERM→SIGKILL) shared by both `codex.ts` (`-242` lines removed) and `acp/driver.ts`.
+- `src-agent/mcp/stdio-bridge.ts` (ported from T3 Code's `AcpMcpStdioBridge.ts`, MIT): stdio-to-HTTP JSON-RPC relay handling `Mcp-Session-Id`, `Mcp-Protocol-Version`, handshake barrier, SSE & JSON responses, manual `\n` framing (preserving U+2028/U+2029), and `DELETE` on EOF; exposed as `iron-agent-host --mcp-stdio-bridge` fast-path subcommand in `src-agent/main.ts`.
+- `src-agent/acp/policy.ts` (ported from T3 Code's `clientPolicy.ts`, MIT): symlink-safe `canonicalPathForContainment`, `acpChangedPathsOfToolCall` (locations, diffs, rawInput), and `acpPermissionDisposition` for `full-access` / `auto-edit` / `supervised`.
+- `src-agent/acp/driver.ts`: ACP driver (`AcpStdioClient` + `acpSession`) supporting Antigravity (`agy acp`: `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `fs.writeTextFile: false`, eager `authenticate`, `_meta.antigravity` `systemPrompt.append` + `eagerMcpServers`, unadvertised HTTP MCP override, numerically sorted `interaction_` questions, `exit_code` failure check, `QUOTA_EXHAUSTED` classification) and generic ACP agents (falling back to `--mcp-stdio-bridge` when `mcpCapabilities.http` is false).
+- Wired Antigravity (`runtimeSupported: true`, `GEMINI_HOME`, `resolveAgy`) across `host.ts`, `main.ts`, `resolve.ts`, `manifest.ts`, `probe.ts`, `AgentPanel.svelte`, and `ProviderSetupWizard.svelte`.
+
+**Checks.**
+- `tests/agent-acp.test.ts` (6 pass, 37 assertions): `clientPolicy` workspace containment & symlink-escape blocking, `parseAcpVersion`, `runMcpStdioBridge` end-to-end (including U+2028/U+2029 & EOF `DELETE`), full Antigravity ACP flow (HTTP `/mcp` relay, tool merge & `exit_code`, numeric questions, `allow-session` fallback to `allow_once`, quota refusal, `session/cancel` without `id`), generic ACP agent spawning `iron-agent-host --mcp-stdio-bridge` end-to-end, and real installed `agy acp` (v1.5.30) zero-quota `initialize` handshake.
+- All 5 agent suites (`25 pass, 0 fail`), `bun run check` (`0 errors`), `bun run agent:build`, and `smoke.txt` (`6/6 assertions, no page errors`).

@@ -19,11 +19,11 @@
  *   per-thread `mcp_servers.iron` overrides with 65 min timeout and 10 s
  *   startup grace, `additionalContext` instructions.
  */
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Item, PermissionMode, Question, ThreadInfo, Turn } from '../src-ui/agent/protocol';
 import type { ProviderSession, Sink } from './claude';
+import { StdioJsonRpcClient } from './rpc-stdio';
 
 export interface CodexOptions {
   executable: string;
@@ -33,10 +33,7 @@ export interface CodexOptions {
 }
 
 const OUTPUT_LIMIT = 8000;
-const MAX_LINE_BYTES = 128 * 1024 * 1024;
-const MAX_BAD_LINES = 100;
 const INIT_TIMEOUT_MS = 30_000;
-const RPC_TIMEOUT_MS = 120_000;
 const MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 const RESOLVED_EXTERNALLY = Symbol('codex-resolved-externally');
 
@@ -68,18 +65,6 @@ export function codexTurnPolicy(mode: PermissionMode): { approvalPolicy: unknown
   }
 }
 
-/** Pick the most informative line from Codex stderr, skipping Rust backtrace boilerplate (TR-CX-10). */
-function pickStderrError(stderr: string): string {
-  const lines = stderr.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (/^note: run with `RUST_BACKTRACE/i.test(line)) continue;
-    if (/^stack backtrace:/i.test(line)) continue;
-    return line;
-  }
-  return '';
-}
-
 function expandHome(value: string | undefined): string | undefined {
   if (!value) return value;
   if (value === '~') return homedir();
@@ -87,236 +72,15 @@ function expandHome(value: string | undefined): string | undefined {
   return value;
 }
 
-function killProcessGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals) {
-  if (process.platform !== 'win32' && child.pid) {
-    try { process.kill(-child.pid, signal); return; } catch { /* fall back to direct child */ }
-  }
-  try { child.kill(signal); } catch { /* ignore */ }
-}
-
-interface PendingRpc {
-  resolve(value: any): void;
-  reject(error: Error): void;
-  timer: ReturnType<typeof setTimeout>;
-}
-
 /** Line-framed JSON-RPC 2.0 client over `codex app-server` stdio. */
-export class CodexAppServerClient {
-  private readonly child: ChildProcessWithoutNullStreams;
-  private nextId = 0;
-  private readonly pending = new Map<number, PendingRpc>();
-  private stderrTail = '';
-  private failure: Error | null = null;
-  private closed = false;
-  private exited = false;
-  private exitSummary: string | null = null;
-  private exitWaiters: (() => void)[] = [];
-  onNotification: (method: string, params: any) => void = () => {};
-  onServerRequest: (rpcId: string | number, method: string, params: any) => Promise<unknown> = async (_rpcId, method) => {
-    throw Object.assign(new Error(`Unsupported server request: ${method}`), { code: -32601 });
-  };
-  onFailure: (error: Error) => void = () => {};
-
+export class CodexAppServerClient extends StdioJsonRpcClient {
   constructor(executable: string, args: string[], cwd: string, env: Record<string, string | undefined>) {
-    const cleanEnv: NodeJS.ProcessEnv = { ...env };
+    const cleanEnv: Record<string, string | undefined> = { ...env };
     if (cleanEnv.CODEX_HOME) cleanEnv.CODEX_HOME = expandHome(cleanEnv.CODEX_HOME);
-    this.child = spawn(executable, args, {
-      cwd,
-      env: cleanEnv,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32',
-    });
-
-    this.child.stderr.on('data', (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-4096);
-    });
-    this.child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      void this.handleFailure(error.code === 'EPIPE' ? 'Codex closed its input stream.' : error.message);
-    });
-    this.child.on('error', (error) => {
-      void this.handleFailure(`Could not start Codex: ${error.message}`);
-    });
-    this.child.on('exit', (code, signal) => {
-      this.exited = true;
-      const detail = pickStderrError(this.stderrTail);
-      this.exitSummary = `Codex exited (${signal ?? code ?? 'unknown'})${detail ? `: ${detail}` : ''}`;
-      for (const wake of this.exitWaiters.splice(0)) wake();
-      void this.handleFailure(this.exitSummary);
-    });
-
-    // Chunked UTF-8 line framer: avoids O(n^2) concatenation and caps single line at 128 MiB (TR-CX-2, TR-CX-3).
-    const decoder = new TextDecoder('utf-8');
-    let chunks: string[] = [];
-    let lineBytes = 0;
-    let consecutiveBadLines = 0;
-    const processLine = (line: string) => {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      let msg: any;
-      try {
-        msg = JSON.parse(trimmed);
-      } catch {
-        if (++consecutiveBadLines >= MAX_BAD_LINES) {
-          void this.handleFailure('Codex emitted too many non-JSON lines on stdout.');
-        }
-        return;
-      }
-      consecutiveBadLines = 0;
-      if (typeof msg.method === 'string' && msg.id !== undefined) {
-        // Invoke handler synchronously up to its first await so pending requests register
-        // before a subsequent notification (e.g. serverRequest/resolved) in the same stdout chunk.
-        let reqPromise: Promise<unknown>;
-        try {
-          reqPromise = Promise.resolve(this.onServerRequest(msg.id, msg.method, msg.params ?? {}));
-        } catch (error) {
-          reqPromise = Promise.reject(error);
-        }
-        void reqPromise.then(
-          (result) => {
-            if (result !== RESOLVED_EXTERNALLY) this.write({ id: msg.id, result });
-          },
-          (error) => this.write({
-            id: msg.id,
-            error: {
-              code: typeof (error as any)?.code === 'number' ? (error as any).code : -32603,
-              message: error instanceof Error ? error.message : String(error),
-            },
-          }),
-        );
-        return;
-      }
-      if (msg.id !== undefined) {
-        const entry = this.pending.get(Number(msg.id));
-        if (!entry) return;
-        this.pending.delete(Number(msg.id));
-        clearTimeout(entry.timer);
-        if (msg.error) {
-          const err = Object.assign(new Error(msg.error.message || 'Codex RPC error'), {
-            code: msg.error.code,
-            data: msg.error.data,
-          });
-          entry.reject(err);
-        } else {
-          entry.resolve(msg.result);
-        }
-        return;
-      }
-      if (typeof msg.method === 'string') {
-        try { this.onNotification(msg.method, msg.params ?? {}); } catch { /* isolate notification errors */ }
-      }
-    };
-
-    this.child.stdout.on('data', (raw: Buffer) => {
-      const text = decoder.decode(raw, { stream: true });
-      let start = 0;
-      while (true) {
-        const nl = text.indexOf('\n', start);
-        if (nl < 0) {
-          const tail = text.slice(start);
-          if (tail) {
-            lineBytes += Buffer.byteLength(tail, 'utf8');
-            if (lineBytes > MAX_LINE_BYTES) {
-              void this.handleFailure('Codex emitted an oversized JSON line.');
-              return;
-            }
-            chunks.push(tail);
-          }
-          break;
-        }
-        const piece = text.slice(start, nl);
-        lineBytes += Buffer.byteLength(piece, 'utf8');
-        if (lineBytes > MAX_LINE_BYTES) {
-          void this.handleFailure('Codex emitted an oversized JSON line.');
-          return;
-        }
-        chunks.push(piece);
-        const full = chunks.length === 1 ? chunks[0]! : chunks.join('');
-        chunks = [];
-        lineBytes = 0;
-        processLine(full);
-        start = nl + 1;
-      }
-    });
-    this.child.stdout.on('end', () => {
-      const rest = decoder.decode();
-      if (rest || chunks.length) {
-        chunks.push(rest);
-        processLine(chunks.join(''));
-        chunks = [];
-      }
-      if (!this.closed) void this.handleFailure('Codex stdout closed unexpectedly.');
-    });
-  }
-
-  private async handleFailure(fallback: string) {
-    if (this.closed || this.failure) return;
-    // Give exit event a brief window so crashes carry exit status & stderr (TR-CX-4).
-    if (!this.exited && !this.closed) {
-      await new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, 150);
-        this.exitWaiters.push(() => { clearTimeout(timer); resolve(); });
-      });
-    }
-    if (this.closed || this.failure) return;
-    const error = new Error(this.exitSummary || fallback);
-    this.failure = error;
-    for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(error);
-    }
-    this.pending.clear();
-    this.onFailure(error);
-  }
-
-  private write(message: object) {
-    if (this.closed || this.failure || this.child.stdin.destroyed) return;
-    try {
-      this.child.stdin.write(`${JSON.stringify(message)}\n`);
-    } catch (error) {
-      void this.handleFailure(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  notify(method: string, params?: object) {
-    this.write(params !== undefined ? { method, params } : { method });
-  }
-
-  request(method: string, params: object = {}, timeoutMs = RPC_TIMEOUT_MS): Promise<any> {
-    if (this.closed) return Promise.reject(new Error('Codex session closed.'));
-    if (this.failure) return Promise.reject(this.failure);
-    const id = ++this.nextId;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(Object.assign(new Error(`Codex request ${method} timed out after ${Math.round(timeoutMs / 1000)}s.`), { timedOut: true }));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      this.write({ id, method, params });
-    });
-  }
-
-  close(): Promise<void> {
-    if (this.closed) return Promise.resolve();
-    this.closed = true;
-    for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error('Codex session closed.'));
-    }
-    this.pending.clear();
-    try { this.child.stdin.end(); } catch { /* ignore */ }
-    if (this.exited || this.child.exitCode !== null || this.child.signalCode !== null) {
-      return Promise.resolve();
-    }
-    return new Promise<void>(resolve => {
-      const done = () => { clearTimeout(force); clearTimeout(cap); resolve(); };
-      this.child.once('exit', done);
-      killProcessGroup(this.child, 'SIGTERM');
-      const force = setTimeout(() => {
-        if (!this.exited && this.child.exitCode === null) {
-          killProcessGroup(this.child, 'SIGKILL');
-        }
-      }, 2000);
-      const cap = setTimeout(done, 2500);
+    super(executable, args, cwd, cleanEnv, {
+      label: 'Codex',
+      jsonRpcVersion: false,
+      skipReplySentinel: RESOLVED_EXTERNALLY,
     });
   }
 }

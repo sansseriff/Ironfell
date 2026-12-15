@@ -51,7 +51,9 @@
   const mode = $derived<PermissionMode>(current?.thread.mode ?? 'full-access');
   const cwd = $derived(current?.thread.cwd ?? agents.home);
   const shortCwd = $derived(agents.home && cwd.startsWith(agents.home) ? `~${cwd.slice(agents.home.length)}` : cwd);
-  const providerLabel = $derived(activeProvider?.label ?? (activeProviderId === 'codex' ? 'Codex' : 'Claude Code'));
+  const providerLabel = $derived(
+    activeProvider?.label ?? (activeProviderId === 'codex' ? 'Codex' : activeProviderId === 'antigravity' ? 'Antigravity' : 'Claude Code'),
+  );
   const status = $derived.by(() => {
     const thread = current?.thread;
     if (!thread || !busy) return '';

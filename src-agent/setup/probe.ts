@@ -4,25 +4,15 @@
  * Never starts a chat session or consumes inference quota.
  * Ported in part from T3 Code's `localBinaryProbe.ts` (MIT License).
  */
-import { access, open, realpath, stat } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, resolve } from 'node:path';
 import type { ProviderConfig, ProviderId, ProviderModel, ProviderStatus } from '../../src-ui/agent/protocol';
 import { CodexAppServerClient } from '../codex';
-import { resolveClaude, resolveCodex } from '../resolve';
+import { resolveAgy, resolveClaude, resolveCodex } from '../resolve';
 import { checkCompatibility, PROVIDER_DEFINITIONS, PROVIDER_ORDER, vendorInstallCommand, vendorInstallDirectories } from './manifest';
 
 const PROBE_TIMEOUT_MS = 6_000;
-
-async function isExecutable(path: string): Promise<boolean> {
-  try {
-    await access(path, constants.X_OK);
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
-}
 
 /** Detect volta/mise/aqua shims or `#!` launcher scripts (from T3's `localBinaryProbe.ts`). */
 export async function isLauncherShim(executablePath: string): Promise<boolean> {
@@ -75,15 +65,7 @@ export async function resolveProviderBinary(
   if (provider === 'codex') {
     return resolveCodex(explicit ?? env.IRON_CODEX_BIN, searchPath).catch(() => null);
   }
-  // Antigravity (`agy`): explicit override, IRON_AGY_BIN, PATH, or ~/.local/bin/agy.
-  const override = explicit ?? env.IRON_AGY_BIN;
-  const candidates = override
-    ? (isAbsolute(override) || override.includes('/') ? [resolve(override)] : searchPath.split(delimiter).filter(Boolean).map(d => resolve(d, override)))
-    : [...searchPath.split(delimiter).filter(Boolean).map(d => resolve(d, 'agy')), join(homedir(), '.local', 'bin', 'agy')];
-  for (const candidate of candidates) {
-    if (await isExecutable(candidate)) return candidate;
-  }
-  return null;
+  return resolveAgy(explicit ?? env.IRON_AGY_BIN, searchPath).catch(() => null);
 }
 
 async function runQuick(executable: string, args: string[], env: Record<string, string | undefined>, timeoutMs = PROBE_TIMEOUT_MS): Promise<{ ok: boolean; stdout: string; exitCode: number }> {

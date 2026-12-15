@@ -10,7 +10,20 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { startHost } from './host';
-import { resolveClaude, resolveCodex } from './resolve';
+import { runMcpStdioBridge } from './mcp/stdio-bridge';
+import { resolveAgy, resolveClaude, resolveCodex } from './resolve';
+
+// Fast-path subcommand: stdio-to-HTTP MCP relay for ACP agents without HTTP MCP (TR-ACP-22).
+if (process.argv.includes('--mcp-stdio-bridge')) {
+  const endpoint = process.env.IRON_MCP_ENDPOINT ?? '';
+  const authorization = process.env.IRON_MCP_AUTHORIZATION ?? '';
+  if (!endpoint || !authorization) {
+    process.stderr.write('--mcp-stdio-bridge requires IRON_MCP_ENDPOINT and IRON_MCP_AUTHORIZATION.\n');
+    process.exit(2);
+  }
+  await runMcpStdioBridge({ endpoint, authorization, input: process.stdin, output: process.stdout });
+  process.exit(0);
+}
 
 const dev = process.argv.includes('--dev');
 const token = process.env.IRON_AGENT_HOST_TOKEN ?? (dev ? randomBytes(24).toString('hex') : '');
@@ -77,13 +90,15 @@ for (const name of ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_MESSAGI
 if (process.env.IRON_CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = resolve(process.env.IRON_CLAUDE_CONFIG_DIR);
 env.PATH = await resolveLoginShellPath(env.PATH);
 
-const [claudePath, codexPath] = await Promise.all([
+const [claudePath, codexPath, agyPath] = await Promise.all([
   resolveClaude(env.IRON_CLAUDE_BIN, env.PATH).catch(() => null),
   resolveCodex(env.IRON_CODEX_BIN, env.PATH).catch(() => null),
+  resolveAgy(env.IRON_AGY_BIN, env.PATH).catch(() => null),
 ]);
-const [claudeVersion, codexVersion] = await Promise.all([
+const [claudeVersion, codexVersion, agyVersion] = await Promise.all([
   claudePath ? version(claudePath, env) : Promise.resolve(undefined),
   codexPath ? version(codexPath, env) : Promise.resolve(undefined),
+  agyPath ? version(agyPath, env) : Promise.resolve(undefined),
 ]);
 const host = await startHost({
   token,
@@ -91,13 +106,14 @@ const host = await startHost({
   dataDir: process.env.IRON_AGENT_DATA_DIR ?? join(homedir(), '.iron', 'agent-host'),
   claude: { executable: claudePath, version: claudeVersion, env },
   codex: { executable: codexPath, version: codexVersion, env },
+  antigravity: { executable: agyPath, version: agyVersion, env },
   baseEnv: env,
   autoProbe: true,
   port: dev ? Number(process.env.IRON_AGENT_HOST_PORT ?? 4319) : 0,
   allowPairing: dev,
 });
 console.log(`IRON_AGENT_HOST_READY ${JSON.stringify({ port: host.port })}`);
-if (dev) console.log(`Iron agent host (dev): ws://127.0.0.1:${host.port}/ws\nClaude Code: ${claudePath ?? 'not found'}\nCodex: ${codexPath ?? 'not found'}\nLoopback dev pages pair automatically.`);
+if (dev) console.log(`Iron agent host (dev): ws://127.0.0.1:${host.port}/ws\nClaude Code: ${claudePath ?? 'not found'}\nCodex: ${codexPath ?? 'not found'}\nAntigravity: ${agyPath ?? 'not found'}\nLoopback dev pages pair automatically.`);
 
 let stopping = false;
 const stop = () => {

@@ -40,3 +40,8 @@ export function resolveCodex(explicit = process.env.IRON_CODEX_BIN, searchPath =
 export function resolveClaude(explicit = process.env.IRON_CLAUDE_BIN, searchPath = process.env.PATH ?? '', home = homedir()): Promise<string> {
   return find('claude', 'IRON_CLAUDE_BIN', 'Claude Code', [join(home, '.local/bin/claude'), join(home, '.claude/local/claude')], explicit, searchPath);
 }
+
+/** Antigravity CLI (`agy`): `IRON_AGY_BIN`, PATH, or `~/.local/bin/agy`. */
+export function resolveAgy(explicit = process.env.IRON_AGY_BIN, searchPath = process.env.PATH ?? '', home = homedir()): Promise<string> {
+  return find('agy', 'IRON_AGY_BIN', 'Antigravity CLI', [join(home, '.local/bin/agy')], explicit, searchPath);
+}

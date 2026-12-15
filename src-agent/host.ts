@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ServerWebSocket } from 'bun';
 import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type ProviderId, type ProviderStatus, type Question, type RequestResponse, type SetupState, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
+import { acpSession } from './acp/driver';
 import { claudeSession, type ProviderSession } from './claude';
 import { codexSession } from './codex';
 import { instructions } from './instructions';
@@ -63,6 +64,7 @@ export interface HostOptions {
   dataDir: string;
   claude: { executable: string | null; version?: string; env: Record<string, string | undefined> };
   codex?: { executable: string | null; version?: string; env: Record<string, string | undefined> };
+  antigravity?: { executable: string | null; version?: string; env: Record<string, string | undefined> };
   /** Base environment used for probing, auth, and installs (defaults to claude.env). */
   baseEnv?: Record<string, string | undefined>;
   /** Run passive CLI/auth probes automatically after startup (true in main.ts). */
@@ -130,7 +132,7 @@ export async function startHost(options: HostOptions) {
 
   const initialProvider = (id: ProviderId): ProviderStatus => {
     const def = PROVIDER_DEFINITIONS[id];
-    const seed = id === 'claude' ? options.claude : id === 'codex' ? options.codex : undefined;
+    const seed = id === 'claude' ? options.claude : id === 'codex' ? options.codex : options.antigravity;
     const cfg = setupStore.providerConfig(id);
     const exe = cfg.binaryPath || seed?.executable || null;
     return {
@@ -202,9 +204,9 @@ export async function startHost(options: HostOptions) {
   function resolveExecAndEnv(id: ProviderId): { executable: string | null; env: Record<string, string | undefined> } {
     const status = providerList.find(p => p.id === id);
     const cfg = setupStore.providerConfig(id);
-    const seedEnv = id === 'claude' ? options.claude.env : id === 'codex' ? (options.codex?.env ?? baseEnv) : baseEnv;
-    const env = providerEnv(id, seedEnv, cfg);
-    const executable = status?.path ?? (id === 'claude' ? options.claude.executable : id === 'codex' ? (options.codex?.executable ?? null) : null);
+    const seed = id === 'claude' ? options.claude : id === 'codex' ? options.codex : options.antigravity;
+    const env = providerEnv(id, seed?.env ?? baseEnv, cfg);
+    const executable = status?.path ?? seed?.executable ?? null;
     return { executable, env };
   }
 
@@ -494,12 +496,9 @@ export async function startHost(options: HostOptions) {
 
   function session(thread: Thread): ProviderSession {
     if (thread.session) return thread.session;
-    if (thread.thread.provider === 'antigravity') {
-      throw new Error('Antigravity chat support is coming soon. Use Claude Code or Codex for now.');
-    }
     const { executable, env } = resolveExecAndEnv(thread.thread.provider);
     if (!executable) {
-      throw new Error(thread.thread.provider === 'codex' ? 'Codex CLI is not installed.' : 'Claude Code is not installed.');
+      throw new Error(`${PROVIDER_DEFINITIONS[thread.thread.provider].label} is not installed.`);
     }
 
     let created: ProviderSession | null = null;
@@ -540,12 +539,22 @@ export async function startHost(options: HostOptions) {
             instructions: instructions({ hasIronMcp: !!mcp }),
             mcp,
           })
-        : claudeSession(thread.thread, sink, {
-            executable,
-            env,
-            instructions: instructions({ hasIronMcp: !!mcp }),
-            mcp,
-          });
+        : thread.thread.provider === 'antigravity'
+          ? acpSession(thread.thread, sink, {
+              executable,
+              args: ['acp'],
+              env,
+              instructions: instructions({ hasIronMcp: !!mcp }),
+              mcp,
+              flavor: 'antigravity',
+              acceptsUnadvertisedHttpMcp: true,
+            })
+          : claudeSession(thread.thread, sink, {
+              executable,
+              env,
+              instructions: instructions({ hasIronMcp: !!mcp }),
+              mcp,
+            });
       thread.session = created;
       return created;
     } catch (error) {

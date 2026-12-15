@@ -143,7 +143,7 @@
   const configDirHint = $derived(
     providerId === 'claude' ? 'Optional CLAUDE_CONFIG_DIR (leave empty for default ~/.claude)'
     : providerId === 'codex' ? 'Optional CODEX_HOME (leave empty for default ~/.codex)'
-    : 'Optional config folder',
+    : 'Optional GEMINI_HOME (leave empty for default profile)',
   );
 </script>
 

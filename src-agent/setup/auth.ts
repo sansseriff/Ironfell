@@ -53,6 +53,7 @@ export class AuthManager {
   private active: ActiveFlow | null = null;
   private activeId = 0;
   private state: AuthFlowState | null = null;
+  private terminating = new Set<Promise<void>>();
 
   constructor(
     private readonly onUpdate: (state: AuthFlowState | null) => void,
@@ -69,16 +70,20 @@ export class AuthManager {
   }
 
   cancel(provider?: ProviderId): Promise<void> {
-    if (!this.active) return Promise.resolve();
+    if (!this.active) {
+      return provider ? Promise.resolve() : Promise.allSettled([...this.terminating]).then(() => {});
+    }
     if (provider && this.active.provider !== provider) return Promise.resolve();
     const flow = this.active;
     this.active = null;
     this.activeId++;
     const done = Promise.resolve(flow.cancel()).catch(() => {});
+    this.terminating.add(done);
+    void done.finally(() => this.terminating.delete(done));
     if (this.state?.provider === flow.provider) {
       this.emit({ ...this.state, status: 'cancelled', message: 'Sign-in cancelled.' });
     }
-    return done;
+    return provider ? done : Promise.allSettled([...this.terminating]).then(() => {});
   }
 
   async submit(provider: ProviderId, value: string): Promise<void> {

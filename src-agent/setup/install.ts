@@ -21,6 +21,7 @@ export class InstallManager {
   private state: InstallJobState | null = null;
   private activeRunId = 0;
   private running = false;
+  private terminating = new Set<Promise<void>>();
 
   constructor(
     private readonly onUpdate: (state: InstallJobState | null) => void,
@@ -39,7 +40,9 @@ export class InstallManager {
   }
 
   cancel(provider?: ProviderId): Promise<void> {
-    if (!this.running || !this.state) return Promise.resolve();
+    if (!this.running || !this.state) {
+      return provider ? Promise.resolve() : Promise.allSettled([...this.terminating]).then(() => {});
+    }
     if (provider && this.state.provider !== provider) return Promise.resolve();
     // Bump activeRunId so any callbacks or pending onCompleted from the cancelled job are ignored.
     this.activeRunId++;
@@ -47,14 +50,19 @@ export class InstallManager {
     const proc = this.child;
     this.child = null;
     this.emit({ ...this.state, status: 'cancelled', error: 'Installation cancelled.' });
-    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
-    return new Promise<void>(resolve => {
-      const done = () => { clearTimeout(force); clearTimeout(cap); resolve(); };
-      proc.once('exit', done);
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+      return provider ? Promise.resolve() : Promise.allSettled([...this.terminating]).then(() => {});
+    }
+    const done = new Promise<void>(resolve => {
+      const finish = () => { clearTimeout(force); clearTimeout(cap); resolve(); };
+      proc.once('exit', finish);
       killProcessGroup(proc, 'SIGTERM');
       const force = setTimeout(() => { killProcessGroup(proc, 'SIGKILL'); }, 2000);
-      const cap = setTimeout(done, 2500);
+      const cap = setTimeout(finish, 2500);
     });
+    this.terminating.add(done);
+    void done.finally(() => this.terminating.delete(done));
+    return provider ? done : Promise.allSettled([...this.terminating]).then(() => {});
   }
 
   start(provider: ProviderId, env: Record<string, string | undefined>): void {

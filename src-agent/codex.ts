@@ -388,6 +388,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
   let stopFallback: ReturnType<typeof setTimeout> | null = null;
   const retiredTurnIds = new Set<string>();
   let unboundEvents: { method: string; params: any }[] = [];
+  let unboundRequests: { rpcId: string | number; method: string; params: any; providerTurnId: string; resolve(value: unknown): void }[] = [];
   const items = new Map<string, Item>();
   const rawOutputs = new Map<string, string>();
   const pending = new Map<string, PendingRequest>();
@@ -438,6 +439,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     if (codexTurnId) retiredTurnIds.add(codexTurnId);
     codexTurnId = null;
     unboundEvents = [];
+    for (const req of unboundRequests.splice(0)) req.resolve(cancelShapeForMethod(req.method));
     if (stopFallback) { clearTimeout(stopFallback); stopFallback = null; }
     for (const [id, entry] of [...pending]) settleRequest(id, 'cancelled', cancelReply(entry));
     for (const item of items.values()) {
@@ -470,6 +472,18 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     for (const [reqId, entry] of [...pending]) {
       if (entry.providerTurnId && entry.providerTurnId !== id) {
         settleRequest(reqId, 'cancelled', cancelReply(entry));
+      }
+    }
+    const bufferedReqs = unboundRequests;
+    unboundRequests = [];
+    for (const req of bufferedReqs) {
+      if (req.providerTurnId !== id || !turn || closed) {
+        req.resolve(cancelShapeForMethod(req.method));
+      } else {
+        void handleServerRequest(req.rpcId, req.method, req.params).then(
+          req.resolve,
+          () => req.resolve(cancelShapeForMethod(req.method)),
+        );
       }
     }
     const buffered = unboundEvents;
@@ -510,6 +524,15 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         if (rpcMatch || extMatch) {
           settleRequest(id, 'cancelled', RESOLVED_EXTERNALLY);
         }
+      }
+      if (reqId !== undefined && unboundRequests.length) {
+        unboundRequests = unboundRequests.filter(req => {
+          if (String(req.rpcId) === reqId) {
+            req.resolve(RESOLVED_EXTERNALLY);
+            return false;
+          }
+          return true;
+        });
       }
       return;
     }
@@ -673,6 +696,13 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     if (sessionId && notifThread && notifThread !== sessionId) return cancelShapeForMethod(method);
     if (notifTurn && (retiredTurnIds.has(notifTurn) || (codexTurnId && notifTurn !== codexTurnId))) {
       return cancelShapeForMethod(method);
+    }
+    // Before codexTurnId is bound, hold turn-tagged requests so stale-turn approvals can never
+    // auto-accept (in full-access) or be answered early (in supervised) before turn binding.
+    if (!codexTurnId && notifTurn) {
+      return new Promise(resolve => {
+        unboundRequests.push({ rpcId, method, params, providerTurnId: notifTurn, resolve });
+      });
     }
     switch (method) {
       case 'item/commandExecution/requestApproval': {

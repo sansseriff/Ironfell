@@ -386,12 +386,12 @@ process.stdin.on('data', (chunk) => {
       expect(dupReq).toBeTruthy();
       expect(dupReq.id).not.toBe(withdrawn!.id);
       expect(dupReq.body.questions.map((q: any) => q.id)).toEqual(['first', 'second']);
-      // Stale pre-bind server request 776 for 'turn-stale' must have been cancelled when 'turn-2' bound.
-      const staleCancelled = c1.msgs.find(m => m.type === 'item' && m.threadId === 'race-1' && m.item.kind === 'request' && m.item.id.endsWith(':776') && m.item.status === 'cancelled');
-      expect(staleCancelled).toBeTruthy();
+      // Stale pre-bind server request 776 for 'turn-stale' must have been held and cancelled at RPC level without showing a card.
+      expect(c1.msgs.some(m => m.type === 'item' && m.threadId === 'race-1' && m.item.id.endsWith(':776'))).toBe(false);
       c1.ws.send(JSON.stringify({ type: 'respond', threadId: 'race-1', requestId: dupReq.id, response: { answers: { first: 'A', second: 'B' } } }));
       await new Promise(r => setTimeout(r, 60));
       const repliesAfter = await Bun.file(logPath).text().catch(() => '');
+      expect(repliesAfter).toContain('"id":776,"result":{"decision":"cancel"}');
       expect(repliesAfter).toContain('"first":{"answers":["A"]}');
       expect(repliesAfter).toContain('"second":{"answers":["B"]}');
       // Wait for turn 2 to complete cleanly before configuring mode.

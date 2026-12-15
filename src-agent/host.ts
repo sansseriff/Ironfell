@@ -93,7 +93,14 @@ export async function startHost(options: HostOptions) {
   const mcpQuestions = new Map<string, PendingMcpQuestion>();
   const mcpApprovals = new Map<string, PendingMcpApproval>();
   const pendingDeletes = new Set<Promise<void>>();
+  const pendingCleanups = new Set<Promise<void>>();
   let stopped = false;
+
+  const trackCleanup = (p: Promise<void>): Promise<void> => {
+    pendingCleanups.add(p);
+    void p.finally(() => pendingCleanups.delete(p));
+    return p;
+  };
   const threadDir = join(options.dataDir, 'threads');
   await mkdir(threadDir, { recursive: true });
   for (const name of await readdir(threadDir)) {
@@ -476,7 +483,7 @@ export async function startHost(options: HostOptions) {
   function closeSession(thread: Thread): Promise<void> {
     const existing = thread.session;
     thread.session = undefined;
-    const closed = Promise.resolve(existing?.close()).catch(() => {});
+    const closed = trackCleanup(Promise.resolve(existing?.close()).catch(() => {}));
     if (thread.mcpSessionId) {
       mcpRegistry.revokeSession(thread.mcpSessionId);
       thread.mcpSessionId = undefined;
@@ -802,7 +809,12 @@ export async function startHost(options: HostOptions) {
     refreshProviders,
     stop(): Promise<void> {
       stopped = true;
-      const pendingCleanup: Promise<unknown>[] = [authManager.cancel(), installManager.cancel(), ...pendingDeletes];
+      const pendingCleanup: Promise<unknown>[] = [
+        authManager.cancel(),
+        installManager.cancel(),
+        ...pendingDeletes,
+        ...pendingCleanups,
+      ];
       const reflushes: Promise<unknown>[] = [];
       for (const thread of threads.values()) {
         pendingCleanup.push(closeSession(thread));

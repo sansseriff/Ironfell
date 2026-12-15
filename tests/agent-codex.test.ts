@@ -15,7 +15,7 @@ describe('Codex helpers', () => {
   });
 
   test('codexTurnPolicy maps modes to native approval & sandbox policies (TR-CX-18)', () => {
-    expect(codexTurnPolicy('supervised')).toEqual({ approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } });
+    expect(codexTurnPolicy('supervised')).toEqual({ approvalPolicy: 'untrusted', sandboxPolicy: { type: 'workspaceWrite' } });
     expect(codexTurnPolicy('auto-edit')).toEqual({ approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' } });
     const full = codexTurnPolicy('full-access');
     expect(full.sandboxPolicy).toEqual({ type: 'dangerFullAccess' });

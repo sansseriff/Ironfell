@@ -122,9 +122,11 @@ a harness or a scripted oracle.
 The [native spec](../specs/native-agents.md#5-work-order) and its existing
 worktree own implementation. No duplicate host, chat rewrite or MCP server
 on the main track. As of 2026-12-15, NA-1–NA-7 are built on `t3/native-agents`
-(PR #20, not merged); the spec's "Still open" lists what is unverified (live Codex,
-the packaged self-test after NA-4, native background documents). Reconcile at
-integration.
+(PR #20, not merged); the spec's "Still open" lists what is unverified. Live checks pass on Claude, Codex and Antigravity. The native app
+assumes one open document. Undo by actor (a small task) and research questions on very
+large and interrelated documents (one engine for several documents, agents working
+across them) are in [`../notes/agent-concurrency-and-multi-document.md`](../notes/agent-concurrency-and-multi-document.md).
+Reconcile at integration.
 
 - NA-1–3 cover the native host, Claude, Iron MCP tools and Codex.
 - NA-4–5 cover provider setup, sign-in and retirement of the enclosed agent

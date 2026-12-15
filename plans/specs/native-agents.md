@@ -134,10 +134,19 @@ Iron engine (native, in-process)                     └─ mcp/   streamable HT
   `{completed|interrupted|failed|usage_limit}` that settles every open item and request.
 - **Permission modes** default to **full access** (decided 2026-12-14), matching how
   people run Claude Code and Codex; supervised and auto-edit stay selectable per
-  thread. Modes are the provider's native ones only (T3's mapping:
-  supervised → Claude `default` / Codex `untrusted`; auto-edit → `acceptEdits` /
-  `on-request`+workspace-write; full access → `bypassPermissions` / `danger-full-access`).
-  Never emulate a mode by auto-answering.
+  thread. Modes are the provider's native ones (supervised → Claude `default` / Codex
+  `untrusted` with a workspace-write sandbox; auto-edit → `acceptEdits` /
+  `on-request`+workspace-write; full access → `bypassPermissions` / Codex's granular
+  policy + `danger-full-access`). Never emulate a mode by auto-answering, with two
+  exceptions:
+  - **ACP agents, Antigravity included** (the user, 2026-12-15). `agy` rejects its own
+    full-access modes, so Iron answers ACP permission requests itself by mode
+    (`acp/policy.ts`, T3's `clientPolicy`): full access allows, auto-edit allows edits
+    inside the workspace, supervised asks.
+  - **Codex MCP approvals.** In full access Iron accepts Codex's MCP tool-call
+    elicitations, as T3 does. For Iron's own `iron` server it accepts them in every
+    mode, because the host gates `iron_run`/`iron_undo` itself and is the one place
+    that asks.
 - **Working directory.** A thread's cwd is the document's project folder (a native
   scope on disk) or a folder the person picks. Attachments go to an app-data folder,
   never into the project.
@@ -387,14 +396,16 @@ should run in Bun; a side plan, not scheduled).
 ## Still open (2026-12-15)
 
 All seven items are built. Not yet verified or decided:
-1. **Live Codex turn** (NA-3): blocked on Codex usage; the harness and a zero-quota
-   handshake pass.
+1. ~~Live Codex turn~~ **Passed 2026-12-15** (see "Live harness checks" below).
 2. ~~Native self-test after NA-4–NA-7~~ **Passed 2026-12-15:** 9/9 checks in 3 of 3 runs
    on Tauri 2.13.1 (host, panel, Claude builds NA2Box through `iron_run`, non-uniform
    `iron_capture` pixels, one undo removes it), after the Lesson-tab fix below.
-3. **Background documents on native:** `runInDocument` is stubbed in native builds
-   (`document_agent_native.ts`). `iron_run({document})` works in the browser only; the
-   native engine needs a second, detached document.
+3. **Background documents on native: out of scope (the user, 2026-12-15).** The native app
+   assumes a single open document. Agents work on any page of it, including hidden ones,
+   in the live engine. `iron_run({document})` on another saved file works in the browser
+   only; native refuses it clearly (`document_agent_native.ts`). Undo by actor and the
+   multi-document questions are in
+   [`../notes/agent-concurrency-and-multi-document.md`](../notes/agent-concurrency-and-multi-document.md).
 4. ~~Lesson tab in front of the Model view~~ **Fixed 2026-12-15.** Cause: the workspace
    lays out the document's tabs only once the document is open (`addDocumentViews`,
    after the engine settles and `narrative_list` answers), seconds after the base
@@ -404,7 +415,29 @@ All seven items are built. Not yet verified or decided:
    panel. Reproduced in Chrome with the showcase. Now the narrative goes in front only if
    the group still shows the base layout's front tab (Layers); otherwise it joins
    behind. The native self-test also waits for `__documentOpened`.
-5. **Antigravity full access:** `agy` rejects its own full-access modes, and T3 answers
-   permissions itself, which §4 forbids. Decide what full access means there (TR-AG-11).
+5. ~~Antigravity full access~~ **Decided 2026-12-15:** the exception in §4. Iron answers
+   ACP permissions by mode.
+7. **Codex trusts some of the person's own MCP servers.** In supervised mode Codex wrote a
+   file through the ChatGPT app's bundled `node_repl` server without asking. That is
+   Codex's trust decision for a server in `~/.codex/config.toml`, and Iron does not
+   override the person's config, so supervised Codex asks before shell commands and edits
+   but not before tools Codex already trusts.
 6. **A real registry install** of a third-party agent (for example Gemini CLI) has not been
    run; the installer is verified against the loopback fixture only.
+
+## Live harness checks (2026-12-15)
+
+`tests/agent-providers.live.test.ts` (paid; `IRON_LIVE_AGENT=1`) runs the same two checks
+on each harness. In full access the agent writes a file with its own tools and calls
+Iron's `iron_run`. In supervised mode a shell command waits for an approval card and runs
+after Allow. Together with `agent-host.live.test.ts` (Claude: supervised Write, Stop, MCP
+`iron_run` and `iron_capture`): **9 pass**.
+- **Claude Code** 2.1.347 (Haiku).
+- **Codex** 0.178.0-alpha.5 (the ChatGPT app's CLI). Fixed by this run:
+  - In full access Codex asked "Allow the iron MCP server to run tool iron_run?" on every
+    Iron tool call. It now accepts these as described in §4.
+  - Supervised mode's read-only sandbox made the model refuse ("the directory is
+    read-only") instead of asking. Supervised is now `untrusted` with a workspace-write
+    sandbox, so it asks before edits and commands.
+- **Antigravity** 1.5.30 with `claude-opus-5-5` (Gemini quota was used up; a passing turn
+  shows the model switch took effect), with Iron answering permissions by mode.

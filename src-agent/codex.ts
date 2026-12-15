@@ -46,7 +46,10 @@ export function sanitizeCodexText(text: string): string {
 export function codexTurnPolicy(mode: PermissionMode): { approvalPolicy: unknown; sandboxPolicy: unknown } {
   switch (mode) {
     case 'supervised':
-      return { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } };
+      // `untrusted` asks before every edit and untrusted command. A read-only
+      // sandbox on top made the model refuse ("the directory is read-only")
+      // instead of asking, so the sandbox allows workspace writes once approved.
+      return { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'workspaceWrite' } };
     case 'auto-edit':
       return { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' } };
     case 'full-access':
@@ -95,6 +98,8 @@ interface PendingBase {
 
 interface PendingApproval extends PendingBase {
   kind: 'command' | 'file-change' | 'elicitation';
+  /** An elicitation's request, for filling its form on Allow. */
+  params?: unknown;
 }
 
 interface PendingQuestion extends PendingBase {
@@ -133,6 +138,29 @@ function describeCodexErrorInfo(info: unknown): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * Accepting an MCP elicitation: fill a form's choice fields with their
+ * "allow once" option and booleans with true (after T3's
+ * `toMcpElicitationResponse`, MIT). URL-mode prompts need the person.
+ */
+export function acceptElicitation(params: any): { action: 'accept'; content?: Record<string, unknown> } {
+  const properties = params?.requestedSchema?.properties;
+  if (!properties || typeof properties !== 'object') return { action: 'accept' };
+  const content: Record<string, unknown> = {};
+  const once = /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
+  for (const [key, field] of Object.entries(properties as Record<string, any>)) {
+    const options: string[] = Array.isArray(field?.enum) ? field.enum.map(String)
+      : Array.isArray(field?.oneOf) ? field.oneOf.map((o: any) => String(o?.const ?? '')) : [];
+    const chosen = options.find(o => once.test(o.trim())) ?? options.find(o => /accept|allow|approve/i.test(o));
+    if (chosen !== undefined) content[key] = chosen;
+    else if (field?.type === 'boolean') content[key] = true;
+  }
+  return { action: 'accept', content };
+}
+
+/** Iron's own MCP server: the host decides about its tools, so Codex never asks a second time. */
+const IRON_MCP_SERVER = 'iron';
 
 function cancelShapeForMethod(method: string): unknown {
   if (method === 'item/tool/requestUserInput') return { answers: {} };
@@ -526,6 +554,11 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         return new Promise(resolve => { pending.set(id, { kind: 'question', rpcId, providerTurnId: notifTurn, externalIds, item, questionIds, resolve }); });
       }
       case 'mcpServer/elicitation/request': {
+        // In full access, and for Iron's own tools in any mode (the host gates
+        // iron_run and iron_undo itself), accept without a card, as T3 does.
+        if (params?.mode !== 'url' && (mode === 'full-access' || params?.serverName === IRON_MCP_SERVER)) {
+          return acceptElicitation(params);
+        }
         const externalIds = [params?.id].filter((v): v is string => typeof v === 'string' && v.length > 0);
         const id = `request:codex:${turn.id}:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
@@ -539,7 +572,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
           },
         };
         emit(item);
-        return new Promise(resolve => { pending.set(id, { kind: 'elicitation', rpcId, providerTurnId: notifTurn, externalIds, item, resolve }); });
+        return new Promise(resolve => { pending.set(id, { kind: 'elicitation', rpcId, providerTurnId: notifTurn, externalIds, item, params, resolve }); });
       }
       default:
         throw Object.assign(new Error(`Unsupported server request: ${method}`), { code: -32601 });
@@ -722,8 +755,8 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       }
       if ('answers' in response) return false;
       if (entry.kind === 'elicitation') {
-        const action = response.decision === 'deny' ? 'decline' : 'accept';
-        return settleRequest(requestId, 'resolved', { action }, action === 'accept' ? 'Allowed' : 'Declined');
+        if (response.decision === 'deny') return settleRequest(requestId, 'resolved', { action: 'decline' }, 'Declined');
+        return settleRequest(requestId, 'resolved', acceptElicitation(entry.params), 'Allowed');
       }
       if (response.decision === 'deny') {
         return settleRequest(requestId, 'resolved', { decision: 'decline' }, 'Declined');

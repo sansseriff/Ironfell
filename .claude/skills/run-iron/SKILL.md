@@ -453,6 +453,11 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
 - **Dev page:** `IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun run agent:dev` prints
   `IRON_AGENT_HOST_READY {"port":4319}`, then the Claude Code path; open the Vite page
   with `&agents` to show the agent panel there (it pairs over `POST /pair`).
+- **All three harnesses, live (paid, ~35 s):**
+  `IRON_LIVE_AGENT=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun test tests/agent-providers.live.test.ts tests/agent-host.live.test.ts`
+  → `9 pass`. `IRON_LIVE_PROVIDERS=codex` (or `claude`, `antigravity`) picks harnesses;
+  Antigravity runs `claude-opus-5-5` unless `IRON_LIVE_AGY_MODEL` says otherwise. On a
+  stall the timeout prints each chat's items.
 - **Registry and instances (NA-7, ~1 s, no network):** `bun test tests/agent-registry.test.ts`
   → `7 pass` (loopback ACP Registry: checksum refusal, verified install and a chat turn
   through the stdio bridge; a second Claude account's config folder; removal).

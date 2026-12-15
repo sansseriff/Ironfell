@@ -138,6 +138,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ dispatcher Rust unit test, cold native Bevy 0.20 graph (`dev-opt`) | ~3 min |
 | ⏱ `bun run native:build`, cold native Bevy/Tauri graph (`dev-opt`) | ~6 min (6m 04s in a fresh worktree, 2026-10-27) |
 | `bun run native:build`, warm, after workspace test changes | ~21 s |
+| `bun run native:dmg` (app + drag-to-Applications `.dmg` in `target/aarch64-apple-darwin/dev-opt/bundle/dmg/`; `CI=true` skips the Finder layout script), warm | ~1 min |
 | `bun run native:build`, warm, after native Rust / plugin-selection changes | ~20–45 s |
 | ⏱ `bun run native:build`, warm, after a `src-native` source or `test/*.js` change (agent host, 2026-12-14) | ~2–2.3 min (2m 20s) |
 | ⏱ `bun run native:build`, after shared engine + native IPC changes | ~2 min (1m 59s, 2026-11-04) |

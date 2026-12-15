@@ -476,10 +476,16 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   the same binary → 7 passing checks: platform `mac`, HTML from the window top (no title
   bar), the rail's first icon below the traffic lights, the corner's header row clearing
   80 px, other rows unpadded, zoom works and dragging is allowed (the capability).
-- **Screenshot the native window (only it, never the screen):** start it on a page with
-  `IRON_NATIVE_START_QUERY='demo' <binary> &`, wait ~14 s, then
-  `swift .claude/skills/run-iron/window-shot.swift <pid> out.png` (largest on-screen
-  window of that process, `screencapture -l`, no shadow). Kill the process after.
+- **Screenshot the native window (only it, never the screen):** start it on a page and
+  capture by its exact process id, never `pgrep` by binary name (that also matches the
+  person's installed `/Applications/Iron Native.app`, and the `kill` after would close it).
+  - Cargo binary: `IRON_NATIVE_START_QUERY='demo' target/aarch64-apple-darwin/dev-opt/iron-native & pid=$!`
+  - Bundle: `open -n --env IRON_NATIVE_START_QUERY=demo "$PWD/target/…/Iron Native.app"`, then
+    `pid=$(pgrep -f "^$PWD/target/…/Iron Native.app/Contents/MacOS/iron-native")`. Run the
+    bundle through `open`, which activates it: started directly from a shell it stays
+    inactive behind other windows, WebKit stops painting, and the capture is white.
+  - Wait ~15 s, `swift .claude/skills/run-iron/window-shot.swift $pid out.png` (largest
+    on-screen window of that process, `screencapture -l`, no shadow), then `kill $pid`.
 - **Another platform's top row in a browser:** `?chrome=windows` (or `linux`, `mac`) draws
   that platform's corners: Windows/Linux get Iron's window buttons top right
   (`WindowControls.svelte`); the window calls do nothing outside Tauri.

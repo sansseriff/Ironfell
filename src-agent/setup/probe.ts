@@ -206,7 +206,7 @@ export async function probeProvider(
       auth = codex.auth;
       if (codex.models?.length) models = codex.models;
     } else {
-      auth = { status: 'unknown', detail: 'ACP runtime lands in NA-6' };
+      auth = { status: 'unknown', detail: 'Chat support coming soon' };
     }
   }
 

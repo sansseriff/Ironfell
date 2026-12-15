@@ -22,8 +22,11 @@
   const current = $derived(agents.current);
   const busy = $derived(agents.running());
   const connected = $derived(agents.connection.status === 'connected');
-  let selectedProvider = $state<ProviderId>('claude');
-  const activeProviderId = $derived<ProviderId>(current?.thread.provider ?? selectedProvider);
+  let chosenProvider = $state<ProviderId | null>(null);
+  const defaultProviderId = $derived<ProviderId>(
+    agents.providers.find(p => p.runtimeSupported !== false && p.installed)?.id ?? 'claude',
+  );
+  const activeProviderId = $derived<ProviderId>(current?.thread.provider ?? chosenProvider ?? defaultProviderId);
   const activeProvider = $derived(agents.providers.find(p => p.id === activeProviderId));
   const providerItems = $derived(
     agents.providers
@@ -54,7 +57,7 @@
     draft = '';
   }
   function setProvider(next: ProviderId) {
-    selectedProvider = next;
+    chosenProvider = next;
     if (!current || current.turns.length > 0) agents.create(next);
     else {
       agents.remove(current.thread.id);
@@ -128,7 +131,7 @@
         {#if providerItems.length > 1}
           <Select variant="quiet" label="Provider" value={activeProviderId} items={providerItems} onChange={setProvider} disabled={!connected || busy} />
         {/if}
-        <Select variant="quiet" label="Permission mode" value={mode} items={PERMISSION_MODES} onChange={setMode} disabled={!connected} />
+        <Select variant="quiet" label="Permission mode" value={mode} items={PERMISSION_MODES} onChange={setMode} disabled={!connected || busy} />
         {#if editingFolder}
           <TextInput class="folder-input" aria-label="Working folder" bind:value={folder} autofocus
             onkeydown={(event: KeyboardEvent) => { if (event.key === 'Enter') { event.preventDefault(); saveFolder(); } if (event.key === 'Escape') editingFolder = false; }} onblur={saveFolder} />

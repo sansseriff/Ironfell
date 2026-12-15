@@ -73,9 +73,9 @@
 {/if}
 
 <style>
-  :global(.welcome-overlay) { z-index: 60; }
+  :global(.welcome-overlay) { z-index: 1020; }
   :global(.welcome-dialog) {
-    z-index: 61;
+    z-index: 1021;
     display: flex;
     flex-direction: column;
     gap: 20px;

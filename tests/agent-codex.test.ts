@@ -244,6 +244,130 @@ describe('Codex driver end-to-end with mock app-server + real iron MCP', () => {
     }
   });
 
+  test('lifecycle races: no delta double-append, turnId correlation, serverRequest/resolved by rpcId, delete non-resurrection, sync flush on stop', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'iron-codex-races-'));
+    const mockPath = join(dir, 'mock-codex-races.js');
+    const logPath = join(dir, 'replies.log');
+    const script = `#!/usr/bin/env bun
+import { appendFileSync } from 'node:fs';
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let buf = '';
+let turnSeq = 0;
+process.stdin.on('data', (chunk) => {
+  buf += chunk.toString('utf8');
+  let nl;
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.id !== undefined && !msg.method) {
+      appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(msg) + '\\n');
+      continue;
+    }
+    if (msg.method === 'initialize') { send({ id: msg.id, result: { userAgent: 'mock' } }); continue; }
+    if (msg.method === 'initialized') continue;
+    if (msg.method === 'thread/start') { send({ id: msg.id, result: { thread: { id: 'codex-t1' }, model: 'gpt-5' } }); continue; }
+    if (msg.method === 'turn/start') {
+      const tid = 'turn-' + (++turnSeq);
+      const text = msg.params.input?.[0]?.text ?? '';
+      send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
+      send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
+      if (text === 'RACE_CHECK') {
+        // Unrelated turn/completed must NOT end this turn.
+        send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: 'turn-unrelated', status: 'completed' } } });
+        send({ method: 'turn/completed', params: { threadId: 'codex-other', turn: { id: tid, status: 'completed' } } });
+        // Server request withdrawn via native JSON-RPC id 777 (distinct from itemId/approvalId).
+        send({ id: 777, method: 'item/commandExecution/requestApproval', params: { threadId: 'codex-t1', itemId: 'item-xyz', approvalId: 'appr-xyz', command: 'ls' } });
+        setTimeout(() => {
+          send({ method: 'serverRequest/resolved', params: { threadId: 'codex-t1', requestId: 777 } });
+          // Single streaming delta "Hi" must NOT become "HiHi" in host snapshot.
+          send({ method: 'item/agentMessage/delta', params: { threadId: 'codex-t1', turnId: tid, itemId: 'm1', delta: 'Hi' } });
+          setTimeout(() => {
+            send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: tid, status: 'completed' } } });
+          }, 40);
+        }, 40);
+      }
+    }
+  }
+});
+`;
+    await writeFile(mockPath, script, 'utf8');
+    await chmod(mockPath, 0o755);
+
+    const token = 'c'.repeat(48);
+    const host = await startHost({
+      token,
+      origins: ['http://localhost:5173'],
+      dataDir: dir,
+      claude: { executable: null, env: {} },
+      codex: { executable: mockPath, version: '0.178.0', env: { ...process.env } },
+    });
+
+    const connect = () => new Promise<{ ws: WebSocket; msgs: HostMessage[]; hello: Extract<HostMessage, { type: 'hello' }> }>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${host.port}/ws`, [AGENT_PROTOCOL, token]);
+      const msgs: HostMessage[] = [];
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(String(ev.data)) as HostMessage;
+        msgs.push(m);
+        if (m.type === 'hello') resolve({ ws, msgs, hello: m });
+      };
+      ws.onerror = () => reject(new Error('WS error'));
+    });
+
+    const c1 = await connect();
+    let c2: { ws: WebSocket; msgs: HostMessage[]; hello: Extract<HostMessage, { type: 'hello' }> } | null = null;
+    try {
+      c1.ws.send(JSON.stringify({ type: 'create', thread: { id: 'race-1', provider: 'codex', cwd: dir, mode: 'supervised' } }));
+      c1.ws.send(JSON.stringify({ type: 'send', threadId: 'race-1', text: 'RACE_CHECK' }));
+
+      // Wait for completion of turn-1 (which only arrives AFTER unrelated completions + serverRequest/resolved + delta "Hi").
+      const deadline = Date.now() + 5000;
+      let completed = false;
+      while (Date.now() < deadline && !completed) {
+        completed = c1.msgs.some(m => m.type === 'turn' && m.threadId === 'race-1' && m.turn.status === 'completed');
+        if (!completed) await new Promise(r => setTimeout(r, 20));
+      }
+      expect(completed).toBe(true);
+
+      // Reconnect and check host snapshot: delta "Hi" must NOT be doubled to "HiHi", and approval 777 must be cancelled.
+      c2 = await connect();
+      const snap = c2.hello.threads.find(t => t.thread.id === 'race-1');
+      expect(snap).toBeDefined();
+      const assistant = snap!.items.find(i => i.kind === 'assistant' && i.id === 'm1');
+      expect(assistant?.kind === 'assistant' && assistant.text).toBe('Hi');
+      const withdrawn = snap!.items.find(i => i.kind === 'request');
+      expect(withdrawn?.kind === 'request' && withdrawn.status).toBe('cancelled');
+
+      // serverRequest/resolved must NOT have written a stale reply for rpc id 777.
+      const replies = await Bun.file(logPath).text().catch(() => '');
+      expect(replies).not.toContain('"id":777');
+
+      // Delete a second thread and ensure retired session exit never resurrects it on disk.
+      c1.ws.send(JSON.stringify({ type: 'create', thread: { id: 'del-1', provider: 'codex', cwd: dir, mode: 'full-access' } }));
+      c1.ws.send(JSON.stringify({ type: 'send', threadId: 'del-1', text: 'HOLD_OPEN' }));
+      await new Promise(r => setTimeout(r, 80));
+      c1.ws.send(JSON.stringify({ type: 'delete', threadId: 'del-1' }));
+      await new Promise(r => setTimeout(r, 650));
+      expect(await Bun.file(join(dir, 'threads', 'del-1.json')).exists()).toBe(false);
+
+      // Immediate stop() must flush dirty debounced thread 'race-1' synchronously to disk.
+      c1.ws.send(JSON.stringify({ type: 'configure', threadId: 'race-1', mode: 'auto-edit' }));
+      await new Promise(r => setTimeout(r, 30));
+      c1.ws.close();
+      c2.ws.close();
+      host.stop();
+      const persisted = JSON.parse(await Bun.file(join(dir, 'threads', 'race-1.json')).text());
+      expect(persisted.thread.mode).toBe('auto-edit');
+      expect(persisted.items.find((i: any) => i.id === 'm1')?.text).toBe('Hi');
+    } finally {
+      c1.ws.close();
+      c2?.ws.close();
+      host.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('real installed codex app-server completes initialize, account/read, and model/list without inference', async () => {
     const codexPath = await resolveCodex().catch(() => null);
     if (!codexPath) return;

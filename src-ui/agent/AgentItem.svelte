@@ -32,6 +32,10 @@
     return '';
   }
   const pretty = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  const HTML_CSP_META = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;">`;
+  function sandboxedHtml(raw: string): string {
+    return /<head[^>]*>/i.test(raw) ? raw.replace(/<head[^>]*>/i, m => `${m}${HTML_CSP_META}`) : `${HTML_CSP_META}${raw}`;
+  }
 </script>
 
 {#if item.kind === 'user'}
@@ -40,15 +44,15 @@
   {#if item.text}<div class="assistant" class:nested={!!item.parentId}><ChatMarkdown text={item.text} /></div>{/if}
 {:else if item.kind === 'reasoning'}
   {#if item.text}
-    <Collapsible.Root class="row">
-      <Collapsible.Trigger class="row-trigger quiet"><ChevronRight size={12} strokeWidth={1.75} /><span>Thinking</span></Collapsible.Trigger>
+    <Collapsible.Root class="agent-row">
+      <Collapsible.Trigger class="agent-row-trigger quiet"><ChevronRight size={12} strokeWidth={1.75} /><span>Thinking</span></Collapsible.Trigger>
       <Collapsible.Content><pre class="detail prose">{item.text}</pre></Collapsible.Content>
     </Collapsible.Root>
   {/if}
 {:else if item.kind === 'tool'}
   {@const Icon = ICONS[item.name] ?? Wrench}
-  <Collapsible.Root class="row {item.parentId ? 'nested' : ''}">
-    <Collapsible.Trigger class="row-trigger">
+  <Collapsible.Root class="agent-row {item.parentId ? 'nested' : ''}">
+    <Collapsible.Trigger class="agent-row-trigger">
       <ChevronRight size={12} strokeWidth={1.75} />
       {#if item.status === 'running'}<LoaderCircle class="spin" size={13} strokeWidth={1.75} />{:else if item.status === 'failed'}<CircleAlert class="failed" size={13} strokeWidth={1.75} />{:else}<Icon size={13} strokeWidth={1.75} />{/if}
       <span class="tool-name">{item.name.replace(/^mcp__([^_]+)__/, '$1 · ')}</span>
@@ -69,7 +73,7 @@
 {:else if item.kind === 'html'}
   <section class="html-card" aria-label={item.title ?? 'HTML view'}>
     {#if item.title}<header class="card-head">{item.title}</header>{/if}
-    <iframe class="html-frame" title={item.title ?? 'Agent visual'} sandbox="allow-scripts" srcdoc={item.html} style:height={`${item.height ?? 280}px`}></iframe>
+    <iframe class="html-frame" title={item.title ?? 'Agent visual'} sandbox="allow-scripts" srcdoc={sandboxedHtml(item.html)} style:height={`${item.height ?? 280}px`}></iframe>
   </section>
 {:else if item.kind === 'notice'}
   <p class="notice" class:error={item.level === 'error'}>{item.text}</p>
@@ -81,19 +85,19 @@
   .user-message p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-lg); line-height: 1.55; margin: 0; }
   .assistant { padding: 0 4px; min-width: 0; }
   .nested { padding-left: 16px; border-left: 2px solid var(--border); }
-  :global(.row) { margin: 2px 0; min-width: 0; }
-  :global(.row.nested) { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--border); }
-  :global(.row-trigger) {
+  :global(.agent-row) { margin: 2px 0; min-width: 0; }
+  :global(.agent-row.nested) { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--border); }
+  :global(.agent-row-trigger) {
     display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 4px 4px; border: 0; border-radius: var(--radius);
     background: transparent; font: inherit; font-size: var(--text-sm); color: var(--fg); cursor: pointer; text-align: left;
   }
-  :global(.row-trigger:hover) { background: var(--hover); }
-  :global(.row-trigger:focus-visible) { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: -2px; }
-  :global(.row-trigger > svg:first-child) { flex: none; color: var(--fg-faint); transition: transform 150ms ease; }
-  :global(.row-trigger[data-state='open'] > svg:first-child) { transform: rotate(90deg); }
-  :global(.row-trigger.quiet) { color: var(--fg-muted); }
-  :global(.row-trigger .spin) { animation: spin 1s linear infinite; color: var(--fg-muted); }
-  :global(.row-trigger .failed) { color: var(--danger); }
+  :global(.agent-row-trigger:hover) { background: var(--hover); }
+  :global(.agent-row-trigger:focus-visible) { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: -2px; }
+  :global(.agent-row-trigger > svg:first-child) { flex: none; color: var(--fg-faint); transition: transform 150ms ease; }
+  :global(.agent-row-trigger[data-state='open'] > svg:first-child) { transform: rotate(90deg); }
+  :global(.agent-row-trigger.quiet) { color: var(--fg-muted); }
+  :global(.agent-row-trigger .spin) { animation: spin 1s linear infinite; color: var(--fg-muted); }
+  :global(.agent-row-trigger .failed) { color: var(--danger); }
   .tool-name { flex: none; font-weight: 500; }
   .tool-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-xs); }
   .detail { margin: 4px 0 6px 22px; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -105,5 +109,5 @@
   .card-body { padding: 8px 12px; }
   .html-frame { display: block; width: 100%; border: 0; background: #fff; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { :global(.row-trigger .spin) { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { :global(.agent-row-trigger .spin) { animation: none; } }
 </style>

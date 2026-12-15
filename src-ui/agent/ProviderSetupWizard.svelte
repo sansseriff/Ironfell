@@ -1,6 +1,8 @@
 <script lang="ts">
   // Four-step agent provider setup wizard (plans/specs/native-agents.md §2, NA-4):
   // Provider -> Identity -> Config & Install -> Sign in.
+  import { untrack } from 'svelte';
+  import { RadioGroup } from 'bits-ui';
   import Check from '@lucide/svelte/icons/check';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
@@ -14,7 +16,7 @@
   import Button from '../lib/ui/Button.svelte';
   import Select from '../lib/ui/Select.svelte';
   import TextInput from '../lib/ui/TextInput.svelte';
-  import { agentClient } from './client.svelte';
+  import { agentClient, openExternalUrl } from './client.svelte';
   import type { ProviderId, ProviderStatus } from './protocol';
 
   let {
@@ -44,6 +46,9 @@
   let configDir = $state('');
   let loginInput = $state('');
   let copied = $state('');
+  let saving = $state(false);
+  let saveError = $state('');
+  let seededFor = '';
 
   const provider = $derived<ProviderStatus | undefined>(agents.providers.find(p => p.id === providerId));
   const authFlow = $derived(agents.setup.authFlow?.provider === providerId ? agents.setup.authFlow : null);
@@ -53,35 +58,78 @@
     ...(provider?.models ?? []).map(m => ({ value: m.slug, label: m.name })),
   ]);
 
-  // Seed draft fields when switching provider.
+  // Seed draft fields ONLY when the selected provider changes (or first loads),
+  // never overwriting user edits or in-progress login input on probe broadcasts.
   $effect(() => {
-    const p = provider;
+    const id = providerId;
+    const hasProviders = agents.providers.length > 0;
+    if (!hasProviders || seededFor === id) return;
+    const p = untrack(() => agents.providers.find(item => item.id === id));
     if (!p) return;
+    seededFor = id;
     label = p.config?.label ?? p.label;
     defaultModel = p.config?.defaultModel ?? '';
     binaryPath = p.config?.binaryPath ?? '';
     configDir = p.config?.configDir ?? '';
     loginInput = '';
+    saveError = '';
   });
 
-  function saveDraft() {
-    agents.saveProvider(providerId, {
-      label: label.trim() || undefined,
-      defaultModel: defaultModel || undefined,
-      binaryPath: binaryPath.trim() || undefined,
-      configDir: configDir.trim() || undefined,
-    });
+  async function saveDraft(): Promise<boolean> {
+    if (saving) return false;
+    saving = true;
+    saveError = '';
+    try {
+      await agents.saveProvider(providerId, {
+        label: label.trim() || undefined,
+        defaultModel: defaultModel || undefined,
+        binaryPath: binaryPath.trim() || undefined,
+        configDir: configDir.trim() || undefined,
+      });
+      return true;
+    } catch (error) {
+      saveError = error instanceof Error ? error.message : String(error);
+      return false;
+    } finally {
+      saving = false;
+    }
   }
 
-  function nextStep() {
-    if (step === 2) saveDraft();
+  async function recheckConfig() {
+    await saveDraft();
+  }
+
+  async function goToStep(target: number) {
+    if (saving) return;
+    if (step === 2 && target !== 2) {
+      const ok = await saveDraft();
+      if (!ok) return;
+    }
+    step = target;
+  }
+
+  async function nextStep() {
+    if (saving) return;
+    if (step === 2) {
+      const ok = await saveDraft();
+      if (!ok) return;
+    }
     if (step < STEPS.length - 1) step++;
     else onDone();
   }
 
   function prevStep() {
+    if (saving) return;
     if (step > 0) step--;
     else onBack?.();
+  }
+
+  async function openSignIn(url: string) {
+    try {
+      await openExternalUrl(url);
+    } catch (error) {
+      saveError = error instanceof Error ? error.message : String(error);
+    }
   }
 
   async function copyText(text: string, tag: string) {
@@ -102,7 +150,7 @@
 <div class="wizard">
   <nav class="steps" aria-label="Setup steps">
     {#each STEPS as title, i (title)}
-      <button type="button" class="step-pill" class:active={step === i} class:done={i < step} onclick={() => { if (i <= step || step === 2) { if (step === 2) saveDraft(); step = i; } }}>
+      <button type="button" class="step-pill" class:active={step === i} class:done={i < step} disabled={saving} onclick={() => { if (i <= step || step === 2) void goToStep(i); }}>
         <span class="num">{#if i < step}<Check size={11} strokeWidth={2.25} />{:else}{i + 1}{/if}</span>
         <span>{title}</span>
       </button>
@@ -113,10 +161,9 @@
     {#if step === 0}
       <h3>Choose an agent CLI</h3>
       <p class="sub">Iron connects to the CLI agents installed on this computer using your own logins and tools.</p>
-      <div class="provider-grid" role="radiogroup" aria-label="Agent provider">
+      <RadioGroup.Root class="provider-grid" orientation="horizontal" aria-label="Agent provider" value={providerId} onValueChange={(v) => { if (v) providerId = v as ProviderId; }}>
         {#each agents.providers as item (item.id)}
-          {@const selected = providerId === item.id}
-          <button type="button" class="provider-option" class:selected role="radio" aria-checked={selected} onclick={() => (providerId = item.id)}>
+          <RadioGroup.Item value={item.id} class="provider-option">
             <div class="option-head">
               <span class="option-name">{item.label}</span>
               <span class="ui-badge" class:is-ok={item.installed && item.auth?.status === 'signed-in'} class:is-warning={item.installed && item.auth?.status !== 'signed-in'}>
@@ -125,14 +172,14 @@
             </div>
             <p class="option-meta">
               {#if item.installed}
-                v{item.version ?? 'unknown'}{#if item.runtimeSupported === false}{' · Chat driver in NA-6'}{/if}
+                v{item.version ?? 'unknown'}{#if item.runtimeSupported === false}{' · Coming soon'}{/if}
               {:else}
                 Installable in step 3
               {/if}
             </p>
-          </button>
+          </RadioGroup.Item>
         {/each}
-      </div>
+      </RadioGroup.Root>
 
     {:else if step === 1}
       <h3>Identity &amp; default model</h3>
@@ -156,8 +203,8 @@
             <strong>{provider?.installed ? `${provider.label} ${provider.version ?? ''}` : `${provider?.label ?? providerId} is not installed`}</strong>
             <span class="muted">{provider?.path ?? provider?.error ?? ''}</span>
           </div>
-          <Button small variant="outline" onclick={() => agents.probeProviders(providerId)}>
-            <RefreshCw size={13} strokeWidth={1.75} /> Re-check
+          <Button small variant="outline" disabled={saving} onclick={() => void recheckConfig()}>
+            <RefreshCw size={13} strokeWidth={1.75} /> {saving ? 'Checking…' : 'Re-check'}
           </Button>
         </div>
         {#if provider?.compatibility?.message}
@@ -199,6 +246,7 @@
         <label for="setup-dir">{configDirHint}</label>
         <TextInput id="setup-dir" bind:value={configDir} placeholder="Default profile" />
       </div>
+      {#if saveError}<p class="error-line" role="alert">{saveError}</p>{/if}
 
     {:else}
       <h3>Sign in to {provider?.label ?? providerId}</h3>
@@ -213,7 +261,7 @@
             <strong>Signed in</strong>
             <span class="muted">{provider.auth.detail ?? 'Account verified'}</span>
           </div>
-          <Button small variant="outline" onclick={() => agents.probeProviders(providerId)}>
+          <Button small variant="outline" onclick={() => void agents.probeProviders(providerId)}>
             <RefreshCw size={13} strokeWidth={1.75} /> Re-check
           </Button>
         </div>
@@ -228,15 +276,17 @@
         </div>
       {/if}
 
+      {#if saveError}<p class="error-line" role="alert">{saveError}</p>{/if}
+
       {#if authFlow}
         <div class="flow-card">
           {#if authFlow.message}<p class="flow-msg">{authFlow.message}</p>{/if}
           {#if authFlow.error}<p class="error-line">{authFlow.error}</p>{/if}
           {#if authFlow.url}
             <div class="flow-row">
-              <a class="auth-link" href={authFlow.url} target="_blank" rel="noopener noreferrer">
+              <button type="button" class="auth-link" onclick={() => void openSignIn(authFlow.url!)}>
                 <ExternalLink size={13} strokeWidth={1.75} /> Open sign-in page
-              </a>
+              </button>
               <Button small variant="outline" onclick={() => copyText(authFlow.url!, 'url')}>
                 <Copy size={12} strokeWidth={1.75} /> {copied === 'url' ? 'Copied' : 'Copy link'}
               </Button>
@@ -272,13 +322,13 @@
   </div>
 
   <footer class="foot">
-    <Button variant="outline" onclick={prevStep} disabled={step === 0 && !onBack}>
+    <Button variant="outline" onclick={prevStep} disabled={saving || (step === 0 && !onBack)}>
       <ArrowLeft size={14} strokeWidth={1.75} /> Back
     </Button>
     <span class="spacer"></span>
     {#if step < STEPS.length - 1}
-      <Button variant="primary" onclick={nextStep}>
-        Continue <ArrowRight size={14} strokeWidth={1.75} />
+      <Button variant="primary" disabled={saving} onclick={() => void nextStep()}>
+        {saving ? 'Saving…' : 'Continue'} <ArrowRight size={14} strokeWidth={1.75} />
       </Button>
     {:else}
       <Button variant="primary" onclick={onDone}>{doneLabel}</Button>
@@ -290,6 +340,7 @@
   .wizard { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
   .steps { display: flex; gap: 6px; flex-wrap: wrap; }
   .step-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-sunken); color: var(--fg-muted); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+  .step-pill:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
   .step-pill.active { border-color: var(--accent); color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
   .step-pill.done { color: var(--fg); }
   .num { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--border); font-size: 11px; font-weight: 600; }
@@ -300,10 +351,11 @@
   .sub { margin: 0; font-size: var(--text-md); color: var(--fg-muted); line-height: 1.5; }
   .muted { font-size: var(--text-sm); color: var(--fg-muted); }
 
-  .provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
-  .provider-option { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); text-align: left; font: inherit; color: var(--fg); cursor: pointer; transition: border-color 120ms ease, background 120ms ease; }
-  .provider-option:hover { background: var(--hover); }
-  .provider-option.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-input)); }
+  .wizard :global(.provider-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .wizard :global(.provider-option) { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); text-align: left; font: inherit; color: var(--fg); cursor: pointer; transition: border-color 120ms ease, background 120ms ease; }
+  .wizard :global(.provider-option:hover) { background: var(--hover); }
+  .wizard :global(.provider-option:focus-visible) { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+  .wizard :global(.provider-option[data-state='checked']) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-input)); }
   .option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .option-name { font-weight: 600; font-size: var(--text-md); }
   .option-meta { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
@@ -328,12 +380,14 @@
   .auth-methods { display: flex; flex-direction: column; gap: 8px; }
   .method-btn { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); text-align: left; font: inherit; color: var(--fg); cursor: pointer; }
   .method-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+  .method-btn:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
   .method-btn span { font-size: var(--text-sm); color: var(--fg-muted); }
 
   .flow-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); }
   .flow-msg { margin: 0; font-size: var(--text-sm); color: var(--fg); }
   .flow-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .auth-link { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius); background: var(--accent); color: var(--accent-fg); text-decoration: none; font-size: var(--text-sm); font-weight: 500; }
+  .auth-link { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-fg); font: inherit; font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
+  .auth-link:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
   .code-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); }
   .device-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-lg); font-weight: 700; letter-spacing: 0.08em; }
   .submit-row { display: flex; gap: 8px; align-items: center; }

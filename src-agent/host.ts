@@ -5,7 +5,8 @@
  * A thread's provider session lives here, not in a window, so work goes on
  * while the person looks at something else or reloads the page.
  */
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -26,6 +27,10 @@ interface Thread extends ThreadSnapshot {
   session?: ProviderSession;
   mcpSessionId?: string;
   saving?: ReturnType<typeof setTimeout>;
+  dirty?: boolean;
+  writeChain?: Promise<void>;
+  /** For non-Claude providers outside full-access, whether `iron_run`/`iron_undo` was allowed for this chat. */
+  ironToolAllowed?: boolean;
 }
 
 interface PendingRelay {
@@ -39,6 +44,13 @@ interface PendingMcpQuestion {
   threadId: string;
   item: Extract<Item, { kind: 'request' }>;
   resolve(result: { answers: Record<string, string> } | { cancelled: true; reason: string }): void;
+  cleanup(): void;
+}
+
+interface PendingMcpApproval {
+  threadId: string;
+  item: Extract<Item, { kind: 'request' }>;
+  resolve(decision: 'allow' | 'allow-session' | 'deny' | 'cancelled'): void;
   cleanup(): void;
 }
 
@@ -65,18 +77,26 @@ export interface HostOptions {
 const MAX_ITEMS = 2000;
 const TITLE_CHARS = 60;
 const RELAY_TIMEOUT_MS = 120_000;
+const SAFE_THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+function canonicalCwd(raw: string): string {
+  try { return realpathSync(raw); } catch { return raw; }
+}
 
 export async function startHost(options: HostOptions) {
   const threads = new Map<string, Thread>();
   const sockets = new Set<ServerWebSocket<unknown>>();
+  const socketDocs = new Map<ServerWebSocket<unknown>, string | undefined>();
   const relays = new Map<string, PendingRelay>();
   const mcpQuestions = new Map<string, PendingMcpQuestion>();
+  const mcpApprovals = new Map<string, PendingMcpApproval>();
   const threadDir = join(options.dataDir, 'threads');
   await mkdir(threadDir, { recursive: true });
   for (const name of await readdir(threadDir)) {
     if (!name.endsWith('.json')) continue;
     try {
       const saved = JSON.parse(await readFile(join(threadDir, name), 'utf8')) as ThreadSnapshot;
+      if (!saved?.thread?.id || !SAFE_THREAD_ID.test(saved.thread.id)) continue;
       // A turn that was running when the host stopped did not finish.
       for (const turn of saved.turns) if (turn.status === 'running') Object.assign(turn, { status: 'interrupted', endedAt: turn.endedAt ?? Date.now() });
       for (const item of saved.items) {
@@ -117,10 +137,16 @@ export async function startHost(options: HostOptions) {
     };
   };
   let providerList: ProviderStatus[] = PROVIDER_ORDER.map(initialProvider);
+  const probeSeq: Record<ProviderId, number> = { claude: 0, codex: 0, antigravity: 0 };
 
   const broadcast = (message: HostMessage) => {
     const text = JSON.stringify(message);
     for (const socket of sockets) socket.send(text);
+  };
+  const sendError = (socket: ServerWebSocket<unknown> | null, error: unknown, requestId?: string) => {
+    const msg: HostMessage = { type: 'error', error: error instanceof Error ? error.message : String(error), ...(requestId ? { requestId } : {}) };
+    if (socket && sockets.has(socket)) socket.send(JSON.stringify(msg));
+    else broadcast(msg);
   };
   const setupState = (): SetupState => ({
     welcomeDone: setupStore.current.welcomeDone,
@@ -129,14 +155,23 @@ export async function startHost(options: HostOptions) {
   });
   const broadcastSetup = () => broadcast({ type: 'setup', setup: setupState() });
 
-  async function refreshProviders(target?: ProviderId) {
+  async function refreshProviders(target?: ProviderId, requestId?: string): Promise<ProviderStatus[]> {
     if (target) {
+      const seq = ++probeSeq[target];
       const updated = await probeProvider(target, baseEnv, setupStore.providerConfig(target));
-      providerList = providerList.map(p => (p.id === target ? updated : p));
+      if (probeSeq[target] === seq) {
+        providerList = providerList.map(p => (p.id === target ? updated : p));
+      }
     } else {
-      providerList = await probeAllProviders(baseEnv, setupStore.current.providers);
+      const seqs = Object.fromEntries(PROVIDER_ORDER.map(id => [id, ++probeSeq[id]])) as Record<ProviderId, number>;
+      const results = await probeAllProviders(baseEnv, setupStore.current.providers);
+      providerList = providerList.map((prev, idx) => {
+        const next = results[idx]!;
+        return probeSeq[next.id] === seqs[next.id] ? next : prev;
+      });
     }
-    broadcast({ type: 'providers', providers: providerList });
+    broadcast({ type: 'providers', providers: providerList, ...(requestId ? { requestId } : {}) });
+    return providerList;
   }
 
   const authManager = new AuthManager(
@@ -145,7 +180,10 @@ export async function startHost(options: HostOptions) {
   );
   const installManager = new InstallManager(
     () => broadcastSetup(),
-    async (provider) => { await refreshProviders(provider); },
+    async (provider) => {
+      const updated = await refreshProviders(provider);
+      return !!updated.find(p => p.id === provider)?.installed;
+    },
     options.installCommands,
   );
   const providers = (): ProviderStatus[] => providerList;
@@ -158,26 +196,79 @@ export async function startHost(options: HostOptions) {
     const executable = status?.path ?? (id === 'claude' ? options.claude.executable : id === 'codex' ? (options.codex?.executable ?? null) : null);
     return { executable, env };
   }
+
+  function snapshotJson(thread: Thread): string {
+    const { thread: info, turns, items } = thread;
+    return JSON.stringify({ thread: info, turns, items });
+  }
+
+  function persistAsync(thread: Thread) {
+    const id = thread.thread.id;
+    const payload = snapshotJson(thread);
+    thread.dirty = false;
+    const prev = thread.writeChain ?? Promise.resolve();
+    thread.writeChain = prev.then(async () => {
+      if (threads.get(id) !== thread) return;
+      const target = join(threadDir, `${id}.json`);
+      const tmp = join(threadDir, `${id}.${randomUUID()}.tmp`);
+      try {
+        await writeFile(tmp, payload, 'utf8');
+        if (threads.get(id) !== thread) {
+          await rm(tmp, { force: true });
+          return;
+        }
+        await rename(tmp, target);
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => {});
+        console.error(`Could not save thread ${id}: ${error}`);
+      }
+    });
+  }
+
+  function flushSync(thread: Thread) {
+    clearTimeout(thread.saving);
+    thread.saving = undefined;
+    if (!thread.dirty) return;
+    thread.dirty = false;
+    const id = thread.thread.id;
+    if (threads.get(id) !== thread) return;
+    const target = join(threadDir, `${id}.json`);
+    const tmp = join(threadDir, `${id}.${randomUUID()}.tmp`);
+    try {
+      writeFileSync(tmp, snapshotJson(thread), 'utf8');
+      renameSync(tmp, target);
+    } catch (error) {
+      try { void rm(tmp, { force: true }); } catch { /* ignore */ }
+      console.error(`Could not flush thread ${id}: ${error}`);
+    }
+  }
+
   const save = (thread: Thread) => {
+    if (threads.get(thread.thread.id) !== thread) return;
+    thread.dirty = true;
     clearTimeout(thread.saving);
     thread.saving = setTimeout(() => {
-      const { thread: info, turns, items } = thread;
-      void writeFile(join(threadDir, `${info.id}.json`), JSON.stringify({ thread: info, turns, items })).catch(error => console.error(`Could not save thread ${info.id}: ${error}`));
+      thread.saving = undefined;
+      if (threads.get(thread.thread.id) !== thread) return;
+      persistAsync(thread);
     }, 500);
   };
   const patch = (thread: Thread, change: Partial<ThreadInfo>) => {
+    if (threads.get(thread.thread.id) !== thread) return;
     Object.assign(thread.thread, change, { updatedAt: Date.now() });
     broadcast({ type: 'thread', thread: thread.thread });
     save(thread);
   };
   const upsertItem = (thread: Thread, item: Item) => {
-    const index = thread.items.findIndex(existing => existing.id === item.id);
-    if (index >= 0) thread.items[index] = item;
+    if (threads.get(thread.thread.id) !== thread) return;
+    const copy = { ...item };
+    const index = thread.items.findIndex(existing => existing.id === copy.id);
+    if (index >= 0) thread.items[index] = copy;
     else {
-      thread.items.push(item);
+      thread.items.push(copy);
       if (thread.items.length > MAX_ITEMS) thread.items.splice(0, thread.items.length - MAX_ITEMS);
     }
-    broadcast({ type: 'item', threadId: thread.thread.id, item });
+    broadcast({ type: 'item', threadId: thread.thread.id, item: copy });
     save(thread);
   };
   const activeTurnId = (thread: Thread) =>
@@ -199,16 +290,103 @@ export async function startHost(options: HostOptions) {
     return true;
   }
 
-  function cancelThreadMcpQuestions(threadId: string, reason: string) {
+  function settleMcpApproval(
+    requestId: string,
+    status: 'resolved' | 'cancelled',
+    decision: 'allow' | 'allow-session' | 'deny' | 'cancelled',
+    answer?: string,
+  ): boolean {
+    const entry = mcpApprovals.get(requestId);
+    if (!entry) return false;
+    mcpApprovals.delete(requestId);
+    entry.cleanup();
+    const thread = threads.get(entry.threadId);
+    if (thread) {
+      if (decision === 'allow-session') thread.ironToolAllowed = true;
+      upsertItem(thread, { ...entry.item, status, answer });
+    }
+    entry.resolve(decision);
+    return true;
+  }
+
+  function cancelThreadMcpRequests(threadId: string, reason: string) {
     for (const [requestId, entry] of [...mcpQuestions]) {
       if (entry.threadId === threadId) settleMcpQuestion(requestId, 'cancelled', { cancelled: true, reason });
     }
+    for (const [requestId, entry] of [...mcpApprovals]) {
+      if (entry.threadId === threadId) settleMcpApproval(requestId, 'cancelled', 'cancelled');
+    }
   }
 
-  function relayTool(threadId: string, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-    const socket = [...sockets].at(-1);
-    if (!socket) return Promise.reject(new Error("Iron's editor window is not connected."));
-    if (signal.aborted) return Promise.reject(new Error('Tool call aborted.'));
+  async function confirmIronTool(thread: Thread, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) throw new Error('Tool call aborted.');
+    const requestId = `request:mcp:${randomUUID()}`;
+    const item: Extract<Item, { kind: 'request' }> = {
+      kind: 'request',
+      id: requestId,
+      turnId: activeTurnId(thread),
+      status: 'pending',
+      body: {
+        type: 'approval',
+        tool: `iron:${tool}`,
+        input: args,
+        reason: 'This tool executes code or modifies the open Iron document.',
+        canRemember: true,
+      },
+    };
+    upsertItem(thread, item);
+    const decision = await new Promise<'allow' | 'allow-session' | 'deny' | 'cancelled'>(resolve => {
+      const onAbort = () => settleMcpApproval(requestId, 'cancelled', 'cancelled');
+      signal.addEventListener('abort', onAbort, { once: true });
+      mcpApprovals.set(requestId, {
+        threadId: thread.thread.id,
+        item,
+        resolve,
+        cleanup: () => signal.removeEventListener('abort', onAbort),
+      });
+    });
+    if (decision === 'deny') throw new Error('The user declined this Iron tool call.');
+    if (decision === 'cancelled') throw new Error('The Iron tool approval was cancelled.');
+  }
+
+  function selectSocketForThread(boundDoc: string | undefined, needsBoundDoc: boolean): ServerWebSocket<unknown> | undefined {
+    const list = [...sockets];
+    if (!list.length) return undefined;
+    if (needsBoundDoc && boundDoc) {
+      const matching = list.findLast(s => socketDocs.get(s) === boundDoc);
+      if (matching) return matching;
+      // If connected windows report their active document and none has boundDoc open, reject rather than mutating the wrong doc.
+      const anyReported = list.some(s => socketDocs.get(s) !== undefined);
+      if (anyReported) return undefined;
+    }
+    return list.at(-1);
+  }
+
+  async function relayTool(threadId: string, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+    const thread = threads.get(threadId);
+    if (!thread) throw new Error('No such thread.');
+    // Outside full-access, gate document-mutating / script-executing MCP tools for non-Claude providers
+    // (Claude gates them natively through canUseTool by excluding them from allowedTools).
+    if (
+      thread.thread.provider !== 'claude'
+      && thread.thread.mode !== 'full-access'
+      && !thread.ironToolAllowed
+      && (tool === 'iron_run' || tool === 'iron_undo')
+    ) {
+      await confirmIronTool(thread, tool, args, signal);
+    }
+
+    const explicitDoc = typeof args.document === 'string' && args.document.trim() ? args.document.trim() : undefined;
+    const boundDoc = thread.thread.documentId;
+    const needsBoundDoc = (tool === 'iron_run' && !explicitDoc) || tool === 'iron_capture' || tool === 'iron_undo';
+    const socket = selectSocketForThread(boundDoc, needsBoundDoc);
+    if (!socket) {
+      if (sockets.size > 0 && needsBoundDoc && boundDoc) {
+        throw new Error(`The document bound to this chat (${boundDoc}) is not currently open in Iron.`);
+      }
+      throw new Error("Iron's editor window is not connected.");
+    }
+    if (signal.aborted) throw new Error('Tool call aborted.');
     const callId = randomUUID();
     return new Promise((resolve, reject) => {
       const onAbort = () => {
@@ -227,7 +405,14 @@ export async function startHost(options: HostOptions) {
       };
       signal.addEventListener('abort', onAbort, { once: true });
       relays.set(callId, { socket, resolve, reject, cleanup });
-      socket.send(JSON.stringify({ type: 'tool_call', callId, threadId, tool, args } satisfies HostMessage));
+      socket.send(JSON.stringify({
+        type: 'tool_call',
+        callId,
+        threadId,
+        ...(boundDoc ? { documentId: boundDoc } : {}),
+        tool,
+        args,
+      } satisfies HostMessage));
     });
   }
 
@@ -272,68 +457,102 @@ export async function startHost(options: HostOptions) {
   });
 
   function closeSession(thread: Thread) {
-    thread.session?.close();
+    const existing = thread.session;
     thread.session = undefined;
+    existing?.close();
     if (thread.mcpSessionId) {
       mcpRegistry.revokeSession(thread.mcpSessionId);
       thread.mcpSessionId = undefined;
     }
-    cancelThreadMcpQuestions(thread.thread.id, 'The session closed.');
+    cancelThreadMcpRequests(thread.thread.id, 'The session closed.');
   }
 
   function session(thread: Thread): ProviderSession {
     if (thread.session) return thread.session;
+    if (thread.thread.provider === 'antigravity') {
+      throw new Error('Antigravity chat support is coming soon. Use Claude Code or Codex for now.');
+    }
+    const { executable, env } = resolveExecAndEnv(thread.thread.provider);
+    if (!executable) {
+      throw new Error(thread.thread.provider === 'codex' ? 'Codex CLI is not installed.' : 'Claude Code is not installed.');
+    }
+
+    let created: ProviderSession | null = null;
+    const active = () => threads.get(thread.thread.id) === thread && (!created || thread.session === created);
     const sink = {
-      item(item: Item) { upsertItem(thread, item); },
+      item(item: Item) {
+        if (!active()) return;
+        upsertItem(thread, item);
+      },
       delta(itemId: string, text: string) {
+        if (!active()) return;
         const item = thread.items.find(existing => existing.id === itemId);
         if (item && (item.kind === 'assistant' || item.kind === 'reasoning')) item.text += text;
         broadcast({ type: 'delta', threadId: thread.thread.id, itemId, text });
+        save(thread);
       },
       turn(turn: Turn) {
+        if (!active()) return;
         const index = thread.turns.findIndex(existing => existing.id === turn.id);
         if (index >= 0) thread.turns[index] = turn; else thread.turns.push(turn);
-        if (turn.status !== 'running') cancelThreadMcpQuestions(thread.thread.id, 'The turn ended.');
+        if (turn.status !== 'running') cancelThreadMcpRequests(thread.thread.id, 'The turn ended.');
         broadcast({ type: 'turn', threadId: thread.thread.id, turn });
         save(thread);
       },
-      thread(change: Partial<ThreadInfo>) { patch(thread, change); },
+      thread(change: Partial<ThreadInfo>) {
+        if (!active()) return;
+        patch(thread, change);
+      },
     };
+
     const mcp = options.disableMcp ? undefined : mcpRegistry.issue({ threadId: thread.thread.id, provider: thread.thread.provider });
     thread.mcpSessionId = mcp?.sessionId;
-    if (thread.thread.provider === 'antigravity') {
-      throw new Error('Antigravity chat runtime is planned for NA-6. Use Claude Code or Codex for now.');
+    try {
+      created = thread.thread.provider === 'codex'
+        ? codexSession(thread.thread, sink, {
+            executable,
+            env,
+            instructions: instructions({ hasIronMcp: !!mcp }),
+            mcp,
+          })
+        : claudeSession(thread.thread, sink, {
+            executable,
+            env,
+            instructions: instructions({ hasIronMcp: !!mcp }),
+            mcp,
+          });
+      thread.session = created;
+      return created;
+    } catch (error) {
+      if (thread.mcpSessionId) {
+        mcpRegistry.revokeSession(thread.mcpSessionId);
+        thread.mcpSessionId = undefined;
+      }
+      throw error;
     }
-    const { executable, env } = resolveExecAndEnv(thread.thread.provider);
-    if (thread.thread.provider === 'codex') {
-      if (!executable) throw new Error('Codex CLI is not installed.');
-      thread.session = codexSession(thread.thread, sink, {
-        executable,
-        env,
-        instructions: instructions({ hasIronMcp: !!mcp }),
-        mcp,
-      });
-      return thread.session;
-    }
-    if (!executable) throw new Error('Claude Code is not installed.');
-    thread.session = claudeSession(thread.thread, sink, {
-      executable,
-      env,
-      instructions: instructions({ hasIronMcp: !!mcp }),
-      mcp,
-    });
-    return thread.session;
   }
 
   function respondMcp(requestId: string, response: RequestResponse): boolean {
-    if (!mcpQuestions.has(requestId)) return false;
-    if ('answers' in response) {
-      return settleMcpQuestion(requestId, 'resolved', { answers: response.answers }, Object.values(response.answers).join('; '));
+    if (mcpQuestions.has(requestId)) {
+      if ('answers' in response) {
+        return settleMcpQuestion(requestId, 'resolved', { answers: response.answers }, Object.values(response.answers).join('; '));
+      }
+      return settleMcpQuestion(requestId, 'resolved', { cancelled: true, reason: 'The user skipped this question.' }, 'Skipped');
     }
-    return settleMcpQuestion(requestId, 'resolved', { cancelled: true, reason: 'The user skipped this question.' }, 'Skipped');
+    if (mcpApprovals.has(requestId)) {
+      if ('answers' in response) return false;
+      if (response.decision === 'deny') return settleMcpApproval(requestId, 'resolved', 'deny', 'Declined');
+      if (response.decision === 'allow-session') return settleMcpApproval(requestId, 'resolved', 'allow-session', 'Allowed for this chat');
+      return settleMcpApproval(requestId, 'resolved', 'allow', 'Allowed');
+    }
+    return false;
   }
 
-  function handle(message: ClientMessage) {
+  function handle(socket: ServerWebSocket<unknown>, message: ClientMessage) {
+    if (message.type === 'window_state') {
+      socketDocs.set(socket, message.documentId?.trim() || undefined);
+      return;
+    }
     if (message.type === 'tool_result') {
       const pending = relays.get(message.callId);
       if (!pending) return;
@@ -344,26 +563,24 @@ export async function startHost(options: HostOptions) {
       return;
     }
     if (message.type === 'probe_providers') {
-      void refreshProviders(message.provider);
+      void refreshProviders(message.provider, message.requestId).catch(err => sendError(socket, err, message.requestId));
       return;
     }
     if (message.type === 'save_provider') {
       void (async () => {
         await setupStore.saveProvider(message.provider, message.config);
-        await refreshProviders(message.provider);
-      })();
+        await refreshProviders(message.provider, message.requestId);
+      })().catch(err => sendError(socket, err, message.requestId));
       return;
     }
     if (message.type === 'start_login') {
       const { executable, env } = resolveExecAndEnv(message.provider);
       if (!executable) throw new Error(`${PROVIDER_DEFINITIONS[message.provider].label} is not installed yet.`);
-      void authManager.start(message.provider, message.methodId, executable, env);
+      void authManager.start(message.provider, message.methodId, executable, env).catch(err => sendError(socket, err));
       return;
     }
     if (message.type === 'submit_login') {
-      void authManager.submit(message.provider, message.value).catch(err => {
-        broadcast({ type: 'error', error: err instanceof Error ? err.message : String(err) });
-      });
+      void authManager.submit(message.provider, message.value).catch(err => sendError(socket, err));
       return;
     }
     if (message.type === 'cancel_login') {
@@ -373,9 +590,7 @@ export async function startHost(options: HostOptions) {
     if (message.type === 'logout_provider') {
       const { executable, env } = resolveExecAndEnv(message.provider);
       if (!executable) throw new Error(`${PROVIDER_DEFINITIONS[message.provider].label} is not installed.`);
-      void authManager.logout(message.provider, executable, env).catch(err => {
-        broadcast({ type: 'error', error: err instanceof Error ? err.message : String(err) });
-      });
+      void authManager.logout(message.provider, executable, env).catch(err => sendError(socket, err));
       return;
     }
     if (message.type === 'install_provider') {
@@ -388,14 +603,33 @@ export async function startHost(options: HostOptions) {
       return;
     }
     if (message.type === 'dismiss_welcome') {
-      void setupStore.setWelcomeDone(message.done ?? true).then(() => broadcastSetup());
+      void setupStore.setWelcomeDone(message.done ?? true)
+        .then(() => broadcastSetup())
+        .catch(err => sendError(socket, err));
       return;
     }
     if (message.type === 'create') {
-      const { id, provider, cwd, mode, model } = message.thread;
+      const { id, provider, cwd, mode, model, documentId } = message.thread;
+      if (!SAFE_THREAD_ID.test(id)) throw new Error('Invalid thread id.');
       if (threads.has(id)) throw new Error('That thread already exists.');
       const now = Date.now();
-      const thread: Thread = { thread: { id, provider, cwd: cwd || homedir(), mode, model, title: 'New chat', createdAt: now, updatedAt: now, status: 'idle' }, turns: [], items: [] };
+      const boundDoc = documentId?.trim() || socketDocs.get(socket);
+      const thread: Thread = {
+        thread: {
+          id,
+          provider,
+          cwd: canonicalCwd(cwd || homedir()),
+          mode,
+          model,
+          ...(boundDoc ? { documentId: boundDoc } : {}),
+          title: 'New chat',
+          createdAt: now,
+          updatedAt: now,
+          status: 'idle',
+        },
+        turns: [],
+        items: [],
+      };
       threads.set(id, thread);
       broadcast({ type: 'thread', thread: thread.thread });
       save(thread);
@@ -407,6 +641,8 @@ export async function startHost(options: HostOptions) {
       case 'send': {
         const text = message.text.trim();
         if (!text) return;
+        const docId = message.documentId?.trim() || socketDocs.get(socket);
+        if (!thread.thread.documentId && docId) patch(thread, { documentId: docId });
         const turn: Turn = { id: randomUUID(), status: 'running', startedAt: Date.now() };
         const user: Item = { kind: 'user', id: `user:${turn.id}`, turnId: turn.id, text };
         const provider = session(thread);
@@ -417,7 +653,7 @@ export async function startHost(options: HostOptions) {
         return;
       }
       case 'interrupt':
-        cancelThreadMcpQuestions(thread.thread.id, 'The user stopped the turn.');
+        cancelThreadMcpRequests(thread.thread.id, 'The user stopped the turn.');
         thread.session?.interrupt();
         return;
       case 'respond':
@@ -425,24 +661,44 @@ export async function startHost(options: HostOptions) {
         if (!thread.session?.respond(message.requestId, message.response)) throw new Error('That request is no longer waiting.');
         return;
       case 'configure': {
-        const change: Partial<ThreadInfo> = {};
-        if (message.mode) { change.mode = message.mode; thread.session?.setMode(message.mode); }
-        // A new folder or model needs a new process; the conversation resumes in it.
-        if (message.cwd !== undefined || message.model !== undefined) {
-          if (thread.turns.some(turn => turn.status === 'running')) throw new Error('Wait for the turn to finish first.');
-          if (message.cwd !== undefined) change.cwd = message.cwd;
-          if (message.model !== undefined) change.model = message.model || undefined;
-          closeSession(thread);
+        if (thread.turns.some(turn => turn.status === 'running')) {
+          throw new Error('Wait for the turn to finish first.');
         }
+        const change: Partial<ThreadInfo> = {};
+        const needsRestart = message.cwd !== undefined || message.model !== undefined;
+        if (message.cwd !== undefined) change.cwd = canonicalCwd(message.cwd);
+        if (message.model !== undefined) change.model = message.model || undefined;
+        if (message.mode) {
+          if (message.mode !== 'full-access') thread.ironToolAllowed = false;
+          if (needsRestart || !thread.session) {
+            change.mode = message.mode;
+            if (needsRestart) closeSession(thread);
+            patch(thread, change);
+          } else {
+            const nextMode = message.mode;
+            void Promise.resolve(thread.session.setMode(nextMode))
+              .then(() => {
+                if (threads.get(thread.thread.id) !== thread) return;
+                patch(thread, { mode: nextMode });
+              })
+              .catch(err => sendError(socket, err));
+          }
+          return;
+        }
+        if (needsRestart) closeSession(thread);
         patch(thread, change);
         return;
       }
       case 'delete':
+        clearTimeout(thread.saving);
+        thread.saving = undefined;
+        thread.dirty = false;
+        threads.delete(thread.thread.id);
         closeSession(thread);
         mcpRegistry.revokeThread(thread.thread.id);
-        clearTimeout(thread.saving);
-        threads.delete(thread.thread.id);
-        void rm(join(threadDir, `${thread.thread.id}.json`), { force: true });
+        void (thread.writeChain ?? Promise.resolve())
+          .catch(() => {})
+          .finally(() => rm(join(threadDir, `${thread.thread.id}.json`), { force: true }).catch(() => {}));
         broadcast({ type: 'deleted', threadId: thread.thread.id });
         return;
     }
@@ -454,7 +710,11 @@ export async function startHost(options: HostOptions) {
     return /^(127\.0\.0\.1|localhost):\d+$/.test(host) && (!origin || options.origins.includes(origin));
   };
   const expected = Buffer.from(options.token);
-  const tokenMatches = (value: string | undefined) => !!value && value.length === options.token.length && timingSafeEqual(Buffer.from(value), expected);
+  const tokenMatches = (value: string | undefined) => {
+    if (!value) return false;
+    const buf = Buffer.from(value);
+    return buf.length === expected.length && timingSafeEqual(buf, expected);
+  };
 
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -467,8 +727,10 @@ export async function startHost(options: HostOptions) {
         return new Response('Forbidden', { status: 403 });
       }
       if (url.pathname === '/pair' && options.allowPairing && request.method === 'POST') {
-        // Dev pages only: the origin check above already limited who asks.
-        return Response.json({ token: options.token }, { headers: { 'Access-Control-Allow-Origin': request.headers.get('origin') ?? '' } });
+        const origin = request.headers.get('origin');
+        // Require an explicitly allowed browser Origin so local non-browser processes cannot fetch the WS token.
+        if (!origin || !options.origins.includes(origin)) return new Response('Forbidden', { status: 403 });
+        return Response.json({ token: options.token }, { headers: { 'Access-Control-Allow-Origin': origin } });
       }
       if (url.pathname === '/ws') {
         const offered = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(part => part.trim());
@@ -490,6 +752,7 @@ export async function startHost(options: HostOptions) {
       },
       close(socket) {
         sockets.delete(socket);
+        socketDocs.delete(socket);
         for (const [callId, pending] of [...relays]) {
           if (pending.socket !== socket) continue;
           relays.delete(callId);
@@ -499,9 +762,9 @@ export async function startHost(options: HostOptions) {
       },
       message(socket, raw) {
         try {
-          handle(JSON.parse(String(raw)) as ClientMessage);
+          handle(socket, JSON.parse(String(raw)) as ClientMessage);
         } catch (error) {
-          socket.send(JSON.stringify({ type: 'error', error: error instanceof Error ? error.message : String(error) } satisfies HostMessage));
+          sendError(socket, error);
         }
       },
     },
@@ -509,7 +772,7 @@ export async function startHost(options: HostOptions) {
   boundPort = server.port!;
   if (options.autoProbe) {
     // Run passive auth + model probes after the port is ready so startup never blocks.
-    void refreshProviders();
+    void refreshProviders().catch(err => console.error(`Initial provider probe failed: ${err}`));
   }
 
   return {
@@ -520,8 +783,8 @@ export async function startHost(options: HostOptions) {
       authManager.cancel();
       installManager.cancel();
       for (const thread of threads.values()) {
-        clearTimeout(thread.saving);
         closeSession(thread);
+        flushSync(thread);
       }
       for (const [callId, pending] of [...relays]) {
         relays.delete(callId);

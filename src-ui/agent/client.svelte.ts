@@ -13,12 +13,32 @@ const LAST_THREAD = 'iron.agent.thread';
 
 export type ConnectionState = { status: 'connecting' } | { status: 'connected' } | { status: 'unavailable'; reason: string };
 
+interface PendingAck {
+  resolve(): void;
+  reject(error: Error): void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+function currentDocumentId(): string | undefined {
+  const id = (window as any).__iron?.scope?.()?.current?.id;
+  return typeof id === 'string' && id.trim() ? id.trim() : undefined;
+}
+
 async function discover(): Promise<{ endpoint: string; token: string }> {
   if (isNativeHost()) return await (window as any).__TAURI__.core.invoke('agent_host');
   if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) throw new Error('Agents run in the Iron desktop app.');
   const response = await fetch(`${DEV_HOST}/pair`, { method: 'POST' }).catch(() => null);
   if (!response?.ok) throw new Error('Start the agent host with `bun run agent:dev`, or use the Iron desktop app.');
   return { endpoint: `${DEV_HOST.replace('http', 'ws')}/ws`, token: (await response.json()).token };
+}
+
+/** Open an `https://` URL in the system browser on native, or a new tab in web dev mode. */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isNativeHost()) {
+    await (window as any).__TAURI__.core.invoke('open_external', { url });
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 export class AgentClient {
@@ -32,6 +52,9 @@ export class AgentClient {
   lastError = $state('');
   private socket: WebSocket | null = null;
   private retry = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeDocumentId: string | undefined = undefined;
+  private pendingAcks = new Map<string, PendingAck>();
 
   constructor() {
     try { this.currentId = localStorage.getItem(LAST_THREAD) ?? ''; } catch { /* storage may be blocked */ }
@@ -47,25 +70,75 @@ export class AgentClient {
     return [...this.threads].sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
   }
 
+  setDocumentId(documentId: string | undefined) {
+    const normalized = documentId?.trim() || undefined;
+    if (this.activeDocumentId === normalized) return;
+    this.activeDocumentId = normalized;
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: 'window_state', documentId: normalized } satisfies ClientMessage));
+    }
+  }
+
+  private scheduleReconnect() {
+    if (this.retryTimer) return;
+    const delay = Math.min(10_000, 500 * 2 ** Math.min(this.retry++, 5));
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.connect();
+    }, delay);
+  }
+
+  private failPendingAcks(reason: string) {
+    for (const [id, entry] of [...this.pendingAcks]) {
+      this.pendingAcks.delete(id);
+      clearTimeout(entry.timer);
+      entry.reject(new Error(reason));
+    }
+  }
+
   private async connect() {
     this.connection = { status: 'connecting' };
     let target: { endpoint: string; token: string };
     try { target = await discover(); }
-    catch (error) { this.connection = { status: 'unavailable', reason: error instanceof Error ? error.message : String(error) }; return; }
+    catch (error) {
+      this.connection = { status: 'unavailable', reason: error instanceof Error ? error.message : String(error) };
+      // Keep retrying in case the sidecar is restarting or started slightly later.
+      if (isNativeHost() || /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+        this.scheduleReconnect();
+      }
+      return;
+    }
     const socket = new WebSocket(target.endpoint, [AGENT_PROTOCOL, target.token]);
     this.socket = socket;
-    socket.onopen = () => { this.retry = 0; this.connection = { status: 'connected' }; };
+    socket.onopen = () => {
+      this.retry = 0;
+      this.connection = { status: 'connected' };
+      const docId = this.activeDocumentId ?? currentDocumentId();
+      this.activeDocumentId = docId;
+      socket.send(JSON.stringify({ type: 'window_state', documentId: docId } satisfies ClientMessage));
+    };
     socket.onmessage = event => this.receive(JSON.parse(String(event.data)) as HostMessage);
     socket.onclose = () => {
       if (this.socket !== socket) return;
       this.socket = null;
+      this.failPendingAcks('Lost connection to the agent host.');
       this.connection = { status: 'unavailable', reason: 'Lost the connection to the agent host. Reconnecting…' };
       // The host outlives page reloads; it may be restarting.
-      setTimeout(() => void this.connect(), Math.min(10_000, 500 * 2 ** this.retry++));
+      this.scheduleReconnect();
     };
   }
 
   private snapshot(id: string) { return this.threads.find(t => t.thread.id === id); }
+
+  private settleAck(requestId: string | undefined, error?: string) {
+    if (!requestId) return;
+    const entry = this.pendingAcks.get(requestId);
+    if (!entry) return;
+    this.pendingAcks.delete(requestId);
+    clearTimeout(entry.timer);
+    if (error) entry.reject(new Error(error));
+    else entry.resolve();
+  }
 
   private receive(message: HostMessage) {
     switch (message.type) {
@@ -79,6 +152,7 @@ export class AgentClient {
         return;
       case 'providers':
         this.providers = message.providers;
+        this.settleAck(message.requestId);
         return;
       case 'setup':
         this.setup = message.setup;
@@ -113,27 +187,46 @@ export class AgentClient {
         if (this.currentId === message.threadId) this.open(this.listed[0]?.thread.id ?? '');
         return;
       case 'tool_call':
-        void this.executeToolCall(message.callId, message.tool, message.args);
+        void this.executeToolCall(message.callId, message.tool, message.args, message.documentId);
         return;
       case 'error':
         this.lastError = message.error;
+        this.settleAck(message.requestId, message.error);
         return;
     }
   }
 
-  private async executeToolCall(callId: string, tool: string, args: Record<string, unknown>) {
+  private async executeToolCall(callId: string, tool: string, args: Record<string, unknown>, boundDocumentId?: string) {
     try {
-      const result = await runIronTool(tool, args);
+      const result = await runIronTool(tool, args, boundDocumentId);
       this.post({ type: 'tool_result', callId, ok: true, result });
     } catch (error) {
       this.post({ type: 'tool_result', callId, ok: false, error: error instanceof Error ? error.message : String(error) });
     }
   }
 
-  private post(message: ClientMessage) {
-    if (this.socket?.readyState !== WebSocket.OPEN) { this.lastError = 'The agent host is not connected.'; return; }
+  private post(message: ClientMessage): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) { this.lastError = 'The agent host is not connected.'; return false; }
     this.lastError = '';
     this.socket.send(JSON.stringify(message));
+    return true;
+  }
+
+  private postWithAck(build: (requestId: string) => ClientMessage, timeoutMs = 20_000): Promise<void> {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      const err = new Error('The agent host is not connected.');
+      this.lastError = err.message;
+      return Promise.reject(err);
+    }
+    const requestId = crypto.randomUUID();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingAcks.delete(requestId);
+        reject(new Error('Request timed out waiting for the agent host.'));
+      }, timeoutMs);
+      this.pendingAcks.set(requestId, { resolve, reject, timer });
+      this.post(build(requestId));
+    });
   }
 
   open(id: string) {
@@ -141,30 +234,45 @@ export class AgentClient {
     try { localStorage.setItem(LAST_THREAD, id); } catch { /* storage may be blocked */ }
   }
 
-  /** A new thread with the chosen (or last) provider, folder and mode (full access first). */
+  /** A new thread with the chosen (or last) provider, folder, mode (full access first), and configured default model. */
   create(provider?: ProviderId): string {
     const id = crypto.randomUUID();
     const prior = this.current?.thread;
     const runnable = this.providers.filter(p => p.runtimeSupported !== false);
     const chosen: ProviderId = provider ?? prior?.provider ?? runnable.find(p => p.installed)?.id ?? 'claude';
     const configuredModel = this.providers.find(p => p.id === chosen)?.config?.defaultModel;
-    const model = prior && prior.provider === chosen ? (prior.model ?? configuredModel) : configuredModel;
-    this.post({ type: 'create', thread: { id, provider: chosen, cwd: prior?.cwd ?? this.home, mode: prior?.mode ?? 'full-access', model } });
+    const model = configuredModel || undefined;
+    const cwd = prior?.cwd ?? this.home;
+    const mode = prior?.mode ?? 'full-access';
+    const documentId = currentDocumentId();
+    const now = Date.now();
+    // Optimistically insert so rapid create -> send/configure never spawns a second orphaned thread.
+    this.threads.push({
+      thread: { id, provider: chosen, cwd, mode, model, ...(documentId ? { documentId } : {}), title: 'New chat', createdAt: now, updatedAt: now, status: 'idle' },
+      turns: [],
+      items: [],
+    });
     this.open(id);
+    this.post({ type: 'create', thread: { id, provider: chosen, cwd, mode, model, ...(documentId ? { documentId } : {}) } });
     return id;
   }
 
   send(text: string, provider?: ProviderId) {
     const id = this.current ? this.currentId : this.create(provider);
-    this.post({ type: 'send', threadId: id, text });
+    const documentId = currentDocumentId();
+    this.post({ type: 'send', threadId: id, text, ...(documentId ? { documentId } : {}) });
   }
 
   interrupt() { if (this.currentId) this.post({ type: 'interrupt', threadId: this.currentId }); }
   respond(requestId: string, response: RequestResponse) { this.post({ type: 'respond', threadId: this.currentId, requestId, response }); }
   configure(change: { mode?: PermissionMode; cwd?: string; model?: string }) { if (this.currentId) this.post({ type: 'configure', threadId: this.currentId, ...change }); }
   remove(id: string) { this.post({ type: 'delete', threadId: id }); }
-  probeProviders(provider?: ProviderId) { this.post({ type: 'probe_providers', provider }); }
-  saveProvider(provider: ProviderId, config: ProviderConfig) { this.post({ type: 'save_provider', provider, config }); }
+  probeProviders(provider?: ProviderId): Promise<void> {
+    return this.postWithAck(requestId => ({ type: 'probe_providers', provider, requestId })).catch(() => {});
+  }
+  saveProvider(provider: ProviderId, config: ProviderConfig): Promise<void> {
+    return this.postWithAck(requestId => ({ type: 'save_provider', provider, config, requestId }));
+  }
   startLogin(provider: ProviderId, methodId: string) { this.post({ type: 'start_login', provider, methodId }); }
   submitLogin(provider: ProviderId, value: string) { this.post({ type: 'submit_login', provider, value }); }
   cancelLogin(provider: ProviderId) { this.post({ type: 'cancel_login', provider }); }
@@ -188,23 +296,31 @@ export function agentClient(): AgentClient {
 }
 
 /** Run an `iron` MCP tool call against this window's document SDK (NA-2). */
-async function runIronTool(tool: string, args: Record<string, unknown>): Promise<unknown> {
+async function runIronTool(tool: string, args: Record<string, unknown>, boundDocumentId?: string): Promise<unknown> {
   const iron = (window as any).__iron;
   const code = iron?.code;
   if (!code) throw new Error('Iron document engine is not ready yet.');
+  const openDocId = currentDocumentId();
+  const assertBoundOpen = () => {
+    if (boundDocumentId && openDocId !== boundDocumentId) {
+      throw new Error(`The document bound to this chat (${boundDocumentId}) is not currently open in this window.`);
+    }
+  };
   switch (tool) {
     case 'iron_run': {
       const script = typeof args.script === 'string' ? args.script : '';
       const targetDoc = typeof args.document === 'string' ? args.document.trim() : '';
       if (targetDoc) {
-        const currentScope = iron.scope?.()?.current?.id;
-        if (!currentScope || currentScope !== targetDoc) {
+        if (!openDocId || openDocId !== targetDoc) {
           return await iron.runInDocument(targetDoc, script);
         }
+      } else {
+        assertBoundOpen();
       }
       return await code.run(script);
     }
     case 'iron_capture': {
+      assertBoundOpen();
       let composition = typeof args.composition === 'string' ? args.composition.trim() : '';
       if (!composition) {
         const idx = await code.index();
@@ -229,6 +345,7 @@ async function runIronTool(tool: string, args: Record<string, unknown>): Promise
       return { overview: code.help(), capabilities: code.capabilities() };
     }
     case 'iron_undo':
+      assertBoundOpen();
       return await code.undo();
     default:
       throw new Error(`Unknown Iron tool: ${tool}`);

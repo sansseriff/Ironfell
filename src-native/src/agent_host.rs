@@ -6,11 +6,16 @@ use std::{
     io::{BufRead, BufReader, Read},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 const READY: &str = "IRON_AGENT_HOST_READY ";
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_FAST_RESTARTS: u32 = 5;
 
 enum State {
     Starting,
@@ -20,9 +25,11 @@ enum State {
 
 pub struct AgentHost {
     token: String,
+    data_dir: PathBuf,
     state: Mutex<State>,
     changed: Condvar,
     child: Mutex<Option<Child>>,
+    shutting_down: AtomicBool,
 }
 
 fn token() -> std::io::Result<String> {
@@ -62,17 +69,32 @@ impl AgentHost {
     pub fn start(data_dir: PathBuf) -> Arc<Self> {
         let host = Arc::new(AgentHost {
             token: token().unwrap_or_default(),
+            data_dir,
             state: Mutex::new(State::Starting),
             changed: Condvar::new(),
             child: Mutex::new(None),
+            shutting_down: AtomicBool::new(false),
         });
+        host.spawn_once(0);
+        host
+    }
+
+    fn spawn_once(self: &Arc<Self>, fast_failures: u32) {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            *state = State::Starting;
+            self.changed.notify_all();
+        }
         let spawned = (|| -> Result<Child, String> {
-            if host.token.len() < 32 {
+            if self.token.len() < 32 {
                 return Err("could not make an agent host token".into());
             }
             command()?
-                .env("IRON_AGENT_HOST_TOKEN", &host.token)
-                .env("IRON_AGENT_DATA_DIR", data_dir)
+                .env("IRON_AGENT_HOST_TOKEN", &self.token)
+                .env("IRON_AGENT_DATA_DIR", &self.data_dir)
                 .env("IRON_AGENT_HOST_PARENT", "stdin")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -83,36 +105,64 @@ impl AgentHost {
         match spawned {
             Ok(mut child) => {
                 let stdout = child.stdout.take();
-                *host.child.lock().unwrap() = Some(child);
-                let reader = host.clone();
+                *self.child.lock().unwrap() = Some(child);
+                let reader = self.clone();
+                let started_at = Instant::now();
                 std::thread::spawn(move || {
-                    let Some(stdout) = stdout else { return };
-                    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                        if let Some(ready) = line.strip_prefix(READY) {
-                            let port = serde_json::from_str::<Value>(ready)
-                                .ok()
-                                .and_then(|value| value["port"].as_u64())
-                                .and_then(|port| u16::try_from(port).ok());
-                            reader.set(port.map_or_else(|| State::Failed(format!("bad ready line: {ready}")), State::Ready));
-                        } else {
-                            println!("[agent-host] {line}");
+                    let mut became_ready = false;
+                    if let Some(stdout) = stdout {
+                        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                            if let Some(ready) = line.strip_prefix(READY) {
+                                let port = serde_json::from_str::<Value>(ready)
+                                    .ok()
+                                    .and_then(|value| value["port"].as_u64())
+                                    .and_then(|port| u16::try_from(port).ok());
+                                if let Some(port) = port {
+                                    became_ready = true;
+                                    reader.set(State::Ready(port));
+                                } else {
+                                    reader.set(State::Failed(format!("bad ready line: {ready}")));
+                                }
+                            } else {
+                                println!("[agent-host] {line}");
+                            }
                         }
                     }
-                    reader.set(State::Failed("the agent host exited".into()));
+                    // Reap the exited child if it hasn't been stopped externally.
+                    if let Some(mut c) = reader.child.lock().unwrap().take() {
+                        let _ = c.wait();
+                    }
+                    if reader.shutting_down.load(Ordering::SeqCst) {
+                        reader.set(State::Failed("the agent host stopped".into()));
+                        return;
+                    }
+                    let healthy = became_ready && started_at.elapsed() >= Duration::from_secs(10);
+                    let next_failures = if healthy { 0 } else { fast_failures + 1 };
+                    if next_failures <= MAX_FAST_RESTARTS {
+                        let delay_ms = (500u64 << next_failures.min(4)).min(8_000);
+                        eprintln!("[agent-host] exited unexpectedly; restarting in {delay_ms}ms");
+                        reader.set(State::Failed("the agent host exited; restarting…".into()));
+                        std::thread::sleep(Duration::from_millis(delay_ms));
+                        reader.spawn_once(next_failures);
+                    } else {
+                        reader.set(State::Failed("the agent host exited repeatedly".into()));
+                    }
                 });
             }
             Err(error) => {
                 eprintln!("{error}");
-                host.set(State::Failed(error));
+                self.set(State::Failed(error));
             }
         }
-        host
     }
 
     fn set(&self, next: State) {
         let mut state = self.state.lock().unwrap();
-        // Once ready, only an exit changes it.
+        // Once ready, ignore duplicate ready lines; once failed, stay failed until respawn resets to Starting.
         if matches!(*state, State::Failed(_)) {
+            return;
+        }
+        if matches!(*state, State::Ready(_)) && matches!(next, State::Ready(_)) {
             return;
         }
         *state = next;
@@ -133,8 +183,20 @@ impl AgentHost {
     }
 
     pub fn stop(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         if let Some(mut child) = self.child.lock().unwrap().take() {
+            // Closing stdin signals the sidecar to flush dirty threads and stop its children cleanly.
             drop(child.stdin.take());
+            let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => return,
+                    Ok(None) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    _ => break,
+                }
+            }
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -162,4 +224,49 @@ pub async fn agent_host(
     tauri::async_runtime::spawn_blocking(move || host.connection(Duration::from_secs(20)))
         .await
         .map_err(|error| error.to_string())?
+}
+
+/// Open an `https://` URL (such as a provider OAuth sign-in page) in the system browser.
+#[tauri::command]
+pub fn open_external(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
+    trusted_main_window(&window)?;
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 16_384
+        || trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err("invalid URL".into());
+    }
+    let parsed = tauri::Url::parse(trimmed).map_err(|_| "invalid URL".to_string())?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.host_str().is_none()
+    {
+        return Err("only https URLs without credentials can be opened".into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("/usr/bin/open");
+        c.arg(parsed.as_str());
+        c
+    };
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(parsed.as_str());
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", parsed.as_str()]);
+        c
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("could not open browser: {error}"))?;
+    Ok(())
 }

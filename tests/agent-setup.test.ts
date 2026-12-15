@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_PROTOCOL, type HostMessage, type ProviderStatus, type SetupState } from '../src-ui/agent/protocol';
 import { startHost } from '../src-agent/host';
-import { validClaudeSignInUrl } from '../src-agent/setup/auth';
+import { AuthManager, validClaudeSignInUrl, validSignInUrl } from '../src-agent/setup/auth';
+import { InstallManager } from '../src-agent/setup/install';
 import { checkCompatibility, satisfiesRange, vendorInstallCommand } from '../src-agent/setup/manifest';
 import { SetupStore } from '../src-agent/setup/store';
 
@@ -190,6 +191,74 @@ describe('NA-4 exit flow: machine without codex installs and signs in from Iron'
     } finally {
       ws.close();
       host.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('setup hardening: prerelease Claude version, strict sign-in URLs, installer cancel/retry isolation, and auth error recovery', async () => {
+    // Prerelease Claude version parses cleanly as supported.
+    expect(checkCompatibility('claude', '2.1.347-beta.1').status).toBe('supported');
+    // Codex/generic sign-in URL rejects cleartext http, credentials, and whitespace.
+    expect(validSignInUrl('https://auth.openai.com/authorize?code=1')).toBe('https://auth.openai.com/authorize?code=1');
+    expect(validSignInUrl('http://auth.openai.com/authorize')).toBeUndefined();
+    expect(validSignInUrl('https://user:pass@auth.openai.com/')).toBeUndefined();
+    expect(validSignInUrl('https://auth.openai.com/ bad')).toBeUndefined();
+
+    // Installer cancel + immediate retry isolates old child exit and fails when CLI not detected.
+    const states: any[] = [];
+    const mgr = new InstallManager(
+      (s) => { if (s) states.push(s); },
+      async () => false,
+      { claude: 'sleep 2', codex: 'echo done' },
+    );
+    mgr.start('claude', process.env);
+    mgr.cancel('claude');
+    expect(mgr.current?.status).toBe('cancelled');
+    mgr.start('codex', process.env);
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline && mgr.current?.status === 'running') {
+      await new Promise(r => setTimeout(r, 25));
+    }
+    expect(mgr.current?.provider).toBe('codex');
+    expect(mgr.current?.status).toBe('failed');
+    expect(mgr.current?.error).toContain('could not be found');
+
+    // AuthManager handles missing Claude binary (async ENOENT) without crashing host.
+    const authStates: any[] = [];
+    const auth = new AuthManager((s) => { if (s) authStates.push(s); }, async () => {});
+    await auth.start('claude', 'claudeai', '/nonexistent/iron-missing-claude-bin', process.env);
+    const authDeadline = Date.now() + 3000;
+    while (Date.now() < authDeadline && auth.current?.status !== 'failed') {
+      await new Promise(r => setTimeout(r, 20));
+    }
+    expect(auth.current?.status).toBe('failed');
+
+    // AuthManager settles Codex login on abrupt process exit instead of hanging forever.
+    const dir = await mkdtemp(join(tmpdir(), 'iron-auth-crash-'));
+    const crashCodex = join(dir, 'crash-codex.js');
+    await writeFile(crashCodex, `#!/usr/bin/env bun
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += chunk.toString('utf8');
+  let nl;
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === 'initialize') process.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + '\\n');
+    if (msg.method === 'account/login/start') {
+      process.stdout.write(JSON.stringify({ id: msg.id, result: { type: 'chatgpt', loginId: 'l1', authUrl: 'https://auth.openai.com/start' } }) + '\\n');
+      setTimeout(() => process.exit(1), 50);
+    }
+  }
+});
+`, 'utf8');
+    await chmod(crashCodex, 0o755);
+    try {
+      await auth.start('codex', 'chatgpt', crashCodex, process.env);
+      expect(auth.current?.status).toBe('failed');
+    } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });

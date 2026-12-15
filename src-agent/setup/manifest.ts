@@ -48,6 +48,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderId, ProviderDefinition> = {
       { id: 'sso', name: 'Single sign-on', description: "Your organization's SSO.", kind: 'browser' },
     ],
     compatibility: {
+      versionPattern: /^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$/,
       recommendedRange: '>=2.1.301',
       ranges: [
         { range: '>=2.1.280', status: 'supported' },

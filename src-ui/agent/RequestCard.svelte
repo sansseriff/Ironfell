@@ -9,21 +9,33 @@
 
   let { item, respond }: { item: Extract<Item, { kind: 'request' }>; respond: (requestId: string, response: RequestResponse) => void } = $props();
   const body = $derived(item.body);
-  let answers: Record<string, string> = $state({});
-  let other: Record<string, string> = $state({});
+  // Key selections by question index and store chosen option labels as arrays so duplicate
+  // question text or labels containing ", " never collide or corrupt selection state.
+  let selected: Record<number, string[]> = $state({});
+  let other: Record<number, string> = $state({});
 
   const pretty = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-  function toggle(question: string, label: string, multi: boolean) {
-    if (!multi) { answers[question] = label; return; }
-    const chosen = new Set((answers[question] ?? '').split(', ').filter(Boolean));
-    if (chosen.has(label)) chosen.delete(label); else chosen.add(label);
-    answers[question] = [...chosen].join(', ');
+  function toggle(index: number, label: string, multi: boolean) {
+    if (!multi) { selected[index] = [label]; return; }
+    const current = selected[index] ?? [];
+    selected[index] = current.includes(label) ? current.filter(v => v !== label) : [...current, label];
   }
-  const ready = $derived(body.type === 'question' && body.questions.every(q => (other[q.question]?.trim() || answers[q.question])));
+  const ready = $derived(body.type === 'question' && body.questions.every((_q, i) => !!(other[i]?.trim() || (selected[i]?.length ?? 0) > 0)));
   function submit() {
     if (body.type !== 'question') return;
-    respond(item.id, { answers: Object.fromEntries(body.questions.map(q => [q.question, other[q.question]?.trim() || answers[q.question] || ''])) });
+    const answers: Record<string, string> = {};
+    body.questions.forEach((q, i) => {
+      const value = other[i]?.trim() || (selected[i] ?? []).join(', ');
+      const key = q.question in answers ? `${q.question} (#${i + 1})` : q.question;
+      answers[key] = value;
+    });
+    respond(item.id, { answers });
   }
+  const rememberLabel = $derived(
+    body.type === 'approval' && (body.tool === 'Bash' || body.tool === 'Edit')
+      ? `Allow all ${body.tool === 'Bash' ? 'commands' : 'edits'} in this chat`
+      : 'Allow for this chat',
+  );
 </script>
 
 {#if item.status !== 'pending'}
@@ -35,23 +47,23 @@
     <pre class="input">{pretty(body.input)}</pre>
     <div class="actions">
       <Button small variant="primary" onclick={() => respond(item.id, { decision: 'allow' })}>Allow</Button>
-      {#if body.canRemember}<Button small variant="outline" onclick={() => respond(item.id, { decision: 'allow-session' })}>Allow for this chat</Button>{/if}
+      {#if body.canRemember}<Button small variant="outline" onclick={() => respond(item.id, { decision: 'allow-session' })}>{rememberLabel}</Button>{/if}
       <Button small variant="outline" onclick={() => respond(item.id, { decision: 'deny' })}>Deny</Button>
     </div>
   </section>
 {:else}
   <section class="card" aria-label="Question from the agent">
-    {#each body.questions as question (question.question)}
+    {#each body.questions as question, qi (qi)}
       <div class="question">
         {#if question.header}<span class="chip">{question.header}</span>{/if}
         <p>{question.question}</p>
         <div class="options">
-          {#each question.options as option (option.label)}
-            {@const chosen = (answers[question.question] ?? '').split(', ').includes(option.label)}
-            <Button small variant={chosen ? 'primary' : 'outline'} title={option.description} aria-pressed={chosen} onclick={() => toggle(question.question, option.label, !!question.multiSelect)}>{option.label}</Button>
+          {#each question.options as option, oi (`${oi}:${option.label}`)}
+            {@const chosen = (selected[qi] ?? []).includes(option.label)}
+            <Button small variant={chosen ? 'primary' : 'outline'} title={option.description} aria-pressed={chosen} onclick={() => toggle(qi, option.label, !!question.multiSelect)}>{option.label}</Button>
           {/each}
         </div>
-        <TextInput placeholder="Or type an answer" bind:value={() => other[question.question] ?? '', (text) => { other[question.question] = text; }} aria-label={`Other answer to: ${question.question}`} />
+        <TextInput placeholder="Or type an answer" bind:value={() => other[qi] ?? '', (text) => { other[qi] = text; }} aria-label={`Other answer to: ${question.question}`} />
       </div>
     {/each}
     <div class="actions">

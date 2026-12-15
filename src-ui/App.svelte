@@ -15,9 +15,16 @@
 
   let canvasEl: HTMLCanvasElement;
 
+  const agentsEnabled = isNativeHost() || new URLSearchParams(location.search).has('agents');
+
+  $effect(() => {
+    if (!agentsEnabled) return;
+    agentClient().setDocumentId(controllerManager.docClient.scope.current?.id);
+  });
+
   onMount(() => {
     controllerManager.boot(canvasEl);
-    if (isNativeHost() || new URLSearchParams(location.search).has('agents')) {
+    if (agentsEnabled) {
       agentClient();
     }
   });

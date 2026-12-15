@@ -9,14 +9,23 @@ import { vendorInstallCommand } from './manifest';
 
 const MAX_OUTPUT_CHARS = 16_000;
 
+function killProcessGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals) {
+  if (process.platform !== 'win32' && child.pid) {
+    try { process.kill(-child.pid, signal); return; } catch { /* fall back to direct child */ }
+  }
+  try { child.kill(signal); } catch { /* ignore */ }
+}
+
 export class InstallManager {
   private child: ChildProcessWithoutNullStreams | null = null;
   private state: InstallJobState | null = null;
-  private cancelled = false;
+  private activeRunId = 0;
+  private running = false;
 
   constructor(
     private readonly onUpdate: (state: InstallJobState | null) => void,
-    private readonly onCompleted: (provider: ProviderId) => Promise<void>,
+    /** Re-probes the installed provider and returns whether its CLI was detected. */
+    private readonly onCompleted: (provider: ProviderId) => Promise<boolean>,
     private readonly commandOverride?: Partial<Record<ProviderId, string>>,
   ) {}
 
@@ -30,30 +39,41 @@ export class InstallManager {
   }
 
   cancel(provider?: ProviderId) {
-    if (!this.child || !this.state) return;
+    if (!this.running || !this.state) return;
     if (provider && this.state.provider !== provider) return;
-    this.cancelled = true;
+    // Bump activeRunId so any callbacks or pending onCompleted from the cancelled job are ignored.
+    this.activeRunId++;
+    this.running = false;
     const proc = this.child;
     this.child = null;
-    try { proc.kill('SIGTERM'); } catch { /* ignore */ }
-    setTimeout(() => { try { proc.kill('SIGKILL'); } catch { /* ignore */ } }, 2000);
+    if (proc) {
+      killProcessGroup(proc, 'SIGTERM');
+      const force = setTimeout(() => { killProcessGroup(proc, 'SIGKILL'); }, 2000);
+      proc.once('exit', () => clearTimeout(force));
+    }
     this.emit({ ...this.state, status: 'cancelled', error: 'Installation cancelled.' });
   }
 
   start(provider: ProviderId, env: Record<string, string | undefined>): void {
-    if (this.child) throw new Error('Another installation is already running.');
+    if (this.running) throw new Error('Another installation is already running.');
     const command = this.commandOverride?.[provider] ?? vendorInstallCommand(provider);
-    this.cancelled = false;
+    const runId = ++this.activeRunId;
+    this.running = true;
     const job: InstallJobState = { provider, command, status: 'running', output: `$ ${command}\n` };
     this.emit(job);
 
     const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/sh';
     const args = process.platform === 'win32' ? ['-NoProfile', '-Command', command] : ['-c', command];
-    const child = spawn(shell, args, { cwd: homedir(), env: env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-    this.child = child as unknown as ChildProcessWithoutNullStreams;
+    const child = spawn(shell, args, {
+      cwd: homedir(),
+      env: env as NodeJS.ProcessEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    }) as unknown as ChildProcessWithoutNullStreams;
+    this.child = child;
 
     const append = (chunk: Buffer) => {
-      if (!this.state || this.state.provider !== provider) return;
+      if (this.activeRunId !== runId || !this.state || this.state.provider !== provider) return;
       const combined = this.state.output + chunk.toString('utf8');
       const output = combined.length > MAX_OUTPUT_CHARS ? combined.slice(-MAX_OUTPUT_CHARS) : combined;
       this.emit({ ...this.state, output });
@@ -61,21 +81,47 @@ export class InstallManager {
 
     child.stdout.on('data', append);
     child.stderr.on('data', append);
-    child.on('error', (error) => {
+    child.once('error', (error) => {
+      if (this.activeRunId !== runId) return;
       this.child = null;
-      if (this.cancelled) return;
+      this.running = false;
       this.emit({ ...job, output: this.state?.output ?? job.output, status: 'failed', error: error.message });
     });
     child.once('exit', (code) => {
+      if (this.activeRunId !== runId) return;
       this.child = null;
-      if (this.cancelled) return;
       const output = this.state?.output ?? job.output;
       if (code === 0) {
         void (async () => {
-          await this.onCompleted(provider);
-          this.emit({ provider, command, status: 'completed', output });
+          try {
+            const detected = await this.onCompleted(provider);
+            if (this.activeRunId !== runId) return;
+            this.running = false;
+            if (detected) {
+              this.emit({ provider, command, status: 'completed', output });
+            } else {
+              this.emit({
+                provider,
+                command,
+                status: 'failed',
+                output,
+                error: 'Installer finished, but the CLI could not be found on PATH. Set the executable path manually or click Re-check.',
+              });
+            }
+          } catch (error) {
+            if (this.activeRunId !== runId) return;
+            this.running = false;
+            this.emit({
+              provider,
+              command,
+              status: 'failed',
+              output,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         })();
       } else {
+        this.running = false;
         this.emit({ provider, command, status: 'failed', output, error: `Installer exited with code ${code ?? 'unknown'}.` });
       }
     });

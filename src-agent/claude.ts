@@ -4,7 +4,9 @@
  * query per thread fed in streaming-input mode. Permission prompts and
  * AskUserQuestion come back through `canUseTool` and become request items the
  * panel answers. Traps followed here (§6): Stop waits for the turn to start;
- * every way a turn ends settles its open tools and requests.
+ * every way a turn ends settles its open tools and requests; block IDs track
+ * per-kind counters (TR-CL-10); terminal failures are classified before the
+ * success fallback (TR-CL-4/5).
  */
 import { query, type CanUseTool, type PermissionMode as ClaudeMode, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Item, PermissionMode, Question, RequestResponse, ThreadInfo, Turn } from '../src-ui/agent/protocol';
@@ -20,7 +22,7 @@ export interface ProviderSession {
   send(turn: Turn, text: string): void;
   interrupt(): void;
   respond(requestId: string, response: RequestResponse): boolean;
-  setMode(mode: PermissionMode): void;
+  setMode(mode: PermissionMode): Promise<void> | void;
   close(): void;
 }
 
@@ -30,7 +32,22 @@ export const CLAUDE_MODES: Record<PermissionMode, ClaudeMode> = {
   supervised: 'default',
 };
 
+/** Read-only / UI Iron MCP tools safe to auto-allow in every permission mode.
+ *  `iron_run` and `iron_undo` are intentionally omitted so supervised/auto-edit
+ *  modes route them through `canUseTool` approval cards. */
+const AUTO_ALLOWED_IRON_TOOLS = [
+  'mcp__iron__iron_capture',
+  'mcp__iron__iron_help',
+  'mcp__iron__send_to_user',
+  'mcp__iron__ask_user',
+  'mcp__iron__show_html',
+];
+
 const OUTPUT_LIMIT = 8000;
+const STOP_TIMEOUT_MS = 10_000;
+/** 65 min tool timeout so blocking `ask_user` cards do not expire (TR-CL-37). */
+const MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1000;
+const NORMAL_TERMINAL_REASONS = new Set(['', 'completed', 'end_turn', 'tool_use', 'stop_sequence']);
 
 /** A queue the SDK reads as its prompt stream. */
 class Inbox implements AsyncIterable<SDKUserMessage> {
@@ -67,28 +84,51 @@ export interface ClaudeOptions {
   instructions?: string;
   /** Iron's per-session loopback MCP server (NA-2). */
   mcp?: { endpoint: string; authorizationHeader: string };
+  /** Test seam: override SDK `query` factory. */
+  queryFn?: typeof query;
 }
-
-/** 65 min tool timeout so blocking `ask_user` cards do not expire (TR-CL-37). */
-const MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1000;
 
 export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOptions): ProviderSession {
   let mode = thread.mode;
   let sessionId = thread.sessionId;
+  let closed = false;
   let active: { query: Query; inbox: Inbox; abort: AbortController } | null = null;
   let turn: Turn | null = null;
-  /** Whether the provider has shown it is working on the current turn (Stop is safe). */
+  /** Whether the provider has shown foreground progress on the current turn (Stop is safe). */
   let started = false;
   let stopAsked = false;
+  let stopFallback: ReturnType<typeof setTimeout> | null = null;
   const items = new Map<string, Item>();
   const pending = new Map<string, Pending>();
-  /** The streamed message each parent (root or subagent tool) is writing. */
+  /** The streamed message id each parent (root or subagent tool) is writing. */
   const streaming = new Map<string, string>();
+  /** Streamed `${messageId}:${event.index}` -> stable kind-indexed item id (TR-CL-10). */
+  const streamBlockIds = new Map<string, string>();
+  /** Per-(messageId, kind) counters for streamed blocks and final assistant snapshots (TR-CL-10). */
+  const streamKindCounts = new Map<string, number>();
+  const snapshotKindCounts = new Map<string, number>();
 
-  const emit = (item: Item) => { items.set(item.id, item); sink.item(item); };
+  const nextBlockId = (counts: Map<string, number>, messageId: string, kind: 'text' | 'thinking'): string => {
+    const key = `${messageId}:${kind}`;
+    const idx = counts.get(key) ?? 0;
+    counts.set(key, idx + 1);
+    return `${messageId}:${kind}:${idx}`;
+  };
+
+  const emit = (item: Item) => {
+    if (closed) return;
+    items.set(item.id, item);
+    // Clone so host snapshot mutations (deltas) never mutate the driver's copy (preventing double-append).
+    sink.item({ ...item });
+  };
+
+  const emitThread = (patch: Partial<ThreadInfo>) => {
+    if (!closed) sink.thread(patch);
+  };
 
   const canUseTool: CanUseTool = async (tool, input, { signal, suggestions, decisionReason, toolUseID }) => {
-    if (!turn) return { behavior: 'deny', message: 'No turn is running.' };
+    if (closed || !turn) return { behavior: 'deny', message: 'No turn is running.' };
+    markStarted();
     const id = `request:${toolUseID ?? crypto.randomUUID()}`;
     const questions = tool === 'AskUserQuestion' ? readQuestions(input) : null;
     const item: Extract<Item, { kind: 'request' }> = {
@@ -111,6 +151,21 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
     return true;
   }
 
+  function armStopFallback() {
+    if (stopFallback) return;
+    stopFallback = setTimeout(() => {
+      stopFallback = null;
+      if (closed || !turn) return;
+      const stale = active;
+      active = null;
+      stale?.inbox.close();
+      stale?.abort.abort();
+      try { stale?.query.close(); } catch { /* ignore */ }
+      finishTurn('interrupted');
+      emitThread({ status: 'idle', phase: undefined });
+    }, STOP_TIMEOUT_MS);
+  }
+
   function start() {
     const inbox = new Inbox();
     const abort = new AbortController();
@@ -130,10 +185,10 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
             },
           },
           mcpServersDelivery: 'initialize' as const,
-          allowedTools: ['mcp__iron__*'],
+          allowedTools: AUTO_ALLOWED_IRON_TOOLS,
         }
       : {};
-    const q = query({
+    const q = (options.queryFn ?? query)({
       prompt: inbox,
       options: {
         abortController: abort,
@@ -153,53 +208,70 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
     });
     const current = { query: q, inbox, abort };
     active = current;
-    sink.thread({ status: 'starting', phase: sessionId ? 'resume' : 'launch' });
+    emitThread({ status: 'starting', phase: sessionId ? 'resume' : 'launch' });
     void (async () => {
       let failure: string | undefined;
       try {
-        for await (const message of q) handle(message);
+        for await (const message of q) {
+          if (closed || active !== current) break;
+          handle(message);
+        }
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
       }
-      if (active === current) active = null;
+      if (closed || active !== current) return;
+      active = null;
       if (turn) finishTurn(stopAsked ? 'interrupted' : 'failed', failure ?? 'Claude Code exited before the turn finished.');
-      sink.thread(failure && !stopAsked ? { status: 'error', error: failure, phase: undefined } : { status: 'idle', phase: undefined });
+      emitThread(failure && !stopAsked ? { status: 'error', error: failure, phase: undefined } : { status: 'idle', phase: undefined });
     })();
   }
 
   function markStarted() {
-    if (started || !turn) return;
+    if (closed || started || !turn) return;
     started = true;
-    sink.thread({ status: 'running', phase: undefined, error: undefined });
-    if (stopAsked) void active?.query.interrupt().catch(() => {});
+    emitThread({ status: 'running', phase: undefined, error: undefined });
+    if (stopAsked) {
+      armStopFallback();
+      void active?.query.interrupt().catch(() => {});
+    }
   }
 
   function handle(message: SDKMessage) {
-    markStarted();
+    if (closed) return;
     const parent = 'parent_tool_use_id' in message && message.parent_tool_use_id ? message.parent_tool_use_id : undefined;
     switch (message.type) {
       case 'system':
+        // `system/init` and `system/status` are session lifecycle events, not turn startup (TR-CL-1).
         if (message.subtype === 'init') {
           sessionId = message.session_id;
-          sink.thread({ sessionId, model: message.model });
+          emitThread({ sessionId, model: message.model });
         }
         return;
       case 'stream_event': {
         if (!turn) return;
+        if (!parent) markStarted();
         const event = message.event as { type: string; index?: number; message?: { id: string }; content_block?: { type: string }; delta?: { type: string; text?: string; thinking?: string } };
         const key = parent ?? '';
         if (event.type === 'message_start' && event.message) streaming.set(key, event.message.id);
         const messageId = streaming.get(key);
         if (!messageId || event.index === undefined) return;
-        const id = `${messageId}:${event.index}`;
+        const blockKey = `${messageId}:${event.index}`;
         if (event.type === 'content_block_start' && event.content_block) {
-          if (event.content_block.type === 'text') emit({ kind: 'assistant', id, turnId: turn.id, text: '', parentId: parent });
-          if (event.content_block.type === 'thinking') emit({ kind: 'reasoning', id, turnId: turn.id, text: '', parentId: parent });
+          if (event.content_block.type === 'text') {
+            const id = nextBlockId(streamKindCounts, messageId, 'text');
+            streamBlockIds.set(blockKey, id);
+            emit({ kind: 'assistant', id, turnId: turn.id, text: '', parentId: parent });
+          } else if (event.content_block.type === 'thinking') {
+            const id = nextBlockId(streamKindCounts, messageId, 'thinking');
+            streamBlockIds.set(blockKey, id);
+            emit({ kind: 'reasoning', id, turnId: turn.id, text: '', parentId: parent });
+          }
         }
         if (event.type === 'content_block_delta' && event.delta) {
+          const id = streamBlockIds.get(blockKey);
           const text = event.delta.type === 'text_delta' ? event.delta.text : event.delta.type === 'thinking_delta' ? event.delta.thinking : undefined;
-          const item = items.get(id);
-          if (text && item && (item.kind === 'assistant' || item.kind === 'reasoning')) {
+          const item = id ? items.get(id) : undefined;
+          if (id && text && item && (item.kind === 'assistant' || item.kind === 'reasoning')) {
             item.text += text;
             sink.delta(id, text);
           }
@@ -208,21 +280,29 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
       }
       case 'assistant': {
         if (!turn) return;
-        message.message.content.forEach((block, index) => {
-          const id = `${message.message.id}:${index}`;
-          if (block.type === 'text') emit({ kind: 'assistant', id, turnId: turn!.id, text: block.text, parentId: parent });
-          else if (block.type === 'thinking' && block.thinking) emit({ kind: 'reasoning', id, turnId: turn!.id, text: block.thinking, parentId: parent });
-          else if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use') {
+        if (!parent) markStarted();
+        const messageId = message.message.id;
+        for (const block of message.message.content) {
+          if (block.type === 'text') {
+            const id = nextBlockId(snapshotKindCounts, messageId, 'text');
+            emit({ kind: 'assistant', id, turnId: turn.id, text: block.text, parentId: parent });
+          } else if (block.type === 'thinking' && block.thinking) {
+            const id = nextBlockId(snapshotKindCounts, messageId, 'thinking');
+            emit({ kind: 'reasoning', id, turnId: turn.id, text: block.thinking, parentId: parent });
+          } else if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use') {
             const prior = items.get(block.id);
-            emit({ kind: 'tool', id: block.id, turnId: turn!.id, name: block.name, input: block.input, status: prior?.kind === 'tool' ? prior.status : 'running', output: prior?.kind === 'tool' ? prior.output : undefined, parentId: parent });
+            emit({ kind: 'tool', id: block.id, turnId: turn.id, name: block.name, input: block.input, status: prior?.kind === 'tool' ? prior.status : 'running', output: prior?.kind === 'tool' ? prior.output : undefined, parentId: parent });
           }
-        });
+        }
         if (message.error) emit({ kind: 'notice', id: `${message.uuid}:error`, turnId: turn.id, level: 'error', text: String(message.error) });
         return;
       }
       case 'user': {
+        if (!turn) return;
+        const msgUuid = (message as { uuid?: string }).uuid;
+        if (!parent && msgUuid && msgUuid === turn.id) markStarted();
         const content = message.message.content;
-        if (!turn || !Array.isArray(content)) return;
+        if (!Array.isArray(content)) return;
         for (const block of content) {
           if (block.type !== 'tool_result') continue;
           const tool = items.get(block.tool_use_id);
@@ -233,15 +313,33 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
       }
       case 'result': {
         if (!turn) return;
-        // Status comes from is_error and terminal_reason, never subtype alone:
-        // API failures arrive as `success` with is_error, and an interrupt can
-        // look like success (TR-CL-4, TR-CL-5).
-        const result = message as { subtype: string; is_error?: boolean; result?: string; errors?: string[]; total_cost_usd?: number; terminal_reason?: string };
+        // Ignore subagent / background task notification results so they never terminate the foreground turn (TR-CL-26).
+        const result = message as {
+          subtype: string;
+          is_error?: boolean;
+          result?: string;
+          errors?: string[];
+          total_cost_usd?: number;
+          terminal_reason?: string;
+          api_error_status?: number;
+          parent_tool_use_id?: string | null;
+          is_synthetic_task_notification?: boolean;
+        };
+        if (result.parent_tool_use_id || result.subtype === 'task_notification' || result.is_synthetic_task_notification) return;
+        // Status comes from is_error, terminal_reason, and api_error_status, never subtype alone (TR-CL-4, TR-CL-5).
+        const terminalReason = result.terminal_reason ?? '';
         const text = result.errors?.join('\n') || (result.is_error ? result.result : undefined);
-        if (stopAsked || /^aborted/.test(result.terminal_reason ?? '')) finishTurn('interrupted');
-        else if (result.subtype !== 'success' || result.is_error) finishTurn('failed', text || result.terminal_reason || result.subtype, result.total_cost_usd);
-        else finishTurn('completed', undefined, result.total_cost_usd);
-        sink.thread({ status: 'idle' });
+        const isFailureReason = !!terminalReason && !NORMAL_TERMINAL_REASONS.has(terminalReason) && !/^aborted/.test(terminalReason);
+        const isApiFailure = typeof result.api_error_status === 'number' && result.api_error_status >= 400;
+        const isUsageLimit = terminalReason === 'blocking_limit' || terminalReason === 'rapid_refill_breaker' || result.api_error_status === 429;
+        if (stopAsked || /^aborted/.test(terminalReason)) finishTurn('interrupted');
+        else if (result.subtype !== 'success' || result.is_error || isFailureReason || isApiFailure) {
+          const detail = text || terminalReason || (isApiFailure ? `API error ${result.api_error_status}` : result.subtype);
+          finishTurn('failed', detail, result.total_cost_usd, isUsageLimit ? 'usage_limit' : undefined);
+        } else {
+          finishTurn('completed', undefined, result.total_cost_usd);
+        }
+        emitThread({ status: 'idle' });
         return;
       }
       default:
@@ -249,32 +347,45 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
     }
   }
 
-  function finishTurn(status: Turn['status'], error?: string, costUsd?: number) {
+  function finishTurn(status: Turn['status'], error?: string, costUsd?: number, forcedReason?: Turn['reason']) {
     if (!turn) return;
     const ended = turn;
     turn = null;
+    if (stopFallback) { clearTimeout(stopFallback); stopFallback = null; }
     for (const id of [...pending.keys()]) settleRequest(id, 'cancelled', { behavior: 'deny', message: 'The turn ended.' });
     for (const item of items.values()) {
       if (item.kind === 'tool' && item.turnId === ended.id && item.status === 'running') emit({ ...item, status: 'failed', output: item.output ?? (status === 'interrupted' ? 'Stopped.' : 'Did not finish.') });
     }
     streaming.clear();
-    sink.turn({ ...ended, status, endedAt: Date.now(), error, costUsd, reason: error && /usage limit|rate limit|quota/i.test(error) ? 'usage_limit' : undefined });
+    streamBlockIds.clear();
+    streamKindCounts.clear();
+    snapshotKindCounts.clear();
+    const reason = forcedReason ?? (error && /usage limit|rate limit|quota|blocking_limit/i.test(error) ? 'usage_limit' : undefined);
+    if (!closed) sink.turn({ ...ended, status, endedAt: Date.now(), error, costUsd, reason });
   }
 
   return {
     send(next, text) {
+      if (closed) throw new Error('The session is closed.');
       if (turn) throw new Error('A turn is already running.');
       turn = next;
       started = false;
       stopAsked = false;
       sink.turn(next);
       if (!active) start();
-      active!.inbox.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null });
+      active!.inbox.push({
+        type: 'user',
+        uuid: next.id,
+        session_id: sessionId ?? '',
+        message: { role: 'user', content: text },
+        parent_tool_use_id: null,
+      } as SDKUserMessage);
     },
     interrupt() {
-      if (!turn || stopAsked) return;
+      if (closed || !turn || stopAsked) return;
       stopAsked = true;
       for (const id of [...pending.keys()]) settleRequest(id, 'cancelled', { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true });
+      armStopFallback();
       // An interrupt before the provider registered the prompt can be lost
       // (§6): markStarted sends it once the turn shows signs of life.
       if (started) void active?.query.interrupt().catch(() => {});
@@ -291,15 +402,21 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
         ...(response.decision === 'allow-session' && entry.suggestions ? { updatedPermissions: entry.suggestions as never } : {}),
       }, response.decision === 'allow-session' ? 'Allowed for this session' : 'Allowed');
     },
-    setMode(next) {
+    async setMode(next) {
+      if (turn) throw new Error('Wait for the turn to finish before changing permission mode.');
+      if (active) await active.query.setPermissionMode(CLAUDE_MODES[next]);
       mode = next;
-      void active?.query.setPermissionMode(CLAUDE_MODES[next]).catch(() => {});
     },
     close() {
+      if (closed) return;
+      closed = true;
+      if (stopFallback) { clearTimeout(stopFallback); stopFallback = null; }
       if (turn) { stopAsked = true; finishTurn('interrupted'); }
-      active?.inbox.close();
-      active?.abort.abort();
+      const stale = active;
       active = null;
+      stale?.inbox.close();
+      stale?.abort.abort();
+      try { stale?.query.close(); } catch { /* ignore */ }
     },
   };
 }

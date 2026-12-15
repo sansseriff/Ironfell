@@ -423,7 +423,11 @@ export function makeCodeTools(host: CodeHost) {
     const pictures = () => (ctx.images.length ? { images: ctx.images } : {});
     try {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-      const value = await new AsyncFunction('iron', 'console', script)(iron, console);
+      // Shadow host globals as defense-in-depth; supervised mode also gates iron_run behind approval.
+      const value = await new AsyncFunction(
+        'iron', 'console', 'window', 'globalThis', 'self', 'document', '__TAURI__', '__TAURI_INTERNALS__', 'fetch', 'WebSocket',
+        script,
+      )(iron, console, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
       return { ok: true, logs: ctx.logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value, shown)), ...pictures() };
     } catch (e) {
       return { ok: false, logs: ctx.logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ...pictures() };

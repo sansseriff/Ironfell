@@ -7,9 +7,7 @@
  * - Requires `Authorization: Bearer <token>` resolved through `McpRegistry`.
  * - Reads the thread identity from the token's scope, never from tool arguments.
  */
-import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import type { Question } from '../../src-ui/agent/protocol';
 import type { McpRegistry, McpSessionScope } from './registry';
 
@@ -270,9 +268,6 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
           return { content: [textPart(`show_html payload exceeds ${MAX_HTML_BYTES} bytes.`)], isError: true };
         }
         const attachmentId = randomUUID();
-        const dir = join(deps.dataDir, 'attachments');
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, `${attachmentId}.html`), html, 'utf8');
         const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : undefined;
         const rawHeight = typeof args.height === 'number' && Number.isFinite(args.height) ? Math.round(args.height) : undefined;
         const height = rawHeight !== undefined ? Math.min(720, Math.max(120, rawHeight)) : undefined;
@@ -305,8 +300,11 @@ export function createMcpHandler(deps: McpHostDeps) {
   const tools = buildTools(deps);
   const byName = new Map(tools.map(t => [t.name, t]));
 
-  async function dispatch(msg: JsonRpcRequest, scope: McpSessionScope, signal: AbortSignal): Promise<Record<string, unknown> | null> {
-    const { id, method, params } = msg;
+  async function dispatch(raw: unknown, scope: McpSessionScope, signal: AbortSignal): Promise<Record<string, unknown> | null> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+    }
+    const { id, method, params } = raw as JsonRpcRequest;
     const isNotification = id === undefined;
     if (typeof method !== 'string') {
       return isNotification ? null : { jsonrpc: '2.0', id: id ?? null, error: { code: -32600, message: 'Invalid Request' } };
@@ -379,11 +377,11 @@ export function createMcpHandler(deps: McpHostDeps) {
 
     const headers = { 'Mcp-Session-Id': scope.sessionId };
     if (Array.isArray(payload)) {
-      const replies = (await Promise.all(payload.map(item => dispatch(item as JsonRpcRequest, scope, request.signal)))).filter(Boolean);
+      const replies = (await Promise.all(payload.map(item => dispatch(item, scope, request.signal)))).filter(Boolean);
       if (!replies.length) return new Response(null, { status: 202, headers });
       return Response.json(replies, { headers });
     }
-    const reply = await dispatch(payload as JsonRpcRequest, scope, request.signal);
+    const reply = await dispatch(payload, scope, request.signal);
     if (!reply) return new Response(null, { status: 202, headers });
     return Response.json(reply, { headers });
   };

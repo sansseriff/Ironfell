@@ -450,6 +450,7 @@ fn main() {
             send_batch,
             agent::agent_connection,
             agent_host::agent_host,
+            agent_host::open_external,
             native_test
         ])
         .on_page_load(|webview, payload| {

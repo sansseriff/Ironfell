@@ -187,14 +187,13 @@ describe('iron MCP HTTP server + WebSocket tool relay', () => {
       const cardEvent = await waitFor((m): m is Extract<HostMessage, { type: 'item' }> => m.type === 'item' && m.item.kind === 'card');
       expect(cardEvent.item.kind === 'card' && cardEvent.item.title).toBe('Summary');
 
-      // show_html writes attachment file and returns structuredContent.attachmentId.
+      // show_html returns structuredContent.attachmentId and emits html item without orphaned disk files.
       const htmlBody = await (await rpc(host.port, cred.authorizationHeader, {
         jsonrpc: '2.0', id: 7, method: 'tools/call',
         params: { name: 'show_html', arguments: { title: 'Chart', html: '<h1>Hello</h1>', height: 220 } },
       })).json();
       const attachmentId = htmlBody.result.structuredContent.attachmentId as string;
       expect(attachmentId).toBeTruthy();
-      expect(await readFile(join(dataDir, 'attachments', `${attachmentId}.html`), 'utf8')).toBe('<h1>Hello</h1>');
       const htmlEvent = await waitFor((m): m is Extract<HostMessage, { type: 'item' }> => m.type === 'item' && m.item.kind === 'html');
       expect(htmlEvent.item.kind === 'html' && htmlEvent.item.height).toBe(220);
 
@@ -223,6 +222,114 @@ describe('iron MCP HTTP server + WebSocket tool relay', () => {
       expect(cancelled.item.kind === 'request' && cancelled.item.status).toBe('cancelled');
     } finally {
       ws.close();
+      host.stop();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('security & document binding: invalid JSON-RPC/thread-id/UTF-8 token, /pair origin, bound doc rejection, supervised Codex iron_run approval', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'iron-mcp-sec-'));
+    const token = 'a'.repeat(48);
+    const host = await startHost({
+      token,
+      origins: ['http://localhost:5173'],
+      dataDir,
+      claude: { executable: null, env: {} },
+      allowPairing: true,
+    });
+    const ws1 = new WebSocket(`ws://127.0.0.1:${host.port}/ws`, [AGENT_PROTOCOL, token]);
+    const ws2 = new WebSocket(`ws://127.0.0.1:${host.port}/ws`, [AGENT_PROTOCOL, token]);
+    const msgs1: HostMessage[] = [];
+    const msgs2: HostMessage[] = [];
+    const waiters: (() => void)[] = [];
+    const onMsg = (bucket: HostMessage[]) => (ev: MessageEvent) => {
+      bucket.push(JSON.parse(String(ev.data)) as HostMessage);
+      for (const wake of waiters.splice(0)) wake();
+    };
+    ws1.onmessage = onMsg(msgs1);
+    ws2.onmessage = onMsg(msgs2);
+    const waitBucket = <T extends HostMessage>(bucket: HostMessage[], pred: (m: HostMessage) => m is T): Promise<T> =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for WS message')), 5000);
+        const check = () => {
+          const idx = bucket.findIndex(pred);
+          if (idx < 0) return false;
+          clearTimeout(timer);
+          resolve(bucket.splice(idx, 1)[0] as T);
+          return true;
+        };
+        if (!check()) waiters.push(function again() { if (!check()) waiters.push(again); });
+      });
+
+    try {
+      await Promise.all([
+        new Promise<void>(r => { ws1.onopen = () => r(); }),
+        new Promise<void>(r => { ws2.onopen = () => r(); }),
+      ]);
+      await waitBucket(msgs1, (m): m is Extract<HostMessage, { type: 'hello' }> => m.type === 'hello');
+      await waitBucket(msgs2, (m): m is Extract<HostMessage, { type: 'hello' }> => m.type === 'hello');
+
+      // /pair rejects missing Origin and allows listed Origin.
+      expect((await fetch(`http://127.0.0.1:${host.port}/pair`, { method: 'POST' })).status).toBe(403);
+      expect((await fetch(`http://127.0.0.1:${host.port}/pair`, { method: 'POST', headers: { Origin: 'http://localhost:5173' } })).status).toBe(200);
+
+      // Multi-byte UTF-8 WS token of identical UTF-16 length returns 401 (never 500).
+      const utf8Res = await fetch(`http://127.0.0.1:${host.port}/ws`, {
+        headers: { 'Sec-WebSocket-Protocol': `${AGENT_PROTOCOL}, ${'é'.repeat(48)}` },
+      });
+      expect(utf8Res.status).toBe(401);
+
+      // Path-traversal thread id is rejected.
+      ws1.send(JSON.stringify({ type: 'create', thread: { id: '../setup', provider: 'codex', cwd: dataDir, mode: 'supervised' } }));
+      const errMsg = await waitBucket(msgs1, (m): m is Extract<HostMessage, { type: 'error' }> => m.type === 'error');
+      expect(errMsg.error).toContain('Invalid thread id');
+
+      // Non-object JSON-RPC body returns -32600 (never 500).
+      ws1.send(JSON.stringify({ type: 'window_state', documentId: 'doc-a' }));
+      ws1.send(JSON.stringify({ type: 'create', thread: { id: 'sec-thread', provider: 'codex', cwd: dataDir, mode: 'supervised', documentId: 'doc-a' } }));
+      await waitBucket(msgs1, (m): m is Extract<HostMessage, { type: 'thread' }> => m.type === 'thread' && m.thread.id === 'sec-thread');
+      const cred = host.mcpRegistry.issue({ threadId: 'sec-thread', provider: 'codex' });
+      const nullRes = await rpc(host.port, cred.authorizationHeader, null);
+      expect(nullRes.status).toBe(200);
+      expect((await nullRes.json()).error.code).toBe(-32600);
+
+      // Supervised Codex iron_run requires approval card; denying rejects without calling webview.
+      const deniedPromise = rpc(host.port, cred.authorizationHeader, {
+        jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'iron_run', arguments: { script: 'return 1;' } },
+      }).then(r => r.json());
+      const approval = await waitBucket(msgs1, (m): m is Extract<HostMessage, { type: 'item' }> => m.type === 'item' && m.item.kind === 'request' && m.item.status === 'pending');
+      ws1.send(JSON.stringify({ type: 'respond', threadId: 'sec-thread', requestId: approval.item.id, response: { decision: 'deny' } }));
+      const deniedBody = await deniedPromise;
+      expect(deniedBody.result.isError).toBe(true);
+      expect(deniedBody.result.content[0].text).toContain('declined');
+
+      // Document binding: when ws1 switches to doc-b and ws2 has no doc-a, iron_capture rejects instead of mutating doc-b.
+      ws1.send(JSON.stringify({ type: 'window_state', documentId: 'doc-b' }));
+      ws2.send(JSON.stringify({ type: 'window_state', documentId: 'doc-b' }));
+      await new Promise(r => setTimeout(r, 20));
+      const wrongDocRes = await (await rpc(host.port, cred.authorizationHeader, {
+        jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'iron_capture', arguments: {} },
+      })).json();
+      expect(wrongDocRes.result.isError).toBe(true);
+      expect(wrongDocRes.result.content[0].text).toContain('doc-a');
+
+      // When ws2 opens doc-a, host routes the tool call specifically to ws2 (even though ws1 is on doc-b).
+      ws2.send(JSON.stringify({ type: 'window_state', documentId: 'doc-a' }));
+      await new Promise(r => setTimeout(r, 20));
+      const routedPromise = rpc(host.port, cred.authorizationHeader, {
+        jsonrpc: '2.0', id: 4, method: 'tools/call',
+        params: { name: 'iron_capture', arguments: {} },
+      }).then(r => r.json());
+      const routedCall = await waitBucket(msgs2, (m): m is Extract<HostMessage, { type: 'tool_call' }> => m.type === 'tool_call');
+      expect(routedCall.documentId).toBe('doc-a');
+      ws2.send(JSON.stringify({ type: 'tool_result', callId: routedCall.callId, ok: true, result: { data: 'AA==', mediaType: 'image/png' } }));
+      const routedBody = await routedPromise;
+      expect(routedBody.result.isError).toBeFalsy();
+    } finally {
+      ws1.close();
+      ws2.close();
       host.stop();
       await rm(dataDir, { recursive: true, force: true });
     }

@@ -28,7 +28,7 @@
   function statusLabel(p: ProviderStatus): { text: string; tone: 'ok' | 'warn' | 'danger' | 'muted' } {
     if (!p.installed) return { text: 'Not installed', tone: 'muted' };
     if (p.compatibility?.status === 'broken') return { text: 'Incompatible', tone: 'danger' };
-    if (p.runtimeSupported === false) return { text: 'CLI ready (NA-6)', tone: 'muted' };
+    if (p.runtimeSupported === false) return { text: 'CLI ready (coming soon)', tone: 'muted' };
     if (p.auth?.status === 'signed-in') return { text: 'Ready', tone: 'ok' };
     if (p.auth?.status === 'signed-out') return { text: 'Sign in needed', tone: 'warn' };
     return { text: 'Installed', tone: 'ok' };
@@ -139,8 +139,8 @@
   .warn.danger { color: var(--danger); }
   .muted { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
 
-  :global(.wizard-overlay) { z-index: 70; }
-  :global(.wizard-dialog) { z-index: 71; display: flex; flex-direction: column; gap: 16px; width: min(600px, calc(100vw - 40px)); max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 20px 22px; border-radius: 12px; background: var(--bg); }
+  :global(.wizard-overlay) { z-index: 1050; }
+  :global(.wizard-dialog) { z-index: 1051; display: flex; flex-direction: column; gap: 16px; width: min(600px, calc(100vw - 40px)); max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 20px 22px; border-radius: 12px; background: var(--bg); }
   .wizard-head { display: flex; align-items: center; justify-content: space-between; }
   :global(.wizard-title) { margin: 0; font-size: var(--text-xl); font-weight: 600; }
 </style>

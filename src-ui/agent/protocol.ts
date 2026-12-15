@@ -33,6 +33,8 @@ export interface ThreadInfo {
   error?: string;
   /** The provider's session id, for resuming after the process ends. */
   sessionId?: string;
+  /** The Iron document (scope) id this thread is bound to, if any. */
+  documentId?: string;
 }
 
 export interface Turn {
@@ -150,15 +152,16 @@ export type RequestResponse =
 
 /** Panel → host. */
 export type ClientMessage =
-  | { type: 'create'; thread: { id: string; provider: ProviderId; cwd: string; mode: PermissionMode; model?: string } }
-  | { type: 'send'; threadId: string; text: string }
+  | { type: 'create'; thread: { id: string; provider: ProviderId; cwd: string; mode: PermissionMode; model?: string; documentId?: string } }
+  | { type: 'send'; threadId: string; text: string; documentId?: string }
   | { type: 'interrupt'; threadId: string }
   | { type: 'respond'; threadId: string; requestId: string; response: RequestResponse }
   | { type: 'configure'; threadId: string; mode?: PermissionMode; model?: string; cwd?: string }
   | { type: 'delete'; threadId: string }
+  | { type: 'window_state'; documentId?: string }
   | { type: 'tool_result'; callId: string; ok: boolean; result?: unknown; error?: string }
-  | { type: 'probe_providers'; provider?: ProviderId }
-  | { type: 'save_provider'; provider: ProviderId; config: ProviderConfig }
+  | { type: 'probe_providers'; provider?: ProviderId; requestId?: string }
+  | { type: 'save_provider'; provider: ProviderId; config: ProviderConfig; requestId?: string }
   | { type: 'start_login'; provider: ProviderId; methodId: string }
   | { type: 'submit_login'; provider: ProviderId; value: string }
   | { type: 'cancel_login'; provider: ProviderId }
@@ -170,15 +173,15 @@ export type ClientMessage =
 /** Host → panel. */
 export type HostMessage =
   | { type: 'hello'; threads: ThreadSnapshot[]; providers: ProviderStatus[]; home: string; setup: SetupState }
-  | { type: 'providers'; providers: ProviderStatus[] }
+  | { type: 'providers'; providers: ProviderStatus[]; requestId?: string }
   | { type: 'setup'; setup: SetupState }
   | { type: 'thread'; thread: ThreadInfo }
   | { type: 'turn'; threadId: string; turn: Turn }
   | { type: 'item'; threadId: string; item: Item }
   | { type: 'delta'; threadId: string; itemId: string; text: string }
   | { type: 'deleted'; threadId: string }
-  | { type: 'tool_call'; callId: string; threadId: string; tool: string; args: Record<string, unknown> }
-  | { type: 'error'; error: string };
+  | { type: 'tool_call'; callId: string; threadId: string; documentId?: string; tool: string; args: Record<string, unknown> }
+  | { type: 'error'; error: string; requestId?: string };
 
 /** The WebSocket subprotocol; the token rides as a second protocol entry
  *  because a browser WebSocket cannot send an Authorization header. */

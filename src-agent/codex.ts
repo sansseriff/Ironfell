@@ -5,14 +5,16 @@
  * Traps handled from plans/notes/t3-provider-traps.md:
  * - TR-CX-1..10: chunked line framing with 128 MiB cap, stray non-JSON line
  *   tolerance (up to 100), stderr tail, exit-code race, write-error rejection,
- *   RPC timeouts, SIGTERM → 2s SIGKILL.
+ *   RPC timeouts + process retirement, POSIX process-group SIGTERM → 2s SIGKILL.
  * - TR-CX-11..13: `initialize` with `experimentalApi: true` and
  *   `optOutNotificationMethods: ['turn/diff/updated']`; open-enum tolerance.
  * - TR-CX-15..20: forked server-request handlers that always reply,
- *   `serverRequest/resolved` cleanup, granular full-access policy so MCP
- *   elicitations reach Iron, per-thread session allowances, `cancel` on drop.
- * - TR-CX-22..29: register turn before `turn/start`, lone-surrogate stripping,
- *   `willRetry` tolerance, settle all open tools/requests on turn end.
+ *   `serverRequest/resolved` cleanup by native JSON-RPC id without stale reply,
+ *   granular full-access policy so MCP elicitations reach Iron, per-thread
+ *   session allowances, method-appropriate cancel shapes on drop.
+ * - TR-CX-22..29: register turn before `turn/start`, correlate notifications
+ *   with provider thread/turn id, lone-surrogate stripping, `willRetry`
+ *   tolerance, settle all open tools/requests on turn end.
  * - TR-CX-33..36: `thread_unload_delay_secs=0`, `excludeTurns: true`,
  *   per-thread `mcp_servers.iron` overrides with 65 min timeout and 10 s
  *   startup grace, `additionalContext` instructions.
@@ -36,6 +38,7 @@ const MAX_BAD_LINES = 100;
 const INIT_TIMEOUT_MS = 30_000;
 const RPC_TIMEOUT_MS = 120_000;
 const MCP_TOOL_TIMEOUT_SEC = 65 * 60;
+const RESOLVED_EXTERNALLY = Symbol('codex-resolved-externally');
 
 /** Strip lone UTF-16 surrogates so Codex never hangs on `turn/start` (TR-CX-28). */
 export function sanitizeCodexText(text: string): string {
@@ -84,6 +87,13 @@ function expandHome(value: string | undefined): string | undefined {
   return value;
 }
 
+function killProcessGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals) {
+  if (process.platform !== 'win32' && child.pid) {
+    try { process.kill(-child.pid, signal); return; } catch { /* fall back to direct child */ }
+  }
+  try { child.kill(signal); } catch { /* ignore */ }
+}
+
 interface PendingRpc {
   resolve(value: any): void;
   reject(error: Error): void;
@@ -102,7 +112,7 @@ export class CodexAppServerClient {
   private exitSummary: string | null = null;
   private exitWaiters: (() => void)[] = [];
   onNotification: (method: string, params: any) => void = () => {};
-  onServerRequest: (method: string, params: any) => Promise<unknown> = async (method) => {
+  onServerRequest: (rpcId: string | number, method: string, params: any) => Promise<unknown> = async (_rpcId, method) => {
     throw Object.assign(new Error(`Unsupported server request: ${method}`), { code: -32601 });
   };
   onFailure: (error: Error) => void = () => {};
@@ -110,7 +120,12 @@ export class CodexAppServerClient {
   constructor(executable: string, args: string[], cwd: string, env: Record<string, string | undefined>) {
     const cleanEnv: NodeJS.ProcessEnv = { ...env };
     if (cleanEnv.CODEX_HOME) cleanEnv.CODEX_HOME = expandHome(cleanEnv.CODEX_HOME);
-    this.child = spawn(executable, args, { cwd, env: cleanEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.child = spawn(executable, args, {
+      cwd,
+      env: cleanEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    });
 
     this.child.stderr.on('data', (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-4096);
@@ -150,9 +165,11 @@ export class CodexAppServerClient {
       if (typeof msg.method === 'string' && msg.id !== undefined) {
         // Fork off reader so awaiting RPCs inside handlers never deadlocks (TR-CX-17).
         void Promise.resolve()
-          .then(() => this.onServerRequest(msg.method, msg.params ?? {}))
+          .then(() => this.onServerRequest(msg.id, msg.method, msg.params ?? {}))
           .then(
-            (result) => this.write({ id: msg.id, result }),
+            (result) => {
+              if (result !== RESOLVED_EXTERNALLY) this.write({ id: msg.id, result });
+            },
             (error) => this.write({
               id: msg.id,
               error: {
@@ -227,7 +244,7 @@ export class CodexAppServerClient {
   }
 
   private async handleFailure(fallback: string) {
-    if (this.failure) return;
+    if (this.closed || this.failure) return;
     // Give exit event a brief window so crashes carry exit status & stderr (TR-CX-4).
     if (!this.exited && !this.closed) {
       await new Promise<void>(resolve => {
@@ -235,7 +252,7 @@ export class CodexAppServerClient {
         this.exitWaiters.push(() => { clearTimeout(timer); resolve(); });
       });
     }
-    if (this.failure) return;
+    if (this.closed || this.failure) return;
     const error = new Error(this.exitSummary || fallback);
     this.failure = error;
     for (const entry of this.pending.values()) {
@@ -260,12 +277,13 @@ export class CodexAppServerClient {
   }
 
   request(method: string, params: object = {}, timeoutMs = RPC_TIMEOUT_MS): Promise<any> {
+    if (this.closed) return Promise.reject(new Error('Codex session closed.'));
     if (this.failure) return Promise.reject(this.failure);
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Codex request ${method} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+        reject(Object.assign(new Error(`Codex request ${method} timed out after ${Math.round(timeoutMs / 1000)}s.`), { timedOut: true }));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.write({ id, method, params });
@@ -282,10 +300,10 @@ export class CodexAppServerClient {
     this.pending.clear();
     try { this.child.stdin.end(); } catch { /* ignore */ }
     if (!this.exited && this.child.exitCode === null && this.child.signalCode === null) {
-      try { this.child.kill('SIGTERM'); } catch { /* ignore */ }
+      killProcessGroup(this.child, 'SIGTERM');
       const force = setTimeout(() => {
         if (!this.exited && this.child.exitCode === null) {
-          try { this.child.kill('SIGKILL'); } catch { /* ignore */ }
+          killProcessGroup(this.child, 'SIGKILL');
         }
       }, 2000);
       this.child.once('exit', () => clearTimeout(force));
@@ -293,17 +311,20 @@ export class CodexAppServerClient {
   }
 }
 
-interface PendingApproval {
-  kind: 'command' | 'file-change' | 'elicitation';
+interface PendingBase {
+  rpcId: string | number;
+  externalIds: string[];
   item: Extract<Item, { kind: 'request' }>;
   resolve(value: unknown): void;
 }
 
-interface PendingQuestion {
+interface PendingApproval extends PendingBase {
+  kind: 'command' | 'file-change' | 'elicitation';
+}
+
+interface PendingQuestion extends PendingBase {
   kind: 'question';
-  item: Extract<Item, { kind: 'request' }>;
   questionIds: Map<string, string>; // question text -> Codex question id
-  resolve(value: unknown): void;
 }
 
 type PendingRequest = PendingApproval | PendingQuestion;
@@ -327,9 +348,27 @@ function summarizeMcpResult(item: any): string {
   return '';
 }
 
+function describeCodexErrorInfo(info: unknown): string | undefined {
+  if (typeof info === 'string' && info) return info;
+  if (info && typeof info === 'object') {
+    const obj = info as Record<string, unknown>;
+    if (typeof obj.type === 'string') return obj.type;
+    if (typeof obj.code === 'string') return obj.code;
+    try { return JSON.stringify(info); } catch { return undefined; }
+  }
+  return undefined;
+}
+
+function cancelShapeForMethod(method: string): unknown {
+  if (method === 'item/tool/requestUserInput') return { answers: {} };
+  if (method === 'mcpServer/elicitation/request') return { action: 'cancel' };
+  return { decision: 'cancel' };
+}
+
 export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptions): ProviderSession {
   let mode = thread.mode;
   let sessionId = thread.sessionId;
+  let closed = false;
   let client: CodexAppServerClient | null = null;
   let readyPromise: Promise<CodexAppServerClient> | null = null;
   let turn: Turn | null = null;
@@ -337,10 +376,19 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
   let stopAsked = false;
   let stopFallback: ReturnType<typeof setTimeout> | null = null;
   const items = new Map<string, Item>();
+  const rawOutputs = new Map<string, string>();
   const pending = new Map<string, PendingRequest>();
   const sessionAllowances = new Set<'command' | 'file-change'>();
 
-  const emit = (item: Item) => { items.set(item.id, item); sink.item(item); };
+  const emit = (item: Item) => {
+    if (closed) return;
+    items.set(item.id, item);
+    // Clone so host snapshot mutations (deltas) never mutate the driver's copy (preventing double-append).
+    sink.item({ ...item });
+  };
+  const emitThread = (patch: Partial<ThreadInfo>) => {
+    if (!closed) sink.thread(patch);
+  };
 
   function settleRequest(id: string, status: 'resolved' | 'cancelled', reply: unknown, answer?: string): boolean {
     const entry = pending.get(id);
@@ -357,6 +405,15 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     return { decision: 'cancel' };
   }
 
+  function retireClient(target: CodexAppServerClient | null) {
+    if (!target) return;
+    if (client === target) {
+      client = null;
+      readyPromise = null;
+    }
+    target.close();
+  }
+
   function finishTurn(status: Turn['status'], error?: string) {
     if (!turn) return;
     const ended = turn;
@@ -369,17 +426,51 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         emit({ ...item, status: 'failed', output: item.output ?? (status === 'interrupted' ? 'Stopped.' : 'Did not finish.') });
       }
     }
+    rawOutputs.clear();
     const reason = error && /usage limit|rate limit|quota|usageLimitExceeded/i.test(error) ? 'usage_limit' : undefined;
-    sink.turn({ ...ended, status, endedAt: Date.now(), error, reason });
-    sink.thread({ status: 'idle', phase: undefined });
+    if (!closed) {
+      sink.turn({ ...ended, status, endedAt: Date.now(), error, reason });
+      emitThread({ status: 'idle', phase: undefined });
+    }
+  }
+
+  function matchesActiveTurn(params: any, allowUnboundTurn = false): boolean {
+    const notifThread = typeof params?.threadId === 'string'
+      ? params.threadId
+      : typeof params?.turn?.threadId === 'string' ? params.turn.threadId : undefined;
+    if (sessionId && notifThread && notifThread !== sessionId) return false;
+    const notifTurn = typeof params?.turnId === 'string'
+      ? params.turnId
+      : typeof params?.turn?.id === 'string' ? params.turn.id : undefined;
+    if (codexTurnId && notifTurn && notifTurn !== codexTurnId) return false;
+    if (!allowUnboundTurn && !codexTurnId && notifTurn && !turn) return false;
+    return true;
   }
 
   function handleNotification(method: string, params: any) {
+    if (closed) return;
+    if (method === 'serverRequest/resolved') {
+      const notifThread = typeof params?.threadId === 'string' ? params.threadId : undefined;
+      if (sessionId && notifThread && notifThread !== sessionId) return;
+      const reqId = params?.requestId !== undefined ? String(params.requestId) : undefined;
+      const itemId = params?.itemId !== undefined ? String(params.itemId) : undefined;
+      for (const [id, entry] of [...pending]) {
+        const rpcMatch = reqId !== undefined && String(entry.rpcId) === reqId;
+        const extMatch = (reqId !== undefined && entry.externalIds.includes(reqId))
+          || (itemId !== undefined && entry.externalIds.includes(itemId));
+        if (rpcMatch || extMatch) {
+          settleRequest(id, 'cancelled', RESOLVED_EXTERNALLY);
+        }
+      }
+      return;
+    }
+
     switch (method) {
       case 'turn/started': {
-        if (!turn) return;
-        codexTurnId = typeof params?.turn?.id === 'string' ? params.turn.id : codexTurnId;
-        sink.thread({ status: 'running', phase: undefined, error: undefined });
+        if (!turn || !matchesActiveTurn(params, true)) return;
+        const startedId = typeof params?.turn?.id === 'string' ? params.turn.id : undefined;
+        if (startedId) codexTurnId = startedId;
+        emitThread({ status: 'running', phase: undefined, error: undefined });
         if (stopAsked && codexTurnId && sessionId) {
           void client?.request('turn/interrupt', { threadId: sessionId, turnId: codexTurnId }, 10_000).catch(() => {});
         }
@@ -387,7 +478,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       }
       case 'item/started':
       case 'item/completed': {
-        if (!turn || !params?.item || typeof params.item !== 'object') return;
+        if (!turn || !matchesActiveTurn(params, true) || !params?.item || typeof params.item !== 'object') return;
         const raw = params.item;
         const id = String(raw.id ?? crypto.randomUUID());
         const done = method === 'item/completed';
@@ -413,8 +504,10 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
           }
           case 'commandExecution': {
             const existing = items.get(id);
-            const out = typeof raw.aggregatedOutput === 'string' && raw.aggregatedOutput
-              ? truncate(raw.aggregatedOutput)
+            const rawAgg = typeof raw.aggregatedOutput === 'string' && raw.aggregatedOutput ? raw.aggregatedOutput : undefined;
+            if (rawAgg !== undefined) rawOutputs.set(id, rawAgg);
+            const out = rawAgg !== undefined
+              ? truncate(rawAgg)
               : existing?.kind === 'tool' ? existing.output : undefined;
             emit({
               kind: 'tool', id, turnId: turn.id, name: 'Bash',
@@ -449,7 +542,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         }
       }
       case 'item/agentMessage/delta': {
-        if (!turn || typeof params?.delta !== 'string' || !params.delta) return;
+        if (!turn || !matchesActiveTurn(params, true) || typeof params?.delta !== 'string' || !params.delta) return;
         const id = String(params.itemId ?? 'codex-msg');
         let item = items.get(id);
         if (!item) {
@@ -464,7 +557,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       }
       case 'item/reasoning/summaryTextDelta':
       case 'item/reasoning/textDelta': {
-        if (!turn || typeof params?.delta !== 'string' || !params.delta) return;
+        if (!turn || !matchesActiveTurn(params, true) || typeof params?.delta !== 'string' || !params.delta) return;
         const id = String(params.itemId ?? 'codex-reasoning');
         let item = items.get(id);
         if (!item) {
@@ -478,25 +571,18 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         return;
       }
       case 'item/commandExecution/outputDelta': {
-        if (!turn || typeof params?.delta !== 'string' || !params.delta) return;
+        if (!turn || !matchesActiveTurn(params, true) || typeof params?.delta !== 'string' || !params.delta) return;
         const id = String(params.itemId ?? '');
         const item = items.get(id);
         if (item?.kind === 'tool') {
-          emit({ ...item, output: truncate((item.output ?? '') + params.delta) });
-        }
-        return;
-      }
-      case 'serverRequest/resolved': {
-        const reqId = String(params?.requestId ?? params?.itemId ?? '');
-        for (const [id, entry] of [...pending]) {
-          if (id === reqId || id.endsWith(`:${reqId}`)) {
-            settleRequest(id, 'cancelled', cancelReply(entry));
-          }
+          const nextRaw = (rawOutputs.get(id) ?? '') + params.delta;
+          rawOutputs.set(id, nextRaw);
+          emit({ ...item, output: truncate(nextRaw) });
         }
         return;
       }
       case 'error': {
-        if (!turn) return;
+        if (!turn || !matchesActiveTurn(params, true)) return;
         const msg = params?.error?.message || params?.message || 'Codex error';
         if (params?.willRetry) {
           emit({ kind: 'notice', id: `retry:${crypto.randomUUID()}`, turnId: turn.id, level: 'info', text: `Retrying: ${msg}` });
@@ -506,10 +592,10 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         return;
       }
       case 'turn/completed': {
-        if (!turn) return;
+        if (!turn || !matchesActiveTurn(params, true)) return;
         const rawStatus = params?.turn?.status;
         const err = params?.turn?.error;
-        const errText = err ? [err.message, err.additionalDetails, err.codexErrorInfo && typeof err.codexErrorInfo === 'string' ? err.codexErrorInfo : undefined].filter(Boolean).join(' — ') : undefined;
+        const errText = err ? [err.message, err.additionalDetails, describeCodexErrorInfo(err.codexErrorInfo)].filter(Boolean).join(' — ') : undefined;
         if (stopAsked || rawStatus === 'interrupted') finishTurn('interrupted');
         else if (rawStatus === 'failed' || errText) finishTurn('failed', errText || 'Codex turn failed.');
         else finishTurn('completed');
@@ -520,15 +606,18 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     }
   }
 
-  async function handleServerRequest(method: string, params: any): Promise<unknown> {
-    if (!turn) return { decision: 'cancel' };
+  async function handleServerRequest(rpcId: string | number, method: string, params: any): Promise<unknown> {
+    if (closed || !turn) return cancelShapeForMethod(method);
+    const notifThread = typeof params?.threadId === 'string' ? params.threadId : undefined;
+    if (sessionId && notifThread && notifThread !== sessionId) return cancelShapeForMethod(method);
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         // Under granular full-access, auto-accept non-network command approvals (TR-CX-18).
         const hasNetworkAsk = params?.networkApprovalContext != null || (Array.isArray(params?.proposedNetworkPolicyAmendments) && params.proposedNetworkPolicyAmendments.length > 0);
         if (mode === 'full-access' && !hasNetworkAsk) return { decision: 'accept' };
         if (sessionAllowances.has('command')) return { decision: 'acceptForSession' };
-        const id = `request:codex:${params?.approvalId ?? params?.itemId ?? crypto.randomUUID()}`;
+        const externalIds = [params?.approvalId, params?.itemId].filter((v): v is string => typeof v === 'string' && v.length > 0);
+        const id = `request:codex:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: {
@@ -539,12 +628,13 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
           },
         };
         emit(item);
-        return new Promise(resolve => { pending.set(id, { kind: 'command', item, resolve }); });
+        return new Promise(resolve => { pending.set(id, { kind: 'command', rpcId, externalIds, item, resolve }); });
       }
       case 'item/fileChange/requestApproval': {
         if (mode === 'full-access') return { decision: 'accept' };
         if (sessionAllowances.has('file-change')) return { decision: 'acceptForSession' };
-        const id = `request:codex:${params?.itemId ?? crypto.randomUUID()}`;
+        const externalIds = [params?.approvalId, params?.itemId].filter((v): v is string => typeof v === 'string' && v.length > 0);
+        const id = `request:codex:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: {
@@ -555,7 +645,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
           },
         };
         emit(item);
-        return new Promise(resolve => { pending.set(id, { kind: 'file-change', item, resolve }); });
+        return new Promise(resolve => { pending.set(id, { kind: 'file-change', rpcId, externalIds, item, resolve }); });
       }
       case 'item/tool/requestUserInput': {
         const rawQs = Array.isArray(params?.questions) ? params.questions : [];
@@ -569,16 +659,18 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
           })).filter((o: { label: string }) => o.label) : [];
           return { question: text, header: typeof q?.header === 'string' ? q.header : undefined, options: opts };
         });
-        const id = `request:codex:${params?.itemId ?? crypto.randomUUID()}`;
+        const externalIds = [params?.itemId].filter((v): v is string => typeof v === 'string' && v.length > 0);
+        const id = `request:codex:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: { type: 'question', questions },
         };
         emit(item);
-        return new Promise(resolve => { pending.set(id, { kind: 'question', item, questionIds, resolve }); });
+        return new Promise(resolve => { pending.set(id, { kind: 'question', rpcId, externalIds, item, questionIds, resolve }); });
       }
       case 'mcpServer/elicitation/request': {
-        const id = `request:codex:${params?.id ?? crypto.randomUUID()}`;
+        const externalIds = [params?.id].filter((v): v is string => typeof v === 'string' && v.length > 0);
+        const id = `request:codex:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: {
@@ -590,7 +682,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
           },
         };
         emit(item);
-        return new Promise(resolve => { pending.set(id, { kind: 'elicitation', item, resolve }); });
+        return new Promise(resolve => { pending.set(id, { kind: 'elicitation', rpcId, externalIds, item, resolve }); });
       }
       default:
         throw Object.assign(new Error(`Unsupported server request: ${method}`), { code: -32601 });
@@ -622,13 +714,15 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     rpc.onNotification = handleNotification;
     rpc.onServerRequest = handleServerRequest;
     rpc.onFailure = (error) => {
-      if (client === rpc) { client = null; readyPromise = null; }
+      if (closed || client !== rpc) return;
+      client = null;
+      readyPromise = null;
       if (turn) finishTurn(stopAsked ? 'interrupted' : 'failed', error.message);
-      else if (!stopAsked) sink.thread({ status: 'error', error: error.message, phase: undefined });
+      else if (!stopAsked) emitThread({ status: 'error', error: error.message, phase: undefined });
     };
 
     readyPromise = (async () => {
-      sink.thread({ status: 'starting', phase: sessionId ? 'resume' : 'launch' });
+      emitThread({ status: 'starting', phase: sessionId ? 'resume' : 'launch' });
       try {
         await rpc.request('initialize', {
           clientInfo: { name: 'iron', title: 'Iron', version: '0.1.0' },
@@ -650,7 +744,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
             config,
           });
           sessionId = resumed?.thread?.id ?? sessionId;
-          sink.thread({ sessionId, model: resumed?.model ?? thread.model });
+          emitThread({ sessionId, model: resumed?.model ?? thread.model });
           return rpc;
         } catch (error: any) {
           const msg = String(error?.message ?? '');
@@ -662,7 +756,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
               threadId: sessionId, cwd: thread.cwd, ...(thread.model ? { model: thread.model } : {}), excludeTurns: true, config,
             });
             sessionId = resumed?.thread?.id ?? sessionId;
-            sink.thread({ sessionId, model: resumed?.model ?? thread.model });
+            emitThread({ sessionId, model: resumed?.model ?? thread.model });
             return rpc;
           }
           // Missing rollout recovers by starting a fresh Codex thread (TR-CX-33).
@@ -678,11 +772,10 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       });
       sessionId = started?.thread?.id;
       if (!sessionId) throw new Error('Codex did not return a thread id.');
-      sink.thread({ sessionId, model: started?.model ?? thread.model });
+      emitThread({ sessionId, model: started?.model ?? thread.model });
       return rpc;
     })().catch((error) => {
-      if (client === rpc) { client = null; readyPromise = null; }
-      rpc.close();
+      retireClient(rpc);
       throw error;
     });
     return readyPromise;
@@ -690,17 +783,21 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
 
   return {
     send(next, text) {
+      if (closed) throw new Error('The session is closed.');
       if (turn) throw new Error('A turn is already running.');
       // Register pending turn before sending turn/start (TR-CX-22).
-      turn = next;
+      const thisTurn = next;
+      turn = thisTurn;
       codexTurnId = null;
       stopAsked = false;
-      sink.turn(next);
+      sink.turn(thisTurn);
 
       void (async () => {
+        let rpc: CodexAppServerClient | null = null;
         try {
-          const rpc = await ensureReady();
-          if (stopAsked || !turn) { finishTurn('interrupted'); return; }
+          rpc = await ensureReady();
+          if (closed || turn !== thisTurn) return;
+          if (stopAsked) { finishTurn('interrupted'); return; }
           const { approvalPolicy, sandboxPolicy } = codexTurnPolicy(mode);
           const clean = sanitizeCodexText(text);
           const started = await rpc.request('turn/start', {
@@ -713,17 +810,20 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
             sandboxPolicy,
             ...(options.instructions ? { additionalContext: { iron: { kind: 'application', value: options.instructions } } } : {}),
           });
+          if (closed || turn !== thisTurn) return;
           if (typeof started?.turn?.id === 'string') codexTurnId = started.turn.id;
           if (stopAsked && codexTurnId && sessionId) {
             void rpc.request('turn/interrupt', { threadId: sessionId, turnId: codexTurnId }, 10_000).catch(() => {});
           }
-        } catch (error) {
+        } catch (error: any) {
+          if (error?.timedOut) retireClient(rpc);
+          if (closed || turn !== thisTurn) return;
           finishTurn(stopAsked ? 'interrupted' : 'failed', error instanceof Error ? error.message : String(error));
         }
       })();
     },
     interrupt() {
-      if (!turn || stopAsked) return;
+      if (closed || !turn || stopAsked) return;
       stopAsked = true;
       for (const [id, entry] of [...pending]) settleRequest(id, 'cancelled', cancelReply(entry));
       if (client && sessionId && codexTurnId) {
@@ -743,10 +843,9 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       }
       // Offer automatic force-settle if Codex never emits turn/completed within 10 s (TR-CX-24).
       stopFallback = setTimeout(() => {
-        if (!turn) return;
-        client?.close();
-        client = null;
-        readyPromise = null;
+        stopFallback = null;
+        if (closed || !turn) return;
+        retireClient(client);
         finishTurn('interrupted');
       }, 10_000);
     },
@@ -779,13 +878,15 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       return settleRequest(requestId, 'resolved', { decision: 'accept' }, 'Allowed');
     },
     setMode(next) {
+      if (turn) throw new Error('Wait for the turn to finish before changing permission mode.');
       mode = next;
     },
     close() {
+      if (closed) return;
+      closed = true;
+      if (stopFallback) { clearTimeout(stopFallback); stopFallback = null; }
       if (turn) { stopAsked = true; finishTurn('interrupted'); }
-      client?.close();
-      client = null;
-      readyPromise = null;
+      retireClient(client);
     },
   };
 }

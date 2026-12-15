@@ -314,6 +314,14 @@ process.stdin.on('data', (chunk) => {
             },
           });
         }, 40);
+      } else if (text === 'INTERRUPT_PRE_BIND') {
+        // Send a server request tagged for this turn BEFORE turn/start resolves; user interrupts before bind.
+        send({ id: 778, method: 'item/commandExecution/requestApproval', params: { threadId: 'codex-t1', turnId: tid, itemId: 'pre-int', command: 'rm -rf /nope' } });
+        setTimeout(() => {
+          send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
+          send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
+          send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: tid, status: 'interrupted' } } });
+        }, 60);
       } else {
         send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
         send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
@@ -394,11 +402,23 @@ process.stdin.on('data', (chunk) => {
       expect(repliesAfter).toContain('"id":776,"result":{"decision":"cancel"}');
       expect(repliesAfter).toContain('"first":{"answers":["A"]}');
       expect(repliesAfter).toContain('"second":{"answers":["B"]}');
-      // Wait for turn 2 to complete cleanly before configuring mode.
+      // Wait for turn 2 to complete cleanly before testing pre-bind interrupt.
       const t2Done = Date.now() + 3000;
       while (Date.now() < t2Done && c1.msgs.filter(m => m.type === 'turn' && m.threadId === 'race-1' && m.turn.status === 'completed').length < 2) {
         await new Promise(r => setTimeout(r, 20));
       }
+
+      // Turn 3: interrupt BEFORE turn/start binds must cancel buffered request 778 and never approve or show a card.
+      c1.ws.send(JSON.stringify({ type: 'send', threadId: 'race-1', text: 'INTERRUPT_PRE_BIND' }));
+      await new Promise(r => setTimeout(r, 20));
+      c1.ws.send(JSON.stringify({ type: 'interrupt', threadId: 'race-1' }));
+      const t3Done = Date.now() + 3000;
+      while (Date.now() < t3Done && !c1.msgs.some(m => m.type === 'turn' && m.threadId === 'race-1' && m.turn.status === 'interrupted')) {
+        await new Promise(r => setTimeout(r, 20));
+      }
+      expect(c1.msgs.some(m => m.type === 'item' && m.threadId === 'race-1' && m.item.id.endsWith(':778'))).toBe(false);
+      const repliesPreInt = await Bun.file(logPath).text().catch(() => '');
+      expect(repliesPreInt).toContain('"id":778,"result":{"decision":"cancel"}');
 
       // Delete a second thread and ensure retired session exit never resurrects it on disk.
       c1.ws.send(JSON.stringify({ type: 'create', thread: { id: 'del-1', provider: 'codex', cwd: dir, mode: 'full-access' } }));

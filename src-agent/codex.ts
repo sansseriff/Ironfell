@@ -388,7 +388,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
   let stopFallback: ReturnType<typeof setTimeout> | null = null;
   const retiredTurnIds = new Set<string>();
   let unboundEvents: { method: string; params: any }[] = [];
-  let unboundRequests: { rpcId: string | number; method: string; params: any; providerTurnId: string; resolve(value: unknown): void }[] = [];
+  let unboundRequests: { rpcId: string | number; method: string; params: any; providerTurnId: string; resolve(value: unknown): void; reject(err: unknown): void }[] = [];
   const items = new Map<string, Item>();
   const rawOutputs = new Map<string, string>();
   const pending = new Map<string, PendingRequest>();
@@ -474,23 +474,20 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         settleRequest(reqId, 'cancelled', cancelReply(entry));
       }
     }
-    const bufferedReqs = unboundRequests;
-    unboundRequests = [];
-    for (const req of bufferedReqs) {
-      if (req.providerTurnId !== id || !turn || closed) {
-        req.resolve(cancelShapeForMethod(req.method));
-      } else {
-        void handleServerRequest(req.rpcId, req.method, req.params).then(
-          req.resolve,
-          () => req.resolve(cancelShapeForMethod(req.method)),
-        );
-      }
-    }
     const buffered = unboundEvents;
     unboundEvents = [];
     for (const ev of buffered) {
       if (!turn) break;
       handleNotification(ev.method, ev.params);
+    }
+    const bufferedReqs = unboundRequests;
+    unboundRequests = [];
+    for (const req of bufferedReqs) {
+      if (req.providerTurnId !== id || !turn || closed || stopAsked) {
+        req.resolve(cancelShapeForMethod(req.method));
+      } else {
+        void handleServerRequest(req.rpcId, req.method, req.params).then(req.resolve, req.reject);
+      }
     }
   }
 
@@ -691,7 +688,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
   }
 
   async function handleServerRequest(rpcId: string | number, method: string, params: any): Promise<unknown> {
-    if (closed || !turn) return cancelShapeForMethod(method);
+    if (closed || !turn || stopAsked) return cancelShapeForMethod(method);
     const { threadId: notifThread, turnId: notifTurn } = extractIds(params);
     if (sessionId && notifThread && notifThread !== sessionId) return cancelShapeForMethod(method);
     if (notifTurn && (retiredTurnIds.has(notifTurn) || (codexTurnId && notifTurn !== codexTurnId))) {
@@ -700,8 +697,8 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     // Before codexTurnId is bound, hold turn-tagged requests so stale-turn approvals can never
     // auto-accept (in full-access) or be answered early (in supervised) before turn binding.
     if (!codexTurnId && notifTurn) {
-      return new Promise(resolve => {
-        unboundRequests.push({ rpcId, method, params, providerTurnId: notifTurn, resolve });
+      return new Promise((resolve, reject) => {
+        unboundRequests.push({ rpcId, method, params, providerTurnId: notifTurn, resolve, reject });
       });
     }
     switch (method) {
@@ -920,6 +917,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     interrupt() {
       if (closed || !turn || stopAsked) return;
       stopAsked = true;
+      for (const req of unboundRequests.splice(0)) req.resolve(cancelShapeForMethod(req.method));
       for (const [id, entry] of [...pending]) settleRequest(id, 'cancelled', cancelReply(entry));
       if (client && sessionId && codexTurnId) {
         const rpc = client;

@@ -119,13 +119,22 @@ Iron engine (native, in-process)                     └─ mcp/   streamable HT
   `native_adapter.ts`. The sidecar's MCP handlers forward `{threadId, tool, args}` over
   the WebSocket; the webview runs it on that thread's document and replies. One SDK
   implementation, and every write stays a transaction through `iron_document` with undo
-  and provenance. If no window owns the thread, the tool fails with a clear message.
+  and provenance.
+- **Background documents.** Agents keep working on documents that are not on screen.
+  `iron_run({document?, script})` defaults to the thread's open document; with
+  `document` it calls `runInDocument(id, script)` (`src-ui/runtime/document_agent.ts`,
+  `8b5e3907`), which runs the script against the stored scope in its own detached
+  engine worker and borrows no editor state. Native check (NA-2): that path needs a
+  wasm worker and OPFS inside the Tauri webview, and native scopes were reported
+  ephemeral, so verify it there before relying on it.
 - **One event model**, trimmed from T3's: session `{status, startupPhase}`; turn
   `{id, status}`; items upserted by id (`user_message`, `assistant_message`, `reasoning`,
   `command`, `file_change`, `tool_call`, `subagent`, `todo_list`, `plan`, `error`);
   runtime requests `{id, kind, options (native ids), status}`; and `turn.terminal`
   `{completed|interrupted|failed|usage_limit}` that settles every open item and request.
-- **Permission modes** are the provider's native ones only (T3's mapping:
+- **Permission modes** default to **full access** (decided 2026-12-14), matching how
+  people run Claude Code and Codex; supervised and auto-edit stay selectable per
+  thread. Modes are the provider's native ones only (T3's mapping:
   supervised → Claude `default` / Codex `untrusted`; auto-edit → `acceptEdits` /
   `on-request`+workspace-write; full access → `bypassPermissions` / `danger-full-access`).
   Never emulate a mode by auto-answering.
@@ -139,7 +148,7 @@ Thin wrappers over what exists; no new floor functions.
 
 | Tool | Backs onto |
 |---|---|
-| `iron_run(script)` | `code.run`: the TS SDK (`iron.*`, `iron.tx()` → `tx_apply`) |
+| `iron_run({document?, script})` | `code.run` on the open document, or `runInDocument` on a stored one: the TS SDK (`iron.*`, `iron.tx()` → `tx_apply`) |
 | `iron_capture(target?)` | `code.capture` → image content |
 | `iron_help(query?)` | `iron.help/describe/examples` from `discovery.generated.ts` |
 | `iron_undo()` | `agent_undo` |
@@ -192,9 +201,19 @@ The browser has no local agent. Later: a cloud agent on API credits, talking to 
 `iron` MCP surface over an authenticated tunnel, possibly working in a cloud VM. Nothing
 in NA-1–NA-7 blocks that: the tool surface and event model are transport-independent.
 
-## 8. Open decisions
+## 8. Decisions (2026-12-14)
 
-1. Sidecar runtime: Bun compiled binary (proposed) versus Node.
-2. Does a thread need a document open in a window, or should the sidecar run SDK calls
-   on a detached engine? Proposed: require a window (simpler; matches "chat in the app").
-3. Default permission mode for a new thread: supervised (proposed).
+1. **Sidecar runtime:** a compiled Bun binary (`bun build --compile`), shipped as a
+   Tauri `externalBin`.
+2. **Background work:** threads are not tied to a window. A tool call names a document
+   or uses the thread's; documents off screen run through `runInDocument`.
+3. **Default permission mode:** full access. Supervised modes remain per thread.
+4. **Setup UI:** follow T3's provider flow as closely as possible (the
+   `AddProviderInstanceDialog` wizard, per-provider status cards, probe → version →
+   auth → models → install), rebuilt in Svelte with Bits UI and Iron's styling, with no
+   T3 naming.
+
+Side research: [`../notes/t3-provider-traps.md`](../notes/t3-provider-traps.md) (the
+trap catalogue mined from T3's adapters, fix history and replay fixtures) and
+[`../notes/bun-compute.md`](../notes/bun-compute.md) (whether native code models
+should run in Bun; a side plan, not scheduled).

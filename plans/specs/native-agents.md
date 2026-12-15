@@ -318,4 +318,21 @@ should run in Bun; a side plan, not scheduled).
 - Full JS suite (`bun test tests/`): 352 pass, 0 fail. `bun run check`: 0 errors. Default `smoke.txt`: 6 assertions passed, no page errors.
 - Packaged native app rebuilt cleanly on Tauri 2.13.1 (`bun run native:build`, `wry 0.58.2`, `tao 0.38.0`). Startup, `on_page_load` reload, `agent_host` IPC, and `editor-loaded` passed; full display-ticked self-test awaits an awake display (`CVDisplayLink unavailable (no active display)` while the Mac screen is asleep; the 9/9 NA-2 self-test passed immediately prior while the display was awake).
 
-**Next unmet check:** NA-5, delete the enclosed markup agent, browser API-key path, and `scripts/agent-bridge` (plus live Codex inference turn for NA-3 once Codex usage resets).
+**Next unmet check:** NA-6, ACP driver (`agy acp`), stdio→HTTP MCP relay, and `clientPolicy` (plus live Codex inference turn for NA-3 once Codex usage resets).
+
+## NA-5 evidence (2026-12-15)
+
+**Deleted & shared.**
+- Removed the enclosed markup agent, browser API-key path, local pairing/bridge scripts, and legacy chat UI (`src-ui/model/{agent,manifest,edit,merge,transport,runtime-options,local-pairing,native-pairing,progress,conversation}.ts`, `scripts/agent-bridge/`, `scripts/{dev,native}-agent.ts`, `src-native/src/agent.rs`, `src-native/test/agent.js`, `src-ui/lib/AgentSettings.svelte`, `src-ui/chat/{ChatComposer,ChatMessage,ChatPanel,ChatProgress,ChatThreads,ChatTranscript,ChatVisual,ModelEffortPicker}.svelte`, `src-ui/chat/{history,sessions.svelte}.ts`, `@anthropic-ai/sdk`).
+- Deleted Rust `iron_document::reply` (`src/iron_document/src/reply.rs`, `tests/reply.rs`) and its `reply_read`, `reply_stream`, `edit_revise` FFI commands, and regenerated `src-ui/runtime/protocol.generated.ts` and `src/reply_checks.generated.rs`.
+- Rewired `ModelView.svelte` and `NarrativeView.svelte` onto `AgentPanel.svelte` (with `compact` and `contextPrefix` props for Authoring/Hybrid/Exploration modes), stripped enclosed-agent state/methods from `document_client.svelte.ts`, and extracted shared `iron` MCP tool definitions/transpiler into `src-agent/mcp/iron-tools.ts` used by both `src-agent/mcp/server.ts` and `.claude/skills/run-iron/code-bench/{mcp-server,mcp-content}.ts`.
+- Net diff: **~-7,290 lines** (well below NA-5's net-negative budget). Also restored `wasm-bindgen 0.2.129` in `Cargo.lock` while keeping `tauri 2.13.1`.
+
+**Checks.**
+- `bun run check`: 0 errors.
+- `bun test tests/`: 286 pass, 3 live skip, 0 fail.
+- `bun test ./.claude/skills/run-iron/code-bench/mcp-content.test.ts`: 15 pass, 0 fail.
+- `cargo test -p iron_document --target aarch64-apple-darwin`: 828 pass, 0 fail.
+- `cargo check -p iron-native --bin iron-native --profile dev-opt --target aarch64-apple-darwin`: passed.
+- `BACKENDS=webgl2 zsh .claude/skills/run-iron/build.sh` + `smoke.txt` on port 5185: 6/6 assertions passed, no page errors.
+- `bun run agent:build`: compiled `iron-agent-host-aarch64-apple-darwin`.

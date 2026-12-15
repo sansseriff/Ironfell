@@ -5,17 +5,18 @@
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { formatRunResult, textPart, type McpContent } from "../../../../src-agent/mcp/iron-tools";
 
-export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
-export const text = (v: unknown): Content => ({ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) });
+export type Content = McpContent;
+export const text = textPart;
 
 /** A `window.__iron.code.run` result as tool content: the result as text without
  *  its `images`, then each picture a `tx.preview` took, in order, as image content
  *  (the text names them "image N, attached"). Fails when the script did (`!r.ok`). */
 export function runContent(r: any): { content: Content[]; isError: boolean } {
-  const { images, ...rest } = r;
-  const pictures: Content[] = (images ?? []).map((i: { data: string; mediaType?: string }) => ({ type: "image", data: i.data, mimeType: i.mediaType ?? "image/png" }));
-  return { content: [text(images === undefined ? r : rest), ...pictures], isError: !r.ok };
+  if (!r || typeof r !== "object") throw new TypeError("run result must be an object");
+  const formatted = formatRunResult(r);
+  return { content: formatted.content, isError: !r.ok };
 }
 
 let liveSeq = 0;

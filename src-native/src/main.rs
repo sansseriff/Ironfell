@@ -1,5 +1,4 @@
 //! Tauri owns the window/event loop; the shared Iron engine owns all product state.
-mod agent;
 mod agent_host;
 mod bridge;
 mod display_link;
@@ -448,7 +447,6 @@ fn main() {
             open_session,
             close_session,
             send_batch,
-            agent::agent_connection,
             agent_host::agent_host,
             agent_host::open_external,
             native_test
@@ -463,9 +461,6 @@ fn main() {
                 }
                 let script = if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {
                     include_str!("../test/agent-host.js")
-                } else if std::env::var_os("IRON_NATIVE_AGENT_TEST").is_some() {
-                    println!("IRON_NATIVE_AGENT_PHASE page-loaded");
-                    include_str!("../test/agent.js")
                 } else if film {
                     include_str!("../test/film.js")
                 } else if std::env::var_os("IRON_NATIVE_CURSOR_TEST").is_some() {
@@ -568,9 +563,7 @@ fn main() {
                 let _ = window.show();
                 // Bounded GPU-readback controls need an unoccluded drawable.
                 // Keep only these automated test windows above other apps.
-                if std::env::var_os("IRON_NATIVE_PROBE_CAPTURE_DIR").is_some()
-                    || std::env::var_os("IRON_NATIVE_AGENT_TEST").is_some()
-                {
+                if std::env::var_os("IRON_NATIVE_PROBE_CAPTURE_DIR").is_some() {
                     let _ = window.set_always_on_top(true);
                 }
                 let _ = window.unminimize();

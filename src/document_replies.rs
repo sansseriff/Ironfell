@@ -514,15 +514,3 @@ pub type AgentIndex = Value;
 // replies: netlists
 // ts: Awaited<ReturnType<import('../model/api').DocumentApi['netlists']>>
 pub type AgentNetlists = Value;
-
-// replies: reply_read
-// ts: Awaited<ReturnType<import('../model/api').DocumentApi['reply']>>
-pub type AgentReply = Value;
-
-// replies: reply_stream
-// ts: Awaited<ReturnType<import('../model/api').DocumentApi['stream']>>
-pub type AgentStream = Value;
-
-// replies: edit_revise
-// ts: Awaited<ReturnType<import('../model/api').DocumentApi['revise']>>
-pub type AgentRevise = Value;

@@ -15,6 +15,7 @@
  * counts tool calls and failures per turn.
  */
 import { appendFileSync, readFileSync } from "node:fs";
+import { IRON_RUN_DESCRIPTION, IRON_RUN_SCHEMA, transpileScript } from "../../../../src-agent/mcp/iron-tools";
 import { captureTool, runContent, text, type Content } from "./mcp-content";
 
 const arg = (k: string, d = "") => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -32,22 +33,15 @@ async function evalPage(js: string): Promise<any> {
   if (!r.ok) throw new Error(r.error);
   return r.value;
 }
-const transpiler = new Bun.Transpiler({ loader: "ts", target: "browser" });
-/** TypeScript to JavaScript; top-level await and return kept (wrapped in a function so they parse). */
-function toJs(ts: string): string {
-  const wrapped = `async function __script__() {\n${ts}\n}`;
-  const js = transpiler.transformSync(wrapped);
-  const start = js.indexOf("{") + 1;
-  return js.slice(start, js.lastIndexOf("}"));
-}
+const toJs = transpileScript;
 
 type Tool = { name: string; description: string; inputSchema: object; run: (a: any) => Promise<{ content: Content[]; isError?: boolean }> };
 
 const IRON: Tool[] = [
   {
     name: "iron_run",
-    description: "Run a TypeScript/JavaScript script against the Iron document via the `iron` SDK (see the system prompt for its types). Top-level await and `return` are allowed; `console.log` output and the returned value come back. Writes happen only through `const tx = await iron.tx(); ...; await tx.commit(label)` (one undo step each).",
-    inputSchema: { type: "object", properties: { script: { type: "string", description: "The script body." } }, required: ["script"] },
+    description: IRON_RUN_DESCRIPTION,
+    inputSchema: IRON_RUN_SCHEMA,
     run: async ({ script }) => {
       let js: string;
       try { js = toJs(script); } catch (e) { return { content: [text(`TypeScript did not parse: ${e instanceof Error ? e.message : e}`)], isError: true }; }

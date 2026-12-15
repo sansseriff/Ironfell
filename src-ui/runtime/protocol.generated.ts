@@ -65,9 +65,6 @@ export type DocumentCommand =
   | { op: 'port_candidates'; port: string }
   | { op: 'reset_state'; entity: string }
   | { op: 'index'; focus: (string)[] }
-  | { op: 'edit_revise'; rejected: string; patch: string }
-  | { op: 'reply_read'; text: string }
-  | { op: 'reply_stream'; text: string }
   | { op: 'table_edit'; table: string; verb: string; cells: string }
   | { op: 'link'; a: string; b: string; keep: string; actor: string }
   | { op: 'layers'; source: string; open_json: string }
@@ -188,9 +185,6 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'port_candidates': return { fn: command.op, args: [command.port] };
     case 'reset_state': return { fn: command.op, args: [command.entity] };
     case 'index': return { fn: command.op, args: [command.focus] };
-    case 'edit_revise': return { fn: command.op, args: [command.rejected, command.patch] };
-    case 'reply_read': return { fn: command.op, args: [command.text] };
-    case 'reply_stream': return { fn: command.op, args: [command.text] };
     case 'table_edit': return { fn: command.op, args: [command.table, command.verb, command.cells] };
     case 'link': return { fn: command.op, args: [command.a, command.b, command.keep, command.actor] };
     case 'layers': return { fn: command.op, args: [command.source, command.open_json] };
@@ -338,9 +332,6 @@ export type AgentPlan = Awaited<ReturnType<import('../model/api').DocumentApi['p
 export type AgentApply = Awaited<ReturnType<import('../model/api').DocumentApi['apply']>>;
 export type AgentIndex = Awaited<ReturnType<import('../model/api').DocumentApi['index']>>;
 export type AgentNetlists = Awaited<ReturnType<import('../model/api').DocumentApi['netlists']>>;
-export type AgentReply = Awaited<ReturnType<import('../model/api').DocumentApi['reply']>>;
-export type AgentStream = Awaited<ReturnType<import('../model/api').DocumentApi['stream']>>;
-export type AgentRevise = Awaited<ReturnType<import('../model/api').DocumentApi['revise']>>;
 export type Identity = { version: number; instance: string; scope: string | null };
 export type ScopeInfo = { schema: number; scope: string | null; version: number; frozen: boolean; busy: boolean };
 export type ReplayFailure = { index: number; message: string };
@@ -582,9 +573,6 @@ export interface DocumentReplies {
   port_candidates: PortCandidatesReply;
   reset_state: ResetReply;
   index: AgentIndex;
-  edit_revise: AgentRevise;
-  reply_read: AgentReply;
-  reply_stream: AgentStream;
   table_edit: DoneReply;
   link: Link;
   layers: unknown;

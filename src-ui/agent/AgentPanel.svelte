@@ -18,6 +18,15 @@
   import { shouldSubmit } from '../chat/conversation';
   import { openSettings } from '../runtime/settings_dialog.svelte';
 
+  let {
+    compact = false,
+    contextPrefix,
+  }: {
+    compact?: boolean;
+    /** Optional contextual note appended to outgoing messages (e.g. NarrativeView cursor location). */
+    contextPrefix?: () => string;
+  } = $props();
+
   const agents = agentClient();
   const current = $derived(agents.current);
   const busy = $derived(agents.running());
@@ -53,7 +62,8 @@
   function send() {
     const text = draft.trim();
     if (!text || busy || !connected || !activeProvider?.installed) return;
-    agents.send(text, activeProviderId);
+    const note = contextPrefix?.().trim();
+    agents.send(note ? `${text}\n\n${note}` : text, activeProviderId);
     draft = '';
   }
   function setProvider(next: ProviderId) {
@@ -86,7 +96,8 @@
   });
 </script>
 
-<section class="agent-panel" aria-label="Agent conversation" data-connection={agents.connection.status}>
+<section class="agent-panel" class:compact aria-label="Agent conversation" data-connection={agents.connection.status}>
+  {#if !compact}
   <header class="bar">
     {#if threadItems.length}
       <Select variant="quiet" class="thread-select" label="Chats" value={agents.currentId} items={threadItems} onChange={(id) => agents.open(id)} />
@@ -121,6 +132,7 @@
       </div>
     {/if}
   </div>
+  {/if}
 
   <form class="composer" onsubmit={(event) => { event.preventDefault(); send(); }}>
     <div class="surface">
@@ -151,6 +163,7 @@
 
 <style>
   .agent-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
+  .agent-panel.compact { height: auto; }
   .bar { display: flex; align-items: center; gap: 2px; padding: 6px 10px 2px 12px; min-width: 0; }
   .bar :global(.thread-select) { min-width: 0; max-width: 70%; color: var(--fg); }
   .title { font-size: var(--text-md); color: var(--fg-muted); }

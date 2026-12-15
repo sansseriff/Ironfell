@@ -118,14 +118,16 @@ describe('Claude driver lifecycle & trap regressions', () => {
     expect(hostItems.filter(i => i.turnId === 't2' && i.kind === 'reasoning').length).toBe(1);
     expect(hostItems.filter(i => i.turnId === 't2' && i.kind === 'assistant').length).toBe(1);
 
-    // Background task notification result must NOT complete turn 2.
+    // Background task notification result (origin.kind === 'task-notification') and unrelated user_message_uuid must NOT complete turn 2.
     ctrl.send({ type: 'result', subtype: 'task_notification', result: 'bg done' });
+    ctrl.send({ type: 'result', subtype: 'success', origin: { kind: 'task-notification' }, result: 'bg ok' });
+    ctrl.send({ type: 'result', subtype: 'success', user_message_uuid: 'unrelated-turn', user_message_uuids: ['unrelated-turn'], result: 'other' });
     ctrl.send({ type: 'result', subtype: 'success', parent_tool_use_id: 'tool-bg' });
     await new Promise(r => setTimeout(r, 20));
     expect(turns.filter(t => t.id === 't2' && t.status !== 'running').length).toBe(0);
 
-    // Synthetic success with terminal_reason: blocking_limit classifies as failed + usage_limit.
-    ctrl.send({ type: 'result', subtype: 'success', terminal_reason: 'blocking_limit' });
+    // Synthetic success with matching UUID and terminal_reason: blocking_limit classifies as failed + usage_limit.
+    ctrl.send({ type: 'result', subtype: 'success', user_message_uuid: 't2', terminal_reason: 'blocking_limit' });
     await new Promise(r => setTimeout(r, 20));
     const ended2 = turns.find(t => t.id === 't2' && t.status !== 'running');
     expect(ended2?.status).toBe('failed');
@@ -138,5 +140,34 @@ describe('Claude driver lifecycle & trap regressions', () => {
     await new Promise(r => setTimeout(r, 30));
     expect(threadPatches.length).toBe(patchCountBeforeClose);
     expect(ctrl.closed).toBe(true);
+  });
+
+  test('synchronous query construction failure settles the turn immediately so subsequent sends work', () => {
+    const turns: Turn[] = [];
+    const patches: Partial<ThreadInfo>[] = [];
+    let attempt = 0;
+    const ctrl = { send: (_m: any) => {}, done: (_e?: Error) => {}, interrupts: [] as number[], closed: false, modes: [] as string[] };
+    const goodQuery = fakeQuery(ctrl);
+    const session = claudeSession(baseThread('full-access'), {
+      item() {},
+      delta() {},
+      turn(t) { turns.push(t); },
+      thread(p) { patches.push(p); },
+    }, {
+      executable: '/fake/claude',
+      env: {},
+      queryFn: (() => {
+        if (++attempt === 1) throw new Error('spawn boom');
+        return goodQuery();
+      }) as any,
+    });
+
+    session.send({ id: 'sync-fail-1', status: 'running', startedAt: 1 }, 'first');
+    expect(turns.at(-1)?.status).toBe('failed');
+    expect(turns.at(-1)?.error).toContain('spawn boom');
+
+    // A second send must NOT throw "A turn is already running."
+    expect(() => session.send({ id: 'sync-ok-2', status: 'running', startedAt: 2 }, 'second')).not.toThrow();
+    session.close();
   });
 });

@@ -49,6 +49,8 @@ export interface Turn {
 }
 
 export interface Question {
+  /** Stable provider-supplied question id when available (e.g. Codex requestUserInput). */
+  id?: string;
   question: string;
   header?: string;
   options: { label: string; description?: string }[];

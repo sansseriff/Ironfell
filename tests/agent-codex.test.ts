@@ -263,6 +263,9 @@ process.stdin.on('data', (chunk) => {
     const msg = JSON.parse(line);
     if (msg.id !== undefined && !msg.method) {
       appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(msg) + '\\n');
+      if (msg.id === 777 && turnSeq >= 2) {
+        send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: 'turn-' + turnSeq, status: 'completed' } } });
+      }
       continue;
     }
     if (msg.method === 'initialize') { send({ id: msg.id, result: { userAgent: 'mock' } }); continue; }
@@ -277,15 +280,36 @@ process.stdin.on('data', (chunk) => {
         // Unrelated turn/completed must NOT end this turn.
         send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: 'turn-unrelated', status: 'completed' } } });
         send({ method: 'turn/completed', params: { threadId: 'codex-other', turn: { id: tid, status: 'completed' } } });
-        // Server request withdrawn via native JSON-RPC id 777 (distinct from itemId/approvalId).
-        send({ id: 777, method: 'item/commandExecution/requestApproval', params: { threadId: 'codex-t1', itemId: 'item-xyz', approvalId: 'appr-xyz', command: 'ls' } });
+        // Server request + serverRequest/resolved arriving in ONE stdout chunk (same write call).
+        process.stdout.write(
+          JSON.stringify({ id: 777, method: 'item/commandExecution/requestApproval', params: { threadId: 'codex-t1', turnId: tid, itemId: 'item-xyz', approvalId: 'appr-xyz', command: 'ls' } }) + '\\n' +
+          JSON.stringify({ method: 'serverRequest/resolved', params: { threadId: 'codex-t1', requestId: 777 } }) + '\\n'
+        );
+        // Single streaming delta "Hi" must NOT become "HiHi" in host snapshot.
+        send({ method: 'item/agentMessage/delta', params: { threadId: 'codex-t1', turnId: tid, itemId: 'm1', delta: 'Hi' } });
         setTimeout(() => {
-          send({ method: 'serverRequest/resolved', params: { threadId: 'codex-t1', requestId: 777 } });
-          // Single streaming delta "Hi" must NOT become "HiHi" in host snapshot.
-          send({ method: 'item/agentMessage/delta', params: { threadId: 'codex-t1', turnId: tid, itemId: 'm1', delta: 'Hi' } });
-          setTimeout(() => {
-            send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: tid, status: 'completed' } } });
-          }, 40);
+          send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: tid, status: 'completed' } } });
+        }, 40);
+      } else if (text === 'PRE_BIND_REPLAY') {
+        // Replay previous turn-1 completion BEFORE returning turn/start for turn-2.
+        send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: 'turn-1', status: 'completed' } } });
+        setTimeout(() => {
+          send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
+          send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
+          // Duplicate question text with distinct provider IDs.
+          send({
+            id: 777,
+            method: 'item/tool/requestUserInput',
+            params: {
+              threadId: 'codex-t1',
+              turnId: tid,
+              itemId: 'q-dup',
+              questions: [
+                { id: 'first', question: 'Which?', options: [{ label: 'A' }] },
+                { id: 'second', question: 'Which?', options: [{ label: 'B' }] },
+              ],
+            },
+          });
         }, 40);
       }
     }
@@ -339,9 +363,33 @@ process.stdin.on('data', (chunk) => {
       const withdrawn = snap!.items.find(i => i.kind === 'request');
       expect(withdrawn?.kind === 'request' && withdrawn.status).toBe('cancelled');
 
-      // serverRequest/resolved must NOT have written a stale reply for rpc id 777.
+      // serverRequest/resolved in the same stdout chunk must NOT have written a stale reply for rpc id 777.
       const replies = await Bun.file(logPath).text().catch(() => '');
       expect(replies).not.toContain('"id":777');
+
+      // Turn 2: replayed turn-1 completion before turn/start returns must NOT complete turn 2,
+      // and reusing rpc id 777 must create a distinct per-turn card id while preserving duplicate question IDs.
+      c1.ws.send(JSON.stringify({ type: 'send', threadId: 'race-1', text: 'PRE_BIND_REPLAY' }));
+      const dupDeadline = Date.now() + 5000;
+      let dupReq: any = null;
+      while (Date.now() < dupDeadline && !dupReq) {
+        const hit = c1.msgs.find(m => m.type === 'item' && m.threadId === 'race-1' && m.item.kind === 'request' && m.item.body.type === 'question' && m.item.status === 'pending');
+        if (hit && hit.type === 'item') dupReq = hit.item;
+        else await new Promise(r => setTimeout(r, 20));
+      }
+      expect(dupReq).toBeTruthy();
+      expect(dupReq.id).not.toBe(withdrawn!.id);
+      expect(dupReq.body.questions.map((q: any) => q.id)).toEqual(['first', 'second']);
+      c1.ws.send(JSON.stringify({ type: 'respond', threadId: 'race-1', requestId: dupReq.id, response: { answers: { first: 'A', second: 'B' } } }));
+      await new Promise(r => setTimeout(r, 60));
+      const repliesAfter = await Bun.file(logPath).text().catch(() => '');
+      expect(repliesAfter).toContain('"first":{"answers":["A"]}');
+      expect(repliesAfter).toContain('"second":{"answers":["B"]}');
+      // Wait for turn 2 to complete cleanly before configuring mode.
+      const t2Done = Date.now() + 3000;
+      while (Date.now() < t2Done && c1.msgs.filter(m => m.type === 'turn' && m.threadId === 'race-1' && m.turn.status === 'completed').length < 2) {
+        await new Promise(r => setTimeout(r, 20));
+      }
 
       // Delete a second thread and ensure retired session exit never resurrects it on disk.
       c1.ws.send(JSON.stringify({ type: 'create', thread: { id: 'del-1', provider: 'codex', cwd: dir, mode: 'full-access' } }));
@@ -356,14 +404,14 @@ process.stdin.on('data', (chunk) => {
       await new Promise(r => setTimeout(r, 30));
       c1.ws.close();
       c2.ws.close();
-      host.stop();
+      await host.stop();
       const persisted = JSON.parse(await Bun.file(join(dir, 'threads', 'race-1.json')).text());
       expect(persisted.thread.mode).toBe('auto-edit');
       expect(persisted.items.find((i: any) => i.id === 'm1')?.text).toBe('Hi');
     } finally {
       c1.ws.close();
       c2?.ws.close();
-      host.stop();
+      await host.stop();
       await rm(dir, { recursive: true, force: true });
     }
   });

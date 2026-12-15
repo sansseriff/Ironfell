@@ -28,6 +28,8 @@ interface Thread extends ThreadSnapshot {
   mcpSessionId?: string;
   saving?: ReturnType<typeof setTimeout>;
   dirty?: boolean;
+  saveGen?: number;
+  inFlightWrites?: number;
   writeChain?: Promise<void>;
   /** For non-Claude providers outside full-access, whether `iron_run`/`iron_undo` was allowed for this chat. */
   ironToolAllowed?: boolean;
@@ -90,6 +92,7 @@ export async function startHost(options: HostOptions) {
   const relays = new Map<string, PendingRelay>();
   const mcpQuestions = new Map<string, PendingMcpQuestion>();
   const mcpApprovals = new Map<string, PendingMcpApproval>();
+  let stopped = false;
   const threadDir = join(options.dataDir, 'threads');
   await mkdir(threadDir, { recursive: true });
   for (const name of await readdir(threadDir)) {
@@ -203,24 +206,32 @@ export async function startHost(options: HostOptions) {
   }
 
   function persistAsync(thread: Thread) {
+    if (stopped) return;
     const id = thread.thread.id;
     const payload = snapshotJson(thread);
+    const gen = (thread.saveGen ?? 0) + 1;
+    thread.saveGen = gen;
     thread.dirty = false;
+    thread.inFlightWrites = (thread.inFlightWrites ?? 0) + 1;
     const prev = thread.writeChain ?? Promise.resolve();
     thread.writeChain = prev.then(async () => {
-      if (threads.get(id) !== thread) return;
-      const target = join(threadDir, `${id}.json`);
-      const tmp = join(threadDir, `${id}.${randomUUID()}.tmp`);
       try {
-        await writeFile(tmp, payload, 'utf8');
-        if (threads.get(id) !== thread) {
-          await rm(tmp, { force: true });
-          return;
+        if (stopped || threads.get(id) !== thread || thread.saveGen !== gen) return;
+        const target = join(threadDir, `${id}.json`);
+        const tmp = join(threadDir, `${id}.${randomUUID()}.tmp`);
+        try {
+          await writeFile(tmp, payload, 'utf8');
+          if (stopped || threads.get(id) !== thread || thread.saveGen !== gen) {
+            await rm(tmp, { force: true });
+            return;
+          }
+          await rename(tmp, target);
+        } catch (error) {
+          await rm(tmp, { force: true }).catch(() => {});
+          console.error(`Could not save thread ${id}: ${error}`);
         }
-        await rename(tmp, target);
-      } catch (error) {
-        await rm(tmp, { force: true }).catch(() => {});
-        console.error(`Could not save thread ${id}: ${error}`);
+      } finally {
+        thread.inFlightWrites = Math.max(0, (thread.inFlightWrites ?? 1) - 1);
       }
     });
   }
@@ -228,7 +239,10 @@ export async function startHost(options: HostOptions) {
   function flushSync(thread: Thread) {
     clearTimeout(thread.saving);
     thread.saving = undefined;
-    if (!thread.dirty) return;
+    const needsFlush = !!thread.dirty || (thread.inFlightWrites ?? 0) > 0;
+    // Invalidate any in-flight async write so it cannot overwrite the newer sync snapshot.
+    thread.saveGen = (thread.saveGen ?? 0) + 1;
+    if (!needsFlush) return;
     thread.dirty = false;
     const id = thread.thread.id;
     if (threads.get(id) !== thread) return;
@@ -456,15 +470,16 @@ export async function startHost(options: HostOptions) {
     },
   });
 
-  function closeSession(thread: Thread) {
+  function closeSession(thread: Thread): Promise<void> {
     const existing = thread.session;
     thread.session = undefined;
-    existing?.close();
+    const closed = Promise.resolve(existing?.close()).catch(() => {});
     if (thread.mcpSessionId) {
       mcpRegistry.revokeSession(thread.mcpSessionId);
       thread.mcpSessionId = undefined;
     }
     cancelThreadMcpRequests(thread.thread.id, 'The session closed.');
+    return closed;
   }
 
   function session(thread: Thread): ProviderSession {
@@ -779,11 +794,13 @@ export async function startHost(options: HostOptions) {
     port: boundPort,
     mcpRegistry,
     refreshProviders,
-    stop() {
+    stop(): Promise<void> {
+      stopped = true;
       authManager.cancel();
-      installManager.cancel();
+      const pendingCleanup: Promise<unknown>[] = [installManager.cancel()];
       for (const thread of threads.values()) {
-        closeSession(thread);
+        pendingCleanup.push(closeSession(thread));
+        if (thread.writeChain) pendingCleanup.push(thread.writeChain);
         flushSync(thread);
       }
       for (const [callId, pending] of [...relays]) {
@@ -793,6 +810,7 @@ export async function startHost(options: HostOptions) {
       }
       mcpRegistry.revokeAll();
       server.stop(true);
+      return Promise.allSettled(pendingCleanup).then(() => {});
     },
   };
 }

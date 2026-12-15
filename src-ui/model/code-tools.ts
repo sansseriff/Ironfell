@@ -423,7 +423,8 @@ export function makeCodeTools(host: CodeHost) {
     const pictures = () => (ctx.images.length ? { images: ctx.images } : {});
     try {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-      // Shadow host globals as defense-in-depth; supervised mode also gates iron_run behind approval.
+      // Shadow common host globals as a lightweight hint (not a JS sandbox boundary;
+      // supervised/auto-edit security relies on gating iron_run behind user approval).
       const value = await new AsyncFunction(
         'iron', 'console', 'window', 'globalThis', 'self', 'document', '__TAURI__', '__TAURI_INTERNALS__', 'fetch', 'WebSocket',
         script,

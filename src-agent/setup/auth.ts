@@ -166,6 +166,7 @@ export class AuthManager {
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(executable, ['auth', 'login', flag], { cwd: dir, env, stdio: ['pipe', 'pipe', 'pipe'] });
+      child.stdin.on('error', () => { /* ignore EPIPE if child exits during code submit */ });
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
       this.emit({ provider: 'claude', methodId, status: 'failed', error: `Could not start Claude Code: ${error instanceof Error ? error.message : String(error)}` });
@@ -176,21 +177,31 @@ export class AuthManager {
     let settled = false;
     let urlFound = false;
     let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
-    const waitTimer = setTimeout(() => {
-      if (settled || cancelled || this.activeId !== flowId) return;
-      settled = true;
+    const terminateChild = () => {
       try { child.kill('SIGTERM'); } catch { /* ignore */ }
-      cleanup();
-      if (this.active === flow) this.active = null;
-      this.emit({ provider: 'claude', methodId, status: 'failed', error: 'Claude Code sign-in timed out. Try again.' });
-    }, LOGIN_WAIT_TIMEOUT_MS);
-
+      if (child.exitCode === null && child.signalCode === null) {
+        forceKillTimer = setTimeout(() => {
+          forceKillTimer = null;
+          try { child.kill('SIGKILL'); } catch { /* ignore */ }
+        }, 2000);
+        child.once('exit', () => {
+          if (forceKillTimer) { clearTimeout(forceKillTimer); forceKillTimer = null; }
+        });
+      }
+    };
     const cleanup = () => {
       clearTimeout(waitTimer);
-      if (forceKillTimer) { clearTimeout(forceKillTimer); forceKillTimer = null; }
       watcher?.abort();
       void rm(dir, { recursive: true, force: true });
     };
+    const waitTimer = setTimeout(() => {
+      if (settled || cancelled || this.activeId !== flowId) return;
+      settled = true;
+      cleanup();
+      terminateChild();
+      if (this.active === flow) this.active = null;
+      this.emit({ provider: 'claude', methodId, status: 'failed', error: 'Claude Code sign-in timed out. Try again.' });
+    }, LOGIN_WAIT_TIMEOUT_MS);
 
     const flow: ActiveFlow = {
       id: flowId,
@@ -203,10 +214,8 @@ export class AuthManager {
       cancel() {
         cancelled = true;
         settled = true;
-        try { child.kill('SIGTERM'); } catch { /* ignore */ }
-        forceKillTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 2000);
-        child.once('exit', () => { if (forceKillTimer) { clearTimeout(forceKillTimer); forceKillTimer = null; } });
         cleanup();
+        terminateChild();
       },
     };
     this.active = flow;
@@ -361,6 +370,7 @@ export class AuthManager {
           }, LOGIN_WAIT_TIMEOUT_MS);
           apiKeyWait = { resolve, reject, timer };
         });
+        keyPromise.catch(() => {});
         this.emit({
           provider: 'codex',
           methodId,
@@ -381,6 +391,8 @@ export class AuthManager {
           }, LOGIN_WAIT_TIMEOUT_MS);
           completionWait = { resolve, reject, timer };
         });
+        // Prevent unhandled rejection if account/login/start fails or cancels before await completion.
+        completion.catch(() => {});
         const started = await client.request('account/login/start', { type: loginType }, 20_000);
         if (cancelled || this.activeId !== flowId) return;
         pendingLoginId = started?.loginId ?? null;

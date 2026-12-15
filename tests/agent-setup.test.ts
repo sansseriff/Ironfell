@@ -258,6 +258,30 @@ process.stdin.on('data', (chunk) => {
     try {
       await auth.start('codex', 'chatgpt', crashCodex, process.env);
       expect(auth.current?.status).toBe('failed');
+
+      // Failed account/login/start (before awaiting completion) must NOT cause an unhandled rejection.
+      const failStartCodex = join(dir, 'fail-start-codex.js');
+      await writeFile(failStartCodex, `#!/usr/bin/env bun
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += chunk.toString('utf8');
+  let nl;
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === 'initialize') process.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + '\\n');
+    if (msg.method === 'account/login/start') {
+      process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: 'device code login is not enabled' } }) + '\\n');
+    }
+  }
+});
+`, 'utf8');
+      await chmod(failStartCodex, 0o755);
+      await auth.start('codex', 'chatgptDeviceCode', failStartCodex, process.env);
+      expect(auth.current?.status).toBe('failed');
+      expect(auth.current?.error).toContain('device-code');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

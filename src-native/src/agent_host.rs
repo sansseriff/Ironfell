@@ -14,7 +14,7 @@ use std::{
 };
 
 const READY: &str = "IRON_AGENT_HOST_READY ";
-const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(2);
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FAST_RESTARTS: u32 = 5;
 
 enum State {
@@ -128,8 +128,9 @@ impl AgentHost {
                             }
                         }
                     }
-                    // Reap the exited child if it hasn't been stopped externally.
-                    if let Some(mut c) = reader.child.lock().unwrap().take() {
+                    // Reap the exited child after releasing the mutex so concurrent stop() never blocks.
+                    let taken = reader.child.lock().unwrap().take();
+                    if let Some(mut c) = taken {
                         let _ = c.wait();
                     }
                     if reader.shutting_down.load(Ordering::SeqCst) {
@@ -259,8 +260,16 @@ pub fn open_external(window: tauri::WebviewWindow, url: String) -> Result<(), St
     };
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = Command::new("cmd");
-        c.args(["/C", "start", "", parsed.as_str()]);
+        let mut c = Command::new("powershell");
+        c.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "Start-Process -FilePath $env:IRON_OPEN_URL",
+        ])
+        .env("IRON_OPEN_URL", parsed.as_str());
         c
     };
     cmd.stdin(Stdio::null())

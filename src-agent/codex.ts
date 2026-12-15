@@ -163,21 +163,26 @@ export class CodexAppServerClient {
       }
       consecutiveBadLines = 0;
       if (typeof msg.method === 'string' && msg.id !== undefined) {
-        // Fork off reader so awaiting RPCs inside handlers never deadlocks (TR-CX-17).
-        void Promise.resolve()
-          .then(() => this.onServerRequest(msg.id, msg.method, msg.params ?? {}))
-          .then(
-            (result) => {
-              if (result !== RESOLVED_EXTERNALLY) this.write({ id: msg.id, result });
+        // Invoke handler synchronously up to its first await so pending requests register
+        // before a subsequent notification (e.g. serverRequest/resolved) in the same stdout chunk.
+        let reqPromise: Promise<unknown>;
+        try {
+          reqPromise = Promise.resolve(this.onServerRequest(msg.id, msg.method, msg.params ?? {}));
+        } catch (error) {
+          reqPromise = Promise.reject(error);
+        }
+        void reqPromise.then(
+          (result) => {
+            if (result !== RESOLVED_EXTERNALLY) this.write({ id: msg.id, result });
+          },
+          (error) => this.write({
+            id: msg.id,
+            error: {
+              code: typeof (error as any)?.code === 'number' ? (error as any).code : -32603,
+              message: error instanceof Error ? error.message : String(error),
             },
-            (error) => this.write({
-              id: msg.id,
-              error: {
-                code: typeof (error as any)?.code === 'number' ? (error as any).code : -32603,
-                message: error instanceof Error ? error.message : String(error),
-              },
-            }),
-          );
+          }),
+        );
         return;
       }
       if (msg.id !== undefined) {
@@ -290,8 +295,8 @@ export class CodexAppServerClient {
     });
   }
 
-  close() {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.closed) return Promise.resolve();
     this.closed = true;
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
@@ -299,15 +304,20 @@ export class CodexAppServerClient {
     }
     this.pending.clear();
     try { this.child.stdin.end(); } catch { /* ignore */ }
-    if (!this.exited && this.child.exitCode === null && this.child.signalCode === null) {
+    if (this.exited || this.child.exitCode !== null || this.child.signalCode !== null) {
+      return Promise.resolve();
+    }
+    return new Promise<void>(resolve => {
+      const done = () => { clearTimeout(force); clearTimeout(cap); resolve(); };
+      this.child.once('exit', done);
       killProcessGroup(this.child, 'SIGTERM');
       const force = setTimeout(() => {
         if (!this.exited && this.child.exitCode === null) {
           killProcessGroup(this.child, 'SIGKILL');
         }
       }, 2000);
-      this.child.once('exit', () => clearTimeout(force));
-    }
+      const cap = setTimeout(done, 2500);
+    });
   }
 }
 
@@ -375,6 +385,8 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
   let codexTurnId: string | null = null;
   let stopAsked = false;
   let stopFallback: ReturnType<typeof setTimeout> | null = null;
+  const retiredTurnIds = new Set<string>();
+  let unboundEvents: { method: string; params: any }[] = [];
   const items = new Map<string, Item>();
   const rawOutputs = new Map<string, string>();
   const pending = new Map<string, PendingRequest>();
@@ -405,20 +417,22 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     return { decision: 'cancel' };
   }
 
-  function retireClient(target: CodexAppServerClient | null) {
-    if (!target) return;
+  function retireClient(target: CodexAppServerClient | null): Promise<void> {
+    if (!target) return Promise.resolve();
     if (client === target) {
       client = null;
       readyPromise = null;
     }
-    target.close();
+    return target.close();
   }
 
   function finishTurn(status: Turn['status'], error?: string) {
     if (!turn) return;
     const ended = turn;
     turn = null;
+    if (codexTurnId) retiredTurnIds.add(codexTurnId);
     codexTurnId = null;
+    unboundEvents = [];
     if (stopFallback) { clearTimeout(stopFallback); stopFallback = null; }
     for (const [id, entry] of [...pending]) settleRequest(id, 'cancelled', cancelReply(entry));
     for (const item of items.values()) {
@@ -434,17 +448,41 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     }
   }
 
-  function matchesActiveTurn(params: any, allowUnboundTurn = false): boolean {
-    const notifThread = typeof params?.threadId === 'string'
+  function extractIds(params: any): { threadId?: string; turnId?: string } {
+    const threadId = typeof params?.threadId === 'string'
       ? params.threadId
       : typeof params?.turn?.threadId === 'string' ? params.turn.threadId : undefined;
-    if (sessionId && notifThread && notifThread !== sessionId) return false;
-    const notifTurn = typeof params?.turnId === 'string'
+    const turnId = typeof params?.turnId === 'string'
       ? params.turnId
       : typeof params?.turn?.id === 'string' ? params.turn.id : undefined;
-    if (codexTurnId && notifTurn && notifTurn !== codexTurnId) return false;
-    if (!allowUnboundTurn && !codexTurnId && notifTurn && !turn) return false;
-    return true;
+    return { threadId, turnId };
+  }
+
+  function bindCodexTurn(id: string) {
+    if (!turn || codexTurnId === id || retiredTurnIds.has(id)) return;
+    codexTurnId = id;
+    const buffered = unboundEvents;
+    unboundEvents = [];
+    for (const ev of buffered) {
+      if (!turn) break;
+      handleNotification(ev.method, ev.params);
+    }
+  }
+
+  /** Returns 'match', 'buffer' (wait until codexTurnId is bound), or 'drop'. */
+  function classifyNotification(params: any): 'match' | 'buffer' | 'drop' {
+    const { threadId: notifThread, turnId: notifTurn } = extractIds(params);
+    if (sessionId && notifThread && notifThread !== sessionId) return 'drop';
+    if (notifTurn && retiredTurnIds.has(notifTurn)) return 'drop';
+    if (codexTurnId) {
+      if (notifTurn && notifTurn !== codexTurnId) return 'drop';
+      return 'match';
+    }
+    if (!turn) return 'drop';
+    // Before turn/start returns (or turn/started binds codexTurnId), buffer turn-tagged
+    // notifications so a replayed old turnId can never complete the newly started turn.
+    if (notifTurn) return 'buffer';
+    return 'match';
   }
 
   function handleNotification(method: string, params: any) {
@@ -465,20 +503,31 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       return;
     }
 
-    switch (method) {
-      case 'turn/started': {
-        if (!turn || !matchesActiveTurn(params, true)) return;
-        const startedId = typeof params?.turn?.id === 'string' ? params.turn.id : undefined;
-        if (startedId) codexTurnId = startedId;
-        emitThread({ status: 'running', phase: undefined, error: undefined });
-        if (stopAsked && codexTurnId && sessionId) {
-          void client?.request('turn/interrupt', { threadId: sessionId, turnId: codexTurnId }, 10_000).catch(() => {});
-        }
-        return;
+    if (method === 'turn/started') {
+      if (!turn) return;
+      const { threadId: notifThread, turnId: startedId } = extractIds(params);
+      if (sessionId && notifThread && notifThread !== sessionId) return;
+      if (startedId && retiredTurnIds.has(startedId)) return;
+      if (codexTurnId && startedId && startedId !== codexTurnId) return;
+      if (startedId) bindCodexTurn(startedId);
+      emitThread({ status: 'running', phase: undefined, error: undefined });
+      if (stopAsked && codexTurnId && sessionId) {
+        void client?.request('turn/interrupt', { threadId: sessionId, turnId: codexTurnId }, 10_000).catch(() => {});
       }
+      return;
+    }
+
+    const disposition = classifyNotification(params);
+    if (disposition === 'drop') return;
+    if (disposition === 'buffer') {
+      if (unboundEvents.length < 500) unboundEvents.push({ method, params });
+      return;
+    }
+
+    switch (method) {
       case 'item/started':
       case 'item/completed': {
-        if (!turn || !matchesActiveTurn(params, true) || !params?.item || typeof params.item !== 'object') return;
+        if (!turn || !params?.item || typeof params.item !== 'object') return;
         const raw = params.item;
         const id = String(raw.id ?? crypto.randomUUID());
         const done = method === 'item/completed';
@@ -542,7 +591,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         }
       }
       case 'item/agentMessage/delta': {
-        if (!turn || !matchesActiveTurn(params, true) || typeof params?.delta !== 'string' || !params.delta) return;
+        if (!turn || typeof params?.delta !== 'string' || !params.delta) return;
         const id = String(params.itemId ?? 'codex-msg');
         let item = items.get(id);
         if (!item) {
@@ -557,7 +606,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       }
       case 'item/reasoning/summaryTextDelta':
       case 'item/reasoning/textDelta': {
-        if (!turn || !matchesActiveTurn(params, true) || typeof params?.delta !== 'string' || !params.delta) return;
+        if (!turn || typeof params?.delta !== 'string' || !params.delta) return;
         const id = String(params.itemId ?? 'codex-reasoning');
         let item = items.get(id);
         if (!item) {
@@ -571,7 +620,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         return;
       }
       case 'item/commandExecution/outputDelta': {
-        if (!turn || !matchesActiveTurn(params, true) || typeof params?.delta !== 'string' || !params.delta) return;
+        if (!turn || typeof params?.delta !== 'string' || !params.delta) return;
         const id = String(params.itemId ?? '');
         const item = items.get(id);
         if (item?.kind === 'tool') {
@@ -582,7 +631,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         return;
       }
       case 'error': {
-        if (!turn || !matchesActiveTurn(params, true)) return;
+        if (!turn) return;
         const msg = params?.error?.message || params?.message || 'Codex error';
         if (params?.willRetry) {
           emit({ kind: 'notice', id: `retry:${crypto.randomUUID()}`, turnId: turn.id, level: 'info', text: `Retrying: ${msg}` });
@@ -592,7 +641,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         return;
       }
       case 'turn/completed': {
-        if (!turn || !matchesActiveTurn(params, true)) return;
+        if (!turn) return;
         const rawStatus = params?.turn?.status;
         const err = params?.turn?.error;
         const errText = err ? [err.message, err.additionalDetails, describeCodexErrorInfo(err.codexErrorInfo)].filter(Boolean).join(' — ') : undefined;
@@ -608,8 +657,11 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
 
   async function handleServerRequest(rpcId: string | number, method: string, params: any): Promise<unknown> {
     if (closed || !turn) return cancelShapeForMethod(method);
-    const notifThread = typeof params?.threadId === 'string' ? params.threadId : undefined;
+    const { threadId: notifThread, turnId: notifTurn } = extractIds(params);
     if (sessionId && notifThread && notifThread !== sessionId) return cancelShapeForMethod(method);
+    if (notifTurn && (retiredTurnIds.has(notifTurn) || (codexTurnId && notifTurn !== codexTurnId))) {
+      return cancelShapeForMethod(method);
+    }
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         // Under granular full-access, auto-accept non-network command approvals (TR-CX-18).
@@ -617,7 +669,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         if (mode === 'full-access' && !hasNetworkAsk) return { decision: 'accept' };
         if (sessionAllowances.has('command')) return { decision: 'acceptForSession' };
         const externalIds = [params?.approvalId, params?.itemId].filter((v): v is string => typeof v === 'string' && v.length > 0);
-        const id = `request:codex:${rpcId}`;
+        const id = `request:codex:${turn.id}:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: {
@@ -634,7 +686,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         if (mode === 'full-access') return { decision: 'accept' };
         if (sessionAllowances.has('file-change')) return { decision: 'acceptForSession' };
         const externalIds = [params?.approvalId, params?.itemId].filter((v): v is string => typeof v === 'string' && v.length > 0);
-        const id = `request:codex:${rpcId}`;
+        const id = `request:codex:${turn.id}:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: {
@@ -652,15 +704,17 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
         const questionIds = new Map<string, string>();
         const questions: Question[] = rawQs.map((q: any, index: number) => {
           const text = String(q?.question ?? `Question ${index + 1}`);
-          questionIds.set(text, String(q?.id ?? text));
+          const qid = String(q?.id ?? `q-${index + 1}`);
+          questionIds.set(qid, qid);
+          if (!questionIds.has(text)) questionIds.set(text, qid);
           const opts = Array.isArray(q?.options) ? q.options.map((o: any) => ({
             label: String(o?.label ?? ''),
             description: typeof o?.description === 'string' ? o.description : undefined,
           })).filter((o: { label: string }) => o.label) : [];
-          return { question: text, header: typeof q?.header === 'string' ? q.header : undefined, options: opts };
+          return { id: qid, question: text, header: typeof q?.header === 'string' ? q.header : undefined, options: opts };
         });
         const externalIds = [params?.itemId].filter((v): v is string => typeof v === 'string' && v.length > 0);
-        const id = `request:codex:${rpcId}`;
+        const id = `request:codex:${turn.id}:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: { type: 'question', questions },
@@ -670,7 +724,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
       }
       case 'mcpServer/elicitation/request': {
         const externalIds = [params?.id].filter((v): v is string => typeof v === 'string' && v.length > 0);
-        const id = `request:codex:${rpcId}`;
+        const id = `request:codex:${turn.id}:${rpcId}`;
         const item: Extract<Item, { kind: 'request' }> = {
           kind: 'request', id, turnId: turn.id, status: 'pending',
           body: {
@@ -811,7 +865,7 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
             ...(options.instructions ? { additionalContext: { iron: { kind: 'application', value: options.instructions } } } : {}),
           });
           if (closed || turn !== thisTurn) return;
-          if (typeof started?.turn?.id === 'string') codexTurnId = started.turn.id;
+          if (typeof started?.turn?.id === 'string') bindCodexTurn(started.turn.id);
           if (stopAsked && codexTurnId && sessionId) {
             void rpc.request('turn/interrupt', { threadId: sessionId, turnId: codexTurnId }, 10_000).catch(() => {});
           }
@@ -879,14 +933,15 @@ export function codexSession(thread: ThreadInfo, sink: Sink, options: CodexOptio
     },
     setMode(next) {
       if (turn) throw new Error('Wait for the turn to finish before changing permission mode.');
+      if (next !== mode) sessionAllowances.clear();
       mode = next;
     },
     close() {
-      if (closed) return;
+      if (closed) return Promise.resolve();
       closed = true;
       if (stopFallback) { clearTimeout(stopFallback); stopFallback = null; }
       if (turn) { stopAsked = true; finishTurn('interrupted'); }
-      retireClient(client);
+      return retireClient(client);
     },
   };
 }

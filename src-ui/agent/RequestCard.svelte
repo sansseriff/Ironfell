@@ -26,7 +26,8 @@
     const answers: Record<string, string> = {};
     body.questions.forEach((q, i) => {
       const value = other[i]?.trim() || (selected[i] ?? []).join(', ');
-      const key = q.question in answers ? `${q.question} (#${i + 1})` : q.question;
+      const baseKey = q.id || q.question;
+      const key = baseKey in answers ? `${baseKey} (#${i + 1})` : baseKey;
       answers[key] = value;
     });
     respond(item.id, { answers });

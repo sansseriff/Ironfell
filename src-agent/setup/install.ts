@@ -38,20 +38,23 @@ export class InstallManager {
     this.onUpdate(next);
   }
 
-  cancel(provider?: ProviderId) {
-    if (!this.running || !this.state) return;
-    if (provider && this.state.provider !== provider) return;
+  cancel(provider?: ProviderId): Promise<void> {
+    if (!this.running || !this.state) return Promise.resolve();
+    if (provider && this.state.provider !== provider) return Promise.resolve();
     // Bump activeRunId so any callbacks or pending onCompleted from the cancelled job are ignored.
     this.activeRunId++;
     this.running = false;
     const proc = this.child;
     this.child = null;
-    if (proc) {
+    this.emit({ ...this.state, status: 'cancelled', error: 'Installation cancelled.' });
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+    return new Promise<void>(resolve => {
+      const done = () => { clearTimeout(force); clearTimeout(cap); resolve(); };
+      proc.once('exit', done);
       killProcessGroup(proc, 'SIGTERM');
       const force = setTimeout(() => { killProcessGroup(proc, 'SIGKILL'); }, 2000);
-      proc.once('exit', () => clearTimeout(force));
-    }
-    this.emit({ ...this.state, status: 'cancelled', error: 'Installation cancelled.' });
+      const cap = setTimeout(done, 2500);
+    });
   }
 
   start(provider: ProviderId, env: Record<string, string | undefined>): void {

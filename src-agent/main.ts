@@ -37,8 +37,16 @@ async function resolveLoginShellPath(currentPath: string | undefined): Promise<s
       stdin: 'ignore',
       env: { ...process.env, TERM: 'dumb' } as Record<string, string>,
     });
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* ignore */ } }, 2500);
-    const out = await new Response(child.stdout).text();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const out = await Promise.race([
+      new Response(child.stdout).text(),
+      new Promise<string>(resolve => {
+        timer = setTimeout(() => {
+          try { child.kill(); } catch { /* ignore */ }
+          resolve('');
+        }, 2500);
+      }),
+    ]);
     clearTimeout(timer);
     const match = out.match(/__IRON_PATH__([\s\S]*?)__IRON_PATH__/);
     if (!match?.[1]) return currentPath;
@@ -95,8 +103,10 @@ let stopping = false;
 const stop = () => {
   if (stopping) return;
   stopping = true;
-  host.stop();
-  setTimeout(() => process.exit(0), 150);
+  void Promise.race([
+    host.stop(),
+    new Promise<void>(resolve => setTimeout(resolve, 2600)),
+  ]).finally(() => process.exit(0));
 };
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, stop);
 if (process.env.IRON_AGENT_HOST_PARENT === 'stdin') {

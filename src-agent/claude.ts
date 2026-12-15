@@ -23,7 +23,7 @@ export interface ProviderSession {
   interrupt(): void;
   respond(requestId: string, response: RequestResponse): boolean;
   setMode(mode: PermissionMode): Promise<void> | void;
-  close(): void;
+  close(): Promise<void> | void;
 }
 
 export const CLAUDE_MODES: Record<PermissionMode, ClaudeMode> = {
@@ -236,6 +236,14 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
     }
   }
 
+  function matchesPromptUuid(message: { user_message_uuid?: string; user_message_uuids?: string[] }): boolean {
+    if (!turn) return false;
+    const uuids = Array.isArray(message.user_message_uuids) ? message.user_message_uuids : [];
+    const single = typeof message.user_message_uuid === 'string' ? message.user_message_uuid : undefined;
+    if (uuids.length === 0 && !single) return true;
+    return uuids.includes(turn.id) || single === turn.id;
+  }
+
   function handle(message: SDKMessage) {
     if (closed) return;
     const parent = 'parent_tool_use_id' in message && message.parent_tool_use_id ? message.parent_tool_use_id : undefined;
@@ -249,6 +257,8 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
         return;
       case 'stream_event': {
         if (!turn) return;
+        const meta = message as { user_message_uuid?: string; user_message_uuids?: string[] };
+        if (!parent && !matchesPromptUuid(meta)) return;
         if (!parent) markStarted();
         const event = message.event as { type: string; index?: number; message?: { id: string }; content_block?: { type: string }; delta?: { type: string; text?: string; thinking?: string } };
         const key = parent ?? '';
@@ -280,6 +290,8 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
       }
       case 'assistant': {
         if (!turn) return;
+        const meta = message as { user_message_uuid?: string; user_message_uuids?: string[] };
+        if (!parent && !matchesPromptUuid(meta)) return;
         if (!parent) markStarted();
         const messageId = message.message.id;
         for (const block of message.message.content) {
@@ -313,7 +325,8 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
       }
       case 'result': {
         if (!turn) return;
-        // Ignore subagent / background task notification results so they never terminate the foreground turn (TR-CL-26).
+        // Ignore subagent / background task-notification results and results stamped for
+        // a different user_message_uuid so they never terminate the foreground turn (TR-CL-26).
         const result = message as {
           subtype: string;
           is_error?: boolean;
@@ -324,8 +337,17 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
           api_error_status?: number;
           parent_tool_use_id?: string | null;
           is_synthetic_task_notification?: boolean;
+          origin?: { kind?: string };
+          user_message_uuid?: string;
+          user_message_uuids?: string[];
         };
-        if (result.parent_tool_use_id || result.subtype === 'task_notification' || result.is_synthetic_task_notification) return;
+        if (
+          result.parent_tool_use_id
+          || result.subtype === 'task_notification'
+          || result.is_synthetic_task_notification
+          || result.origin?.kind === 'task-notification'
+          || !matchesPromptUuid(result)
+        ) return;
         // Status comes from is_error, terminal_reason, and api_error_status, never subtype alone (TR-CL-4, TR-CL-5).
         const terminalReason = result.terminal_reason ?? '';
         const text = result.errors?.join('\n') || (result.is_error ? result.result : undefined);
@@ -372,14 +394,20 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
       started = false;
       stopAsked = false;
       sink.turn(next);
-      if (!active) start();
-      active!.inbox.push({
-        type: 'user',
-        uuid: next.id,
-        session_id: sessionId ?? '',
-        message: { role: 'user', content: text },
-        parent_tool_use_id: null,
-      } as SDKUserMessage);
+      try {
+        if (!active) start();
+        active!.inbox.push({
+          type: 'user',
+          uuid: next.id,
+          session_id: sessionId ?? '',
+          message: { role: 'user', content: text },
+          parent_tool_use_id: null,
+        } as SDKUserMessage);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        finishTurn('failed', msg);
+        emitThread({ status: 'error', error: msg, phase: undefined });
+      }
     },
     interrupt() {
       if (closed || !turn || stopAsked) return;

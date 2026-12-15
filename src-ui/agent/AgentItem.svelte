@@ -34,7 +34,11 @@
   const pretty = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   const HTML_CSP_META = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;">`;
   function sandboxedHtml(raw: string): string {
-    return /<head[^>]*>/i.test(raw) ? raw.replace(/<head[^>]*>/i, m => `${m}${HTML_CSP_META}`) : `${HTML_CSP_META}${raw}`;
+    // Only splice after an anchored leading preamble (doctype/html/head) so comments,
+    // <header>, or <script> tags earlier in the markup can never bypass or misplace the CSP.
+    const match = raw.match(/^\s*(?:<!doctype[^>"']*>\s*)?(?:<html(?:\s[^>"']*)?>\s*)?(?:<head(?:\s[^>"']*)?>)?/i);
+    const at = match ? match[0].length : 0;
+    return `${raw.slice(0, at)}${HTML_CSP_META}${raw.slice(at)}`;
   }
 </script>
 

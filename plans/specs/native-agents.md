@@ -389,13 +389,21 @@ should run in Bun; a side plan, not scheduled).
 All seven items are built. Not yet verified or decided:
 1. **Live Codex turn** (NA-3): blocked on Codex usage; the harness and a zero-quota
    handshake pass.
-2. **Packaged native self-test after NA-4–NA-7** on Tauri 2.13.1: last full run (9/9) was
-   before NA-4; the later attempt needed an awake display.
+2. ~~Native self-test after NA-4–NA-7~~ **Passed 2026-12-15:** 9/9 checks in 3 of 3 runs
+   on Tauri 2.13.1 (host, panel, Claude builds NA2Box through `iron_run`, non-uniform
+   `iron_capture` pixels, one undo removes it), after the Lesson-tab fix below.
 3. **Background documents on native:** `runInDocument` is stubbed in native builds
    (`document_agent_native.ts`). `iron_run({document})` works in the browser only; the
    native engine needs a second, detached document.
-4. **Lesson tab in the packaged demo layout** sometimes comes in front of the Model view
-   mid-turn; cause not found.
+4. ~~Lesson tab in front of the Model view~~ **Fixed 2026-12-15.** Cause: the workspace
+   lays out the document's tabs only once the document is open (`addDocumentViews`,
+   after the engine settles and `narrative_list` answers), seconds after the base
+   layout is on screen, and it put the first narrative in front of the left group
+   unconditionally. Bringing the Model view forward in that window (a person, or the
+   self-test, which started before `__documentOpened`) was undone and unmounted the agent
+   panel. Reproduced in Chrome with the showcase. Now the narrative goes in front only if
+   the group still shows the base layout's front tab (Layers); otherwise it joins
+   behind. The native self-test also waits for `__documentOpened`.
 5. **Antigravity full access:** `agy` rejects its own full-access modes, and T3 answers
    permissions itself, which §4 forbids. Decide what full access means there (TR-AG-11).
 6. **A real registry install** of a third-party agent (for example Gemini CLI) has not been

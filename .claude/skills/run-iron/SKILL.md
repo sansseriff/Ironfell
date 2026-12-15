@@ -467,7 +467,9 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   captures it, both `iron_run` and `iron_capture` ran, `NA2Box` exists in the document,
   `iron_capture` returns non-uniform PNG pixels, single undo removes `NA2Box`) and empty
   `errors`; the app closes itself and no `iron-agent-host` process is left. It reloads once
-  with `&layout=default`. If a check fails, the report adds `url`, `connection` and
+  with `&layout=default` and waits for `__documentOpened` before acting; the unbundled
+  `target/aarch64-apple-darwin/dev-opt/iron-native` runs the same test after a plain
+  `cargo build` (~2 min) when `iron-agent-host` sits beside it. If a check fails, the report adds `url`, `connection` and
   `panel`; the host's saved threads (`~/Library/Application Support/org.ironfell.native-probe/agent-host/threads/`)
   show whether Claude answered regardless of the UI.
 

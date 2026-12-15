@@ -27,6 +27,9 @@ import { registerShellCommand } from '../runtime/commands.svelte';
  *  composition and loose nodes; its view id stays `viewer`), the session's
  *  views and the HTML views. The document's own compositions and narratives
  *  are added by `addDocumentViews`. */
+/** The left group's front tab in the base layout (Layers). */
+const BASE_FRONT_TAB = 'layers';
+
 function baseLayout(api: DockviewApi) {
   const view = (id: string, title: string, spec: ViewSpec, position?: any, extra: Record<string, unknown> = {}) =>
     api.addPanel({ id, component: 'view', title, params: { spec }, position, ...extra });
@@ -56,7 +59,7 @@ function baseLayout(api: DockviewApi) {
   view('entities', 'Entities', { source: 'model', notation: 'entities' }, { referencePanel: 'model', direction: 'within' }, { inactive: true });
   // The layers panel (plans/specs/layers-panel.md): the front tab on the left,
   // following the composition view used last.
-  view('layers', 'Layers', { source: 'follow', notation: 'layers' }, { referencePanel: 'model', direction: 'within', index: 0 });
+  view(BASE_FRONT_TAB, 'Layers', { source: 'follow', notation: 'layers' }, { referencePanel: 'model', direction: 'within', index: 0 });
   view('selection', 'Inspector', { source: 'selection', notation: 'selection' }, { referencePanel: 'viewer', direction: 'right' }, { initialWidth: right });
   // The timeline: the session's generated `timeline` composition
   // (plans/specs/timeline.md), drawn like any other, under the canvas.
@@ -113,7 +116,12 @@ async function addDocumentViews(api: DockviewApi) {
   const beside = left ? { referencePanel: left, direction: 'within' as const } : undefined;
   // The first narrative opens in front: a fresh layout's left group shows
   // the writing view (prose and the chat composer), Model and Library beside it.
-  let front = ![...shown].some((k) => k.startsWith('narrative:'));
+  // This runs once the document is open, seconds after the base layout is on
+  // screen; if the person has picked another tab in that group meanwhile (the
+  // Model view, say), the narrative joins behind it instead of burying it.
+  const group = left ? api.getPanel(left)?.group : undefined;
+  const untouched = !group || group.activePanel?.id === BASE_FRONT_TAB;
+  let front = untouched && ![...shown].some((k) => k.startsWith('narrative:'));
   for (const n of narratives) {
     const source = n.name || n.id;
     if (shown.has(`narrative:${source}`)) continue;

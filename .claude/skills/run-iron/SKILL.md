@@ -472,10 +472,13 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   line with 6 passing checks: the scopes page has no surface session and is opaque, the
   app (an unsaved `?demo`) shows the surface after it draws and is transparent over it,
   and back on the scopes page the surface is gone and the page opaque again.
-- **Native top row (free, ~12 s):** `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_CHROME_TEST=1` and
-  the same binary → 7 passing checks: platform `mac`, HTML from the window top (no title
-  bar), the rail's first icon below the traffic lights, the corner's header row clearing
-  80 px, other rows unpadded, zoom works and dragging is allowed (the capability).
+- **Native top row (free, ~15 s):** `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_CHROME_TEST=1` and
+  the same binary → 13 passing checks. On the demo: platform `mac`, HTML from the window top
+  (no title bar), the rail's first icon below the traffic lights, the corner's header row
+  clearing 80 px, other rows unpadded, visible top-row controls never drag, empty tab-strip
+  space drags, zoom works, dragging is allowed (the capability), the window's appearance
+  drives the page theme. Then on the scopes page: the top row drags beside and over the
+  centred column, and nothing below the row drags.
 - **Screenshot the native window (only it, never the screen):** start it on a page and
   capture by its exact process id, never `pgrep` by binary name (that also matches the
   person's installed `/Applications/Iron Native.app`, and the `kill` after would close it).
@@ -490,8 +493,10 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   that platform's corners: Windows/Linux get Iron's window buttons top right
   (`WindowControls.svelte`); the window calls do nothing outside Tauri.
 - **Native workspace self-test (free, ~30 s):** `IRON_NATIVE_SELF_TEST=1` and the same
-  binary → 11 checks; 10 pass as of 2026-12-15, keyboard undo fails (native spec, Still
-  open 9).
+  binary → 23 passing checks (2 of 3 runs on 2026-12-15; the third stopped at "idle
+  submits no GPU frames", 37 frames drawn in 1.35 s, probably the real cursor moving over
+  the window, since native input reads the OS pointer). Synthetic keys must carry `code`:
+  chords are read from the physical key (`chords.ts`).
 - **Packaged native self-test (paid, one short turn, ~15–25 s after `native:build`):**
   `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
   → one `IRON_NATIVE_TEST` line with 9 passing checks (host started, editor loads, Model

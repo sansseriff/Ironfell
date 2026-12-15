@@ -438,7 +438,12 @@ All seven items are built. Not yet verified or decided:
    third check (`next_ids` was removed), so nothing after it ran. With that fixed it found
    that NA-5 broke `__iron.edit` (actor `agent`, no `ts`; fixed: `model`, `ts`). It now
    passes 10 of 11; **keyboard undo** (Cmd+Z dispatched to the window after focusing the
-   canvas) does not remove the edit. Not investigated; unrelated to the surface change.
+   canvas) did not remove the edit. **Cause (2026-12-15): the test, not the app.** Since
+   `857dccef` (2026-11-12) chords are read from the physical key (`event.code`,
+   `chords.ts`), and the test's synthetic event had only `key: 'z'`, so no chord was made.
+   With `code: 'KeyZ'` keyboard undo and redo pass and the test reaches all 23 checks
+   (2 of 3 runs; the third: "idle submits no GPU frames", likely the real cursor over
+   the window).
 10. ~~A bar-less window~~ **Done 2026-12-15** (the user's request; native shell, recorded
    here for want of a native-shell spec). No title bar: Tauri's overlay style with the
    traffic lights centred in the app's 36 px top row (`trafficLightPosition` 14, 20;
@@ -451,6 +456,10 @@ All seven items are built. Not yet verified or decided:
    view strip starts a row lower, a group with no header row there starts its content a
    row lower. The native surface uses the whole webview under a transparent title bar
    (`content_frame`). Not built or run on Windows or Linux; previewed with `?chrome=`.
+   A page without a dock (the scopes page) drags from its whole top row: the page's own
+   background is a drag surface. Forcing light or dark in Settings sets the window's
+   appearance too (`theme.svelte.ts`, `setTheme`); "system" follows macOS, through
+   `prefers-color-scheme`, which the web view takes from the window's appearance.
 
 ## Live harness checks (2026-12-15)
 

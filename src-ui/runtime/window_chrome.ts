@@ -11,6 +11,9 @@
  *   (Workspace.svelte, `fitCorners`), so any dock layout works.
  * - **Moving and zooming the window.** Empty space in the top row drags the
  *   window; a double click zooms it, as a title bar does.
+ * - **The window's appearance follows the app's** (theme.svelte.ts): forcing
+ *   light or dark in Settings sets the window's, so the traffic lights and
+ *   the window behind the page match; "system" follows macOS.
  *
  * `?chrome=mac|windows|linux` previews a platform's top row, in a browser too
  * (there the window calls do nothing).
@@ -63,10 +66,17 @@ export function nativeWindow(): any | null {
   return (window as any).__TAURI__?.window?.getCurrentWindow?.() ?? null;
 }
 
+/** Whether a press at this point of the top row moves the window: a drag
+ *  surface, or the page's own background (a page without a dock, such as the
+ *  scopes page, is all background beside its content), never a control. */
+export function dragsWindowAt(target: Element | null, y: number): boolean {
+  if (!target || y >= rowHeight()) return false;
+  const background = target === document.documentElement || target === document.body || target.id === 'app';
+  return (background || !!target.closest(DRAG_SURFACES)) && !target.closest(CONTROLS);
+}
+
 function onPress(e: MouseEvent) {
-  if (e.button !== 0 || e.clientY >= rowHeight()) return;
-  const target = e.target as Element | null;
-  if (!target?.closest?.(DRAG_SURFACES) || target.closest(CONTROLS)) return;
+  if (e.button !== 0 || !dragsWindowAt(e.target as Element | null, e.clientY)) return;
   const win = nativeWindow();
   if (!win) return;
   e.preventDefault();
@@ -83,6 +93,8 @@ export function startWindowChrome() {
   root.style.setProperty('--chrome-left', `${CORNERS[platform].left}px`);
   root.style.setProperty('--chrome-right', `${CORNERS[platform].right}px`);
   document.addEventListener('mousedown', onPress);
+  // For the native self-test (src-native/test/chrome.js).
+  (window as any).__windowChrome = { dragsAt: (x: number, y: number) => dragsWindowAt(document.elementFromPoint(x, y), y) };
   if (platform !== 'mac') {
     void import('../lib/WindowControls.svelte').then(({ default: WindowControls }) => {
       const host = document.createElement('div');

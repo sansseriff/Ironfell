@@ -6,7 +6,13 @@
   window.addEventListener('unhandledrejection', e => report.errors.push(String(e.reason)));
   const check = (name, condition, detail) => { report.checks.push({name, pass:!!condition, detail}); if (!condition) throw new Error(name + ': ' + JSON.stringify(detail)); };
   const timed = p => Promise.race([p, sleep(15000).then(() => { throw new Error('request timed out'); })]);
-  const key = (key, opts={}) => { window.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, ...opts})); window.dispatchEvent(new KeyboardEvent('keyup', {key, bubbles:true, ...opts})); };
+  // A real keypress carries its physical key: chords are read from `code`
+  // (src-ui/runtime/chords.ts), so Cmd+Z is `KeyZ` with the meta modifier.
+  const key = (key, opts={}) => {
+    const code = /^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : key;
+    window.dispatchEvent(new KeyboardEvent('keydown', {key, code, bubbles:true, ...opts}));
+    window.dispatchEvent(new KeyboardEvent('keyup', {key, code, bubbles:true, ...opts}));
+  };
   try {
     for (let i=0;i<300;i++) { if (window.__iron && !document.querySelector('.loading')) break; await sleep(100); }
     await sleep(4000);

@@ -172,7 +172,7 @@ Each item deletes what it replaces. Budgets are net lines.
   `iron_capture` returns pixels. Budget +1,200.
 - **NA-3 Codex driver.** *Harness done 2026-12-15; live Codex inference pending quota reset* (see "NA-3 evidence" below). app-server thread/turn, approvals, `mcp_servers.iron`
   overrides, `additionalContext` instructions. *Exit:* same as NA-2 with Codex. Budget +900.
-- **NA-4 Setup and providers settings.** First, a **welcome on first launch** (asked
+- **NA-4 Setup and providers settings.** *Done 2026-12-15* (see "NA-4 evidence" below). First, a **welcome on first launch** (asked
   2026-12-14): one page with two choices side by side, *Start creating* (set up AI
   later) and *Integrate your agents*. The second walks through adding a provider
   (Claude Code, Codex or Antigravity) with T3's wizard flow below; the first goes
@@ -298,4 +298,24 @@ should run in Bun; a side plan, not scheduled).
 **Pending.**
 - Live Codex inference exit check (`iron_run` + `iron_capture` + undo with real Codex) is deferred because the machine's Codex account is currently out of usage.
 
-**Next unmet check:** NA-4, welcome on first launch + provider setup wizard, probes, auth, model lists and vendor install.
+## NA-4 evidence (2026-12-15)
+
+**Built.**
+- `src-agent/setup/`:
+  - `manifest.ts` (ported from T3 Code's `model-manifest.json`, `providerCompatibility.ts`, `vendorCliInstall.ts`, MIT): version compatibility ranges (`supported`, `graceful`, `unsupported`, `broken`, `unknown`), curated model lists, vendor CLI install commands and install directories for Claude Code, Codex, and Antigravity.
+  - `store.ts`: persists `<dataDir>/setup.json` (`welcomeDone` + per-provider `label`, `binaryPath`, `configDir`, `defaultModel`).
+  - `probe.ts`: passive PATH + vendor-dir discovery, launcher/shim detection, `--version` compatibility check, passive auth status (`claude auth status --json`, short-lived Codex `account/read` + `model/list`, passive `agy --version`).
+  - `auth.ts` (ported from T3 Code's `ClaudeAuth.ts` and `CodexCliAuth.ts`, MIT): interactive sign-in and sign-out for Claude (`claude auth login --claudeai|--console|--sso`, browser URL capture + code paste) and Codex (`account/login/start` for ChatGPT browser OAuth, device code, and API key).
+  - `install.ts`: streaming vendor installer runner with cancellation and automatic re-probe on completion.
+- `src-ui/agent/`:
+  - `WelcomeOverlay.svelte`: first-launch dialog (mounted in both `App.svelte` and `ScopesPage.svelte`, skipped on `?demo`/benchmarks, forceable with `?welcome=1`) offering *Start creating* (set up AI later) alongside *Integrate your agents*.
+  - `ProviderSetupWizard.svelte`: 4-step Bits UI + Svelte wizard (Provider → Identity → Config & Install → Sign in) matching T3's flow with Iron styling and zero T3 branding.
+  - `ProvidersSection.svelte`: Settings → **Agents** tab (`SettingsDialog.svelte`, opened also from the Agent panel's Settings button) with per-provider status cards, compatibility advisories, Re-check, Install, Sign in/out, and Configure.
+
+**Checks.**
+- `tests/agent-setup.test.ts` (5 pass, 27 assertions): semver compatibility matrix, vendor install scripts, Claude URL validation, `SetupStore` persistence, and the full NA-4 exit flow (an isolated environment with no `codex` installs it via the installer runner, re-probes `0.178.0` + models, signs in via API key, confirms `signed-in`, and dismisses welcome).
+- Chrome visual verification at `1×` and `2×` (`na4-welcome-1x.png`, `na4-welcome-2x.png`, `na4-wizard-step1.png`, `na4-wizard-config.png`, `na4-wizard-signin.png`, `na4-settings-agents-1x.png`): zero page errors; all three local CLIs detected (`Claude Code v2.1.347`, `Codex v0.178.0-alpha.5`, `Antigravity v1.5.30`) with live account status.
+- Full JS suite (`bun test tests/`): 352 pass, 0 fail. `bun run check`: 0 errors. Default `smoke.txt`: 6 assertions passed, no page errors.
+- Packaged native app rebuilt cleanly on Tauri 2.13.1 (`bun run native:build`, `wry 0.58.2`, `tao 0.38.0`). Startup, `on_page_load` reload, `agent_host` IPC, and `editor-loaded` passed; full display-ticked self-test awaits an awake display (`CVDisplayLink unavailable (no active display)` while the Mac screen is asleep; the 9/9 NA-2 self-test passed immediately prior while the display was awake).
+
+**Next unmet check:** NA-5, delete the enclosed markup agent, browser API-key path, and `scripts/agent-bridge` (plus live Codex inference turn for NA-3 once Codex usage resets).

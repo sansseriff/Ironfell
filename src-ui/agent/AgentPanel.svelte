@@ -7,6 +7,8 @@
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import Square from '@lucide/svelte/icons/square';
+  import Settings from '@lucide/svelte/icons/settings';
+  import Button from '../lib/ui/Button.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
   import Select from '../lib/ui/Select.svelte';
   import TextInput from '../lib/ui/TextInput.svelte';
@@ -14,6 +16,7 @@
   import { agentClient } from './client.svelte';
   import { PERMISSION_MODES, type PermissionMode, type ProviderId } from './protocol';
   import { shouldSubmit } from '../chat/conversation';
+  import { openSettings } from '../runtime/settings_dialog.svelte';
 
   const agents = agentClient();
   const current = $derived(agents.current);
@@ -23,7 +26,9 @@
   const activeProviderId = $derived<ProviderId>(current?.thread.provider ?? selectedProvider);
   const activeProvider = $derived(agents.providers.find(p => p.id === activeProviderId));
   const providerItems = $derived(
-    agents.providers.map(p => ({ value: p.id, label: p.label, hint: p.installed ? (p.version ?? '') : 'Not installed' })),
+    agents.providers
+      .filter(p => p.runtimeSupported !== false)
+      .map(p => ({ value: p.id, label: p.label, hint: p.installed ? (p.version ?? '') : 'Not installed' })),
   );
   let draft = $state('');
   let editingFolder = $state(false);
@@ -85,6 +90,7 @@
     {:else}<span class="title">New chat</span>{/if}
     <span class="spacer"></span>
     {#if current}<IconButton icon={Trash} label="Delete this chat" disabled={busy} onclick={() => agents.remove(agents.currentId)} />{/if}
+    <IconButton icon={Settings} label="Agent settings" onclick={() => openSettings('agents')} />
     <IconButton icon={Plus} label="New chat" disabled={!connected} onclick={() => agents.create(activeProviderId)} />
   </header>
 
@@ -92,7 +98,10 @@
     {#if agents.connection.status !== 'connected'}
       <p class="empty">{agents.connection.status === 'connecting' ? 'Connecting to the agent host…' : agents.connection.reason}</p>
     {:else if activeProvider && !activeProvider.installed}
-      <p class="empty">{activeProvider.error}</p>
+      <div class="empty-block">
+        <p class="empty">{activeProvider.error}</p>
+        <Button small variant="primary" onclick={() => openSettings('agents')}>Set up {providerLabel}</Button>
+      </div>
     {:else if !current?.items.length}
       <p class="empty">{providerLabel} {activeProvider?.version ?? ''} works in {shortCwd} with your own login and tools.</p>
     {/if}
@@ -146,6 +155,8 @@
   .transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 15px; }
   .column { width: min(100%, 736px); margin: 0 auto; min-width: 0; }
   .empty { margin: 24px auto; max-width: 420px; text-align: center; color: var(--fg-muted); font-size: var(--text-md); line-height: 1.5; }
+  .empty-block { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 24px auto; }
+  .empty-block .empty { margin: 0; }
   .turn-note { margin: 6px 4px 14px; font-size: var(--text-md); color: var(--fg-muted); }
   .turn-note.error { color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
   .working { display: flex; align-items: center; gap: 8px; }

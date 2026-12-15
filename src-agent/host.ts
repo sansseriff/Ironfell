@@ -10,12 +10,17 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ServerWebSocket } from 'bun';
-import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type ProviderStatus, type Question, type RequestResponse, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
+import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type ProviderId, type ProviderStatus, type Question, type RequestResponse, type SetupState, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
 import { claudeSession, type ProviderSession } from './claude';
 import { codexSession } from './codex';
 import { instructions } from './instructions';
 import { McpRegistry } from './mcp/registry';
 import { createMcpHandler } from './mcp/server';
+import { AuthManager } from './setup/auth';
+import { InstallManager } from './setup/install';
+import { PROVIDER_DEFINITIONS, PROVIDER_ORDER, vendorInstallCommand } from './setup/manifest';
+import { probeAllProviders, probeProvider, providerEnv } from './setup/probe';
+import { SetupStore } from './setup/store';
 
 interface Thread extends ThreadSnapshot {
   session?: ProviderSession;
@@ -44,6 +49,12 @@ export interface HostOptions {
   dataDir: string;
   claude: { executable: string | null; version?: string; env: Record<string, string | undefined> };
   codex?: { executable: string | null; version?: string; env: Record<string, string | undefined> };
+  /** Base environment used for probing, auth, and installs (defaults to claude.env). */
+  baseEnv?: Record<string, string | undefined>;
+  /** Run passive CLI/auth probes automatically after startup (true in main.ts). */
+  autoProbe?: boolean;
+  /** Optional installer script overrides for automated testing. */
+  installCommands?: Partial<Record<ProviderId, string>>;
   port?: number;
   /** Dev only: `POST /pair` hands the token to a loopback dev page. */
   allowPairing?: boolean;
@@ -82,22 +93,71 @@ export async function startHost(options: HostOptions) {
 
   let boundPort = options.port ?? 0;
   const mcpRegistry = new McpRegistry(() => `http://127.0.0.1:${boundPort}/mcp`);
+  const baseEnv = options.baseEnv ?? options.claude.env;
+  const setupStore = new SetupStore(options.dataDir);
+  await setupStore.load();
 
-  const providers = (): ProviderStatus[] => [
-    {
-      id: 'claude', label: 'Claude Code', installed: !!options.claude.executable, version: options.claude.version,
-      path: options.claude.executable ?? undefined, error: options.claude.executable ? undefined : 'Claude Code was not found on this computer.',
-    },
-    {
-      id: 'codex', label: 'Codex', installed: !!options.codex?.executable, version: options.codex?.version,
-      path: options.codex?.executable ?? undefined, error: options.codex?.executable ? undefined : 'Codex CLI was not found on this computer.',
-    },
-  ];
+  const initialProvider = (id: ProviderId): ProviderStatus => {
+    const def = PROVIDER_DEFINITIONS[id];
+    const seed = id === 'claude' ? options.claude : id === 'codex' ? options.codex : undefined;
+    const cfg = setupStore.providerConfig(id);
+    const exe = cfg.binaryPath || seed?.executable || null;
+    return {
+      id,
+      label: cfg.label || def.label,
+      installed: !!exe,
+      runtimeSupported: def.runtimeSupported,
+      version: seed?.version,
+      path: exe ?? undefined,
+      auth: { status: exe ? 'unknown' : 'signed-out', methods: def.authMethods },
+      models: def.models,
+      installCommand: vendorInstallCommand(id),
+      config: cfg,
+      error: exe ? undefined : `${def.label} (${def.binary}) was not found on this computer.`,
+    };
+  };
+  let providerList: ProviderStatus[] = PROVIDER_ORDER.map(initialProvider);
 
   const broadcast = (message: HostMessage) => {
     const text = JSON.stringify(message);
     for (const socket of sockets) socket.send(text);
   };
+  const setupState = (): SetupState => ({
+    welcomeDone: setupStore.current.welcomeDone,
+    authFlow: authManager.current,
+    installJob: installManager.current,
+  });
+  const broadcastSetup = () => broadcast({ type: 'setup', setup: setupState() });
+
+  async function refreshProviders(target?: ProviderId) {
+    if (target) {
+      const updated = await probeProvider(target, baseEnv, setupStore.providerConfig(target));
+      providerList = providerList.map(p => (p.id === target ? updated : p));
+    } else {
+      providerList = await probeAllProviders(baseEnv, setupStore.current.providers);
+    }
+    broadcast({ type: 'providers', providers: providerList });
+  }
+
+  const authManager = new AuthManager(
+    () => broadcastSetup(),
+    async (provider) => { await refreshProviders(provider); },
+  );
+  const installManager = new InstallManager(
+    () => broadcastSetup(),
+    async (provider) => { await refreshProviders(provider); },
+    options.installCommands,
+  );
+  const providers = (): ProviderStatus[] => providerList;
+
+  function resolveExecAndEnv(id: ProviderId): { executable: string | null; env: Record<string, string | undefined> } {
+    const status = providerList.find(p => p.id === id);
+    const cfg = setupStore.providerConfig(id);
+    const seedEnv = id === 'claude' ? options.claude.env : id === 'codex' ? (options.codex?.env ?? baseEnv) : baseEnv;
+    const env = providerEnv(id, seedEnv, cfg);
+    const executable = status?.path ?? (id === 'claude' ? options.claude.executable : id === 'codex' ? (options.codex?.executable ?? null) : null);
+    return { executable, env };
+  }
   const save = (thread: Thread) => {
     clearTimeout(thread.saving);
     thread.saving = setTimeout(() => {
@@ -241,20 +301,24 @@ export async function startHost(options: HostOptions) {
     };
     const mcp = options.disableMcp ? undefined : mcpRegistry.issue({ threadId: thread.thread.id, provider: thread.thread.provider });
     thread.mcpSessionId = mcp?.sessionId;
+    if (thread.thread.provider === 'antigravity') {
+      throw new Error('Antigravity chat runtime is planned for NA-6. Use Claude Code or Codex for now.');
+    }
+    const { executable, env } = resolveExecAndEnv(thread.thread.provider);
     if (thread.thread.provider === 'codex') {
-      if (!options.codex?.executable) throw new Error('Codex CLI is not installed.');
+      if (!executable) throw new Error('Codex CLI is not installed.');
       thread.session = codexSession(thread.thread, sink, {
-        executable: options.codex.executable,
-        env: options.codex.env,
+        executable,
+        env,
         instructions: instructions({ hasIronMcp: !!mcp }),
         mcp,
       });
       return thread.session;
     }
-    if (!options.claude.executable) throw new Error('Claude Code is not installed.');
+    if (!executable) throw new Error('Claude Code is not installed.');
     thread.session = claudeSession(thread.thread, sink, {
-      executable: options.claude.executable,
-      env: options.claude.env,
+      executable,
+      env,
       instructions: instructions({ hasIronMcp: !!mcp }),
       mcp,
     });
@@ -277,6 +341,54 @@ export async function startHost(options: HostOptions) {
       pending.cleanup();
       if (message.ok) pending.resolve(message.result);
       else pending.reject(new Error(message.error || 'Tool call failed.'));
+      return;
+    }
+    if (message.type === 'probe_providers') {
+      void refreshProviders(message.provider);
+      return;
+    }
+    if (message.type === 'save_provider') {
+      void (async () => {
+        await setupStore.saveProvider(message.provider, message.config);
+        await refreshProviders(message.provider);
+      })();
+      return;
+    }
+    if (message.type === 'start_login') {
+      const { executable, env } = resolveExecAndEnv(message.provider);
+      if (!executable) throw new Error(`${PROVIDER_DEFINITIONS[message.provider].label} is not installed yet.`);
+      void authManager.start(message.provider, message.methodId, executable, env);
+      return;
+    }
+    if (message.type === 'submit_login') {
+      void authManager.submit(message.provider, message.value).catch(err => {
+        broadcast({ type: 'error', error: err instanceof Error ? err.message : String(err) });
+      });
+      return;
+    }
+    if (message.type === 'cancel_login') {
+      authManager.cancel(message.provider);
+      return;
+    }
+    if (message.type === 'logout_provider') {
+      const { executable, env } = resolveExecAndEnv(message.provider);
+      if (!executable) throw new Error(`${PROVIDER_DEFINITIONS[message.provider].label} is not installed.`);
+      void authManager.logout(message.provider, executable, env).catch(err => {
+        broadcast({ type: 'error', error: err instanceof Error ? err.message : String(err) });
+      });
+      return;
+    }
+    if (message.type === 'install_provider') {
+      const { env } = resolveExecAndEnv(message.provider);
+      installManager.start(message.provider, env);
+      return;
+    }
+    if (message.type === 'cancel_install') {
+      installManager.cancel(message.provider);
+      return;
+    }
+    if (message.type === 'dismiss_welcome') {
+      void setupStore.setWelcomeDone(message.done ?? true).then(() => broadcastSetup());
       return;
     }
     if (message.type === 'create') {
@@ -371,7 +483,7 @@ export async function startHost(options: HostOptions) {
       open(socket) {
         sockets.add(socket);
         const snapshot: HostMessage = {
-          type: 'hello', home: homedir(), providers: providers(),
+          type: 'hello', home: homedir(), providers: providers(), setup: setupState(),
           threads: [...threads.values()].map(({ thread, turns, items }) => ({ thread, turns, items })),
         };
         socket.send(JSON.stringify(snapshot));
@@ -395,11 +507,18 @@ export async function startHost(options: HostOptions) {
     },
   });
   boundPort = server.port!;
+  if (options.autoProbe) {
+    // Run passive auth + model probes after the port is ready so startup never blocks.
+    void refreshProviders();
+  }
 
   return {
     port: boundPort,
     mcpRegistry,
+    refreshProviders,
     stop() {
+      authManager.cancel();
+      installManager.cancel();
       for (const thread of threads.values()) {
         clearTimeout(thread.saving);
         closeSession(thread);

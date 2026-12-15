@@ -54,6 +54,8 @@ const host = await startHost({
   dataDir: process.env.IRON_AGENT_DATA_DIR ?? join(homedir(), '.iron', 'agent-host'),
   claude: { executable: claudePath, version: claudeVersion, env },
   codex: { executable: codexPath, version: codexVersion, env },
+  baseEnv: env,
+  autoProbe: true,
   port: dev ? Number(process.env.IRON_AGENT_HOST_PORT ?? 4319) : 0,
   allowPairing: dev,
 });

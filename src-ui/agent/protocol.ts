@@ -6,7 +6,7 @@
  * appends streamed text to an item the panel already has.
  */
 
-export type ProviderId = 'claude' | 'codex';
+export type ProviderId = 'claude' | 'codex' | 'antigravity';
 
 /** The provider's own permission modes, never emulated (§4). */
 export type PermissionMode = 'full-access' | 'auto-edit' | 'supervised';
@@ -69,13 +69,79 @@ export type Item =
 
 export interface ThreadSnapshot { thread: ThreadInfo; turns: Turn[]; items: Item[] }
 
+export type CompatibilityStatus = 'supported' | 'graceful' | 'unsupported' | 'broken' | 'unknown';
+
+export interface CompatibilityAdvisory {
+  status: CompatibilityStatus;
+  message?: string;
+  recommendedRange?: string;
+}
+
+export interface ProviderAuthMethod {
+  id: string;
+  name: string;
+  description?: string;
+  kind: 'browser' | 'deviceCode' | 'apiKey';
+}
+
+export interface ProviderModel {
+  slug: string;
+  name: string;
+}
+
+export interface ProviderConfig {
+  label?: string;
+  binaryPath?: string;
+  configDir?: string;
+  defaultModel?: string;
+  enabled?: boolean;
+}
+
 export interface ProviderStatus {
   id: ProviderId;
   label: string;
   installed: boolean;
+  /** Whether Iron's chat runtime currently drives this provider (Antigravity lands in NA-6). */
+  runtimeSupported?: boolean;
   version?: string;
   path?: string;
+  isShim?: boolean;
+  compatibility?: CompatibilityAdvisory;
+  auth?: {
+    status: 'signed-in' | 'signed-out' | 'unknown';
+    detail?: string;
+    methods: ProviderAuthMethod[];
+  };
+  models?: ProviderModel[];
+  installCommand?: string;
+  config?: ProviderConfig;
   error?: string;
+}
+
+export interface AuthFlowState {
+  provider: ProviderId;
+  methodId: string;
+  status: 'starting' | 'waiting' | 'verifying' | 'completed' | 'failed' | 'cancelled';
+  url?: string;
+  userCode?: string;
+  acceptsCode?: boolean;
+  acceptsApiKey?: boolean;
+  message?: string;
+  error?: string;
+}
+
+export interface InstallJobState {
+  provider: ProviderId;
+  command: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  output: string;
+  error?: string;
+}
+
+export interface SetupState {
+  welcomeDone: boolean;
+  authFlow: AuthFlowState | null;
+  installJob: InstallJobState | null;
 }
 
 export type RequestResponse =
@@ -90,11 +156,22 @@ export type ClientMessage =
   | { type: 'respond'; threadId: string; requestId: string; response: RequestResponse }
   | { type: 'configure'; threadId: string; mode?: PermissionMode; model?: string; cwd?: string }
   | { type: 'delete'; threadId: string }
-  | { type: 'tool_result'; callId: string; ok: boolean; result?: unknown; error?: string };
+  | { type: 'tool_result'; callId: string; ok: boolean; result?: unknown; error?: string }
+  | { type: 'probe_providers'; provider?: ProviderId }
+  | { type: 'save_provider'; provider: ProviderId; config: ProviderConfig }
+  | { type: 'start_login'; provider: ProviderId; methodId: string }
+  | { type: 'submit_login'; provider: ProviderId; value: string }
+  | { type: 'cancel_login'; provider: ProviderId }
+  | { type: 'logout_provider'; provider: ProviderId }
+  | { type: 'install_provider'; provider: ProviderId }
+  | { type: 'cancel_install'; provider: ProviderId }
+  | { type: 'dismiss_welcome'; done?: boolean };
 
 /** Host → panel. */
 export type HostMessage =
-  | { type: 'hello'; threads: ThreadSnapshot[]; providers: ProviderStatus[]; home: string }
+  | { type: 'hello'; threads: ThreadSnapshot[]; providers: ProviderStatus[]; home: string; setup: SetupState }
+  | { type: 'providers'; providers: ProviderStatus[] }
+  | { type: 'setup'; setup: SetupState }
   | { type: 'thread'; thread: ThreadInfo }
   | { type: 'turn'; threadId: string; turn: Turn }
   | { type: 'item'; threadId: string; item: Item }

@@ -17,6 +17,7 @@
   import { Dialog, Tabs } from "bits-ui";
   import X from "@lucide/svelte/icons/x";
   import Palette from "@lucide/svelte/icons/palette";
+  import Bot from "@lucide/svelte/icons/bot";
   import Gauge from "@lucide/svelte/icons/gauge";
   import PanelsTopLeft from "@lucide/svelte/icons/panels-top-left";
   import Code from "@lucide/svelte/icons/code";
@@ -24,6 +25,7 @@
   import ScrollText from "@lucide/svelte/icons/scroll-text";
   import ProblemsSection from "./settings/ProblemsSection.svelte";
   import LogSection from "./settings/LogSection.svelte";
+  import ProvidersSection from "../agent/ProvidersSection.svelte";
   import { settingsDialog } from "../runtime/settings_dialog.svelte";
   import { problems } from "../runtime/problems.svelte";
 
@@ -31,6 +33,7 @@
   // composition tab's problem mark opens Problems.
   const sections = [
     { id: "appearance", label: "Appearance", icon: Palette },
+    { id: "agents", label: "Agents", icon: Bot },
     { id: "performance", label: "Performance", icon: Gauge },
     { id: "workspace", label: "Workspace", icon: PanelsTopLeft },
     { id: "developer", label: "Developer", icon: Code },
@@ -109,6 +112,9 @@
                 <Select label="Render scale" value={settings.renderScale} items={SCALES} onChange={setScale} />
               </div>
             {/if}
+          </Tabs.Content>
+          <Tabs.Content class="settings-content" value="agents">
+            <ProvidersSection />
           </Tabs.Content>
           <Tabs.Content class="settings-content" value="performance">
             <h2>Performance</h2>

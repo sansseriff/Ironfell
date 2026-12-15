@@ -7,6 +7,7 @@
   import { controllerManager } from "./controller-manager.svelte";
   import LatencyFilm from "./lib/LatencyFilm.svelte";
   import CanvasMenu from "./lib/CanvasMenu.svelte";
+  import WelcomeOverlay from "./agent/WelcomeOverlay.svelte";
   import { isNativeHost } from "./runtime/native_host";
   import { agentClient } from "./agent/client.svelte";
 
@@ -49,6 +50,7 @@
   <ConvertDialog />
   <LinkPopover />
   <CanvasMenu />
+  <WelcomeOverlay />
 
   <WebGL2Warning
     show={controllerManager.showBackendWarning}

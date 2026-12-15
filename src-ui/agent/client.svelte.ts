@@ -6,7 +6,7 @@
  * host started by `bun run agent:dev`.
  */
 import { isNativeHost } from '../runtime/native_host';
-import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type PermissionMode, type ProviderId, type ProviderStatus, type RequestResponse, type ThreadSnapshot } from './protocol';
+import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type PermissionMode, type ProviderConfig, type ProviderId, type ProviderStatus, type RequestResponse, type SetupState, type ThreadSnapshot } from './protocol';
 
 const DEV_HOST = 'http://127.0.0.1:4319';
 const LAST_THREAD = 'iron.agent.thread';
@@ -25,6 +25,8 @@ export class AgentClient {
   connection: ConnectionState = $state({ status: 'connecting' });
   threads: ThreadSnapshot[] = $state([]);
   providers: ProviderStatus[] = $state([]);
+  setup: SetupState = $state({ welcomeDone: true, authFlow: null, installJob: null });
+  helloReceived = $state(false);
   home = $state('');
   currentId = $state('');
   lastError = $state('');
@@ -70,8 +72,16 @@ export class AgentClient {
       case 'hello':
         this.threads = message.threads;
         this.providers = message.providers;
+        this.setup = message.setup;
+        this.helloReceived = true;
         this.home = message.home;
         if (!this.current) this.currentId = this.listed[0]?.thread.id ?? '';
+        return;
+      case 'providers':
+        this.providers = message.providers;
+        return;
+      case 'setup':
+        this.setup = message.setup;
         return;
       case 'thread': {
         const found = this.snapshot(message.thread.id);
@@ -135,8 +145,10 @@ export class AgentClient {
   create(provider?: ProviderId): string {
     const id = crypto.randomUUID();
     const prior = this.current?.thread;
-    const chosen: ProviderId = provider ?? prior?.provider ?? this.providers.find(p => p.installed)?.id ?? 'claude';
-    const model = prior && prior.provider === chosen ? prior.model : undefined;
+    const runnable = this.providers.filter(p => p.runtimeSupported !== false);
+    const chosen: ProviderId = provider ?? prior?.provider ?? runnable.find(p => p.installed)?.id ?? 'claude';
+    const configuredModel = this.providers.find(p => p.id === chosen)?.config?.defaultModel;
+    const model = prior && prior.provider === chosen ? (prior.model ?? configuredModel) : configuredModel;
     this.post({ type: 'create', thread: { id, provider: chosen, cwd: prior?.cwd ?? this.home, mode: prior?.mode ?? 'full-access', model } });
     this.open(id);
     return id;
@@ -151,6 +163,18 @@ export class AgentClient {
   respond(requestId: string, response: RequestResponse) { this.post({ type: 'respond', threadId: this.currentId, requestId, response }); }
   configure(change: { mode?: PermissionMode; cwd?: string; model?: string }) { if (this.currentId) this.post({ type: 'configure', threadId: this.currentId, ...change }); }
   remove(id: string) { this.post({ type: 'delete', threadId: id }); }
+  probeProviders(provider?: ProviderId) { this.post({ type: 'probe_providers', provider }); }
+  saveProvider(provider: ProviderId, config: ProviderConfig) { this.post({ type: 'save_provider', provider, config }); }
+  startLogin(provider: ProviderId, methodId: string) { this.post({ type: 'start_login', provider, methodId }); }
+  submitLogin(provider: ProviderId, value: string) { this.post({ type: 'submit_login', provider, value }); }
+  cancelLogin(provider: ProviderId) { this.post({ type: 'cancel_login', provider }); }
+  logoutProvider(provider: ProviderId) { this.post({ type: 'logout_provider', provider }); }
+  installProvider(provider: ProviderId) { this.post({ type: 'install_provider', provider }); }
+  cancelInstall(provider: ProviderId) { this.post({ type: 'cancel_install', provider }); }
+  dismissWelcome(done = true) {
+    this.setup = { ...this.setup, welcomeDone: done };
+    this.post({ type: 'dismiss_welcome', done });
+  }
 
   running(snapshot = this.current): boolean {
     return !!snapshot?.turns.some(turn => turn.status === 'running');

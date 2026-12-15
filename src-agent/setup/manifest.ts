@@ -7,7 +7,7 @@
  */
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { CompatibilityAdvisory, CompatibilityStatus, ProviderAuthMethod, ProviderId, ProviderModel } from '../../src-ui/agent/protocol';
+import type { BuiltinDriver, CompatibilityAdvisory, CompatibilityStatus, ProviderAuthMethod, ProviderModel } from '../../src-ui/agent/protocol';
 
 interface CompatibilityPolicy {
   versionPattern?: RegExp;
@@ -16,7 +16,7 @@ interface CompatibilityPolicy {
 }
 
 export interface ProviderDefinition {
-  id: ProviderId;
+  id: BuiltinDriver;
   label: string;
   binary: string;
   description: string;
@@ -29,7 +29,7 @@ export interface ProviderDefinition {
   models: ProviderModel[];
 }
 
-export const PROVIDER_DEFINITIONS: Record<ProviderId, ProviderDefinition> = {
+export const PROVIDER_DEFINITIONS: Record<BuiltinDriver, ProviderDefinition> = {
   claude: {
     id: 'claude',
     label: 'Claude Code',
@@ -127,9 +127,14 @@ export const PROVIDER_DEFINITIONS: Record<ProviderId, ProviderDefinition> = {
   },
 };
 
-export const PROVIDER_ORDER: ProviderId[] = ['claude', 'codex', 'antigravity'];
+export const PROVIDER_ORDER: BuiltinDriver[] = ['claude', 'codex', 'antigravity'];
 
-export function vendorInstallCommand(provider: ProviderId, platform: NodeJS.Platform = process.platform): string {
+/** Whether a driver (or a built-in instance id) is one of the three first-party CLIs. */
+export function isBuiltinDriver(value: unknown): value is BuiltinDriver {
+  return value === 'claude' || value === 'codex' || value === 'antigravity';
+}
+
+export function vendorInstallCommand(provider: BuiltinDriver, platform: NodeJS.Platform = process.platform): string {
   const cmd = PROVIDER_DEFINITIONS[provider].install;
   return platform === 'win32' ? cmd.windows : cmd.posix;
 }
@@ -177,7 +182,7 @@ export function satisfiesRange(version: string, range: string): boolean {
   });
 }
 
-export function checkCompatibility(provider: ProviderId, rawVersion: string | undefined): CompatibilityAdvisory {
+export function checkCompatibility(provider: BuiltinDriver, rawVersion: string | undefined): CompatibilityAdvisory {
   const policy = PROVIDER_DEFINITIONS[provider].compatibility;
   const unprefixed = rawVersion?.trim().replace(/^v/, '');
   const extracted = unprefixed && policy.versionPattern ? unprefixed.match(policy.versionPattern)?.[1] : unprefixed;

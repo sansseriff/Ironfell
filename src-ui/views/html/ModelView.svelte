@@ -1,9 +1,9 @@
 <script lang="ts">
+  // The Model view is the agent panel (plans/specs/native-agents.md); its spec is unused.
   import type { ViewSpec } from '../views';
   import AgentPanel from '../../agent/AgentPanel.svelte';
 
-  let _props: { spec: ViewSpec } = $props();
-  void _props;
+  let {}: { spec: ViewSpec } = $props();
 </script>
 
 <section class="html-view model-view">

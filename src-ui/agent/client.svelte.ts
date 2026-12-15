@@ -6,7 +6,7 @@
  * host started by `bun run agent:dev`.
  */
 import { isNativeHost } from '../runtime/native_host';
-import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type PermissionMode, type ProviderConfig, type ProviderId, type ProviderStatus, type RequestResponse, type SetupState, type ThreadSnapshot } from './protocol';
+import { AGENT_PROTOCOL, type AcpRegistryEntry, type ClientMessage, type HostMessage, type Item, type PermissionMode, type ProviderConfig, type ProviderDriver, type ProviderId, type ProviderStatus, type RequestResponse, type SetupState, type ThreadSnapshot } from './protocol';
 
 const DEV_HOST = 'http://127.0.0.1:4319';
 const LAST_THREAD = 'iron.agent.thread';
@@ -46,6 +46,10 @@ export class AgentClient {
   threads: ThreadSnapshot[] = $state([]);
   providers: ProviderStatus[] = $state([]);
   setup: SetupState = $state({ welcomeDone: true, authFlow: null, installJob: null });
+  /** The ACP Registry catalogue, once Settings → Agents has asked for it. */
+  acpRegistry: { version: string; agents: AcpRegistryEntry[] } | null = $state(null);
+  /** The registry install in progress or last finished, keyed by agent id. */
+  acpInstall: { agentId: string; status: 'running' | 'completed' | 'failed'; output: string; error?: string } | null = $state(null);
   helloReceived = $state(false);
   home = $state('');
   currentId = $state('');
@@ -149,6 +153,13 @@ export class AgentClient {
         this.helloReceived = true;
         this.home = message.home;
         if (!this.current) this.currentId = this.listed[0]?.thread.id ?? '';
+        return;
+      case 'acp_registry':
+        this.acpRegistry = { version: message.version, agents: message.agents };
+        this.settleAck(message.requestId);
+        return;
+      case 'acp_install':
+        this.acpInstall = { agentId: message.agentId, status: message.status, output: message.output, error: message.error };
         return;
       case 'providers':
         this.providers = message.providers;
@@ -272,6 +283,20 @@ export class AgentClient {
   }
   saveProvider(provider: ProviderId, config: ProviderConfig): Promise<void> {
     return this.postWithAck(requestId => ({ type: 'save_provider', provider, config, requestId }));
+  }
+  /** Another account on a CLI (its own config folder), or any other instance. */
+  createProvider(id: ProviderId, driver: ProviderDriver, config: ProviderConfig): Promise<void> {
+    return this.postWithAck(requestId => ({ type: 'create_provider', id, driver, config, requestId }));
+  }
+  deleteProvider(provider: ProviderId): Promise<void> {
+    return this.postWithAck(requestId => ({ type: 'delete_provider', provider, requestId }));
+  }
+  fetchAcpRegistry(refresh = false): Promise<void> {
+    return this.postWithAck(requestId => ({ type: 'fetch_acp_registry', refresh, requestId }), 40_000);
+  }
+  /** Downloads can be large: wait up to ten minutes. */
+  installAcpAgent(agentId: string): Promise<void> {
+    return this.postWithAck(requestId => ({ type: 'install_acp_registry_agent', agentId, requestId }), 600_000);
   }
   startLogin(provider: ProviderId, methodId: string) { this.post({ type: 'start_login', provider, methodId }); }
   submitLogin(provider: ProviderId, value: string) { this.post({ type: 'submit_login', provider, value }); }

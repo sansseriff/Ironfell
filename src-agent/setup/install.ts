@@ -4,7 +4,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { homedir } from 'node:os';
-import type { InstallJobState, ProviderId } from '../../src-ui/agent/protocol';
+import type { BuiltinDriver, InstallJobState, ProviderId } from '../../src-ui/agent/protocol';
 import { vendorInstallCommand } from './manifest';
 
 const MAX_OUTPUT_CHARS = 16_000;
@@ -65,7 +65,7 @@ export class InstallManager {
     return provider ? done : Promise.allSettled([...this.terminating]).then(() => {});
   }
 
-  start(provider: ProviderId, env: Record<string, string | undefined>): void {
+  start(provider: BuiltinDriver, env: Record<string, string | undefined>): void {
     if (this.running) throw new Error('Another installation is already running.');
     const command = this.commandOverride?.[provider] ?? vendorInstallCommand(provider);
     const runId = ++this.activeRunId;

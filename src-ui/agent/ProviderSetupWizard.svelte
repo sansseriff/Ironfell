@@ -52,7 +52,8 @@
 
   const provider = $derived<ProviderStatus | undefined>(agents.providers.find(p => p.id === providerId));
   const authFlow = $derived(agents.setup.authFlow?.provider === providerId ? agents.setup.authFlow : null);
-  const installJob = $derived(agents.setup.installJob?.provider === providerId ? agents.setup.installJob : null);
+  // An install is per CLI, so an extra account shows its driver's install.
+  const installJob = $derived(agents.setup.installJob && agents.setup.installJob.provider === (provider?.driver ?? providerId) ? agents.setup.installJob : null);
   const modelItems = $derived([
     { value: '', label: 'CLI default' },
     ...(provider?.models ?? []).map(m => ({ value: m.slug, label: m.name })),
@@ -141,8 +142,8 @@
   }
 
   const configDirHint = $derived(
-    providerId === 'claude' ? 'Optional CLAUDE_CONFIG_DIR (leave empty for default ~/.claude)'
-    : providerId === 'codex' ? 'Optional CODEX_HOME (leave empty for default ~/.codex)'
+    provider?.driver === 'claude' ? 'Optional CLAUDE_CONFIG_DIR (leave empty for default ~/.claude)'
+    : provider?.driver === 'codex' ? 'Optional CODEX_HOME (leave empty for default ~/.codex)'
     : 'Optional GEMINI_HOME (leave empty for default profile)',
   );
 </script>
@@ -162,7 +163,7 @@
       <h3>Choose an agent CLI</h3>
       <p class="sub">Iron connects to the CLI agents installed on this computer using your own logins and tools.</p>
       <RadioGroup.Root class="provider-grid" orientation="horizontal" aria-label="Agent provider" value={providerId} onValueChange={(v) => { if (v) providerId = v as ProviderId; }}>
-        {#each agents.providers as item (item.id)}
+        {#each agents.providers.filter(p => p.driver !== 'acp-registry') as item (item.id)}
           <RadioGroup.Item value={item.id} class="provider-option">
             <div class="option-head">
               <span class="option-name">{item.label}</span>

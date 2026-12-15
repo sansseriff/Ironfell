@@ -6,7 +6,11 @@
  * appends streamed text to an item the panel already has.
  */
 
-export type ProviderId = 'claude' | 'codex' | 'antigravity';
+export type BuiltinDriver = 'claude' | 'codex' | 'antigravity';
+export type ProviderDriver = BuiltinDriver | 'acp-registry';
+/** Provider instance identifier: built-ins use 'claude' | 'codex' | 'antigravity';
+ *  additional accounts and ACP Registry agents use slug IDs (e.g. 'claude-work', 'acp-gemini-cli'). */
+export type ProviderId = string;
 
 /** The provider's own permission modes, never emulated (§4). */
 export type PermissionMode = 'full-access' | 'auto-edit' | 'supervised';
@@ -93,19 +97,29 @@ export interface ProviderModel {
   name: string;
 }
 
+export type AcpRegistryDistributionKind = 'binary' | 'npx' | 'uvx';
+
 export interface ProviderConfig {
+  driver?: ProviderDriver;
   label?: string;
   binaryPath?: string;
+  args?: string[];
+  env?: Record<string, string>;
   configDir?: string;
   defaultModel?: string;
   enabled?: boolean;
+  registryAgentId?: string;
+  registryVersion?: string;
+  registryDistribution?: AcpRegistryDistributionKind;
 }
 
 export interface ProviderStatus {
   id: ProviderId;
+  driver: ProviderDriver;
+  builtin?: boolean;
   label: string;
   installed: boolean;
-  /** Whether Iron's chat runtime currently drives this provider (Antigravity lands in NA-6). */
+  /** Whether Iron's chat runtime currently drives this provider. */
   runtimeSupported?: boolean;
   version?: string;
   path?: string;
@@ -118,8 +132,27 @@ export interface ProviderStatus {
   };
   models?: ProviderModel[];
   installCommand?: string;
+  registryAgentId?: string;
   config?: ProviderConfig;
   error?: string;
+}
+
+export interface AcpRegistryDistributionSummary {
+  kind: AcpRegistryDistributionKind;
+  packageSpec?: string;
+  archive?: string;
+  sha256?: string;
+}
+
+export interface AcpRegistryEntry {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  website?: string;
+  repository?: string;
+  distributions: AcpRegistryDistributionSummary[];
+  installedInstanceId?: string;
 }
 
 export interface AuthFlowState {
@@ -164,6 +197,10 @@ export type ClientMessage =
   | { type: 'tool_result'; callId: string; ok: boolean; result?: unknown; error?: string }
   | { type: 'probe_providers'; provider?: ProviderId; requestId?: string }
   | { type: 'save_provider'; provider: ProviderId; config: ProviderConfig; requestId?: string }
+  | { type: 'create_provider'; id: ProviderId; driver: ProviderDriver; config: ProviderConfig; requestId?: string }
+  | { type: 'delete_provider'; provider: ProviderId; requestId?: string }
+  | { type: 'fetch_acp_registry'; refresh?: boolean; query?: string; requestId?: string }
+  | { type: 'install_acp_registry_agent'; agentId: string; instanceId?: string; label?: string; preference?: 'auto' | AcpRegistryDistributionKind; requestId?: string }
   | { type: 'start_login'; provider: ProviderId; methodId: string }
   | { type: 'submit_login'; provider: ProviderId; value: string }
   | { type: 'cancel_login'; provider: ProviderId }
@@ -176,6 +213,8 @@ export type ClientMessage =
 export type HostMessage =
   | { type: 'hello'; threads: ThreadSnapshot[]; providers: ProviderStatus[]; home: string; setup: SetupState }
   | { type: 'providers'; providers: ProviderStatus[]; requestId?: string }
+  | { type: 'acp_registry'; version: string; agents: AcpRegistryEntry[]; requestId?: string }
+  | { type: 'acp_install'; agentId: string; status: 'running' | 'completed' | 'failed'; output: string; instanceId?: ProviderId; error?: string }
   | { type: 'setup'; setup: SetupState }
   | { type: 'thread'; thread: ThreadInfo }
   | { type: 'turn'; threadId: string; turn: Turn }

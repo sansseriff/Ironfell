@@ -188,7 +188,7 @@ Each item deletes what it replaces. Budgets are net lines.
   Expected net negative.
 - **NA-6 ACP.** *Done 2026-12-15* (see "NA-6 evidence" below). `agy acp` (Antigravity) first, then the registry list, stdio relay for
   agents without HTTP MCP, `clientPolicy` port. Budget +1,200.
-- **NA-7 Registry installs and multiple instances** (two accounts on one driver).
+- **NA-7 Registry installs and multiple instances** (two accounts on one driver). *Done 2026-12-15* (see "NA-7 evidence" below).
 
 ## 6. Traps T3 learned (from `docs/internals/03_providers.md` and the adapters)
 
@@ -318,7 +318,7 @@ should run in Bun; a side plan, not scheduled).
 - Full JS suite (`bun test tests/`): 352 pass, 0 fail. `bun run check`: 0 errors. Default `smoke.txt`: 6 assertions passed, no page errors.
 - Packaged native app rebuilt cleanly on Tauri 2.13.1 (`bun run native:build`, `wry 0.58.2`, `tao 0.38.0`). Startup, `on_page_load` reload, `agent_host` IPC, and `editor-loaded` passed; full display-ticked self-test awaits an awake display (`CVDisplayLink unavailable (no active display)` while the Mac screen is asleep; the 9/9 NA-2 self-test passed immediately prior while the display was awake).
 
-**Next unmet check:** NA-7, ACP Registry installs (`npx`/`uvx`/binary + sha256) and multiple provider instances (plus live Codex inference turn for NA-3 once Codex usage resets).
+**Next unmet check:** see "Still open" at the end.
 
 ## NA-5 evidence (2026-12-15)
 
@@ -349,3 +349,54 @@ should run in Bun; a side plan, not scheduled).
 **Checks.**
 - `tests/agent-acp.test.ts` (6 pass, 37 assertions): `clientPolicy` workspace containment & symlink-escape blocking, `parseAcpVersion`, `runMcpStdioBridge` end-to-end (including U+2028/U+2029 & EOF `DELETE`), full Antigravity ACP flow (HTTP `/mcp` relay, tool merge & `exit_code`, numeric questions, `allow-session` fallback to `allow_once`, quota refusal, `session/cancel` without `id`), generic ACP agent spawning `iron-agent-host --mcp-stdio-bridge` end-to-end, and real installed `agy acp` (v1.5.30) zero-quota `initialize` handshake.
 - All 5 agent suites (`25 pass, 0 fail`), `bun run check` (`0 errors`), `bun run agent:build`, and `smoke.txt` (`6/6 assertions, no page errors`).
+
+## NA-7 evidence (2026-12-15)
+
+**Built.**
+- A provider is now an **instance** `{id, driver, config}` (`src-agent/setup/store.ts`). The
+  three CLIs are always there; extra instances carry their driver: another account on
+  Claude Code, Codex or Antigravity with its own config folder (`CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME`, `GEMINI_HOME`), or an `acp-registry` agent. The host routes sessions,
+  sign-in, install and the `iron` tool gate by driver, never by instance name; sign-in
+  and install of an extra account use its CLI's flow. Instance ids are lowercase slugs;
+  built-ins cannot be removed; a chat must name an instance that exists.
+- `src-agent/setup/registry.ts` (ported from T3's `AcpRegistrySupport.ts`, MIT): the ACP
+  Registry catalogue (2 MiB cap, 5-minute cache, disk fallback) and installer. Binaries
+  are downloaded, SHA-256-checked, listed before extraction (no absolute or `..`
+  entries) and installed under `<dataDir>/acp-agents/<id>/<version>/<target>/`;
+  `npx`/`uvx` distributions must pin an exact version. The registry's `args` and `env`
+  are kept with the instance and reach the agent; agents without HTTP MCP get Iron's
+  tools through the stdio bridge (NA-6).
+- Settings → Agents: **Add account** on each CLI's card (name + config folder),
+  **Remove** on extra instances, and **More agents**: browse and search the ACP Registry
+  and install with live progress. The wizard lists CLI instances; registry agents sign in
+  through the agent itself.
+
+**Checks.**
+- `tests/agent-registry.test.ts` (7 pass, no network): a loopback registry; the parser
+  drops floating versions and unsafe ids; a tampered checksum is refused and adds
+  nothing; the verified mock ACP agent installs byte-identical, is marked installed in the
+  catalogue, and completes a chat turn that calls Iron's tools through the stdio bridge
+  with the registry's env; a second Claude account runs with its own `CLAUDE_CONFIG_DIR`
+  (a fake `claude` reports it) while the built-in does not; removal and id validation.
+- The mock ACP agent moved to `tests/fixtures/mock-acp.ts`, shared with `agent-acp.test.ts`.
+- Full suite 299 pass (3 live skip), `bun run check` 0 errors, `agent:build`.
+- Chrome: Settings → Agents loaded the real ACP Registry (46 agents) and the Add-account
+  form, no page errors (`na7-agents.png`, `na7-registry.png`).
+
+## Still open (2026-12-15)
+
+All seven items are built. Not yet verified or decided:
+1. **Live Codex turn** (NA-3): blocked on Codex usage; the harness and a zero-quota
+   handshake pass.
+2. **Packaged native self-test after NA-4–NA-7** on Tauri 2.13.1: last full run (9/9) was
+   before NA-4; the later attempt needed an awake display.
+3. **Background documents on native:** `runInDocument` is stubbed in native builds
+   (`document_agent_native.ts`). `iron_run({document})` works in the browser only; the
+   native engine needs a second, detached document.
+4. **Lesson tab in the packaged demo layout** sometimes comes in front of the Model view
+   mid-turn; cause not found.
+5. **Antigravity full access:** `agy` rejects its own full-access modes, and T3 answers
+   permissions itself, which §4 forbids. Decide what full access means there (TR-AG-11).
+6. **A real registry install** of a third-party agent (for example Gemini CLI) has not been
+   run; the installer is verified against the loopback fixture only.

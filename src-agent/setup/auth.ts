@@ -10,7 +10,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, watch, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AuthFlowState, ProviderId } from '../../src-ui/agent/protocol';
+import type { AuthFlowState, BuiltinDriver, ProviderId } from '../../src-ui/agent/protocol';
 import { CodexAppServerClient } from '../codex';
 
 const CLAUDE_HOSTS = /(?:^|\.)(?:claude\.ai|claude\.com|anthropic\.com)$/i;
@@ -98,14 +98,16 @@ export class AuthManager {
     methodId: string,
     executable: string,
     env: Record<string, string | undefined>,
+    /** The CLI behind this instance (an extra account shares its driver's flow). */
+    driver: BuiltinDriver = provider as BuiltinDriver,
   ): Promise<void> {
     this.cancel();
-    if (provider === 'claude') {
-      await this.startClaude(methodId, executable, env);
+    if (driver === 'claude') {
+      await this.startClaude(methodId, executable, env, provider);
       return;
     }
-    if (provider === 'codex') {
-      await this.startCodex(methodId, executable, env);
+    if (driver === 'codex') {
+      await this.startCodex(methodId, executable, env, provider);
       return;
     }
     // Antigravity (`agy`): guide CLI sign-in until ACP runtime lands.
@@ -117,15 +119,15 @@ export class AuthManager {
     });
   }
 
-  async logout(provider: ProviderId, executable: string, env: Record<string, string | undefined>): Promise<void> {
+  async logout(provider: ProviderId, executable: string, env: Record<string, string | undefined>, driver: BuiltinDriver = provider as BuiltinDriver): Promise<void> {
     this.cancel(provider);
-    if (provider === 'claude') {
+    if (driver === 'claude') {
       const child = Bun.spawn([executable, 'auth', 'logout'], { stdout: 'ignore', stderr: 'ignore', env: env as Record<string, string> });
       await child.exited;
       await this.onChanged(provider);
       return;
     }
-    if (provider === 'codex') {
+    if (driver === 'codex') {
       const client = new CodexAppServerClient(executable, ['app-server', '--listen', 'stdio://'], homedir(), env);
       try {
         await client.request('initialize', { clientInfo: { name: 'iron-auth', title: 'Iron', version: '0.1.0' }, capabilities: { experimentalApi: true } }, 10_000);
@@ -138,11 +140,11 @@ export class AuthManager {
     }
   }
 
-  private async startClaude(methodId: string, executable: string, baseEnv: Record<string, string | undefined>) {
+  private async startClaude(methodId: string, executable: string, baseEnv: Record<string, string | undefined>, provider: ProviderId = 'claude') {
     const allowedMethods = new Set(['claudeai', 'console', 'sso']);
     const flag = allowedMethods.has(methodId) ? `--${methodId}` : '--claudeai';
     const flowId = ++this.activeId;
-    this.emit({ provider: 'claude', methodId, status: 'starting', message: 'Starting Claude Code sign-in…' });
+    this.emit({ provider, methodId, status: 'starting', message: 'Starting Claude Code sign-in…' });
 
     const dir = await mkdtemp(join(tmpdir(), 'iron-claude-login-'));
     const capturedPath = join(dir, 'url');
@@ -175,7 +177,7 @@ export class AuthManager {
       child.stdin.on('error', () => { /* ignore EPIPE if child exits during code submit */ });
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
-      this.emit({ provider: 'claude', methodId, status: 'failed', error: `Could not start Claude Code: ${error instanceof Error ? error.message : String(error)}` });
+      this.emit({ provider, methodId, status: 'failed', error: `Could not start Claude Code: ${error instanceof Error ? error.message : String(error)}` });
       return;
     }
 
@@ -211,12 +213,12 @@ export class AuthManager {
       cleanup();
       terminateChild();
       if (this.active === flow) this.active = null;
-      this.emit({ provider: 'claude', methodId, status: 'failed', error: 'Claude Code sign-in timed out. Try again.' });
+      this.emit({ provider, methodId, status: 'failed', error: 'Claude Code sign-in timed out. Try again.' });
     }, LOGIN_WAIT_TIMEOUT_MS);
 
     const flow: ActiveFlow = {
       id: flowId,
-      provider: 'claude',
+      provider,
       async submit(value) {
         const code = value.trim();
         if (!code || code.length > 4096 || /\s/.test(code)) throw new Error('Paste the one-time code from claude.ai.');
@@ -235,7 +237,7 @@ export class AuthManager {
       if (urlFound || cancelled || settled || this.activeId !== flowId) return;
       urlFound = true;
       this.emit({
-        provider: 'claude',
+        provider,
         methodId,
         status: 'waiting',
         url,
@@ -278,7 +280,7 @@ export class AuthManager {
       cleanup();
       if (this.active === flow) this.active = null;
       if (cancelled || this.activeId !== flowId) return;
-      this.emit({ provider: 'claude', methodId, status: 'failed', error: `Could not start Claude Code: ${error.message}` });
+      this.emit({ provider, methodId, status: 'failed', error: `Could not start Claude Code: ${error.message}` });
     });
 
     child.once('exit', (code) => {
@@ -289,25 +291,25 @@ export class AuthManager {
       if (cancelled || this.activeId !== flowId) return;
       void (async () => {
         try {
-          this.emit({ provider: 'claude', methodId, status: 'verifying', message: 'Verifying Claude Code sign-in…' });
-          await this.onChanged('claude');
+          this.emit({ provider, methodId, status: 'verifying', message: 'Verifying Claude Code sign-in…' });
+          await this.onChanged(provider);
           if (cancelled || this.activeId !== flowId) return;
           if (code === 0) {
-            this.emit({ provider: 'claude', methodId, status: 'completed', message: 'Signed in to Claude Code.' });
+            this.emit({ provider, methodId, status: 'completed', message: 'Signed in to Claude Code.' });
           } else {
-            this.emit({ provider: 'claude', methodId, status: 'failed', error: 'Claude Code sign-in did not complete. Try again.' });
+            this.emit({ provider, methodId, status: 'failed', error: 'Claude Code sign-in did not complete. Try again.' });
           }
         } catch (error) {
           if (cancelled || this.activeId !== flowId) return;
-          this.emit({ provider: 'claude', methodId, status: 'failed', error: error instanceof Error ? error.message : String(error) });
+          this.emit({ provider, methodId, status: 'failed', error: error instanceof Error ? error.message : String(error) });
         }
       })();
     });
   }
 
-  private async startCodex(methodId: string, executable: string, env: Record<string, string | undefined>) {
+  private async startCodex(methodId: string, executable: string, env: Record<string, string | undefined>, provider: ProviderId = 'codex') {
     const flowId = ++this.activeId;
-    this.emit({ provider: 'codex', methodId, status: 'starting', message: 'Starting Codex sign-in…' });
+    this.emit({ provider, methodId, status: 'starting', message: 'Starting Codex sign-in…' });
     const client = new CodexAppServerClient(executable, ['app-server', '--listen', 'stdio://'], homedir(), env);
     let cancelled = false;
     let pendingLoginId: string | null = null;
@@ -331,7 +333,7 @@ export class AuthManager {
 
     const flow: ActiveFlow = {
       id: flowId,
-      provider: 'codex',
+      provider,
       async submit(value) {
         const key = value.trim();
         if (!key) throw new Error('Enter an OpenAI API key.');
@@ -383,7 +385,7 @@ export class AuthManager {
         });
         keyPromise.catch(() => {});
         this.emit({
-          provider: 'codex',
+          provider,
           methodId,
           status: 'waiting',
           acceptsApiKey: true,
@@ -391,7 +393,7 @@ export class AuthManager {
         });
         const apiKey = await keyPromise;
         if (cancelled || this.activeId !== flowId) return;
-        this.emit({ provider: 'codex', methodId, status: 'verifying', message: 'Verifying API key…' });
+        this.emit({ provider, methodId, status: 'verifying', message: 'Verifying API key…' });
         await client.request('account/login/start', { type: 'apiKey', apiKey }, 20_000);
       } else {
         const loginType = methodId === 'chatgptDeviceCode' ? 'chatgptDeviceCode' : 'chatgpt';
@@ -411,7 +413,7 @@ export class AuthManager {
         const url = typeof rawUrl === 'string' ? validSignInUrl(rawUrl) : undefined;
         if (!url) throw new Error('Codex returned an invalid sign-in link.');
         this.emit({
-          provider: 'codex',
+          provider,
           methodId,
           status: 'waiting',
           url,
@@ -431,12 +433,12 @@ export class AuthManager {
         }
       }
 
-      this.emit({ provider: 'codex', methodId, status: 'verifying', message: 'Confirming Codex account…' });
+      this.emit({ provider, methodId, status: 'verifying', message: 'Confirming Codex account…' });
       const read = await client.request('account/read', { refreshToken: false }, 10_000);
       if (!read?.account) throw new Error('Codex did not report a signed-in account.');
-      await this.onChanged('codex');
+      await this.onChanged(provider);
       if (!cancelled && this.activeId === flowId) {
-        this.emit({ provider: 'codex', methodId, status: 'completed', message: 'Signed in to Codex.' });
+        this.emit({ provider, methodId, status: 'completed', message: 'Signed in to Codex.' });
       }
     } catch (error) {
       if (!cancelled && this.activeId === flowId) {
@@ -444,7 +446,7 @@ export class AuthManager {
         const friendly = DEVICE_CODE_DISABLED.test(msg)
           ? 'ChatGPT refused device-code sign-in. Enable it in ChatGPT security settings or use ChatGPT browser sign-in / API key.'
           : msg;
-        this.emit({ provider: 'codex', methodId, status: 'failed', error: friendly });
+        this.emit({ provider, methodId, status: 'failed', error: friendly });
       }
     } finally {
       rejectWaits(new Error('Sign-in ended.'));

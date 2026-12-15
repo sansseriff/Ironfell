@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ServerWebSocket } from 'bun';
-import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type ProviderId, type ProviderStatus, type Question, type RequestResponse, type SetupState, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
+import { AGENT_PROTOCOL, type BuiltinDriver, type ClientMessage, type HostMessage, type Item, type ProviderId, type ProviderStatus, type Question, type RequestResponse, type SetupState, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
 import { acpSession } from './acp/driver';
 import { claudeSession, type ProviderSession } from './claude';
 import { codexSession } from './codex';
@@ -20,9 +20,10 @@ import { McpRegistry } from './mcp/registry';
 import { createMcpHandler } from './mcp/server';
 import { AuthManager } from './setup/auth';
 import { InstallManager } from './setup/install';
-import { PROVIDER_DEFINITIONS, PROVIDER_ORDER, vendorInstallCommand } from './setup/manifest';
+import { isBuiltinDriver, PROVIDER_DEFINITIONS, vendorInstallCommand } from './setup/manifest';
 import { probeAllProviders, probeProvider, providerEnv } from './setup/probe';
-import { SetupStore } from './setup/store';
+import { AcpRegistryClient, summarizeRegistryEntry } from './setup/registry';
+import { SetupStore, type ProviderInstance } from './setup/store';
 
 interface Thread extends ThreadSnapshot {
   session?: ProviderSession;
@@ -76,6 +77,8 @@ export interface HostOptions {
   allowPairing?: boolean;
   /** Disable `iron` MCP server attachment (default: enabled). */
   disableMcp?: boolean;
+  /** ACP Registry source (tests point it at a loopback fixture). */
+  acpRegistry?: { url?: string; allowLoopbackHttp?: boolean };
 }
 
 const MAX_ITEMS = 2000;
@@ -130,13 +133,20 @@ export async function startHost(options: HostOptions) {
   const setupStore = new SetupStore(options.dataDir);
   await setupStore.load();
 
-  const initialProvider = (id: ProviderId): ProviderStatus => {
-    const def = PROVIDER_DEFINITIONS[id];
-    const seed = id === 'claude' ? options.claude : id === 'codex' ? options.codex : options.antigravity;
-    const cfg = setupStore.providerConfig(id);
+  const seedFor = (driver: BuiltinDriver) => driver === 'claude' ? options.claude : driver === 'codex' ? options.codex : options.antigravity;
+  /** Before the first probe: what is known without running anything. */
+  const initialProvider = ({ id, driver, config: cfg }: ProviderInstance): ProviderStatus => {
+    if (driver === 'acp-registry') {
+      const label = cfg.label || cfg.registryAgentId || id;
+      return { id, driver, label, installed: !!cfg.binaryPath, runtimeSupported: true, version: cfg.registryVersion, path: cfg.binaryPath, registryAgentId: cfg.registryAgentId, auth: { status: 'unknown', methods: [] }, models: [], config: cfg };
+    }
+    const def = PROVIDER_DEFINITIONS[driver];
+    const seed = seedFor(driver);
     const exe = cfg.binaryPath || seed?.executable || null;
     return {
       id,
+      driver,
+      builtin: id === driver,
       label: cfg.label || def.label,
       installed: !!exe,
       runtimeSupported: def.runtimeSupported,
@@ -144,13 +154,30 @@ export async function startHost(options: HostOptions) {
       path: exe ?? undefined,
       auth: { status: exe ? 'unknown' : 'signed-out', methods: def.authMethods },
       models: def.models,
-      installCommand: vendorInstallCommand(id),
+      installCommand: vendorInstallCommand(driver),
       config: cfg,
       error: exe ? undefined : `${def.label} (${def.binary}) was not found on this computer.`,
     };
   };
-  let providerList: ProviderStatus[] = PROVIDER_ORDER.map(initialProvider);
-  const probeSeq: Record<ProviderId, number> = { claude: 0, codex: 0, antigravity: 0 };
+  let providerList: ProviderStatus[] = setupStore.instances().map(initialProvider);
+  const probeSeq = new Map<ProviderId, number>();
+  const nextSeq = (id: ProviderId) => { const n = (probeSeq.get(id) ?? 0) + 1; probeSeq.set(id, n); return n; };
+  const acpRegistry = new AcpRegistryClient({ dataDir: options.dataDir, registryUrl: options.acpRegistry?.url, allowLoopbackHttp: options.acpRegistry?.allowLoopbackHttp });
+
+  /** The instance behind an id, or an error naming it. */
+  const instanceOf = (id: ProviderId): ProviderInstance => {
+    const found = setupStore.instance(id);
+    if (!found) throw new Error(`No agent named ${id} is set up.`);
+    return found;
+  };
+  /** The first-party CLI behind an instance, for sign-in and install (registry agents have none). */
+  const cliOf = (id: ProviderId): BuiltinDriver => {
+    const { driver } = instanceOf(id);
+    if (!isBuiltinDriver(driver)) throw new Error('This agent signs in and updates through the ACP Registry, not Iron.');
+    return driver;
+  };
+  const labelOf = (id: ProviderId) => providerList.find(p => p.id === id)?.label ?? id;
+  const driverOfThread = (t: Thread) => setupStore.instance(t.thread.provider)?.driver;
 
   const broadcast = (message: HostMessage) => {
     const text = JSON.stringify(message);
@@ -169,19 +196,25 @@ export async function startHost(options: HostOptions) {
   const broadcastSetup = () => broadcast({ type: 'setup', setup: setupState() });
 
   async function refreshProviders(target?: ProviderId, requestId?: string): Promise<ProviderStatus[]> {
+    const instances = setupStore.instances();
     if (target) {
-      const seq = ++probeSeq[target];
-      const updated = await probeProvider(target, baseEnv, setupStore.providerConfig(target));
-      if (probeSeq[target] === seq) {
-        providerList = providerList.map(p => (p.id === target ? updated : p));
+      const instance = instances.find(entry => entry.id === target);
+      if (instance) {
+        const seq = nextSeq(target);
+        const updated = await probeProvider(instance, baseEnv);
+        if (probeSeq.get(target) === seq && setupStore.instance(target)) {
+          const known = providerList.some(p => p.id === target);
+          providerList = known ? providerList.map(p => (p.id === target ? updated : p)) : [...providerList, updated];
+        }
       }
+      // A removed instance leaves the list.
+      providerList = providerList.filter(p => setupStore.instance(p.id));
     } else {
-      const seqs = Object.fromEntries(PROVIDER_ORDER.map(id => [id, ++probeSeq[id]])) as Record<ProviderId, number>;
-      const results = await probeAllProviders(baseEnv, setupStore.current.providers);
-      providerList = providerList.map((prev, idx) => {
-        const next = results[idx]!;
-        return probeSeq[next.id] === seqs[next.id] ? next : prev;
-      });
+      const seqs = new Map(instances.map(entry => [entry.id, nextSeq(entry.id)]));
+      const results = await probeAllProviders(baseEnv, instances);
+      const fresh = results.filter(next => probeSeq.get(next.id) === seqs.get(next.id));
+      const order = setupStore.instances().map(entry => entry.id);
+      providerList = order.flatMap(id => fresh.find(p => p.id === id) ?? providerList.find(p => p.id === id) ?? []);
     }
     broadcast({ type: 'providers', providers: providerList, ...(requestId ? { requestId } : {}) });
     return providerList;
@@ -201,13 +234,17 @@ export async function startHost(options: HostOptions) {
   );
   const providers = (): ProviderStatus[] => providerList;
 
-  function resolveExecAndEnv(id: ProviderId): { executable: string | null; env: Record<string, string | undefined> } {
+  function resolveExecAndEnv(id: ProviderId): { executable: string | null; env: Record<string, string | undefined>; instance: ProviderInstance } {
+    const instance = instanceOf(id);
     const status = providerList.find(p => p.id === id);
-    const cfg = setupStore.providerConfig(id);
-    const seed = id === 'claude' ? options.claude : id === 'codex' ? options.codex : options.antigravity;
-    const env = providerEnv(id, seed?.env ?? baseEnv, cfg);
-    const executable = status?.path ?? seed?.executable ?? null;
-    return { executable, env };
+    if (instance.driver === 'acp-registry') {
+      return { executable: instance.config.binaryPath ?? null, env: providerEnv('acp-registry', baseEnv, instance.config), instance };
+    }
+    const seed = seedFor(instance.driver);
+    const env = providerEnv(instance.driver, seed?.env ?? baseEnv, instance.config);
+    // An extra account shares its driver's CLI unless it names its own.
+    const executable = instance.config.binaryPath || status?.path || seed?.executable || null;
+    return { executable, env, instance };
   }
 
   function snapshotJson(thread: Thread): string {
@@ -394,7 +431,7 @@ export async function startHost(options: HostOptions) {
     // Outside full-access, gate document-mutating / script-executing MCP tools for non-Claude providers
     // (Claude gates them natively through canUseTool by excluding them from allowedTools).
     if (
-      thread.thread.provider !== 'claude'
+      driverOfThread(thread) !== 'claude'
       && thread.thread.mode !== 'full-access'
       && !thread.ironToolAllowed
       && (tool === 'iron_run' || tool === 'iron_undo')
@@ -496,9 +533,9 @@ export async function startHost(options: HostOptions) {
 
   function session(thread: Thread): ProviderSession {
     if (thread.session) return thread.session;
-    const { executable, env } = resolveExecAndEnv(thread.thread.provider);
+    const { executable, env, instance } = resolveExecAndEnv(thread.thread.provider);
     if (!executable) {
-      throw new Error(`${PROVIDER_DEFINITIONS[thread.thread.provider].label} is not installed.`);
+      throw new Error(`${labelOf(thread.thread.provider)} is not installed.`);
     }
 
     let created: ProviderSession | null = null;
@@ -532,14 +569,23 @@ export async function startHost(options: HostOptions) {
     const mcp = options.disableMcp ? undefined : mcpRegistry.issue({ threadId: thread.thread.id, provider: thread.thread.provider });
     thread.mcpSessionId = mcp?.sessionId;
     try {
-      created = thread.thread.provider === 'codex'
+      created = instance.driver === 'acp-registry'
+        ? acpSession(thread.thread, sink, {
+            executable,
+            args: instance.config.args ?? [],
+            env,
+            instructions: instructions({ hasIronMcp: !!mcp }),
+            mcp,
+            flavor: 'generic',
+          })
+        : instance.driver === 'codex'
         ? codexSession(thread.thread, sink, {
             executable,
             env,
             instructions: instructions({ hasIronMcp: !!mcp }),
             mcp,
           })
-        : thread.thread.provider === 'antigravity'
+        : instance.driver === 'antigravity'
           ? acpSession(thread.thread, sink, {
               executable,
               args: ['acp'],
@@ -608,9 +654,10 @@ export async function startHost(options: HostOptions) {
       return;
     }
     if (message.type === 'start_login') {
+      const driver = cliOf(message.provider);
       const { executable, env } = resolveExecAndEnv(message.provider);
-      if (!executable) throw new Error(`${PROVIDER_DEFINITIONS[message.provider].label} is not installed yet.`);
-      void authManager.start(message.provider, message.methodId, executable, env).catch(err => sendError(socket, err));
+      if (!executable) throw new Error(`${labelOf(message.provider)} is not installed yet.`);
+      void authManager.start(message.provider, message.methodId, executable, env, driver).catch(err => sendError(socket, err));
       return;
     }
     if (message.type === 'submit_login') {
@@ -622,18 +669,82 @@ export async function startHost(options: HostOptions) {
       return;
     }
     if (message.type === 'logout_provider') {
+      const driver = cliOf(message.provider);
       const { executable, env } = resolveExecAndEnv(message.provider);
-      if (!executable) throw new Error(`${PROVIDER_DEFINITIONS[message.provider].label} is not installed.`);
-      void authManager.logout(message.provider, executable, env).catch(err => sendError(socket, err));
+      if (!executable) throw new Error(`${labelOf(message.provider)} is not installed.`);
+      void authManager.logout(message.provider, executable, env, driver).catch(err => sendError(socket, err));
       return;
     }
     if (message.type === 'install_provider') {
-      const { env } = resolveExecAndEnv(message.provider);
-      installManager.start(message.provider, env);
+      // Installing a CLI installs it for every account that uses it.
+      const driver = cliOf(message.provider);
+      installManager.start(driver, resolveExecAndEnv(driver).env);
       return;
     }
     if (message.type === 'cancel_install') {
-      installManager.cancel(message.provider);
+      installManager.cancel(isBuiltinDriver(message.provider) ? message.provider : setupStore.instance(message.provider)?.driver);
+      return;
+    }
+    if (message.type === 'create_provider') {
+      void (async () => {
+        await setupStore.createProvider(message.id, message.driver, message.config);
+        await refreshProviders(message.id, message.requestId);
+      })().catch(err => sendError(socket, err, message.requestId));
+      return;
+    }
+    if (message.type === 'delete_provider') {
+      if ([...threads.values()].some(t => t.thread.provider === message.provider && t.turns.some(turn => turn.status === 'running'))) {
+        throw new Error('A chat is still running on this agent. Stop it first.');
+      }
+      void (async () => {
+        for (const t of threads.values()) if (t.thread.provider === message.provider) closeSession(t);
+        await setupStore.deleteProvider(message.provider);
+        await refreshProviders(message.provider, message.requestId);
+      })().catch(err => sendError(socket, err, message.requestId));
+      return;
+    }
+    if (message.type === 'fetch_acp_registry') {
+      void (async () => {
+        const index = await acpRegistry.fetchIndex(message.refresh);
+        const installed = new Map(setupStore.instances().filter(e => e.config.registryAgentId).map(e => [e.config.registryAgentId!, e.id]));
+        const query = message.query?.trim().toLowerCase();
+        const agents = index.agents
+          .filter(agent => !query || `${agent.id} ${agent.name} ${agent.description}`.toLowerCase().includes(query))
+          .map(agent => ({ ...summarizeRegistryEntry(agent), ...(installed.has(agent.id) ? { installedInstanceId: installed.get(agent.id) } : {}) }));
+        const reply: HostMessage = { type: 'acp_registry', version: index.version, agents, ...(message.requestId ? { requestId: message.requestId } : {}) };
+        socket.send(JSON.stringify(reply));
+      })().catch(err => sendError(socket, err, message.requestId));
+      return;
+    }
+    if (message.type === 'install_acp_registry_agent') {
+      void (async () => {
+        const existing = setupStore.instances().find(e => e.config.registryAgentId === message.agentId);
+        const id = message.instanceId ?? existing?.id ?? `acp-${message.agentId.replace(/[^a-z0-9-]+/g, '-')}`.slice(0, 63);
+        let output = '';
+        const progress = (line: string) => {
+          output += `${line}\n`;
+          broadcast({ type: 'acp_install', agentId: message.agentId, status: 'running', output });
+        };
+        try {
+          const installed = await acpRegistry.installAgent(message.agentId, baseEnv, { preference: message.preference, onProgress: progress });
+          const config = {
+            label: message.label?.trim() || existing?.config.label || installed.name,
+            binaryPath: installed.binaryPath,
+            args: installed.args,
+            env: installed.env,
+            registryAgentId: installed.agentId,
+            registryVersion: installed.version,
+            registryDistribution: installed.distribution,
+          };
+          if (setupStore.instance(id)) await setupStore.saveProvider(id, config);
+          else await setupStore.createProvider(id, 'acp-registry', config);
+          broadcast({ type: 'acp_install', agentId: message.agentId, status: 'completed', output, instanceId: id });
+          await refreshProviders(id, message.requestId);
+        } catch (error) {
+          broadcast({ type: 'acp_install', agentId: message.agentId, status: 'failed', output, error: error instanceof Error ? error.message : String(error) });
+          throw error;
+        }
+      })().catch(err => sendError(socket, err, message.requestId));
       return;
     }
     if (message.type === 'dismiss_welcome') {
@@ -645,6 +756,7 @@ export async function startHost(options: HostOptions) {
     if (message.type === 'create') {
       const { id, provider, cwd, mode, model, documentId } = message.thread;
       if (!SAFE_THREAD_ID.test(id)) throw new Error('Invalid thread id.');
+      instanceOf(provider);
       if (threads.has(id)) throw new Error('That thread already exists.');
       const now = Date.now();
       const boundDoc = documentId?.trim() || socketDocs.get(socket);

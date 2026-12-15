@@ -4,13 +4,15 @@
  * Never starts a chat session or consumes inference quota.
  * Ported in part from T3 Code's `localBinaryProbe.ts` (MIT License).
  */
-import { open, realpath } from 'node:fs/promises';
+import { access, open, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, resolve } from 'node:path';
-import type { ProviderConfig, ProviderId, ProviderModel, ProviderStatus } from '../../src-ui/agent/protocol';
+import type { BuiltinDriver, ProviderConfig, ProviderModel, ProviderStatus } from '../../src-ui/agent/protocol';
 import { CodexAppServerClient } from '../codex';
 import { resolveAgy, resolveClaude, resolveCodex } from '../resolve';
-import { checkCompatibility, PROVIDER_DEFINITIONS, PROVIDER_ORDER, vendorInstallCommand, vendorInstallDirectories } from './manifest';
+import { checkCompatibility, PROVIDER_DEFINITIONS, vendorInstallCommand, vendorInstallDirectories } from './manifest';
+import type { ProviderInstance } from './store';
 
 const PROBE_TIMEOUT_MS = 6_000;
 
@@ -35,7 +37,7 @@ export async function isLauncherShim(executablePath: string): Promise<boolean> {
 
 /** Build the effective env for a provider, augmenting PATH with vendor install dirs and configDir. */
 export function providerEnv(
-  provider: ProviderId,
+  driver: ProviderInstance['driver'],
   baseEnv: Record<string, string | undefined>,
   config?: ProviderConfig,
 ): Record<string, string | undefined> {
@@ -44,16 +46,18 @@ export function providerEnv(
   const existing = (env.PATH ?? '').split(delimiter).filter(Boolean);
   const missing = dirs.filter(d => !existing.includes(d));
   if (missing.length) env.PATH = [...existing, ...missing].join(delimiter);
-  if (config?.configDir?.trim()) {
+  if (driver !== 'acp-registry' && config?.configDir?.trim()) {
     const expanded = config.configDir.trim().replace(/^~(?=\/|$)/, homedir());
-    env[PROVIDER_DEFINITIONS[provider].configDirEnv] = resolve(expanded);
+    env[PROVIDER_DEFINITIONS[driver].configDirEnv] = resolve(expanded);
   }
+  // A registry agent's own variables (from its registry entry or the person).
+  if (config?.env) Object.assign(env, config.env);
   return env;
 }
 
 /** Resolve the executable path for a provider given optional config override and env. */
 export async function resolveProviderBinary(
-  provider: ProviderId,
+  provider: BuiltinDriver,
   env: Record<string, string | undefined>,
   config?: ProviderConfig,
 ): Promise<string | null> {
@@ -150,12 +154,44 @@ async function probeCodexPassive(executable: string, env: Record<string, string 
   }
 }
 
+async function executableFile(path: string): Promise<boolean> {
+  try {
+    await access(path, constants.X_OK);
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** An ACP Registry agent: installed when its recorded command still runs. No session, no sign-in probe. */
+async function probeRegistryInstance(instance: ProviderInstance): Promise<ProviderStatus> {
+  const { id, config } = instance;
+  const label = config.label || config.registryAgentId || id;
+  const path = config.binaryPath;
+  const installed = !!path && await executableFile(path);
+  return {
+    id,
+    driver: 'acp-registry',
+    label,
+    installed,
+    runtimeSupported: true,
+    version: config.registryVersion,
+    path,
+    registryAgentId: config.registryAgentId,
+    auth: { status: 'unknown', detail: 'Signs in through the agent itself', methods: [] },
+    models: [],
+    config,
+    error: installed ? undefined : `${label} is not installed any more. Install it again from the ACP Registry.`,
+  };
+}
+
 export async function probeProvider(
-  provider: ProviderId,
+  instance: ProviderInstance,
   baseEnv: Record<string, string | undefined>,
-  config?: ProviderConfig,
   options: { skipAuthProbe?: boolean } = {},
 ): Promise<ProviderStatus> {
+  if (instance.driver === 'acp-registry') return probeRegistryInstance(instance);
+  const { id: instanceId, driver: provider, config } = instance;
   const def = PROVIDER_DEFINITIONS[provider];
   const env = providerEnv(provider, baseEnv, config);
   const path = await resolveProviderBinary(provider, env, config);
@@ -163,7 +199,9 @@ export async function probeProvider(
 
   if (!path) {
     return {
-      id: provider,
+      id: instanceId,
+      driver: provider,
+      builtin: instanceId === provider,
       label: config?.label || def.label,
       installed: false,
       runtimeSupported: def.runtimeSupported,
@@ -193,7 +231,9 @@ export async function probeProvider(
   }
 
   return {
-    id: provider,
+    id: instanceId,
+    driver: provider,
+    builtin: instanceId === provider,
     label: config?.label || def.label,
     installed: true,
     runtimeSupported: def.runtimeSupported,
@@ -211,8 +251,8 @@ export async function probeProvider(
 
 export async function probeAllProviders(
   baseEnv: Record<string, string | undefined>,
-  configs: Partial<Record<ProviderId, ProviderConfig>>,
+  instances: ProviderInstance[],
   options: { skipAuthProbe?: boolean } = {},
 ): Promise<ProviderStatus[]> {
-  return Promise.all(PROVIDER_ORDER.map(id => probeProvider(id, baseEnv, configs[id], options)));
+  return Promise.all(instances.map(instance => probeProvider(instance, baseEnv, options)));
 }

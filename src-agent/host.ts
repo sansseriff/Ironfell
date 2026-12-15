@@ -92,6 +92,7 @@ export async function startHost(options: HostOptions) {
   const relays = new Map<string, PendingRelay>();
   const mcpQuestions = new Map<string, PendingMcpQuestion>();
   const mcpApprovals = new Map<string, PendingMcpApproval>();
+  const pendingDeletes = new Set<Promise<void>>();
   let stopped = false;
   const threadDir = join(options.dataDir, 'threads');
   await mkdir(threadDir, { recursive: true });
@@ -236,24 +237,26 @@ export async function startHost(options: HostOptions) {
     });
   }
 
-  function flushSync(thread: Thread) {
+  function flushSync(thread: Thread, force = false): boolean {
     clearTimeout(thread.saving);
     thread.saving = undefined;
-    const needsFlush = !!thread.dirty || (thread.inFlightWrites ?? 0) > 0;
+    const needsFlush = force || !!thread.dirty || (thread.inFlightWrites ?? 0) > 0;
     // Invalidate any in-flight async write so it cannot overwrite the newer sync snapshot.
     thread.saveGen = (thread.saveGen ?? 0) + 1;
-    if (!needsFlush) return;
+    if (!needsFlush) return false;
     thread.dirty = false;
     const id = thread.thread.id;
-    if (threads.get(id) !== thread) return;
+    if (threads.get(id) !== thread) return false;
     const target = join(threadDir, `${id}.json`);
     const tmp = join(threadDir, `${id}.${randomUUID()}.tmp`);
     try {
       writeFileSync(tmp, snapshotJson(thread), 'utf8');
       renameSync(tmp, target);
+      return true;
     } catch (error) {
       try { void rm(tmp, { force: true }); } catch { /* ignore */ }
       console.error(`Could not flush thread ${id}: ${error}`);
+      return false;
     }
   }
 
@@ -704,18 +707,21 @@ export async function startHost(options: HostOptions) {
         patch(thread, change);
         return;
       }
-      case 'delete':
+      case 'delete': {
         clearTimeout(thread.saving);
         thread.saving = undefined;
         thread.dirty = false;
         threads.delete(thread.thread.id);
         closeSession(thread);
         mcpRegistry.revokeThread(thread.thread.id);
-        void (thread.writeChain ?? Promise.resolve())
+        const delPromise = (thread.writeChain ?? Promise.resolve())
           .catch(() => {})
           .finally(() => rm(join(threadDir, `${thread.thread.id}.json`), { force: true }).catch(() => {}));
+        pendingDeletes.add(delPromise);
+        void delPromise.finally(() => pendingDeletes.delete(delPromise));
         broadcast({ type: 'deleted', threadId: thread.thread.id });
         return;
+      }
     }
   }
 
@@ -796,12 +802,20 @@ export async function startHost(options: HostOptions) {
     refreshProviders,
     stop(): Promise<void> {
       stopped = true;
-      authManager.cancel();
-      const pendingCleanup: Promise<unknown>[] = [installManager.cancel()];
+      const pendingCleanup: Promise<unknown>[] = [authManager.cancel(), installManager.cancel(), ...pendingDeletes];
+      const reflushes: Promise<unknown>[] = [];
       for (const thread of threads.values()) {
         pendingCleanup.push(closeSession(thread));
-        if (thread.writeChain) pendingCleanup.push(thread.writeChain);
-        flushSync(thread);
+        const hadInFlight = (thread.inFlightWrites ?? 0) > 0;
+        const flushed = flushSync(thread);
+        if (thread.writeChain) {
+          // If an async rename was already dispatched before stop(), wait for it to settle
+          // and then re-flush the latest snapshot so the older rename can never win.
+          const drain = thread.writeChain.finally(() => {
+            if (flushed || hadInFlight) flushSync(thread, true);
+          });
+          reflushes.push(drain);
+        }
       }
       for (const [callId, pending] of [...relays]) {
         relays.delete(callId);
@@ -810,7 +824,7 @@ export async function startHost(options: HostOptions) {
       }
       mcpRegistry.revokeAll();
       server.stop(true);
-      return Promise.allSettled(pendingCleanup).then(() => {});
+      return Promise.allSettled([...pendingCleanup, ...reflushes]).then(() => {});
     },
   };
 }

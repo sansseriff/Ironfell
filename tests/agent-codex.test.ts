@@ -274,9 +274,9 @@ process.stdin.on('data', (chunk) => {
     if (msg.method === 'turn/start') {
       const tid = 'turn-' + (++turnSeq);
       const text = msg.params.input?.[0]?.text ?? '';
-      send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
-      send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
       if (text === 'RACE_CHECK') {
+        send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
+        send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
         // Unrelated turn/completed must NOT end this turn.
         send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: 'turn-unrelated', status: 'completed' } } });
         send({ method: 'turn/completed', params: { threadId: 'codex-other', turn: { id: tid, status: 'completed' } } });
@@ -291,8 +291,11 @@ process.stdin.on('data', (chunk) => {
           send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: tid, status: 'completed' } } });
         }, 40);
       } else if (text === 'PRE_BIND_REPLAY') {
-        // Replay previous turn-1 completion BEFORE returning turn/start for turn-2.
+        // BEFORE returning turn/start or turn/started for turn-2:
+        // 1) replay previous turn-1 completion, AND
+        // 2) send a server request belonging to an unknown prior turn 'turn-stale' (must be cancelled once turn-2 binds!).
         send({ method: 'turn/completed', params: { threadId: 'codex-t1', turn: { id: 'turn-1', status: 'completed' } } });
+        send({ id: 776, method: 'item/commandExecution/requestApproval', params: { threadId: 'codex-t1', turnId: 'turn-stale', itemId: 'stale-item', command: 'echo stale' } });
         setTimeout(() => {
           send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
           send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
@@ -311,6 +314,9 @@ process.stdin.on('data', (chunk) => {
             },
           });
         }, 40);
+      } else {
+        send({ id: msg.id, result: { turn: { id: tid, status: 'inProgress' } } });
+        send({ method: 'turn/started', params: { threadId: 'codex-t1', turn: { id: tid } } });
       }
     }
   }
@@ -380,6 +386,9 @@ process.stdin.on('data', (chunk) => {
       expect(dupReq).toBeTruthy();
       expect(dupReq.id).not.toBe(withdrawn!.id);
       expect(dupReq.body.questions.map((q: any) => q.id)).toEqual(['first', 'second']);
+      // Stale pre-bind server request 776 for 'turn-stale' must have been cancelled when 'turn-2' bound.
+      const staleCancelled = c1.msgs.find(m => m.type === 'item' && m.threadId === 'race-1' && m.item.kind === 'request' && m.item.id.endsWith(':776') && m.item.status === 'cancelled');
+      expect(staleCancelled).toBeTruthy();
       c1.ws.send(JSON.stringify({ type: 'respond', threadId: 'race-1', requestId: dupReq.id, response: { answers: { first: 'A', second: 'B' } } }));
       await new Promise(r => setTimeout(r, 60));
       const repliesAfter = await Bun.file(logPath).text().catch(() => '');

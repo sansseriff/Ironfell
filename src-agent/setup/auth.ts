@@ -46,7 +46,7 @@ interface ActiveFlow {
   id: number;
   provider: ProviderId;
   submit(value: string): Promise<void>;
-  cancel(): void;
+  cancel(): Promise<void> | void;
 }
 
 export class AuthManager {
@@ -68,16 +68,17 @@ export class AuthManager {
     this.onUpdate(next);
   }
 
-  cancel(provider?: ProviderId) {
-    if (!this.active) return;
-    if (provider && this.active.provider !== provider) return;
+  cancel(provider?: ProviderId): Promise<void> {
+    if (!this.active) return Promise.resolve();
+    if (provider && this.active.provider !== provider) return Promise.resolve();
     const flow = this.active;
     this.active = null;
     this.activeId++;
-    flow.cancel();
+    const done = Promise.resolve(flow.cancel()).catch(() => {});
     if (this.state?.provider === flow.provider) {
       this.emit({ ...this.state, status: 'cancelled', message: 'Sign-in cancelled.' });
     }
+    return done;
   }
 
   async submit(provider: ProviderId, value: string): Promise<void> {
@@ -177,17 +178,22 @@ export class AuthManager {
     let settled = false;
     let urlFound = false;
     let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
-    const terminateChild = () => {
+    const terminateChild = (): Promise<void> => {
       try { child.kill('SIGTERM'); } catch { /* ignore */ }
-      if (child.exitCode === null && child.signalCode === null) {
+      if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+      return new Promise<void>(resolve => {
+        const done = () => {
+          if (forceKillTimer) { clearTimeout(forceKillTimer); forceKillTimer = null; }
+          clearTimeout(cap);
+          resolve();
+        };
+        child.once('exit', done);
         forceKillTimer = setTimeout(() => {
           forceKillTimer = null;
           try { child.kill('SIGKILL'); } catch { /* ignore */ }
         }, 2000);
-        child.once('exit', () => {
-          if (forceKillTimer) { clearTimeout(forceKillTimer); forceKillTimer = null; }
-        });
-      }
+        const cap = setTimeout(done, 2500);
+      });
     };
     const cleanup = () => {
       clearTimeout(waitTimer);
@@ -215,7 +221,7 @@ export class AuthManager {
         cancelled = true;
         settled = true;
         cleanup();
-        terminateChild();
+        return terminateChild();
       },
     };
     this.active = flow;
@@ -336,7 +342,7 @@ export class AuthManager {
         if (pendingLoginId) {
           void client.request('account/login/cancel', { loginId: pendingLoginId }, 3_000).catch(() => {});
         }
-        client.close();
+        return client.close();
       },
     };
     this.active = flow;

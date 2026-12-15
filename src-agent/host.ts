@@ -1,19 +1,40 @@
 /**
- * The agent host: owns threads, their turns and items, persists them, and
- * serves Iron's panels over one loopback WebSocket (src-ui/agent/protocol.ts).
+ * The agent host: owns threads, their turns and items, persists them, serves
+ * Iron's panels over one loopback WebSocket (src-ui/agent/protocol.ts), and
+ * serves Iron's per-thread `iron` MCP tools over streamable HTTP at `/mcp`.
  * A thread's provider session lives here, not in a window, so work goes on
  * while the person looks at something else or reloads the page.
  */
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ServerWebSocket } from 'bun';
-import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type ProviderStatus, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
+import { AGENT_PROTOCOL, type ClientMessage, type HostMessage, type Item, type ProviderStatus, type Question, type RequestResponse, type ThreadInfo, type ThreadSnapshot, type Turn } from '../src-ui/agent/protocol';
 import { claudeSession, type ProviderSession } from './claude';
 import { instructions } from './instructions';
+import { McpRegistry } from './mcp/registry';
+import { createMcpHandler } from './mcp/server';
 
-interface Thread extends ThreadSnapshot { session?: ProviderSession; saving?: ReturnType<typeof setTimeout> }
+interface Thread extends ThreadSnapshot {
+  session?: ProviderSession;
+  mcpSessionId?: string;
+  saving?: ReturnType<typeof setTimeout>;
+}
+
+interface PendingRelay {
+  socket: ServerWebSocket<unknown>;
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  cleanup(): void;
+}
+
+interface PendingMcpQuestion {
+  threadId: string;
+  item: Extract<Item, { kind: 'request' }>;
+  resolve(result: { answers: Record<string, string> } | { cancelled: true; reason: string }): void;
+  cleanup(): void;
+}
 
 export interface HostOptions {
   token: string;
@@ -24,14 +45,19 @@ export interface HostOptions {
   port?: number;
   /** Dev only: `POST /pair` hands the token to a loopback dev page. */
   allowPairing?: boolean;
+  /** Disable `iron` MCP server attachment (default: enabled). */
+  disableMcp?: boolean;
 }
 
 const MAX_ITEMS = 2000;
 const TITLE_CHARS = 60;
+const RELAY_TIMEOUT_MS = 120_000;
 
 export async function startHost(options: HostOptions) {
   const threads = new Map<string, Thread>();
   const sockets = new Set<ServerWebSocket<unknown>>();
+  const relays = new Map<string, PendingRelay>();
+  const mcpQuestions = new Map<string, PendingMcpQuestion>();
   const threadDir = join(options.dataDir, 'threads');
   await mkdir(threadDir, { recursive: true });
   for (const name of await readdir(threadDir)) {
@@ -51,6 +77,9 @@ export async function startHost(options: HostOptions) {
       console.error(`Skipped unreadable thread ${name}: ${error}`);
     }
   }
+
+  let boundPort = options.port ?? 0;
+  const mcpRegistry = new McpRegistry(() => `http://127.0.0.1:${boundPort}/mcp`);
 
   const providers = (): ProviderStatus[] => [{
     id: 'claude', label: 'Claude Code', installed: !!options.claude.executable, version: options.claude.version,
@@ -73,18 +102,124 @@ export async function startHost(options: HostOptions) {
     broadcast({ type: 'thread', thread: thread.thread });
     save(thread);
   };
+  const upsertItem = (thread: Thread, item: Item) => {
+    const index = thread.items.findIndex(existing => existing.id === item.id);
+    if (index >= 0) thread.items[index] = item;
+    else {
+      thread.items.push(item);
+      if (thread.items.length > MAX_ITEMS) thread.items.splice(0, thread.items.length - MAX_ITEMS);
+    }
+    broadcast({ type: 'item', threadId: thread.thread.id, item });
+    save(thread);
+  };
+  const activeTurnId = (thread: Thread) =>
+    thread.turns.findLast(turn => turn.status === 'running')?.id ?? thread.turns.at(-1)?.id ?? 'mcp';
+
+  function settleMcpQuestion(
+    requestId: string,
+    status: 'resolved' | 'cancelled',
+    result: { answers: Record<string, string> } | { cancelled: true; reason: string },
+    answer?: string,
+  ): boolean {
+    const entry = mcpQuestions.get(requestId);
+    if (!entry) return false;
+    mcpQuestions.delete(requestId);
+    entry.cleanup();
+    const thread = threads.get(entry.threadId);
+    if (thread) upsertItem(thread, { ...entry.item, status, answer });
+    entry.resolve(result);
+    return true;
+  }
+
+  function cancelThreadMcpQuestions(threadId: string, reason: string) {
+    for (const [requestId, entry] of [...mcpQuestions]) {
+      if (entry.threadId === threadId) settleMcpQuestion(requestId, 'cancelled', { cancelled: true, reason });
+    }
+  }
+
+  function relayTool(threadId: string, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+    const socket = [...sockets].at(-1);
+    if (!socket) return Promise.reject(new Error("Iron's editor window is not connected."));
+    if (signal.aborted) return Promise.reject(new Error('Tool call aborted.'));
+    const callId = randomUUID();
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        if (!relays.delete(callId)) return;
+        cleanup();
+        reject(new Error('Tool call aborted.'));
+      };
+      const timer = setTimeout(() => {
+        if (!relays.delete(callId)) return;
+        cleanup();
+        reject(new Error(`Tool ${tool} timed out after ${RELAY_TIMEOUT_MS / 1000}s.`));
+      }, RELAY_TIMEOUT_MS);
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      relays.set(callId, { socket, resolve, reject, cleanup });
+      socket.send(JSON.stringify({ type: 'tool_call', callId, threadId, tool, args } satisfies HostMessage));
+    });
+  }
+
+  const handleMcp = createMcpHandler({
+    registry: mcpRegistry,
+    dataDir: options.dataDir,
+    relay: relayTool,
+    sendCard(threadId, title, markdown) {
+      const thread = threads.get(threadId);
+      if (!thread) return;
+      upsertItem(thread, { kind: 'card', id: `card:${randomUUID()}`, turnId: activeTurnId(thread), title, markdown });
+    },
+    askUser(threadId, questions: Question[], signal: AbortSignal) {
+      const thread = threads.get(threadId);
+      if (!thread) return Promise.resolve({ cancelled: true as const, reason: 'No such thread.' });
+      if (signal.aborted) return Promise.resolve({ cancelled: true as const, reason: 'Cancelled.' });
+      const requestId = `request:mcp:${randomUUID()}`;
+      const item: Extract<Item, { kind: 'request' }> = {
+        kind: 'request',
+        id: requestId,
+        turnId: activeTurnId(thread),
+        status: 'pending',
+        body: { type: 'question', questions },
+      };
+      upsertItem(thread, item);
+      return new Promise(resolve => {
+        const onAbort = () => settleMcpQuestion(requestId, 'cancelled', { cancelled: true, reason: 'Cancelled.' });
+        signal.addEventListener('abort', onAbort, { once: true });
+        mcpQuestions.set(requestId, {
+          threadId,
+          item,
+          resolve,
+          cleanup: () => signal.removeEventListener('abort', onAbort),
+        });
+      });
+    },
+    showHtml(threadId, attachmentId, title, html, height) {
+      const thread = threads.get(threadId);
+      if (!thread) return;
+      upsertItem(thread, { kind: 'html', id: `html:${attachmentId}`, turnId: activeTurnId(thread), attachmentId, title, html, height });
+    },
+  });
+
+  function closeSession(thread: Thread) {
+    thread.session?.close();
+    thread.session = undefined;
+    if (thread.mcpSessionId) {
+      mcpRegistry.revokeSession(thread.mcpSessionId);
+      thread.mcpSessionId = undefined;
+    }
+    cancelThreadMcpQuestions(thread.thread.id, 'The session closed.');
+  }
 
   function session(thread: Thread): ProviderSession {
     if (thread.session) return thread.session;
     if (!options.claude.executable) throw new Error('Claude Code is not installed.');
+    const mcp = options.disableMcp ? undefined : mcpRegistry.issue({ threadId: thread.thread.id, provider: thread.thread.provider });
+    thread.mcpSessionId = mcp?.sessionId;
     thread.session = claudeSession(thread.thread, {
-      item(item) {
-        const index = thread.items.findIndex(existing => existing.id === item.id);
-        if (index >= 0) thread.items[index] = item;
-        else { thread.items.push(item); if (thread.items.length > MAX_ITEMS) thread.items.splice(0, thread.items.length - MAX_ITEMS); }
-        broadcast({ type: 'item', threadId: thread.thread.id, item });
-        save(thread);
-      },
+      item(item) { upsertItem(thread, item); },
       delta(itemId, text) {
         const item = thread.items.find(existing => existing.id === itemId);
         if (item && (item.kind === 'assistant' || item.kind === 'reasoning')) item.text += text;
@@ -93,15 +228,38 @@ export async function startHost(options: HostOptions) {
       turn(turn) {
         const index = thread.turns.findIndex(existing => existing.id === turn.id);
         if (index >= 0) thread.turns[index] = turn; else thread.turns.push(turn);
+        if (turn.status !== 'running') cancelThreadMcpQuestions(thread.thread.id, 'The turn ended.');
         broadcast({ type: 'turn', threadId: thread.thread.id, turn });
         save(thread);
       },
       thread(change) { patch(thread, change); },
-    }, { executable: options.claude.executable, env: options.claude.env, instructions: instructions() });
+    }, {
+      executable: options.claude.executable,
+      env: options.claude.env,
+      instructions: instructions({ hasIronMcp: !!mcp }),
+      mcp,
+    });
     return thread.session;
   }
 
+  function respondMcp(requestId: string, response: RequestResponse): boolean {
+    if (!mcpQuestions.has(requestId)) return false;
+    if ('answers' in response) {
+      return settleMcpQuestion(requestId, 'resolved', { answers: response.answers }, Object.values(response.answers).join('; '));
+    }
+    return settleMcpQuestion(requestId, 'resolved', { cancelled: true, reason: 'The user skipped this question.' }, 'Skipped');
+  }
+
   function handle(message: ClientMessage) {
+    if (message.type === 'tool_result') {
+      const pending = relays.get(message.callId);
+      if (!pending) return;
+      relays.delete(message.callId);
+      pending.cleanup();
+      if (message.ok) pending.resolve(message.result);
+      else pending.reject(new Error(message.error || 'Tool call failed.'));
+      return;
+    }
     if (message.type === 'create') {
       const { id, provider, cwd, mode, model } = message.thread;
       if (threads.has(id)) throw new Error('That thread already exists.');
@@ -118,18 +276,21 @@ export async function startHost(options: HostOptions) {
       case 'send': {
         const text = message.text.trim();
         if (!text) return;
-        const turn: Turn = { id: crypto.randomUUID(), status: 'running', startedAt: Date.now() };
+        const turn: Turn = { id: randomUUID(), status: 'running', startedAt: Date.now() };
         const user: Item = { kind: 'user', id: `user:${turn.id}`, turnId: turn.id, text };
         const provider = session(thread);
+        mcpRegistry.touch(thread.thread.id);
         if (!thread.turns.length) patch(thread, { title: text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text });
         provider.send(turn, text);
-        thread.items.push(user);
-        broadcast({ type: 'item', threadId: thread.thread.id, item: user });
-        save(thread);
+        upsertItem(thread, user);
         return;
       }
-      case 'interrupt': thread.session?.interrupt(); return;
+      case 'interrupt':
+        cancelThreadMcpQuestions(thread.thread.id, 'The user stopped the turn.');
+        thread.session?.interrupt();
+        return;
       case 'respond':
+        if (respondMcp(message.requestId, message.response)) return;
         if (!thread.session?.respond(message.requestId, message.response)) throw new Error('That request is no longer waiting.');
         return;
       case 'configure': {
@@ -140,14 +301,14 @@ export async function startHost(options: HostOptions) {
           if (thread.turns.some(turn => turn.status === 'running')) throw new Error('Wait for the turn to finish first.');
           if (message.cwd !== undefined) change.cwd = message.cwd;
           if (message.model !== undefined) change.model = message.model || undefined;
-          thread.session?.close();
-          thread.session = undefined;
+          closeSession(thread);
         }
         patch(thread, change);
         return;
       }
       case 'delete':
-        thread.session?.close();
+        closeSession(thread);
+        mcpRegistry.revokeThread(thread.thread.id);
         clearTimeout(thread.saving);
         threads.delete(thread.thread.id);
         void rm(join(threadDir, `${thread.thread.id}.json`), { force: true });
@@ -168,11 +329,12 @@ export async function startHost(options: HostOptions) {
     hostname: '127.0.0.1',
     port: options.port ?? 0,
     fetch(request, server) {
+      const url = new URL(request.url);
+      if (url.pathname === '/mcp') return handleMcp(request);
       if (!trusted(request)) {
-        console.error(`Refused ${new URL(request.url).pathname}: host ${request.headers.get('host')}, origin ${request.headers.get('origin')}`);
+        console.error(`Refused ${url.pathname}: host ${request.headers.get('host')}, origin ${request.headers.get('origin')}`);
         return new Response('Forbidden', { status: 403 });
       }
-      const url = new URL(request.url);
       if (url.pathname === '/pair' && options.allowPairing && request.method === 'POST') {
         // Dev pages only: the origin check above already limited who asks.
         return Response.json({ token: options.token }, { headers: { 'Access-Control-Allow-Origin': request.headers.get('origin') ?? '' } });
@@ -195,7 +357,15 @@ export async function startHost(options: HostOptions) {
         };
         socket.send(JSON.stringify(snapshot));
       },
-      close(socket) { sockets.delete(socket); },
+      close(socket) {
+        sockets.delete(socket);
+        for (const [callId, pending] of [...relays]) {
+          if (pending.socket !== socket) continue;
+          relays.delete(callId);
+          pending.cleanup();
+          pending.reject(new Error("Iron's editor window disconnected."));
+        }
+      },
       message(socket, raw) {
         try {
           handle(JSON.parse(String(raw)) as ClientMessage);
@@ -205,11 +375,22 @@ export async function startHost(options: HostOptions) {
       },
     },
   });
+  boundPort = server.port!;
 
   return {
-    port: server.port!,
+    port: boundPort,
+    mcpRegistry,
     stop() {
-      for (const thread of threads.values()) thread.session?.close();
+      for (const thread of threads.values()) {
+        clearTimeout(thread.saving);
+        closeSession(thread);
+      }
+      for (const [callId, pending] of [...relays]) {
+        relays.delete(callId);
+        pending.cleanup();
+        pending.reject(new Error('Agent host stopped.'));
+      }
+      mcpRegistry.revokeAll();
       server.stop(true);
     },
   };

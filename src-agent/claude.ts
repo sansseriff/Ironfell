@@ -65,7 +65,12 @@ export interface ClaudeOptions {
   env: Record<string, string | undefined>;
   /** Appended to Claude Code's own system prompt. */
   instructions?: string;
+  /** Iron's per-session loopback MCP server (NA-2). */
+  mcp?: { endpoint: string; authorizationHeader: string };
 }
+
+/** 65 min tool timeout so blocking `ask_user` cards do not expire (TR-CL-37). */
+const MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1000;
 
 export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOptions): ProviderSession {
   let mode = thread.mode;
@@ -109,13 +114,32 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
   function start() {
     const inbox = new Inbox();
     const abort = new AbortController();
+    // On resume, wait for MCP servers before sending the first prompt (TR-CL-36).
+    const spawnEnv = sessionId && options.mcp && options.env.MCP_CONNECTION_NONBLOCKING === undefined
+      ? { ...options.env, MCP_CONNECTION_NONBLOCKING: '0' }
+      : options.env;
+    const mcpOptions = options.mcp
+      ? {
+          mcpServers: {
+            iron: {
+              type: 'http' as const,
+              url: options.mcp.endpoint,
+              headers: { Authorization: options.mcp.authorizationHeader },
+              timeout: MCP_TOOL_TIMEOUT_MS,
+              alwaysLoad: true,
+            },
+          },
+          mcpServersDelivery: 'initialize' as const,
+          allowedTools: ['mcp__iron__*'],
+        }
+      : {};
     const q = query({
       prompt: inbox,
       options: {
         abortController: abort,
         cwd: thread.cwd,
         pathToClaudeCodeExecutable: options.executable,
-        env: options.env,
+        env: spawnEnv,
         model: thread.model,
         permissionMode: CLAUDE_MODES[mode],
         // Lets a thread switch into full access later without a new process.
@@ -123,6 +147,7 @@ export function claudeSession(thread: ThreadInfo, sink: Sink, options: ClaudeOpt
         canUseTool,
         includePartialMessages: true,
         systemPrompt: options.instructions ? { type: 'preset', preset: 'claude_code', append: options.instructions } : { type: 'preset', preset: 'claude_code' },
+        ...mcpOptions,
         ...(sessionId ? { resume: sessionId } : {}),
       },
     });

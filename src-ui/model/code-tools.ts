@@ -436,6 +436,8 @@ export function makeCodeTools(host: CodeHost) {
 
   return {
     run, capture,
+    ...discovery,
+    undo: () => once().iron.undo(),
     index: () => once().index(),
     humanDelta: () => once().humanDelta(),
     mark: () => once().mark(),

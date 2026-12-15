@@ -7,6 +7,8 @@
   import { controllerManager } from "./controller-manager.svelte";
   import LatencyFilm from "./lib/LatencyFilm.svelte";
   import CanvasMenu from "./lib/CanvasMenu.svelte";
+  import { isNativeHost } from "./runtime/native_host";
+  import { agentClient } from "./agent/client.svelte";
 
   const filming = new URLSearchParams(location.search).get('latencyFilm') === '1';
 
@@ -14,6 +16,9 @@
 
   onMount(() => {
     controllerManager.boot(canvasEl);
+    if (isNativeHost() || new URLSearchParams(location.search).has('agents')) {
+      agentClient();
+    }
   });
 
   onDestroy(() => {

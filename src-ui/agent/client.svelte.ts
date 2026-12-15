@@ -102,9 +102,21 @@ export class AgentClient {
         this.threads = this.threads.filter(t => t.thread.id !== message.threadId);
         if (this.currentId === message.threadId) this.open(this.listed[0]?.thread.id ?? '');
         return;
+      case 'tool_call':
+        void this.executeToolCall(message.callId, message.tool, message.args);
+        return;
       case 'error':
         this.lastError = message.error;
         return;
+    }
+  }
+
+  private async executeToolCall(callId: string, tool: string, args: Record<string, unknown>) {
+    try {
+      const result = await runIronTool(tool, args);
+      this.post({ type: 'tool_result', callId, ok: true, result });
+    } catch (error) {
+      this.post({ type: 'tool_result', callId, ok: false, error: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -144,9 +156,57 @@ export class AgentClient {
 }
 
 let client: AgentClient | null = null;
-/** The window's one client, made when an agent panel first shows. */
+/** The window's one client, made when an agent panel first shows (or at app boot). */
 export function agentClient(): AgentClient {
   return client ??= new AgentClient();
+}
+
+/** Run an `iron` MCP tool call against this window's document SDK (NA-2). */
+async function runIronTool(tool: string, args: Record<string, unknown>): Promise<unknown> {
+  const iron = (window as any).__iron;
+  const code = iron?.code;
+  if (!code) throw new Error('Iron document engine is not ready yet.');
+  switch (tool) {
+    case 'iron_run': {
+      const script = typeof args.script === 'string' ? args.script : '';
+      const targetDoc = typeof args.document === 'string' ? args.document.trim() : '';
+      if (targetDoc) {
+        const currentScope = iron.scope?.()?.current?.id;
+        if (!currentScope || currentScope !== targetDoc) {
+          return await iron.runInDocument(targetDoc, script);
+        }
+      }
+      return await code.run(script);
+    }
+    case 'iron_capture': {
+      let composition = typeof args.composition === 'string' ? args.composition.trim() : '';
+      if (!composition) {
+        const idx = await code.index();
+        composition = idx?.compositions?.[0]?.id ?? idx?.compositions?.[0]?.name ?? '';
+      }
+      if (!composition) throw new Error('No composition found in the document to capture.');
+      const opts: Record<string, unknown> = {};
+      if (Array.isArray(args.region) && args.region.length === 4) opts.region = args.region;
+      if (typeof args.density === 'number' && Number.isFinite(args.density)) opts.density = args.density;
+      if (typeof args.panel === 'string' && args.panel.trim()) opts.panel = args.panel.trim();
+      return await code.capture(composition, Object.keys(opts).length ? opts : undefined);
+    }
+    case 'iron_help': {
+      if (typeof args.name === 'string' && args.name.trim()) return code.describe(args.name.trim());
+      if (typeof args.query === 'string' && args.query.trim()) {
+        const matches: string[] = code.search(args.query.trim());
+        if (!matches.length) return `No SDK entries match "${args.query}".`;
+        if (matches.length <= 5) return matches.map(m => `// ${m}\n${code.describe(m)}`).join('\n\n');
+        return { matches, hint: 'Call iron_help({ name }) for any symbol signature.' };
+      }
+      if (typeof args.examples === 'string') return code.examples(args.examples).join('\n\n');
+      return { overview: code.help(), capabilities: code.capabilities() };
+    }
+    case 'iron_undo':
+      return await code.undo();
+    default:
+      throw new Error(`Unknown Iron tool: ${tool}`);
+  }
 }
 
 export type { Item };

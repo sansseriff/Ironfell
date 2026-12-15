@@ -63,6 +63,8 @@ export type Item =
   | { kind: 'reasoning'; id: string; turnId: string; text: string; parentId?: string }
   | { kind: 'tool'; id: string; turnId: string; name: string; input: unknown; status: 'running' | 'completed' | 'failed'; output?: string; parentId?: string }
   | { kind: 'request'; id: string; turnId: string; body: RequestBody; status: 'pending' | 'resolved' | 'cancelled'; answer?: string }
+  | { kind: 'card'; id: string; turnId: string; title?: string; markdown: string }
+  | { kind: 'html'; id: string; turnId: string; attachmentId: string; title?: string; html: string; height?: number }
   | { kind: 'notice'; id: string; turnId: string; level: 'info' | 'error'; text: string };
 
 export interface ThreadSnapshot { thread: ThreadInfo; turns: Turn[]; items: Item[] }
@@ -87,7 +89,8 @@ export type ClientMessage =
   | { type: 'interrupt'; threadId: string }
   | { type: 'respond'; threadId: string; requestId: string; response: RequestResponse }
   | { type: 'configure'; threadId: string; mode?: PermissionMode; model?: string; cwd?: string }
-  | { type: 'delete'; threadId: string };
+  | { type: 'delete'; threadId: string }
+  | { type: 'tool_result'; callId: string; ok: boolean; result?: unknown; error?: string };
 
 /** Host → panel. */
 export type HostMessage =
@@ -97,6 +100,7 @@ export type HostMessage =
   | { type: 'item'; threadId: string; item: Item }
   | { type: 'delta'; threadId: string; itemId: string; text: string }
   | { type: 'deleted'; threadId: string }
+  | { type: 'tool_call'; callId: string; threadId: string; tool: string; args: Record<string, unknown> }
   | { type: 'error'; error: string };
 
 /** The WebSocket subprotocol; the token rides as a second protocol entry

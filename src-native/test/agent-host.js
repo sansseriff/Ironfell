@@ -1,12 +1,11 @@
-// Native agent host self-test (NA-1): IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1.
+// Native agent host self-test (NA-1 / NA-2): IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1.
 // The app starts the sidecar; the Model view's agent panel connects to it,
-// sends one message to Claude Code and shows the reply. Paid inference (one short turn).
+// Claude Code uses `iron_run` to create a composition with a coloured rectangle
+// and `iron_capture` to render it, we verify real pixels and single-step undo.
 (async () => {
   const core = window.__TAURI__.core;
   const params = new URLSearchParams(location.search);
   if (!params.has('demo')) return;
-  // Start from the default layout, not whatever earlier runs saved in this
-  // app's web storage (a Lesson tab in front of the Model view).
   if (!params.has('layout')) { params.set('layout', 'default'); location.search = params.toString(); return; }
   const report = { phase: 'agent-host', checks: [], errors: [] };
   const pause = () => new Promise(resolve => setTimeout(resolve, 100));
@@ -22,11 +21,6 @@
     check('the app started the agent host', /^ws:\/\/127\.0\.0\.1:\d+\/ws$/.test(connection.endpoint) && connection.token.length >= 32);
     check('the editor loads', await waitUntil(() => !!window.__iron && !document.querySelector('.loading')));
     const rail = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Model (the agent)' || b.title === 'Model (the agent)');
-    // A saved layout may already show it; the rail button toggles, so click only to open.
-    // A saved layout may hold the Model view behind another tab: bring that
-    // tab forward; with no Model tab, the rail button opens one.
-    // In the packaged demo the Lesson tab can come back in front mid-turn
-    // (open issue, NA-1 notes); showModel brings the Model view forward again.
     const showModel = () => {
       if (document.querySelector('.agent-panel')) return;
       const tab = [...document.querySelectorAll('.dv-tab')].find(t => t.textContent.trim().startsWith('Model'));
@@ -36,24 +30,60 @@
     showModel();
     check('the Model view is the agent panel', await waitUntil(() => !!document.querySelector('.agent-panel')));
     check('the panel connects to the host', await waitUntil(() => document.querySelector('.agent-panel')?.dataset.connection === 'connected'));
-    // A fresh chat, whatever threads earlier runs left in the app's data folder.
+
+    const before = await window.__iron.code.index();
+    const beforeCount = before.compositions.length;
+
+    const ensureModel = async () => {
+      showModel();
+      await waitUntil(() => !!document.querySelector('.agent-panel [aria-label="New chat"]'), 5000);
+    };
+    await ensureModel();
     document.querySelector('.agent-panel [aria-label="New chat"]').click();
     await pause();
+    await ensureModel();
     const field = document.querySelector('.agent-panel [aria-label="Message the agent"]');
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Reply with exactly the word: pong');
+    const prompt = [
+      'Use the iron_run tool once to run this exact script:',
+      '```ts',
+      'const tx = await iron.tx();',
+      'const c = tx.createComposition("NA2Box", "2d");',
+      'tx.createNode(c, "rect", { name: "box", x: 40, y: 40, width: 200, height: 120, fill: "#e0483e" });',
+      'return await tx.commit("add NA2Box");',
+      '```',
+      'Then call iron_capture with composition "NA2Box". Then reply with exactly: NA2_DONE',
+    ].join('\n');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, prompt);
     field.dispatchEvent(new Event('input', { bubbles: true }));
     await pause();
     document.querySelector('.agent-panel [aria-label="Send message"]').click();
-    check('Claude Code replies in the panel', await waitUntil(() => (showModel(), true) && /\bpong\b/i.test([...document.querySelectorAll('.agent-panel .assistant')].map(n => n.textContent).join(' ')), 120000));
+
+    check(
+      'Claude builds NA2Box with iron_run and captures it',
+      await waitUntil(() => (showModel(), true) && /\bNA2_DONE\b/i.test([...document.querySelectorAll('.agent-panel .assistant')].map(n => n.textContent).join(' ')), 120000),
+    );
+    const toolNames = [...document.querySelectorAll('.agent-panel .tool-name')].map(n => n.textContent.trim());
+    report.toolNames = toolNames;
+    check('iron_run and iron_capture tools ran', toolNames.some(n => n.includes('iron_run')) && toolNames.some(n => n.includes('iron_capture')));
+
+    const after = await window.__iron.code.index();
+    const built = after.compositions.find(c => c.name === 'NA2Box');
+    check('NA2Box composition exists in the native document', !!built && after.compositions.length === beforeCount + 1);
+
+    const shot = await window.__iron.code.capture(built.id);
+    report.pixels = shot.pixels;
+    check('iron_capture returns non-uniform PNG pixels', typeof shot.data === 'string' && shot.data.length > 200 && shot.pixels && shot.pixels.uniform === false);
+
+    await window.__iron.undo();
+    const undone = await window.__iron.code.index();
+    check('single undo removes NA2Box', !undone.compositions.some(c => c.name === 'NA2Box') && undone.compositions.length === beforeCount);
   } catch (error) {
     report.errors.push(String(error));
     report.tauri = !!window.__TAURI__?.core;
     report.url = location.href;
-    report.rail = [...document.querySelectorAll('button')].map(b => b.getAttribute('aria-label') || b.title).filter(Boolean).slice(0, 40);
-    report.sections = [...document.querySelectorAll('section[aria-label]')].map(n => `${n.getAttribute('aria-label')}:${n.className}`);
     const panel = document.querySelector('.agent-panel');
     report.connection = panel?.dataset.connection ?? 'no panel';
-    report.panel = (panel?.textContent ?? '').slice(0, 400);
+    report.panel = (panel?.textContent ?? '').slice(0, 600);
   }
   await core.invoke('native_test', { action: 'report', report });
   await core.invoke('native_test', { action: 'close' });

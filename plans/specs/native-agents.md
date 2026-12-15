@@ -166,7 +166,7 @@ Each item deletes what it replaces. Budgets are net lines.
   approval and question cards). Tauri spawns it. Chat panel renders items and cards.
   *Exit:* native app, Claude Code edits a file in a test folder after an in-app approval,
   and Stop works mid-turn. Budget +2,000.
-- **NA-2 `iron` MCP server.** Per-thread tokens (port of `McpSessionRegistry`), the
+- **NA-2 `iron` MCP server.** *Done 2026-12-15* (see "NA-2 evidence" below). Per-thread tokens (port of `McpSessionRegistry`), the
   table above, webview tool relay, instruction append. *Exit:* Claude in the native app
   builds a small composition with `iron_run`, the person undoes it in one step, and
   `iron_capture` returns pixels. Budget +1,200.
@@ -262,5 +262,23 @@ should run in Bun; a side plan, not scheduled).
   Model view during a turn, unmounting the panel (the turn itself completes). The self-test
   brings the Model tab forward again; the cause is not yet found.
 
-**Next unmet check:** NA-2, Claude in the native app builds a composition through
-`iron_run`, the person undoes it in one step, and `iron_capture` returns pixels.
+## NA-2 evidence (2026-12-15)
+
+**Built.**
+- `src-agent/mcp/registry.ts` (ported from T3's `McpSessionRegistry.ts`, MIT, license in `third-party-licenses/t3code.txt`): per-session random bearer tokens hashed with SHA-256, wall+monotonic idle expiry, `touch` refresh on turns, session/thread revocation.
+- `src-agent/mcp/server.ts`: Streamable HTTP `/mcp` endpoint refusing `Origin` headers (403) and unauthenticated requests (401), serving `iron_run` (TS→JS via `Bun.Transpiler`), `iron_capture`, `iron_help`, `iron_undo`, `send_to_user` (chat card), `ask_user` (blocking question card cancelled on turn end or HTTP abort), and `show_html` (sandboxed iframe + `attachments/<id>.html` + `{attachmentId}` structured output).
+- `src-agent/host.ts` + `src-ui/agent/client.svelte.ts`: WebSocket `tool_call`/`tool_result` relay; `App.svelte` connects `agentClient()` eagerly on native/`?agents` so tools run even when the Model tab is hidden. `claude.ts` injects `iron` over `mcpServersDelivery: 'initialize'` with `allowedTools: ['mcp__iron__*']`, 65 min tool timeout (TR-CL-37), `alwaysLoad: true`, and `MCP_CONNECTION_NONBLOCKING=0` on resume (TR-CL-36). `instructions.ts` appends the `iron` tool guide (<4 KB, TR-CX-35) only when MCP is attached.
+- `src-native/tauri.conf.json`: added `'unsafe-eval'` to `script-src` so `iron_run` (`new AsyncFunction`) and `code_model_worker.ts` execute inside native WKWebView.
+
+**Checks.**
+- `tests/agent-mcp.test.ts`: 5 pass (35 assertions: registry expiry/touch/revoke, 4 KB instruction budget, Origin/auth checks, all 7 MCP tools, WS relay, HTML attachment persistence, blocking `ask_user` answer + abort cancellation).
+- `IRON_LIVE_AGENT=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun test tests/agent-host.live.test.ts -t "iron MCP server"`: real Claude Code connected to `/mcp` and called `iron_run` + `iron_capture` (1.82 s).
+- Packaged native app (`IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1`): 9/9 checks passed, 0 errors — Claude built `NA2Box` with a 200×120 red rect via `iron_run`, `iron_capture` returned non-uniform PNG pixels (`differsBounds [16,16,216,136]`), and one `undo()` removed it; no stray host left.
+- Full JS suite (`bun test tests/`): 343 pass, 0 fail. `bun run check`: 0 errors. Default `smoke.txt`: 6 assertions passed, no page errors.
+
+**Found.**
+- Native WKWebView CSP had blocked `new AsyncFunction` (`iron_run`); fixed in `tauri.conf.json`.
+- Cause of NA-1's "Lesson tab jumps in front of Model view" identified: `src-ui/views/workspace.ts` inserts the first narrative asynchronously at `index: 0` with `inactive: false`.
+- Native background documents (`runInDocument` for an offscreen scope) remain stubbed in `document_agent_native.ts`; `iron_run({document})` routes to the open document when `document` matches or is omitted, and uses `runInDocument` in browser mode.
+
+**Next unmet check:** NA-3, Codex driver (`codex app-server`) builds a composition through `iron_run`, the person undoes it in one step, and `iron_capture` returns pixels.

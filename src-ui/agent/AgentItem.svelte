@@ -26,8 +26,8 @@
   function summary(input: unknown): string {
     if (!input || typeof input !== 'object') return '';
     const record = input as Record<string, unknown>;
-    for (const key of ['description', 'command', 'file_path', 'path', 'pattern', 'url', 'query', 'prompt']) {
-      if (typeof record[key] === 'string' && record[key]) return (record[key] as string).split('\n')[0];
+    for (const key of ['description', 'command', 'file_path', 'path', 'pattern', 'url', 'query', 'prompt', 'composition', 'title', 'name', 'document', 'script']) {
+      if (typeof record[key] === 'string' && record[key]) return (record[key] as string).trim().split('\n')[0];
     }
     return '';
   }
@@ -61,6 +61,16 @@
   </Collapsible.Root>
 {:else if item.kind === 'request'}
   <RequestCard {item} {respond} />
+{:else if item.kind === 'card'}
+  <section class="info-card" aria-label={item.title ?? 'Message card'}>
+    {#if item.title}<header class="card-head">{item.title}</header>{/if}
+    <div class="card-body"><ChatMarkdown text={item.markdown} /></div>
+  </section>
+{:else if item.kind === 'html'}
+  <section class="html-card" aria-label={item.title ?? 'HTML view'}>
+    {#if item.title}<header class="card-head">{item.title}</header>{/if}
+    <iframe class="html-frame" title={item.title ?? 'Agent visual'} sandbox="allow-scripts" srcdoc={item.html} style:height={`${item.height ?? 280}px`}></iframe>
+  </section>
 {:else if item.kind === 'notice'}
   <p class="notice" class:error={item.level === 'error'}>{item.text}</p>
 {/if}
@@ -90,6 +100,10 @@
   .detail.prose { font-family: inherit; color: var(--fg-muted); }
   .error { color: var(--danger); }
   .notice { margin: 6px 4px; font-size: var(--text-md); color: var(--fg-muted); }
+  .info-card, .html-card { margin: 8px 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); overflow: hidden; }
+  .card-head { padding: 7px 12px; border-bottom: 1px solid var(--border); font-size: var(--text-sm); font-weight: 600; color: var(--fg); background: var(--bg-sunken); }
+  .card-body { padding: 8px 12px; }
+  .html-frame { display: block; width: 100%; border: 0; background: #fff; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { :global(.row-trigger .spin) { animation: none; } }
 </style>

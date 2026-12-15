@@ -47,6 +47,12 @@ beforeAll(async () => {
     const message = JSON.parse(String(event.data)) as HostMessage;
     if (message.type === 'item') items.set(message.item.id, message.item);
     if (message.type === 'turn') turns.set(message.turn.id, message.turn);
+    if (message.type === 'tool_call') {
+      const result = message.tool === 'iron_capture'
+        ? { node: '#1', frame: { composition: '#1' }, pixels: { uniform: false }, data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', mediaType: 'image/png' }
+        : { ok: true, logs: ['relayed'], returned: { tool: message.tool, version: 1 } };
+      send({ type: 'tool_result', callId: message.callId, ok: true, result });
+    }
     for (const wake of waiters.splice(0)) wake();
   };
   await new Promise(r => { socket.onopen = r; });
@@ -72,4 +78,16 @@ test.skipIf(!live)('Stop interrupts a running command', async () => {
   send({ type: 'interrupt', threadId: 't1' });
   const turn = await until(() => [...turns.values()].find(t => t.status !== 'running'), 30_000);
   expect(turn.status).toBe('interrupted');
+}, 240_000);
+
+test.skipIf(!live)('Claude connects to the iron MCP server and calls iron_run and iron_capture', async () => {
+  turns.clear();
+  items.clear();
+  send({ type: 'create', thread: { id: 't-mcp', provider: 'claude', cwd: workdir, mode: 'full-access', model: 'haiku' } });
+  send({ type: 'send', threadId: 't-mcp', text: 'Call the iron_run tool with script "return 42;", then call the iron_capture tool with composition "Main", then reply with the word DONE.' });
+  const turn = await until(() => [...turns.values()].find(t => t.status !== 'running'), 120_000);
+  expect(turn.status).toBe('completed');
+  const tools = [...items.values()].filter((i): i is Extract<Item, { kind: 'tool' }> => i.kind === 'tool');
+  expect(tools.some(t => t.name.includes('iron_run') && t.status === 'completed')).toBe(true);
+  expect(tools.some(t => t.name.includes('iron_capture') && t.status === 'completed')).toBe(true);
 }, 240_000);

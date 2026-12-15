@@ -457,13 +457,15 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   `IRON_LIVE_AGENT=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun test tests/agent-host.live.test.ts`
   → `2 pass`: a supervised Write waits for an approval and lands after it; Stop
   interrupts a running `sleep 60`. Without `IRON_LIVE_AGENT` both skip.
-- **Packaged native self-test (paid, one short turn, ~25 s after `native:build`):**
+- **Packaged native self-test (paid, one short turn, ~15–25 s after `native:build`):**
   `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
-  → one `IRON_NATIVE_TEST` line with 5 passing checks (host started, editor loads, Model
-  view is the agent panel, panel connects, Claude replies `pong`) and empty `errors`; the
-  app closes itself and no `iron-agent-host` process is left. It reloads once with
-  `&layout=default`. If a check fails, the report adds `sections`, `rail`, `url` and
-  `connection`; the host's saved threads (`~/Library/Application Support/org.ironfell.native-probe/agent-host/threads/`)
+  → one `IRON_NATIVE_TEST` line with 9 passing checks (host started, editor loads, Model
+  view is the agent panel, panel connects, Claude builds `NA2Box` via `iron_run` and
+  captures it, both `iron_run` and `iron_capture` ran, `NA2Box` exists in the document,
+  `iron_capture` returns non-uniform PNG pixels, single undo removes `NA2Box`) and empty
+  `errors`; the app closes itself and no `iron-agent-host` process is left. It reloads once
+  with `&layout=default`. If a check fails, the report adds `url`, `connection` and
+  `panel`; the host's saved threads (`~/Library/Application Support/org.ironfell.native-probe/agent-host/threads/`)
   show whether Claude answered regardless of the UI.
 
 ## Local agent runtime bootstrap (old bridge; NA-5 deletes it)

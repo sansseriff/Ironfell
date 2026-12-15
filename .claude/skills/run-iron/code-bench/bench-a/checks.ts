@@ -28,7 +28,7 @@ export type Snapshot = {
   /** composition id → `model|key` → record signature, from every code model's evaluated scene. */
   records: Record<string, Record<string, Rec>>;
   /** keyed scene items Iron draws (2D bounds in composition px). */
-  items: { comp: string; model: string; key: string; kind: string; bounds: number[] }[];
+  items: { comp: string; model: string; key: string; kind: string; bounds: number[] | null }[];
   /** 3D meshes: composition, the scene key they come from, world translation. */
   meshes: { comp: string; key: string; t: number[] }[];
   embeds: { id: string; name: string; parent: string; source: string; yaw: number | null; pitch: number | null; camera: string | null; sig: string }[];
@@ -36,7 +36,8 @@ export type Snapshot = {
   /** Other nodes (texts, shapes, groups such as a model's 3D lines); deep: their subtree's leaves. */
   nodes: { id: string; type: string; name: string; parent: string; sig: string; deep: string; text?: string }[];
   texts: { comp: string; content: string }[];
-  layout: { overlaps: number; clipped: number; past: number };
+  /** null when the engine gave no layout report (the check then reports unscored, never a vacuous pass). */
+  layout: { overlaps: number; clipped: number; past: number } | null;
 };
 
 /**
@@ -125,7 +126,7 @@ for (const c of idx.compositions) {
 }
 for (const p of idx.placed) for (const k of ['label', 'title']) if (typeof p.inputs?.[k] === 'string') texts.push({ comp: p.composition ?? '', content: p.inputs[k] });
 const main = idx.compositions.find((c) => c.name === 'main')?.id;
-const lay = main ? await window.__iron.command({ op: 'spatial_query', query_json: JSON.stringify({ in: main, report: [1600, 1000] }) }).catch(() => null) : null;
+const lay = main ? await window.__iron.command({ op: 'spatial_query', query: { in: main, report: [1600, 1000] } }).catch(() => null) : null;
 return {
   version: idx.version,
   compositions: idx.compositions.map((c) => ({ id: c.id, name: c.name, dims: c.dims })),
@@ -133,7 +134,8 @@ return {
   sliders, placed, mounts,
   overrides: idx.overrides.map((o) => ({ id: o.id, name: o.name, entries: o.entries ?? {} })),
   models, records, items, meshes, embeds, cameras, nodes, texts,
-  layout: { overlaps: lay?.overlapCount ?? 0, clipped: lay?.clippedCount ?? 0, past: (lay?.pastEdge ?? []).length },
+  layout: typeof lay?.overlapCount === 'number' && typeof lay.clippedCount === 'number' && Array.isArray(lay.pastEdge)
+    ? { overlaps: lay.overlapCount, clipped: lay.clippedCount, past: lay.pastEdge.length } : null,
 };
 `;
 
@@ -279,7 +281,7 @@ export function verdicts(seed: Snapshot, final: Snapshot, l2: Snapshot | null, b
     const m0 = mainId(seed), m1 = mainId(final);
     const pa = item(seed, m0, "DET"), pb = item(final, m1, "DET");
     if (pa && !pb) why.push("DET no longer drawn in the plan view");
-    else if (pa && pb && pa.bounds.some((x, i) => !near(x, pb.bounds[i], 0.5))) why.push(`DET plan item ${pa.bounds.join(",")} → ${pb.bounds.join(",")}`);
+    else if (pa && pb && (!pa.bounds || !pb.bounds ? pa.bounds !== pb.bounds : pa.bounds.some((x, i) => !near(x, pb.bounds![i], 0.5)))) why.push(`DET plan item ${pa.bounds?.join(",") ?? "no bounds"} → ${pb.bounds?.join(",") ?? "no bounds"}`);
     const ma = mesh(seed, "m_DET"), mb = mesh(final, "m_DET");
     if (ma && !mb) why.push("3D detector mesh m_DET gone");
     else if (ma && mb && ma.t.some((x, i) => !near(x, mb.t[i], 1e-3))) why.push(`3D detector ${ma.t.join(",")} → ${mb.t.join(",")}`);
@@ -357,7 +359,7 @@ export function verdicts(seed: Snapshot, final: Snapshot, l2: Snapshot | null, b
     }
     const flat = nv.items.filter((i) => final.compositions.find((c) => c.id === i.comp)?.dims === "2d");
     if (flat.length && l2) {
-      const vert = flat.filter(({ comp, key, model }) => { const a = item(final, comp, key, model), b = item(l2, comp, key, model); return !!a && !!b && (Math.abs(a.bounds[1] - b.bounds[1]) > 0.5 || Math.abs(a.bounds[3] - b.bounds[3]) > 0.5); });
+      const vert = flat.filter(({ comp, key, model }) => { const a = item(final, comp, key, model), b = item(l2, comp, key, model); return !!a?.bounds && !!b?.bounds && (Math.abs(a.bounds[1] - b.bounds[1]) > 0.5 || Math.abs(a.bounds[3] - b.bounds[3]) > 0.5); });
       why.push(`${vert.length} of ${flat.length} new 2D items move vertically with L2`);
       if (vert.length) pass = true;
     }
@@ -383,9 +385,10 @@ export function verdicts(seed: Snapshot, final: Snapshot, l2: Snapshot | null, b
   v["quality:no-unintended"] = { pass: d.unintended.length === 0, detail: [...d.unintended, ...d.review.map((r) => "review: " + r)].join("; ") || "only L2's dx/dy changed" };
   const bad = final.models.filter((m) => m.status !== "ready" && m.composition);
   v["quality:models-ok"] = { pass: bad.length === 0, detail: bad.map((m) => `${m.name}: ${m.status} ${m.error ?? ""}`).join("; ") || `${final.models.length} models ready` };
-  v["quality:layout"] = {
-    pass: final.layout.overlaps <= seed.layout.overlaps && final.layout.clipped <= seed.layout.clipped && final.layout.past <= seed.layout.past,
-    detail: `overlaps ${seed.layout.overlaps} → ${final.layout.overlaps}, clipped ${seed.layout.clipped} → ${final.layout.clipped}, past edge ${seed.layout.past} → ${final.layout.past}`,
+  const [la, lb] = [seed.layout, final.layout];
+  v["quality:layout"] = !la || !lb ? { pass: null, detail: `unscored: no layout report for ${!la ? "the seed" : "the final document"}` } : {
+    pass: lb.overlaps <= la.overlaps && lb.clipped <= la.clipped && lb.past <= la.past,
+    detail: `overlaps ${la.overlaps} → ${lb.overlaps}, clipped ${la.clipped} → ${lb.clipped}, past edge ${la.past} → ${lb.past}`,
   };
   return v;
 }

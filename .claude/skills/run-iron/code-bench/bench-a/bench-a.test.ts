@@ -6,6 +6,7 @@
  *   cd .claude/skills/run-iron/code-bench/bench-a && bun test ./bench-a.test.ts
  */
 import { describe, expect, test } from "bun:test";
+import type { DocumentCommand } from "../../../../../src-ui/runtime/protocol.generated";
 import { BRIEF } from "./brief";
 import { normaliseScene, ui } from "../../../../../src-ui/model/scene";
 import { RECORDS_JS, SNAPSHOT_JS, perturbJs, verdicts, type Snapshot } from "./checks";
@@ -109,6 +110,14 @@ describe("verdicts", () => {
     expect(v["fix:others-unchanged"].pass).toBe(false);
     expect(v["quality:no-unintended"].pass).toBe(false);
   });
+  test("a missing layout report is unscored, never a vacuous pass; null item bounds do not throw", () => {
+    const s = snap(), f = fixL2(s);
+    const v = verdicts(s, { ...f, layout: null }, fixL2(f, 0.4), f, null);
+    expect(v["quality:layout"].pass).toBeNull();
+    expect(v["quality:layout"].detail).toContain("unscored");
+    const hidden = { ...f, items: f.items.map((i) => ({ ...i, bounds: null })) };
+    expect(verdicts(s, hidden, null, null, null)["fix:detector-fixed"].pass).toBe(false);
+  });
 });
 
 /**
@@ -173,6 +182,29 @@ describe("page scripts", () => {
   const scripts: [string, string][] = [["seed", SEED_JS], ["pre-history", PRE_HISTORY_JS], ["snapshot", SNAPSHOT_JS], ["perturb L2", perturbJs("L2")], ["perturb beam", perturbJs("beam")],
     ...VARIANTS.map((v) => [`variant ${v.name}`, v.js] as [string, string])];
   for (const [name, js] of scripts) test(`${name} parses`, () => { expect(() => new AsyncFunction("iron", js)).not.toThrow(); });
+  test("the snapshot requests a real layout report and preserves its counts", async () => {
+    const iron = {
+      index: async () => ({
+        compositions: [{ id: "#1", name: "main", dims: "2d" }],
+        codeModels: [], placed: [], sliders: [], params: [], overrides: [], otherNodes: [],
+      }),
+      sceneItems: async () => [], find: async () => [],
+    };
+    const calls: DocumentCommand[] = [];
+    const command = async (request: DocumentCommand) => {
+      calls.push(request);
+      return request.op === "spatial_query" ? { overlapCount: 3, clippedCount: 2, pastEdge: [{}] } : {};
+    };
+    const snapshot = new AsyncFunction("iron", "window", SNAPSHOT_JS);
+    const result = await snapshot(iron, { __iron: { command } });
+    expect(calls).toEqual([
+      { op: "leaf_json", nodes: [], leaf: "query.value" },
+      { op: "spatial_query", query: { in: "#1", report: [1600, 1000] } },
+    ] satisfies DocumentCommand[]);
+    expect(result.layout).toEqual({ overlaps: 3, clipped: 2, past: 1 });
+    const missing = await snapshot(iron, { __iron: { command: async () => ({}) } });
+    expect(missing.layout).toBeNull();
+  });
   for (const [name, src] of [["mount kernel", MOUNT_KERNEL], ["trace", TRACE_SOURCE], ["bench 3d", BENCH3D_SOURCE]]) {
     test(`${name} source parses`, () => { expect(() => new Function(`${src}; return run;`)).not.toThrow(); });
   }

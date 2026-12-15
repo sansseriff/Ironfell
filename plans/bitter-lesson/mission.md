@@ -8,7 +8,15 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
-**Next — M2, trial A.** Give a fresh agent the optical project on the updated
+**Next — M2, restore the dry controls before trial A.** On 15 December,
+a fresh schema 27 seed reopened on WebGL2. The corrected grader received layout
+reports in all nine cases. Eight controls failed the L1 preservation check,
+including the unchanged document. Its saved override is z=60, but reported
+bounds [0, 0, 484, 305] give x=242 instead of 480. Correct evaluated bounds
+and rerun all nine without changing the ledger. Use a fresh schema 27 seed
+from the unchanged fixture. Do not reuse schema 25 trial documents.
+
+**After nine matching controls — trial A.** Give a fresh agent the optical project on the updated
 SDK. Ask it to correct the alignment without moving the detector and add a
 synchronized side view. Keep the original brief for comparison. Save the
 before/after images, hit, source key, input, proposed edit, preview and

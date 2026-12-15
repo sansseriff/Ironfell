@@ -1,6 +1,6 @@
 # Roadmap: from the document spine to the intended tool
 
-**Status:** Proposed — living document; update the stage table as work lands
+**Shipping log.** The [Iron product plan](bitter-lesson/mission.md) supersedes the old stage order. Continue recording shipped changes in [Status](#status).
 **Date:** 2026-10-09
 **Scope:** What a design conversation (2026-10-04 to 10-09) clarified about how Iron is
 meant to be used, what that means for the code on branch `document-spine`, and the
@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Product plan](bitter-lesson/mission.md) | 2026-12-15 · Consolidated M1–M6, the parallel native agent track, account integration and reference-driven authoring. M2 trial A is next. Planning only. |
 | [SDK and document integration](integration-recovery.md) | 2026-12-15 · 5A–5C complete. Generated command replies, separate plan and commit requests, indexed scene and transaction reads, evaluated placement bounds, editable source units and component ownership. Final review fixes cover shared formula graphs, tiny coefficients, repeated kernels, shared inputs and omitted keys. Product work resumes in the mission queue. |
 | [Independent document execution and readiness](integration-recovery.md) | 2026-12-14 · 4A and 4B verified. Local and shared SDK targets, instance-bound edits and undo, revision-aware pictures and commit feedback. Chrome verified reinstall, delayed chat and matching SDK and chat PNGs in both browser modes. 4C worker lifecycle verified across all five regressions and zero idle updates. Phase 5 verification follows in the recovery log. |
 | [Integration recovery](integration-recovery.md) | 2026-12-14 · Reopened phases 1–3 after review of 21790c5b. Earlier replay, publication, picking and direct crop checks remain verified. Two-tab Chrome takeover passed during a drag and delayed save. Native backpressure now resumes ordered transfers. Interrupted recovery refuses incomplete copies. Schema 27 tracks authored assets separately from live demand. Component crops validate after expansion and share a conflict identity. Chrome verified interrupted publish, fresh-profile switching, reconnect and reload with the matching relay. A delayed model switched images after clean-profile import. Phase 4 passed capture, worker failure, cross-scope cancellation and idle-panel checks. Phase 5 passed named command and reply checks, generated SDK discovery, multi-view inspection, computed inputs and nested ownership. Chrome matched spatial hits to placed items and verified a parameter edit through a picked mesh. |
@@ -113,7 +114,7 @@ flowchart TD
 | Presence protocol | [Scopes §10.7](specs/scopes.md#107-shared-presence-protocol-and-recovery-2026-12-13) · Shared validation and typed peer events. Sync and local relay suites passed. |
 | SDK reads | 2026-12-13 · The SDK uses the editor’s document view and version guard. Scene ownership and model inputs come from resolved expressions. Live inspection passed. |
 | Sleeping and presence | [M1](bitter-lesson/mission.md): remote selections use cached visible composition bounds without pulling hidden owners. WebGL2 isolation regression passed. |
-| Unfamiliar optical project | [A checkpoint](bitter-lesson/mission.md#checkpoint-and-next-action) · 9/9 controls and 11/11 preservation checks on first independent edit. Both visual probes moved. Diagnosis relied on data. Further trials paused for integration. |
+| Unfamiliar optical project | [A checkpoint](bitter-lesson/mission.md#checkpoint-and-next-action) · 9/9 controls and 11/11 preservation checks on first independent edit. Both visual probes moved. Diagnosis relied on data. Integration subsequently completed. Repeat under M2. |
 | Preview isolation | Single and batch captures share a worker per request, engine readiness events, PendingRequests and one transaction application. Browser checks cover opposing cameras, failed shots and live isolation. |
 | Capture measurements | Renderer counts transparent and differing pixels while encoding. Actual PNG bounds checked at both densities and DPRs. A uniform picture alone cannot diagnose its cause. |
 | Capture coordinates | [M2](bitter-lesson/mission.md): capture regions, density, 2D viewport, PNG ↔ document mapping and bounds verified at 1×/2×. Look-at and geometric occluders verified against an opaque WebGL2 render. Not raster picking. |

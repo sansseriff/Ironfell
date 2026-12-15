@@ -1,5 +1,7 @@
 # Bitter-lesson plan 2: show the agent what it draws, then test a known syntax
 
+> **Superseded experiments and work order · 2026-12-15.** The [Iron product plan](mission.md) supersedes this queue. Keep the evidence below for reference. Earlier status labels and instructions are historical.
+
 ## Agent authoring checkpoint
 
 ### Original §12 audit (2026-12-12)

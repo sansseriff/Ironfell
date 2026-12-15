@@ -1,5 +1,7 @@
 # Integration recovery
 
+> **Completed recovery and verification record · 2026-12-15.** The [Iron product plan](bitter-lesson/mission.md) supersedes this queue. Keep the evidence below for reference. Earlier status labels and instructions are historical.
+
 Started 2026-12-13 after the three-model review of a1e195e1..d8955379.
 The bounded recovery pass is complete. The [mission](bitter-lesson/mission.md) owns product work. The [integration register](notes/integration-audit.md)
 records the earlier cuts. Review findings are hypotheses until tested.

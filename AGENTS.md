@@ -2,9 +2,9 @@
 
 ## Start here
 
-Read [`plans/README.md`](plans/README.md) first. It lists which plans are current, which
-handoff owns the next task for your track (product work or rendering performance), and
-which plans are historical. Where plans disagree, that index decides.
+Read [the plans index](plans/README.md) first. The
+[Iron product plan](plans/bitter-lesson/mission.md) owns the product queue.
+The index points to implementation references and historical records.
 
 Read [the standing Iron mission](plans/bitter-lesson/mission.md) before work and
 after each handoff or context reset. For this rework, use its execution queue,
@@ -40,11 +40,9 @@ verified increments, then continue unblocked work. A subtask is not the goal.
 Iron is being reworked so it stops competing with the model on what the model does
 well, and owns what the model on its own keeps failing at. That means identity, undo,
 overrides, reversible drags, typed ports, contexts, linked views and a growing
-library. Algorithms move into code (JS code models and component kernels). Start
-at [`plans/bitter-lesson/README.md`](plans/bitter-lesson/README.md): the thesis, the
-method (red-team against plain HTML with `benchmark-code-model.ts`, fix by deletion,
-exit by re-running), and the plans in order. Plan 1 is
-[`plans/bitter-lesson/plan-1.md`](plans/bitter-lesson/plan-1.md).
+library. Algorithms move into code (JS code models and component kernels). Follow the
+[product plan](plans/bitter-lesson/mission.md) for execution and acceptance checks.
+The [original thesis and experiments](plans/bitter-lesson/README.md) are historical.
 
 - **Formula or code.** Use a formula only when a person's drag must reverse through
   it, when it must follow the cursor in the same frame, or when it is wiring, a theme

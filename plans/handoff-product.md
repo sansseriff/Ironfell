@@ -1,5 +1,7 @@
 # Handoff: the product track (document, compositions, tools, signals)
 
+> **Superseded product handoff · 2026-12-15.** The [Iron product plan](bitter-lesson/mission.md) supersedes this queue. Keep the evidence below for reference. Earlier status labels and instructions are historical.
+
 **Written:** 2026-10-14 on branch `document-spine`, replacing the 2026-10-11 handoff
 (now [`archive/handoff-2026-10-11.md`](archive/handoff-2026-10-11.md), whose tasks are all
 done). **For:** an agent continuing roadmap work other than rendering performance.

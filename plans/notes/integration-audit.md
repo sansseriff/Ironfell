@@ -1,5 +1,7 @@
 # Integration review, 13 December 2026
 
+> **Historical audit, superseded by recovery results · 2026-12-15.** The [Iron product plan](../bitter-lesson/mission.md) supersedes this queue. Keep the evidence below for reference. Earlier status labels and instructions are historical.
+
 Scope of review — December 1 onward, plus older code that supplies the same operations. This is a decision record. Items marked open still require work.
 
 ## December 10–12 findings

@@ -1,33 +1,172 @@
-# Iron rework: an unfamiliar project should be easier to extend than to rebuild
+# Iron product plan
 
-**Standing brief and execution order · 2026-12-12.** Start here on every continuation.
-[Roadmap status](../roadmap.md#status) records what shipped. This document owns
-the goals, evidence, remaining work and order for the rework. [Plan 2](plan-2.md)
-and [scopes §10.6](../specs/scopes.md#106-live-rooms-integration-order) give implementation detail.
+**15 December 2026 · One product queue for humans and agents.** Extend an
+unfamiliar project more easily than rebuilding it, while matching the creative
+freedom of the open web. Start here after every handoff. The
+[roadmap](../roadmap.md#status) logs shipped changes. Specs describe mechanisms.
+This document decides what remains, in what order, and what counts as success.
 
-## Integration checkpoint, 2026-12-15
+## Checkpoint and next action
 
-[Recovery 4A and 4B](../integration-recovery.md) passed local and shared
-document execution, delayed chat, same-version reinstall and picture
-readiness checks. Chrome compared chat and SDK pixels in worker and main
-modes. 4C passed all five worker recovery checks and the Chrome idle test.
-5A–5C and one bounded review are complete. Chrome verified transformed
-scene hits, Unicode keys, deletion and undo, model inspection and guarded edits.
-The [verification log](../integration-recovery.md) records the tests and limits.
-Resume the product queue below. The next independent check is the M2
-end-to-end authoring trial with the updated SDK. Matched dev deployment
-remains separate and requires authorization.
+**Next — M2, trial A.** Give a fresh agent the optical project on the updated
+SDK. Ask it to correct the alignment without moving the detector and add a
+synchronized side view. Keep the original brief for comparison. Save the
+before/after images, hit, source key, input, proposed edit, preview and
+preservation checks. Establish whether the agent diagnosed the error visually
+or inferred it from readouts. Ask before spending on a run. If blocked, prepare
+the fixture and check the account integration baseline independently.
 
-## Integration checkpoint, 2026-12-13
+The first run preserved 11/11 ledger entries and passed the edit, but the trace
+and readouts explained the diagnosis. Nine scripted controls passed. The pre-recovery run recorded 13 calls, two errors, four image responses and 170 seconds to the last call. Neither
+proves independent visual diagnosis. Test reference documents separately so
+they do not change the baseline.
 
-The [recovery plan](../integration-recovery.md) owns the current queue.
-The [integration register](../notes/integration-audit.md) records earlier decisions.
-Shared inspection, geometric visibility, asset-backed planes and reversible
-crop replace parallel implementations. A fresh browser opened a shared URL
-and recovered the same edit as the reloaded writer. WebGL2 checks cover
-rendered pixels. WebGPU compilation does not establish pixel parity.
-The optical trial establishes a correct edit and responsive diagram.
-It does not establish that the agent needed vision to diagnose the error.
+| Work | Verified or reported so far | Next decision or check |
+|---|---|---|
+| M1 · Connected workspaces | Local multiplayer and recovery verified. Account server reported separately. | Check server PR and deployment, then open the same document from two signed-in devices. |
+| **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | **Run A end to end**, then close demonstrated gaps. |
+| M3 · Assets and scale | Typed image references, portable archives and lazy image demand work. | Measure partial loading, memory and eviction against full loading. |
+| M4 · Creative freedom | Generated scenes, indexed meshes, basic materials and image planes work. | Build hierarchy and shared geometry, then compare visual quality in B and scale in D. |
+| M5 · Interaction and simulation | Reversible 2D gestures, clocks and code models work. | Drive one assembly from three interfaces and run E. |
+| M6 · Long-lived projects | Stable identities, undo, libraries and change inspection exist. | Measure real handoffs and preservation over twenty turns in C. |
+| Parallel · Native agents | Active separate worktree. Progress there is provisional until integrated. | Let its owner finish. Verify document targeting, captures and undo at merge. |
+
+**Order.** Start M2 now. M1 account integration and native agents can advance
+independently. After the visual trial, exercise reference-driven authoring,
+then M3 → M4 → M5. Collect M6 handoff evidence throughout. Release approval
+is separate. Do not wait for deployment to test the SDK.
+
+## Execution queue and acceptance checks
+
+### M1 — Connected workspaces and collaboration
+
+Two WebGL2 clients at 1× and 2× verified guest cursors, selections, follow,
+Escape and departure without authored edits. Replay, lost acknowledgements,
+reload and writer handoff have local evidence. Signing in and discovering
+the same live document across devices remains a separate product check.
+
+1. Establish the current state of [iron-platform PR 2](https://github.com/sansseriff/iron-platform/pull/2)
+   and the matching editor/server versions. The account handoff reported
+   38 tests, personal and shared organizations, roles, invitations and sessions.
+   Google used a test endpoint. Verify real configuration before claiming rollout.
+2. Give web and native clients an account library. Open the authoritative
+   document by persistent ID by default, with local cache, offline outbox and
+   explicit local-only documents. Reserve invitations for granting others access.
+3. Verify permissions, account identity, smooth remote highlights, optional 3D
+   follow and immediate escape. Keep presence ephemeral and hidden pages idle.
+
+**Pass when** two signed-in devices discover and co-edit one document without
+copying keys, disconnect and reconcile without loss. Check role changes, guest
+expiry and undo. Opening an independent copy does not satisfy this check.
+Use [scope checks](../specs/scopes.md#106-live-rooms-integration-order).
+
+### M2 — Agent perception and authoring
+
+Keep scoped, read-only observation and TypeScript `tx.*` writes. The syntax
+experiments are closed. Use guarded source replacements and isolated previews.
+Only narrow conflict guards further if real concurrent edits justify it.
+
+1. Follow a screenshot pixel through an evaluated hit, stable generated key,
+   generating code and controlling input. Preview alternatives without changing
+   the original, commit one guarded edit, then recapture and verify it.
+2. Test actual visible pixels versus bounds, occlusion and blank frames.
+   Extend existing 1×/2× region and density checks to 3D sizing, animated
+   cameras, look-at, multiple times and views, and preview clock advancement.
+3. Once the native attachment interface settles, give an agent a technical PDF
+   and ask it to build an editable explanation using a named figure and table.
+   Retain page citations and check dimensions against the original. Let agents
+   use page images and searchable text as needed. Avoid a temporary upload path
+   in the retiring chat. M3 owns references that must survive the conversation.
+
+**Pass when** a fresh agent completes A and demonstrates independent visual
+diagnosis. Record the separate reference exercise and missing E3 task 5 repeat.
+
+### M3 — scale assets and partial loading
+
+Extend verified image references to geometry and persistent source files (PDFs,
+datasets and drawings). Keep transient attachments private unless explicitly
+added to a project. Verify reopening and sharing by reference, including
+permissions and source provenance. Preserve crop, undo, save, duplicate, export,
+offline and sharing. Demand-fetch, deduplicate decoded resources, release GPU
+memory. Load requested regions and dependency closure; distinguish absent from
+unloaded. Hidden edits invalidate but do not eagerly evaluate. Check cold bytes,
+incremental work, eviction/reopen and crossed remote edits against a full-load
+oracle; retain both axes of the sleeping scaling test.
+
+### M4 — remove the creative ceiling
+
+Nested transforms/groups and reusable 3D components → shared geometry,
+instancing and dynamic buffers → UVs and textures → authored materials, lights,
+shadows and environments → glTF/GLB import → programmable effects where B/E show
+need. Improve typography and combined 2D/3D presentation. Verify rendered
+pixels, transformed picking, bounds and resource reuse on WebGL2, WebGPU and
+native. Run B/D.
+
+### M5 — programmable interaction
+
+Ray-based 3D pointer actions, JS constraints, custom handles, tools and
+inspectors, shared simulation time and scrubbing. One mechanical assembly must
+work from a 3D drag, linked schematic and generated inspector on the same
+parameters. Preview live, cancel cleanly on Escape/view closure/replacement,
+undo once. Run E.
+
+### M6 — prove persistence
+
+Close remaining provenance, reusable libraries, alternatives and long-project
+gaps from C. Rerun A–E with independent agents and real workflows. Publish
+negative results and costs too. A pass requires comparative evidence, not merely
+a harness or a scripted oracle.
+
+### Parallel track — Native agent ecosystem
+
+The [native spec](../specs/native-agents.md#5-work-order) and its existing
+worktree own implementation. No duplicate host, chat rewrite or MCP server
+on the main track. As of 2026-12-15, NA-1–NA-7 are built on `t3/native-agents`
+(PR #20, not merged); the spec's "Still open" lists what is unverified (live Codex,
+the packaged self-test after NA-4, native background documents). Reconcile at
+integration.
+
+- NA-1–3 cover the native host, Claude, Iron MCP tools and Codex.
+- NA-4–5 cover provider setup, sign-in and retirement of the enclosed agent
+  once its replacement works. Preserve benchmark access to the same tools.
+- NA-6–7 cover ACP, registries and multiple provider instances. Web provider
+  hosting and unattended job recovery remain separate future decisions.
+
+**Merge checks.** Keep Iron account access, provider login, agent session,
+persistent document ID and replaceable runtime distinct. Start a delayed edit
+on A, switch the editor to B and verify B stays untouched. Test replacement,
+approval, cancellation, ready pixels, one-step undo and reference access.
+Reuse SDK transactions and capture readiness across providers. Keep live
+kernels isolated from agent privileges. Review the branch before an authorized
+merge. Native provider availability alone does not prove unattended execution.
+
+## Completed foundations and remaining limits
+
+Earlier evidence by revision includes WebGL2 crop, undo and reload
+(`07b4df67`), collaboration convergence and hidden-page replay (`378e3455`),
+and protocol 2 durable retry (`462f2735`). Reconnect resets local undo.
+Native 1×/2× camera checks and WebGL2 pixel mapping at two densities passed.
+Rooms still load a snapshot and log. Sleeping pages save computation without
+establishing memory or download savings.
+
+[Plan 1](plan-1.md) established components, typed reads and writes, kernels and
+the plot pilot. The historical HTML baseline won 21/22 visual judgments.
+[Plan 2](plan-2.md) and the syntax experiments informed M2. Preserve their
+benchmarks, including the BL-23 cost gate. Do not restart the editable markup
+experiment. Route instancing and colour rasters to M4, kernel timing, event
+ports and custom interaction to M5, reusable parts and history to M6.
+External [computational model interop](../specs/model-interop.md) remains
+a proposal requiring approval, separate from M5's built-in simulation work.
+
+The [integration recovery log](../integration-recovery.md) closes phases 1–5
+at `6b8d862d`. It covers durability and collaboration, asset portability,
+crop and picking, independent document execution, capture and worker recovery,
+typed replies and scene provenance. The bounded review is complete. Reported
+checks include 351 Bun, 836 document and 82 native engine tests, both WASM
+builds and Chrome WebGL2 smoke runs. WebGPU pixels remain unverified (M4).
+35 other operations still return `unknown`. Type them as affected callers
+need them. The [audit](../notes/integration-audit.md) records original findings.
+No further general cleanup round is scheduled.
 
 ## Why we are doing this
 
@@ -65,119 +204,11 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
    for paid runs, a merge or production release. Keep the checklist current, not
    a new competing plan per iteration. Change order only with a recorded reason.
 
-## Reconciled priorities
-
-- The first §12 answer specified five capability phases and five comparative
-  tests. They remain the scorecard, not a rigid waterfall.
-- The first “what’s next?” favored direct manipulation, assets and a Three.js
-  challenge. The §12 review then recommended parallel visual feedback, 3D
-  expressiveness, programmable interaction and evidence. Keep the mechanical
-  assembly as the integration test and start unfamiliar-agent evaluation early.
-- The subsequent storage request and approved multiplayer sequence put
-  save/load, authoritative ordering, conflict-safe undo, durable retry and
-  presence ahead of asset streaming. The image-import review put lazy assets
-  before hierarchy, instancing and advanced rendering. Keep these dependencies;
-  do not let infrastructure indefinitely postpone visual work.
-- The latest review moved visual awareness immediately after presence. This
-  resolves the tension: collect baseline evidence alongside presence, close the
-  visual loop before the heavy rendering work, and only then scale content.
-  The final milestone judges outcomes, not the first time we run a benchmark.
-
-## Checkpoint and next action
-
-**2026-12-13 · Integration takes priority over new trials.** The SDK now reads
-the same scoped document view as the editor. Use `fidelity`, `depth`, `expand`
-and `connections` to control it, `tree` for structured leaves and bounds, and
-`sceneItems` for generated output. The removed outline's independent reference
-list and presentation options no longer exist. Model and scene links come
-from the document's expression tree. The inspection smoke exercises the
-view, model edit, undo guard and generated mesh provenance.
-
-
-**Active override from Andrew, 2026-12-12.** Simplify, coalesce and integrate.
-Suspend feature expansion and further trials until Andrew changes direction.
-Use the integration audit in plans/notes. Prefer the engine's rendering,
-gestures, typed protocol, subscriptions and document model. Check scope
-changes against scopes §8. Separate evidence, behavior and deployment.
-
-The first optical trial on the pre-cleanup build corrected L2 and preserved
-11/11 ledger entries. The agent diagnosed from readouts and the trace. The
-run had 13 calls, two errors and four image responses in 170 seconds to the
-last call. Both perturbations visibly moved the new diagram. This supports
-unaided editing. Independent visual diagnosis remains unproven. The grader
-walks normalized lines and rasters and distinguishes geometry from visible
-motion. Nine scripted controls matched, including a synchronized embed with
-little visible displacement. No further benchmark expansion is scheduled.
-
-- `07b4df67`: model isolation, preview settlement, startup theme guard, image
-  import and reversible crop. WebGL2 pixels, undo, redo and reload passed.
-  A separate intermittent freeze was not reproduced. PNG is still inline.
-- `378e3455`: publish/join, optimistic reconciliation, local undo, two-browser
-  convergence. The dev workflow passed for this revision; external access
-  required authentication. Hidden-page remote replay scaling passed.
-- `462f2735`: protocol 2, locked per-room OPFS outbox, fenced writers, durable
-  server decisions, automatic reconnect. Verified 31 sync, 38 native engine,
-  239 Bun and 20 server tests. Two-browser lost-ack and pre-send reload smokes
-  passed. Rejoin the same room after restart; reconnect resets local undo.
-  Matching server changes pushed separately, not verified deployed. Keep
-  private deployment details outside this repo. Do not deploy mismatched halves.
-- Content-addressed OPFS and HTTP byte stores exist. No implication that
-  documents are lazy: opening a room still transfers a whole snapshot and log.
-  Sleeping hides computation, not memory or download cost.
-- M1/2.4: 2D panel camera reads and composition-guarded writes use CSS zoom
-  and a document-space centre. Native 1×/2× and stale-view tests and the
-  standard WebGL2 smoke passed.
-- M1: two WebGL2 browsers at 1× and 2× verified 2D cursors, selection boxes,
-  guest identities, opt-in same-composition follow, Escape, departure and no
-  authored/undo changes. Loss and reload smokes still pass. No account identity
-  or 3D orbit following yet. Run the three room smokes in scopes §10.6.
-  Selection overlays read the visible panel's cached bounds only; the live
-  check excludes a second, hidden composition even when its id is requested.
-- M2 / 2.3 and 2.5: `iron.capture`, `fromPixel`, `toPixel` and `atPoint`
-  found an offset rectangle from actual PNG pixels at 1× and 2×, both at
-  full density and downsampled. This proves bounds hits, not raster visibility.
-
-## Execution queue and acceptance checks
-
-1. **M1 — finish collaboration.** Ephemeral identities, cursors, remote
-   selections, departure/expiry, opt-in follow and immediate escape. Bound
-   traffic; never log, undo, persist, replay or wake hidden pages for presence.
-   Verify two clients, differing view transforms, disconnect/rejoin, no stale
-   peers, unchanged authored versions and ordinary edits under loss. Verify
-   matched editor/server on dev when authorized; do not block M2 on release.
-2. **M2 — give the agent eyes.** Screenshot pixel → evaluated hit → stable
-   generated key → generating source → controlling inputs → guarded edit →
-   isolated preview → verified result. Return exact capture bounds, density,
-   camera and pixel mapping; test round trips at 1×/2×. Add arbitrary region,
-   resolution, current viewport, look-at, multiple views/times, screen bounds,
-   visibility versus geometric hits, occlusion and blank-frame diagnostics.
-   Compare alternatives without mutating the original. Run A now and repeat.
-3. **M3 — scale assets and partial loading.** Replace inline bytes with verified
-   references for images and geometry; preserve crop, undo, save, duplicate,
-   export, offline and sharing. Demand-fetch, deduplicate decoded resources,
-   release GPU memory. Load requested regions and dependency closure; distinguish
-   absent from unloaded. Hidden edits invalidate but do not eagerly evaluate.
-   Check cold bytes, incremental work, eviction/reopen and crossed remote edits
-   against a full-load oracle; retain both axes of the sleeping scaling test.
-4. **M4 — remove the creative ceiling.** Nested transforms/groups and reusable
-   3D components → shared geometry, instancing and dynamic buffers → UVs and
-   textures → authored materials, lights, shadows and environments → glTF/GLB
-   import → programmable effects where B/E show need. Improve typography and
-   combined 2D/3D presentation. Verify rendered pixels, transformed picking,
-   bounds and resource reuse on WebGL2, WebGPU and native. Run B/D.
-5. **M5 — programmable interaction.** Ray-based 3D pointer actions, JS
-   constraints, custom handles, tools and inspectors, shared simulation time
-   and scrubbing. One mechanical assembly must work from a 3D drag, linked
-   schematic and generated inspector on the same parameters. Preview live,
-   cancel cleanly on Escape/view closure/replacement, undo once. Run E.
-6. **M6 — prove persistence.** Close remaining provenance, reusable libraries,
-   alternatives and long-project gaps from C. Rerun A–E with independent
-   agents and real workflows. Publish negative results and costs too. A pass
-   requires comparative evidence, not merely a harness or a scripted oracle.
-
 ## Original §12 scorecard
 
-**14 working / 19 partial / 4 not started. No phase exit proven.** Each numbered
+**Baseline from 12 December — 14 working / 19 partial / 4 not started.**
+These historical counts predate recovery. The table tracks capability IDs,
+not M1–M6 progress. No comparative exit has been proven. Each numbered
 item is counted once. W = implemented at the stated scope, P = incomplete or
 missing evidence, N = absent. Update totals and cite tests when moving an item.
 The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
@@ -203,7 +234,7 @@ The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 | 3.2 | P | Authored transforms; nested generated scenes and component placement remain. |
 | 3.3 | N | Shared 3D geometry and instancing. |
 | 3.4 | P | Basic materials; authored lighting, shadows and environments remain. |
-| 3.5 | P | Image planes and crop; asset references, UVs, mesh textures and import remain. |
+| 3.5 | P | Image references, planes and crop verified. Mesh UVs, textures and import remain. |
 | 3.6 | P | Text measurement, fonts and themes; typography parity unmeasured. |
 | 3.7 | P | Mixed 2D/3D embeds; judge richer presentation. |
 | 3.8 | N | Programmable visual effects. |

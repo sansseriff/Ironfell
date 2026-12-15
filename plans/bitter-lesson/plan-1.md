@@ -1,5 +1,7 @@
 # Bitter-lesson plan 1: the component boundary, kernels and the plot pilot
 
+> **Completed foundation, superseded work order · 2026-12-15.** The [Iron product plan](mission.md) supersedes this queue. Keep the evidence below for reference. Earlier status labels and instructions are historical.
+
 **Status:** Drafted 2026-12-08; revised 2026-12-08 after two 3-member architecture
 council reviews (adding `BL-10` and staging Plan 2). **`BL-10` built 2026-12-08**
 **`BL-2` and `BL-1` built 2026-12-08** (see their "Done" notes; `BL-1` built

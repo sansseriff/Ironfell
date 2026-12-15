@@ -1,20 +1,16 @@
 # Plans: where to start
 
-**Updated:** 2026-11-23 for the revised 4-layer engine & discrete-variation plan (`handoff-engine.md`, `specs/engine.md`, `specs/patches.md`, `notes/postmortem-universal-patch-algebra.md`). Update this file whenever a plan is added,
-finishes, or is superseded.
+**Updated 2026-12-15.** Use the [Iron product plan](bitter-lesson/mission.md)
+for priorities, outstanding work, acceptance checks and next steps. It supersedes
+the product handoff, numbered Bitter Lesson plans and integration recovery queue.
 
 ## 1. Read first (a new agent)
 
-0. **[Standing mission and next action](bitter-lesson/mission.md)**: read on
-   every continuation. Owns the original 37 goals, evidence gates and execution
-   order for the AI/3D rework, ahead of older handoff queues. Roadmap Status
-   remains authoritative for what shipped.
-   See the [December integration review](notes/integration-audit.md) for architecture decisions and open follow-ups.
-   [Integration recovery](integration-recovery.md) records the completed five-phase cleanup and final checks. Continue with the standing mission.
-1. **[`roadmap.md`](roadmap.md)**: the stage map (A–I) and its **Status** table, the one
-   place that records what is done.
-2. **The handoff for your track**, the one place that says what to do next and in
-   what order:
+1. [Product plan](bitter-lesson/mission.md) on every continuation. Start with its
+   checkpoint. The [roadmap Status table](roadmap.md#status) is the shipping log.
+2. Consult the relevant technical reference for implementation details.
+   - [Native agents](specs/native-agents.md) is an active parallel implementation.
+     [Scopes](specs/scopes.md) covers persistence and collaboration.
    - **Unified engine** (recorded-read graph & `settle(mode)`, lean lexical virtual views,
      local need counts, visibility gate, host scaling, first-class node inspectability,
      and small discrete variations for states/slides/takes/narratives):
@@ -22,13 +18,9 @@ finishes, or is superseded.
      [`specs/engine.md`](specs/engine.md), the grounded discrete-variation & inspectability
      plan in [`specs/patches.md`](specs/patches.md), and the post-mortem of the reverted
      universal patch algebra in [`notes/postmortem-universal-patch-algebra.md`](notes/postmortem-universal-patch-algebra.md).
-   - **Product work** (documents, compositions, tools, signals, lessons):
-     [`handoff-product.md`](handoff-product.md). Several tasks are open; it says to ask
-     the user which.
-   - **Rendering performance** (stage H): [`handoff-render.md`](handoff-render.md) §4.
-   - **The bitter-lesson crusade** (reworking engine, floor, components and the agent SDK
-     so Iron owns the boundary and code owns the algorithms; red-team driven):
-     [`bitter-lesson/README.md`](bitter-lesson/README.md), then its current plan, [`bitter-lesson/plan-2.md`](bitter-lesson/plan-2.md).
+   - **Rendering performance** (stage H) uses [the rendering handoff](handoff-render.md) §4.
+   - [Recovery verification](integration-recovery.md) and the [audit](notes/integration-audit.md)
+     are historical evidence.
 3. **[`.claude/skills/run-iron/SKILL.md`](../.claude/skills/run-iron/SKILL.md)**: build,
    serve, drive, the smoke script and its expected output.
 4. **[`guide2/index.html`](guide2/index.html)**: a readable walkthrough of the system as
@@ -57,9 +49,9 @@ work under a plan gets the next free number.
 | Prefix | Plan | Numbering |
 |---|---|---|
 | `EN` | [`handoff-engine.md`](handoff-engine.md) | `EN-0`–`EN-2c` done; `EN-3`–`EN-6b` retired (reverted 2026-11-23); done: `EN-12`, `EN-13`, `EN-7`, `EN-8a`, `EN-8b`, `EN-8c.0`, `EN-8c` (council-reviewed 2026-11-24), `EN-17`, `EN-9`, `EN-10`, `EN-14`; next: `EN-18`; then: `EN-20`, `EN-19`, `EN-15`, `EN-16`, `EN-11` |
-| `RH` | [`handoff-render.md`](handoff-render.md) | its §4 items (`RH-4`); keys added when it is next edited (`RE-4.3` moved to §10) |
-| `PD` | [`handoff-product.md`](handoff-product.md) | its §4 subsections and items (`PD-4.2.3`); keys added when it is next edited |
-| `BL` | [`bitter-lesson/plan-1.md`](bitter-lesson/plan-1.md) (the bitter-lesson crusade, [`bitter-lesson/README.md`](bitter-lesson/README.md)) | `BL-1`–`BL-11` in plan 1 (built; `BL-8` run 2026-12-09); `BL-12`–`BL-23` in [`bitter-lesson/plan-2.md`](bitter-lesson/plan-2.md) (drafted 2026-12-09); later crusade plans take the next free numbers |
+| `RH` | [`handoff-render.md`](handoff-render.md) | its §4 items (`RH-4`); historical keys only (`RE-4.3` moved to §10) |
+| `PD` | [`handoff-product.md`](handoff-product.md) | its §4 subsections and items (`PD-4.2.3`); historical keys only |
+| `BL` | [`bitter-lesson/plan-1.md`](bitter-lesson/plan-1.md) (the bitter-lesson crusade, [`bitter-lesson/README.md`](bitter-lesson/README.md)) | `BL-1`–`BL-11` in plan 1 (built; `BL-8` run 2026-12-09); `BL-12`–`BL-23` in [`bitter-lesson/plan-2.md`](bitter-lesson/plan-2.md) (drafted 2026-12-09); historical keys only |
 | `AF` | [`agent-feedback/recommendations.md`](agent-feedback/recommendations.md) | `AF-1`–`AF-35` (the built-in agent's own feedback, sessions 2026-11-06 to 12-01; its Status section says what is fixed, what is left and why, and where to start) |
 | `NA` | [`specs/native-agents.md`](specs/native-agents.md) | `NA-1`–`NA-7` (drafted 2026-12-14): native CLI agents (Claude Code, Codex, ACP) with Iron's chat and an `iron` MCP server, after T3 Code; supersedes `specs/agent-runtimes.md` |
 
@@ -183,7 +175,7 @@ passes 15 checks and the 100,000-runtime-entity concurrency fixture passes 17.
 The shared typed UI protocol, input dispatch, session lifecycle and scoped reads
 landed 2026-10-26; the rebuilt packaged workspace now passes 22 checks, including
 a real webview reload. Human input/display testing and comparison gates remain. A bounded experiment no longer waits
-for raster caching. Its work order is in `handoff-product.md` §4.1; the full port
+for raster caching. Its original proposal is in `handoff-product.md` §4.1; the full port
 and other platforms remain unscheduled.
 
 [`10_engine-boundary.md`](vision/10_engine-boundary.md) (2026-10-17) settles who

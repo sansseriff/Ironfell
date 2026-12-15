@@ -1,5 +1,7 @@
 # The bitter-lesson crusade
 
+> **Historical thesis and method · 2026-12-15.** The [Iron product plan](mission.md) supersedes this queue. Keep the evidence below for reference. Earlier status labels and instructions are historical.
+
 **Started:** 2026-12-08, after the code-model benchmark
 ([`specs/code-model-experiment.md`](../specs/code-model-experiment.md) §7).
 

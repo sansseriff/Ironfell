@@ -221,6 +221,25 @@ assignment with a failing example.
   combined branch, confirm data disposition and verify on disposable data
   before any authorized merge that deploys to dev.
 
+**M1 implementation order after source review**
+
+1. Combine the server changes away from master. Both branches use migration
+   0004. Check applied versions before numbering the combined migrations.
+   Stop before deleting unassigned scopes unless their disposition is approved.
+   Verify deployment configuration and bootstrap on disposable data.
+2. Preserve schema 27 atomic publication. Authorize staging against the target
+   organization before a scope exists. Include organization, user, scope and
+   hash in staged identity. Verify membership again at creation. Test incomplete
+   publication and isolation across users and across one user's organizations.
+3. Coordinate server and editor role delivery before enabling the library.
+   Install viewers read-only. Distinguish changed roles, expired sign-in,
+   removed access and transport loss even if the socket never opens. Preserve
+   pending edits for their original account. Test switching users on one device,
+   role downgrade during editing and reconnect with unsent work.
+4. Prove automatic discovery and convergence on two devices with disposable
+   accounts. Verify native sign-in separately. These checks are pending.
+
+
 ## How to resume and when to stop
 
 1. Read this file, roadmap Status and the relevant implementation spec. Check

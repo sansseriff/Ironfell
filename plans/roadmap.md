@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [M1 integration review](bitter-lesson/mission.md) | 2026-12-15 · Confirmed duplicate migration 0004, destructive scope cleanup, incompatible upload staging and missing viewer role at connect. Source review only. Combined server and two-device verification pending. |
 | [Product delivery](bitter-lesson/mission.md#assigning-work-to-opus-55) | 2026-12-15 · Assigned milestone boundaries and acceptance checks. Native and accounts PRs reviewed for integration dependencies. Neither merged. |
 | [Product plan](bitter-lesson/mission.md) | 2026-12-15 · Consolidated M1–M6, the parallel native agent track, account integration and reference-driven authoring. M2 trial A is next. Planning only. |
 | [SDK and document integration](integration-recovery.md) | 2026-12-15 · 5A–5C complete. Generated command replies, separate plan and commit requests, indexed scene and transaction reads, evaluated placement bounds, editable source units and component ownership. Final review fixes cover shared formula graphs, tiny coefficients, repeated kernels, shared inputs and omitted keys. Product work resumes in the mission queue. |

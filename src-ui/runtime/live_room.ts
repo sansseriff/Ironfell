@@ -7,25 +7,8 @@ const PRESENCE_BACKLOG = 64 * 1024;
 
 type Connection = { socket: WebSocket; frames: string[]; heartbeat: ReturnType<typeof setInterval> };
 
-export interface RoomCommitReply {
-  local: number;
-  pending: number;
-  pushes: string[];
-  rejected: number;
-  after: number;
-  outbox?: string;
-}
-
-export interface RoomOpenReply extends RoomCommitReply {
-  client: number;
-  version: number;
-  outbox: string;
-}
-
-export type RoomExchangeReply =
-  | { deferred: true; reload?: false }
-  | { deferred?: false; reload: true; local: number; after: number; outbox: string }
-  | (RoomCommitReply & { deferred?: false; reload?: false; version: number });
+import type { RoomCommit as RoomCommitReply, RoomOpen as RoomOpenReply, Exchange as RoomExchangeReply } from './protocol.generated';
+export type { RoomCommitReply, RoomOpenReply, RoomExchangeReply };
 
 export class ScopeDownloadError extends Error {
   constructor(readonly status: number) { super('Room download failed (' + status + ')'); }

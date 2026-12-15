@@ -12,7 +12,7 @@ function fakeHost(preview: (r: PreviewRequest) => any) {
   const previews: PreviewRequest[] = [];
   const host = {
     command: async (command) => { const { fn, args } = documentArguments(command);
-      if (fn === 'tx_apply') { applied.push(JSON.parse(args[0] as string)); return { ok: true, version: 8, models: [], aliases: { $n1: '#40' } }; }
+      if (fn === 'tx_apply') { applied.push(args[0] as any); return { ok: true, version: 8, models: [], aliases: { $n1: '#40' } }; }
       if (fn === 'version') return { version: 7, instance: 'A', scope: null };
       return { version: 7, nodes: [], truncated: false, total: 0 };
     },

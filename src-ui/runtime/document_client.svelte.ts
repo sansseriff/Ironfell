@@ -50,8 +50,8 @@ import { PendingRequests } from './pending_requests';
 import type { ClientRequest, RequestPayload, UiRequest, UiEvent } from './protocol';
 import { lastCopied } from './clipboard';
 import { controlState, runCommand, type MenuItem } from './commands.svelte';
-import { documentArguments, type DocumentCommand } from './protocol.generated';
-import { Scopes, webLocks, type ScopeLogReply, type ScopeState } from './scopes';
+import { documentArguments, type DocumentCommand, type ReplyOf } from './protocol.generated';
+import { Scopes, webLocks, type ScopeState } from './scopes';
 import { OpfsScopeStorage } from './scope_storage';
 import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
 import { persistent, scopesUrl, showScope, takeOpeningFile, target } from '../route';
@@ -559,7 +559,7 @@ export class DocumentClient {
         if (ready.timedOut) throw new Error('Models did not settle before capture');
       },
       textures: async source => {
-        const hashes = await this.command<string[]>({ op: 'image_demand', source });
+        const hashes = await this.command({ op: 'image_demand', source });
         deadline.throwIfAborted();
         await Promise.all(hashes.map(async hash => {
           if (!await this.imageAssets.hydrateHash(hash)) throw new Error(`Missing image asset ${hash}`);
@@ -615,7 +615,7 @@ export class DocumentClient {
   /** Apply `<edit>` markup as the model would. Resolves with the outcome. */
   async edit(xml: string, label?: string): Promise<any> {
     const life = this.documentLife.signal;
-    const { instance } = await this.command<{ instance: string }>({ op: 'version' });
+    const { instance } = await this.command({ op: 'version' });
     life.throwIfAborted();
     const { applyEdit } = await import('../model/edit');
     return applyEdit(await this.agentApi(instance, life), xml, label);
@@ -640,7 +640,7 @@ export class DocumentClient {
     this.asking = true;
     const life = this.documentLife.signal;
     try {
-      const { instance } = await this.command<{ instance: string }>({ op: 'version' });
+      const { instance } = await this.command({ op: 'version' });
       if (this.agentProvider !== 'anthropic') await this.connectLocalAgent();
       if (generation !== this.generation) throw new Error('session disposed');
       life.throwIfAborted();
@@ -672,11 +672,11 @@ export class DocumentClient {
 
   replaceSelection(nodes: string[]) {
     const items_json = JSON.stringify(nodes.map(node => ({ node })));
-    return this.command<{ ok: boolean; error?: string }>({ op: 'select', items_json, mode: 'replace' });
+    return this.command({ op: 'select', items_json, mode: 'replace' });
   }
 
   /** Checked, named payloads at the shell boundary; positional FFI stays here. */
-  async command<T = any>(command: DocumentCommand): Promise<T> {
+  async command<C extends DocumentCommand>(command: C): Promise<ReplyOf<C>> {
     return JSON.parse(await this.request('documentCall', documentArguments(command)));
   }
 
@@ -713,7 +713,7 @@ export class DocumentClient {
     // webview reload) keeps it: `demo` answers `already`, and so does the
     // showcase, so neither lands on top of it.
     const demo = async () => {
-      const r = await this.command<{ ok: boolean; already?: boolean; error?: string }>({ op: 'demo' });
+      const r = await this.command({ op: 'demo' });
       if (!r.ok) throw new Error(r.error ?? 'the demo was refused');
       if (!r.already && q.get('showcase') !== '0') await this.command({ op: 'showcase' });
       return !r.already;
@@ -784,10 +784,10 @@ export class DocumentClient {
     this.scopeWaiters.add(resolve);
     const timeout = setTimeout(resolve, 15000);
     try {
-      if ((await this.command<ScopeLogReply>({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending) {
+      if ((await this.command({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending) {
         await promise;
         if (this.generation !== session) throw new Error('session disposed');
-        if ((await this.command<ScopeLogReply>({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending)
+        if ((await this.command({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending)
           throw new Error('The engine did not install the document');
       }
     } finally {
@@ -845,7 +845,7 @@ export class DocumentClient {
 
   /** Read the composition list now, rather than at the next change. */
   async refreshCompositions(): Promise<CompositionEntry[]> {
-    const list = await this.command<CompositionEntry[]>({ op: 'compositions' });
+    const list = await this.command({ op: 'compositions' });
     this.setCompositions(list);
     return list;
   }
@@ -1002,7 +1002,7 @@ export class DocumentClient {
   private async portableFile() {
     if (this.scopes) return this.scopes.exportFile();
     const snapshot = await this.save();
-    const hashes = await this.command<string[]>({ op: 'image_assets', snapshot });
+    const hashes = await this.command({ op: 'image_assets', snapshot });
     return { name: 'iron-document', text: await packScopeFile(snapshot, hashes, hash => this.imageAssets.read(hash)) };
   }
 
@@ -1029,7 +1029,7 @@ export class DocumentClient {
     if (this.scopes) await this.scopes.importFile(text, file.name.replace(/\.json$/i, ''));
     else {
       const { document, images } = await unpackScopeFile(text);
-      checkImages(await this.command<string[]>({ op: 'image_assets', snapshot: document }), images);
+      checkImages(await this.command({ op: 'image_assets', snapshot: document }), images);
       for (const bytes of images.values()) await this.imageAssets.store(bytes);
       await this.load(document);
     }

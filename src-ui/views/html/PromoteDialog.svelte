@@ -27,7 +27,7 @@
   let busy = $state(false);
 
   const ask = (dry: boolean, clips: Clip[] | null) =>
-    doc.command<Answer>({ op: "author", verb: "promote", args: JSON.stringify({ entity, machine: name.trim(), states, at, dry, ...(clips ? { clips: clips.filter((c) => !off.has(c.id)).map((c) => c.id) } : {}) }) });
+    doc.command({ op: "author", verb: "promote", args: JSON.stringify({ entity, machine: name.trim(), states, at, dry, ...(clips ? { clips: clips.filter((c) => !off.has(c.id)).map((c) => c.id) } : {}) }) });
 
   // A fresh dialog starts from every clip on the instance.
   $effect(() => {

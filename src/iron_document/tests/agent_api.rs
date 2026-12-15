@@ -292,6 +292,9 @@ fn live_code_models_tracks_runtime_kernels_not_definition_blueprints_or_find_lim
     apply(&mut many, Actor::Model, serde_json::Value::Array(intents));
     let truncated = many.agent_find(&FindQuery { ty: Some("code_model".into()), ..Default::default() }).unwrap();
     assert!(truncated.truncated && truncated.nodes.len() == 500);
+    let complete = many.agent_find(&FindQuery { all: true, types: vec!["code_model".into(), "group".into()], ..Default::default() }).unwrap();
+    assert!(!complete.truncated);
+    assert_eq!(complete.nodes.iter().filter(|n| n.ty == "code_model").count(), 505);
     assert_eq!(many.live_code_models().len(), 505);
 }
 
@@ -319,17 +322,19 @@ fn model_inputs_separate_editable_sources_from_computed_dependencies() {
     let t_ans = store.agent_tree(&TreeQuery { scope: Some(a["$m"].to_string()), depth: Some(0), ..Default::default() }).unwrap();
     let inputs = serde_json::to_value(&t_ans.nodes[0].inputs).unwrap();
     let leaf = |id: &str, leaf: &str| json!({ "id": id, "leaf": leaf });
-    assert_eq!(inputs[0], json!({ "name": "pitch", "source": { "id": p, "type": "let", "leaf": "let.value" }, "reads": [leaf(&p, "let.value")] }));
-    assert_eq!(inputs[1], json!({ "name": "twice", "source": { "id": p, "type": "let", "leaf": "let.value" }, "reads": [leaf(&q, "let.value")] }), "a linear binding edits what it reads");
+    assert_eq!(inputs[0], json!({ "name": "pitch", "kind": "source", "source": { "id": p, "type": "let", "leaf": "let.value" }, "reads": [leaf(&p, "let.value")] }));
+    assert_eq!(inputs[1], json!({ "name": "twice", "kind": "source", "source": { "id": p, "type": "let", "leaf": "let.value", "scale": 2.0 }, "reads": [leaf(&q, "let.value")], "depends": [leaf(&p, "let.value")] }), "a linear binding edits what it reads with scale");
     assert_eq!(inputs[2]["name"], "sum");
+    assert_eq!(inputs[2]["kind"], "computed");
     assert!(inputs[2].get("source").is_none(), "a formula of two params is computed: {}", inputs[2]);
     let mut sum_reads: Vec<String> = inputs[2]["reads"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_owned()).collect();
     sum_reads.sort();
     let mut pq = vec![p.clone(), q.clone()];
     pq.sort();
     assert_eq!(sum_reads, pq);
-    assert_eq!(inputs[3], json!({ "name": "other", "reads": [leaf(&m2, "query.value")] }), "another model's data is a dependency, not a source");
-    assert_eq!(inputs[4], json!({ "name": "time", "reads": [leaf(&t, "accumulate.value")] }), "a clock is driven by time");
+    assert_eq!(inputs[3], json!({ "name": "other", "kind": "computed", "reads": [leaf(&m2, "query.value")] }), "another model's data is a dependency, not a source");
+    assert_eq!(inputs[4], json!({ "name": "time", "kind": "time", "reads": [leaf(&t, "accumulate.value")] }), "a clock is driven by time");
+    assert_eq!(inputs[5]["kind"], "source");
     assert_eq!(inputs[5]["source"], json!({ "id": entity, "type": "entity", "leaf": "args.level", "use": sl }), "a placed slider's value edits its level: {}", inputs[5]);
     assert_eq!(inputs[5]["reads"].as_array().unwrap().len(), 1);
 }
@@ -355,7 +360,7 @@ fn owners_name_scene_items_and_nested_parts_of_placed_components() {
     let copy = NodeId::item(s, "wheel-2", shape).unwrap();
     let read = |store: &Store, id: NodeId| store.agent_tree(&TreeQuery { scope: Some(id.to_string()), depth: Some(0), include_derived: true, ..Default::default() });
     let owners = serde_json::to_value(&read(&store, copy).unwrap().nodes[0].owners).unwrap();
-    assert_eq!(owners, json!([{ "kind": "item", "of": s.to_string(), "derived": false, "item": NodeId::item_scope(s, "wheel-2").unwrap().to_string(), "key": "wheel-2", "model": m.to_string() }]));
+    assert_eq!(owners, json!([{ "kind": "item", "of": s.to_string(), "derived": false, "item": NodeId::item_scope(s, "wheel-2").unwrap().to_string(), "key": "wheel-2", "model": m.to_string(), "models": [m.to_string()] }]));
     assert!(read(&store, s).unwrap().nodes[0].owners.is_empty(), "an authored node has no owner");
     let gone = read(&store, NodeId::item(s, "wheel-9", shape).unwrap()).unwrap_err();
     assert!(gone.contains(&format!("code model {m} does not draw item key 'wheel-9' in its scene {s}")), "{gone}");
@@ -388,4 +393,283 @@ fn a_scene_with_two_model_dependencies_has_no_single_edit_owner() {
         { "op": "create", "type": "group", "in": "$c", "id": "$g", "props": { "name": "mixed", "repeat.each": { "bind": "get($a, 'scene', get($b, 'scene', list()))" } } }
     ]));
     assert_eq!(iron_document::handle::scene_model_of(store.tree(), store.reactive(), a["$g"]), None);
+    let group_dto = &store.agent_tree(&TreeQuery { scope: Some(a["$g"].to_string()), depth: Some(0), ..Default::default() }).unwrap().nodes[0];
+    assert_eq!(group_dto.scene_of, None);
+    let mut expected_models = vec![a["$a"].to_string(), a["$b"].to_string()];
+    expected_models.sort();
+    let mut got_models = group_dto.scene_models.clone();
+    got_models.sort();
+    assert_eq!(got_models, expected_models);
+}
+
+/// 5B-3 & 5C-6: Unicode and punctuation keys survive explain (owners), deletion
+/// (repeat.omit + missing reason), and undo.
+#[test]
+fn unicode_and_punctuation_keys_survive_owners_delete_missing_and_undo() {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$m", "props": { "name": "uni", "model": "code:js", "source": "run()", "debounce": 0 } },
+        { "op": "create", "type": "group", "in": "$c", "id": "$s", "props": { "name": "uni scene", "repeat.each": { "bind": "get($m, 'scene', list())" }, "repeat.max": 50 },
+          "children": [{ "type": "path", "id": "$shape", "props": { "name": "shape", "d": { "bind": "$s.repeat.item.d" } } }] },
+        { "op": "create", "type": "group", "in": "$c", "id": "$rep", "props": { "name": "labels", "repeat.each": { "bind": "list('café:a/b', 'π/2')" }, "repeat.max": 10 },
+          "children": [{ "type": "rect", "id": "$cell", "props": { "name": "cell", "w": 10, "h": 10 } }] },
+    ]));
+    let (m, s, shape, rep, cell) = (a["$m"], a["$s"], a["$shape"], a["$rep"], a["$cell"]);
+    let due = store.advance_queries(0.0);
+    // Simulate scene.ts emitting a sanitized ASCII `id` alongside the original Unicode/punctuation `key`.
+    let scene = json!({ "data": {}, "scene": [
+        { "id": "1_abc", "key": "α/1", "d": "M 0 0 L 1 0" },
+        { "id": "ob_2", "key": "o'brien:2", "d": "M 0 0 L 1 0" },
+    ]});
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&scene))));
+    store.advance_queries(0.1);
+
+    let read = |st: &Store, id: NodeId| st.agent_tree(&TreeQuery { scope: Some(id.to_string()), depth: Some(0), include_derived: true, ..Default::default() });
+    let alpha_copy = NodeId::item(s, "1_abc", shape).unwrap();
+    let quote_copy = NodeId::item(s, "ob_2", shape).unwrap();
+    assert_eq!(serde_json::to_value(&read(&store, alpha_copy).unwrap().nodes[0].owners).unwrap()[0]["key"], "α/1");
+    assert_eq!(serde_json::to_value(&read(&store, quote_copy).unwrap().nodes[0].owners).unwrap()[0]["key"], "o'brien:2");
+
+    // Ordinary repeat over Unicode/punctuation strings preserves the original key and template.
+    let cafe_step = id::item_key("café:a/b");
+    let cafe_copy = NodeId::item(rep, &cafe_step, cell).unwrap();
+    let cafe_owners = serde_json::to_value(&read(&store, cafe_copy).unwrap().nodes[0].owners).unwrap();
+    assert_eq!(cafe_owners[0]["key"], "café:a/b");
+    assert_eq!(cafe_owners[0]["template"], cell.to_string());
+
+    // Delete both copies: both are omitted and missing() preserves the original Unicode keys.
+    apply(&mut store, Actor::Human, json!([
+        { "op": "delete", "id": alpha_copy.to_string() },
+        { "op": "delete", "id": cafe_copy.to_string() },
+    ]));
+    assert!(!store.tree().is_live(alpha_copy));
+    assert!(!store.tree().is_live(cafe_copy));
+    let alpha_gone = read(&store, alpha_copy).unwrap_err();
+    assert!(alpha_gone.contains("item key 'α/1'") && alpha_gone.contains("omitted"), "{alpha_gone}");
+    let cafe_gone = read(&store, cafe_copy).unwrap_err();
+    assert!(cafe_gone.contains("item key 'café:a/b'") && cafe_gone.contains("omitted"), "{cafe_gone}");
+
+    // Undo restores both copies with their original keys intact.
+    store.undo(1).unwrap().unwrap();
+    assert!(store.tree().is_live(alpha_copy));
+    assert!(store.tree().is_live(cafe_copy));
+    assert_eq!(serde_json::to_value(&read(&store, alpha_copy).unwrap().nodes[0].owners).unwrap()[0]["key"], "α/1");
+    assert_eq!(serde_json::to_value(&read(&store, cafe_copy).unwrap().nodes[0].owners).unwrap()[0]["key"], "café:a/b");
+}
+
+/// 5B-4, 5B-5, 5B-6, 5B-9: provenance (source/computed/instance/time), slider
+/// unit 10 and quantity units, multi-figure shared entities, and transitive
+/// multi-model dependencies.
+#[test]
+fn model_inputs_cover_provenance_slider_units_multiple_figures_and_all_dependencies() {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$p", "props": { "name": "p", "value": 2 } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$aff", "props": { "name": "aff", "value": { "bind": "2 * $p + 5" } } },
+        // Unstepped accumulate and placed std:clock must both classify as time-driven.
+        { "op": "create", "type": "accumulate", "in": "$c", "id": "$t", "props": { "name": "raw_clock", "next": { "bind": "$t + $t.accumulate.dt" } } },
+        { "op": "place", "def": "std:clock", "in": "$c", "id": "$clk", "props": { "name": "clk", "playing": true } },
+        // Slider with unit = 10 (5B-5) and slider with physical unit = 10 mW.
+        { "op": "place", "def": "std:slider", "in": "$c", "id": "$s10", "props": { "name": "gap10", "level": 3, "min": 0, "max": 10, "unit": 10 } },
+        { "op": "place", "def": "std:slider", "in": "$c", "id": "$smw", "props": { "name": "beam", "level": 3, "min": 0, "max": 10, "unit": "10 mW" } },
+        // Shared slider with TWO figures (5B-6): create two sliders, then link them to one entity.
+        { "op": "place", "def": "std:slider", "in": "$c", "id": "$f1", "props": { "name": "shared1", "level": 4, "min": 0, "max": 10, "unit": 10 } },
+        { "op": "place", "def": "std:slider", "in": "$c", "id": "$f2", "props": { "name": "shared2", "level": 4, "min": 0, "max": 10, "unit": 10 } },
+        // Two upstream models read directly and through lets (5B-9).
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$m1", "props": { "name": "m1", "model": "code:js", "source": "run()", "debounce": 0 } },
+        { "op": "create", "type": "code_model", "in": "$c", "id": "$m2", "props": { "name": "m2", "model": "code:js", "source": "run()", "debounce": 0 } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$l1", "props": { "name": "l1", "value": { "bind": "get($m1.query.value, 'data', 0)" } } },
+        { "op": "create", "type": "let", "in": "$c", "id": "$l2", "props": { "name": "l2", "value": { "bind": "get($m2.query.value, 'data', 0)" } } },
+    ]));
+    let f1_ent = expand::use_entity(store.tree(), a["$f1"]).unwrap();
+    let f2_ent = expand::use_entity(store.tree(), a["$f2"]).unwrap();
+    // Point $f2's Figures relation to $f1's entity so one entity has two live figures.
+    let old_rel = store.tree().relations_from(a["$f2"]).find(|r| r.rel == RelKind::Figures).unwrap().id;
+    let new_rel = store.authored().next_relation_id();
+    store.apply(tx(Actor::Model, vec![
+        Op::Unlink { id: old_rel },
+        Op::Link { rel: Relation { id: new_rel, from: a["$f2"], to: f1_ent, rel: RelKind::Figures, data: Default::default() } },
+        Op::Delete { id: f2_ent },
+    ])).unwrap();
+    // Place a std:plot: its own kernel's `overrides` input reads internal `#entity/$ov.let.value`
+    // (instance-owned, 5B-4), while its `w` input resolves to editable `#p.size.w`.
+    let plot_use = apply(&mut store, Actor::Model, json!([
+        { "op": "place", "def": "std:plot", "in": a["$c"].to_string(), "id": "$plot", "props": {
+            "name": "bode", "x": 40, "y": 40, "w": 420, "h": 240,
+            "data": { "bind": "record(x: series(0, 1, 2), y: series(0, 1, 4))" },
+            "xKey": "x", "columns": { "bind": "list('y')" },
+        } },
+    ]))["$plot"];
+    let plot_kernel = store.tree().descendants(plot_use).into_iter()
+        .find(|n| n.is_expanded() && store.tree().ty_of(*n).is_some_and(|t| t.name() == "code_model"))
+        .expect("plot kernel");
+    let m = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "code_model", "in": a["$c"].to_string(), "id": "$m", "props": { "name": "consumer", "model": "code:js", "source": "run()", "debounce": 0,
+          "input": { "bind": format!(
+            "record(aff: {}.let.value, raw_t: {}.accumulate.value, clk_t: {}.seconds, gap10: {}.value, beam: {}.value, shared: {}.value, both: get({}.query.value, 'data', 0) + get({}.query.value, 'data', 0) + {}.let.value, indirect: {}.let.value + {}.let.value)",
+            a["$aff"], a["$t"], a["$clk"], a["$s10"], a["$smw"], a["$f1"], a["$m1"], a["$m2"], a["$p"], a["$l1"], a["$l2"]
+          ) } } },
+    ]))["$m"];
+
+    // Note: advance_steps NOT called yet — raw_t and clk_t must STILL be time-driven!
+    let t_ans = store.agent_tree(&TreeQuery { scope: Some(m.to_string()), depth: Some(0), ..Default::default() }).unwrap();
+    let inputs = serde_json::to_value(&t_ans.nodes[0].inputs).unwrap();
+    let by_name = |name: &str| inputs.as_array().unwrap().iter().find(|i| i["name"] == name).unwrap().clone();
+
+    // Affine linear let: scale 2, offset 5
+    let aff = by_name("aff");
+    assert_eq!(aff["kind"], "source");
+    assert_eq!(aff["source"]["scale"], json!(2.0));
+    assert_eq!(aff["source"]["offset"], json!(5.0));
+
+    // Time-driven: both raw accumulate and std:clock port (even before advance_steps)
+    assert_eq!(by_name("raw_t")["kind"], "time");
+    assert!(by_name("raw_t").get("source").is_none());
+    let clk_t = by_name("clk_t");
+    assert_eq!(clk_t["kind"], "time");
+    assert!(clk_t.get("source").is_none());
+    assert!(clk_t["depends"].as_array().unwrap().iter().any(|d| d["leaf"] == "accumulate.value"), "{clk_t}");
+
+    // 5B-5: slider with unit 10 -> scale 10.0 on args.level
+    let gap10 = by_name("gap10");
+    assert_eq!(gap10["kind"], "source");
+    assert_eq!(gap10["source"]["leaf"], "args.level");
+    assert_eq!(gap10["source"]["use"], a["$s10"].to_string());
+    assert_eq!(gap10["source"]["scale"], json!(10.0));
+    assert!(gap10["source"].get("offset").is_none());
+
+    // 5B-5: slider with physical unit 10 mW -> scale 0.01, unit "10 mW", inputUnit "W"
+    let beam = by_name("beam");
+    assert_eq!(beam["kind"], "source");
+    assert_eq!(beam["source"]["scale"], json!(0.01));
+    assert_eq!(beam["source"]["unit"], "10 mW");
+    assert_eq!(beam["source"]["inputUnit"], "W");
+
+    // 5B-6: shared slider with two figures -> NO `use`, BOTH figures in `uses`
+    let shared = by_name("shared");
+    assert_eq!(shared["kind"], "source");
+    assert!(shared["source"].get("use").is_none(), "must not pick arbitrary first figure: {shared}");
+    let mut expected_uses = vec![a["$f1"].to_string(), a["$f2"].to_string()];
+    expected_uses.sort();
+    assert_eq!(shared["source"]["uses"], json!(expected_uses));
+    assert_eq!(shared["source"]["scale"], json!(10.0));
+
+    // 5B-4: instance-owned leaf (`std:plot`'s internal `$ov` read by its kernel) is distinguished from computed
+    let k_ans = store.agent_tree(&TreeQuery { scope: Some(plot_kernel.to_string()), depth: Some(0), include_derived: true, ..Default::default() }).unwrap();
+    let k_inputs = serde_json::to_value(&k_ans.nodes[0].inputs).unwrap();
+    let ov = k_inputs.as_array().unwrap().iter().find(|i| i["name"] == "overrides").unwrap();
+    assert_eq!(ov["kind"], "instance", "{ov}");
+    assert!(ov.get("source").is_none());
+    assert_eq!(ov["owner"]["def"], "std:plot", "{ov}");
+    assert_eq!(ov["owner"]["use"], plot_use.to_string(), "{ov}");
+
+    // 5B-9: all dependencies preserved directly and through intermediate lets
+    let both = by_name("both");
+    assert_eq!(both["kind"], "computed");
+    let both_ids: Vec<&str> = both["reads"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert!(both_ids.contains(&a["$m1"].to_string().as_str()) && both_ids.contains(&a["$m2"].to_string().as_str()) && both_ids.contains(&a["$p"].to_string().as_str()), "{both}");
+
+    let indirect = by_name("indirect");
+    assert_eq!(indirect["kind"], "computed");
+    let dep_ids: Vec<&str> = indirect["depends"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert!(dep_ids.contains(&a["$m1"].to_string().as_str()) && dep_ids.contains(&a["$m2"].to_string().as_str()), "{indirect}");
+}
+
+/// 5B-7, 5B-8 & 5C-6: derived kernels identify placed instances, ordinary
+/// repeats identify their template, and missing nodes explain deletion/omission.
+#[test]
+fn derived_kernels_ordinary_repeats_and_missing_node_reasons() {
+    let mut store = Store::new();
+    let a = apply(&mut store, Actor::Model, json!([
+        { "op": "create", "type": "composition", "id": "$c", "props": { "name": "C", "dims": "2d" } },
+        { "op": "place", "def": "std:plot", "in": "$c", "id": "$p", "props": {
+            "name": "bode", "x": 40, "y": 40, "w": 420, "h": 240,
+            "data": { "bind": "record(x: series(0, 1, 2), y: series(0, 1, 4))" },
+            "xKey": "x", "columns": { "bind": "list('y')" },
+        } },
+        { "op": "create", "type": "group", "in": "$c", "id": "$g", "props": { "name": "row", "repeat.count": 3 },
+          "children": [{ "type": "rect", "id": "$cell", "props": { "name": "cell", "w": 10, "h": 10, "x": { "bind": "$g.repeat.index * 20" } } }] },
+        { "op": "create", "type": "rect", "in": "$c", "id": "$victim", "props": { "name": "victim", "w": 10, "h": 10 } },
+    ]));
+    // 5B-7: placed plot's derived kernel identifies placed std:plot $p.
+    let kernel = store.tree().descendants(a["$p"]).into_iter()
+        .find(|n| n.is_expanded() && store.tree().ty_of(*n).is_some_and(|t| t.name() == "code_model"))
+        .expect("plot kernel");
+    let k_dto = &store.agent_tree(&TreeQuery { scope: Some(kernel.to_string()), depth: Some(0), include_derived: true, ..Default::default() }).unwrap().nodes[0];
+    let k_owners = serde_json::to_value(&k_dto.owners).unwrap();
+    assert_eq!(k_owners[0]["kind"], "part");
+    assert_eq!(k_owners[0]["of"], a["$p"].to_string());
+    assert_eq!(k_owners[0]["derived"], false);
+    assert_eq!(k_owners[0]["def"], "std:plot");
+
+    // 5B-8: ordinary repeat copy carries its editable template id; item scope does not.
+    let item0 = NodeId::item_scope(a["$g"], "0").unwrap();
+    let copy0 = NodeId::item(a["$g"], "0", a["$cell"]).unwrap();
+    let copy_dto = &store.agent_tree(&TreeQuery { scope: Some(copy0.to_string()), depth: Some(0), include_derived: true, ..Default::default() }).unwrap().nodes[0];
+    let copy_owners = serde_json::to_value(&copy_dto.owners).unwrap();
+    assert_eq!(copy_owners[0]["kind"], "item");
+    assert_eq!(copy_owners[0]["of"], a["$g"].to_string());
+    assert_eq!(copy_owners[0]["template"], a["$cell"].to_string());
+    assert!(copy_owners[0].get("model").is_none());
+    let scope_dto = &store.agent_tree(&TreeQuery { scope: Some(item0.to_string()), depth: Some(0), include_derived: true, ..Default::default() }).unwrap().nodes[0];
+    assert!(serde_json::to_value(&scope_dto.owners).unwrap()[0].get("template").is_none());
+
+    // Editing the template updates all copies; setting a constant on one copy overrides only that copy.
+    apply(&mut store, Actor::Model, json!([{ "op": "set", "id": copy0.to_string(), "props": { "y": 15 } }]));
+    let copy1 = NodeId::item(a["$g"], "1", a["$cell"]).unwrap();
+    assert_eq!(store.resolved(copy0, "transform2d.y".parse().unwrap()).and_then(|v| v.as_f64()), Some(15.0));
+    assert_eq!(store.resolved(copy1, "transform2d.y".parse().unwrap()).and_then(|v| v.as_f64()), Some(0.0));
+
+    // 5C-6: deleting an authored node produces a tombstone deletion reason; deleting a repeat owner explains owner deletion.
+    apply(&mut store, Actor::Model, json!([
+        { "op": "delete", "id": a["$victim"].to_string() },
+        { "op": "delete", "id": a["$g"].to_string() },
+    ]));
+    let victim_err = store.agent_tree(&TreeQuery { scope: Some(a["$victim"].to_string()), depth: Some(0), ..Default::default() }).unwrap_err();
+    assert!(victim_err.contains("was deleted at version"), "{victim_err}");
+    let orphan_err = store.agent_tree(&TreeQuery { scope: Some(copy0.to_string()), depth: Some(0), ..Default::default() }).unwrap_err();
+    assert!(orphan_err.contains("was deleted at version"), "{orphan_err}");
+}
+
+#[test]
+fn shared_model_bindings_do_not_expand_exponentially() {
+    let mut store = Store::new();
+    let mut intents = vec![
+        json!({"op":"create","type":"composition","id":"$c","props":{"name":"Main","dims":"2d"}}),
+        json!({"op":"create","type":"let","id":"$v0","in":"$c","props":{"name":"base","value":1}}),
+    ];
+    for i in 1..=30 {
+        let prev = format!("$v{}", i - 1);
+        intents.push(json!({"op":"create","type":"let","id":format!("$v{i}"),"in":"$c",
+            "props":{"name":format!("v{i}"),"value":{"bind":format!("{prev} + {prev}")}}}));
+    }
+    intents.push(json!({"op":"create","type":"code_model","id":"$m","in":"$c",
+        "props":{"name":"consumer","model":"code:js","source":"run()","input":{"bind":"record(direct: $v30, computed: $v30 + 1)"}}}));
+    let ids = apply(&mut store, Actor::Model, json!(intents));
+    let answer = store.agent_find(&FindQuery { ty: Some("code_model".into()), ..Default::default() }).unwrap();
+    let inputs = answer.nodes[0].inputs.as_ref().unwrap();
+    let source = inputs[0].source.as_ref().unwrap();
+    assert_eq!(source.id, ids["$v0"].to_string());
+    assert_eq!(source.scale, Some(1073741824.0));
+    assert!(inputs[1].source.is_none());
+    assert_eq!(inputs[1].depends.len(), 1);
+    assert_eq!(inputs[1].depends[0].id, source.id);
+}
+
+#[test]
+fn missing_repeat_records_use_their_actual_index() {
+    let mut store = Store::new();
+    let ids = apply(&mut store, Actor::Model, json!([
+        {"op":"create","type":"composition","id":"$c","props":{"name":"Main","dims":"2d"}},
+        {"op":"create","type":"group","id":"$g","in":"$c","props":{"name":"rows",
+            "repeat.each":{"bind":"list(record(key: 'alpha'), record(key: 'beta'))"},
+            "repeat.omit":{"bind":"list('1')"}}}
+    ]));
+    for (step, key) in [("1", "beta"), ("99", "99")] {
+        let id = NodeId::item_scope(ids["$g"], step).unwrap();
+        let reason = store.agent_tree(&TreeQuery { scope: Some(id.to_string()), ..Default::default() }).unwrap_err();
+        assert!(reason.contains(&format!("item key '{key}'")), "{reason}");
+    }
 }

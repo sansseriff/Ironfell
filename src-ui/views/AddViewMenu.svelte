@@ -36,7 +36,7 @@
       compositions = [];
     }
     try {
-      const r = await controllerManager.docClient.command<{ ok: boolean; narratives: { id: string; name: string }[] }>({ op: 'narrative_list' });
+      const r = await controllerManager.docClient.command({ op: 'narrative_list' });
       narratives = r.ok ? r.narratives : [];
     } catch {
       narratives = [];

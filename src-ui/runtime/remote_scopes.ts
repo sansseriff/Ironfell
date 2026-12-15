@@ -1,13 +1,7 @@
 import { RemoteAssets } from './remote_assets';
 import { copyBytes, assertScopeId, isNonNegSafeInt, readSnapshotMeta, type ScopeStorage } from './scope_storage';
 
-export interface ScopeInfo {
-  schema: number;
-  scope: string | null;
-  version: number;
-  frozen: boolean;
-  busy: boolean;
-}
+export type ScopeInfo = import('./protocol.generated').ScopeInfo;
 
 export interface RemoteScopeHost {
   imageHashes(text: string): Promise<string[]>;

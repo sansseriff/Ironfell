@@ -10,7 +10,7 @@ fn argument<T:DeserializeOwned>(args:&[Value],index:usize)->Result<T,String>{
     serde_json::from_value(args.get(index).cloned().unwrap_or(Value::Null)).map_err(|e|format!("argument {index}: {e}"))
 }
 pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
-    Ok(match name {
+    let text = match name {
         "load" => { arity(args,1)?; crate::engine_api::document_load(app,argument::<String>(args,0)?)?; String::new() },
         "save" => { arity(args,0)?; crate::engine_api::document_save(app) },
         "scope_info" => { arity(args,0)?; crate::engine_api::scope_info(app) },
@@ -101,7 +101,8 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "doc_changes" => { arity(args,1)?; crate::engine_api::doc_changes(app,argument::<u64>(args,0)?) },
         "spatial_query" => { arity(args,1)?; crate::engine_api::spatial_query(app,argument::<String>(args,0)?) },
         "agent_undo" => { arity(args,1)?; crate::engine_api::agent_undo(app,argument::<String>(args,0)?) },
-        "tx_apply" => { arity(args,2)?; crate::engine_api::tx_apply(app,argument::<String>(args,0)?,argument::<String>(args,1)?) },
+        "tx_apply" => { arity(args,2)?; crate::engine_api::tx_apply(app,argument::<crate::engine_api::CommitRequest>(args,0)?,argument::<String>(args,1)?) },
+        "tx_plan" => { arity(args,2)?; crate::engine_api::tx_plan(app,argument::<Vec<serde_json::Value>>(args,0)?,argument::<String>(args,1)?) },
         "query_lags" => { arity(args,0)?; crate::engine_api::query_lags(app) },
         "settled" => { arity(args,1)?; crate::engine_api::settled(app,argument::<Vec<String>>(args,0)?) },
         "inspect_list" => { arity(args,3)?; crate::engine_api::document_inspect_list(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<String>(args,2)?) },
@@ -130,7 +131,10 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "query_result" => { arity(args,4)?; crate::engine_api::query_result(app,argument::<String>(args,0)?,argument::<u64>(args,1)?,argument::<bool>(args,2)?,argument::<serde_json::Value>(args,3)?)? },
         "font_previews" => { arity(args,1)?; crate::engine_api::font_previews(argument::<Vec<String>>(args,0)?) },
         _=>return Err(format!("unknown document operation: {name}")),
-    })
+    };
+    #[cfg(debug_assertions)]
+    crate::reply_checks::validate(name, &text)?;
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -154,4 +158,16 @@ mod tests {
         let schema: Value = serde_json::from_str(&call(&mut app, "schema", &[]).unwrap()).unwrap();
         assert!(schema.is_object());
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn response_shapes_reject_drift() {
+    use crate::reply_checks::validate;
+    assert!(validate("version", r#"{"version":2,"instance":"a","scope":null}"#).is_ok());
+    assert!(validate("version", r#"{"version":2,"instance":42}"#).is_err());
+    assert!(validate("tx_plan", r#"{"ok":true,"version":2,"aliases":{},"models":[]}"#).is_err());
+    assert!(validate("tx_apply", r#"{"ok":false,"error":"replaced"}"#).is_ok());
+    assert!(validate("scope_log", r#"{"pending":true}"#).is_ok());
+    assert!(validate("image_demand", r#"["a",2]"#).is_err());
 }

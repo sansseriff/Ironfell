@@ -5,7 +5,7 @@
  * Generic primitives only: nothing here knows any domain.
  */
 
-import { CAPTURE_DECLARATIONS } from '../runtime/protocol.generated';
+import { CAPTURE_DECLARATIONS, EXPLANATION_DECLARATIONS } from '../runtime/protocol.generated';
 
 export const IRON_D_TS = `// ---- iron.d.ts ------------------------------------------------------------
 // A document is a tree of nodes with ids like "#12". A composition is a page:
@@ -38,14 +38,14 @@ declare const iron: {
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
                                               // nodes, and code models' scene items (type 'scene': id, model, key, meta, bounds)
-  sceneItems(model?: string): Promise<{ id: string; group: string; composition: string; model: string; key: string; kind: string; meta?: any; bounds: [number, number, number, number]; drag: boolean }[]>;
+  sceneItems(model?: string): Promise<{ id: string; group: string; composition: string; model: string | null; models: string[]; key: string; kind: string; meta?: any; bounds: [number, number, number, number] | null; drag: boolean }[]>;
   humanDelta(): Promise<HumanDelta>;          // what the person did since your last turn (also iron_human_delta)
   tree(scope?: string, o?: ReadOptions): Promise<TreeNode & { truncated: boolean; total: number }>;  // a subtree; at most 500 nodes
   find(q: { in?: string; type?: string; name?: string; def?: string } & ReadOptions): Promise<TreeNode[]>;
   connections(id: string): Promise<any>;      // what drives a node, what it drives, why each leaf has its value
-  inRect(comp: string, rect: [number, number, number, number]): Promise<{ id: string; bounds: [number, number, number, number] }[]>;
-  near(comp: string, point: [number, number], radius: number): Promise<{ id: string; bounds: [number, number, number, number] }[]>;
-  atPoint(comp: string, point: [number, number]): Promise<{ id: string; bounds: [number, number, number, number] }[]>; // items whose bounds hold a composition point
+  inRect(comp: string, rect: [number, number, number, number]): Promise<{ id: string; bounds: [number, number, number, number]; sceneItem?: string }[]>;
+  near(comp: string, point: [number, number], radius: number): Promise<{ id: string; bounds: [number, number, number, number]; sceneItem?: string }[]>;
+  atPoint(comp: string, point: [number, number]): Promise<{ id: string; bounds: [number, number, number, number]; sceneItem?: string }[]>; // items whose bounds hold a composition point
   /** A content picture of a 2D or 3D composition or camera (name or id), attached to this run's result
    *  like a preview's, with frame: how its pixels map to the composition. Pixel → source:
    *  const { frame } = await iron.capture('main'); await iron.atPoint(frame.composition, iron.fromPixel(frame, [x + 0.5, y + 0.5]))
@@ -62,13 +62,21 @@ declare const iron: {
 };
 
 type Vec3 = [number, number, number];
-/** How a capture's pixels map to its composition. pixel 'corner': coordinates run from the PNG's top-left
- *  corner, x right, y down; integers are pixel edges, so pixel column i, row j has its centre at [i + 0.5, j + 0.5].
- *  2D: composition point = origin + pixel / density (exact: the transform the picture was drawn with).
- *  3D: size and camera only; its pixels are rays (iron.pick), not composition points. */
-/** Flattened PNG RGB at top left, fraction transparent before flattening, fraction unlike
- *  the corner and their pixel bounds. Uniform may mean an empty view or a solid fill. */
-${CAPTURE_DECLARATIONS}
+${((docs: Partial<Record<keyof typeof CAPTURE_DECLARATIONS, string>>) =>
+  Object.entries(CAPTURE_DECLARATIONS)
+    .map(([name, decl]) => (docs[name as keyof typeof CAPTURE_DECLARATIONS] ?? '') + decl)
+    .join('\n'))({
+  CaptureFrame: [
+    "/** How a capture's pixels map to its composition. pixel 'corner': coordinates run from the PNG's top-left",
+    " *  corner, x right, y down; integers are pixel edges, so pixel column i, row j has its centre at [i + 0.5, j + 0.5].",
+    " *  2D: composition point = origin + pixel / density (exact: the transform the picture was drawn with).",
+    " *  3D: size and camera only; its pixels are rays (iron.pick), not composition points. */\n",
+  ].join('\n'),
+  CapturePixels: [
+    "/** Flattened PNG RGB at top left, fraction transparent before flattening, fraction unlike",
+    " *  the corner and their pixel bounds. Uniform may mean an empty view or a solid fill. */\n",
+  ].join('\n'),
+})}
 interface PreviewShot { ok: boolean; image?: { name: string; mediaType: string; data: string }; frame?: CaptureFrame; pixels?: CapturePixels; errors?: string[]; layout?: unknown }
 interface CameraView { comp: string; camera: string; viewport: [number, number] } // authored camera id, viewport width and height in CSS px
 interface MeshInfo { id: string; parent: string | null; asset: string; world: number[]; min: Vec3; max: Vec3 } // world: X,Y,Z axes then translation; world-space box
@@ -82,11 +90,7 @@ interface Visibility {
   occluders: { id: string; samples: number }[];
   samples: { pixel: [number, number]; hit: 'nearest' | 'occluded' | 'miss'; depth?: number; by?: string[]; tied?: string[] }[];
 }
-interface Explanation { // kind scene-item: owner is the code model, item.key its stable key; edit the model, not the derived copy
-  id: string; kind: 'scene-item' | 'code-model' | 'part' | 'node' | 'missing'; owner: { id: string; type: string; name: string; def?: string } | null;
-  item?: { id: string; group: string; key: string; kind?: string; present: boolean }; model?: { id: string; status?: unknown; sourceLines: number; keyLines: { line: number; text: string }[] };
-  bindings: { leaf: string; formula: string; value: string }[]; owners: NodeOwner[]; inputs: { name: string; computed: boolean; id: string | null; type: string | null; leaf?: string; value?: string; reads: string[]; edit: string }[]; edit: string[];
-}
+${EXPLANATION_DECLARATIONS}
 interface ReadOptions {
   depth?: number;                             // levels below the scope (all by default)
   leaves?: boolean | string[];                // written leaves: all, or 'facet' / 'facet.field' names ('-x' leaves one out)
@@ -94,14 +98,17 @@ interface ReadOptions {
 }
 interface ModelInput {
   name: string;
-  source?: { id: string; type: string; leaf: string; use?: string };
+  kind: 'source' | 'computed' | 'instance' | 'time';
+  source?: { id: string; type: string; leaf: string; use?: string; uses?: string[]; scale?: number; offset?: number; unit?: string; inputUnit?: string };
+  owner?: { id: string; type: string; def?: string; use?: string; uses?: string[] };
   reads: { id: string; leaf: string }[];
+  depends?: { id: string; leaf: string }[];
 }
 type NodeOwner =
-  | { kind: 'item'; of: string; derived: boolean; item: string; key: string; model?: string }
-  | { kind: 'part'; of: string; derived: boolean; part: string; name?: string; def?: string };
+  | { kind: 'item'; of: string; derived: boolean; item: string; key: string; template?: string; model?: string; models?: string[] }
+  | { kind: 'part'; of: string; derived: boolean; part: string; name?: string; def?: string; use?: string; uses?: string[] };
 interface TreeNode {
-  owners: NodeOwner[]; inputs: ModelInput[]; // innermost owner first; only source names an editable input
+  owners: NodeOwner[]; inputs: ModelInput[]; sceneModels: string[]; sceneOf?: string; // innermost owner first; only source names an editable input
 
   id: string; type: string; name: string; page: string | null; childCount: number;
   leaves: Record<string, { authored: unknown; resolved: unknown }>;   // authored is { bind } for a formula
@@ -119,7 +126,7 @@ interface Index {
   sliders: { id: string; name: string; value: number; min: number; max: number }[];   // native and placed std:slider
   placed: { id: string; def: string; name: string; entity: string; inputs: Record<string, unknown> }[];   // other placed parts
   overrides: { id: string; name: string; entries: Record<string, Record<string, number>> }[];
-  codeModels: { id: string; name: string; composition: string; inputs: ModelInput[]; status: 'ready' | 'error' | 'pending'; error?: string; dataKeys: string[]; sceneItems: number }[];
+  codeModels: { id: string; name: string; composition: string; inputs: ModelInput[]; status: 'ready' | 'error' | 'pending' | 'idle'; error?: string; dataKeys: string[]; sceneItems: number }[];
   otherNodes: { id: string; type: string; name?: string; parent: string }[];   // text, shapes, buttons, annotations…
   selection: string[];
 }
@@ -129,7 +136,7 @@ interface HumanDelta {
   overrideChanges: { id: string; name: string; entries: Record<string, { before: unknown; after: unknown }> }[];  // drags
   // Scene items they deleted: Iron no longer draws that key (it is in the scene group's repeat.omit; set it
   // to [] to bring them back). Your model still computes them: drop them from data too if they matter.
-  deletedItems: { group: string; model: string; key: string; restored: boolean }[];
+  deletedItems: { group: string; model: string | null; models: string[]; key: string; restored: boolean }[];
   // Shapes they drew (redlines, notes): instructions to you, not part of the design. target: the key of
   // the scene item the mark is centred on (or null); covers: every item under it, nearest the centre first.
   annotations: Annotation[];
@@ -139,7 +146,7 @@ interface HumanDelta {
 }
 
 interface Annotation { id: string; type: 'path' | 'rect' | 'ellipse' | 'text'; bounds: [number, number, number, number]; stroke?: any; content?: string;
-  target: string | null; covers: { id: string; model: string; key: string; kind: string; meta?: any }[] }
+  target: string | null; covers: { id: string; model: string | null; models: string[]; key: string; kind: string; meta?: any }[] }
 
 type NodeRef = Ref | string;   // a Ref from this tx, or an id "#12"
 interface Ref { id?: string; out(name?: string): Out }  // id is set by commit(); out: a placed part's output, a model's data field, a param's value

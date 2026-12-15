@@ -64,6 +64,7 @@ pub mod appearance;
 pub mod graph;
 pub mod inspect;
 pub mod handle;
+pub mod scenes;
 pub mod id;
 pub mod op;
 pub mod order;

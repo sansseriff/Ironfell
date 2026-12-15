@@ -36,7 +36,7 @@ function engine(first: Doc) {
         }
         case 'tx_apply': {
           if (command.instance !== d.instance) return { ok: false, error: 'the document was replaced', version: d.version };
-          d.writes.push(JSON.parse(command.request_json));
+          d.writes.push(command.request);
           return { ok: true, version: ++d.version, aliases: {}, models: d.models ?? [] };
         }
         case 'doc_changes':
@@ -47,7 +47,7 @@ function engine(first: Doc) {
           return { ...empty(), nodes: [{ id: scope, type: 'path', parent: '#2', childCount: 0, derivedCount: 0, leaves: {} }], total: 1 };
         }
         case 'spatial_query': {
-          const q = JSON.parse(command.query_json);
+          const q = command.query;
           return q.ids ? Object.fromEntries(q.ids.map((id: string) => [id, d.bounds?.[id] ?? null])) : [];
         }
         case 'scene_views': return [];
@@ -311,4 +311,17 @@ describe('each run keeps its own output, and each document its own history (4A-3
     e.replace(doc('B', 9));
     expect((await tools.run('return await iron.humanDelta()')).returned).toMatchObject({ sinceVersion: 9 });
   });
+});
+
+test('one inventory per index and transaction, with no per-definition reads', async () => {
+  const e = engine(doc('A'));
+  const result = await makeCodeTools(e.host).run("await iron.index(); await iron.tx(); await iron.query({type:'rect'}); return true");
+  expect(result.returned).toBe(true);
+  const reads = e.sent.filter(c => c.op === 'doc_find').map(c => JSON.parse(c.query_json));
+  expect(reads).toHaveLength(3);
+  expect(reads.every(q => q.all && !q.limit)).toBe(true);
+  expect(reads[0].pageChildren).toBe(true);
+  expect(reads[1].types).toContain('port_spec');
+  expect(e.ops().filter(op => op === 'scene_views')).toHaveLength(1);
+  expect(e.ops()).not.toContain('doc_tree');
 });

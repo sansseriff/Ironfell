@@ -2,7 +2,7 @@
  * The model surface shared by browser and native hosts. Transports return
  * serialized engine results; this factory owns their arguments and decoding.
  */
-import type { DocumentCommand } from '../runtime/protocol.generated';
+import type { DocumentCommand, ReplyOf } from '../runtime/protocol.generated';
 import type { Schema } from './schema';
 import type { CaptureFrame, CaptureOptions, CapturePixels } from './capture-frame';
 
@@ -112,17 +112,17 @@ export type DocumentCall = (command: DocumentCommand) => MaybePromise<string>;
 
 /** Read a renderer snapshot, releasing its ticket on cancellation or timeout. */
 export async function capturePicture(call: DocumentCall, source: string, signal?: AbortSignal, options: CaptureOptions = {}): Promise<Picture> {
-  const json = async <T>(command: DocumentCommand): Promise<T> => JSON.parse(await call(command));
+  const json = async <C extends DocumentCommand>(command: C): Promise<ReplyOf<C>> => JSON.parse(await call(command));
   signal?.throwIfAborted();
   const { region = null, density = null, panel = null } = options;
-  const start = await json<{ ok: boolean; ticket?: number; error?: string }>({ op: 'picture', source, region, density, panel });
+  const start = await json({ op: 'picture', source, region, density, panel });
   if (!start.ok || start.ticket === undefined) throw new Error(start.error ?? 'Could not capture composition');
   const ticket = start.ticket;
   try {
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
-      const result = await json<{ pending?: boolean; ok?: boolean; image?: import('./images').ModelImage; node?: string; frame?: CaptureFrame; pixels?: CapturePixels; error?: string }>({ op: 'picture_poll', ticket, cancel: false });
+      const result = await json({ op: 'picture_poll', ticket, cancel: false });
       signal?.throwIfAborted();
       if (!result.pending) {
         if (!result.ok || !result.image) throw new Error(result.error ?? 'Could not capture composition');
@@ -137,22 +137,22 @@ export async function capturePicture(call: DocumentCall, source: string, signal?
 
 export function makeDocumentApi(instance: string, call: DocumentCall, picture?: DocumentApi['picture']): DocumentApi {
   let schema: Promise<Schema> | null = null;
-  const json = async <T>(command: DocumentCommand): Promise<T> => JSON.parse(await call(command));
+  const json = async <C extends DocumentCommand>(command: C): Promise<ReplyOf<C>> => JSON.parse(await call(command));
   return {
     picture,
-    schema: () => (schema ??= json<Schema>({ op: 'schema' }).catch(error => {
+    schema: () => (schema ??= json({ op: 'schema' }).catch(error => {
       schema = null;
       throw error;
     })),
     view: q => call({ op: 'view', query_json: JSON.stringify({ scope: null, depth: null, ...q }) }),
     version: async () => {
-      const current = await json<{ version: number; instance: string }>({ op: 'version' });
+      const current = await json({ op: 'version' });
       if (current.instance !== instance) throw new Error('Document replaced during agent turn');
       return current.version;
     },
     plan: async xml => {
       if (!/<typeset-math[\s/>]/.test(xml)) return json({ op: 'edit_plan', xml });
-      const sources = await json<[number, string, string][]>({ op: 'edit_math_sources', xml });
+      const sources = await json({ op: 'edit_math_sources', xml });
       if (!sources.length) return json({ op: 'edit_plan', xml });
       const equations: Record<number, { source: string; font: string } & ({ svg: string } | { error: string })> = {};
       for (const [index, source, font] of sources) {
@@ -167,8 +167,8 @@ export function makeDocumentApi(instance: string, call: DocumentCall, picture?: 
     },
     apply: (tx, expect) => json({ op: 'apply', instance, transaction_json: JSON.stringify(tx), expect_version: expect }),
     logSince: async since => {
-      const r = await json<{ pending?: boolean; gap?: boolean; ndjson?: string; version?: number }>({ op: 'scope_log', since });
-      return { gap: !!r.pending || !!r.gap, ndjson: r.ndjson ?? '', version: r.version ?? 0 };
+      const r = await json({ op: 'scope_log', since });
+      return r.pending ? { gap: true, ndjson: '', version: 0 } : { gap: r.gap, ndjson: r.ndjson, version: r.version };
     },
     selection: () => json({ op: 'selection' }),
     index: focus => json({ op: 'index', focus }),

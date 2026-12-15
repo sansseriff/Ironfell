@@ -137,7 +137,7 @@
       return;
     }
     const n = ++mentionRequest;
-    void doc.command<{ ok: boolean; targets: typeof targets }>({ op: "narrative_targets", query: q.query }).then((r) => {
+    void doc.command({ op: "narrative_targets", query: q.query }).then((r) => {
       if (n === mentionRequest) {
         targets = r.ok ? r.targets : [];
         pick = 0;
@@ -224,13 +224,13 @@
   });
 
   async function listNarratives() {
-    const r = await doc.command<{ ok: boolean; narratives: typeof narratives }>({ op: "narrative_list" }).catch(() => null);
+    const r = await doc.command({ op: "narrative_list" }).catch(() => null);
     narratives = r?.ok ? r.narratives : [];
   }
 
   async function createNarrative() {
     const name = newName.trim() || "notes";
-    const r = await doc.command<{ ok: boolean; id?: string; error?: string }>({ op: "narrative_create", name, markdown: `# ${name[0].toUpperCase()}${name.slice(1)}\n\n`, actor: "human" });
+    const r = await doc.command({ op: "narrative_create", name, markdown: `# ${name[0].toUpperCase()}${name.slice(1)}\n\n`, actor: "human" });
     if (!r.ok) {
       status = { ...status, error: r.error ?? "could not create" };
       return;
@@ -341,7 +341,7 @@
       result = await doc.ask(instruction, { history, allowTextReply: true, turnId: turn.id, images: turn.images }, live);
     }
     if (generation !== doc.generation) return result;
-    const read = await doc.command<{ ok: boolean; blocks: StoredBlock[] }>({ op: 'narrative_read', source: currentSource });
+    const read = await doc.command({ op: 'narrative_read', source: currentSource });
     const after = read.ok ? read.blocks : [];
     const was = new Map(before.map(block => [block.id, block]));
     const changed = after.filter(block => !was.has(block.id) || !sameContent(was.get(block.id)!, block)).map(block => block.id);
@@ -376,7 +376,7 @@
     }
     const { edits } = diff(now, review.before.map(block => ({ id: block.id, content: block })));
     if (edits.length) {
-      const result = await doc.command<{ ok: boolean; error?: string }>({ op: "narrative_edit", source, edits: JSON.stringify(edits), label: "revert model change", actor: "human" });
+      const result = await doc.command({ op: "narrative_edit", source, edits: JSON.stringify(edits), label: "revert model change", actor: "human" });
       if (!result.ok) { review.error = result.error || 'Could not revert the model change.'; return; }
     }
     review.reviewed = 'reverted';
@@ -437,8 +437,9 @@
     // `name.facet.field` names the node by name.
     const m = /^([^#.][^.]*)\.([a-z0-9_]+\.[a-z0-9_]+)$/i.exec(leaf);
     if (m) {
-      const r = await doc.command<{ ok: boolean; targets: { id: string; name: string }[] }>({ op: "narrative_targets", query: m[1] });
-      const hit = r.targets?.find((t) => t.name === m[1]) ?? r.targets?.[0];
+      const r = await doc.command({ op: "narrative_targets", query: m[1] });
+      const found = r.ok ? r.targets : [];
+      const hit = found.find((t) => t.name === m[1]) ?? found[0];
       if (!hit) {
         valueError = `nothing is named ${m[1]}`;
         return;
@@ -456,7 +457,7 @@
 
   async function exportMarkdown() {
     await editor?.flush();
-    const r = await doc.command<{ ok: boolean; name: string; markdown: string }>({ op: "narrative_markdown", source });
+    const r = await doc.command({ op: "narrative_markdown", source });
     if (!r.ok) return;
     const url = URL.createObjectURL(new Blob([r.markdown], { type: "text/markdown" }));
     const a = document.createElement("a");
@@ -472,7 +473,7 @@
     input.value = "";
     if (!file) return;
     const name = file.name.replace(/\.(md|markdown|txt)$/i, "");
-    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "narrative_create", name, markdown: await file.text(), actor: "human" });
+    const r = await doc.command({ op: "narrative_create", name, markdown: await file.text(), actor: "human" });
     if (r.ok) {
       await listNarratives();
       open(name);

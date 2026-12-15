@@ -141,7 +141,7 @@
       const nodeId = await importImagePlane(targetComposition, file);
       if (!nodeId) throw new Error("Image import did not return a node id.");
       const item = targetPanel ? { node: nodeId, panel: targetPanel } : { node: nodeId };
-      const sel = await doc.command<{ ok: boolean; error?: string }>({
+      const sel = await doc.command({
         op: "select",
         items_json: JSON.stringify([item]),
         mode: "replace",

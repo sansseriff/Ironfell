@@ -7,13 +7,7 @@
  */
 import { controllerManager } from '../controller-manager.svelte';
 
-type Reading = {
-  t: number;
-  views: Record<string, number>;
-  tick_fps: number | null;
-  canvas: [number, number] | null;
-  build: { profile: string; opt: string; simd: boolean; fast: boolean; gfx: string };
-};
+type Reading = import('./protocol.generated').FrameStats;
 
 const PERIOD_MS = 500;
 
@@ -46,7 +40,7 @@ class FrameStats {
   private async read() {
     let r: Reading;
     try {
-      r = await controllerManager.docClient.command<Reading>({ op: 'frame_stats' });
+      r = await controllerManager.docClient.command({ op: 'frame_stats' });
     } catch {
       return;
     }

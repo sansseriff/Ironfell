@@ -44,9 +44,13 @@ pub struct NodeDto {
     /// A placed picture's entity, whose `args.*` are its inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entity: Option<String>,
-    /// The code model whose scene this group repeats (`handle::scene_model_of`).
+    /// The code model whose scene this group repeats (`handle::scene_model_of`),
+    /// only when a single model owns it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene_of: Option<String>,
+    /// Every code model whose `'scene'` list this group repeats (`scenes::scene_sources`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scene_models: Vec<String>,
     /// A code model's named inputs, in declaration order (`handle::model_inputs`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<InputDto>>,
@@ -81,26 +85,70 @@ impl LeafRef {
 
 /// One named input of a code model.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InputDto {
     pub name: String,
+    /// Provenance: `"source"`, `"computed"`, `"instance"`, or `"time"` (`5B-4`).
+    pub kind: crate::handle::InputKind,
     /// The authored leaf to write to change it (`handle::ModelInput::source`);
-    /// absent for a computed input, which changes only through `reads`.
+    /// absent for computed, instance-owned and time-driven inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceDto>,
-    /// Every leaf the input's formula reads.
+    /// For `kind == Instance`, the authored instance owning the leaf.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<InstanceOwnerDto>,
+    /// Every leaf the input's formula directly reads.
     pub reads: Vec<LeafRef>,
+    /// Terminal dependencies after following intermediate bindings when they
+    /// differ from `reads` (e.g. upstream models or clocks read through lets/ports).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub depends: Vec<LeafRef>,
 }
 
-/// An input's editable leaf, and the placed `use` that shows it when the
-/// leaf is a component instance's argument (`args.level` of a placed slider).
+/// The authored instance owning an `InputKind::Instance` input.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceOwnerDto {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub def: Option<String>,
+    #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
+    pub figure: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
+}
+
+/// An input's editable leaf, its placed figure(s) when it is a component
+/// instance's argument (`args.level` of a placed slider), and its linear
+/// conversion / units when scaled or physical (`5B-5`, `5B-6`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SourceDto {
     pub id: String,
     #[serde(rename = "type")]
     pub ty: String,
     pub leaf: String,
+    /// Placed `use` showing this entity, only when there is a single live figure (`5B-6`).
     #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
     pub figure: Option<String>,
+    /// All live figures showing this entity when there are multiple (`5B-6`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
+    /// Linear factor `a` in `input = a * source + b`, when not identity (`5B-5`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Linear offset `b` in `input = a * source + b`, when non-zero (`5B-5`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+    /// Unit of the source leaf (SI unit for a quantity leaf, slider's `args.unit`
+    /// when a quantity, or slider's `args.suffix`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// SI unit of the model input when it evaluates to a physical quantity (`"W"`, …).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_unit: Option<String>,
 }
 
 /// One step of what derives a node (`NodeDto::owners`).
@@ -108,8 +156,10 @@ pub struct SourceDto {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OwnerDto {
     /// An item of a repeat (or conditional) group `of`: `item` is the
-    /// item's own node, `key` its key, and `model` the code model whose
-    /// scene the group draws, if it draws one.
+    /// item's own node, `key` its preserved key (`5B-3`), `template` the
+    /// authored template node this copy came from for an ordinary repeat
+    /// (`5B-8`), `model` the unique code model whose scene the group draws,
+    /// and `models` every code model feeding a scene group (`5B-9`).
     #[serde(rename_all = "camelCase")]
     Item {
         of: String,
@@ -117,12 +167,17 @@ pub enum OwnerDto {
         item: String,
         key: String,
         #[serde(skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        models: Vec<String>,
     },
     /// A part of instance `of` (a placed `use` or an entity): `part` is the
     /// definition node it copies and `name` that node's name; `def` is what
     /// `of` is an instance of. `derived` when `of` is itself a part of an
-    /// outer instance or item, and so not edited directly.
+    /// outer instance or item, and so not edited directly. When `of` is an
+    /// authored `entity`, `use` (unique) or `uses` (multiple) names its figures.
     #[serde(rename_all = "camelCase")]
     Part {
         of: String,
@@ -132,7 +187,61 @@ pub enum OwnerDto {
         name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         def: Option<String>,
+        #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
+        figure: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        uses: Vec<String>,
     },
+}
+
+/// Live authored figures (`use` nodes) showing `entity`, in deterministic id order.
+fn authored_figures(doc: Tree<'_>, entity: NodeId) -> Vec<NodeId> {
+    if !doc.ty_of(entity).is_some_and(|t| t.name() == "entity") {
+        return Vec::new();
+    }
+    let mut figs: Vec<NodeId> = crate::composition::figures_of(doc, entity)
+        .into_iter()
+        .filter(|u| !u.is_expanded() && !u.is_session())
+        .collect();
+    figs.sort();
+    figs.dedup();
+    figs
+}
+
+/// Split `figs` into `(single_use, multiple_uses)` so callers never receive an
+/// arbitrary first figure when an entity has several (`5B-6`).
+fn figure_targets(figs: Vec<NodeId>) -> (Option<String>, Vec<String>) {
+    match figs.as_slice() {
+        [] => (None, Vec::new()),
+        [only] => (Some(only.to_string()), Vec::new()),
+        many => (None, many.iter().map(ToString::to_string).collect()),
+    }
+}
+
+/// The original item key for repeat item scope `cur` of `of`, preserving
+/// Unicode and punctuation keys instead of the sanitized ASCII path step (`5B-3`).
+fn item_key_text(doc: Tree<'_>, reactive: &crate::graph::Reactive, of: NodeId, cur: NodeId) -> String {
+    let step = cur.item_of(of).unwrap_or_default();
+    let label = |v: &crate::value::Value| {
+        v.field("key").or_else(|| v.field("id")).unwrap_or(v).as_str().map(str::to_owned)
+    };
+    if doc.is_live(cur)
+        && let Some(v) = reactive.read(doc, crate::expr::Leaf { node: cur, path: "item.value".parse().unwrap() })
+    {
+        return label(&v).unwrap_or(step);
+    }
+    // Omission removes the live copy. Match by the exact identity assigned
+    // during expansion, including index-keyed rows and custom key functions.
+    let read = |path: &str| reactive.read(doc, crate::expr::Leaf { node: of, path: path.parse().unwrap() });
+    if doc.is_live(of)
+        && let Some(rows) = read("repeat.each").and_then(|v| v.elements())
+        && let Ok(keys) = crate::item_keys(&rows, true, read("repeat.key").as_ref())
+        && let Some(i) = keys.iter().position(|key| key == &step)
+        && let Some(key) = label(&rows[i])
+    {
+        return key;
+    }
+    step
 }
 
 /// What derives `id`, innermost first, from its id's path and the
@@ -141,34 +250,94 @@ pub enum OwnerDto {
 pub fn owners(doc: Tree<'_>, reactive: &crate::graph::Reactive, id: NodeId) -> Vec<OwnerDto> {
     let mut out = Vec::new();
     let mut cur = id;
+    let mut item_template: Option<NodeId> = None;
     while let Some((of, local)) = cur.expanded_parts() {
         if crate::expand::is_item_owner(doc, of) {
+            let scene_models: Vec<String> = crate::scenes::scene_sources(doc, reactive, of)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| m.to_string())
+                .collect();
+            let model = crate::handle::scene_model_of(doc, reactive, of).map(|m| m.to_string());
+            let tpl = item_template.take();
+            let template = tpl.filter(|&t| scene_models.is_empty() && !of.is_expanded() && doc.is_live(t)).map(|t| t.to_string());
             out.push(OwnerDto::Item {
                 of: of.to_string(),
                 derived: of.is_expanded(),
                 item: cur.to_string(),
-                key: cur.item_of(of).unwrap_or_default(),
-                model: crate::handle::scene_model_of(doc, reactive, of).map(|m| m.to_string()),
+                key: item_key_text(doc, reactive, of, cur),
+                template,
+                model,
+                models: scene_models,
             });
-        } else if !of.is_item_scope() {
-            // An item's own node holds its copies; the next step names the item.
-            out.push(OwnerDto::Part { of: of.to_string(), derived: of.is_expanded(), part: local.to_string(), name: name(doc, local), def: instance_of(doc, of) });
+        } else if of.is_item_scope() {
+            // An item's own node holds its copies; remember the template child
+            // for the enclosing repeat step.
+            item_template = Some(local);
+        } else {
+            item_template = None;
+            let (figure, uses) = if !of.is_expanded() { figure_targets(authored_figures(doc, of)) } else { (None, Vec::new()) };
+            out.push(OwnerDto::Part {
+                of: of.to_string(),
+                derived: of.is_expanded(),
+                part: local.to_string(),
+                name: name(doc, local),
+                def: instance_of(doc, of),
+                figure,
+                uses,
+            });
         }
         cur = of;
     }
     out
 }
 
-/// Why a scope is not in the document, from what would derive it: a
-/// repeat item no longer drawn, or a part its instance no longer has.
+/// Why a scope is not in the document, from tombstones or what would derive it:
+/// a deleted node, an omitted or undrawn repeat item, or a part its instance no
+/// longer has (`5C-6`, `5B-3`).
 fn missing(doc: Tree<'_>, reactive: &crate::graph::Reactive, id: NodeId) -> String {
+    if let Some(v) = doc.node(id).and_then(|n| n.tombstoned) {
+        return format!("no node {id}: was deleted at version {}", v.0);
+    }
     let why = owners(doc, reactive, id).into_iter().find_map(|o| match o {
-        OwnerDto::Item { of, key, model, .. } if doc.is_live(of.parse().ok()?) => Some(match model {
-            Some(m) => format!(": code model {m} does not draw item key '{key}' in its scene {of} now"),
-            None => format!(": group {of} has no item key '{key}' now"),
-        }),
-        OwnerDto::Part { of, .. } if doc.is_live(of.parse().ok()?) => Some(format!(": instance {of} has no such part now")),
-        _ => None,
+        OwnerDto::Item { of, key, model, models, .. } => {
+            let of_id: NodeId = of.parse().ok()?;
+            if doc.is_live(of_id) {
+                let step = id.item_of(of_id).unwrap_or_default();
+                let omitted = LeafPath::new(FacetKind::Repeat, "omit")
+                    .ok()
+                    .and_then(|path| reactive.read(doc, crate::expr::Leaf { node: of_id, path }))
+                    .and_then(|v| v.elements())
+                    .is_some_and(|els| els.iter().any(|e| e.as_str() == Some(step.as_str())));
+                return Some(match (omitted, model, models.is_empty()) {
+                    (true, Some(m), _) => format!(": item key '{key}' of code model {m} is omitted in its scene {of}"),
+                    (true, None, false) => format!(": item key '{key}' of scene {of} (code models {}) is omitted", models.join(", ")),
+                    (true, None, true) => format!(": item key '{key}' of group {of} is omitted"),
+                    (false, Some(m), _) => format!(": code model {m} does not draw item key '{key}' in its scene {of} now"),
+                    (false, None, false) => format!(": scene {of} (code models {}) does not draw item key '{key}' now", models.join(", ")),
+                    (false, None, true) => format!(": group {of} has no item key '{key}' now"),
+                });
+            }
+            doc.node(of_id).and_then(|n| n.tombstoned).map(|v| format!(": owner {of} was deleted at version {}", v.0))
+        }
+        OwnerDto::Part { of, .. } => {
+            let of_id: NodeId = of.parse().ok()?;
+            if doc.is_live(of_id) {
+                Some(format!(": instance {of} has no such part now"))
+            } else {
+                doc.node(of_id).and_then(|n| n.tombstoned).map(|v| format!(": owner {of} was deleted at version {}", v.0))
+            }
+        }
+    });
+    let why = why.or_else(|| {
+        let root = id.expanded_root()?;
+        if let Some(v) = doc.node(root).and_then(|n| n.tombstoned) {
+            Some(format!(": owner {root} was deleted at version {}", v.0))
+        } else if !doc.is_live(root) {
+            Some(format!(": owner {root} is not in the document"))
+        } else {
+            None
+        }
     });
     format!("no node {id}{}", why.unwrap_or_default())
 }
@@ -240,6 +409,10 @@ pub struct TreeAnswer {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FindQuery {
+    /// An internal inventory reads all matches in one document version.
+    pub all: bool,
+    pub types: Vec<String>,
+    pub page_children: bool,
     /// Under this node (not itself); anywhere when absent.
     #[serde(rename = "in")]
     pub within: Option<String>,
@@ -285,6 +458,49 @@ pub(crate) fn instance_of(doc: Tree<'_>, id: NodeId) -> Option<String> {
     Some(std.unwrap_or_else(|| def.to_string()))
 }
 
+/// Source and input units for an editable model input (`5B-5`).
+fn source_units(store: &StoreCore, source: crate::expr::Leaf, read_leaf: Option<crate::expr::Leaf>, linear: Option<(f64, f64)>) -> (Option<String>, Option<String>) {
+    let doc = store.tree();
+    let mut unit = store.resolved(source.node, source.path).and_then(|v| match v {
+        crate::value::Value::Quantity { dim, .. } if !dim.is_none() => Some(dim.canonical_unit()),
+        _ => None,
+    });
+    let input_dim = read_leaf.and_then(|r| store.resolved(r.node, r.path)).and_then(|v| match v {
+        crate::value::Value::Quantity { dim, .. } if !dim.is_none() => Some(dim),
+        _ => None,
+    });
+    let mut input_unit = input_dim.map(|d| d.canonical_unit());
+    if doc.ty_of(source.node).is_some_and(|t| t.name() == "entity") && source.path.facet == FacetKind::Args && source.path.field == "level" {
+        if let Ok(unit_path) = LeafPath::new(FacetKind::Args, "unit")
+            && let Some(u) = store.resolved(source.node, unit_path)
+        {
+            match u {
+                crate::value::Value::Quantity { dim, .. } if !dim.is_none() => {
+                    unit = Some(u.to_string());
+                    if input_unit.is_none() {
+                        input_unit = Some(dim.canonical_unit());
+                    }
+                }
+                _ => {
+                    if let Ok(sfx_path) = LeafPath::new(FacetKind::Args, "suffix")
+                        && let Some(crate::value::Value::Str(sfx)) = store.resolved(source.node, sfx_path)
+                        && !sfx.trim().is_empty()
+                    {
+                        unit = Some(sfx.trim().to_owned());
+                    }
+                }
+            }
+        }
+        if unit.is_none()
+            && let (Some(dim), Some((a, b))) = (input_dim, linear)
+            && b.abs() <= 1e-12
+        {
+            unit = Some(crate::value::Value::Quantity { si: a, dim }.to_string());
+        }
+    }
+    (unit, input_unit)
+}
+
 fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, leaves: &Leaves, authored_only: bool) -> Option<NodeDto> {
     let doc = store.tree();
     let node = doc.live(id)?;
@@ -308,21 +524,60 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
         .then(|| crate::handle::scene_model_of(doc, store.reactive(), id))
         .flatten()
         .map(|m| m.to_string());
+    let scene_models = if node.ty.name() == "group" {
+        crate::scenes::scene_sources(doc, store.reactive(), id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| m.to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let inputs = (node.ty.name() == "code_model").then(|| {
         crate::handle::model_inputs(doc, store.reactive(), id)
             .into_iter()
-            .map(|i| InputDto {
-                name: i.name,
-                source: i.source.map(|l| SourceDto {
-                    id: l.node.to_string(),
-                    ty: doc.ty_of(l.node).map_or("?", |t| t.name()).to_owned(),
-                    leaf: l.path.to_string(),
-                    figure: (doc.ty_of(l.node).is_some_and(|t| t.name() == "entity"))
-                        .then(|| crate::composition::figures_of(doc, l.node).into_iter().next())
-                        .flatten()
-                        .map(|u| u.to_string()),
-                }),
-                reads: i.reads.into_iter().map(LeafRef::of).collect(),
+            .map(|i| {
+                let read_leaf = i.reads.first().copied();
+                let source = i.source.map(|src| {
+                    let l = src.leaf;
+                    let (figure, uses) = figure_targets(authored_figures(doc, l.node));
+                    let (scale, offset) = match src.linear {
+                        Some((a, b)) => (Some(a), (b.abs() > 1e-12).then_some(b)),
+                        None => (None, None),
+                    };
+                    let (unit, input_unit) = source_units(store, l, read_leaf, src.linear);
+                    SourceDto {
+                        id: l.node.to_string(),
+                        ty: doc.ty_of(l.node).map_or("?", |t| t.name()).to_owned(),
+                        leaf: l.path.to_string(),
+                        figure,
+                        uses,
+                        scale,
+                        offset,
+                        unit,
+                        input_unit,
+                    }
+                });
+                let owner = i.instance.and_then(|l| {
+                    let root = l.node.expanded_root()?;
+                    let (figure, uses) = figure_targets(authored_figures(doc, root));
+                    Some(InstanceOwnerDto {
+                        id: root.to_string(),
+                        ty: doc.ty_of(root).map_or("?", |t| t.name()).to_owned(),
+                        def: instance_of(doc, root),
+                        figure,
+                        uses,
+                    })
+                });
+                let depends = if i.depends != i.reads { i.depends.into_iter().map(LeafRef::of).collect() } else { Vec::new() };
+                InputDto {
+                    name: i.name,
+                    kind: i.kind,
+                    source,
+                    owner,
+                    reads: i.reads.into_iter().map(LeafRef::of).collect(),
+                    depends,
+                }
             })
             .collect()
     });
@@ -335,6 +590,7 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
         def: instance_of(doc, id),
         entity: (node.ty.name() == "use").then(|| crate::expand::use_entity(doc, id)).flatten().map(|e| e.to_string()),
         scene_of,
+        scene_models,
         inputs,
         owners: owners(doc, store.reactive(), id),
         children: go_in.then(shown_children),
@@ -499,12 +755,26 @@ impl StoreCore {
         }
         let def = def.flatten();
         let candidates: Vec<NodeId> = match (within, ty) {
+            (None, None) if !q.types.is_empty() => {
+                let mut ids = std::collections::BTreeSet::new();
+                for name in &q.types {
+                    let t = crate::TypeId::lookup(name).ok_or_else(|| format!("no node type {name:?}"))?;
+                    ids.extend(doc.nodes_of_type(t));
+                    if q.page_children && name == "composition" {
+                        for page in doc.nodes_of_type(t) {
+                            ids.extend(doc.authored_children(page).iter().copied());
+                        }
+                    }
+                }
+                ids.into_iter().collect()
+            }
+            (None, None) if !q.include_derived => self.authored().live_nodes().map(|n| n.id).collect(),
             (Some(w), Some(t)) => doc.nodes_of_type_in(w, t),
             (Some(w), None) => doc.descendants(w),
             (None, Some(t)) => doc.nodes_of_type(t).collect(),
             (None, None) => doc.live_nodes().map(|n| n.id).collect(),
         };
-        let limit = q.limit.unwrap_or(LIMIT);
+        let limit = q.limit.or_else(|| (!q.all).then_some(LIMIT));
         let (mut nodes, mut total) = (Vec::new(), 0usize);
         for id in candidates {
             if id.is_session() || (!q.include_derived && id.is_expanded()) || within == Some(id) || !doc.is_live(id) {
@@ -526,7 +796,7 @@ impl StoreCore {
                 continue;
             }
             total += 1;
-            if nodes.len() < limit
+            if limit.is_none_or(|n| nodes.len() < n)
                 && let Some(dto) = node_dto(self, id, false, q.include_derived, &q.leaves, q.authored_only)
             {
                 nodes.push(dto);
@@ -594,13 +864,33 @@ impl StoreCore {
             .filter_map(|((id, path), (before, by))| {
                 let after = doc.leaf(id, path)?;
                 // What it reads as now: a value written as a formula, resolved.
-                let now = self.resolved(id, path).map_or_else(|| slot_json(after), |v| crate::query::to_plain(&v));
-                (*after != before).then(|| LeafChange {
+                let mut now = self.resolved(id, path).map_or_else(|| slot_json(after), |v| crate::query::to_plain(&v));
+                if *after == before { return None; }
+                let mut prior = slot_json(&before);
+                // Omission stores repeat IDs. Report the original scene keys on both sides
+                // of a deletion or undo, even when the item itself is no longer live.
+                if path.facet == FacetKind::Repeat && path.to_string() == "repeat.omit"
+                    && let Some(rows) = self.resolved(id, "repeat.each".parse().unwrap()).and_then(|v| v.elements())
+                {
+                    let keys: BTreeMap<_, _> = rows.iter().filter_map(|row| Some((
+                        row.field("id")?.as_str()?, row.field("key")?.as_str()?
+                    ))).collect();
+                    for value in [&mut prior, &mut now] {
+                        if let Some(ids) = value.as_array_mut() {
+                            for item in ids {
+                                if let Some(key) = item.as_str().and_then(|k| keys.get(k)) {
+                                    *item = (*key).into();
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(LeafChange {
                     id: id.to_string(),
                     name: name(doc, id),
                     ty: doc.ty_of(id).map_or("?", |t| t.name()).to_owned(),
                     leaf: path.to_string(),
-                    before: slot_json(&before),
+                    before: prior,
                     after: now,
                     actor: by,
                 })

@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { discovery } from '../src-ui/model/discovery';
 import { makeCodeTools, type CodeHost } from '../src-ui/model/code-tools';
 
-function harness() {
+function harness(nodes: { id: string; type: string }[] = []) {
   const sent: any[] = [];
   const host = {
-    command: async ({ op: fn, request_json }) => fn === 'tx_apply'
-      ? (sent.push(JSON.parse(request_json).intents), { ok: true, version: 2, models: [], aliases: { $n1: '#9' } })
-      : { version: 1, nodes: [], truncated: false, total: 0 },
+    command: async ({ op: fn, request, query_json }) => fn === 'tx_apply'
+      ? (sent.push(request.intents), { ok: true, version: 2, models: [], aliases: { $n1: '#9' } })
+      : { version: 1, nodes: fn === 'doc_find' && JSON.parse(query_json).types?.includes('entity') ? nodes : [], truncated: false, total: nodes.length },
     subscribe: (_: unknown, cb: (v: any) => void) => (cb({ done: true, seq: 1, models: [] }), () => {}),
     picture: async () => { throw new Error('unused'); }, preview: async () => { throw new Error('unused'); }, selection: () => [],
   } as unknown as CodeHost;
@@ -35,4 +35,11 @@ describe('tx.setOverrides', () => {
       '{ "via-1": { x: Infinity } }', '{ "via-1": { x: undefined } }', '{ "via-1": { x: null } }', '{ "via-1": { x: "10" } }', '{ "via-1": { x: true } }',
     ]) expect((await tools.run(`const tx = await iron.tx(); tx.setOverrides('#5', ${expr});`)).ok, expr).toBe(false);
   });
+});
+
+test('shared entity arguments keep CSS-colliding port names', async () => {
+  const { tools, sent } = harness([{ id: '#e', type: 'entity' }]);
+  const result = await tools.run("const tx = await iron.tx(); tx.set('#e', {fill:'#ff0000', width:45, padding:3, fontSize:11}); return tx.commit()");
+  expect(result.ok).toBe(true);
+  expect(sent[0][0].props).toEqual({fill:'#ff0000', width:45, padding:3, fontSize:11});
 });

@@ -18,6 +18,7 @@ function fake(answer: (name: string, args: unknown[]) => unknown = () => ({ ok: 
     const scope = String(args[0]).match(/"scope":"(#[^"]+)"/)?.[1];
     if (name === 'view') return scope ? `<document version="3">\n  <rect id="${scope}"/>\n</document>` : `<document version="3"/>${JSON.stringify(args)}`;
     if (name === 'schema') return JSON.stringify({ types: { rect: { facets: [{ kind: 'transform2d', required: true }], default_host: '2d', children: 'any' } }, facets: { transform2d: { x: 'number', y: 'number' }, on: { x: 'number' } }, standard: [{ key: 'laser', ports: [{ name: 'power', dir: 'in', kind: 'value', default: '10 mW' }] }] });
+    if (name === 'scope_log') return JSON.stringify({ pending: false, gap: false, ndjson: '', count: 0, version: 3, scope: null });
     if (name === 'selection') return '[]';
     if (name === 'version') return JSON.stringify({ version: 3, instance: 'installed' });
     if (name === 'reply_read') return JSON.stringify(reader.reply(String(args[0])));

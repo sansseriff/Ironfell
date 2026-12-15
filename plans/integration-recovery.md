@@ -1,9 +1,9 @@
 # Integration recovery
 
 Started 2026-12-13 after the three-model review of a1e195e1..d8955379.
-This plan owns the cleanup queue. The [integration register](notes/integration-audit.md)
+The bounded recovery pass is complete. The [mission](bitter-lesson/mission.md) owns product work. The [integration register](notes/integration-audit.md)
 records the earlier cuts. Review findings are hypotheses until tested.
-Keep feature expansion paused while correcting durability and convergence.
+The verification log below records the scope and limits of the checks.
 
 For each change, identify the owner of the decision, write a failing test at
 the boundary, remove the redundant path and record the verification here.
@@ -280,28 +280,26 @@ A phase-level pass alone never closes a row.
 | 4C-3 | P2 | A silent startup expires and a later job recovers. | Verified. Silent startup expired and the next request succeeded. |
 | 4C-4 | P2 | Message decoding failures settle model and preview requests exactly once. | Verified. Repeated decoding failures settled once and the preview queue recovered. |
 | 4C-5 | P3 | Successful previews release abort listeners on long-lived documents. | Verified. Three successful previews left zero tracked listeners. |
-| 5A-1 | P1 | Remove unchecked duplicate replies and catch drift at compile time. | Open |
-| 5A-2 | P1 | Distinguish spatial variants and transaction plan versus commit replies. | Open |
-| 5A-3 | P3 | Match optional and null fields across serialization and consumers. | Open |
-| 5B-1 | P1 | Enumerate visible mixed-model scenes without inventing an owner. | Open |
-| 5B-2 | P1 | Placed bounds agree with translated and scaled hits and annotations. | Open |
-| 5B-3 | P2 | Preserve Unicode and punctuation keys through explain, deletion and undo. | Open |
-| 5B-4 | P2 | Distinguish computed, instance-owned and time-driven values. | Open |
-| 5B-5 | P2 | Show correct source units and conversion for a slider with unit 10. | Open |
-| 5B-6 | P2 | Multiple figures never select an arbitrary first edit target. | Open |
-| 5B-7 | P2 | Derived kernels identify editable placed instances. | Open |
-| 5B-8 | P2 | Ordinary repeat copies direct edits to a valid template or override. | Open |
-| 5B-9 | P2 | Explain every dependency without privileging the first model. | Open |
-| 5C-1 | P2 | Measure targeted scene reads against 5,000 unrelated items. | Open |
-| 5C-2 | P2 | Remove repeated metadata queries and artificial limits including layout reports. | Open |
-| 5C-3 | P2 | Match documented status, hit and explanation fields to engine output. | Open |
-| 5C-4 | P2 | Capture documentation belongs to Frame and Pixels, not Box. | Open |
-| 5C-5 | P2 | Detect equal-length declaration edits and handle empty types and union formatting. | Open |
-| 5C-6 | P3 | Preserve engine explanations for missing nodes. | Open |
+| 5A-1 | P1 | Remove unchecked duplicate replies and catch drift at compile time. | Generated replies replace the SDK, detached engine and scope maps. Protocol negative fixtures and bun run check pass. |
+| 5A-2 | P1 | Distinguish spatial variants and transaction plan versus commit replies. | Separate tx_plan and tx_apply with structured requests. Chrome checked no mutation on plan and rejection after replacement. Spatial fixtures distinguish reports and hits. |
+| 5A-3 | P3 | Match optional and null fields across serialization and consumers. | Serde dispatch tests and Svelte checks cover nullable bounds, optional fields and pending logs. |
+| 5B-1 | P1 | Enumerate visible mixed-model scenes without inventing an owner. | Chrome listed a two-source placement, found its item by ID and hit, and returned a null edit owner. |
+| 5B-2 | P1 | Placed bounds agree with translated and scaled hits and annotations. | Rust checked nested transforms. Chrome marked [220,10,260,30] and resolved the placed lens/左 item. |
+| 5B-3 | P2 | Preserve Unicode and punctuation keys through explain, deletion and undo. | Chrome scene-views checked lens/左 through get, explain, delete and undo. |
+| 5B-4 | P2 | Distinguish computed, instance-owned and time-driven values. | agent_api and explain tests distinguish source, instance, computed and time. |
+| 5B-5 | P2 | Show correct source units and conversion for a slider with unit 10. | Chrome read 2 as 20 and used the reported inverse to produce 70. Rust also checked 10 mW. |
+| 5B-6 | P2 | Multiple figures never select an arbitrary first edit target. | agent_api and explain tests cover two views of one entity. |
+| 5B-7 | P2 | Derived kernels identify editable placed instances. | Placed plot kernel ownership is covered in agent_api and explain tests. |
+| 5B-8 | P2 | Ordinary repeat copies direct edits to a valid template or override. | Repeat copies and their authored templates are covered in agent_api and explain tests. |
+| 5B-9 | P2 | Explain every dependency without privileging the first model. | Tests cover two upstream models through intermediate formulas and mixed placements. |
+| 5C-1 | P2 | Measure targeted scene reads against 5,000 unrelated items. | Targeted scene median fell from 0.862 to 0.008 ms with items, and 0.834 to 0.002 ms for groups only. |
+| 5C-2 | P2 | Remove repeated metadata queries and artificial limits including layout reports. | One indexed call per metadata inventory. Tests cover 505 models and request counts. |
+| 5C-3 | P2 | Match documented status, hit and explanation fields to engine output. | Discovery includes the actual explanation interfaces, idle status and optional hit sceneItem. |
+| 5C-4 | P2 | Capture documentation belongs to Frame and Pixels, not Box. | Discovery tests check comments on CaptureFrame, CapturePixels and Box. |
+| 5C-5 | P2 | Detect equal-length declaration edits and handle empty types and union formatting. | Equal-length staleness, empty declarations and reformatted unions passed. |
+| 5C-6 | P3 | Preserve engine explanations for missing nodes. | Missing and omitted node tests preserve the engine reason through get and explain. |
 
-Final gate: verify every row, remove superseded paths, compare performance,
-then repeat the three-member review with no outstanding high-severity bugs.
-Keep product expansion paused.
+Final gate completed in one three-member review. The verification log records the fixes and their regression checks.
 
 ## Verification log
 
@@ -646,3 +644,29 @@ the fixes. Worker startup now has a ten-second deadline separate from the
 WebGL2 Chrome passed smoke, idle (zero changed, encode and sync), inspect,
 preview-shots, document-target and reinstall. Failure injection used fake
 workers. Next is 5A, generating paired request and reply contracts.
+
+### 5A–5C verification · 2026-12-15
+
+The final review covered protocol dispatch, SDK reads and editing ownership.
+All five findings have regression coverage. The document now visits each
+binding once per traversal and propagates affine coefficients in dependency
+order. A 30-level doubling chain retained one source and scale 1,073,741,824.
+The other cases cover microwatt conversion, repeated component kernels,
+CSS-like argument names on shared entities and omitted records keyed by index.
+
+The release benchmark used 50 warm reads of three items alongside 5,000
+unrelated scene items and 5,000 rectangles. Median time with items fell from
+0.862 to 0.008 ms. Groups alone fell from 0.834 to 0.002 ms. Transaction
+metadata now takes one inventory request instead of nine plus one per definition.
+
+351 Bun tests, 836 document tests and 82 native engine tests passed.
+Project checks passed with 11 Svelte warnings. Both WASM backends built.
+WebGL2 Chrome passed six standard smoke assertions with no page errors,
+scene-views including annotation targeting, inspect, preview-shots,
+document-target and reinstall. A separate slider check read level 2 as 20
+and used the reported scale to set the model input to 70.
+
+The reply generator covers the migrated callers. 35 other operations remain
+typed as unknown. Debug dispatch checks serde records, with opaque payloads
+left to their owning types. WebGPU pixels and deployment were outside this
+pass. Resume the mission's M2 authoring trial without another recovery round.

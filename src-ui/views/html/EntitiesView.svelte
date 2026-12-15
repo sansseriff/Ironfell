@@ -65,7 +65,7 @@
     renaming = null;
     const name = draft.trim();
     if (!keep || !name || name === e.name) return;
-    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "author", verb: "rename", args: JSON.stringify({ node: e.id, name }) });
+    const r = await doc.command({ op: "author", verb: "rename", args: JSON.stringify({ node: e.id, name }) });
     if (!r.ok) error = r.error ?? "rename failed";
   }
 </script>

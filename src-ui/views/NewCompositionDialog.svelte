@@ -52,7 +52,7 @@
     error = "";
     try {
       const args = { name: trimmed, dims: kind === "3d" ? "3d" : "2d", notation: kind === "schematic" ? "schematic" : "free" };
-      const r = await doc.command<{ ok: boolean; made?: string; error?: string }>({ op: "author", verb: "new_composition", args: JSON.stringify(args) });
+      const r = await doc.command({ op: "author", verb: "new_composition", args: JSON.stringify(args) });
       if (!r.ok || !r.made) {
         error = r.error ?? "The composition could not be made.";
         return;

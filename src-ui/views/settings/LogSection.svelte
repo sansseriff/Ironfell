@@ -9,7 +9,6 @@
   import ScrollText from "@lucide/svelte/icons/scroll-text";
 
   type Line = { seq: number; at: number; level: string; target: string; message: string; count: number };
-  type Reply = { entries: Line[]; last: number; errors: number; warnings: number; now: number };
 
   let lines: Line[] = $state([]);
   let totals = $state({ errors: 0, warnings: 0 });
@@ -20,9 +19,10 @@
   async function read() {
     if (!controllerManager.isInitialized) return;
     try {
-      const r = await controllerManager.docClient.command<Reply>({ op: "engine_log", since: last });
+      const r = await controllerManager.docClient.command({ op: "engine_log", since: last });
+      if (r.now === undefined || r.last === undefined) return;
       offset = Date.now() - r.now;
-      totals = { errors: r.errors, warnings: r.warnings };
+      totals = { errors: r.errors ?? 0, warnings: r.warnings ?? 0 };
       if (r.entries.length) {
         const bySeq = new Map(lines.map((l) => [l.seq, l]));
         for (const e of r.entries) bySeq.set(e.seq, e);

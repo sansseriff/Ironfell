@@ -18,7 +18,7 @@
   $effect(() => {
     void problems.revision;
     if (!controllerManager.isInitialized) return;
-    controllerManager.docClient.command<{ ok: boolean; causes: ProblemCause[] }>({ op: "problems" })
+    controllerManager.docClient.command({ op: "problems" })
       .then((r) => { causes = r.ok ? r.causes : []; loaded = true; })
       .catch(() => { causes = []; loaded = true; });
   });

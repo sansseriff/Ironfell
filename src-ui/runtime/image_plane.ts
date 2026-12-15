@@ -1,6 +1,6 @@
 // PNGs stay in scope storage. The engine requests missing hashes as it builds planes.
 // Scan once on open/reconnect to cover events that arrived before scope installation.
-import type { DocumentCommand } from './protocol.generated';
+import type { DocumentCommand, ReplyOf } from './protocol.generated';
 import { decodeImagePlaneBytes, encodeBase64 } from './image_decode';
 import type { ScopeState } from './scopes';
 import { MemoryScopeStorage, newScopeId, assertAssetHash } from './scope_storage';
@@ -14,7 +14,7 @@ export interface ImageAssetScopes {
 }
 
 export interface ImageAssetHost {
-  command<T = any>(command: ImageAssetCommand): Promise<T>;
+  command<C extends ImageAssetCommand>(command: C): Promise<ReplyOf<C>>;
   scopes(): ImageAssetScopes | null;
   generation(): number;
   documentEpoch(): number;
@@ -83,7 +83,7 @@ export class ImageAssetLoader {
     assertAssetHash(hash);
     const token = this.captureToken();
     if (this.supplied.has(hash)) return;
-    const reply = await this.host.command<{ ok?: boolean; error?: string }>({
+    const reply = await this.host.command({
       op: 'image_asset',
       hash,
       png: encodeBase64(bytes),
@@ -104,7 +104,7 @@ export class ImageAssetLoader {
   sync(): Promise<void> {
     if (this.scanning) return this.scanning;
     const token = this.captureToken();
-    const run = this.host.command<string[]>({ op: 'image_demand', source: null }).then(async hashes => {
+    const run = this.host.command({ op: 'image_demand', source: null }).then(async hashes => {
       if (this.isCurrent(token)) await Promise.all(hashes.map(hash => this.hydrateHash(hash, token)));
     }).catch(error => {
       if (this.isCurrent(token)) console.warn('[image] could not list image assets', error);
@@ -143,7 +143,7 @@ export class ImageAssetLoader {
     await this.supply(hash, bytes);
     if (!this.isCurrent(token)) throw new Error(DOCUMENT_CHANGED_ERROR);
     const name = file.name.replace(/\.[^.]+$/, '').trim() || 'Image';
-    const result = await this.host.command<{ ok?: boolean; id?: string; error?: string }>({
+    const result = await this.host.command({
       op: 'import_image_plane',
       composition,
       name,

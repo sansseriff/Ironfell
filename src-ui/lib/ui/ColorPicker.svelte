@@ -105,6 +105,7 @@
     if (!scrub) return;
     s.begun = doc.command({ op: "inspect_scrub", node: s.node, leaf: s.leaf, phase: "begin", token: 0, value: 0, options: s.options }).then((r) => {
       if (!r.ok) throw new Error(r.error);
+      if (r.token == null) throw new Error("Scrub did not start");
       s.token = r.token;
     }).catch((e) => { s.failed = true; onError(String(e)); });
   }
@@ -237,8 +238,8 @@
   let editing = $state(false);
   let naming = $state<string | null>(null);
   async function loadTokens() {
-    const r = await doc.command<{ dark: boolean; tokens: Token[] }>({ op: "tokens" }).catch(() => null);
-    if (r?.tokens) { tokens = r.tokens; dark = r.dark; }
+    const r = await doc.command({ op: "tokens" }).catch(() => null);
+    if (r?.tokens) { tokens = r.tokens; dark = !!r.dark; }
   }
   $effect(() => { if (showTokens) void loadTokens(); });
   const current = $derived(field.bind?.match(/^@([A-Za-z0-9_-]+)$/)?.[1] ?? null);

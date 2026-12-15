@@ -61,9 +61,9 @@
         shape ||= result.aliases.$target;
       }
       await doc.command({ op: 'snapping', enabled: false });
-      const info = await doc.command<{run:string}>({ op: 'composition_info', source: composition });
+      const info = await doc.command({ op: 'composition_info', source: composition });
       if (!alive || doc.generation !== generation) return;
-      continuous = info.run === 'always';
+      continuous = info.ok && info.run === 'always';
       doc.setTool('select');
       controllerManager.syncAllPanels();
       ready = true;
@@ -81,7 +81,7 @@
   });
   async function setContinuous(next: boolean) {
     try {
-      const result = await doc.command<{ok:boolean;error?:string}>({op:'set_run_mode',source:composition,mode:next?'always':'auto'});
+      const result = await doc.command({op:'set_run_mode',source:composition,mode:next?'always':'auto'});
       if (!result.ok) throw new Error(result.error ?? 'Could not change run mode');
       continuous = next;
     } catch (e) { error = String(e); }

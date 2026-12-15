@@ -6,8 +6,8 @@
   import TextInput from "./ui/TextInput.svelte";
 
   const doc = controllerManager.docClient;
-  type Point = { id: string; index: number; attachment: null | { control: string; dx: number; dy: number } };
-  type Info = { ok: boolean; error?: string; main: string; name: string; controls: { id: string; name: string; port: boolean }[]; paths: { id: string; name: string; packed: boolean; points: Point[] }[]; picked_point: string | null };
+  import type { AttachPoint as Point, AttachControl, AttachPath } from '../runtime/protocol.generated';
+  type Info = { main: string; name: string; controls: AttachControl[]; paths: AttachPath[]; picked_point: string | null };
   let owner = $state("");
   let control = $state("");
   let info = $state<Info | null>(null);
@@ -27,14 +27,20 @@
   async function call(verb: string, args: Record<string, unknown>) {
     return await doc.command({ op: "author", verb, args: JSON.stringify(args) });
   }
+  async function attachmentInfo(target: string): Promise<Info> {
+    const r = await call("attachment_info", { target });
+    if (!r.ok) throw new Error(r.error);
+    const { main, name, controls, paths, picked_point } = r;
+    if (main == null || name == null || !controls || !paths) throw new Error("Incomplete attachment details");
+    return { main, name, controls, paths, picked_point: picked_point ?? null };
+  }
   async function refresh() {
     if (!owner || busy) return;
     const request = ++serial, target = owner, generation = doc.generation, documentEpoch = doc.documentEpoch;
     try {
-      const r: Info = await call("attachment_info", { target });
+      const r = await attachmentInfo(target);
       if (request !== serial || owner !== target || generation !== doc.generation || documentEpoch !== doc.documentEpoch) return;
-      info = r.ok ? r : null;
-      if (!r.ok) { error = r.error ?? "The workflow target is no longer available. Cancel and select a main."; return; }
+      info = r;
       if (control && !r.controls.some(c => c.id === control)) { control = ""; error = "The control was removed. Choose another control."; }
       picked = picked.filter(id => r.paths.some(p => p.points.some(q => q.id === id && !q.attachment)));
     } catch (e) { if (request === serial) error = String(e); }
@@ -50,9 +56,8 @@
     const generation = doc.generation;
     const documentEpoch = doc.documentEpoch;
     try {
-      const r: Info = await call("attachment_info", { target });
+      const r = await attachmentInfo(target);
       if (generation !== doc.generation || documentEpoch !== doc.documentEpoch) return;
-      if (!r.ok) { error = r.error ?? "Select a main component"; return; }
       session = generation; epoch = documentEpoch; owner = r.main; info = r; picked = [];
       control = r.controls.some(c => c.id === target) ? target : (r.controls[0]?.id ?? "");
     } catch (e) { error = String(e); }
@@ -138,8 +143,8 @@
             <Button small disabled={busy} onclick={() => offsets(point)}>Save offset</Button>
             <Button small disabled={busy} onclick={() => editing = ""}>Cancel offset</Button>
           {:else}
-            <span class="id">Offset {point.attachment!.dx.toFixed(2)}, {point.attachment!.dy.toFixed(2)}</span>
-            <Button small disabled={busy} onclick={() => { editing = point.id; offsetX = String(point.attachment!.dx); offsetY = String(point.attachment!.dy); }}>Edit offset</Button>
+            <span class="id">Offset {point.attachment!.dx?.toFixed(2) ?? "—"}, {point.attachment!.dy?.toFixed(2) ?? "—"}</span>
+            <Button small disabled={busy || point.attachment?.dx == null || point.attachment?.dy == null} onclick={() => { editing = point.id; offsetX = String(point.attachment!.dx); offsetY = String(point.attachment!.dy); }}>Edit offset</Button>
             <Button small disabled={busy} onclick={() => perform("detach_points", { points: [point.id] })}>Detach</Button>
           {/if}
         </div>

@@ -62,7 +62,7 @@
   const id = $derived(panel ?? "");
 
   async function latency(fields: Record<string, unknown> = {}) {
-    return doc.command<{ ok: boolean; ready?: boolean; error?: string; centre?: [number, number] }>({ op: "latency", panel: id, fields: JSON.stringify(fields) });
+    return doc.command({ op: "latency", panel: id, fields: JSON.stringify(fields) });
   }
 
   /** Put the square in the middle of the view; wait for the composition and
@@ -91,7 +91,7 @@
 
   async function setContinuous(next: boolean) {
     try {
-      const r = await doc.command<{ ok: boolean; error?: string }>({ op: "set_run_mode", source: spec.source, mode: next ? "always" : "auto" });
+      const r = await doc.command({ op: "set_run_mode", source: spec.source, mode: next ? "always" : "auto" });
       if (!r.ok) throw new Error(r.error ?? "Could not change run mode");
       continuous = next;
     } catch (e) {

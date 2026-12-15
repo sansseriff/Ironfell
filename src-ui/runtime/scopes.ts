@@ -10,7 +10,7 @@
  * (no runes) so it runs under `bun test`; the document client mirrors its
  * state into reactive fields through `onChange`.
  */
-import type { DocumentCommand } from './protocol.generated';
+import type { DocumentCommand, DocumentReplies } from './protocol.generated';
 import { newScopeId, snapshotVersion, type ScopeMeta, type ScopeStorage, type StoredScope } from './scope_storage';
 import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
 import { remoteScopes, type ScopeInfo } from './remote_scopes';
@@ -18,16 +18,8 @@ import { LiveRoom, ScopeDownloadError, type RoomExchangeReply, type RoomOpenRepl
 
 export type { ScopeInfo, RoomOpenReply, RoomExchangeReply };
 
-export interface ScopeOpenReply {
-  version: number;
-  replayed: number;
-  skipped: number;
-  failed: { index: number; message: string } | null;
-}
-
-export type ScopeLogReply =
-  | { pending: true }
-  | { pending: false; scope: string | null; version: number; gap: boolean; ndjson: string; count: number };
+export type ScopeOpenReply = DocumentReplies['scope_open'];
+export type ScopeLogReply = DocumentReplies['scope_log'];
 
 export type ScopeCommand = Extract<DocumentCommand, {
   op:
@@ -43,20 +35,9 @@ export type ScopeCommand = Extract<DocumentCommand, {
     | 'clear_peers';
 }>;
 
-export interface ScopeReplyMap {
-  scope_info: ScopeInfo;
-  scope_open: ScopeOpenReply;
-  scope_assign: { scope: string | null };
-  scope_template: { snapshot: string };
-  scope_log: ScopeLogReply;
-  scope_freeze: { frozen: boolean };
-  image_assets: string[];
-  room_open: RoomOpenReply;
-  room_exchange: RoomExchangeReply;
-  clear_peers: Record<string, never>;
-}
+export type ScopeReplyMap = Pick<DocumentReplies, ScopeCommand['op']>;
 
-export type ScopeReply<C extends ScopeCommand> = ScopeReplyMap[C['op']];
+export type ScopeReply<C extends ScopeCommand> = import('./protocol.generated').ReplyOf<C>;
 
 export interface ScopeEngine {
   /** A typed scope/room document command, its JSON reply parsed. */

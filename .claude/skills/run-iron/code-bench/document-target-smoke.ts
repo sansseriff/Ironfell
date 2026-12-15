@@ -31,7 +31,7 @@ try {
     }
     const rejected = await Promise.all([
       api.command({op:'apply', instance:again.instance, transaction_json:'{}', expect_version:a.version}),
-      api.command({op:'tx_apply', instance:again.instance, request_json:'{}'})
+      api.command({op:'tx_apply', instance:again.instance, request:{label:'stale', intents:[], expect_version:null}})
     ]);
     return {a,b,after,again,reloaded,edit,rejected};
   `) as any;

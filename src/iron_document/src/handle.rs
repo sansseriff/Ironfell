@@ -12,6 +12,7 @@
 //! direct reference", generalised to linear references.
 
 use crate::Tree;
+use std::collections::{BTreeMap, BTreeSet};
 use crate::expr::{BinOp, Expr, Leaf};
 use crate::graph::{ProducerId, Reactive};
 use crate::id::NodeId;
@@ -198,28 +199,65 @@ pub fn model_of_scene(doc: Tree<'_>, reactive: &Reactive, scene: crate::id::Node
 /// or `#m.query.value.scene`, directly or through lets): [`model_of_scene`],
 /// excluding sibling `rasters`/`lines` or component sub-list repeats.
 pub fn scene_model_of(doc: Tree<'_>, reactive: &Reactive, group: NodeId) -> Option<NodeId> {
-    let path = crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()?;
-    let expr = reactive.expr_of(Leaf { node: group, path }).or_else(|| doc.leaf(group, path).and_then(|s| s.expr()))?;
-    let is_scene = matches!(
-        expr,
-        Expr::Call(f, args) if f == "get" && matches!(args.get(1), Some(Expr::Lit(Value::Str(k))) if k == "scene")
-    ) || matches!(expr, Expr::Get(_, "scene"));
-    is_scene.then(|| model_of_scene(doc, reactive, group)).flatten()
+    crate::scenes::scene_sources(doc, reactive, group)?;
+    model_of_scene(doc, reactive, group)
+}
+
+/// Provenance of a code model's named input (5B-4):
+/// - `Source`: directly editable authored leaf (direct, alias, or linear inversion).
+/// - `Computed`: computed by a formula, constants, or other code models' outputs.
+/// - `Instance`: owned by an expanded component instance or repeat copy (not edited directly).
+/// - `Time`: driven by a clock, trace, clip, or presence transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputKind {
+    Source,
+    Computed,
+    Instance,
+    Time,
+}
+
+/// An editable authored leaf that a code model input resolves to, with its
+/// linear conversion `input = scale * source + offset` when not identity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputSource {
+    pub leaf: Leaf,
+    /// `(scale, offset)` in `input = scale * source + offset` when non-identity.
+    pub linear: Option<(f64, f64)>,
 }
 
 /// One named input of a code model: what an entry of its `query.input`
-/// record (`record(name: expr, …)`) reads, and what to write to change it.
+/// record (`record(name: expr, …)`) reads, its provenance, and what to write
+/// to change it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelInput {
     pub name: String,
-    /// The authored leaf an edit writes to change this input: the entry is a
-    /// plain reference whose handle is direct, an alias, or linear in one
-    /// constant (a placed slider's `value` is its entity's `args.level` times
-    /// its unit). None for an input computed from other leaves, another
-    /// model's data, a clock, or a leaf inside an instance.
-    pub source: Option<Leaf>,
-    /// Every leaf the entry's formula reads, once each.
+    pub kind: InputKind,
+    /// The authored leaf an edit writes to change this input (`kind == Source`):
+    /// the entry is a plain reference whose handle is direct, an alias, or
+    /// linear in one constant (a placed slider's `value` is its entity's
+    /// `args.level` times its unit). None for computed, instance-owned, or
+    /// time-driven inputs.
+    pub source: Option<InputSource>,
+    /// The expanded leaf owned by an instance when `kind == Instance`.
+    pub instance: Option<Leaf>,
+    /// Every leaf the entry's formula directly reads, once each.
     pub reads: Vec<Leaf>,
+    /// Terminal dependencies through intermediate bindings (e.g.
+    /// upstream code models' `query.value` or clocks read through lets/ports).
+    pub depends: Vec<Leaf>,
+}
+
+fn is_time_leaf(leaf: Leaf) -> bool {
+    (leaf.path.facet == crate::facet::FacetKind::Accumulate && matches!(leaf.path.field, "value" | "dt"))
+        || (leaf.path.facet == crate::facet::FacetKind::Trace && matches!(leaf.path.field, "out" | "ages" | "values" | "profile"))
+}
+
+fn is_time_driven(reactive: &Reactive, leaf: Leaf) -> bool {
+    is_time_leaf(leaf)
+        || reactive
+            .signal(leaf)
+            .is_some_and(|s| matches!(s.producer, ProducerId::STEPS | ProducerId::CLIPS | ProducerId::PRESENCE))
 }
 
 /// A code model's named inputs from its `query.input` binding, in
@@ -236,16 +274,38 @@ pub fn model_inputs(doc: Tree<'_>, reactive: &Reactive, model: NodeId) -> Vec<Mo
     args.chunks(2)
         .filter_map(|p| match p {
             [Expr::Lit(Value::Str(k) | Value::Enum(k)), expr] => {
-                let source = match expr {
-                    Expr::Ref(l) => match handle(doc, reactive, *l) {
-                        Handle::Direct => Some(*l),
-                        Handle::Alias { source } | Handle::Linear { source, .. } => Some(source),
+                let reads: Vec<Leaf> = expr.deps().into_iter().collect();
+                let depends: Vec<Leaf> = bindings(doc, reactive, expr).0.into_iter().collect();
+                let time = depends.iter().any(|&d| is_time_driven(reactive, d))
+                    || reads.iter().any(|&d| is_time_driven(reactive, d));
+                let (kind, source, instance) = if time {
+                    (InputKind::Time, None, None)
+                } else if let Expr::Ref(l) = expr {
+                    let resolved = match handle(doc, reactive, *l) {
+                        Handle::Direct => Some((*l, None)),
+                        Handle::Alias { source } => Some((source, None)),
+                        Handle::Linear { source, a, b } => {
+                            let linear = (a != 1.0 || b != 0.0).then_some((a, b));
+                            Some((source, linear))
+                        }
                         _ => None,
-                    },
-                    _ => None,
-                }
-                .filter(|s| !s.node.is_expanded() && !s.node.is_session());
-                Some(ModelInput { name: k.clone(), source, reads: expr.deps().into_iter().collect() })
+                    };
+                    match resolved {
+                        Some((s, _)) if s.node.is_session() => (InputKind::Computed, None, None),
+                        Some((s, _)) if s.node.is_expanded() => (InputKind::Instance, None, Some(s)),
+                        Some((s, linear)) => (InputKind::Source, Some(InputSource { leaf: s, linear }), None),
+                        None if l.node.is_expanded()
+                            && !depends.iter().any(|d| d.path.facet == crate::facet::FacetKind::Query)
+                            && depends.iter().all(|d| d.node.is_expanded()) =>
+                        {
+                            (InputKind::Instance, None, Some(*l))
+                        }
+                        None => (InputKind::Computed, None, None),
+                    }
+                } else {
+                    (InputKind::Computed, None, None)
+                };
+                Some(ModelInput { name: k.clone(), kind, source, instance, reads, depends })
             }
             _ => None,
         })
@@ -299,6 +359,9 @@ fn handle_in(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Ha
         }
         return Handle::Locked(format!("{leaf} does not exist"));
     };
+    if is_time_leaf(leaf) {
+        return Handle::Locked(format!("{leaf} is driven by time"));
+    }
     if let Some(signal) = reactive.signal(leaf) {
         if signal.producer == ProducerId::CLIPS && slot.expr().is_none() {
             return Handle::Direct;
@@ -348,30 +411,42 @@ fn handle_in(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Ha
             return Handle::Alias { source };
         }
     }
-    let inlined = inline(doc, reactive, expr);
-    // Words that show a number (`fmt(x, "mW", 2)`, `str(x)`) invert through
-    // the number: typing in a readout edits what it reads.
-    let inlined = match (&inlined, leaf.path.kind()) {
-        (Expr::Call(f, args), ValueKind::Str) if matches!(f.as_str(), "fmt" | "str" | "sci") && !args.is_empty() => args[0].clone(),
-        _ => inlined,
+    // A formatted number inverts through its first argument. Follow aliases
+    // without expanding a formula shared by several other bindings.
+    let expr = match (unalias(doc, reactive, expr), leaf.path.kind()) {
+        (Expr::Call(f, args), ValueKind::Str) if matches!(f.as_str(), "fmt" | "str" | "sci") && !args.is_empty() => &args[0],
+        _ => expr,
     };
+    let (terminals, order) = bindings(doc, reactive, expr);
     let read = |l: Leaf| reactive.read(doc, l);
-    // Candidates: constant number leaves the (inlined) expression reads.
+    // Propagate affine coefficients once per dependent binding. Unrelated
+    // subexpressions keep their actual values, including units and booleans.
+    let solve = |var: Leaf| {
+        let mut forms = BTreeMap::from([(var, Some((1.0, 0.0)))]);
+        for &(key, binding) in &order {
+            if binding.deps().iter().any(|d| forms.contains_key(d)) {
+                let form = linear_in(binding, &forms, &read);
+                forms.insert(key, form);
+            }
+        }
+        linear_in(expr, &forms, &read)
+    };
+    // Candidates: constant number leaves the expression reads.
     // Clip-driven and non-number leaves are knowns for the drag, and so is
     // how the view is looked at: an `axis` facet's pan and zoom
     // (timeline.md §4.2).
-    let free: Vec<Leaf> = inlined
-        .deps()
+    let free: Vec<Leaf> = terminals
         .into_iter()
         .filter(|d| {
-            (!reactive.is_driven(*d) || posed(*d))
+            !is_time_leaf(*d)
+                && (!reactive.is_driven(*d) || posed(*d))
                 && (d.path.facet != crate::facet::FacetKind::Axis || d.path.field == "cursor")
                 && doc.leaf(d.node, d.path).and_then(|s| s.constant()).is_some_and(|v| matches!(v.kind(), ValueKind::Number | ValueKind::Quantity))
         })
         .collect();
     match free.as_slice() {
         [] => Handle::Locked(format!("{leaf} is bound and reads no free leaf")),
-        [source] => match linear(&inlined, *source, &read) {
+        [source] => match solve(*source) {
             Some((a, b)) if a != 0.0 && a.is_finite() && b.is_finite() => Handle::Linear { source: *source, a, b },
             _ => Handle::Locked(format!("{leaf} is bound non-linearly to {source}")),
         },
@@ -381,7 +456,7 @@ fn handle_in(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Ha
             // in an exponent), that one is the handle: the others are held.
             let linear_in: Vec<(Leaf, f64, f64)> = many
                 .iter()
-                .filter_map(|&s| linear(&inlined, s, &read).filter(|(a, b)| *a != 0.0 && a.is_finite() && b.is_finite()).map(|(a, b)| (s, a, b)))
+                .filter_map(|&s| solve(s).filter(|(a, b)| *a != 0.0 && a.is_finite() && b.is_finite()).map(|(a, b)| (s, a, b)))
                 .collect();
             if let [(source, a, b)] = linear_in.as_slice() {
                 return Handle::Linear { source: *source, a: *a, b: *b };
@@ -421,28 +496,39 @@ fn handle_in(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Ha
     }
 }
 
-/// Replace every reference to a bound leaf with that leaf's expression, so
-/// the result reads only constants and clip-driven leaves. Bindings form a
-/// DAG (checked at apply time), so this terminates.
-fn inline(doc: Tree<'_>, reactive: &Reactive, expr: &Expr) -> Expr {
-    let i = |e: &Expr| Box::new(inline(doc, reactive, e));
-    match expr {
-        Expr::Ref(l) => match reactive.expr_of(*l).or_else(|| doc.leaf(l.node, l.path).and_then(|s| s.expr())) {
-            Some(inner) => inline(doc, reactive, inner),
-            None => expr.clone(),
-        },
-        Expr::Lit(_) | Expr::Const(_) => expr.clone(),
-        Expr::Neg(e) => Expr::Neg(i(e)),
-        Expr::Not(e) => Expr::Not(i(e)),
-        Expr::Bin(op, a, b) => Expr::Bin(*op, i(a), i(b)),
-        Expr::If(c, a, b) => Expr::If(i(c), i(a), i(b)),
-        Expr::Call(name, args) => Expr::Call(name.clone(), args.iter().map(|a| inline(doc, reactive, a)).collect()),
-        Expr::Get(e, f) => Expr::Get(i(e), f),
-        Expr::Var(_) | Expr::Token(_) => expr.clone(),
-        Expr::Lambda(ps, body) => Expr::Lambda(ps.clone(), i(body)),
-        Expr::Apply(g, args) => Expr::Apply(i(g), args.iter().map(|a| inline(doc, reactive, a)).collect()),
-        Expr::With(binds, body) => Expr::With(binds.iter().map(|(n, e)| (*n, inline(doc, reactive, e))).collect(), i(body)),
+fn binding<'a>(doc: Tree<'a>, reactive: &'a Reactive, l: Leaf) -> Option<&'a Expr> {
+    reactive.expr_of(l).or_else(|| doc.leaf(l.node, l.path).and_then(|s| s.expr()))
+}
+
+fn unalias<'a>(doc: Tree<'a>, reactive: &'a Reactive, mut expr: &'a Expr) -> &'a Expr {
+    let mut seen = BTreeSet::new();
+    while let Expr::Ref(l) = expr && seen.insert(*l) {
+        let Some(inner) = binding(doc, reactive, *l) else { break };
+        expr = inner;
     }
+    expr
+}
+
+/// Terminal reads and bound leaves in dependency order. Visit the binding
+/// DAG once, even for chains of x + x. No expanded expression is allocated.
+fn bindings<'a>(doc: Tree<'a>, reactive: &'a Reactive, expr: &Expr) -> (BTreeSet<Leaf>, Vec<(Leaf, &'a Expr)>) {
+    let mut pending: Vec<_> = expr.deps().into_iter().map(|l| (l, None)).collect();
+    let mut seen = BTreeSet::new();
+    let mut terminals = BTreeSet::new();
+    let mut order = Vec::new();
+    while let Some((l, post)) = pending.pop() {
+        if let Some(inner) = post {
+            order.push((l, inner));
+        } else if seen.insert(l) {
+            if let Some(inner) = binding(doc, reactive, l) {
+                pending.push((l, Some(inner)));
+                pending.extend(inner.deps().into_iter().map(|d| (d, None)));
+            } else {
+                terminals.insert(l);
+            }
+        }
+    }
+    (terminals, order)
 }
 
 /// A number's value, or a quantity's magnitude in SI units: the scale a
@@ -460,17 +546,21 @@ fn magnitude(v: &Value) -> Option<f64> {
 /// number at all). Symbolic, so a function that happens to be straight on
 /// the sampled interval is still rejected.
 pub fn linear(expr: &Expr, var: Leaf, read: &dyn Fn(Leaf) -> Option<Value>) -> Option<(f64, f64)> {
+    linear_in(expr, &BTreeMap::from([(var, Some((1.0, 0.0)))]), read)
+}
+
+fn linear_in(expr: &Expr, forms: &BTreeMap<Leaf, Option<(f64, f64)>>, read: &dyn Fn(Leaf) -> Option<Value>) -> Option<(f64, f64)> {
     let known = |e: &Expr| -> Option<(f64, f64)> { magnitude(&e.eval(read).ok()?).map(|v| (0.0, v)) };
-    let depends = |e: &Expr| e.deps().contains(&var);
+    let depends = |e: &Expr| e.deps().iter().any(|l| forms.contains_key(l));
     if !depends(expr) {
         return known(expr);
     }
     match expr {
-        Expr::Ref(l) if *l == var => Some((1.0, 0.0)),
-        Expr::Neg(e) => linear(e, var, read).map(|(a, b)| (-a, -b)),
+        Expr::Ref(l) => forms.get(l).copied().flatten(),
+        Expr::Neg(e) => linear_in(e, forms, read).map(|(a, b)| (-a, -b)),
         Expr::Bin(op, x, y) => {
-            let (ax, bx) = linear(x, var, read)?;
-            let (ay, by) = linear(y, var, read)?;
+            let (ax, bx) = linear_in(x, forms, read)?;
+            let (ay, by) = linear_in(y, forms, read)?;
             match op {
                 BinOp::Add => Some((ax + ay, bx + by)),
                 BinOp::Sub => Some((ax - ay, bx - by)),
@@ -483,8 +573,8 @@ pub fn linear(expr: &Expr, var: Leaf, read: &dyn Fn(Leaf) -> Option<Value>) -> O
         // The branch must not switch as `var` moves, so the condition may
         // not read it; the taken branch then holds for every value.
         Expr::If(c, x, y) if !depends(c) => match c.eval(read).ok()? {
-            Value::Bool(true) => linear(x, var, read),
-            Value::Bool(false) => linear(y, var, read),
+            Value::Bool(true) => linear_in(x, forms, read),
+            Value::Bool(false) => linear_in(y, forms, read),
             _ => None,
         },
         // Two floor functions are linear in their arguments by definition;
@@ -493,7 +583,7 @@ pub fn linear(expr: &Expr, var: Leaf, read: &dyn Fn(Leaf) -> Option<Value>) -> O
             ("lerp", [p, q, t]) => {
                 let span = Expr::Bin(BinOp::Sub, Box::new(q.clone()), Box::new(p.clone()));
                 let e = Expr::Bin(BinOp::Add, Box::new(p.clone()), Box::new(Expr::Bin(BinOp::Mul, Box::new(span), Box::new(t.clone()))));
-                linear(&e, var, read)
+                linear_in(&e, forms, read)
             }
             ("scale", [x, d0, d1, r0, r1]) => {
                 let t = Expr::Bin(
@@ -503,7 +593,7 @@ pub fn linear(expr: &Expr, var: Leaf, read: &dyn Fn(Leaf) -> Option<Value>) -> O
                 );
                 let span = Expr::Bin(BinOp::Sub, Box::new(r1.clone()), Box::new(r0.clone()));
                 let e = Expr::Bin(BinOp::Add, Box::new(r0.clone()), Box::new(Expr::Bin(BinOp::Mul, Box::new(span), Box::new(t))));
-                linear(&e, var, read)
+                linear_in(&e, forms, read)
             }
             _ => None,
         },
@@ -617,7 +707,7 @@ pub fn bounds(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<(f64, f6
         let shows = |c: NodeId| {
             let value = Leaf { node: c, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Slider, "value").ok()? };
             let expr = reactive.expr_of(value).or_else(|| doc.leaf(c, value.path).and_then(|s| s.expr()))?;
-            matches!(inline(doc, reactive, expr), Expr::Ref(l) if l == leaf).then_some(value)
+            matches!(unalias(doc, reactive, expr), Expr::Ref(l) if *l == leaf).then_some(value)
         };
         return doc
             .relations_to(leaf.node)

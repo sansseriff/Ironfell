@@ -23,7 +23,7 @@
     const id = node;
     error = "";
     try {
-      const result = await doc.command<{ ok: boolean; error?: string }>({
+      const result = await doc.command({
         op: "author", verb: "reset_crop", args: JSON.stringify({ node: id }),
       });
       if (!result.ok) throw new Error(result.error ?? "Could not reset crop");

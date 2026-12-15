@@ -73,8 +73,8 @@
   // The document timeline's view, kept while the editor zooms into
   // transitions and given back when it closes.
   let docAxis: { t0: number; pps: number; y0: number } | null = null;
-  void doc.command<{ ok: boolean; t0: number; pps: number; y0: number }>({ op: "timeline_axis", fields: JSON.stringify({ pan: 0 }) }).then((r) => {
-    if (r.ok) docAxis = { t0: r.t0, pps: r.pps, y0: r.y0 };
+  void doc.command({ op: "timeline_axis", fields: JSON.stringify({ pan: 0 }) }).then((r) => {
+    if (r.ok && r.t0 !== null && r.pps !== null) docAxis = { t0: r.t0, pps: r.pps, y0: r.y0 ?? 0 };
   });
   onDestroy(() => {
     cancelAnimationFrame(playing);

@@ -2036,20 +2036,46 @@ pub fn doc_tree(app: &mut WorkerApp, query_json: String) -> String {
     }
 }
 
-/// All placed scene views, independent of the bounded document browser.
-/// Read actual expanded items so omissions and repeat budgets match the editor.
+/// Every group that draws a code model's scene, independent of the bounded
+/// document browser. Reads the actual expanded items, so omissions and
+/// repeat budgets match the editor. `model_id` keeps the groups that read
+/// that model's scene.
+///
+/// Reply: `[{group, model, models, composition, items}]`.
+/// - `model: string | null`: the single code model an edit or drag of this
+///   scene targets (`handle::scene_model_of`); `null` when there is none,
+///   such as a repeat over several models' scenes. Never a guess.
+/// - `models: string[]`: every code model whose `'scene'` list the repeat
+///   reads, in id order, never empty (`scenes::scene_sources`).
+/// - `composition: string`: the page the group is drawn on.
+/// - `items` (empty unless `include_items`): `{id, key, kind, name, meta,
+///   bounds, drag}` per drawn item, where `bounds: [x0, y0, x1, y1] | null`
+///   is the item's placed geometry in its composition's space, the same
+///   space and values as `spatial_query` hits and `includeBounds`, with
+///   every enclosing transform applied; `null` when nothing of it is drawn.
 pub fn scene_views(app: &mut WorkerApp, include_items: bool, model_id: Option<String>) -> String {
-    use iron_document::{composition::composition_of, handle::scene_model_of, query::to_plain};
+    use iron_document::{composition::composition_of, handle::scene_model_of, query::to_plain, scenes::scene_sources};
     use serde_json::json;
-    agent_current(app, &[], false);
+    let target = match model_id.map(|m| m.parse::<iron_document::NodeId>()) {
+        Some(Ok(m)) => Some(m),
+        Some(Err(_)) => return "[]".into(),
+        None => None,
+    };
+    agent_current(app, &[], include_items);
     let Some(store) = app.world().get_resource::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
-    let doc = store.0.tree();
+    let scene = app.world().get_resource::<crate::document_bridge::SpatialScene>();
+    let (doc, reactive) = (store.0.tree(), store.0.reactive());
+    let group_ty = iron_document::TypeId::lookup("group").expect("registered");
     let path = "item.value".parse().unwrap();
     let mut views = vec![];
-    for node in doc.live_nodes().filter(|n| n.ty.name() == "group" && !n.id.is_session() && !n.id.is_item_scope()) {
-        let group = node.id;
-        let Some(model) = scene_model_of(doc, store.0.reactive(), group) else { continue };
-        if model_id.as_ref().is_some_and(|id| *id != model.to_string()) {
+    // Only repeats can draw a scene: the facet index, not every node and
+    // every drawn item in the document.
+    for group in doc.nodes_with(iron_document::facet::FacetKind::Repeat) {
+        if group.is_session() || group.is_item_scope() || doc.ty_of(group) != Some(group_ty) {
+            continue;
+        }
+        let Some(models) = scene_sources(doc, reactive, group) else { continue };
+        if target.is_some_and(|m| !models.contains(&m)) {
             continue;
         }
         let Some(page) = composition_of(doc, group) else { continue };
@@ -2058,12 +2084,13 @@ pub fn scene_views(app: &mut WorkerApp, include_items: bool, model_id: Option<St
             for &id in doc.children(group).iter().filter(|id| id.is_item_scope()) {
                 if let Some(value) = store.0.resolved(id, path) {
                     let v = to_plain(&value);
-                    items.push(json!({"id": id, "key": v["key"], "kind": v["kind"], "name": v["name"],
-                        "meta": v["meta"], "bounds": v["bb"], "drag": !v["drag"].is_null() && v["drag"] != false}));
+                    let bounds = scene.and_then(|s| s.bounds(id)).map(|b| b.geometry).map_or(serde_json::Value::Null, |r| json!([r.x0, r.y0, r.x1, r.y1]));
+                    items.push(json!({"id": id, "key": v["key"].as_str().or_else(|| v["id"].as_str()).unwrap_or_default(), "kind": v["kind"].as_str().unwrap_or("item"), "name": v["name"],
+                        "meta": v["meta"], "bounds": bounds, "drag": !v["drag"].is_null() && v["drag"] != false}));
                 }
             }
         }
-        views.push(json!({"group": group, "model": model, "composition": page, "items": items}));
+        views.push(json!({"group": group, "model": scene_model_of(doc, reactive, group), "models": models, "composition": page, "items": items}));
     }
     json!(views).to_string()
 }
@@ -2142,7 +2169,7 @@ pub fn spatial_query(app: &mut WorkerApp, query_json: String) -> String {
             if h.is_expanded() {
                 use iron_document::agent_api::{owners, OwnerDto};
                 if let Some(item) = owners(store.0.tree(), store.0.reactive(), h).into_iter().find_map(|o| match o {
-                    OwnerDto::Item { model: Some(_), item, .. } => Some(item),
+                    OwnerDto::Item { models, item, .. } if !models.is_empty() => Some(item),
                     _ => None,
                 }) {
                     hit["sceneItem"] = item.into();
@@ -2817,31 +2844,39 @@ fn layout_report(store: &iron_document::Store, scene: &crate::document_bridge::S
     })
 }
 
-/// Typed intents as one transaction (`edit::plan_intents`), planned and
-/// applied as the model in one call, so no other change lands between.
-/// `{"label", "intents"}` → `{"ok": true, "version", "aliases"}` or
-/// `{"ok": false, "version", "errors": [{op, kind, message}]}`, `op`
-/// counting intents from 0.
-pub fn tx_apply(app: &mut WorkerApp, request_json: String, instance: String) -> String {
+/// Planning cannot mutate. Only a commit carries a label and a version guard.
+#[derive(Clone, serde::Deserialize)]
+pub struct CommitRequest {
+    label: String,
+    intents: Vec<serde_json::Value>,
+    expect_version: Option<u64>,
+}
+
+pub fn tx_apply(app: &mut WorkerApp, request: CommitRequest, instance: String) -> String {
+    transaction(app, request.intents, instance, Some(request.label), request.expect_version)
+}
+
+pub fn tx_plan(app: &mut WorkerApp, intents: Vec<serde_json::Value>, instance: String) -> String {
+    transaction(app, intents, instance, None, None)
+}
+
+fn transaction(app: &mut WorkerApp, intents: Vec<serde_json::Value>, instance: String, label: Option<String>, expect_version: Option<u64>) -> String {
     if let Err(reply) = check_instance(app, &instance) {
         return reply;
     }
-    let req: serde_json::Value = match serde_json::from_str(&request_json) { Ok(v) => v, Err(e) => return err_json(e) };
-    let label = req.get("label").and_then(|l| l.as_str()).unwrap_or("agent script").to_owned();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return err_json("document bridge not installed") };
     let version = store.0.authored().version().0;
-    if req.get("expectVersion").is_some_and(|expected| expected.as_u64() != Some(version)) {
+    if expect_version.is_some_and(|expected| expected != version) {
         return serde_json::json!({"ok":false, "version":version, "error":"document changed; reread before committing"}).to_string();
     }
-    let preview = req.get("planIntents");
-    let plan = match iron_document::edit::plan_intents(&store.0, preview.unwrap_or(&req["intents"])) {
+    let plan = match iron_document::edit::plan_intents(&store.0, &serde_json::Value::Array(intents)) {
         Ok(p) => p,
         Err(iron_document::edit::Failure::Errors(errors)) => return serde_json::json!({"ok": false, "version": version, "errors": errors}).to_string(),
         Err(f) => return serde_json::json!({"ok": false, "version": version, "errors": [{"op": null, "kind": "question", "message": f.message()}]}).to_string(),
     };
-    if preview.is_some() {
+    let Some(label) = label else {
         return serde_json::json!({"ok":true, "version":version, "verbs":plan.verbs, "operations":plan.ops.len()}).to_string();
-    }
+    };
     let input = iron_document::TransactionInput { label, actor: iron_document::Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact };
     let result = match store.0.apply(input) {
         Ok(applied) => serde_json::json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver, "models": store.0.committed_models(applied.version)}),
@@ -3048,7 +3083,7 @@ mod settled_tests {
         assert_eq!(origin.clipboard, replacement.clipboard);
         assert_ne!(original, replacement.instance);
         app.world_mut().insert_resource(origin);
-        let request = json!({"expectVersion":0,"intents":[{"op":"create","type":"composition","props":{"name":"A","dims":"2d"}}]}).to_string();
+        let request: super::CommitRequest = serde_json::from_value(json!({"label":"create","expect_version":0,"intents":[{"op":"create","type":"composition","props":{"name":"A","dims":"2d"}}]})).unwrap();
         app.world_mut().insert_resource(PendingLoad(Some(Store::new())));
         assert!(super::tx_apply(&mut app, request.clone(), original.clone()).contains("replaced"));
         app.world_mut().insert_resource(PendingLoad(None));
@@ -3080,6 +3115,142 @@ mod settled_tests {
         assert_eq!(views.len(), 505);
         assert_eq!(views[0]["model"], views[504]["model"]);
         assert_ne!(views[0]["group"], views[504]["group"]);
+    }
+
+    /// A store with the spatial projection installed, as `spatial_query` reads it.
+    fn scene_app(store: Store) -> WorkerApp {
+        let mut app = app_with(store);
+        app.world_mut().init_resource::<crate::document_bridge::SpatialScene>();
+        app.world_mut().init_resource::<crate::document_bridge::ChangeInbox>();
+        app
+    }
+
+    /// Resolve each model's pending run with `scenes[model]`.
+    fn resolve_scenes(app: &mut WorkerApp, scenes: &[(NodeId, Json)]) {
+        let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+        for req in ds.0.advance_queries(0.0) {
+            let scene = scenes.iter().find(|(m, _)| *m == req.node).map_or(json!([]), |(_, s)| s.clone());
+            assert!(ds.0.resolve_query(req.node, req.seq, Ok(query::from_plain(&json!({"data": {}, "scene": scene})))));
+        }
+        ds.0.advance_queries(0.1);
+    }
+
+    fn views(app: &mut WorkerApp, items: bool, model: Option<NodeId>) -> Vec<Json> {
+        serde_json::from_str(&super::scene_views(app, items, model.map(|m| m.to_string()))).unwrap()
+    }
+
+    /// 5B-1: a repeat over two models' scenes is listed with both sources and
+    /// no owner; a let in between and a model filter still find it; a
+    /// sibling `rasters` repeat is not a scene.
+    #[test]
+    fn scene_views_list_mixed_model_scenes_without_an_owner() {
+        let mut store = Store::new();
+        let a = apply(&mut store, json!([
+            {"op":"create","type":"composition","id":"$c","props":{"name":"C","dims":"2d"}},
+            {"op":"create","type":"code_model","id":"$a","in":"$c","props":{"name":"a","model":"code:js","source":"run()","debounce":0,"input":{"bind":"record()"}}},
+            {"op":"create","type":"code_model","id":"$b","in":"$c","props":{"name":"b","model":"code:js","source":"run()","debounce":0,"input":{"bind":"record()"}}},
+            {"op":"create","type":"group","id":"$mixed","in":"$c","props":{"name":"mixed","repeat.each":{"bind":"get($a, 'scene', get($b, 'scene', list()))"}}},
+            {"op":"create","type":"group","id":"$only","in":"$c","props":{"name":"only a","repeat.each":{"bind":"get($a, 'scene', list())"}}},
+            {"op":"create","type":"let","id":"$items","in":"$c","props":{"name":"items","value":{"bind":"get($b, 'scene', list())"}}},
+            {"op":"create","type":"group","id":"$via","in":"$c","props":{"name":"via let","repeat.each":{"bind":"$items"}}},
+            {"op":"create","type":"group","id":"$rasters","in":"$c","props":{"name":"rasters","repeat.each":{"bind":"get($a, 'rasters', list())"}}},
+        ]));
+        let mut app = scene_app(store);
+        let all = views(&mut app, false, None);
+        let of = |g: &str| all.iter().find(|v| v["group"] == a[g].to_string()).cloned();
+        let (ma, mb) = (a["$a"].to_string(), a["$b"].to_string());
+        let mut both = vec![ma.clone(), mb.clone()];
+        both.sort_by_key(|m| m.parse::<NodeId>().unwrap());
+        let mixed = of("$mixed").expect("the mixed scene is listed");
+        assert_eq!((mixed["model"].clone(), mixed["models"].clone()), (Json::Null, json!(both)), "{mixed}");
+        assert_eq!(mixed["composition"], a["$c"].to_string());
+        let only = of("$only").unwrap();
+        assert_eq!((only["model"].clone(), only["models"].clone()), (json!(ma), json!([ma])));
+        assert_eq!(of("$via").unwrap()["models"], json!([mb]));
+        assert!(of("$rasters").is_none(), "{all:?}");
+        assert_eq!(all.len(), 3);
+        let of_b: Vec<String> = views(&mut app, false, Some(a["$b"])).iter().map(|v| v["group"].as_str().unwrap().to_owned()).collect();
+        let mut expected = vec![a["$mixed"].to_string(), a["$via"].to_string()];
+        expected.sort_by_key(|g| g.parse::<NodeId>().unwrap());
+        assert_eq!(of_b, expected);
+        assert_eq!(super::scene_views(&mut app, false, Some("not an id".into())), "[]");
+    }
+
+    /// 5B-2: item bounds are placed geometry in composition space, through a
+    /// scaled and translated ancestor, and equal what a spatial hit reports
+    /// for the same item; the model's own `bb` (its local space) is not used.
+    #[test]
+    fn scene_item_bounds_match_spatial_hits_under_transforms() {
+        let mut store = Store::new();
+        let a = apply(&mut store, json!([
+            {"op":"create","type":"composition","id":"$c","props":{"name":"C","dims":"2d"}},
+            {"op":"create","type":"code_model","id":"$m","in":"$c","props":{"name":"m","model":"code:js","source":"run()","debounce":0,"input":{"bind":"record()"}}},
+            {"op":"create","type":"group","id":"$outer","in":"$c","props":{"name":"outer","transform2d.x":100,"transform2d.y":50,"transform2d.sx":2,"transform2d.sy":2}},
+            {"op":"create","type":"group","id":"$s","in":"$outer","props":{"name":"scene","transform2d.x":10,"repeat.each":{"bind":"get($m, 'scene', list())"}},
+              "children":[{"type":"path","props":{"name":"shape","d":{"bind":"$s.repeat.item.d"},"x":{"bind":"$s.repeat.item.x"},"y":{"bind":"$s.repeat.item.y"}}}]},
+        ]));
+        let mut app = scene_app(store);
+        resolve_scenes(&mut app, &[(a["$m"], json!([
+            {"id":"p","x":5.0,"y":5.0,"d":"M 0 0 L 10 0 L 10 10 L 0 10 Z","bb":[5,5,15,15]},
+            {"id":"q","x":40.0,"y":0.0,"d":"M 0 0 L 4 0 L 4 2 L 0 2 Z","bb":[40,0,44,2]},
+        ]))]);
+        let view = views(&mut app, true, Some(a["$m"])).remove(0);
+        let items = view["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "{view}");
+        let p = items.iter().find(|i| i["id"].as_str().unwrap().ends_with("~p")).unwrap();
+        // ([5, 15] + 10) × 2 + 100 and [5, 15] × 2 + 50.
+        assert_eq!(p["bounds"], json!([130.0, 60.0, 150.0, 80.0]), "{p}");
+        let q = items.iter().find(|i| i["id"].as_str().unwrap().ends_with("~q")).unwrap();
+        assert_eq!(q["bounds"], json!([200.0, 50.0, 208.0, 54.0]), "{q}");
+        for item in [p, q] {
+            let b: Vec<f64> = serde_json::from_value(item["bounds"].clone()).unwrap();
+            let at = json!({"in": a["$c"].to_string(), "point": [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]}).to_string();
+            let hits: Vec<Json> = serde_json::from_str(&super::spatial_query(&mut app, at)).unwrap();
+            let hit = hits.iter().find(|h| h["sceneItem"] == item["id"]).unwrap_or_else(|| panic!("{hits:?}"));
+            assert_eq!(hit["bounds"], item["bounds"]);
+        }
+    }
+
+    /// 5C-1: a targeted scene read costs what the target draws, not what the
+    /// document holds. `cargo test … scene_views_targeted_benchmark -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn scene_views_targeted_benchmark() {
+        let mut store = Store::new();
+        let a = apply(&mut store, json!([
+            {"op":"create","type":"composition","id":"$c","props":{"name":"C","dims":"2d"}},
+            {"op":"create","type":"code_model","id":"$t","in":"$c","props":{"name":"target","model":"code:js","source":"run()","debounce":0,"input":{"bind":"record()"}}},
+            {"op":"create","type":"code_model","id":"$u","in":"$c","props":{"name":"unrelated","model":"code:js","source":"run()","debounce":0,"input":{"bind":"record()"}}},
+            {"op":"create","type":"group","id":"$ts","in":"$c","props":{"name":"target scene","repeat.each":{"bind":"get($t, 'scene', list())"}},
+              "children":[{"type":"path","props":{"name":"shape","d":{"bind":"$ts.repeat.item.d"},"x":{"bind":"$ts.repeat.item.x"}}}]},
+            {"op":"create","type":"group","id":"$us","in":"$c","props":{"name":"unrelated scene","repeat.each":{"bind":"get($u, 'scene', list())"},"repeat.max":10000},
+              "children":[{"type":"path","props":{"name":"shape","d":{"bind":"$us.repeat.item.d"},"x":{"bind":"$us.repeat.item.x"}}}]},
+        ]));
+        let mut plain = vec![];
+        for i in 0..5000 {
+            plain.push(json!({"op":"create","type":"rect","in":a["$c"].to_string(),"props":{"name":format!("r{i}"),"transform2d.x":i}}));
+        }
+        apply(&mut store, Json::Array(plain));
+        let mut app = scene_app(store);
+        let unrelated: Vec<Json> = (0..5000).map(|i| json!({"id": format!("u{i}"), "x": i as f64, "d": "M 0 0 L 1 1"})).collect();
+        let target: Vec<Json> = (0..3).map(|i| json!({"id": format!("t{i}"), "x": i as f64, "d": "M 0 0 L 1 1"})).collect();
+        resolve_scenes(&mut app, &[(a["$t"], json!(target)), (a["$u"], json!(unrelated))]);
+        let model = Some(a["$t"].to_string());
+        // Warm: the first read flushes the projection and pulls every page.
+        let first: Vec<Json> = serde_json::from_str(&super::scene_views(&mut app, true, model.clone())).unwrap();
+        assert_eq!((first.len(), first[0]["items"].as_array().unwrap().len()), (1, 3));
+        let all: Vec<Json> = serde_json::from_str(&super::scene_views(&mut app, true, None)).unwrap();
+        assert_eq!(all.iter().map(|v| v["items"].as_array().unwrap().len()).sum::<usize>(), 5003, "the unrelated scene draws its 5,000 items");
+        for (label, items) in [("targeted, items", true), ("targeted, groups only", false)] {
+            let runs = 50;
+            let mut times: Vec<f64> = (0..runs).map(|_| {
+                let t = std::time::Instant::now();
+                std::hint::black_box(super::scene_views(&mut app, items, model.clone()));
+                t.elapsed().as_secs_f64() * 1e3
+            }).collect();
+            times.sort_by(f64::total_cmp);
+            println!("scene_views {label} vs 5,000 unrelated items + 5,000 rects: median {:.3} ms, p90 {:.3} ms", times[runs / 2], times[runs * 9 / 10]);
+        }
     }
 
     #[test]

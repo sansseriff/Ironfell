@@ -208,7 +208,7 @@ async function previewOnce(
     await engine.request({ ty: 'documentLoad', text });
     if ((await engine.command({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending) await ready;
     const { instance } = await engine.command({ op: 'version' });
-    const applied = await engine.command({ op: 'tx_apply', instance, request_json: JSON.stringify({ label: 'preview', intents: JSON.parse(request.intents) }) });
+    const applied = await engine.command({ op: 'tx_apply', instance, request: { label: 'preview', intents: JSON.parse(request.intents), expect_version: null } });
     if (!applied.ok) return fail(applied.errors ?? [{ message: applied.error ?? 'rejected' }], version);
     const textures = textureLoader(engine, readAsset && (hash => bounded(readAsset(hash))));
     const aliases: Record<string, string> = applied.aliases ?? {};
@@ -247,7 +247,7 @@ async function shoot(
     };
     const picture = await detachedPicture(engine, source, options, textures);
     const { node, frame, pixels, version: _scratchVersion, ...image } = picture;
-    const page = frame?.dims === '3d' ? null : await engine.command({ op: 'spatial_query', query_json: JSON.stringify({ in: node ?? source, report: size }) });
+    const page = frame?.dims === '3d' ? null : await engine.command({ op: 'spatial_query', query: { in: node ?? source, report: size } });
     const findings = page && page.ok !== false && (page.overlapCount || page.clippedCount || page.pastEdge?.length || page.largestEmpty);
     return { ok: true, image, ...(frame ? { frame } : {}), ...(pixels ? { pixels } : {}), ...(findings ? { layout: page } : {}) };
   } catch (e) {

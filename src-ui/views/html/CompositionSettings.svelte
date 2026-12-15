@@ -33,7 +33,7 @@
   async function refresh() {
     const request = ++queryGeneration, generation = doc.generation, source = spec.source;
     try {
-      const r: Info = await doc.command({ op: 'composition_info', source: spec.source });
+      const r = await doc.command({ op: 'composition_info', source: spec.source });
       if (request === queryGeneration && generation === doc.generation && source === spec.source) info = r?.ok ? r : null;
     } catch {
       if (request === queryGeneration && generation === doc.generation) info = null;

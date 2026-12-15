@@ -94,7 +94,7 @@
   // linearly bound value edits its source and a locked one says why.
   type Field = Property;
   type PortInfo = { spec: string; name: string | null; kind: string | null; dir: string | null; connector: string | null; gender: string | null; follow: boolean | null; signal: string | null; bind: string | null; kinds: string[]; editable?: boolean; datatype?: string | null; show?: string | null; group?: string | null; suggest?: string[] };
-  type MainInfo = { def: string; name: string | null; instances: number; ports: { spec: string; name: string; dir: string; placed: boolean; port: PortInfo }[]; resizable?: boolean; machines?: MachineInfo[] };
+  type MainInfo = { def: string; name: string | null; instances: number; ports: { spec: string; name: string; dir: string; placed: boolean; port: PortInfo | null }[]; resizable?: boolean; machines?: MachineInfo[] };
   type MachineInfo = { id: string; port: string; pinned: string | null; states: { id: string; name: string | null }[]; transitions: { id: string; name: string | null; from: string | null; to: string | null; ms: string | null; ease: string | null }[] };
   /** An entity's port as the Inspector shows it (`EN-21`): its live value and
    *  the ports at the other end of its wires. */
@@ -116,9 +116,9 @@
     const request = ++generation, session = doc.generation;
     if (!nodes.length) { inspections = []; inspected = null; return; }
     try {
-      const results = await Promise.all(nodes.map(node => doc.command<Inspected>({ op: 'inspect', node })));
+      const results = await Promise.all(nodes.map(node => doc.command({ op: 'inspect', node })));
       if (request === generation && session === doc.generation && nodes.join() === doc.selection.join()) {
-        inspections = results.filter(Boolean); inspected = selectionProperties(inspections);
+        inspections = results.filter((r) => r !== null); inspected = selectionProperties(inspections);
       }
     } catch (e) { if (request === generation && session === doc.generation) setError = String(e); }
   }
@@ -141,9 +141,9 @@
       try {
         do {
           again = false;
-          const all = await Promise.all(nodes.map(node => doc.command<Inspected>({ op: 'inspect', node })));
+          const all = await Promise.all(nodes.map(node => doc.command({ op: 'inspect', node })));
           if (!live || again) continue;
-          inspections = all.filter(Boolean);
+          inspections = all.filter((r) => r !== null);
           inspected = selectionProperties(inspections);
         } while (live && again);
       } catch (e) { if (live) setError = String(e); }
@@ -252,8 +252,8 @@
     candidates = null;
     const all: Candidate[] = [];
     for (const p of ports) {
-      const r = await doc.command<{ ok: boolean; ports?: { port: string; name: string | null; entity: string; entity_name: string | null }[] }>({ op: "port_candidates", port: p.node });
-      for (const q of r.ok ? r.ports ?? [] : []) all.push({ from: p.node, fromName: p.name ?? p.node, dir: p.dir, ...q });
+      const r = await doc.command({ op: "port_candidates", port: p.node });
+      for (const q of r.ok ? r.ports : []) all.push({ from: p.node, fromName: p.name ?? p.node, dir: p.dir, ...q });
     }
     // Its outputs first: what it feeds is the usual question.
     candidates = [...all.filter((c) => c.dir === "out"), ...all.filter((c) => c.dir !== "out")];
@@ -264,12 +264,12 @@
   const currentPage = $derived(activeView.source ? doc.compositions.find((c) => !c.session && (c.id === activeView.source || c.name === activeView.source)) ?? null : null);
   async function pictureHere(entity: string, page: string) {
     const r = await author("picture_here", { entity, page, x: 40, y: 40 });
-    const made = (r as { made?: string } | undefined)?.made;
-    if (r?.ok && made) void showPicture({ node: made, composition: page });
+    const made = r?.ok ? r.made : undefined;
+    if (made) void showPicture({ node: made, composition: page });
   }
   async function resetState(entity: string) {
     setError = "";
-    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "reset_state", entity });
+    const r = await doc.command({ op: "reset_state", entity });
     if (!r.ok) setError = r.error ?? "reset failed";
   }
   // A component input edits the instance's argument (component-model.md §4).
@@ -313,7 +313,7 @@
   $effect(() => {
     const node = inspected?.type === "key" ? inspected.node : null;
     stateKey = null;
-    if (node) void doc.command<{ ok: boolean; state: string | null; from: string | null }>({ op: "state_key", key: node }).then((r) => { if (r.ok && r.state && inspected?.node === node) stateKey = { state: r.state, from: r.from }; });
+    if (node) void doc.command({ op: "state_key", key: node }).then((r) => { if (r.ok && r.state && inspected?.node === node) stateKey = { state: r.state, from: r.from }; });
   });
   // The playhead, for the state control's note (choosing a state keys it
   // there when the state is animated): polled while an instance is shown.
@@ -321,13 +321,13 @@
   const clockLabel = $derived(`${Math.round(clockT * 100) / 100} s`);
   async function keyState(node: string, leaf: string) {
     setError = "";
-    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "inspect_animate", node, leaf, action: "key" });
+    const r = await doc.command({ op: "inspect_animate", node, leaf, action: "key" });
     if (!r.ok) setError = r.error ?? "";
     refresh();
   }
   $effect(() => {
     if (!inspected?.component) return;
-    const tick = () => void doc.command<{ ok: boolean; t: number }>({ op: "clock_read" }).then((r) => { if (r.ok) clockT = r.t; }).catch(() => {});
+    const tick = () => void doc.command({ op: "clock_read" }).then((r) => { if (r.ok) clockT = r.t; }).catch(() => {});
     tick();
     const id = setInterval(tick, 300);
     return () => clearInterval(id);
@@ -345,8 +345,8 @@
       sliceSel = [];
       return;
     }
-    void doc.command<{ ok: boolean; slices?: { tween: string; channel: string }[] }>({ op: "author", verb: "selected_slices", args: JSON.stringify({ nodes }) }).then((r) => {
-      if (ask === sliceAsk) sliceSel = r.ok && r.slices && r.slices.length ? r.slices : [];
+    void doc.command({ op: "author", verb: "selected_slices", args: JSON.stringify({ nodes }) }).then((r) => {
+      if (ask === sliceAsk) sliceSel = r.ok && r.slices ? r.slices.map((s) => ({ tween: s.tween, channel: s.channel ?? "" })) : [];
     });
   });
   // The first states: the editor opens on its naming form (the component's
@@ -355,7 +355,7 @@
     const def = inspected?.main?.def;
     if (!def) return;
     const r = await machines.open(def);
-    if (r && !r.ok) setError = (r as { error?: string }).error ?? "That did not work";
+    if (r && !r.ok) setError = r.error ?? "That did not work";
   }
   async function author(verb: string, args: Record<string, unknown>) {
     setError = "";

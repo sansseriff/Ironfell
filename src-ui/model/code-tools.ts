@@ -17,9 +17,9 @@ import { fromPixel, toPixel, type CaptureOptions } from './capture-frame';
 import { discovery } from './discovery';
 import { lookAt } from './look-at';
 
-import type { ModelInput, NodeOwner as Owner, CameraView, Vec3, MeshHit, MeshInfo, Visibility } from './discovery.generated';
+import type { CameraView } from './discovery.generated';
 import { explain, type ExplainOptions } from './explain';
-import type { DocumentCommand } from '../runtime/protocol.generated';
+import type { DocumentCommand, DocumentReplies, ReplyOf, NodeDto, TreeAnswer, SceneView, SpatialHit, SpatialQuery } from '../runtime/protocol.generated';
 import type { PreviewAnswer, PreviewRequest, PreviewBatchRequest, PreviewBatchAnswer } from '../runtime/preview';
 
 type ViewOptions = { depth?: number; fidelity?: 'summary' | 'skeleton' | 'full'; expand?: string[]; connections?: string[] };
@@ -27,7 +27,7 @@ export interface CodeHost {
   /** Changes on document replacement, including another scope at the same version. */
   documentSignal?(): AbortSignal;
   view(query: ViewOptions & { scope: string | null; fidelity: 'summary' | 'skeleton' | 'full'; omit_defaults: boolean }): Promise<string>;
-  command<C extends CodeCommand>(command: C): Promise<CodeReplies[C["op"]]>;
+  command<C extends CodeCommand>(command: C): Promise<ReplyOf<C>>;
   /** Read `command` now and again whenever what it reads changes; returns stop. */
   subscribe(command: Extract<DocumentCommand, { op: 'settled' }>, value: (result: Settled) => void): () => void;
   /** A content picture of a composition, its id and its pixel mapping (model/capture-frame.ts). */
@@ -39,42 +39,10 @@ export interface CodeHost {
 
 // ---- What the engine answers ----------------------------------------------------
 
-type Leaf = { authored: unknown; resolved: unknown };
-interface NodeDto {
-  sceneOf?: string; inputs?: ModelInput[]; owners?: Owner[];
-  id: string; type: string; name?: string; parent: string | null; page?: string;
-  /** A placed picture's or entity's definition (`std:<key>` or an id), and a picture's entity. */
-  def?: string; entity?: string;
-  children?: string[]; childCount: number; derivedCount: number;
-  leaves?: Record<string, Leaf>; bounds?: Box | null;
-}
-interface TreeAnswer { version: number; nodes: NodeDto[]; truncated: boolean; total: number }
 type Box = [number, number, number, number];
-type SceneItem = { id: string; key: string; kind: string; name?: string; meta?: unknown; bounds: Box; drag: boolean };
-type SceneView = { group: string; model: string; composition: string; items: SceneItem[] };
-type ChangeNode = { id: string; type: string; name?: string; parent: string; page?: string };
-type SpatialHit = { id: string; bounds: Box; sceneItem?: string };
-export type LayoutReport = { ok?: boolean; overlapCount: number; clippedCount: number; pastEdge?: unknown[]; largestEmpty?: unknown };
-export type ApplyReply = { ok: boolean; error?: string; errors?: { op?: number | null; message: string }[]; aliases?: Record<string, string>; models?: string[]; version: number };
-interface CodeReplies {
-  /** `scope` is the stored document an installed instance came from, when it has one. */
-  version: { version: number; instance: string; scope: string | null };
-  doc_tree: TreeAnswer;
-  doc_find: TreeAnswer;
-  scene_views: SceneView[];
-  doc_changes: { since: number; version: number; gap: boolean; leaves: (ChangeNode & { leaf: string; before: unknown; after: unknown })[]; created: ChangeNode[]; deleted: ChangeNode[] };
-  leaf_json: Record<string, unknown>;
-  settled: { done: boolean; models: { id: string; status: string; error?: string; warnings?: string[]; dataKeys: string[]; sceneItems: number }[] };
-  library_list: { name: string; title: string; about: string }[];
-  library_describe: { text: string };
-  connections: { driven_by?: unknown[]; drives?: unknown[] } | null;
-  counterparts: { entity: string | null; figures: { node: string; composition: string | null; name: string | null }[] };
-  spatial_query: LayoutReport | SpatialHit[] | Record<string, Box | null> | MeshInfo[] | MeshHit[] | Visibility | Vec3;
-  tx_apply: ApplyReply;
-  /** Undo the newest step, only on `instance`; the engine refuses another. */
-  agent_undo: { ok: boolean; error?: string };
-}
-type CodeCommand = Extract<DocumentCommand, {op: keyof CodeReplies}>;
+export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
+export type ApplyReply = DocumentReplies['tx_apply'];
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'library_list' | 'library_describe' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
 /** The person's view of a page at 1:1, px (the code-mode prompt says the same). */
 const VIEW: [number, number] = [1600, 1000];
 type LeafFilter = boolean | string[];
@@ -88,6 +56,7 @@ export class TreeNode {
   get id() { return this.dto.id; }
   get owners() { return this.dto.owners ?? []; }
   get inputs() { return this.dto.inputs ?? []; }
+  get sceneModels() { return this.dto.sceneModels ?? []; }
   get sceneOf() { return this.dto.sceneOf; }
   get def() { return this.dto.def ?? null; }
   get entity() { return this.dto.entity ?? null; }
@@ -337,7 +306,7 @@ const PLOT_LAYERS = new Set(['std:plot_line', 'std:plot_area', 'std:plot_grid', 
 
 
 /** A `settled` answer: the newest query request made, and how each code model stands. */
-export type Settled = { done: boolean; seq: number; models: { busy: boolean; published: number | null }[] };
+export type Settled = DocumentReplies['settled'];
 /** Whether each code model in a `settled` answer has published an answer to its input as of the first
  *  answer this rule saw: at rest, or, when a clock keeps one busy, an answer to a request made after
  *  that first ask (`done` never holds while a clock runs). `tx.commit` and `tx.preview` share it. */
@@ -377,7 +346,7 @@ export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: st
 }
 
 /** Which installed document answered: `instance` is fresh on every install, even of the same scope at the same version. */
-export type DocumentIdentity = CodeReplies['version'];
+export type DocumentIdentity = DocumentReplies['version'];
 
 /** One run of the agent's tools: its output, and the document it is bound to.
  *  A script run binds before its first read; a write goes only to that instance. */
@@ -488,7 +457,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     if (ctx.bindReads) await bound();
     live();
   }
-  async function rpc<C extends CodeCommand>(command: C): Promise<CodeReplies[C['op']]> {
+  async function rpc<C extends CodeCommand>(command: C): Promise<ReplyOf<C>> {
     await ready();
     const r = await host.command(command);
     live();
@@ -514,10 +483,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   const readTree = (q: object) => rpc({ op: 'doc_tree', query_json: json(q) });
   const readFind = (q: object) => rpc({ op: 'doc_find', query_json: json(q) });
   // Internal inventories must see every match. Public tree/find keep the interactive default.
-  const inventory = (q: object) => readFind({ limit: 0xffffffff, ...q });
+  const inventory = (q: object) => readFind({ all: true, ...q });
   const leaves = (nodes: string[], leaf: string) => rpc({ op: 'leaf_json', nodes, leaf });
   const status = async (nodes: string[]) => nodes.length ? (await rpc({ op: 'settled', nodes })).models : [];
-  const spatial = <T extends CodeReplies['spatial_query']>(query: object) => rpc({ op: 'spatial_query', query_json: json(query) }) as Promise<T>;
+  const spatial = <Q extends SpatialQuery>(query: Q) => rpc({ op: 'spatial_query', query });
 
   /** A subtree: `scope` (or the whole document) to `depth`, at most `limit` nodes (500). */
   async function tree(scope?: string, o: ReadOptions = {}): Promise<Tree> {
@@ -550,13 +519,13 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   const isOverrides = (v: unknown) => v === '{}' || (v !== null && typeof v === 'object' && !Array.isArray(v));
 
   async function index() {
-    const [comps, lets, sliders, models, clocks, groups] = await Promise.all([
-      inventory({ type: 'composition', leaves: ['composition.dims'] }), inventory({ type: 'let', leaves: ['let.value'] }),
-      inventory({ type: 'slider', leaves: ['slider.value', 'slider.min', 'slider.max'] }), inventory({ type: 'code_model', leaves: ['query.input', 'query.source'] }),
-      inventory({ type: 'accumulate', leaves: ['accumulate.value'] }), sceneViews(),
+    const [data, groups] = await Promise.all([
+      inventory({ types: ['composition', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity'], pageChildren: true,
+        leaves: ['composition.dims', 'let.value', 'slider.value', 'slider.min', 'slider.max', 'query.source', 'accumulate.value', 'args'] }),
+      sceneViews(),
     ]);
-    // Placed library components, and each one's inputs (its entity's args).
-    const [uses, entities] = await Promise.all([inventory({ type: 'use' }), inventory({ type: 'entity', leaves: ['args'] })]);
+    const [comps, lets, sliders, models, clocks, uses, entities] = ['composition', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity']
+      .map(type => ({ nodes: data.nodes.filter(n => n.type === type) }));
     const argsOf = new Map(entities.nodes.map((e) => [e.id, Object.fromEntries(Object.entries(e.leaves ?? {}).map(([k, l]) => [k.replace(/^args\./, ''), l.resolved]))]));
     const placed = uses.nodes.filter((u) => u.def).map((u) => ({ id: u.id, def: u.def!, name: u.name ?? '', composition: u.page ?? null, entity: u.entity ?? null, inputs: (u.entity && argsOf.get(u.entity)) || {} }));
     const scene = new Set(groups.map(v => v.group));
@@ -564,36 +533,41 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     const st = new Map((await status(models.nodes.map((m) => m.id))).map((s) => [s.id, s]));
     const dims = (c: NodeDto) => (c.leaves?.['composition.dims']?.resolved as '2d' | '3d') ?? '2d';
     // Each composition's own children, one level: what else is on the page.
-    const pages = await Promise.all(comps.nodes.map((c) => readTree({ scope: c.id, depth: 1, limit: 0xffffffff })));
-    const other = pages.flatMap((p) => p.nodes.slice(1)).filter((n) => !known.has(n.type) && !scene.has(n.id))
+    const pages = new Map(comps.nodes.map(c => [c.id, c.childCount]));
+    const other = data.nodes.filter(n => {
+      if (!n.parent || !pages.has(n.parent)) return false;
+      if (!scene.has(n.id)) return !known.has(n.type);
+      pages.set(n.parent, pages.get(n.parent)! - 1);
+      return false;
+    })
       .map((n) => ({ id: n.id, type: n.type, name: n.name, parent: n.parent, ...(n.childCount ? { children: n.childCount } : {}) }));
     const value = (n: NodeDto, l: string) => n.leaves?.[l]?.resolved;
     return {
-      version: comps.version,
-      compositions: comps.nodes.map((c) => ({ id: c.id, name: c.name ?? '', dims: dims(c), children: c.childCount - pages.find((p) => p.nodes[0]?.id === c.id)!.nodes.filter((n) => scene.has(n.id)).length })),
+      version: data.version,
+      compositions: comps.nodes.map((c) => ({ id: c.id, name: c.name ?? '', dims: dims(c), children: pages.get(c.id)! })),
       clocks: clocks.nodes.map((n) => ({ id: n.id, name: n.name ?? '', seconds: value(n, 'accumulate.value') })),
       params: lets.nodes.filter((n) => !isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, value: value(n, 'let.value') })),
       sliders: [
         ...sliders.nodes.filter((n) => n.page).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, value: value(n, 'slider.value'), min: value(n, 'slider.min'), max: value(n, 'slider.max') })),
         ...placed.filter((p) => p.def === 'std:slider').map((p) => ({ id: p.id, name: p.name, ...(p.inputs.label ? { label: p.inputs.label } : {}), composition: p.composition, value: p.inputs.level, min: p.inputs.min, max: p.inputs.max })),
       ],
-      placed: placed.filter((p) => p.def !== 'std:slider').slice(0, 60),
+      placed: placed.filter((p) => p.def !== 'std:slider'),
       overrides: lets.nodes.filter((n) => isOverrides(value(n, 'let.value'))).map((n) => ({ id: n.id, name: n.name ?? '', composition: n.page ?? null, entries: value(n, 'let.value') === '{}' ? {} : value(n, 'let.value') })),
       codeModels: models.nodes.map((m) => {
         const s = st.get(m.id);
         return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: m.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), dataKeys: s?.dataKeys ?? [], sceneItems: s?.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
       }),
-      otherNodes: other.slice(0, 60), otherNodesTotal: other.length, selection: selection(),
+      otherNodes: other, otherNodesTotal: other.length, selection: selection(),
     };
   }
 
   async function get(id: string) {
-    const a = await readTree({ scope: id, depth: 1, leaves: ['-query.value'] }).catch(() => null);
+    const a = await readTree({ scope: id, depth: 1, leaves: ['-query.value'] });
     const n = a?.nodes[0];
     if (!n) throw new Error(`no node ${id}`);
-    const item = n.owners?.find(o => o.kind === 'item' && o.model && o.item === id);
+    const item = n.owners?.find(o => o.kind === 'item' && o.models?.length && o.item === id);
     if (item?.kind === 'item') {
-      const hit = (await sceneItems(item.model)).find(s => s.id === id);
+      const hit = (await sceneItems(item.model ?? undefined)).find(s => s.id === id);
       if (hit) return hit;
     }
     const out: Record<string, unknown> = { id, type: n.type, name: n.name ?? '', parent: n.parent, composition: n.page ?? null, children: n.children ?? [], leaves: n.leaves ?? {} };
@@ -616,13 +590,13 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   /** Nodes (searched in Rust) and code models' scene items (`type: 'scene'`) matching every filter. */
   async function query(q: QueryOptions = {}) {
     const items = !q.type || q.type === 'scene';
-    const views = await sceneViews(items);
+    const views = items || q.type === 'group' ? await sceneViews(items) : [];
     const groups = new Set(views.map(v => v.group));
-    const nodes = q.hasMeta || q.key || q.type === 'scene' ? [] : (await readFind({ in: q.in, type: q.type, name: q.name })).nodes
+    const nodes = q.hasMeta || q.key || q.type === 'scene' ? [] : (await inventory({ in: q.in, type: q.type, name: q.name })).nodes
       .filter((n) => !groups.has(n.id) && !groups.has(n.parent ?? ""))
       .map((n) => ({ id: n.id, type: n.type, name: n.name ?? '', parent: n.parent }));
     const metaMatch = (m: any) => !q.hasMeta || (m && Object.entries(q.hasMeta).every(([k, v]) => v === undefined || m[k] === v));
-    const scene = items ? placedItems(views).filter((s) => (!q.in || s.model === q.in || s.group === q.in || s.composition === q.in) && (!q.name || (s.name ?? s.key).includes(q.name)) && metaMatch(s.meta) && (!q.key || s.key === q.key || s.id === q.key))
+    const scene = items ? placedItems(views).filter((s) => (!q.in || s.models.includes(q.in) || s.group === q.in || s.composition === q.in) && (!q.name || (s.name ?? s.key).includes(q.name)) && metaMatch(s.meta) && (!q.key || s.key === q.key || s.id === q.key))
       .map((s) => ({ ...s, type: 'scene' as const })) : [];
     return [...nodes, ...scene];
   }
@@ -654,16 +628,16 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) entries[k] = { before: b[k] ?? null, after: a[k] ?? null };
       return { id: l.id, name: l.name ?? '', entries };
     });
-    const byGroup = new Map((await sceneViews()).map(v => [v.group, v.model]));
+    const byGroup = new Map((await sceneViews()).map(v => [v.group, { model: v.model, models: v.models }]));
     const groups = new Set(byGroup.keys());
     // Drawn items the person deleted (BL-14): their keys in the scene's repeat.omit.
     const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
     const deletedItems = c.leaves.filter((l) => l.leaf === 'repeat.omit' && byGroup.has(l.id)).flatMap((l) => {
       const was = new Set(list(l.before)), now = list(l.after);
-      return [...now.filter((k) => !was.has(k)).map((key) => ({ group: l.id, model: byGroup.get(l.id)!, key, restored: false })),
-        ...[...was].filter((k) => !now.includes(k)).map((key) => ({ group: l.id, model: byGroup.get(l.id)!, key, restored: true }))];
+      return [...now.filter((k) => !was.has(k)).map((key) => ({ group: l.id, ...byGroup.get(l.id)!, key, restored: false })),
+        ...[...was].filter((k) => !now.includes(k)).map((key) => ({ group: l.id, ...byGroup.get(l.id)!, key, restored: true }))];
     });
-    const marks = c.created.filter((m) => SHAPES.has(m.type) && !groups.has(m.parent));
+    const marks = c.created.filter((m) => SHAPES.has(m.type) && !groups.has(m.parent ?? ""));
     const annotations: any[] = [];
     if (marks.length) {
       const [box, items] = await Promise.all([bounds(marks.map((m) => m.id)), sceneItems()]);
@@ -673,14 +647,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const b = box[m.id] ?? null;
         // What lies under it (Rust's spatial index), as scene items: a hit inside an item is that item.
         const hits = b && m.page ? await inRect(m.page, b) : [];
-        const under = [...new Set(hits.map((h) => h.sceneItem).filter((i): i is string => !!i && byId.has(i)))].map((i) => byId.get(i)!);
+        const under = [...new Set(hits.map((h) => h.sceneItem).filter((i): i is string => !!i && byId.has(i)))].map((i) => byId.get(i)!).filter((s): s is typeof s & { bounds: Box } => !!s.bounds);
         // Nearest the mark's centre first: an X over a via names the via before the traces its box also touches.
         const centre = (r: Box) => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
         const away = (r: Box) => { const [a, c] = [centre(b!), centre(r)]; return Math.hypot(a[0] - c[0], a[1] - c[1]); };
         const inside = (r: Box) => { const [x, y] = centre(r); return x >= b![0] && x <= b![2] && y >= b![1] && y <= b![3]; };
         const covers = b ? under.map((s) => ({ s, k: overlap(b, s.bounds) })).filter(({ k }) => k > 0.25)
           .sort((p, q) => Number(inside(q.s.bounds)) - Number(inside(p.s.bounds)) || away(p.s.bounds) - away(q.s.bounds))
-          .map(({ s, k }) => ({ id: s.id, model: s.model, key: s.key, kind: s.kind, meta: s.meta, overlap: Math.round(k * 100) / 100 })) : [];
+          .map(({ s, k }) => ({ id: s.id, model: s.model, models: s.models, key: s.key, kind: s.kind, meta: s.meta, overlap: Math.round(k * 100) / 100 })) : [];
         const target = b ? under.filter((s) => inside(s.bounds) && overlap(b, s.bounds) > 0.25).sort((p, q) => away(p.bounds) - away(q.bounds))[0]?.key ?? null : null;
         const d = detail.get(m.id);
         annotations.push({ id: m.id, type: m.type, composition: m.page ?? null, bounds: b, stroke: d?.leaves?.['stroke.color']?.resolved, fill: d?.leaves?.['fill.color']?.resolved, content: d?.leaves?.['text.content']?.resolved, target, covers });
@@ -1067,7 +1041,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     set(id: NodeRef, props: Record<string, unknown>) {
       this.begin(`set ${id}`);
       const parentId = id instanceof Ref ? undefined : this.types.get(id)?.parent ?? undefined;
-      this.push({ op: 'set', id: this.id(id), props: formulas(cssProps(props, { isUse: this.typeOf(id) === 'use', parentLayout: this.layoutOf(parentId) })) });
+      const type = this.typeOf(id);
+      // An entity has component arguments only. Even width and padding are port names here.
+      const fields = type === 'entity' ? props : cssProps(props, { isUse: type === 'use', parentLayout: this.layoutOf(parentId) });
+      this.push({ op: 'set', id: this.id(id), props: formulas(fields) });
     }
     delete(id: NodeRef) { this.begin(`delete ${id}`); this.push({ op: 'delete', id: this.id(id) }); }
     reparent(id: NodeRef, parent: NodeRef) { this.begin(`reparent ${id}`); this.push({ op: 'reparent', id: this.id(id), in: this.id(parent) }); }
@@ -1118,13 +1095,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       return r;
     }
 
-    /** `tx_apply` to the bound instance; the engine refuses another. Nothing is sent once replaced. */
-    private async apply(request: object) {
-      live();
-      return host.command({ op: 'tx_apply', instance: this.instance, request_json: json(request) });
-    }
     async plan() {
-      const r = await this.apply({ planIntents: this.intents });
+      live();
+      const r = await host.command({ op: 'tx_plan', instance: this.instance, intents: this.intents });
       live();
       return r;
     }
@@ -1156,7 +1129,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     }
     async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };
-      const r = await this.apply({ label, intents: this.intents, expectVersion });
+      live();
+      const r = await host.command({ op: 'tx_apply', instance: this.instance, request: { label, intents: this.intents, expect_version: expectVersion ?? null } });
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
@@ -1186,11 +1160,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
    *  texts, texts running past their container, what runs past the view's edge, a large empty part
    *  of the view. Only pages with a finding. */
   async function layoutReport(): Promise<Record<string, unknown> | null> {
-    const comps = (await readFind({ type: 'composition', leaves: ['composition.dims'] })).nodes
+    const comps = (await inventory({ type: 'composition', leaves: ['composition.dims'] })).nodes
       .filter((c) => c.leaves?.['composition.dims']?.resolved !== '3d' && c.childCount > 0);
     const out: Record<string, unknown> = {};
     for (const c of comps) {
-      const r = await spatial<LayoutReport>({ in: c.id, report: VIEW });
+      const r = await spatial({ in: c.id, report: VIEW });
       if (r.overlapCount || r.clippedCount || r.pastEdge?.length || r.largestEmpty) out[`${c.name ?? c.id} (${c.id})`] = r;
     }
     return Object.keys(out).length ? out : null;
@@ -1202,13 +1176,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   /** The node types, library root, and existing definitions' port metadata the transaction needs. */
   async function txMeta() {
     const out = new Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>();
-    const [comps, groups, libs, defs, nodes] = await Promise.all([
-      inventory({ type: 'composition', leaves: ['composition.dims'] }),
-      inventory({ type: 'group', leaves: ['layout.mode'] }),
-      inventory({ type: 'library' }),
-      inventory({ type: 'definition' }),
-      Promise.all(['let', 'slider', 'code_model', 'accumulate', 'use'].map((type) => inventory({ type }))),
-    ]);
+    const data = await inventory({ types: ['composition', 'group', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity'],
+      leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal'] });
+    const [comps, groups, libs, defs] = ['composition', 'group', 'library', 'definition'].map(type => ({ nodes: data.nodes.filter(n => n.type === type) }));
     const dims = new Map(comps.nodes.map((c) => [c.id, (c.leaves?.['composition.dims']?.resolved as '2d' | '3d') ?? '2d']));
     for (const c of comps.nodes) out.set(c.id, { type: 'composition', dims: dims.get(c.id)!, parent: c.parent });
     for (const g of groups.nodes) {
@@ -1216,14 +1186,16 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const layout = m === 'stack_x' ? 'row' : m === 'stack_y' ? 'column' : m === 'grid' ? 'grid' : undefined;
       out.set(g.id, { type: 'group', dims: (g.page && dims.get(g.page)) || '2d', layout, parent: g.parent });
     }
-    for (const n of nodes.flatMap((a) => a.nodes)) out.set(n.id, { type: n.type, dims: (n.page && dims.get(n.page)) || '2d', parent: n.parent });
+    for (const n of data.nodes) if (!['port_spec', 'definition', 'library'].includes(n.type) && !out.has(n.id)) out.set(n.id, { type: n.type, dims: (n.page && dims.get(n.page)) || '2d', parent: n.parent });
     const defMap = new Map<string, { id: string; inDefaults: Record<string, unknown>; outSpecs: Record<string, string> }>();
-    const trees = await Promise.all(defs.nodes.map((d) => readTree({ scope: d.id, depth: 1, leaves: ['port.dir', 'port.signal'] })));
-    for (const t of trees) {
-      const d = t.nodes[0];
-      if (!d) continue;
+    const ports = new Map<string, NodeDto[]>();
+    for (const p of data.nodes) if (p.type === 'port_spec' && p.parent) {
+      if (!ports.has(p.parent)) ports.set(p.parent, []);
+      ports.get(p.parent)!.push(p);
+    }
+    for (const d of defs.nodes) {
       const inDefaults: Record<string, unknown> = {}, outSpecs: Record<string, string> = {};
-      for (const p of t.nodes.slice(1)) {
+      for (const p of ports.get(d.id) ?? []) {
         if (p.type !== 'port_spec' || !p.name) continue;
         if (p.leaves?.['port.dir']?.resolved === 'out') outSpecs[p.name] = p.id;
         else inDefaults[p.name] = p.leaves?.['port.signal']?.resolved ?? 0;
@@ -1235,8 +1207,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     return { types: out, libraryId: libs.nodes[0]?.id ?? null, defs: defMap };
   }
 
-  const cameraQuery = <T extends Vec3 | MeshHit[] | Visibility>({ comp, camera, viewport }: CameraView, operation: object) =>
-    spatial<T>({ in: comp, scene3d: true, camera, viewport, ...operation });
+  const cameraQuery = ({ comp, camera, viewport }: CameraView) => ({ in: comp, scene3d: true as const, camera, viewport });
   const iron = {
     ...discovery,
     async view(scope: string | null = null, options: ViewOptions = {}) {
@@ -1248,14 +1219,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     },
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
     layoutIssues: layoutReport,
-    project: (view: CameraView, point: number[]) => cameraQuery<Vec3>(view, { project: point }),
-    unproject: (view: CameraView, pixel: [number, number], depth: number) => cameraQuery<Vec3>(view, { pixel, depth }),
-    pick: (view: CameraView, pixel: [number, number]) => cameraQuery<MeshHit[]>(view, { pixel }),
-    scene3d: (comp: string) => spatial<MeshInfo[]>({ in: comp, scene3d: true }),
+    project: (view: CameraView, point: number[]) => spatial({ ...cameraQuery(view), project: point }),
+    unproject: (view: CameraView, pixel: [number, number], depth: number) => spatial({ ...cameraQuery(view), pixel, depth }),
+    pick: (view: CameraView, pixel: [number, number]) => spatial({ ...cameraQuery(view), pixel }),
+    scene3d: (comp: string) => spatial({ in: comp, scene3d: true }),
     lookAt,
     visibility: (view: CameraView, target: string, { grid, near }: { grid?: number; near?: number } = {}) =>
-      cameraQuery<Visibility>(view, { visibility: target, grid, near }),
-    raycast: (comp: string, origin: number[], direction: number[]) => spatial<MeshHit[]>({ in: comp, scene3d: true, ray: { origin, direction } }),
+      spatial({ ...cameraQuery(view), visibility: target, grid, near }),
+    raycast: (comp: string, origin: number[], direction: number[]) => spatial({ in: comp, scene3d: true, ray: { origin, direction } }),
     index, get, query, humanDelta,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
     /** The scene items of the code models, with bounds (composition px). */

@@ -14,46 +14,14 @@
 
   const doc = controllerManager.docClient;
 
-  type Info = {
-    ok: boolean;
-    watching: string | null;
-    zoom: number | null;
-    chunks: number;
-    visible: number;
-    nodes: number;
-    largest: number;
-    recent: number;
-    commands: number | null;
-    culled: number | null;
-    instance: {
-      name: string;
-      definition: string;
-      inputs: Record<string, string>;
-      parts: Part[];
-      runs: { class: string; parts: number }[];
-    } | null;
-    raster: {
-      on: boolean;
-      scale: number | null;
-      tile: number;
-      stretched: number;
-      live: number;
-      split: number;
-      tiles: number;
-      mb: number;
-      budget_mb: number;
-      baked: number;
-      bake_ms: number;
-      live_squares: number;
-    };
-  };
+  type Info = import('../../runtime/protocol.generated').RenderInfo;
   let info = $state<Info | null>(null);
   let options = $state({ tint: true, dim: true, outlines: true, tiles: true });
 
   async function refresh() {
     if (!panel) return;
     try {
-      const r: Info = await doc.command({ op: 'render_inspector', panel: panel });
+      const r = await doc.command({ op: 'render_inspector', panel: panel });
       info = r?.ok ? r : null;
     } catch {
       info = null;

@@ -37,7 +37,7 @@
   async function read() {
     if (writes) return;
     try {
-      const r = await doc.command<Clock>({ op: "clock_read" });
+      const r = await doc.command({ op: "clock_read" });
       if (r.ok) clock = r;
     } catch {
       // No engine session yet.

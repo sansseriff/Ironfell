@@ -41,7 +41,7 @@
     { id: "log", label: "Log", icon: ScrollText },
   ];
 
-  type BuildInfo = { profile: string; opt: string; simd: boolean; fast: boolean; classic: boolean; gfx: string };
+  type BuildInfo = { profile: string; opt: string; simd: boolean; fast: boolean; gfx: string };
   let build: BuildInfo | null = $state(null);
   $effect(() => {
     if (!controllerManager.isInitialized) return;
@@ -120,11 +120,11 @@
             <h2>Performance</h2>
             <p class="intro">Rendering and processing on this device.</p>
             <div class="setting">
-              <div class="setting-copy"><h3>2D renderer</h3><p>{build && !build.classic && !native ? "Vello Hybrid is available in this build." : "Choose the renderer used for the canvas."}</p></div>
+              <div class="setting-copy"><h3>2D renderer</h3><p>{build && !native ? "Vello Hybrid is available in this build." : "Choose the renderer used for the canvas."}</p></div>
               <Select label="2D renderer" disabled={busy} value={settings.renderer}
                 items={[
                   { value: "hybrid", label: "Vello Hybrid" },
-                  { value: "classic", label: "Vello Classic", disabled: !build?.classic },
+                  { value: "classic", label: "Vello Classic", disabled: true },
                 ] as { value: Renderer; label: string; disabled?: boolean }[]}
                 onChange={(renderer) => apply({ renderer })} />
             </div>

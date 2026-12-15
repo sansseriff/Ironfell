@@ -5,13 +5,18 @@
 the goals, evidence, remaining work and order for the rework. [Plan 2](plan-2.md)
 and [scopes §10.6](../specs/scopes.md#106-live-rooms-integration-order) give implementation detail.
 
-## Integration checkpoint, 2026-12-14
+## Integration checkpoint, 2026-12-15
 
 [Recovery 4A and 4B](../integration-recovery.md) passed local and shared
 document execution, delayed chat, same-version reinstall and picture
 readiness checks. Chrome compared chat and SDK pixels in worker and main
 modes. 4C passed all five worker recovery checks and the Chrome idle test.
-Next start 5A with generated command and reply contracts.
+5A–5C and one bounded review are complete. Chrome verified transformed
+scene hits, Unicode keys, deletion and undo, model inspection and guarded edits.
+The [verification log](../integration-recovery.md) records the tests and limits.
+Resume the product queue below. The next independent check is the M2
+end-to-end authoring trial with the updated SDK. Matched dev deployment
+remains separate and requires authorization.
 
 ## Integration checkpoint, 2026-12-13
 

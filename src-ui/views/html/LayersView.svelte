@@ -227,7 +227,7 @@
   $effect(() => {
     void doc.selection;
     let stale = false;
-    doc.command<Picked[]>({ op: "selection" }).then((list) => {
+    doc.command({ op: "selection" }).then((list) => {
       if (!stale) onSelection(list);
     }, () => {});
     return () => { stale = true; };
@@ -280,7 +280,7 @@
     const items = list.map((r) => ({ node: r.id, panel: view ?? undefined, chain: r.key }));
     // Before sending: the echo may arrive before the reply.
     requested = mode === "replace" ? chainsOf(items) : null;
-    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "select", items_json: JSON.stringify(items), mode });
+    const r = await doc.command({ op: "select", items_json: JSON.stringify(items), mode });
     if (!r.ok) { requested = null; error = r.error ?? "select failed"; }
   }
 
@@ -349,7 +349,7 @@
     const name = draft.trim();
     tree?.focus({ preventScroll: true });
     if (!keep || !name || name === r.name) return;
-    const result = await doc.command<{ ok: boolean; error?: string }>({ op: "author", verb: "rename", args: JSON.stringify({ node: r.id, name }) });
+    const result = await doc.command({ op: "author", verb: "rename", args: JSON.stringify({ node: r.id, name }) });
     if (!result.ok) error = result.error ?? "rename failed";
   }
 

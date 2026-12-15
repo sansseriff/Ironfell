@@ -77,7 +77,7 @@
     if (pending) return;
     pending = true;
     try {
-      const r = await doc.command<Rows>({ op: "timeline_rows", panel });
+      const r = await doc.command({ op: "timeline_rows", panel });
       if (r.ok) layout = r;
     } catch {
       // No engine session yet.
@@ -115,8 +115,8 @@
   function wheel(e: WheelEvent) {
     e.preventDefault();
     const dy = e.deltaY / layout.zoom;
-    void doc.command<{ ok: boolean; y0: number }>({ op: "timeline_axis", fields: JSON.stringify({ scroll: dy }) }).then(r => {
-      if (r.ok) layout = { ...layout, y0: r.y0 };
+    void doc.command({ op: "timeline_axis", fields: JSON.stringify({ scroll: dy }) }).then(r => {
+      if (r.ok && r.y0 !== null) layout = { ...layout, y0: r.y0 };
     });
   }
 
@@ -143,7 +143,7 @@
   });
   // A lane's readout opens its component's editor.
   async function openLane(entity: string, name: string) {
-    const r = await doc.command<{ ok: boolean; view: { def: string } | null }>({ op: "machine_view", node: entity });
+    const r = await doc.command({ op: "machine_view", node: entity });
     if (r.ok && r.view) void machines.open(r.view.def, undefined, undefined, name);
   }
   // A name selects its object, and hovering it lights the object in every view.

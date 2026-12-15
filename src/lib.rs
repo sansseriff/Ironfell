@@ -39,6 +39,13 @@ mod canvas_view;
 pub mod surface;
 pub mod engine_api;
 pub mod engine_dispatch;
+#[cfg(debug_assertions)]
+mod document_replies;
+#[cfg(debug_assertions)]
+mod ui_replies;
+#[cfg(debug_assertions)]
+#[path = "reply_checks.generated.rs"]
+mod reply_checks;
 pub mod engine_protocol;
 pub mod host_events;
 mod render_loss;

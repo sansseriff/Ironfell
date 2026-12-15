@@ -135,6 +135,7 @@
     session = s;
     s.queue = doc.command({ op: 'inspect_scrub', node: s.node, leaf: s.leaf, phase: "begin", token: 0, value: 0, options: s.options }).then((r) => {
       if (!r.ok) throw new Error(r.error);
+      if (r.token == null) throw new Error("Scrub did not start");
       s.token = r.token;
     }).catch((e) => { s.failed = true; onError(String(e)); });
   }

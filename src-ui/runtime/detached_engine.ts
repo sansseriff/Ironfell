@@ -2,21 +2,9 @@
 import { PendingRequests } from './pending_requests';
 import { CaptureFonts } from './capture_fonts';
 import type { UiEvent, UiRequest } from './protocol';
-import { documentArguments, type DocumentCommand } from './protocol.generated';
+import { documentArguments, type DocumentCommand, type ReplyOf } from './protocol.generated';
 import type { Backend } from './backend_policy';
-import type { ScopeReplyMap } from './scopes';
-import type { ApplyReply, LayoutReport, Settled, DocumentIdentity } from '../model/code-tools';
-
 type Reply = Extract<UiEvent, { requestId: number }>;
-
-interface WorkerReplies extends ScopeReplyMap {
-  version: DocumentIdentity;
-  tx_apply: ApplyReply;
-  image_demand: string[];
-  image_asset: unknown;
-  settled: Settled & { ok?: boolean; error?: string };
-  spatial_query: LayoutReport;
-}
 
 export class DetachedEngine {
   onEvent?: (data: UiEvent) => void;
@@ -112,7 +100,7 @@ export class DetachedEngine {
     );
   }
 
-  async command<C extends Extract<DocumentCommand, { op: keyof WorkerReplies }>>(command: C): Promise<WorkerReplies[C['op']]> {
+  async command<C extends DocumentCommand>(command: C): Promise<ReplyOf<C>> {
     return JSON.parse(await this.call(command));
   }
 

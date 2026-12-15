@@ -43,7 +43,7 @@ export async function runInDocument(id: string, script: string, token?: string) 
       const tools = makeCodeTools({
         documentSignal: () => life.signal,
         view: query => engine.call({ op: 'view', query_json: JSON.stringify(query) }),
-        command: async command => JSON.parse(await engine.call(command)),
+        command: command => engine.command(command),
         subscribe: (command, value) => subscriptions.subscribe(command, value),
         picture: (source, options = {}) => detachedPicture(engine, source, options, textures),
         preview: request => runPreview(save, backend, request, undefined, read, life.signal),

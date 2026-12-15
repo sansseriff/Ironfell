@@ -33,7 +33,7 @@
   async function refresh() {
     const id = current?.id, generation = doc.generation;
     if (!id) return;
-    const r = await doc.command<Info>({ op: "inspect", node: id });
+    const r = await doc.command({ op: "inspect", node: id });
     if (id === current?.id && generation === doc.generation) info = r;
   }
   async function set(f: Property, value: string) {

@@ -23,7 +23,7 @@
     busy = true;
     error = "";
     try {
-      const r = await doc.command<{ ok: boolean; error?: string }>({ op: "author", verb: "new_composition", args: JSON.stringify({ name: spec.source }) });
+      const r = await doc.command({ op: "author", verb: "new_composition", args: JSON.stringify({ name: spec.source }) });
       if (!r.ok) error = r.error ?? "The composition could not be made.";
     } catch (e) {
       error = String(e);

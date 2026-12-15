@@ -64,13 +64,13 @@
       console.warn(`a composition named "${name}" already exists`);
       return;
     }
-    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "author", verb: "rename", args: JSON.stringify({ node: composition.id, name }) });
+    const r = await doc.command({ op: "author", verb: "rename", args: JSON.stringify({ node: composition.id, name }) });
     if (!r.ok) console.warn("rename refused:", r.error);
   }
 
   async function remove() {
     if (!composition) return;
-    const r = await doc.command<{ ok: boolean; error?: string }>({ op: "author", verb: "delete_composition", args: JSON.stringify({ node: composition.id }) });
+    const r = await doc.command({ op: "author", verb: "delete_composition", args: JSON.stringify({ node: composition.id }) });
     if (r.ok) api.close();
     else console.warn("delete refused:", r.error);
   }

@@ -31,7 +31,28 @@ async function checkReads(code: CodeHost, scope: ScopeEngine) {
   // @ts-expect-error A pending install has no replay log.
   if (log.pending) void log.ndjson;
   // @ts-expect-error The scope engine cannot perform SDK transactions.
-  await scope.command({ op: 'tx_apply', request_json: '{}' });
+  await scope.command({ op: 'tx_apply', instance: 'A', request: { label: 'test', intents: [], expect_version: null } });
   return group;
 }
 void checkReads;
+
+import type { ReplyOf } from '../src-ui/runtime/protocol.generated';
+declare function send<C extends DocumentCommand>(c: C): Promise<ReplyOf<C>>;
+async function inferredReplies() {
+  const hashes: string[] = await send({ op: 'image_demand', source: null });
+  // @ts-expect-error The caller cannot choose a reply shape.
+  await send<number>({ op: 'image_demand', source: null });
+  const layout = await send({ op: 'spatial_query', query: { in: '#1', report: [800, 600] } });
+  // @ts-expect-error A layout report has no ray hits.
+  layout[0].distance;
+  const hit = await send({ op: 'spatial_query', query: { in: '#1', point: [10, 20] } });
+  // @ts-expect-error A 2D hit has no triangle.
+  hit[0].triangle;
+  const plan = await send({ op: 'tx_plan', instance: 'A', intents: [] });
+  if (plan.ok) {
+    // @ts-expect-error A plan has no committed aliases.
+    void plan.aliases;
+    return [hashes, layout.overlapCount, hit[0].sceneItem, plan.operations];
+  }
+}
+void inferredReplies;

@@ -11,51 +11,17 @@
 // rendering.
 import { controllerManager } from "../controller-manager.svelte";
 
-export type Tween = { id: string; channel: string | null; start: number | null; end: number | null; ease: string | null; shaped: boolean };
-export type Transition = { id: string; name: string | null; from: string | null; to: string | null; ms: number | null; ease: string | null; tweens: Tween[]; ms_formula?: boolean };
-/** A pair of states; `moves` lists the channels whose values differ (the only ones its transition moves). */
-export type Pair = { from: string; to: string; transition: string | null; ms: number | null; moves: string[] };
-/** A channel's value: a number, a colour (`#rrggbbaa`) or words. */
-export type ChannelValue = number | string | null;
-/** Where a state's value for a channel comes from: the patch, the states it
- *  applies in (shared when more than this one), and how many other patches
- *  overlap it there without being narrower or wider (patch order decides). */
-export type Setter = { patch: string; states: string[]; ties: number };
-export type State = { id: string; name: string | null; pose: Record<string, ChannelValue>; own: string[]; by: Record<string, Setter> };
-/** A channel and the parts that read it (the editor's rows are parts). */
-export type Channel = { id: string; name: string; rest: ChannelValue; kind: "number" | "color" | "text"; parts: { node: string; shown: string | null; name: string; path: string }[] };
-export type Machine = {
-  id: string;
-  port: string;
-  states: State[];
-  transitions: Transition[];
-  pairs: Pair[];
-  layout: "strip" | "graph";
-  /** States in strip order, and whether the last runs back to the first. */
-  order: [string[], boolean];
-  pinned: string | null;
-  default: string | null;
-  current: { state: string | null; transition: string | null; progress: number | null; from: string | null; to: string | null } | null;
-};
-export type MachineView = {
-  def: string;
-  name: string | null;
-  /** The main being edited, when the selection is in one. */
-  main: string | null;
-  /** The instance selected, when it is one. */
-  entity: string | null;
-  machines: Machine[];
-  channels: Channel[];
-  /** The component's main. */
-  main_of: string | null;
-};
-export type Pin = { def: string; name: string | null; machine: string; state: string; scrub: { from: string; to: string; progress: number } | null };
+import type {
+  MachineTween as Tween, MachineTransition as Transition, StatePair as Pair, ChannelValue,
+  PoseSetter as Setter, MachineState as State, MachineChannel as Channel, Machine,
+  MachineView, StatePin as Pin,
+} from "../runtime/protocol.generated";
+export type { Tween, Transition, Pair, ChannelValue, Setter, State, Channel, Machine, MachineView, Pin };
 /** What the editor shows: a state's look, or a transition's timing. */
 export type Focus = { kind: "state"; state: string | null } | { kind: "pair"; from: string; to: string };
 /** One channel's slice in a pair edit (machine.rs `Slice`). */
 export type SliceEdit = { channel: string; start?: number; end?: number; ease?: string };
 
-type Reply = { ok: boolean; view: MachineView | null; pinned: Pin | null; shared?: number };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** A state's hue, by its place among the machine's states: the colour of
  *  its stretch on the document's timeline (timeline_view.rs `LANE`), and
@@ -101,7 +67,7 @@ class Machines {
     try {
       const doc = controllerManager.docClient;
       const sel = doc.selection[0] ?? "";
-      const r = await doc.command<Reply>({ op: "machine_view", node: this.editing?.def ?? sel });
+      const r = await doc.command({ op: "machine_view", node: this.editing?.def ?? sel });
       if (!r.ok) return;
       if (!same(r.view, this.view)) this.view = r.view;
       if (!same(r.pinned, this.pinned)) this.pinned = r.pinned;
@@ -110,7 +76,7 @@ class Machines {
         this.#shared = r.shared;
       }
       if (this.editing) {
-        const s = sel ? await doc.command<Reply>({ op: "machine_view", node: sel }) : null;
+        const s = sel ? await doc.command({ op: "machine_view", node: sel }) : null;
         const other = s?.ok && s.view && s.view.def !== this.editing.def ? s.view : null;
         if (!same(other, this.selected)) this.selected = other;
         // The editor is a place: selecting something else on the canvas
@@ -165,7 +131,7 @@ class Machines {
       focus = r.state ? { kind: "state", state: r.state } : undefined;
     }
     const mm = this.view?.machines.find((x) => x.id === machine) ?? this.view?.machines[0];
-    if (!mm) return { ok: true };
+    if (!mm) return { ok: true as const };
     const f: Focus = focus ?? { kind: "state", state: mm.default ?? mm.states[0]?.name ?? null };
     this.focus = { ...this.focus, [mm.id]: f };
     if (f.kind === "state" && f.state) await this.pin(def, mm.id, f.state);
@@ -174,7 +140,7 @@ class Machines {
     // selected would be dragged whole instead.
     const doc = controllerManager.docClient;
     if (this.view?.main_of && doc.selection.length === 1 && doc.selection[0] === this.view.main_of) await doc.replaceSelection([]).catch(() => {});
-    return { ok: true };
+    return { ok: true as const };
   }
 
   /** The machine the editor shows. */
@@ -212,7 +178,7 @@ class Machines {
   }
 
   async author(verb: string, args: Record<string, unknown>) {
-    const r = await controllerManager.docClient.command<{ ok: boolean; error?: string; made?: string; state?: string }>({ op: "author", verb, args: JSON.stringify(args) });
+    const r = await controllerManager.docClient.command({ op: "author", verb, args: JSON.stringify(args) });
     await this.read();
     return r;
   }
@@ -232,7 +198,7 @@ class Machines {
   }
 
   async patch(node: string, values: Record<string, string>, label: string) {
-    const r = await controllerManager.docClient.command<{ ok: boolean; error?: string }>({ op: "inspect_patch", node, patch: JSON.stringify({ values, remove: [], label, replace: false }) });
+    const r = await controllerManager.docClient.command({ op: "inspect_patch", node, patch: JSON.stringify({ values, remove: [], label, replace: false }) });
     await this.read();
     return r;
   }
@@ -246,7 +212,7 @@ class Machines {
   /** What a double-click on the timeline opened: a state key's band (its
    *  transition) or stretch (its state). */
   async openKey(key: string, part: "band" | "lane") {
-    const r = await controllerManager.docClient.command<{ ok: boolean; def: string; machine: string; state: string | null; from: string | null; entity_name?: string | null }>({ op: "state_key", key });
+    const r = await controllerManager.docClient.command({ op: "state_key", key });
     if (!r.ok || !r.state) return;
     const origin = r.entity_name ?? null;
     if (part === "band" && r.from) await this.open(r.def, { kind: "pair", from: r.from, to: r.state }, r.machine, origin);

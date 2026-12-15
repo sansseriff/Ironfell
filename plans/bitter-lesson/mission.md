@@ -182,13 +182,52 @@ needs. When a task fails, expose the smallest missing general capability.
 Do not build a special-purpose component for the test or rewrite the whole
 engine. See [the thesis](README.md) and [the original experiments](../specs/code-model-experiment.md).
 
+## Assigning work to Opus 5.5
+
+Give each Opus agent a complete outcome, including investigation, implementation,
+regressions and verification. Start with the first two rows in parallel. Advance
+each column of work as its dependencies clear. Keep a fresh trial participant
+separate from anyone who saw the fixture, grader or intended solution.
+
+| Start condition | Opus assignment | Evidence the lead independently checks |
+|---|---|---|
+| Now · M2 | Reproduce the optical controls, prepare the original trial, then fix observed SDK gaps and repeat with a fresh participant. | Inspect before/after pixels and the diagnosis trace, rerun preservation and verify undo. Obtain approval for paid trials. |
+| Now · M1 | Reconcile account and sync changes in the server design, then deliver the signed-in library and reconnect flow once the combined service contract is verified. | Two devices, same persistent ID, offline replay, revoked access and no silent data deletion. |
+| Native integration | Verify NA-1–7 against the current editor, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
+| M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
+| M4 after asset contracts | Deliver nested placement and shared geometry first. Then assign materials, lighting and import as a second complete rendering task. | Compare rendered pixels, transformed picks and resource reuse across backends, then B and D. |
+| M5 after placement | Build the linked assembly with reversible 3D controls, inspector and shared time. Run a separate frozen-engine interaction challenge. | Exercise cancellation, one undo and synchronized state, then E. |
+| M6 throughout | Maintain handoff fixtures and preservation measurements. Use observed failures to implement reuse, provenance and alternatives. | Replace the agent without history and compare early and late turns in C. |
+
+The lead owns shared contracts, scope decisions, trial independence, integration
+and release decisions. Give concurrent writers disjoint files. Serialize changes
+to the same protocol, generated files or shared runtime. In a shared checkout,
+the lead stages only reviewed files and owns plan updates, commits and pushes.
+Each handoff should include changed paths, reproducible commands, actual results,
+unverified cases and the next unmet check. Inspect the diff, reproduce the main
+user outcome and one failure case, and run the affected integrated checks before
+accepting work. Fix small issues directly. Return substantial gaps in a focused
+assignment with a failing example.
+
+### Integration dependencies checked 15 December 2026
+
+- [Native PR 20](https://github.com/sansseriff/Ironfell/pull/20) reports all seven
+  stages at `a768b8ab`. This supersedes the NA-4 progress snapshot above.
+  Check the single-document boundary and communicate the provider's existing
+  tool trust settings. Third-party registry install remains unverified.
+- [Accounts PR 2](https://github.com/sansseriff/iron-platform/pull/2) at
+  `170ab34` conflicts with `sync-replicas` at `f722732` in API, assets, room
+  and sync. Migration 0004 deletes scopes without organizations. Resolve the
+  combined branch, confirm data disposition and verify on disposable data
+  before any authorized merge that deploys to dev.
+
 ## How to resume and when to stop
 
 1. Read this file, roadmap Status and the relevant implementation spec. Check
    both checkout and upstream state. Use the **next action** below unless a
    newer user request takes priority. Read it again after compaction or a handoff.
 2. Pick the first unmet acceptance check. Delegate most independent work to
-   Opus 5.5; try Gemini Neon when available. Keep cross-cutting decisions,
+   Opus 5.5 using the assignments above. Keep cross-cutting decisions,
    integration and verification with the lead. Give each agent one file boundary,
    an acceptance test and the relevant goal IDs. Do not wait to start independent work.
 3. Verify in the real editor as well as focused tests; follow AGENTS.md for smoke,

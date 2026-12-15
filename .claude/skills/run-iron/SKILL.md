@@ -472,6 +472,17 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   line with 6 passing checks: the scopes page has no surface session and is opaque, the
   app (an unsaved `?demo`) shows the surface after it draws and is transparent over it,
   and back on the scopes page the surface is gone and the page opaque again.
+- **Native top row (free, ~12 s):** `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_CHROME_TEST=1` and
+  the same binary → 7 passing checks: platform `mac`, HTML from the window top (no title
+  bar), the rail's first icon below the traffic lights, the corner's header row clearing
+  80 px, other rows unpadded, zoom works and dragging is allowed (the capability).
+- **Screenshot the native window (only it, never the screen):** start it on a page with
+  `IRON_NATIVE_START_QUERY='demo' <binary> &`, wait ~14 s, then
+  `swift .claude/skills/run-iron/window-shot.swift <pid> out.png` (largest on-screen
+  window of that process, `screencapture -l`, no shadow). Kill the process after.
+- **Another platform's top row in a browser:** `?chrome=windows` (or `linux`, `mac`) draws
+  that platform's corners: Windows/Linux get Iron's window buttons top right
+  (`WindowControls.svelte`); the window calls do nothing outside Tauri.
 - **Native workspace self-test (free, ~30 s):** `IRON_NATIVE_SELF_TEST=1` and the same
   binary → 11 checks; 10 pass as of 2026-12-15, keyboard undo fails (native spec, Still
   open 9).

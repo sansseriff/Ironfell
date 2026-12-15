@@ -106,7 +106,7 @@
   }
 </script>
 
-<main class="scopes-page" data-scopes-page>
+<main class="scopes-page" data-scopes-page data-window-drag>
   <header>
     <div class="heading">
       <Database size={18} strokeWidth={1.75} />

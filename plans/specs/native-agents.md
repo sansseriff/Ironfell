@@ -439,6 +439,18 @@ All seven items are built. Not yet verified or decided:
    that NA-5 broke `__iron.edit` (actor `agent`, no `ts`; fixed: `model`, `ts`). It now
    passes 10 of 11; **keyboard undo** (Cmd+Z dispatched to the window after focusing the
    canvas) does not remove the edit. Not investigated; unrelated to the surface change.
+10. ~~A bar-less window~~ **Done 2026-12-15** (the user's request; native shell, recorded
+   here for want of a native-shell spec). No title bar: Tauri's overlay style with the
+   traffic lights centred in the app's 36 px top row (`trafficLightPosition` 14, 20;
+   tao grows the title-bar container to button height + y). `runtime/window_chrome.ts`
+   owns the window's top row: the corners the platform's controls take (macOS top left
+   80 px; Windows and Linux top right 138 px, where `WindowControls.svelte` draws
+   Iron's buttons, the window undecorated), drag from empty top-row space and double-click
+   zoom (`capabilities/default.json`). `Workspace.svelte` `fitCorners` makes room in any
+   layout: a header row at a corner group's top pads by how far the corner reaches, the
+   view strip starts a row lower, a group with no header row there starts its content a
+   row lower. The native surface uses the whole webview under a transparent title bar
+   (`content_frame`). Not built or run on Windows or Linux; previewed with `?chrome=`.
 
 ## Live harness checks (2026-12-15)
 

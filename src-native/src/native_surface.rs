@@ -24,11 +24,11 @@ impl NativeSurface {
             unsafe { Retained::retain(webview.cast::<NSView>()) }.ok_or("missing WKWebView")?;
         let native_window = webview.window().ok_or("WKWebView has no window")?;
         // Only the webview overlay needs transparency. The OS window is fully
-        // backed by the GPU/content background; a clear NSWindow also makes its
-        // standard title bar show the desktop through it.
+        // backed by the GPU/content background. Its title bar is Tauri's
+        // overlay style (tauri.conf.json): no bar, the traffic lights drawn
+        // over the app's own top row (src-ui/runtime/window_chrome.ts).
         native_window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
         native_window.setOpaque(true);
-        native_window.setTitlebarAppearsTransparent(false);
         native_window.setAlphaValue(1.0);
         let parent = unsafe { webview.superview() }.ok_or("WKWebView has no parent")?;
         let view = NSView::initWithFrame(NSView::alloc(mtm), content_frame(&webview, &parent));
@@ -145,15 +145,21 @@ impl Drop for NativeSurface {
     }
 }
 
-/// WKWebView's frame can extend under the title bar while its HTML viewport
-/// excludes that obscured area. AppKit's layout rectangle is the common content
-/// area, expressed in the sibling views' parent coordinates.
+/// The rectangle the HTML viewport covers, in the sibling views' parent
+/// coordinates. With the overlay title bar (tauri.conf.json: transparent, the
+/// content under it) that is the whole webview: the page draws the window's
+/// top row itself. Under an opaque title bar the webview's frame extends
+/// beneath it while its HTML viewport excludes that obscured area, so it is
+/// cut to AppKit's layout rectangle, the common content area.
 fn content_frame(webview: &NSView, parent: &NSView) -> objc2_foundation::NSRect {
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     let web = webview.frame();
     let Some(window) = webview.window() else {
         return web;
     };
+    if window.titlebarAppearsTransparent() {
+        return web;
+    }
     let layout = parent.convertRect_fromView(window.contentLayoutRect(), None);
     let x = web.origin.x.max(layout.origin.x);
     let y = web.origin.y.max(layout.origin.y);

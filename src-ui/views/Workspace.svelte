@@ -9,6 +9,7 @@
   import { controllerManager } from "../controller-manager.svelte";
   import GlobalSettings from "./GlobalSettings.svelte";
   import { dockState } from "./dock_state.svelte";
+  import { windowCorners } from "../runtime/window_chrome";
 
   let el: HTMLDivElement;
   let api: DockviewApi | null = null;
@@ -46,7 +47,47 @@
       }
     }
   }
-  const scheduleClip = () => { if (!clipFrame) clipFrame = requestAnimationFrame(clipTabs); };
+  // The window has no title bar (runtime/window_chrome.ts): its top row is
+  // the dock's, and the platform's controls take a corner of it (macOS's
+  // traffic lights the top left, Windows' and Linux's buttons the top
+  // right). Each group whose top edge is the window's makes room: a header
+  // row at its top pads itself by exactly how far the corner reaches into
+  // it (`--corner-inset-left/right`), and the view strip under the traffic
+  // lights starts a row lower (`--corner-rail`). A group with no header row
+  // there (a canvas view, the inspector) starts its content a row lower
+  // (`--corner-push`). Any layout works, whichever group is in the corner.
+  const TOP_ROWS = ".dv-tabs-and-actions-container, .ui-panel-header, [data-top-row]";
+  function fitCorners() {
+    const corners = windowCorners();
+    const px = (n: number) => (n > 0 ? `${Math.round(n)}px` : "");
+    const set = (e: HTMLElement, name: string, value: string) => {
+      if (e.style.getPropertyValue(name) !== value) value ? e.style.setProperty(name, value) : e.style.removeProperty(name);
+    };
+    for (const group of el.querySelectorAll<HTMLElement>(".dv-groupview")) {
+      const box = group.getBoundingClientRect();
+      const atTop = !!corners && box.height > 0 && box.top < 1;
+      const left = atTop ? Math.max(0, corners!.left - box.left) : 0;
+      const right = atTop ? Math.max(0, box.right - (innerWidth - corners!.right)) : 0;
+      const pushed = parseFloat(group.style.getPropertyValue("--corner-push")) || 0;
+      // The header rows at the group's top edge (below its push, if pushed).
+      const rows = [...group.querySelectorAll<HTMLElement>(TOP_ROWS)].filter((row) => {
+        const r = row.getBoundingClientRect();
+        return r.height > 0 && Math.abs(r.top - box.top - pushed) < 1.5;
+      });
+      for (const row of group.querySelectorAll<HTMLElement>(TOP_ROWS)) {
+        const r = row.getBoundingClientRect();
+        const mine = (left || right) && rows.includes(row);
+        set(row, "--corner-inset-left", mine && left ? px(corners!.left - r.left) : "");
+        set(row, "--corner-inset-right", mine && right ? px(r.right - (innerWidth - corners!.right)) : "");
+      }
+      const headed = rows.length > 0;
+      set(group, "--corner-push", (left || right) && !headed ? px(corners!.band) : "");
+      for (const strip of group.querySelectorAll<HTMLElement>(".view-strip")) {
+        set(strip, "--corner-rail", left && headed && strip.getBoundingClientRect().left < corners!.left ? px(corners!.band) : "");
+      }
+    }
+  }
+  const scheduleClip = () => { if (!clipFrame) clipFrame = requestAnimationFrame(() => { clipTabs(); fitCorners(); }); };
 
   // A sash drag must not select text. WebKit (the native app) starts a text
   // selection from the sash's mousedown and extends it over both panes as the
@@ -82,9 +123,11 @@
     el.addEventListener("pointerdown", guardSashDrag, true);
     const resize = new ResizeObserver(scheduleClip);
     resize.observe(el);
-    // Only tab strips' own changes: not every edit inside an HTML view.
+    // Only tab strips' own changes, and header rows arriving (a view mounts
+    // after its group is laid out): not every edit inside an HTML view.
     const tabs = new MutationObserver((changes) => {
-      if (changes.some((c) => (c.target as Element).closest?.(".dv-tabs-and-actions-container"))) scheduleClip();
+      if (changes.some((c) => (c.target as Element).closest?.(".dv-tabs-and-actions-container")
+        || [...c.addedNodes].some((n) => n instanceof Element && (n.matches(TOP_ROWS) || !!n.querySelector(TOP_ROWS))))) scheduleClip();
     });
     tabs.observe(el, { childList: true, subtree: true });
     clipObservers = [resize, tabs];
@@ -125,6 +168,14 @@
      bottom line (the ::before/::after rings), joining it to the content. */
   .dock :global(.dv-tabs-and-actions-container) {
     box-shadow: inset 0 -1px var(--tab-outline);
+    padding-left: var(--corner-inset-left, 0px);
+    padding-right: var(--corner-inset-right, 0px);
+  }
+  /* A group in a window corner with no header row there: its content starts
+     below the corner (fitCorners). */
+  .dock :global(.dv-groupview) {
+    box-sizing: border-box;
+    padding-top: var(--corner-push, 0px);
   }
   .dock :global(.dv-tabs-container) {
     padding: 0 10px;

@@ -100,7 +100,7 @@
 
 <section class="agent-panel" class:compact aria-label="Agent conversation" data-connection={agents.connection.status}>
   {#if !compact}
-  <header class="bar">
+  <header class="bar" data-top-row>
     {#if threadItems.length}
       <Select variant="quiet" class="thread-select" label="Chats" value={agents.currentId} items={threadItems} onChange={(id) => agents.open(id)} />
     {:else}<span class="title">New chat</span>{/if}
@@ -166,7 +166,7 @@
 <style>
   .agent-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
   .agent-panel.compact { height: auto; }
-  .bar { display: flex; align-items: center; gap: 2px; padding: 6px 10px 2px 12px; min-width: 0; }
+  .bar { display: flex; align-items: center; gap: 2px; padding: 6px calc(10px + var(--corner-inset-right, 0px)) 2px calc(12px + var(--corner-inset-left, 0px)); min-width: 0; }
   .bar :global(.thread-select) { min-width: 0; max-width: 70%; color: var(--fg); }
   .title { font-size: var(--text-md); color: var(--fg-muted); }
   .spacer { flex: 1; }

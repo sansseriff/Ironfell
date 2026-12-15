@@ -9,9 +9,12 @@
     "withGlobalTauri": true,
     "windows": [{
       "label": "main",
-      "title": "Iron — native feasibility",
+      "title": "Iron",
       "width": 1280,
       "height": 850,
+      "titleBarStyle": "Overlay",
+      "hiddenTitle": true,
+      "trafficLightPosition": { "x": 14, "y": 20 },
       "transparent": true,
       "backgroundColor": "#00000000"
     }],

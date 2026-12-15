@@ -516,6 +516,8 @@ fn main() {
                     include_str!("../test/agent-host.js")
                 } else if std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_some() {
                     include_str!("../test/surface.js")
+                } else if std::env::var_os("IRON_NATIVE_CHROME_TEST").is_some() {
+                    include_str!("../test/chrome.js")
                 } else if film {
                     include_str!("../test/film.js")
                 } else if std::env::var_os("IRON_NATIVE_CURSOR_TEST").is_some() {
@@ -558,6 +560,13 @@ fn main() {
             {
                 let mut url = native.url()?;
                 url.query_pairs_mut().append_pair("demo", "");
+                native.navigate(url)?;
+            }
+            // Open a page directly, for screenshots and manual checks:
+            // `IRON_NATIVE_START_QUERY='demo&showcase'` is the unsaved demo.
+            if let Ok(query) = std::env::var("IRON_NATIVE_START_QUERY") {
+                let mut url = native.url()?;
+                url.set_query(Some(&query));
                 native.navigate(url)?;
             }
             if std::env::var_os("IRON_NATIVE_FILM").is_some() {

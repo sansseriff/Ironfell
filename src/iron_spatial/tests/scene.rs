@@ -573,3 +573,43 @@ fn deleting_and_restoring_embedded_composition_after_unrelated_edit_restores_sce
     assert!(scene.painted(emb_ab).is_some(), "restoring B must restore A's embed in Scene");
     assert_matches_rebuild(&scene, &store, "after undo both");
 }
+
+/// A new text is made empty and typed into through a preview (the text tool,
+/// a scene template's label). Empty, it draws nothing and has no entry, so
+/// it cannot drag its group's union to its origin; its first words index it,
+/// and the group above it that held nothing else, without a structure change.
+#[test]
+fn an_empty_text_has_no_entry_until_it_has_words() {
+    use iron_document::facet::{Font, Text};
+    let mut store = Store::new();
+    let ids = store.authored().next_ids(3);
+    let (composition, group, label) = (ids[0], ids[1], ids[2]);
+    let mut body = Text::default();
+    body.content = Slot::Const(Value::Str(String::new()));
+    store.apply(tx("make", vec![
+        Op::Create { id: composition, ty: ty("composition"), parent: None, order: OrderKey::first(), facets: vec![comp2d(), named("page")] },
+        Op::Create { id: group, ty: ty("group"), parent: Some(composition), order: OrderKey::first(), facets: vec![at(400.0, 100.0, 0.0)] },
+        Op::Create { id: label, ty: ty("text"), parent: Some(group), order: OrderKey::first(), facets: vec![at(76.0, 55.0, 0.0), body.wrap(), Font::default().wrap()] },
+    ])).unwrap();
+    let mut scene = Scene::default();
+    update(&mut scene, &mut store);
+    assert_eq!(store.local_bounds(label), None);
+    assert!(scene.bounds(label).is_none() && scene.bounds(group).is_none(), "nothing drawn, nothing indexed");
+    assert!(scene.candidates(&[group], Some(Point::new(400.0, 100.0)), Rect::new(399.0, 99.0, 401.0, 101.0)).is_empty());
+    let content: iron_document::LeafPath = "text.content".parse().unwrap();
+    store.preview(label, content, Value::Str("L1".into()));
+    update(&mut scene, &mut store);
+    let b = scene.bounds(label).expect("its words index it").geometry;
+    assert_eq!((b.x0, b.y0), (476.0, 155.0));
+    assert_eq!(scene.bounds(group).map(|g| g.geometry), Some(b), "the group's union is its one drawn leaf");
+    let mut fresh = Scene::default();
+    fresh.update(&store, iron_document::geom::GeometryChanges { structure: true, ..Default::default() });
+    assert_eq!(scene.diff(&fresh), None);
+    // Emptied again: gone, as a scene built from scratch has it.
+    store.preview(label, content, Value::Str(String::new()));
+    update(&mut scene, &mut store);
+    assert!(scene.bounds(label).is_none() && scene.bounds(group).is_none());
+    let mut fresh = Scene::default();
+    fresh.update(&store, iron_document::geom::GeometryChanges { structure: true, ..Default::default() });
+    assert_eq!(scene.diff(&fresh), None);
+}

@@ -61,7 +61,7 @@ pub use math_edit::{MathPath, valid_key as valid_math_part_key};
 
 /// The verbs; any other top-level element is a node.
 pub const VERBS: &[&str] = &[
-    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "set-override", "fork-component", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap", "promote",
+    "set", "add", "delete", "reparent", "link", "unlink", "place", "make-component", "set-override", "fork-component", "set-token", "circuit", "table", "context", "import-svg", math_edit::VERB, "link-figures", "write", "rewrite", "wrap", "promote",
 ];
 
 /// The verbs that only write ops, which may be planned together.
@@ -269,7 +269,8 @@ fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut BTreeMap<(
         "link" => (op.to_owned(), &["from", "to", "rel"]),
         "override" => ("set-override".to_owned(), &["of", "part"]),
         "fork" => ("fork-component".to_owned(), &["of", "name", "id"]),
-        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork")),
+        "token" => ("set-token".to_owned(), &["name", "light", "dark"]),
+        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token")),
     };
     let mut attrs = Vec::new();
     for k in keys {
@@ -1251,6 +1252,31 @@ impl Planner<'_, '_> {
                     }
                 }
                 drop(names);
+                self.push(i, ops).map_err(Failure::Errors)?;
+                Ok(())
+            }
+            "set-token" => {
+                // A colour token (palette.rs): made in the document's palette
+                // (and the palette with the built-in theme, if it has none),
+                // or its colours changed when it exists. `@name` reads it.
+                let f = |p: &Self, m: String| fail(p, "token", m);
+                let name = el.need("name").map_err(|e| f(self, e))?.trim().to_owned();
+                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    return Err(f(self, format!("token name {name:?}: a letter, then letters, digits, - or _ (used as @{name})")));
+                }
+                let colour = |p: &Self, k: &str| -> Result<[f32; 4], Failure> {
+                    let raw = el.need(k).map_err(|e| f(p, e))?;
+                    match crate::compose::hex_color(raw.trim()) {
+                        Some(Value::Color(c)) => Ok(c),
+                        _ => Err(f(p, format!("{k}={raw:?}: a colour, #rrggbb or #rrggbbaa"))),
+                    }
+                };
+                let (light, dark) = (colour(self, "light")?, colour(self, "dark")?);
+                let doc = self.scratch.tree();
+                let ops = match crate::palette::tokens(doc).get(&name) {
+                    Some(&t) => ["light", "dark"].into_iter().zip([light, dark]).map(|(field, c)| Op::Set { id: t, path: LeafPath::new(crate::FacetKind::Token, field).expect("declared"), slot: Slot::Const(Value::Color(c)) }).collect(),
+                    None => crate::palette::add_ops(doc, &name, light, dark),
+                };
                 self.push(i, ops).map_err(Failure::Errors)?;
                 Ok(())
             }

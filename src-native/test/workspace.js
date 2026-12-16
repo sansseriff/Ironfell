@@ -14,9 +14,22 @@
     window.dispatchEvent(new KeyboardEvent('keyup', {key, code, bubbles:true, ...opts}));
   };
   try {
-    for (let i=0;i<300;i++) { if (window.__iron && !document.querySelector('.loading')) break; await sleep(100); }
-    await sleep(4000);
-    check('shared workspace ready', !!window.__iron && !document.querySelector('.loading'));
+    // The bridge exists before the demo and its views finish installing. A
+    // fixed delay can race their edits, or sample pending reads during reload.
+    const ready = () => window.__iron && globalThis.__documentOpened && !document.querySelector('.loading');
+    for (let i=0; i<300 && !ready(); i++) await sleep(100);
+    check('shared workspace ready', ready());
+    const settledReads = async () => {
+      let quiet = 0;
+      for (let i=0; i<150; i++) {
+        await sleep(100);
+        const state = __iron.protocolState();
+        quiet = state.pending === 0 ? quiet + 1 : 0;
+        if (quiet === 10) return state;
+      }
+      throw new Error('workspace reads did not settle: ' + JSON.stringify(__iron.protocolState()));
+    };
+    await settledReads();
     check('native canvas has no browser GPU context', document.getElementById('bevy-canvas').getContext('2d') != null);
     const reloaded = sessionStorage.getItem('iron.native.protocol.reload');
     if (reloaded) {
@@ -26,7 +39,8 @@
       report.errors.push(...saved.report.errors);
       check('webview reload retains authored document', await timed(__iron.save()) === saved.authored);
       check('webview reload reports existing undo history', __iron.protocolState().canUndo === true, __iron.protocolState());
-      check('webview reload settles its initial reads', __iron.protocolState().pending === 0, __iron.protocolState());
+      const afterSave = await settledReads();
+      check('webview reload settles its initial reads', afterSave.pending === 0, afterSave);
       await timed(__iron.load(saved.baseline));
     } else {
     const baseline = await timed(__iron.save());

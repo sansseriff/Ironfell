@@ -368,13 +368,24 @@ impl Scene {
         // composition is, and the references showing it follow its union
         // (`settle`, `EN-10`).
         let doc = store.tree();
-        let roots: BTreeSet<NodeId> = changes.shaped.iter().filter_map(|n| match n {
+        let mut roots: BTreeSet<NodeId> = changes.shaped.iter().filter_map(|n| match n {
             Some(n) => root_of(doc, *n),
             None => None,
         }).collect();
         if roots.iter().any(|&r| !doc.is_live(r)) {
             self.rebuild(store);
             return;
+        }
+        // A leaf that drew nothing has no entry (`build_node`; an empty text
+        // or path, `geom::local_bounds`), so when it starts to draw, its
+        // root is rebuilt: its scope and the groups above it may not exist yet.
+        for &id in &changes.local {
+            if self.entries.contains_key(&id) || iron_document::expand::in_repeat_template(doc, id) || store.local_bounds(id).is_none() {
+                continue;
+            }
+            if let Some(root) = root_of(doc, id).filter(|&r| is_type(doc, r, "template") || composition::dims(doc, r) == Some(Dims::Two)) {
+                roots.insert(root);
+            }
         }
         self.generation = self.generation.wrapping_add(1);
         self.damage.clear();
@@ -489,7 +500,12 @@ impl Scene {
             } else if let Some((parent, affine)) = self.entries.get(&g).map(|e| (e.scope, e.affine)) {
                 match union {
                     Some(u) => self.upsert(g, parent, u.mapped(affine), affine),
-                    None => self.remove(g),
+                    // Nothing left in it: no entry and no scope, as `build_node`
+                    // leaves a group that draws nothing.
+                    None => {
+                        self.remove(g);
+                        self.scopes.remove(&g);
+                    }
                 }
                 dirty.insert(parent);
             } else if let Some(u) = union {

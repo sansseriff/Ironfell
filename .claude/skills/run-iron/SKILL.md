@@ -44,7 +44,11 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 |---|---|
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
+| `bun .claude/skills/run-iron/code-bench/presentation-smoke.ts` (Vite on 5197) | ~5 s. Expect `PASS: off-page generated items flagged by commit status, capture frame and iron.verify at 1x/2x; corrected page verifies` |
 | `bun .claude/skills/run-iron/code-bench/capture-frame-smoke.ts` (Vite on 5197) | ~3 s; expect `PASS: 1x/2x PNG pixels map to authored rectangles at full and reduced density` |
+| `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" bun .claude/skills/run-iron/code-bench/design-probes/design-smoke.ts --strict` (`DPR=2` for 2×) | ~10 s at 1× or 2× (9 s, 10 s, 2026-12-16). Expect `71 browser findings (0 gaps/bugs, 0 probe errors)`, the report's count line `ok: 82 · … · observed: 5 · unmeasured: 0 · error: 0`, and exit 0; `--strict` exits 1 on any gap-* or bug-* |
+| `bun .claude/skills/run-iron/code-bench/bench-visual/run-visual.ts --mode dry` (starts its own page) | ~47 s (2026-12-16). Expect 11 `ok` scenarios; `control-false-alarm`, `wrong-then-fixed`, `ungrounded` and `breaks-preservation` show their expected ✗ |
+| `bun .claude/skills/run-iron/code-bench/creative/vq-check.ts` (no browser) | ~9 s. Expect `ALL VQ CHECKS PASSED (166 assertions …)` |
 | `bun code-bench/takeover-smoke.ts` (Vite 5198 WebGL2, or set IRON_URL) | ~8 s. Expect `PASS: two-tab transfer drains delayed edits, cancels drag and refuses stale writes`. |
 | `bun code-bench/reinstall-smoke.ts` (WebGL2, set IRON_URL) | ~10–20 s. Expect `PASS 4A-1: delayed local mock chat rejected across equal-version switches` and `PASS 4A-2: same-scope, same-version reinstall reset pending preview`, with model replay and matching red and blue pixel counts. |
 | `bun code-bench/readiness-smoke.ts` (WebGL2, set IRON_URL) | ~10 s. Expect worker and main to report `immediate capture and snapshot preview retain the committed revision` and `mock chat and SDK returned identical PNGs`. With a disposable local relay and IRON_TEST_RELAY=1 also expect `PASS: detached room commit acknowledged and reopened while the editor stayed on another document`. |
@@ -59,24 +63,24 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `BACKENDS=webgl2 build.sh`, warm, after a source change | ~45 s (cargo ~25 s) |
 | ⏱ `build.sh` (both backends), warm | ~1–1.5 min (1m 04s, 2026-11-04; ~55 s after a `web_ffi.rs` edit, 2026-11-06) |
 | ⏱ `build.sh` after a dependency or feature change | ~3.5 min |
-| ⏱ `build.sh` after an `iron_document` change | ~1.5–4.5 min (3m 40s, 3m 23s, 4m 18s, 2026-11-08; 1m 15s, 2026-11-09; 2m 30s, 1m 36s, 2026-11-10; 1m 27s, 2026-11-18; 1m 36s, 1m 37s, 2026-11-25; 3m 20s beside a release test build): the document crate rebuilds everything above it |
+| ⏱ `build.sh` after an `iron_document` change | ~1.5–4.5 min (3m 40s, 3m 23s, 4m 18s, 2026-11-08; 1m 15s, 2026-11-09; 2m 30s, 1m 36s, 2026-11-10; 1m 27s, 2026-11-18; 1m 36s, 1m 37s, 2026-11-25; 3m 20s beside a release test build; 1m 17s, 2026-12-16): the document crate rebuilds everything above it |
 | ⏱ `BACKENDS=webgl2 build.sh`, first build in a worktree seeded from the main checkout's `target/` (`setup-worktree.sh`) | ~2–2.5 min (2m 18s: only the 7 workspace crates compile, 2026-11-13). A different `RUSTFLAGS` from the main checkout's build recompiles everything |
 | `PROFILE=wasm-bench build.sh` (both backends) after an `iron_document` change, warm | ~1 min (1m 04s, 2026-11-21) |
 | ⏱ `build.sh` cold | ~3–5 min (5m 21s for agent-vision, 2026-11-09; 5m 08s in a fresh T3 worktree: webgpu 2m 56s, webgl2 2m 12s, 2026-11-06; 3m 00s in a fresh T3 worktree, 2026-11-12) |
 | ⏱ `BACKENDS=webgl2 build.sh`, cold isolated worktree | ~4–5 min (cargo 4m 38s plus binding generation in composition-settings, 2026-11-10; cargo 3m 25s, 2026-11-03) |
 | `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin bridge::` | ~5 min cold with desktop dependencies (4m 54s on 2026-12-13). Expect 6 bridge tests passing, including capacity notification and ordered image bursts. |
-| `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04); startup-dependent |
+| `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04; 4.29 s, 2026-12-16); startup-dependent |
 | `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
 | `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |
 | Remote scope smoke (two Chrome contexts, warm local server) | ~5–10 s; schema 25 publish, conflict, independent copy, restored 3D model, lazy asset cache |
 | `bun code-bench/scale/run-scale.ts --counts 10,30 --ms 1000` | ~12 s for both modes with a warm server |
-| `regression.txt` (`GPU=1`): bindings, model edits, the pendulum, linking, save/load | ~1 min (1m 09s, 2026-11-09) |
-| ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5 min (2m 25s, 2026-11-09; 2m 34s, 2026-11-13) |
+| `regression.txt` (`GPU=1`): bindings, model edits, the pendulum, linking, save/load | ~1 min (1m 09s, 2026-11-09; 1m 10s, 2026-12-16) |
+| ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5–3 min (2m 25s, 2026-11-09; 2m 34s, 2026-11-13; 2m 45s, 2026-12-16) |
 | `snapping.txt` | ~30 s |
 | `snapping-motion.txt` (`GPU=1`) | ~10 s (2026-12-06) |
 | `canvas-grid.txt` (`GPU=1`): grid snapping, text edit under a pan, token rebinding, grid opacity | ~15 s (15.2 s, 2026-11-11) |
 | `cargo test -p iron_document --target aarch64-apple-darwin`, after a facet change, worktree-local cache | ~1 min (1m 07s, 2026-11-11) |
-| `cargo test -p iron_document --features differential --target aarch64-apple-darwin` (or `--features structure-oracle` with `IRON_OWNER_CHECK=1`): the full suite through the differential facade | ~25 s of tests warm with `IRON_ATOMICITY=1 IRON_OWNER_CHECK=1`, 541 tests (25.3 s, 2026-11-25, `EN-17`: the snapshot asked every live node for context reads and hover listeners, and the path registry's lock was contended across the random scripts' threads; it had reached 212 s). `differential_random::two_hundred_random_scripts` and `observing_part_of_the_time` are most of it; the other ~535 tests take ~6 s. A rebuild after an `iron_document` change adds ~40 s |
+| `cargo test -p iron_document --features differential --target aarch64-apple-darwin` (or `--features structure-oracle` with `IRON_OWNER_CHECK=1`): the full suite through the differential facade | ~25 s of tests warm with `IRON_ATOMICITY=1 IRON_OWNER_CHECK=1`, 541 tests (25.3 s, 2026-11-25, `EN-17`: the snapshot asked every live node for context reads and hover listeners, and the path registry's lock was contended across the random scripts' threads; it had reached 212 s). `differential_random::two_hundred_random_scripts` and `observing_part_of_the_time` are most of it; the other ~535 tests take ~6 s. A rebuild after an `iron_document` change adds ~40 s. Measured again 2026-12-16: 60.5 s of tests for 693 (1m 52s with the rebuild); `a_plot_s_new_tick_writes_nothing_outside_it` 29 s, `two_hundred_random_scripts` 18 s, `observing_part_of_the_time_changes_nothing` 12 s, `sibling_order_survives_many_inserts` 12 s, `every_page_builds_in_one_transaction` 4 s, the other 688 ~9 s. A `sample` of the plot test shows the differential checks' view escaping and B-tree lookups, not layout or render analysis |
 | `cargo test -p iron_document --release --features differential --target aarch64-apple-darwin --test suite differential_random::ten_thousand -- --ignored` | ~4.5 min (4m 33s, 2026-11-18) |
 | ⏱ `differential_random` `ten_thousand_random_scripts` (release, `--features differential`, `--ignored`) | ~5–6 min (359 s, then 296 s, on 10 threads, 2026-11-16) |
 | ⏱ `differential_random::observing_part_of_the_time_over_a_thousand_seeds` (release, `--features differential`, `--ignored`, `IRON_OWNER_CHECK=1`): §8.8 over 1,000 seeds | ~3–4 min of tests after a ~2 min release build (185 s to seed 634, 2026-11-25, after `EN-17`; 537 s at load average 16, 2026-11-20). Seed 634 fails by design (a `deref` cycle's message); `IRON_SEED_FROM=635` runs the rest |
@@ -142,6 +146,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun run native:build`, warm, after native Rust / plugin-selection changes | ~20–45 s |
 | ⏱ `bun run native:build`, warm, after a `src-native` source or `test/*.js` change (agent host, 2026-12-14) | ~2–2.3 min (2m 20s) |
 | ⏱ `bun run native:build`, after shared engine + native IPC changes | ~2 min (1m 59s, 2026-11-04) |
+| ⏱ `bun run native:dmg`, cold (`native-release`: fat LTO, one codegen unit; app + `.dmg` in `target/aarch64-apple-darwin/native-release/bundle/`) | ~11 min (11m 04s, 2026-12-16); warm rebuilds still relink the whole graph |
 | native Rust bin tests, warm (2 mailbox + 5 frame-budget checks) | ~3 s |
 | ⏱ native Rust bin tests, cold test/build feature graph | ~2 min (2m 00s for native connection test, 2026-11-04) |
 | ⏱ first standalone Bevy/winit dependency build | ~3 min |
@@ -496,11 +501,11 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   sweeps the window through 90 sizes, one a frame (~1.5 s), and prints what the engine got
   between the sweep marks. Expect `viewPositions` ≈ 2 × steps (both canvas views every
   frame; 176 on 2026-12-15, was 32 under the web's 100 ms throttle) and `surfaceResizes`
-  ≈ 80. The host prints `IRON_PANEL_VIEWPORT` only under this test.
+  around 60–80 (61 in 2.1 s on 2026-12-16). The host prints `IRON_PANEL_VIEWPORT` only under this test.
 - **Native workspace self-test (free, ~30 s):** `IRON_NATIVE_SELF_TEST=1` and the same
-  binary → 23 passing checks (2 of 3 runs on 2026-12-15; the third stopped at "idle
-  submits no GPU frames", 37 frames drawn in 1.35 s, probably the real cursor moving over
-  the window, since native input reads the OS pointer). Synthetic keys must carry `code`:
+  binary → 23 passing checks. The harness waits for document installation and a
+  second of settled reads at startup and after the reload save. Keep the pointer
+  still during the idle GPU check. Synthetic keys must carry `code`:
   chords are read from the physical key (`chords.ts`).
 - **Packaged native self-test (paid, one short turn, ~15–25 s after `native:build`):**
   `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
@@ -1089,166 +1094,88 @@ selection's SVG on the clipboard; undo; the same SVG imported by a paste event a
 by the model's `<import-svg>`, each undone; each count is the Controls
 composition's nodes). Expected output, minus screenshot lines,
 `nav`/`ready` lines, and the per-frame `solve:` lines (2026-11-09; `regression.txt`, then
-`gestures.txt`, re-run whole 2026-11-14; `regression.txt` re-run whole 2026-11-18 after its stale ids and Cmd-held slider scrub were fixed (the demo's palette tokens had shifted its ids, and Cmd on a slider now moves it), and re-checked 2026-11-16, where the first redraw counts 16 nodes and the model's link steps are labelled "model edit", both already so before reactive-engine phase 1; a long number's last digits and a hunt's found
+`gestures.txt`, re-run whole 2026-11-14; `regression.txt` re-run whole 2026-11-18 after its stale ids and Cmd-held slider scrub were fixed (the demo's palette tokens had shifted its ids, and Cmd on a slider now moves it); both re-run whole 2026-12-16, after the torus clicks moved off its hole (3D picking hits triangles since 2026-12-13, so a press in the hole reaches the embed), the gizmo drag followed BL-18's framing, the Library drag found the laser past the new inputs, and a std:slider scrubbed again (its track sits in a stack, whose `children` rule had made it drag in sequence), and re-checked 2026-11-16, where the first redraw counts 16 nodes and the model's link steps are labelled "model edit", both already so before reactive-engine phase 1; a long number's last digits and a hunt's found
 point may vary). Run it with nothing else loading the machine: a `cargo check` alongside
 made the Thermal tab activate late, so its readings came back empty:
 
 ```
 {"enabled":false,"guides":[]}
 ["<rect id=\"#M\" name=\"square\" x=\"620\" y=\"340\"","<rect id=\"#U\" name=\"shadow\" x=\"720\" x.bind=\"#M.transform2d.x + 100\" y=\"340\" y.bind=\"#M.transform2d.y\""]
-DEBUG src/document_bridge/render.rs:498 redraw (document): 2 of 16 nodes changed [#M #U]; damage 500,380–740,500
-DEBUG src/document_bridge/render.rs:498 redraw (document): 2 of 16 nodes changed [#M #U]; damage 560,340–800,460
-"<rect id=\"#1L\" name=\"bar\" x=\"780\" y=\"370\" y.bind=\"640 - #1K.port.signal * 300\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"60\" h=\"270\" h.bind=\"#1K.port.signal * 300\" color=\"#3380e6ff\" opacity=\"1\">"
-"<rect id=\"#1L\" name=\"bar\" x=\"730\" y=\"400\""
-"value=\"0.8\" color=\"#ae743eff\" color.bind=\"@slider-accent\" track_color=\"#d5d2ccff\" track_color.bind=\"@slider-track\" thumb_color=\"#ffffffff\" thumb_color.bind=\"@slider-thumb\"/>"
-"<mesh id=\"#Q\" name=\"torus\" pos=\"0,1.5,0\" rot=\"0,4.886921905584122,0\" scale=\"1,1,1\" asset=\"torus\"> <driven-by ref=\"#S\" rel=\"animates\" prop=\"transform3d.rot\"/>"
-{"ok":true,"version":9,"aliases":{"$n":"#5n"},"summary":"<applied version=\"9\">\n  <created alias=\"$n\" id=\"#5n\"/>\n</applied>"}
+DEBUG src/document_bridge/render.rs:599 redraw (document): 2 of 16 nodes changed [#M #U]; damage 500,380–740,500
+DEBUG src/document_bridge/render.rs:599 redraw (document): 2 of 16 nodes changed [#M #U]; damage 560,340–800,460
+"<rect id=\"#1K\" name=\"bar\" x=\"780\" y=\"370\" y.bind=\"640 - #1J.port.signal * 300\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"60\" h=\"270\" h.bind=\"#1J.port.signal * 300\" color=\"#3380e6ff\" fill.opacity=\"1\">"
+"<rect id=\"#1K\" name=\"bar\" x=\"730\" y=\"400\""
+"value=\"0.8\" color=\"#2a78d6ff\" color.bind=\"@accent\" track_color=\"#d5d2ccff\" track_color.bind=\"@slider-track\" thumb_color=\"#ffffffff\" thumb_color.bind=\"@slider-thumb\"/>"
+"<mesh id=\"#Q\" name=\"torus\" pos=\"0,1.5,0\" rot=\"0,4.88692,0\" scale=\"1,1,1\" asset=\"torus\" geometry=\"NaN\" image=\"none\" image_width=\"0\" image_height=\"0\" crop_left=\"0\" crop_top=\"0\" crop_right=\"1\" crop_bottom=\"1\" look=\"matte\" roughness=\"NaN\" metallic=\"NaN\"> <driven-by ref=\"#S\" rel=\"animates\" prop=\"transform3d.rot\"/>"
+{"ok":true,"version":9,"aliases":{"$n":"#5i"},"summary":"<applied version=\"9\">\n  <created alias=\"$n\" id=\"#5i\"/>\n</applied>"}
 "<edit-failed applied=\"none\" version=\"9\">\n  <error op=\"0\" verb=\"set #zz\" kind=\"unknown_node\">no node #zz</error>\n  <error op=\"1\" verb=\"set #N\" kind=\"cycle\">binding #N.radius.rx would depend on itself</error>\n</edit-failed>"
-"<rect id=\"#5n\" name=\"from-model\" x=\"300\" y=\"120\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"80\" w.bind=\"#O.slider.value * 100\" h=\"40\" color=\"#22aa55ff\" opacity=\"1\"/>"
-["<ellipse id=\"#a\" name=\"ball\" x=\"440\" x.by=\"#V\" y=\"300\" y.by=\"#V\""," rot=\"-1.1254151928860334\""," h=\"240\""]
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 25 iterations, 5546 evaluations, 1.36 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 3 iterations, 1159 evaluations, 0.45 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.13 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.14 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.14 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.15 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.14 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.17 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.26 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.28 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.24 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.24 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.24 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 26 iterations, 5318 evaluations, 2.83 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 3 iterations, 394 evaluations, 0.30 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.18 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.08 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.06 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.07 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.10 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.07 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.10 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.10 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.11 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.13 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.15 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.14 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.24 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.14 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.25 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.19 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.14 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.10 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.07 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.06 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.07 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.07 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.07 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.07 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.09 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.10 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.11 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.26 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.21 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.17 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.24 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.21 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.20 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.09 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.12 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.09 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.15 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.14 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.24 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.22 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.24 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.26 ms
-DEBUG src/bevy_app/manipulate.rs:481 solve: cluster #V, 12 vars, 1 iterations, 196 evaluations, 0.23 ms
-DEBUG src/document_bridge/mod.rs:548 "move ellipse" by Human: cluster #V re-solved; moved 2 node(s): #Y #Z
-"<ellipse id=\"#a\" name=\"ball\" x=\"323.714909407\" x.by=\"#V\" y=\"359.976998198\" y.by=\"#V\""
+"<rect id=\"#5i\" name=\"from-model\" x=\"300\" y=\"120\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"80\" w.bind=\"#O.slider.value * 100\" h=\"40\" color=\"#22aa55ff\" fill.opacity=\"1\"/>"
+["<ellipse id=\"#a\" name=\"ball\" x=\"440\" x.by=\"#V\" y=\"300\" y.by=\"#V\""," rot=\"-1.12542\""," h=\"240\""]
+DEBUG src/document_bridge/mod.rs:573 "move ellipse" by Human: cluster #V re-solved; moved 2 node(s): #Y #Z
+"<ellipse id=\"#a\" name=\"ball\" x=\"323.715\" x.by=\"#V\" y=\"359.977\" y.by=\"#V\""
 ["<ellipse id=\"#a\" name=\"ball\" x=\"320\" x.by=\"#V\" y=\"360\" y.by=\"#V\"","<ellipse id=\"#Y\" name=\"j1\" x=\"320\" x.by=\"#V\" y=\"160\" y.by=\"#V\""]
-DEBUG src/bevy_app/select.rs:3440 #b locked for this drag: #b.transform2d.x is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
-DEBUG src/bevy_app/select.rs:3440 #b locked for this drag: #b.transform2d.y is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
+DEBUG src/bevy_app/select.rs:3663 #b locked for this drag: #b.transform2d.x is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
+DEBUG src/bevy_app/select.rs:3663 #b locked for this drag: #b.transform2d.y is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
 "<applied version=\"14\">\n  <solver clusters=\"#V\" moved=\"#Y #Z #a\"/>\n  <unmet leaf=\"#a.transform2d.x\" requested=\"900\" solved=\"619.999999990091\">constrained by cluster #V: the constraints allow 619.999999990091 at most</unmet>\n</applied>"
 "<edit-failed applied=\"none\" version=\"14\">\n  <error op=\"0\" verb=\"set #a\" kind=\"unsatisfiable\">exact transaction not honoured: #a.transform2d.x requested 900 but constraints allow 619.999999999234</error>\n</edit-failed>"
-"<constraint id=\"#i\" name=\"link1\" kind=\"distance\" value=\"120.00000000000001\" value.bind=\"#f.slider.value * 100\" enabled=\"true\">"
+"<constraint id=\"#i\" name=\"link1\" kind=\"distance\" value=\"120\" value.bind=\"#f.slider.value * 100\" enabled=\"true\">"
 true
 "<ellipse id=\"#a\" name=\"ball\" x=\"320\" y=\"420\""
-["<ellipse id=\"#a\" name=\"ball\" x=\"320\" y=\"420\"","<rect id=\"#W\" name=\"platform\" x=\"281.006443362\" x.by=\"#V\" y=\"38.199796347\" y.by=\"#V\""]
+["<ellipse id=\"#a\" name=\"ball\" x=\"320\" y=\"420\"","<rect id=\"#W\" name=\"platform\" x=\"281.006\" x.by=\"#V\" y=\"38.1998\" y.by=\"#V\""]
 "x.by=\"#V\""
 "#s"
-found at 940 165
+found at 945 165
 true
 ["#l","#Q"]
 clicked Link
-DEBUG src/document_bridge/mod.rs:543 applied "link" (4 ops, Human) -> v21
-"<entity id=\"#5p\" name=\"box\" def=\"#5o\" mode=\"linked\" definition=\"thing\">\n    <figure id=\"#l\" type=\"rect\" name=\"box\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#Q\" type=\"mesh\" name=\"torus\" in=\"#P\" composition=\"assembly\"/>\n  </entity>"
-"<mesh id=\"#Q\" name=\"torus\" … asset=\"torus\" of=\"#5p\">"
+DEBUG src/document_bridge/mod.rs:568 applied "link" (4 ops, Human) -> v21
+"<entity id=\"#5k\" name=\"box\" def=\"#5j\" mode=\"linked\" definition=\"thing\">\n    <figure id=\"#l\" type=\"rect\" name=\"box\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#Q\" type=\"mesh\" name=\"torus\" in=\"#P\" composition=\"assembly\"/>\n  </entity>"
+"<mesh id=\"#Q\" name=\"torus\" … asset=\"torus\" geometry=\"NaN\" image=\"none\" image_width=\"0\" image_height=\"0\" crop_left=\"0\" crop_top=\"0\" crop_right=\"1\" crop_bottom=\"1\" look=\"matte\" roughness=\"NaN\" metallic=\"NaN\" of=\"#5k\">"
 clicked Show in assembly
 clicked Show in scene
-INFO src/bevy_app/scene3d.rs:255 focus #Q: panel assembly camera frames it
-INFO src/bevy_app/scene3d.rs:255 focus #Q: panel assembly camera frames it
-INFO src/bevy_app/scene3d.rs:229 focus #l: panel scene pans to centre it
-INFO src/bevy_app/scene3d.rs:229 focus #l: panel scene pans to centre it
+INFO src/bevy_app/scene3d.rs:326 focus #Q: panel assembly camera frames it
+INFO src/bevy_app/scene3d.rs:326 focus #Q: panel assembly camera frames it
+INFO src/bevy_app/scene3d.rs:300 focus #l: panel scene pans to centre it
+INFO src/bevy_app/scene3d.rs:300 focus #l: panel scene pans to centre it
 false
 true
-"<edit-failed applied=\"none\" version=\"23\">\n  <question kind=\"merge\" a=\"#1L\" b=\"#Q\">\n    <entity id=\"#1J\" name=\"bar\" definition=\"bar\" level=\"{= #O.slider.value}\" figures=\"#1L\"/>\n    <entity id=\"#5r\" name=\"box\" definition=\"thing\" figures=\"#l #Q\"/>\n    Both already picture an entity. Resend <link-figures> with keep=\"#1J\" or keep=\"#5r\"; the other entity is deleted and its figures move to the one kept.\n  </question>\n</edit-failed>"
-[true,"<entity id=\"#1J\" name=\"bar\" def=\"#w\" mode=\"detached\" level=\"0.8\" level.bind=\"#O.slider.value\" definition=\"bar\">\n    <port id=\"#1K\" name=\"level\" kind=\"value\" dir=\"in\" signal=\"0.8\"/>\n    <figure id=\"#1L\" type=\"rect\" name=\"bar\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#l\" type=\"rect\" name=\"box\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#Q\" type=\"mesh\" name=\"torus\" in=\"#P\" composition=\"assembly\"/>\n  </entity>"]
-{"roundtrip_equal":true,"bytes":64939}
-"<document version=\"25\"> |   <composition id=\"#1\" name=\"scene\" notation=\"free\" dims=\"2d\" run=\"auto\" background=\"theme\" background_color=\"#ffffffff\" grid=\"off\" grid_spacing=\"20\" grid_snap=\"true\" grid_opacity=\"0.15\" count=\"6\"> |     <rect id=\"#M\" name=\"square\" x=\"650\" y=\"320\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"80\" h=\"80\" color=\"#333333ff\" opacity=\"1\"> |       <driven-by ref=\"#T\" rel=\"animates\" prop=\"transform2d.x\"/>"
-DEBUG src/document_bridge/mod.rs:543 applied "open demo scene" (303 ops, System) -> v1
-DEBUG src/document_bridge/mod.rs:543 applied "move rect" (2 ops, Human) -> v2
-DEBUG src/document_bridge/mod.rs:543 applied "move mesh" (1 ops, Human) -> v3
-DEBUG src/document_bridge/mod.rs:543 applied "undo: move mesh" (1 ops, System) -> v4
-DEBUG src/document_bridge/mod.rs:543 applied "undo: move rect" (2 ops, System) -> v5
-DEBUG src/document_bridge/mod.rs:543 applied "redo: move rect" (2 ops, System) -> v6
-DEBUG src/document_bridge/mod.rs:543 applied "set slider" (1 ops, Human) -> v7
-DEBUG src/document_bridge/mod.rs:543 applied "move rect" (2 ops, Human) -> v8
-DEBUG src/document_bridge/mod.rs:543 applied "model edit" (2 ops, Model) -> v9
-DEBUG src/document_bridge/mod.rs:543 applied "move ellipse" (2 ops, Human) -> v10
-DEBUG src/document_bridge/mod.rs:548 "move ellipse" by Human: cluster #V re-solved; moved 2 node(s): #Y #Z
-DEBUG src/document_bridge/mod.rs:543 applied "move ellipse" (3 ops, Human) -> v11
-DEBUG src/document_bridge/mod.rs:548 "move ellipse" by Human: cluster #V re-solved; moved 2 node(s): #Y #Z
-DEBUG src/document_bridge/mod.rs:543 applied "undo: move ellipse" (7 ops, System) -> v12
-DEBUG src/document_bridge/mod.rs:543 applied "undo: move ellipse" (6 ops, System) -> v13
-DEBUG src/bevy_app/select.rs:3440 #b locked for this drag: #b.transform2d.x is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
-DEBUG src/bevy_app/select.rs:3440 #b locked for this drag: #b.transform2d.y is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
-DEBUG src/document_bridge/mod.rs:543 applied "model edit" (1 ops, Model) -> v14
-DEBUG src/document_bridge/mod.rs:548 "model edit" by Model: cluster #V re-solved; moved 3 node(s): #Y #Z #a; unmet: #a.transform2d.x wanted 900 got 619.999999990091
-DEBUG src/document_bridge/mod.rs:543 applied "undo: model edit" (7 ops, System) -> v15
-DEBUG src/document_bridge/mod.rs:543 applied "set slider" (1 ops, Human) -> v16
-DEBUG src/document_bridge/mod.rs:548 "set slider" by Human: cluster #V re-solved; moved 3 node(s): #Y #Z #a
-DEBUG src/document_bridge/mod.rs:543 applied "model edit" (2 ops, Model) -> v17
-DEBUG src/document_bridge/mod.rs:543 applied "move rect" (3 ops, Human) -> v18
-DEBUG src/document_bridge/mod.rs:548 "move rect" by Human: cluster #V re-solved; moved 3 node(s): #X #Y #Z
-DEBUG src/document_bridge/mod.rs:543 applied "move ellipse" (2 ops, Human) -> v19
-DEBUG src/document_bridge/mod.rs:543 applied "undo: move ellipse" (2 ops, System) -> v20
-DEBUG src/document_bridge/mod.rs:543 applied "link" (4 ops, Human) -> v21
-DEBUG src/document_bridge/mod.rs:543 applied "undo: link" (4 ops, System) -> v22
-DEBUG src/document_bridge/mod.rs:543 applied "model edit" (4 ops, Model) -> v23
-DEBUG src/document_bridge/mod.rs:543 applied "model edit" (5 ops, Model) -> v24
-DEBUG src/document_bridge/mod.rs:543 applied "undo: model edit" (5 ops, System) -> v25
-DEBUG src/document_bridge/mod.rs:484 loaded document v25 (293 live nodes)
+"<edit-failed applied=\"none\" version=\"23\">\n  <question kind=\"merge\" a=\"#1K\" b=\"#Q\">\n    <entity id=\"#1I\" name=\"bar\" definition=\"bar\" level=\"{= #O.slider.value}\" figures=\"#1K\"/>\n    <entity id=\"#5m\" name=\"box\" definition=\"thing\" figures=\"#l #Q\"/>\n    Both already picture an entity. Resend <link-figures> with keep=\"#1I\" or keep=\"#5m\"; the other entity is deleted and its figures move to the one kept.\n  </question>\n</edit-failed>"
+[true,"<entity id=\"#1I\" name=\"bar\" def=\"#w\" mode=\"detached\" level=\"0.8\" level.bind=\"#O.slider.value\" definition=\"bar\">\n    <port id=\"#1J\" name=\"level\" kind=\"value\" dir=\"in\" signal=\"0.8\"/>\n    <figure id=\"#1K\" type=\"rect\" name=\"bar\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#l\" type=\"rect\" name=\"box\" in=\"#1\" composition=\"scene\"/>\n    <figure id=\"#Q\" type=\"mesh\" name=\"torus\" in=\"#P\" composition=\"assembly\"/>\n  </entity>"]
+{"roundtrip_equal":true,"bytes":65572}
+"<document version=\"25\"> |   <composition id=\"#1\" name=\"scene\" notation=\"free\" dims=\"2d\" run=\"auto\" background=\"theme\" background_color=\"#ffffffff\" grid=\"off\" grid_spacing=\"20\" grid_snap=\"true\" grid_opacity=\"0.15\" children=\"7\"> |     <timeline id=\"#R\" name=\"timeline\" children=\"1\"> |       <clip id=\"#T\" name=\"slide\" start=\"0.5\" prop=\"transform2d.x\" children=\"2\">"
+DEBUG src/document_bridge/mod.rs:568 applied "open demo scene" (302 ops, System) -> v1
+DEBUG src/document_bridge/mod.rs:568 applied "move rect" (2 ops, Human) -> v2
+DEBUG src/document_bridge/mod.rs:568 applied "move mesh" (1 ops, Human) -> v3
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move mesh" (1 ops, System) -> v4
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move rect" (2 ops, System) -> v5
+DEBUG src/document_bridge/mod.rs:568 applied "redo: move rect" (2 ops, System) -> v6
+DEBUG src/document_bridge/mod.rs:568 applied "set slider" (1 ops, Human) -> v7
+DEBUG src/document_bridge/mod.rs:568 applied "move rect" (2 ops, Human) -> v8
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (2 ops, Model) -> v9
+DEBUG src/document_bridge/mod.rs:568 applied "move ellipse" (2 ops, Human) -> v10
+DEBUG src/document_bridge/mod.rs:573 "move ellipse" by Human: cluster #V re-solved; moved 2 node(s): #Y #Z
+DEBUG src/document_bridge/mod.rs:568 applied "move ellipse" (3 ops, Human) -> v11
+DEBUG src/document_bridge/mod.rs:573 "move ellipse" by Human: cluster #V re-solved; moved 2 node(s): #Y #Z
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move ellipse" (7 ops, System) -> v12
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move ellipse" (6 ops, System) -> v13
+DEBUG src/bevy_app/select.rs:3663 #b locked for this drag: #b.transform2d.x is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
+DEBUG src/bevy_app/select.rs:3663 #b locked for this drag: #b.transform2d.y is bound to 4 free leaves (#X.transform2d.x, #X.transform2d.y, #Y.transform2d.x, #Y.transform2d.y)
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (1 ops, Model) -> v14
+DEBUG src/document_bridge/mod.rs:573 "model edit" by Model: cluster #V re-solved; moved 3 node(s): #Y #Z #a; unmet: #a.transform2d.x wanted 900 got 619.999999990091
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (7 ops, System) -> v15
+DEBUG src/document_bridge/mod.rs:568 applied "set slider" (1 ops, Human) -> v16
+DEBUG src/document_bridge/mod.rs:573 "set slider" by Human: cluster #V re-solved; moved 3 node(s): #Y #Z #a
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (2 ops, Model) -> v17
+DEBUG src/document_bridge/mod.rs:568 applied "move rect" (3 ops, Human) -> v18
+DEBUG src/document_bridge/mod.rs:573 "move rect" by Human: cluster #V re-solved; moved 3 node(s): #X #Y #Z
+DEBUG src/document_bridge/mod.rs:568 applied "move ellipse" (2 ops, Human) -> v19
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move ellipse" (2 ops, System) -> v20
+DEBUG src/document_bridge/mod.rs:568 applied "link" (4 ops, Human) -> v21
+DEBUG src/document_bridge/mod.rs:568 applied "undo: link" (4 ops, System) -> v22
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (4 ops, Model) -> v23
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (5 ops, Model) -> v24
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (5 ops, System) -> v25
+DEBUG src/document_bridge/mod.rs:509 loaded document v25 (293 live nodes)
 (no page errors)
 ```
 
@@ -1263,9 +1190,9 @@ undefined
 ["#V"]
 ["#a"]
 ["#V"]
-["#15"]
+["#1N"]
 []
-["#o","#15","#16"]
+["#o","#1N","#1O"]
 {"x":501,"y":430,"w":80,"h":80,"deg":0}
 true
 true
@@ -1274,10 +1201,10 @@ tab Controls
 undefined
 ["closed=\"true\"",3,"smooth point"]
 "closed=\"false\""
-["#3x"]
-"<point id=\"#41\" x=\"130\" y=\"220\""
+["#5i"]
+"<point id=\"#5m\" x=\"130\" y=\"220\""
 "pen-add"
-[4,"<point id=\"#42\" x=\"86.9\" y=\"-22.4\" ix=\"-47.2\" iy=\"7.5\" ox=\"47.6\" oy=\"-7.5\"/>"]
+[4,"<point id=\"#5n\" x=\"86.9\" y=\"-22.4\" ix=\"-47.2\" iy=\"7.5\" ox=\"47.6\" oy=\"-7.5\"/>"]
 3
 "bend"
 " ox=\"0.0\" oy=\"-63.4\""
@@ -1305,9 +1232,9 @@ tab Optics
 undefined
 undefined
 [190.6,71.5]
-["power=\"10 mW\"","signal=\"7.94328234724 mW\"",["<connection a=\"laser.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>","<connection a=\"heater.out\" b=\"thermal link.a\" kind=\"heat_flow\"/>","<connection a=\"thermal link.b\" b=\"ambient.p\" kind=\"heat_flow\"/>","<connection a=\"source.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>"]]
+["power=\"10 mW\"","signal=\"7.94328 mW\"",["<connection a=\"laser.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>","<connection a=\"heater.out\" b=\"thermal link.a\" kind=\"heat_flow\"/>","<connection a=\"thermal link.b\" b=\"ambient.p\" kind=\"heat_flow\"/>","<connection a=\"source.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>"]]
 [75.9,28.5]
-["power=\"15.7894737167 mW\"","signal=\"4.99307 mW\"",["<connection a=\"laser.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>","<connection a=\"heater.out\" b=\"thermal link.a\" kind=\"heat_flow\"/>","<connection a=\"thermal link.b\" b=\"ambient.p\" kind=\"heat_flow\"/>","<connection a=\"source.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>"]]
+["power=\"15.7895 mW\"","signal=\"4.99307 mW\"",["<connection a=\"laser.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>","<connection a=\"heater.out\" b=\"thermal link.a\" kind=\"heat_flow\"/>","<connection a=\"thermal link.b\" b=\"ambient.p\" kind=\"heat_flow\"/>","<connection a=\"source.out\" b=\"fiber.in\" kind=\"optical_power\"/>","<connection a=\"fiber.out\" b=\"meter.in\" kind=\"optical_power\"/>"]]
 "<edit-failed applied=\"none\" version=\"41\">\n  <error op=\"2\" verb=\"link $c connects $p\" kind=\"bad_connection\">$c: cannot connect rf_voltage ($p) to optical_power (#…); a connection joins ports of one kind</error>\n</edit-failed>"
 tab Thermal
 undefined
@@ -1317,22 +1244,22 @@ tab Controls
 undefined
 clicked .toolbar button[aria-label="Rectangle"]
 "Rectangle (R)"
-["<rect id=\"#43\" name=\"rectangle\" x=\"500\" y=\"100\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"140\" h=\"80\"","Move (V)"]
-"<ellipse id=\"#44\" name=\"ellipse\" x=\"740\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"40\" ry=\"40\""
-"<ellipse id=\"#44\" name=\"ellipse\" x=\"770\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"70\" ry=\"40\""
+["<rect id=\"#5o\" name=\"rectangle\" x=\"500\" y=\"100\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"140\" h=\"80\"","Move (V)"]
+"<ellipse id=\"#5p\" name=\"ellipse\" x=\"740\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"40\" ry=\"40\""
+"<ellipse id=\"#5p\" name=\"ellipse\" x=\"770\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"70\" ry=\"40\""
 4
-"<ellipse id=\"#44\" name=\"ellipse\" x=\"770\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"70\" ry=\"40\""
+"<ellipse id=\"#5p\" name=\"ellipse\" x=\"770\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"70\" ry=\"40\""
 tab Main
-{"cuts":["its h is bound to #11.port.signal * 300; the path keeps the current value"],"ok":false}
-["its h is bound to #11.port.signal * 300; the path keeps the current value"]
+{"cuts":["its h is bound to #1J.port.signal * 300; the path keeps the current value"],"ok":false}
+["its h is bound to #1J.port.signal * 300; the path keeps the current value"]
 clicked Cancel
 null
 tab Controls
-"<rect id=\"#43\" name=\"rectangle\" x=\"500\" y=\"100\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"140\" h=\"80\" tl=\"30\" tr=\"30\" br=\"30\" bl=\"30\""
+"<rect id=\"#5o\" name=\"rectangle\" x=\"500\" y=\"100\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"140\" h=\"80\" tl=\"30\" tr=\"30\" br=\"30\" bl=\"30\""
 clicked Add effect
 clicked [data-effect-type="shadow"]
 " shadow.color=\"#00000040\" dx=\"0\" dy=\"4\" blur=\"4\""
-"<ellipse id=\"#44\" name=\"ellipse\" x=\"770\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"70\" ry=\"40\" start=\"0\" sweep=\"1.5707963267948966\" inner=\"0\""
+"<ellipse id=\"#5p\" name=\"ellipse\" x=\"770\" y=\"140\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"70\" ry=\"40\" arc.start=\"0\" sweep=\"1.5708\" inner=\"0\""
 tab Optics
 undefined
 undefined
@@ -1345,6 +1272,7 @@ undefined
 [3,6,[2,2,2]]
 [1,6,[2]]
 tab Optics
+["#2F","#2U"]
 undefined
 true
 " x=\"80\" y=\"140\""
@@ -1364,29 +1292,29 @@ tab Main
 [false,true]
 tab Controls
 undefined
-"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"741\" height=\"527\" viewBox=\"99 98 741 527\" data-iron=\"1\">\n  <defs>\n    <filter id=\"shadow-1\" filterUnits=\"userSpaceOnUse\" x=\"494\" y=\"98\" width=\"152\" height=\"92\" color-interpolation-filters=\"sRGB\">\n      <feDropShadow dx=\"0\" dy=\"4\" stdDeviation=\"2\" flood-color=\"#000000\" flood-opacity=\"0.25\"/>\n    </filter>\n  </defs>\n  <g id=\"level\" data-iron-type=\"slider\" data-iron-name=\"level\" transform=\"translate(100 600)\">\n    <rect y=\"9\" width=\"300\" height=\"6\" rx=\"3\" fill=\"#bfc2cc\"/>\n    <rect y=\"9\" width=\"120\" height=\"6\" rx=\"3\" fill=\"#3380e6\"/>\n    <circle cx=\"120\" cy=\"12\" r=\"12\" fill=\"#ffffff\" stroke=\"#4d4d59\" stroke-width=\"1.5\"/>\n  </g>\n  <path id=\"path\" data-iron-type=\"path\" data-iron-name=\"path\" transform=\"translate(200 200)\" d=\"M0 0 C0 0 160 -60 220 0 C280 60 130 220 130 220\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>\n  <g filter=\"url(#shadow-1)\">\n    <rect id=\"rectangle\" data-iron-type=\"rect\" data-iron-name=\"rectangle\" transform=\"translate(500 100)\" width=\"140\" height=\"80\" rx=\"30\" fill=\"#d9d9d9\" data-iron-shadow=\"#000000 0.25 0 4 4\"/>\n  </g>\n  <path id=\"ellipse\" data-iron-type=\"ellipse\" data-iron-name=\"ellipse\" transform=\"translate(770 140)\" d=\"M0 0 L70 0 C70 22.0914 38.6599 40 0 40 Z\" data-iron-rx=\"70\" data-iron-ry=\"40\" data-iron-arc=\"0 1.5707963267948966 0\" fill=\"#d9d9d9\"/>\n</svg>\n"
-["slider level is exported as a picture of itself; it imports as shapes"]
+"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"740\" height=\"523\" viewBox=\"100 98 740 523\" data-iron=\"1\">\n  <defs>\n    <filter id=\"shadow-1\" filterUnits=\"userSpaceOnUse\" x=\"494\" y=\"98\" width=\"152\" height=\"92\" color-interpolation-filters=\"sRGB\">\n      <feDropShadow dx=\"0\" dy=\"4\" stdDeviation=\"2\" flood-color=\"#000000\" flood-opacity=\"0.25\"/>\n    </filter>\n  </defs>\n  <g id=\"level\" data-iron-type=\"slider\" data-iron-name=\"level\" transform=\"translate(100 600)\">\n    <rect y=\"9.5\" width=\"300\" height=\"5\" rx=\"2.5\" fill=\"#d5d2cc\"/>\n    <rect y=\"9.5\" width=\"120\" height=\"5\" rx=\"2.5\" fill=\"#2a78d6\"/>\n    <rect x=\"112\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\" fill=\"#ffffff\" stroke=\"#d5d2cc\" stroke-width=\"0.75\"/>\n  </g>\n  <path id=\"path\" data-iron-type=\"path\" data-iron-name=\"path\" transform=\"translate(200 200)\" d=\"M0 0 C0 0 160 -60 220 0 C280 60 130 220 130 220\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>\n  <g filter=\"url(#shadow-1)\">\n    <rect id=\"rectangle\" data-iron-type=\"rect\" data-iron-name=\"rectangle\" transform=\"translate(500 100)\" width=\"140\" height=\"80\" rx=\"30\" fill=\"#d9d9d9\" data-iron-shadow=\"#000000 0.25 0 4 4\"/>\n  </g>\n  <path id=\"ellipse\" data-iron-type=\"ellipse\" data-iron-name=\"ellipse\" transform=\"translate(770 140)\" d=\"M0 0 L70 0 C70 22.0914 38.6599 40 0 40 Z\" data-iron-rx=\"70\" data-iron-ry=\"40\" data-iron-arc=\"0 1.5707963267948966 0\" fill=\"#d9d9d9\"/>\n</svg>\n"
+["a bound value is exported at its current value (×3)","slider level is exported as a picture of itself; it imports as shapes"]
 4
 {"anchors":2,"cuts":["filters are not imported"],"definitions":0,"nodes":4,"ok":true,"references":0}
 [8,4]
-["<rect id=\"#4Q\" x=\"10\" y=\"10\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"100\" h=\"60\" tl=\"8\" tr=\"8\" br=\"8\" bl=\"8\"","<ellipse id=\"#4R\" x=\"150\" y=\"40\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"30\" ry=\"30\"","<path id=\"#4S\" x=\"0\" y=\"0\" rot=\"0\" sx=\"1\" sy=\"1\" fill_rule=\"nonzero\" d=\"1 contour, 2 anchors\"","<rect id=\"#4T\" x=\"140\" y=\"80\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"40\" h=\"40\""]
+["<rect id=\"#6B\" x=\"10\" y=\"10\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"100\" h=\"60\" tl=\"8\" tr=\"8\" br=\"8\" bl=\"8\"","<ellipse id=\"#6C\" x=\"150\" y=\"40\" rot=\"0\" sx=\"1\" sy=\"1\" rx=\"30\" ry=\"30\"","<path id=\"#6D\" x=\"0\" y=\"0\" rot=\"0\" sx=\"1\" sy=\"1\" fill_rule=\"nonzero\" d=\"1 contour, 2 anchors\" bounds=\"10 100 190 100\" ends=\"10,100 190,100\" stroke.color=\"#000000ff\" width=\"2\" join=\"miter\" cap=\"butt\" miter=\"4\" dash=\"\" dash_offset=\"0\" path_length=\"0\"/>","<rect id=\"#6E\" x=\"140\" y=\"80\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"40\" h=\"40\""]
 " d=\"1 contour, 2 anchors\""
 [true,4]
 4
 undefined
 8
 4
-{"ok":true,"version":74,"aliases":{},"summary":"<applied version=\"74\">\n  <imported roots=\"#4Y #4Z #4a #4b\"/>\n  <cut>filters are not imported</cut>\n</applied>"}
+{"ok":true,"version":74,"aliases":{},"summary":"<applied version=\"74\">\n  <imported roots=\"#6J #6K #6L #6M\"/>\n  <cut>filters are not imported</cut>\n</applied>"}
 8
 4
 tab Components
 undefined
 ["fiber detached","meter detached","source linked","fiber linked","meter linked","spare laser linked","short fiber linked","long fiber linked"]
 undefined
-["#…/3V","7.94328234724 mW"]
+["#…/4x","7.94328 mW"]
 {"derivedNodesSaved":0,"connectionsToPorts":4}
 [0,5]
-["#…/3V","15.8865646945 mW"]
+["#…/4x","15.8866 mW"]
 ["Instance of source laser",["power"]]
 clicked button[aria-label="Detach instance"]
 ["fiber detached","meter detached","source linked","fiber linked","meter linked","spare laser detached","short fiber linked","long fiber linked"]
@@ -1394,7 +1322,7 @@ clicked button[aria-label="Detach instance"]
 undefined
 [true,"-0.64","20 mW"]
 [true,["<override leaf=\"transform2d.x\" value=\"620\"/>","<override leaf=\"fill.color\" value=\"#3366ccff\"/>"]]
-[" x=\"620\""," fill.color=\"#3366ccff\""]
+[" x=\"620\""," color=\"#3366ccff\""]
 [" x=\"600\"",0]
 undefined
 [[545,175],[545,175]]
@@ -1403,7 +1331,7 @@ undefined
 [[545,175],[545,175]]
 clicked button[title^="Make a component"]
 [["power value in","out optical_power out"],"#….slider.value * 0.001 W",["fiber detached","meter detached","meter linked","spare laser linked","short fiber linked","long fiber linked"]]
-["#…/3V","15.8865646945 mW"]
+["#…/4x","15.8866 mW"]
 undefined
 [2,[[240,175],[545,175]]]
 [2,[[240,175],[665,435]]]
@@ -1413,9 +1341,9 @@ undefined
 undefined
 [[545,175],[240,475],["meter 10 mW","short fiber 0 W"]]
 [[340,475],[340,475]]
-[[545,175],[545,175],["meter 15.8865646945 mW","short fiber 0 W"]]
-[[240,475],["meter 15.8865646945 mW","short fiber 10 mW"]]
-["meter 15.8865646945 mW","short fiber 0 W"]
+[[545,175],[545,175],["meter 15.8866 mW","short fiber 0 W"]]
+[[240,475],["meter 15.8866 mW","short fiber 10 mW"]]
+["meter 15.8866 mW","short fiber 0 W"]
 clicked button[title^="Make a component"]
 "component"
 clicked button[title="Shape tools"]
@@ -1429,134 +1357,134 @@ clicked .link-popover button.primary
 assertion passed
 [[545,175],[683,320],["meter 0 W","short fiber 0 W"]]
 [[465,300],[545,175]]
-[[600,300],[600,300],["meter 15.8865646945 mW","short fiber 0 W"]]
+[[600,300],[600,300],["meter 15.8866 mW","short fiber 0 W"]]
 tab Library
 ["slider level 18","laser power 18 mW"]
 tab Controls
 "controls"
 ["Render inspector watching controls","Chunks","1 1 in view","Nodes","8"]
-DEBUG src/document_bridge/mod.rs:500 applied "open demo scene" (282 ops, System) -> v1
-DEBUG src/document_bridge/mod.rs:500 applied "resize rect" (2 ops, Human) -> v2
-DEBUG src/document_bridge/mod.rs:500 applied "rotate rect" (3 ops, Human) -> v3
-DEBUG src/document_bridge/mod.rs:500 applied "undo: rotate rect" (3 ops, System) -> v4
-DEBUG src/document_bridge/mod.rs:500 applied "undo: resize rect" (2 ops, System) -> v5
-DEBUG src/document_bridge/mod.rs:500 applied "nudge rect" (1 ops, Human) -> v6
-DEBUG src/document_bridge/mod.rs:500 applied "nudge rect" (1 ops, Human) -> v7
-DEBUG src/document_bridge/mod.rs:500 applied "delete group" (1 ops, Human) -> v8
-DEBUG src/document_bridge/mod.rs:500 applied "undo: delete group" (16 ops, System) -> v9
-DEBUG src/document_bridge/mod.rs:500 applied "draw path" (3 ops, Human) -> v10
-DEBUG src/document_bridge/mod.rs:500 applied "add point" (1 ops, Human) -> v11
-DEBUG src/document_bridge/mod.rs:500 applied "add point" (1 ops, Human) -> v12
-DEBUG src/document_bridge/mod.rs:500 applied "close path" (1 ops, Human) -> v13
-DEBUG src/document_bridge/mod.rs:500 applied "undo: close path" (1 ops, System) -> v14
-DEBUG src/document_bridge/mod.rs:500 applied "move point" (2 ops, Human) -> v15
-DEBUG src/document_bridge/mod.rs:500 applied "add point" (5 ops, Human) -> v16
-DEBUG src/document_bridge/mod.rs:500 applied "undo: add point" (5 ops, System) -> v17
-DEBUG src/document_bridge/mod.rs:500 applied "bend segment" (4 ops, Human) -> v18
-DEBUG src/document_bridge/mod.rs:500 applied "undo: bend segment" (4 ops, System) -> v19
-DEBUG src/document_bridge/mod.rs:500 applied "delete point" (1 ops, Human) -> v20
-DEBUG src/document_bridge/mod.rs:500 applied "undo: delete point" (1 ops, System) -> v21
-DEBUG src/document_bridge/mod.rs:500 applied "delete point" (1 ops, Human) -> v22
-DEBUG src/document_bridge/mod.rs:500 applied "undo: delete point" (1 ops, System) -> v23
-DEBUG src/document_bridge/mod.rs:500 applied "move points" (4 ops, Human) -> v24
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move points" (4 ops, System) -> v25
-DEBUG src/document_bridge/mod.rs:500 applied "move edge" (4 ops, Human) -> v26
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move edge" (4 ops, System) -> v27
-DEBUG src/document_bridge/mod.rs:500 applied "delete point" (1 ops, Human) -> v28
-DEBUG src/document_bridge/mod.rs:500 applied "undo: delete point" (1 ops, System) -> v29
-DEBUG src/document_bridge/mod.rs:500 applied "make corner" (4 ops, Human) -> v30
-DEBUG src/document_bridge/mod.rs:500 applied "move handle" (4 ops, Human) -> v31
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move handle" (4 ops, System) -> v32
-DEBUG src/document_bridge/mod.rs:500 applied "undo: make corner" (4 ops, System) -> v33
-DEBUG src/document_bridge/mod.rs:500 applied "move handle" (1 ops, Human) -> v34
-DEBUG src/document_bridge/mod.rs:500 applied "move handle" (1 ops, Human) -> v35
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move handle" (1 ops, System) -> v36
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move handle" (1 ops, System) -> v37
-DEBUG src/document_bridge/mod.rs:500 applied "set size.w" (1 ops, Human) -> v38
-DEBUG src/document_bridge/mod.rs:500 applied "set transform2d.x" (1 ops, Human) -> v39
-DEBUG src/document_bridge/mod.rs:500 applied "set slider" (1 ops, Human) -> v40
-DEBUG src/document_bridge/mod.rs:500 applied "resize rect" (1 ops, Human) -> v41
-DEBUG src/document_bridge/mod.rs:500 applied "set slider" (1 ops, Human) -> v42
-DEBUG src/document_bridge/mod.rs:500 applied "draw rectangle" (1 ops, Human) -> v43
-DEBUG src/document_bridge/mod.rs:500 applied "draw ellipse" (1 ops, Human) -> v44
-DEBUG src/document_bridge/mod.rs:500 applied "resize ellipse" (2 ops, Human) -> v45
-DEBUG src/document_bridge/mod.rs:500 applied "convert ellipse to path" (7 ops, Human) -> v46
-DEBUG src/document_bridge/mod.rs:500 applied "undo: convert ellipse to path" (7 ops, System) -> v47
-DEBUG src/document_bridge/mod.rs:500 applied "round corners" (1 ops, Human) -> v48
-DEBUG src/document_bridge/mod.rs:500 applied "add shadow" (1 ops, Human) -> v49
-DEBUG src/document_bridge/mod.rs:500 applied "edit arc" (1 ops, Human) -> v50
-DEBUG src/document_bridge/mod.rs:500 applied "duplicate 2 nodes" (7 ops, Human) -> v51
-DEBUG src/document_bridge/mod.rs:500 applied "paste 2 nodes" (7 ops, Human) -> v52
-DEBUG src/document_bridge/mod.rs:500 applied "cut 2 nodes" (2 ops, Human) -> v53
-DEBUG src/document_bridge/mod.rs:500 applied "paste 2 nodes" (4 ops, Human) -> v54
-DEBUG src/document_bridge/mod.rs:500 applied "undo: paste 2 nodes" (4 ops, System) -> v55
-DEBUG src/document_bridge/mod.rs:500 applied "undo: cut 2 nodes" (2 ops, System) -> v56
-DEBUG src/document_bridge/mod.rs:500 applied "undo: paste 2 nodes" (7 ops, System) -> v57
-DEBUG src/document_bridge/mod.rs:500 applied "undo: duplicate 2 nodes" (7 ops, System) -> v58
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (1 ops, Model) -> v59
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (1 ops, Model) -> v60
-DEBUG src/document_bridge/mod.rs:500 applied "move rect" (2 ops, Human) -> v61
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move rect" (2 ops, System) -> v62
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (1 ops, System) -> v63
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (1 ops, System) -> v64
-DEBUG src/document_bridge/mod.rs:500 applied "duplicate rect" (5 ops, Human) -> v65
-DEBUG src/document_bridge/mod.rs:500 applied "duplicate rect" (2 ops, Human) -> v66
-DEBUG src/document_bridge/mod.rs:500 applied "undo: duplicate rect" (7 ops, System) -> v67
-DEBUG src/document_bridge/mod.rs:500 applied "move mesh" (1 ops, Human) -> v68
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move mesh" (1 ops, System) -> v69
-DEBUG src/document_bridge/mod.rs:500 applied "import SVG" (4 ops, Human) -> v70
-DEBUG src/document_bridge/mod.rs:500 applied "undo: import SVG" (4 ops, System) -> v71
-DEBUG src/document_bridge/mod.rs:500 applied "import SVG" (4 ops, Human) -> v72
-DEBUG src/document_bridge/mod.rs:500 applied "undo: import SVG" (4 ops, System) -> v73
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (4 ops, Model) -> v74
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (4 ops, System) -> v75
-DEBUG src/document_bridge/mod.rs:500 applied "set slider" (1 ops, Human) -> v76
-DEBUG src/document_bridge/mod.rs:500 applied "detach instance" (6 ops, Human) -> v77
-DEBUG src/document_bridge/mod.rs:500 applied "undo: detach instance" (6 ops, System) -> v78
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (1 ops, Model) -> v79
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (1 ops, System) -> v80
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (2 ops, Model) -> v81
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (2 ops, System) -> v82
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (2 ops, Model) -> v83
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (1 ops, Model) -> v84
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (1 ops, System) -> v85
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (2 ops, System) -> v86
-DEBUG src/document_bridge/mod.rs:500 applied "make component component" (24 ops, Human) -> v87
-DEBUG src/document_bridge/mod.rs:500 applied "model edit" (2 ops, Model) -> v88
-DEBUG src/document_bridge/mod.rs:500 applied "undo: model edit" (2 ops, System) -> v89
-DEBUG src/document_bridge/mod.rs:500 applied "undo: make component component" (24 ops, System) -> v90
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect in" (3 ops, Human) -> v91
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect in" (2 ops, Human) -> v92
-DEBUG src/document_bridge/mod.rs:500 applied "connect in to out" (2 ops, Human) -> v93
-DEBUG src/document_bridge/mod.rs:500 applied "connect in to out" (3 ops, Human) -> v94
-DEBUG src/document_bridge/mod.rs:500 applied "move use" (2 ops, Human) -> v95
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move use" (4 ops, System) -> v96
-DEBUG src/document_bridge/mod.rs:500 applied "undo: connect in to out" (10 ops, System) -> v97
-DEBUG src/document_bridge/mod.rs:500 applied "connect in to out" (3 ops, Human) -> v98
-DEBUG src/document_bridge/mod.rs:500 applied "undo: connect in to out" (3 ops, System) -> v99
-DEBUG src/document_bridge/mod.rs:500 applied "draw ellipse" (1 ops, Human) -> v100
-DEBUG src/document_bridge/mod.rs:500 applied "draw rectangle" (1 ops, Human) -> v101
-DEBUG src/document_bridge/mod.rs:500 applied "make component component" (9 ops, Human) -> v102
-DEBUG src/document_bridge/mod.rs:500 applied "add port" (2 ops, Human) -> v103
-DEBUG src/document_bridge/mod.rs:500 applied "place control pivot" (4 ops, Human) -> v104
-DEBUG src/document_bridge/mod.rs:500 applied "bind transform2d.rot" (1 ops, Human) -> v105
-DEBUG src/document_bridge/mod.rs:500 applied "duplicate use" (3 ops, Human) -> v106
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect in" (3 ops, Human) -> v107
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect in" (2 ops, Human) -> v108
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect in" (2 ops, Human) -> v109
-DEBUG src/document_bridge/mod.rs:500 applied "undo: disconnect in" (7 ops, System) -> v110
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect out" (3 ops, Human) -> v111
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect out" (2 ops, Human) -> v112
-DEBUG src/document_bridge/mod.rs:500 applied "disconnect out" (2 ops, Human) -> v113
-DEBUG src/document_bridge/mod.rs:500 applied "undo: disconnect out" (7 ops, System) -> v114
-DEBUG src/document_bridge/mod.rs:500 applied "move use" (2 ops, Human) -> v115
-DEBUG src/document_bridge/mod.rs:500 applied "undo: move use" (2 ops, System) -> v116
-DEBUG src/document_bridge/mod.rs:500 applied "add slider" (8 ops, Human) -> v117
-DEBUG src/document_bridge/mod.rs:500 applied "add slider" (3 ops, Human) -> v118
-DEBUG src/document_bridge/mod.rs:500 applied "add laser" (10 ops, Human) -> v119
-DEBUG src/document_bridge/mod.rs:500 applied "add laser" (3 ops, Human) -> v120
-DEBUG src/document_bridge/mod.rs:500 applied "connect value to power" (3 ops, Human) -> v121
-DEBUG src/document_bridge/mod.rs:500 applied "set slider" (1 ops, Human) -> v122
+DEBUG src/document_bridge/mod.rs:568 applied "open demo scene" (302 ops, System) -> v1
+DEBUG src/document_bridge/mod.rs:568 applied "resize rect" (2 ops, Human) -> v2
+DEBUG src/document_bridge/mod.rs:568 applied "rotate rect" (3 ops, Human) -> v3
+DEBUG src/document_bridge/mod.rs:568 applied "undo: rotate rect" (3 ops, System) -> v4
+DEBUG src/document_bridge/mod.rs:568 applied "undo: resize rect" (2 ops, System) -> v5
+DEBUG src/document_bridge/mod.rs:568 applied "nudge rect" (1 ops, Human) -> v6
+DEBUG src/document_bridge/mod.rs:568 applied "nudge rect" (1 ops, Human) -> v7
+DEBUG src/document_bridge/mod.rs:568 applied "delete group" (1 ops, Human) -> v8
+DEBUG src/document_bridge/mod.rs:568 applied "undo: delete group" (16 ops, System) -> v9
+DEBUG src/document_bridge/mod.rs:568 applied "draw path" (3 ops, Human) -> v10
+DEBUG src/document_bridge/mod.rs:568 applied "add point" (1 ops, Human) -> v11
+DEBUG src/document_bridge/mod.rs:568 applied "add point" (1 ops, Human) -> v12
+DEBUG src/document_bridge/mod.rs:568 applied "close path" (1 ops, Human) -> v13
+DEBUG src/document_bridge/mod.rs:568 applied "undo: close path" (1 ops, System) -> v14
+DEBUG src/document_bridge/mod.rs:568 applied "move point" (2 ops, Human) -> v15
+DEBUG src/document_bridge/mod.rs:568 applied "add point" (5 ops, Human) -> v16
+DEBUG src/document_bridge/mod.rs:568 applied "undo: add point" (5 ops, System) -> v17
+DEBUG src/document_bridge/mod.rs:568 applied "bend segment" (4 ops, Human) -> v18
+DEBUG src/document_bridge/mod.rs:568 applied "undo: bend segment" (4 ops, System) -> v19
+DEBUG src/document_bridge/mod.rs:568 applied "delete point" (1 ops, Human) -> v20
+DEBUG src/document_bridge/mod.rs:568 applied "undo: delete point" (1 ops, System) -> v21
+DEBUG src/document_bridge/mod.rs:568 applied "delete point" (1 ops, Human) -> v22
+DEBUG src/document_bridge/mod.rs:568 applied "undo: delete point" (1 ops, System) -> v23
+DEBUG src/document_bridge/mod.rs:568 applied "move points" (4 ops, Human) -> v24
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move points" (4 ops, System) -> v25
+DEBUG src/document_bridge/mod.rs:568 applied "move edge" (4 ops, Human) -> v26
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move edge" (4 ops, System) -> v27
+DEBUG src/document_bridge/mod.rs:568 applied "delete point" (1 ops, Human) -> v28
+DEBUG src/document_bridge/mod.rs:568 applied "undo: delete point" (1 ops, System) -> v29
+DEBUG src/document_bridge/mod.rs:568 applied "make corner" (4 ops, Human) -> v30
+DEBUG src/document_bridge/mod.rs:568 applied "move handle" (4 ops, Human) -> v31
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move handle" (4 ops, System) -> v32
+DEBUG src/document_bridge/mod.rs:568 applied "undo: make corner" (4 ops, System) -> v33
+DEBUG src/document_bridge/mod.rs:568 applied "move handle" (1 ops, Human) -> v34
+DEBUG src/document_bridge/mod.rs:568 applied "move handle" (1 ops, Human) -> v35
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move handle" (1 ops, System) -> v36
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move handle" (1 ops, System) -> v37
+DEBUG src/document_bridge/mod.rs:568 applied "set size.w" (1 ops, Human) -> v38
+DEBUG src/document_bridge/mod.rs:568 applied "set transform2d.x" (1 ops, Human) -> v39
+DEBUG src/document_bridge/mod.rs:568 applied "set slider" (1 ops, Human) -> v40
+DEBUG src/document_bridge/mod.rs:568 applied "resize rect" (1 ops, Human) -> v41
+DEBUG src/document_bridge/mod.rs:568 applied "set slider" (1 ops, Human) -> v42
+DEBUG src/document_bridge/mod.rs:568 applied "draw rectangle" (1 ops, Human) -> v43
+DEBUG src/document_bridge/mod.rs:568 applied "draw ellipse" (1 ops, Human) -> v44
+DEBUG src/document_bridge/mod.rs:568 applied "resize ellipse" (2 ops, Human) -> v45
+DEBUG src/document_bridge/mod.rs:568 applied "convert ellipse to path" (7 ops, Human) -> v46
+DEBUG src/document_bridge/mod.rs:568 applied "undo: convert ellipse to path" (7 ops, System) -> v47
+DEBUG src/document_bridge/mod.rs:568 applied "round corners" (1 ops, Human) -> v48
+DEBUG src/document_bridge/mod.rs:568 applied "add shadow" (1 ops, Human) -> v49
+DEBUG src/document_bridge/mod.rs:568 applied "edit arc" (1 ops, Human) -> v50
+DEBUG src/document_bridge/mod.rs:568 applied "duplicate 2 nodes" (7 ops, Human) -> v51
+DEBUG src/document_bridge/mod.rs:568 applied "paste 2 nodes" (7 ops, Human) -> v52
+DEBUG src/document_bridge/mod.rs:568 applied "cut 2 nodes" (2 ops, Human) -> v53
+DEBUG src/document_bridge/mod.rs:568 applied "paste 2 nodes" (4 ops, Human) -> v54
+DEBUG src/document_bridge/mod.rs:568 applied "undo: paste 2 nodes" (4 ops, System) -> v55
+DEBUG src/document_bridge/mod.rs:568 applied "undo: cut 2 nodes" (2 ops, System) -> v56
+DEBUG src/document_bridge/mod.rs:568 applied "undo: paste 2 nodes" (7 ops, System) -> v57
+DEBUG src/document_bridge/mod.rs:568 applied "undo: duplicate 2 nodes" (7 ops, System) -> v58
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (1 ops, Model) -> v59
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (1 ops, Model) -> v60
+DEBUG src/document_bridge/mod.rs:568 applied "move rect" (2 ops, Human) -> v61
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move rect" (2 ops, System) -> v62
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (1 ops, System) -> v63
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (1 ops, System) -> v64
+DEBUG src/document_bridge/mod.rs:568 applied "duplicate rect" (5 ops, Human) -> v65
+DEBUG src/document_bridge/mod.rs:568 applied "duplicate rect" (2 ops, Human) -> v66
+DEBUG src/document_bridge/mod.rs:568 applied "undo: duplicate rect" (7 ops, System) -> v67
+DEBUG src/document_bridge/mod.rs:568 applied "move mesh" (1 ops, Human) -> v68
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move mesh" (1 ops, System) -> v69
+DEBUG src/document_bridge/mod.rs:568 applied "import SVG" (4 ops, Human) -> v70
+DEBUG src/document_bridge/mod.rs:568 applied "undo: import SVG" (4 ops, System) -> v71
+DEBUG src/document_bridge/mod.rs:568 applied "import SVG" (4 ops, Human) -> v72
+DEBUG src/document_bridge/mod.rs:568 applied "undo: import SVG" (4 ops, System) -> v73
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (4 ops, Model) -> v74
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (4 ops, System) -> v75
+DEBUG src/document_bridge/mod.rs:568 applied "set slider" (1 ops, Human) -> v76
+DEBUG src/document_bridge/mod.rs:568 applied "detach instance" (6 ops, Human) -> v77
+DEBUG src/document_bridge/mod.rs:568 applied "undo: detach instance" (6 ops, System) -> v78
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (1 ops, Model) -> v79
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (1 ops, System) -> v80
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (2 ops, Model) -> v81
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (2 ops, System) -> v82
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (2 ops, Model) -> v83
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (1 ops, Model) -> v84
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (1 ops, System) -> v85
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (2 ops, System) -> v86
+DEBUG src/document_bridge/mod.rs:568 applied "make component component" (24 ops, Human) -> v87
+DEBUG src/document_bridge/mod.rs:568 applied "model edit" (2 ops, Model) -> v88
+DEBUG src/document_bridge/mod.rs:568 applied "undo: model edit" (2 ops, System) -> v89
+DEBUG src/document_bridge/mod.rs:568 applied "undo: make component component" (24 ops, System) -> v90
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect in" (3 ops, Human) -> v91
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect in" (2 ops, Human) -> v92
+DEBUG src/document_bridge/mod.rs:568 applied "connect in to out" (2 ops, Human) -> v93
+DEBUG src/document_bridge/mod.rs:568 applied "connect in to out" (3 ops, Human) -> v94
+DEBUG src/document_bridge/mod.rs:568 applied "move use" (2 ops, Human) -> v95
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move use" (4 ops, System) -> v96
+DEBUG src/document_bridge/mod.rs:568 applied "undo: connect in to out" (10 ops, System) -> v97
+DEBUG src/document_bridge/mod.rs:568 applied "connect in to out" (3 ops, Human) -> v98
+DEBUG src/document_bridge/mod.rs:568 applied "undo: connect in to out" (3 ops, System) -> v99
+DEBUG src/document_bridge/mod.rs:568 applied "draw ellipse" (1 ops, Human) -> v100
+DEBUG src/document_bridge/mod.rs:568 applied "draw rectangle" (1 ops, Human) -> v101
+DEBUG src/document_bridge/mod.rs:568 applied "make component component" (9 ops, Human) -> v102
+DEBUG src/document_bridge/mod.rs:568 applied "add port" (2 ops, Human) -> v103
+DEBUG src/document_bridge/mod.rs:568 applied "place control pivot" (4 ops, Human) -> v104
+DEBUG src/document_bridge/mod.rs:568 applied "bind transform2d.rot" (1 ops, Human) -> v105
+DEBUG src/document_bridge/mod.rs:568 applied "duplicate use" (3 ops, Human) -> v106
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect in" (3 ops, Human) -> v107
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect in" (2 ops, Human) -> v108
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect in" (2 ops, Human) -> v109
+DEBUG src/document_bridge/mod.rs:568 applied "undo: disconnect in" (7 ops, System) -> v110
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect out" (3 ops, Human) -> v111
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect out" (2 ops, Human) -> v112
+DEBUG src/document_bridge/mod.rs:568 applied "disconnect out" (2 ops, Human) -> v113
+DEBUG src/document_bridge/mod.rs:568 applied "undo: disconnect out" (7 ops, System) -> v114
+DEBUG src/document_bridge/mod.rs:568 applied "move use" (2 ops, Human) -> v115
+DEBUG src/document_bridge/mod.rs:568 applied "undo: move use" (2 ops, System) -> v116
+DEBUG src/document_bridge/mod.rs:568 applied "add slider" (20 ops, Human) -> v117
+DEBUG src/document_bridge/mod.rs:568 applied "add slider" (3 ops, Human) -> v118
+DEBUG src/document_bridge/mod.rs:568 applied "add laser" (12 ops, Human) -> v119
+DEBUG src/document_bridge/mod.rs:568 applied "add laser" (3 ops, Human) -> v120
+DEBUG src/document_bridge/mod.rs:568 applied "connect value to power" (3 ops, Human) -> v121
+DEBUG src/document_bridge/mod.rs:568 applied "set slider" (1 ops, Human) -> v122
 (no page errors)
 ```
 

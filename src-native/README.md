@@ -18,6 +18,14 @@ The unsigned local app is
 run `bun run native:ui`). The build uses the repository's dev-opt profile; do not
 use its timings as an optimized production performance claim.
 
+`bun run native:dmg` builds the optimised app and a drag-to-Applications installer
+with the `native-release` profile (opt-level 3, fat LTO, one codegen unit,
+`panic = "abort"`, stripped):
+`target/aarch64-apple-darwin/native-release/bundle/dmg/Iron Native_0.0.1_aarch64.dmg`
+(the `.app` is beside it in `bundle/macos/`). It is unsigned, so the first launch
+needs right-click > Open. It runs the default frame mode (adaptive pacing, below).
+Fat LTO relinks the whole graph on every build, so iterate with `dev-opt`.
+
 Automated workspace checks (run sequentially, with other builds/tests stopped):
 
 ```sh

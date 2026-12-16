@@ -25,6 +25,8 @@ const VIEW_3D: UVec2 = UVec2::new(800, 600);
 /// Frames a free-running 3D view may keep re-rendering before it is read
 /// anyway: its version never holds still.
 const LIVE_FRAMES: u32 = 30;
+/// Frames a 2D picture waits for a layout glide to land before it is read anyway.
+const GLIDE_FRAMES: u32 = 120;
 
 #[derive(Resource, Default)]
 pub struct Captures {
@@ -54,7 +56,7 @@ impl Captures {
 
 #[derive(Component)]
 pub struct CaptureView {
-    ticket: u64,
+    pub(super) ticket: u64,
     pub(super) source: NodeId,
     /// A 3D picture's camera node; none: the derived default view.
     pub(super) camera: Option<NodeId>,
@@ -72,6 +74,8 @@ pub struct CaptureView {
     size: UVec2,
     stride: usize,
     reading: bool,
+    /// The page colour transparent pixels flatten onto (`render::page_colour`), sRGB bytes.
+    background: [u8; 3],
     /// The 3D textures it shows (`nest::EmbedViews` under its key), with
     /// their versions, as of last frame.
     textures: Vec<(AssetId<Image>, UVec2, u32)>,
@@ -156,7 +160,7 @@ pub fn start(world: &mut World, source: &str, region: Option<Vec<f64>>, density:
     captures.next += 1;
     let ticket = captures.next;
     captures.results.insert(ticket, Entry { value: serde_json::json!({"pending": true}), at: now, origin: origin.clone() });
-    world.spawn(CaptureView { ticket, source: id, camera, three, origin, crop, panel, frames: 0, still: 0, frame: Frame::ZERO, size: UVec2::ONE, stride: 0, reading: false, textures: Vec::new() });
+    world.spawn(CaptureView { ticket, source: id, camera, three, origin, crop, panel, frames: 0, still: 0, frame: Frame::ZERO, size: UVec2::ONE, stride: 0, reading: false, background: [255; 3], textures: Vec::new() });
     world.resource_mut::<crate::ActivityControl>().remaining_frames = 10;
     Ok(ticket)
 }
@@ -289,7 +293,7 @@ fn textures(views: &super::EmbedViews, images: &super::EmbedImages, key: &str) -
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn advance(
     mut commands: Commands, spatial: Res<SpatialScene>, origin: Res<DocumentOrigin>, store: Res<DocumentStore>, time: Res<Time>,
-    mut captures: ResMut<Captures>, mut active: ResMut<crate::ActivityControl>,
+    mut captures: ResMut<Captures>, mut active: ResMut<crate::ActivityControl>, clear: Res<ClearColor>,
     (embed_views, embed_images): (Res<super::EmbedViews>, Res<super::EmbedImages>),
     mut views: Query<(Entity, &mut CaptureView, Option<&ViewTarget2d>, Option<&mut PlaneLayer>, Option<&mut VectorView>)>,
 ) {
@@ -307,6 +311,7 @@ pub(crate) fn advance(
             continue;
         }
         if capture.reading { continue; }
+        capture.background = super::render::page_colour(&store.0, capture.source, clear.0).map(|c| (c.clamp(0., 1.) * 255. + 0.5) as u8)[..3].try_into().expect("rgb");
         let shown = textures(&embed_views, &embed_images, &capture.key());
         if capture.three {
             // Read straight from its camera's texture.
@@ -339,7 +344,11 @@ pub(crate) fn advance(
             if let Some(mut layer) = layer { *layer = frame.layer(capture.source); }
             if let Some(mut vview) = vview { vview.size = size; }
         }
-        if capture.frames == 1 || frame != capture.frame {
+        // A layout still easing (a stack making room for a model that just
+        // answered) is read where it lands, not on its way; a page that
+        // never stops relaying out (a clock resizing it) is read anyway.
+        let easing = store.0.gliding() && capture.frames < GLIDE_FRAMES;
+        if capture.frames == 1 || frame != capture.frame || easing {
             capture.frame = frame;
             capture.size = size;
             capture.still = 0;
@@ -357,7 +366,7 @@ fn captured(event: On<ReadbackComplete>, mut commands: Commands, views: Query<&C
     let Ok(view) = views.get(event.entity) else { return };
     if !captures.results.contains_key(&view.ticket) { return; }
     // Vello's 2D texture is premultiplied; a 3D camera's is straight.
-    let result = encode(&event.data, view.size, view.stride, !view.three)
+    let result = encode(&event.data, view.size, view.stride, !view.three, view.background)
         .map(|(data, pixels)| serde_json::json!({"ok": true, "node": view.source.to_string(), "frame": view.frame_json(), "pixels": pixels.json(),
             "image": {"name": format!("{} composition", view.source), "mediaType": "image/png", "data": data}}))
         .unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error}));
@@ -390,18 +399,23 @@ impl Pixels {
     }
 }
 
-fn encode(data: &[u8], size: UVec2, stride: usize, premultiplied: bool) -> Result<(String, Pixels), String> {
+/// The picture as a PNG, flattened onto `background` (the page colour,
+/// sRGB bytes): what a person sees behind the content in that theme.
+fn encode(data: &[u8], size: UVec2, stride: usize, premultiplied: bool, background: [u8; 3]) -> Result<(String, Pixels), String> {
     let width = size.x as usize * 4;
     if stride < width || data.len() < stride * size.y as usize { return Err("incomplete GPU picture".into()); }
     let mut pixels = Vec::with_capacity(width * size.y as usize);
     let mut stats = Pixels::default();
     for (y, row) in data.chunks(stride).take(size.y as usize).enumerate() {
         for (x, p) in row[..width].chunks_exact(4).enumerate() {
-            // Flattened onto neutral white. Both textures hold sRGB-encoded
+            // Flattened onto the page colour. Both textures hold sRGB-encoded
             // bytes (`Rgba8Unorm` from Vello, `Rgba8UnormSrgb` from a camera).
-            let (alpha, white) = (p[3] as u16, 255 - p[3]);
-            let flat = |c: u8| if premultiplied { c.saturating_add(white) } else { ((c as u16 * alpha + 127) / 255) as u8 + white };
-            let rgb = [flat(p[0]), flat(p[1]), flat(p[2])];
+            let alpha = p[3] as u16;
+            let flat = |c: u8, bg: u8| {
+                let under = ((bg as u16 * (255 - alpha) + 127) / 255) as u8;
+                if premultiplied { c.saturating_add(under) } else { (((c as u16 * alpha + 127) / 255) as u8).saturating_add(under) }
+            };
+            let rgb = [flat(p[0], background[0]), flat(p[1], background[1]), flat(p[2], background[2])];
             stats.add(x as u32, y as u32, p[3], rgb);
             pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         }
@@ -442,21 +456,29 @@ mod tests {
         px(&mut data, 1, 0, [128, 0, 0, 128]);     // half red, premultiplied
         px(&mut data, 0, 1, [10, 20, 30, 255]);    // opaque, unchanged
         px(&mut data, 1, 1, [0, 0, 0, 255]);       // opaque black
-        let (w, h, pixels) = decode(&encode(&data, UVec2::new(2, 2), stride, true).unwrap().0);
+        let (w, h, pixels) = decode(&encode(&data, UVec2::new(2, 2), stride, true, [255; 3]).unwrap().0);
         assert_eq!((w, h), (2, 2));
         assert_eq!(pixels, [255, 255, 255, 255, 255, 127, 127, 255, 10, 20, 30, 255, 0, 0, 0, 255]);
     }
 
     #[test]
+    fn encode_flattens_onto_the_page_colour_in_dark() {
+        // A dark page: a transparent pixel is the page, half white over it is between.
+        let data = [0, 0, 0, 0, 128, 128, 128, 128, 240, 239, 236, 255];
+        let (_, _, pixels) = decode(&encode(&data, UVec2::new(3, 1), 12, true, [0x12, 0x13, 0x14]).unwrap().0);
+        assert_eq!(pixels, [0x12, 0x13, 0x14, 255, 137, 137, 138, 255, 240, 239, 236, 255]);
+    }
+
+    #[test]
     fn encode_rejects_short_or_misaligned_readback() {
-        assert!(encode(&[0; 8], UVec2::new(2, 2), 8, true).is_err());
-        assert!(encode(&[0; 64], UVec2::new(4, 1), 8, true).is_err());
+        assert!(encode(&[0; 8], UVec2::new(2, 2), 8, true, [255; 3]).is_err());
+        assert!(encode(&[0; 64], UVec2::new(4, 1), 8, true, [255; 3]).is_err());
     }
 
     #[test]
     fn encode_flattens_straight_camera_pixels_onto_white() {
         let data = [255, 0, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0];
-        let (_, _, pixels) = decode(&encode(&data, UVec2::new(3, 1), 12, false).unwrap().0);
+        let (_, _, pixels) = decode(&encode(&data, UVec2::new(3, 1), 12, false, [255; 3]).unwrap().0);
         assert_eq!(pixels, [255, 127, 127, 255, 10, 20, 30, 255, 255, 255, 255, 255]);
     }
 
@@ -468,7 +490,7 @@ mod tests {
             let mut data = vec![0x5A; stride * 2];
             for y in 0..2 { for x in 0..3 { data[y * stride + x * 4..][..4].copy_from_slice(&fill); } }
             for &(x, y, p) in marks { data[y * stride + x * 4..][..4].copy_from_slice(&p); }
-            let (png, pixels) = encode(&data, UVec2::new(3, 2), stride, true).unwrap();
+            let (png, pixels) = encode(&data, UVec2::new(3, 2), stride, true, [255; 3]).unwrap();
             (decode(&png).2, pixels.json())
         };
         // Nothing drawn: uniform white, all transparent.

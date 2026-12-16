@@ -1,18 +1,27 @@
 /**
  * The agent's whole prompt in code mode (plans/specs/code-model-experiment.md
- * §2.5.D): the `iron` SDK's declarations, three idioms and one rule, instead
+ * §2.5.D): the `iron` SDK's declarations, four idioms and one rule, instead
  * of the markup manifest (manifest.ts), which code mode never sends.
  * Generic primitives only: nothing here knows any domain.
  */
 
 import { CAPTURE_DECLARATIONS, EXPLANATION_DECLARATIONS } from '../runtime/protocol.generated';
+import { PRESENTATION_SIZE } from './capture-frame';
+
+const [FRAME_W, FRAME_H] = PRESENTATION_SIZE;
 
 export const IRON_D_TS = `// ---- iron.d.ts ------------------------------------------------------------
 // A document is a tree of nodes with ids like "#12". A composition is a page:
-// 2D (px, origin top left, y down; the person's view shows about x 0..1600,
-// y 0..1000 at 1:1) or 3D. Durable state changes only through tx.commit():
+// 2D (px, origin top left, y down; the person sees x 0..${FRAME_W}, y 0..${FRAME_H} at 1:1,
+// the presentation frame, and nothing outside it) or 3D. Durable state changes only through tx.commit():
 // one transaction, one undo step for the person (Cmd+Z). Their drags and
 // clicks are undo steps too.
+// COLOURS: name a theme token, '@name', for every colour, so the page reads in the light and the dark
+// theme (the person switches it; nothing reruns): '@surface' backgrounds, '@ink' text, '@ink-2' and
+// '@muted' secondary text, '@grid' / '@axis' rules and outlines, '@accent' what the person acts on
+// (sliders, a primary button: inputs default to it), '@series-1' … '@series-8' data. They work in
+// createNode / set props, place inputs (inside records too), code-model scene colours and tx.token.
+// A literal '#rrggbb' is the same in both themes. iron.tokens() lists them; capture { theme } shows the other.
 
 declare const iron: {
   help(): string;
@@ -23,6 +32,15 @@ declare const iron: {
   view(id?: string | null, options?: { depth?: number; fidelity?: 'skeleton' | 'summary' | 'full'; expand?: string[]; connections?: string[] }): Promise<{ text: string; version: number }>; // document outline, default summary depth 3; expand instance ids, inspect connections by id
   explain(id: string, options?: { maxBindings?: number; maxInputs?: number; maxValue?: number }): Promise<Explanation>; // where a picked mesh/scene item/node comes from and what to edit
   layoutIssues(): Promise<Record<string, unknown> | null>;
+  /** The final check, after your last edit: each 2D page (or one) captured at exactly the presentation
+   *  frame [0, 0, ${FRAME_W}, ${FRAME_H}], what the person sees, with that frame's layout report. Per page:
+   *  ok, problems, the image (attached), outside (what runs past an edge: by how much, each item's id,
+   *  bounds, and the code model and key that draw it), clipped and overlapping texts, blank pictures.
+   *  A crop or a default (content-framed) capture can look right while the page is cut off: look here. */
+  verify(page?: string): Promise<{ ok: boolean; version: number; stale?: boolean; next?: string; pages: { page: string; id: string; ok: boolean; problems?: string[];
+    image: { name: string; mediaType: string; data: string }; frame: CaptureFrame; pixels: CapturePixels;
+    outside?: { side: string; by: number; items: number; fix: string; examples: { id: string; text?: string; bounds: [number, number, number, number] | null; model?: string; key?: string }[] }[];
+    clippedTexts?: unknown[]; overlappingTexts?: unknown[]; largestEmpty?: { rect: number[]; share: number } }[] }>;
   scene3d(comp: string): Promise<MeshInfo[]>; // evaluated meshes, not camera visibility
   lookAt(position: Vec3, target: Vec3, up?: Vec3): Vec3; // XYZ radians for tx.camera's rotation; default +Y up, camera faces -Z
   visibility(view: CameraView, target: string, options?: { grid?: number; near?: number }): Promise<Visibility>; // mesh id; geometric samples, NOT raster visibility. grid 1..8 per axis (4 default), near 0.1. Confirm with capture, especially for transparent or thin meshes.
@@ -35,6 +53,7 @@ declare const iron: {
     list(): Promise<{ name: string; title: string; about: string }[]>;
     describe(name: string): Promise<string>;  // its inputs, outputs, example, AND full template/kernel source
   };
+  tokens(): Promise<{ theme: 'light' | 'dark'; tokens: { name: string; light: string; dark: string; id: string | null }[] }>; // every '@name', both colours, the theme shown
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
                                               // nodes, and code models' scene items (type 'scene': id, model, key, meta, bounds)
@@ -47,10 +66,13 @@ declare const iron: {
   near(comp: string, point: [number, number], radius: number): Promise<{ id: string; bounds: [number, number, number, number]; sceneItem?: string }[]>;
   atPoint(comp: string, point: [number, number]): Promise<{ id: string; bounds: [number, number, number, number]; sceneItem?: string }[]>; // items whose bounds hold a composition point
   /** A content picture of a 2D or 3D composition or camera (name or id), attached to this run's result
-   *  like a preview's, with frame: how its pixels map to the composition. Pixel → source:
+   *  like a preview's, with frame: how its pixels map to the composition. A 2D one frames its content
+   *  (padded) unless cropped, which is not what the person sees: frame.presentation says whether it
+   *  matches the presentation frame and what content runs past it. Finish with iron.verify(). Pixel → source:
    *  const { frame } = await iron.capture('main'); await iron.atPoint(frame.composition, iron.fromPixel(frame, [x + 0.5, y + 0.5]))
    *  2D only, to look closer: { region: [x0, y0, x1, y1] } crops exactly that (composition px), { panel: 'viewer' }
    *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
+   *  { theme: 'dark' } (or 'light') pictures it in that theme from a throwaway copy: check both before finishing.
    *  No overlays either way. Over 1568 px a side, or a bad region, is refused: crop smaller or lower density. */
   capture(source: string, options?: CaptureOptions): Promise<{ version: number; node?: string; frame?: CaptureFrame; pixels: CapturePixels; image: { name: string; mediaType: string; data: string } }>;
   fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
@@ -157,6 +179,7 @@ type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-b
 // Per-element CSS/SVG properties (no cascade; kebab-case spellings like 'font-size' and 'align-items' work too).
 interface LayoutItem { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string; slot?: string }
 interface BoxOpts extends LayoutItem { x?: number; y?: number; width?: number; height?: number; name?: string }
+interface StackOpts extends BoxOpts { gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify; minWidth?: number; maxWidth?: number; minHeight?: number; maxHeight?: number }
 interface ComponentSpec {
   width?: number; height?: number;
   inputs?: Record<string, { type?: string; default: unknown } | number | string | boolean>;
@@ -182,7 +205,11 @@ interface Tx {
   /** Copy a library or placed part into the document's library under name so you can edit its template or kernel.
    *  Forking a placed instance rebinds it to the copy while keeping its ports, overrides, pan/zoom and undo. */
   fork(part: string | Ref, name: string): Ref;
+  /** Make a theme token, or recolour one the document has: '@name' then reads light or dark as the theme shown. Before its first use. */
+  token(name: string, o: { light: string; dark: string }): void;
   /** Place a library or defined component (std:slider, std:plot, or a Ref/name from defineComponent).
+   *  Without width it is CSS's width: auto: its own width, or its stack's when that stretches (the default) or
+   *  flexGrow gives it room; a width fixes it. Sliders, fields and buttons draw their label inside their box.
    *  std:plot accepts open Recharts-style children placed inside it: std:plot_area (fill-between band), std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid.
    *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
    *  overrides: per-instance overrides of a child part's port, e.g. { s2: { R: 2200 } }. Returns a Ref whose .out(port) reads its outputs. */
@@ -190,12 +217,14 @@ interface Tx {
   /** Override a child part's input port (or template leaf) on one placed instance without touching the definition or other instances. */
   override(of: NodeRef, part: string, props: Record<string, unknown>): void;
   /** Lay parts out with flexbox (row or column) or CSS grid: children are placed in order, gap apart,
-   *  ignoring their x, y. Give a container width and a child flexGrow: 1 to share the room left; nest freely. */
-  stack(parent: NodeRef, o?: BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
-  grid(parent: NodeRef, o: BoxOpts & { gridTemplateColumns: number | string; gridTemplateRows?: string; gap?: number; rowGap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
+   *  ignoring their x, y. alignItems defaults to 'stretch', as in CSS. Give a container width and a child
+   *  flexGrow: 1 to share the room left; nest a row in a column for side-by-side panels. */
+  stack(parent: NodeRef, o?: StackOpts & { flexDirection?: 'row' | 'column' }): Ref;
+  grid(parent: NodeRef, o: StackOpts & { gridTemplateColumns: number | string; gridTemplateRows?: string; rowGap?: number }): Ref;
   out(node: NodeRef, name?: string): Out;     // a live value of an existing node, as ref.out(name)
-  /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data). */
-  createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
+  /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data).
+   *  In a stack it is a box like any other: width / height fix it, flexGrow / alignSelf size it, else the size run returns; ui.size is what it got. */
+  createCodeModel(parent: NodeRef, o: BoxOpts & { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
   setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }): void;
   editModel(id: string, old: string, replacement: string): void; // unique literal match at commit, sequential edits; don't mix with source replacement
   setParam(id: NodeRef, value: number | string | boolean): void;   // a param, or a placed std:slider's level
@@ -207,6 +236,7 @@ interface Tx {
   // Primitives (rect, ellipse, path, text, group…) using CSS/SVG props: x, y, width, height, fill, stroke,
   // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,
   // gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
+  // Text without a fill is '@ink', so it reads in both themes.
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
   set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
@@ -216,16 +246,16 @@ interface Tx {
    *  and a picture of a 2D or 3D composition or camera (id, name, or a Ref this tx makes). The document, the person's undo
    *  and this tx are unchanged: commit it (with version to reject intervening edits) or change it and preview again.
    *  iron_run attaches the image. Width and height set the 2D layout report viewport, not the PNG dimensions. */
-  preview(o: { composition: NodeRef; width?: number; height?: number }): Promise<PreviewShot & { version?: number }>;
+  preview(o: { composition: NodeRef; theme?: 'light' | 'dark'; width?: number; height?: number }): Promise<PreviewShot & { version?: number }>;
   // 1–8 ordered compositions or cameras, including refs made in this transaction. One isolated copy.
   // Region and density are 2D only. Successful images survive individual failures. Running clocks may advance.
-  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[] }>;
+  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number; theme?: 'light' | 'dark' }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[] }>;
   /** Applies everything atomically. Waits for affected models. If timedOut, the edit succeeded but results may still be pending. Do not repeat the edit.
    *  version is the one your commit made. codeModels and layout were read after it, as of observedVersion: when that is
    *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
    *  stale: the document was replaced after your commit succeeded, so nothing was observed. Do not repeat the edit.
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
-   *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
+   *  what runs past the presentation frame's ${FRAME_W} × ${FRAME_H} edge, and a large empty part of it. Fix these, then iron.verify() before finishing a turn. */
   commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
@@ -236,6 +266,7 @@ interface Tx {
 // source is plain JavaScript (no TypeScript, no imports) defining
 //   function run(inputs, ui) { ...; return { data, scene, size? } }
 // Return size: [width, height] (or { width, height }) when placed inside a tx.stack or tx.grid so the layout allocates the room the model needs.
+// ui.size is { width, height }, the box the layout gave it (0 where nothing set one): draw to fill it.
 // It reruns whenever an input changes (a slider drag, a via drag): keep it a pure
 // function of inputs, under ~50 ms. No DOM, timers or network (animate with a clock input). inputs holds each
 // input's value: a number, text, an overrides record ({} when empty), or another
@@ -261,7 +292,7 @@ type SceneItem =
   | { kind: 'polyline'; key: string; points: [number, number][]; closed?: boolean } & Paint & Interactive
   | { kind: 'path'; key: string; d: string; x?: number; y?: number } & Paint & Interactive   // SVG path data, offset by x, y
   | { kind: 'path'; key: string; xy: number[] | Float32Array; x?: number; y?: number } & Paint & Interactive   // points x0, y0, x1, y1…: a long curve without SVG text (NaN breaks it)
-  | { kind: 'text'; key: string; x: number; y: number; content: string; fontSize?: number; fill?: string; fontWeight?: number; fontFamily?: string;
+  | { kind: 'text'; key: string; x: number; y: number; content: string; fontSize?: number; fill?: string; fontWeight?: number; fontFamily?: string;   // fill: '@ink'…
       textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'middle' | 'alphabetic' | 'text-after-edge' } & Interactive
   | { kind: 'raster'; key: string; x: number; y: number; width?: number; height?: number; cols: number; rows: number;
       values: number[] | Float32Array; colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive
@@ -277,7 +308,7 @@ type SceneItem =
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
       // a line through 3D points (a ray; NaN breaks it), at most 2000
 
-interface Paint { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number }  // any CSS colour; strokeDasharray "6 3"
+interface Paint { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number }  // a token '@series-1' (follows the theme) or any CSS colour; strokeDasharray "6 3"
 interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
   inert?: boolean;                  // the person can select any item and Delete it; true lets presses through a shape to what is under it.
@@ -299,6 +330,7 @@ interface Interactive {
 // The person can drag items with a drag; items without one stay where the model puts them.
 
 declare const ui: {
+  size: { width: number; height: number };   // the box the layout gave this model (0: none set)
   circle(p: Omit<Extract<SceneItem, { kind: 'circle' }>, 'kind'>): SceneItem;   // and rect, ellipse, line, polyline, path, text, group, mesh3d
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself
@@ -313,48 +345,49 @@ declare const ui: {
 };
 `;
 
-export const IDIOMS = String.raw`// ---- IDIOM 1: params, sliders, an overrides record, a model, a readout --------
+export const IDIOMS = String.raw`// ---- IDIOM 1: a flex page: params, a slider, a model, a readout, all in theme tokens ----
 const idx = await iron.index();
 const page = idx.compositions.find(c => c.dims === '2d')!.id;
 const tx = await iron.tx();
-// Parts from the library (iron.library.list(); describe one for its inputs): place them, don't draw them,
-// into a stack or grid, which places them: no hand-picked x, y for each.
-const controls = tx.stack(page, { x: 40, y: 40, name: 'controls' });
-const gap = tx.place('std:slider', controls, { width: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, step: 1, readout: true, suffix: ' px' } });
+// Flex as in CSS: a column that stretches its children (the default) holding a row whose flexGrow: 1
+// column takes what the fixed side column leaves. Only the root has an x, y; colours are tokens.
+const root = tx.stack(page, { x: 40, y: 40, width: 880, padding: 24, gap: 20, name: 'root' });
+tx.createNode(root, 'text', { name: 'title', content: 'Dot spacing', fontSize: 22, fontWeight: 600, fill: '@ink' });
+const row = tx.stack(root, { flexDirection: 'row', gap: 24, alignItems: 'start', name: 'row' });
+const controls = tx.stack(row, { flexGrow: 1, gap: 16, name: 'controls' });
+const side = tx.stack(row, { width: 240, gap: 12, name: 'side' });
+// Library parts (iron.library.list(); describe one for its inputs) fill their column unless given a width.
+const gap = tx.place('std:slider', controls, { inputs: { label: 'Gap', level: 30, min: 10, max: 60, unit: 1, step: 1, readout: true, suffix: ' px', color: '@accent' } });
 const n = tx.createParam(page, 'count', 6);
 const ov = tx.createOverrides(page, 'dot overrides');
-const model = tx.createCodeModel(page, { name: 'dots', inputs: { gap: gap.out('value'), n, ov }, source: ${'`'}
+const model = tx.createCodeModel(controls, { name: 'dots', height: 120, inputs: { gap: gap.out('value'), n, ov }, source: ${'`'}
 function run({ gap, n, ov }, ui) {
-  const scene = [], ys = [];
+  const scene = [ui.line({ key: 'rest', x1: 0, y1: 60, x2: ui.size.width, y2: 60, stroke: '@grid' })], ys = [];
   for (let i = 0; i < n; i++) {
-    const key = 'dot' + i, y0 = 200, y = ov[key]?.y ?? y0;     // manual override, else the computed rest
+    const key = 'dot' + i, y = ov[key]?.y ?? 60;     // manual override, else the computed rest
     ys.push(y);
-    scene.push(ui.circle({ key, cx: 80 + i * gap, cy: y, r: 8, fill: y === y0 ? '#1c7ed6' : '#e8590c', meta: { index: i },
-      drag: { axis: 'y', drives: ui.override('ov', key, 'y'), value: y, snap: [y0] } }));   // ITEM 2: draggable with a detent
+    scene.push(ui.circle({ key, cx: 16 + i * gap, cy: y, r: 8, fill: y === 60 ? '@series-1' : '@series-2', meta: { index: i },
+      drag: { axis: 'y', drives: ui.override('ov', key, 'y'), value: y, snap: [60] } }));   // ITEM 2: draggable with a detent
   }
-  const spread = Math.max(...ys) - Math.min(...ys);
-  scene.push(ui.text({ key: 'readout', x: 80, y: 150, content: 'spread ' + ui.fmt(spread, 1) + ' px', fontSize: 16, fill: spread > 20 ? 'red' : '#222' }));
-  return { data: { spread }, scene };
+  return { data: { spread: Math.max(...ys) - Math.min(...ys) }, scene };
 }${'`'} });
-tx.place('std:button', controls, { inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
-console.log(await tx.commit('dots study'));   // check status / error, then capture to look
+const buttons = tx.stack(controls, { flexDirection: 'row', gap: 8, name: 'buttons' });
+tx.place('std:button', buttons, { inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
+// One headline number with its unit, read against a reference; one colour per meaning, in drawing and legend.
+tx.place('std:readout', side, { inputs: { label: 'Spread (px)', value: model.out('spread'), fontSize: 28, color: '@series-1', reference: 20, reference_label: 'limit' } });
+tx.place('std:legend', side, { inputs: { entries: [{ label: 'at rest', color: '@series-1', style: 'dot' }, { label: 'moved', color: '@series-2', style: 'dot' }] } });
+console.log(await tx.commit('dots study'));        // check status / error / layout
+console.log(await iron.verify(page));               // after the last edit: the page as the person sees it
+console.log(await iron.capture(page, { theme: 'dark' }));   // and in the other theme
 
-// ---- IDIOM 2 (with IDIOM 1's model): explain the result ---------------------------
-// One headline number with its unit, read against a reference, and one colour per meaning,
-// the same in the drawing, the legend and the readout.
-const C = { dots: '#1c7ed6', limit: '#e8590c' };
-const result = tx.stack(page, { x: 600, y: 40, name: 'result' });
-tx.place('std:readout', result, { inputs: { label: 'Spread (px)', value: model.out('spread'), fontSize: 28, color: C.dots, reference: 20, reference_label: 'limit' } });
-tx.place('std:legend', result, { inputs: { entries: [{ label: 'dots', color: C.dots, style: 'dot' }, { label: 'limit', color: C.limit, style: 'dashed' }] } });
-
-// ---- IDIOM 3: change a model: read its source, edit, set (one undo step) ------
+// ---- IDIOM 2: change a model: read its source, edit, set (one undo step) ------
 const m = (await iron.index()).codeModels.find(c => c.name === 'dots')!;
 console.log((await iron.get(m.id)).source);
 const tx2 = await iron.tx();
 tx2.editModel(m.id, "r: 8,", "r: 10,");
 console.log(await tx2.commit('bigger dots'));
 
-// ---- IDIOM 4: act on what the person did -------------------------------------
+// ---- IDIOM 3: act on what the person did -------------------------------------
 const d = await iron.humanDelta();
 // d.overrideChanges: their drags; d.annotations[i].target: the scene item a shape they drew marks
 const crossed = d.annotations.map(a => a.target).filter(Boolean);
@@ -364,7 +397,7 @@ for (const a of [...d.annotations, ...d.outstanding]) tx3.delete(a.id);
 // …then setCodeModel with a source that leaves out the crossed keys (e.g. a 'removed' param or list in the source)
 await tx3.commit('remove crossed dots');
 
-// ---- IDIOM 5: programmable drag — two rotary handles, one stroke action ----
+// ---- IDIOM 4: programmable drag — two rotary handles, one stroke action ----
 const rotary = await iron.tx();
 const panel = rotary.createComposition('Angles', '2d');
 rotary.createCodeModel(panel, { name: 'angles', inputs: {
@@ -380,7 +413,7 @@ defineModel({
   } },
   run(inputs, ui, state) {
     const angles = { ...inputs, ...state.preview };
-    return { scene: Object.keys(center).map(key => ui.circle({ key, r: 14, fill: '#1971c2',
+    return { scene: Object.keys(center).map(key => ui.circle({ key, r: 14, fill: '@accent',
       cx: center[key] + 70 * Math.cos(angles[key]), cy: 120 + 70 * Math.sin(angles[key]), drag: { action: 'turn' } })) };
   }
 })${'`'} });
@@ -389,7 +422,8 @@ if (proposed.ok) await rotary.commit('Add rotary handles', proposed.version);
 `;
 
 export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.
-Never invent XML tags or formula syntax. Write TypeScript scripts with the iron_run tool and plain JavaScript in code model sources. Keep separate concerns in separate small code models wired through params. Always look at the result with iron_capture before finishing a turn, and fix what looks wrong.`;
+Never invent XML tags or formula syntax. Write TypeScript scripts with the iron_run tool and plain JavaScript in code model sources. Keep separate concerns in separate small code models wired through params.
+FINAL CHECK: after editing 2D content, finish with return await iron.verify() and inspect each returned image and layout report at the standard page size (the ${FRAME_W} × ${FRAME_H} presentation frame), with what runs past its edges and which code model draws it. Use iron.capture for 3D. A crop may hide overflow. If it reports problems, fix them, commit, and verify again. A run that edits says presentation.verified: false until you do.`;
 
 /** The system prompt for an agent driving Iron in code mode. */
 export function codePrompt(): string {
@@ -397,7 +431,7 @@ export function codePrompt(): string {
 
 TOOLS
 - iron_run: run a TypeScript script against the \`iron\` SDK below. Top-level await; console.log and the returned value come back.
-- iron_capture: a PNG of a composition as rendered, after its frame (how its pixels map to the composition: iron.fromPixel(frame, pixel)). iron.capture does the same inside a script.
+- iron_capture: a PNG of a composition as rendered, after its frame (how its pixels map to the composition: iron.fromPixel(frame, pixel); frame.presentation: how it relates to what the person sees). iron.capture does the same inside a script; iron.verify() is the final full-frame check.
 - iron_index / iron_library / iron_human_delta: shortcuts for iron.index() / iron.library.list() and describe(name) / iron.humanDelta().
 
 ${IRON_D_TS}

@@ -712,7 +712,8 @@ pub fn bounds(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<(f64, f6
         return doc
             .relations_to(leaf.node)
             .filter(|r| r.rel == crate::document::RelKind::Figures)
-            .flat_map(|r| doc.children(r.from).into_owned())
+            // Anywhere in its picture (a stack may hold it); only its own binds this argument.
+            .flat_map(|r| doc.descendants(r.from))
             .filter(|&c| doc.has(c, crate::facet::FacetKind::Slider))
             .find_map(shows)
             .and_then(|value| bounds(doc, reactive, value));

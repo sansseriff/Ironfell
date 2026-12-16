@@ -157,16 +157,23 @@ pub(super) fn sync_document_views(
 /// Infinite editor grid: visible viewport only, with stable document-space
 /// origin and CSS-pixel marks. Thin out by powers of two when zoomed out so
 /// neither lines nor dots become an unbounded amount of work.
+/// A composition's page colour, sRGB: its custom background, else the
+/// theme's canvas colour (`theme`, the clear colour). Views draw it behind
+/// the content and captures flatten onto it, so a picture shows the page a
+/// person sees in either theme.
+pub(crate) fn page_colour(store: &iron_document::Store, id: iron_document::NodeId, theme: Color) -> [f32; 4] {
+    let value = |path: &str| store.resolved(id, path.parse().expect("composition leaf"));
+    let custom = value("composition.background").is_some_and(|v| v.as_str() == Some("custom"));
+    match value("composition.background_color") {
+        Some(iron_document::Value::Color(c)) if custom => c,
+        _ => theme.to_srgba().to_f32_array(),
+    }
+}
+
 fn draw_backdrop(b: &mut crate::vector::DisplayListBuilder<'_>, store: &iron_document::Store, view: &super::panel_views::PanelView, theme: Color, dpr: f64) {
     let Some(id) = view.composition else { return };
     let value = |path: &str| store.resolved(id, path.parse().expect("composition leaf"));
-    let custom = value("composition.background").is_some_and(|v| v.as_str() == Some("custom"));
-    let bg = if custom {
-        match value("composition.background_color") {
-            Some(iron_document::Value::Color(c)) => peniko::Color::new(c),
-            _ => peniko::Color::new(theme.to_srgba().to_f32_array()),
-        }
-    } else { peniko::Color::new(theme.to_srgba().to_f32_array()) };
+    let bg = peniko::Color::new(page_colour(store, id, theme));
     let r = view.rect;
     let rect = kurbo::Rect::new(r.x as f64, r.y as f64, (r.x + r.w) as f64, (r.y + r.h) as f64);
     b.fill(kurbo::Affine::IDENTITY, bg, rect);

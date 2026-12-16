@@ -237,4 +237,3 @@ export async function writeMockAcp(dir: string): Promise<string> {
   await chmod(scriptPath, 0o755);
   return scriptPath;
 }
-

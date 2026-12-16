@@ -193,10 +193,35 @@ function placeLabels(items: LabelSpec[], o: { avoid?: Box[]; gap?: number; withi
 const n = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const r = (x: number) => Math.round(x * 1000) / 1000;
 
-/** CSS-ish colours to `#rrggbbaa`: hex (3, 4, 6, 8 digits), rgb()/rgba(), a few names, 'none'. */
-export function hexColour(c: unknown, fallback = '#00000000'): string {
-  if (typeof c !== 'string' || !c.trim() || c === 'none' || c === 'transparent') return fallback;
+/** A theme token's colour by name, as the model's `_ui.tokens` input carries it for the theme shown. */
+export type Tokens = ReadonlyMap<string, string>;
+
+/** `_ui.tokens` ([name, colour] pairs; a colour as Iron passes it, [r, g, b, a] in 0..1) as `Tokens`. */
+export function tokensOf(pairs: unknown): Tokens {
+  const out = new Map<string, string>();
+  if (!Array.isArray(pairs)) return out;
+  const b = (x: unknown) => Math.max(0, Math.min(255, Math.round(n(x) * 255))).toString(16).padStart(2, '0');
+  for (const p of pairs) {
+    if (!Array.isArray(p) || typeof p[0] !== 'string') continue;
+    const c = p[1];
+    if (Array.isArray(c) && c.length >= 3) out.set(p[0], `#${b(c[0])}${b(c[1])}${b(c[2])}${b(c.length > 3 ? c[3] : 1)}`);
+    else if (typeof c === 'string') out.set(p[0], hexColour(c));
+  }
+  return out;
+}
+
+/** CSS-ish colours to `#rrggbbaa`: hex (3, 4, 6, 8 digits), rgb()/rgba(), a few names, 'none',
+ *  and a theme token `'@name'` from `tokens` (its colour in the theme shown). */
+export function hexColour(c: unknown, fallback = '#00000000', tokens?: Tokens): string {
+  if (typeof c !== 'string' || !c.trim()) return fallback;
   const s = c.trim().toLowerCase();
+  // As in SVG: 'none' paints nothing, whatever the default would have been.
+  if (s === 'none' || s === 'transparent') return '#00000000';
+  if (s.startsWith('@')) {
+    const got = tokens?.get(s.slice(1));
+    if (got) return got;
+    throw new Error(`"${c}" is not a theme token${tokens?.size ? ` (tokens: ${[...tokens.keys()].map((k) => '@' + k).join(', ')})` : ''}; make one with tx.token(name, { light, dark })`);
+  }
   const named: Record<string, string> = { black: '#000000', white: '#ffffff', red: '#ff0000', green: '#008000', blue: '#0000ff', gray: '#808080', grey: '#808080', orange: '#ffa500', amber: '#ffbf00', yellow: '#ffff00', purple: '#800080', cyan: '#00ffff', magenta: '#ff00ff', teal: '#008080', navy: '#000080', gold: '#ffd700', silver: '#c0c0c0', brown: '#a52a2a', pink: '#ffc0cb', lime: '#00ff00', maroon: '#800000', olive: '#808000', crimson: '#dc143c', coral: '#ff7f50', darkgray: '#a9a9a9', lightgray: '#d3d3d3', dimgray: '#696969' };
   const h = named[s] ?? s;
   let m = /^#([0-9a-f]{3,4})$/.exec(h);
@@ -291,7 +316,8 @@ export interface RasterRecord {
 /** A 3D line as its own repeat group draws it (BL-6): points x, y, z interleaved. */
 export interface LineRecord { id: string; key: string; points: number[]; color: string }
 
-export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>): { scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
+export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>, tokens?: Tokens): { scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
+  const colour = (c: unknown, fallback: string) => hexColour(c, fallback, tokens);
   const out: SceneRecord[] = [];
   const rasters: RasterRecord[] = [];
   const lines: LineRecord[] = [];
@@ -342,7 +368,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
         const pts = (it as any).points as [number, number, number][];
         if (!Array.isArray(pts) || pts.length < 2) throw new Error(`${where}: points must hold at least two [x, y, z]`);
         // A NaN point breaks the line; JSON carries it as null.
-        lines.push({ id, key, points: pts.flatMap((p) => [0, 1, 2].map((k) => (Number.isFinite(p?.[k]) ? r(p[k]) : NaN))), color: fade(hexColour((it as any).color, '#495057ff'), n((it as any).opacity, 1) * op) });
+        lines.push({ id, key, points: pts.flatMap((p) => [0, 1, 2].map((k) => (Number.isFinite(p?.[k]) ? r(p[k]) : NaN))), color: fade(colour((it as any).color, '#495057ff'), n((it as any).opacity, 1) * op) });
         continue;
       }
       if (it.kind === 'raster') {
@@ -351,7 +377,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
         const cols = Math.floor(n(g.cols)), rows = Math.floor(n(g.rows));
         if (!(cols >= 1 && rows >= 1 && cols <= 4096 && rows <= 4096)) throw new Error(`${where}: cols and rows are whole numbers from 1 to 4096`);
         if (!g.values || typeof g.values.length !== 'number' || g.values.length !== cols * rows) throw new Error(`${where}: values holds cols × rows = ${cols * rows} numbers, row by row`);
-        const palette = Array.isArray(g.palette) ? g.palette.map((c: unknown) => hexColour(c as string, '#00000000')) : null;
+        const palette = Array.isArray(g.palette) ? g.palette.map((c: unknown) => colour(c as string, '#00000000')) : null;
         const map = typeof g.colormap === 'string' ? g.colormap : 'viridis';
         if (!['viridis', 'magma', 'gray', 'rdbu'].includes(map)) throw new Error(`${where}: colormap is viridis, magma, gray or rdbu (or give palette: colours)`);
         const rec: RasterRecord = {
@@ -368,8 +394,8 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
       const rec: SceneRecord = { id, key, kind: it.kind, x: 0, y: 0, d: '', fill: '#00000000', stroke: '#00000000', sw: 1, dash: '', op: r(op * n((it as any).opacity, 1)), text: '', tx: 0, ty: 0, size: 14, weight: 400, family: 'Inter', tcolor: '#00000000', inert: it.inert ?? false, bb: [0, 0, 0, 0] };
       const paint = (defFill: string, defStroke: string) => {
         const p = it as Paint;
-        rec.fill = hexColour(p.fill, defFill);
-        rec.stroke = hexColour(p.stroke, defStroke);
+        rec.fill = colour(p.fill, defFill);
+        rec.stroke = colour(p.stroke, defStroke);
         rec.sw = n(p.strokeWidth, 1);
         rec.dash = typeof p.strokeDasharray === 'string' ? p.strokeDasharray.replace(/,/g, ' ') : Array.isArray(p.strokeDasharray) ? (p.strokeDasharray as number[]).join(' ') : '';
       };
@@ -443,7 +469,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           rec.size = n(t.fontSize, 14);
           rec.weight = n(t.fontWeight, 400);
           rec.family = typeof t.fontFamily === 'string' ? t.fontFamily : 'Inter';
-          rec.tcolor = hexColour(t.fill, '#111111ff');
+          rec.tcolor = colour(t.fill, '#111111ff');
           // Iron places a text by its top left: measured (BL-15), so an anchor and its bounds match the drawing.
           const m = measureText(rec.text, { fontSize: rec.size, fontWeight: rec.weight });
           const centered = t.textAnchor === 'middle' || t.textAlign === 'center';
@@ -464,7 +490,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
           if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];
           // The 3D template draws no separate opacity: it goes in the colour's alpha.
-          rec.fill = fade(hexColour(m.color, '#b0b0b0ff'), n((m as { opacity?: number }).opacity, 1));
+          rec.fill = fade(colour(m.color, '#b0b0b0ff'), n((m as { opacity?: number }).opacity, 1));
           if (m.glass && m.unlit) throw new Error(`${where}: choose glass or unlit`);
           rec.look = m.glass ? 'glass' : m.unlit ? 'unlit' : 'matte';
           const unit = (name: 'roughness' | 'metallic') => {

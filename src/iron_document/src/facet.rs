@@ -305,6 +305,11 @@ facets! {
         sizing_w: Enum = Value::Enum("hug".to_owned()) => ["hug", "fixed"],
         sizing_h: Enum = Value::Enum("hug".to_owned()) => ["hug", "fixed"],
         contain: Enum = Value::Enum("none".to_owned()) => ["none", "both"],
+        // CSS min-width, max-width, min-height and max-height, px: 0 sets none.
+        min_w: Number = Value::Number(0.0),
+        max_w: Number = Value::Number(0.0),
+        min_h: Number = Value::Number(0.0),
+        max_h: Number = Value::Number(0.0),
     }
 
     /// How a child sits in its group's layout. `w`/`h`: `auto` (its own
@@ -738,7 +743,7 @@ facets! {
         max: Number = Value::Number(1.0),
         step: Number = Value::Number(0.01),
         value: Number = Value::Number(0.5),
-        color: Color = Slot::bound(crate::expr::Expr::parse("@slider-accent").expect("built-in token")),
+        color: Color = Slot::bound(crate::expr::Expr::parse("@accent").expect("built-in token")),
         track_color: Color = Slot::bound(crate::expr::Expr::parse("@slider-track").expect("built-in token")),
         thumb_color: Color = Slot::bound(crate::expr::Expr::parse("@slider-thumb").expect("built-in token")),
     }

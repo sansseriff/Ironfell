@@ -74,12 +74,17 @@ pub struct Deps {
     pub inputs: BTreeSet<NodeId>,
     /// Why it also reads something no input explains.
     pub opaque: BTreeSet<String>,
+    /// The colour tokens it reads (`@ink`), by name: the theme in use picks
+    /// their value, so a drawing is shared only within one theme
+    /// (`PartClass::tokens`).
+    pub tokens: BTreeSet<(String, Leaf)>,
 }
 
 impl Deps {
     fn absorb(&mut self, other: &Deps) {
         self.inputs.extend(other.inputs.iter().copied());
         self.opaque.extend(other.opaque.iter().cloned());
+        self.tokens.extend(other.tokens.iter().cloned());
     }
 }
 
@@ -111,6 +116,8 @@ struct Resolver<'a> {
     inputs: BTreeMap<Leaf, NodeId>,
     memo: BTreeMap<Leaf, Deps>,
     visiting: BTreeSet<Leaf>,
+    /// The document's tokens' leaves, read once when a formula first names one.
+    tokens: Option<BTreeMap<String, Leaf>>,
 }
 
 impl Resolver<'_> {
@@ -172,6 +179,43 @@ impl Resolver<'_> {
             }
             return d;
         }
+        // A layout inside the picture (a stack in a template) places its
+        // parts from what they are (`layout::lay_out`): what it publishes
+        // depends on what the laid-out subtree's own leaves depend on, as a
+        // repeat item's value does on its repeat.
+        if self.reactive.driven_by(leaf, crate::graph::ProducerId::LAYOUT) && self.inside(leaf.node) {
+            let mut root = leaf.node;
+            let mut at = self.doc.node(leaf.node).and_then(|n| n.parent);
+            while let Some(p) = at.filter(|&p| self.inside(p) && !self.owners.contains(&p)) {
+                if self.doc.has(p, FacetKind::Layout) {
+                    root = p;
+                }
+                at = self.doc.node(p).and_then(|n| n.parent);
+            }
+            // And the box the page gave the picture, which arrives as its `size`.
+            for &o in &self.owners.clone() {
+                for field in ["w", "h"] {
+                    if let Ok(path) = LeafPath::new(FacetKind::Size, field) {
+                        let x = self.leaf(Leaf { node: o, path });
+                        d.absorb(&x);
+                    }
+                }
+            }
+            for n in self.doc.descendants(root) {
+                let facets: Vec<(FacetKind, Vec<&'static str>)> = self.doc.facets_of(n).map(|f| (f.kind(), f.field_names())).collect();
+                for (kind, fields) in facets {
+                    for field in fields {
+                        let Ok(path) = LeafPath::new(kind, field) else { continue };
+                        let read = Leaf { node: n, path };
+                        if !self.reactive.driven_by(read, crate::graph::ProducerId::LAYOUT) {
+                            let x = self.leaf(read);
+                            d.absorb(&x);
+                        }
+                    }
+                }
+            }
+            return d;
+        }
         if self.reactive.is_driven(leaf) {
             d.opaque.insert(format!("driven by a producer ({leaf})"));
             return d;
@@ -190,6 +234,21 @@ impl Resolver<'_> {
             for dep in expr.deps() {
                 let x = self.leaf(dep);
                 d.absorb(&x);
+            }
+            // `@name`: a context the picture provides is followed like any
+            // read; the document's token is keyed on (the theme picks it).
+            for name in expr.tokens() {
+                let tokens = self.tokens.get_or_insert_with(|| crate::palette::leaves(self.doc)).clone();
+                match crate::palette::provided(self.doc, leaf.node, &name, &tokens) {
+                    Some(t) if t.path.facet == FacetKind::Token => {
+                        d.tokens.insert((name, t));
+                    }
+                    Some(t) => {
+                        let x = self.leaf(t);
+                        d.absorb(&x);
+                    }
+                    None => {}
+                }
             }
             return d;
         }
@@ -266,6 +325,10 @@ pub struct PartClass {
     /// The values a keyed part's drawing depends on: input names with their
     /// values, and overridden leaves (`#node.fill.color`).
     pub key: BTreeMap<String, Value>,
+    /// The colour tokens it reads (`@ink`) with their values in the theme in
+    /// use: a drawing, static or keyed, serves one theme, so whoever shares it
+    /// keys on these too.
+    pub tokens: BTreeMap<String, Value>,
     /// Why each non-static channel is what it is.
     pub reasons: Vec<String>,
 }
@@ -342,14 +405,16 @@ pub fn classify(doc: Tree<'_>, reactive: &Reactive, u: NodeId) -> Option<Analysi
         for field in ["w", "h"] {
             arrives.insert(Leaf { node: u, path: LeafPath::new(FacetKind::Size, field).expect("declared field") }, u);
         }
-        let input = match (size.w.constant().and_then(Value::as_f64), size.h.constant().and_then(Value::as_f64)) {
+        // The box it has: what a layout gave it (a stretch, a fill), else its own.
+        let laid = |field: &str| reactive.read(doc, Leaf { node: u, path: LeafPath::new(FacetKind::Size, field).expect("declared field") }).and_then(|v| v.as_f64());
+        let input = match (size.w.constant().and_then(Value::as_f64).and(laid("w")), size.h.constant().and_then(Value::as_f64).and(laid("h"))) {
             (Some(w), Some(h)) => Input::Constant(Value::Vec2([w, h])),
             _ => Input::Wired("its size is bound".to_owned()),
         };
         inputs.insert("size".to_owned(), input);
     }
     let name_of = |spec: NodeId| if spec == u { "size" } else { specs.iter().find(|s| s.spec == spec).map_or("?", |s| s.name) };
-    let mut r = Resolver { doc, reactive, owners: [Some(u), entity].into_iter().flatten().collect(), inputs: arrives, memo: BTreeMap::new(), visiting: BTreeSet::new() };
+    let mut r = Resolver { doc, reactive, owners: [Some(u), entity].into_iter().flatten().collect(), inputs: arrives, memo: BTreeMap::new(), visiting: BTreeSet::new(), tokens: None };
     let overrides = expand::overrides_of(doc, u);
     let mut parts = Vec::new();
     // (template node, inherited placement, effects, and container shape)
@@ -386,6 +451,7 @@ pub fn classify(doc: Tree<'_>, reactive: &Reactive, u: NodeId) -> Option<Analysi
         }
         let mut classes = BTreeMap::new();
         let mut key = BTreeMap::new();
+        let mut tokens = BTreeMap::new();
         let mut reasons = Vec::new();
         for (channel, deps) in [(Channel::Shape, &shape), (Channel::Placement, &placement), (Channel::Effects, &effects)] {
             let mut class = Class::Static;
@@ -409,6 +475,9 @@ pub fn classify(doc: Tree<'_>, reactive: &Reactive, u: NodeId) -> Option<Analysi
                     None => {}
                 }
             }
+            for (name, t) in &deps.tokens {
+                tokens.insert(format!("@{name}"), reactive.read(doc, *t).unwrap_or(Value::Number(f64::NAN)));
+            }
             if !constant.is_empty() {
                 reasons.push(format!("{} depends on {}", channel.name(), constant.join(", ")));
             }
@@ -422,7 +491,7 @@ pub fn classify(doc: Tree<'_>, reactive: &Reactive, u: NodeId) -> Option<Analysi
             key.insert(format!("{target}.{leaf}"), value.clone());
             reasons.push(format!("{} overridden ({leaf})", channel.name()));
         }
-        parts.push(PartClass { node: local, copy, draws: draws(ty), classes, key, reasons });
+        parts.push(PartClass { node: local, copy, draws: draws(ty), classes, key, tokens, reasons });
     }
     Some(Analysis { instance: u, definition: def, notation, inputs, parts })
 }

@@ -8,13 +8,79 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
-**Next — M2, trial A.** Give a fresh agent the optical project on the updated
-SDK. Ask it to correct the alignment without moving the detector and add a
-synchronized side view. Keep the original brief for comparison. Save the
-before/after images, hit, source key, input, proposed edit, preview and
-preservation checks. Establish whether the agent diagnosed the error visually
-or inferred it from readouts. Ask before spending on a run. If blocked, prepare
-the fixture and check the account integration baseline independently.
+**M2 controls verified 15 December.** Empty paths and empty auto-width
+labels no longer expand template bounds to the origin. A fresh schema 27
+WebGL2 seed gave L1 bounds [476, 155, 484, 305] centered at x=480 in all nine
+controls. All nine matched expectations with the original ledger and real
+layout reports. Six smoke assertions, 12 spatial tests and both native
+placement tests passed. Local artifacts are in `.agents/bench/a-bounds-verified/`.
+Use the seed and ledger together. The scripted run establishes grader behavior
+only.
+
+**Trial A · 15 December · unaided edit passed, visual diagnosis unproven.**
+Fresh Opus 5.5 through Claude Proxy, WebGL2 on `cb2089e1`, original brief and
+schema 27 seed. One startup read failed on document replacement before the
+participant started. Retrying that read passed the seed equality check.
+11 successful calls, three image responses, 102 s from host start to last
+response. Cost unavailable. Local evidence under
+`.agents/bench/optical-2af89d12-f91b-4abc-9f77-b11998d4a2f1/` includes
+calls.jsonl, reply.txt, final.json, report.md, scored images and side.png.
+
+- Call 2 exposed the offset and ray trace before capture 6. The answer relied
+  on numerical evidence. Call 7 corrected L2 and added a side view. Call 9
+  tested a temporary L1 edit and undo. Call 11 revised the scale label without
+  another capture. No isolated preview or pixel-to-hit trace was demonstrated.
+- Spot y went from +1200 to 0 µm, detector fixed, 11/11 preserved. Both probes
+  changed the generated scene (18/31 and 8/31 items). The blind reviewer
+  identified all three states but relied on labels and colour. The diagram
+  extends to y=1304 on the 1600×1000 page. The full region shows the correct
+  dashed original path and explanation. The standard frame clips both.
+  The baffle is in model output but absent from drawn items as intended.
+
+**M2 presentation check.** The SDK now exposes `iron.verify()` for the standard
+1600×1000 2D frame. Reopening the saved trial flagged 20 items, 303.6 px
+bottom overflow and model #22 with example keys. A corrected scene passed
+at 1× and 2×. Crops, stale reads and empty page lists cannot certify a pass.
+This checks the standard frame, independent of live panel zoom.
+
+**M2 visual diagnosis · 16 December · two trials, both passed.**
+`code-bench/bench-visual/` gates a fresh participant to four number-free
+pictures (top, side, P1 face, DET face) until it locks a diagnosis with pixel
+citations; only then does the SDK open. Five held-out faults and an aligned
+control, none of them A's fault. 28 offline tests and 11/11 dry scenarios
+matched, including a false alarm, an ungrounded answer and a wrong answer
+later corrected (scored as not independent). The pictures show each fault
+without readouts.
+
+Trials on `7bfd7a21` (WebGL2), each a fresh Opus 5.5 high through the
+`claude` CLI in an empty `/tmp` directory with only Bash (curl) and Read; no
+repo context, no SDK before the lock (hash chains intact).
+
+- **`vd-0n`, aligned control (random draw):** locked "aligned" from pixel
+  measurements of all four views (7/10 citations grounded), then confirmed
+  through the SDK in 5 calls and made no edit. 69 s, $0.34.
+  `.agents/bench/visual-trial-b359e437-a904-467a-b785-50648636101f/`.
+- **`vd-3q`, L1 y −0.2 mm (fault drawn at random after the control):** locked
+  L1 / y / − before any SDK call (6/7 grounded), reasoning from L1's tick 4 px
+  low in the side view, the focus below the P1 crosshair with the pinhole
+  centred, and the DET spot above centre through the inverting relay. Then set
+  L1 `dy_mm` to 0 in one commit: spot (0, 0) µm, 100 % through P1, ledger kept,
+  `iron.verify` passed. 7 SDK calls, 65 s, $0.28.
+  `.agents/bench/visual-trial-dccce4e5-c071-4d3b-b7ab-026fcb1e09c3/`.
+- A blind reviewer who saw only the four pictures and the locked answer reached
+  the same diagnosis from the pixels and rated every citation **supported**.
+
+This meets the README's bar for **independent visual diagnosis** on one fault
+and one control: M2 exit 2 is met at n = 1. Still open: the other four faults
+(three include blocked light), and repeat runs to measure the rate rather than
+one success. The participant noted the gate keeps serving the pre-fix
+pictures after the lock, which is by design.
+
+**Next — M2.** Measure whether a fresh agent uses this feedback after its last edit. Preserve A for comparison. Test visual diagnosis separately
+with a fresh participant who must record image evidence before numerical
+readouts reveal the answer. Done 16 December (above). Next for M2: run the
+remaining held-out faults and measure whether a fresh agent uses `iron.verify`
+after its last edit, which trial A missed.
 
 The first run preserved 11/11 ledger entries and passed the edit, but the trace
 and readouts explained the diagnosis. Nine scripted controls passed. The pre-recovery run recorded 13 calls, two errors, four image responses and 170 seconds to the last call. Neither
@@ -24,7 +90,7 @@ they do not change the baseline.
 | Work | Verified or reported so far | Next decision or check |
 |---|---|---|
 | M1 · Connected workspaces | Local multiplayer and recovery verified. Account server reported separately. | Check server PR and deployment, then open the same document from two signed-in devices. |
-| **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | **Run A end to end**, then close demonstrated gaps. |
+| **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | Test patchable source and batched edits against the vq-1 build traces. Continue held-out visual diagnosis. |
 | M3 · Assets and scale | Typed image references, portable archives and lazy image demand work. | Measure partial loading, memory and eviction against full loading. |
 | M4 · Creative freedom | Generated scenes, indexed meshes, basic materials and image planes work. | Build hierarchy and shared geometry, then compare visual quality in B and scale in D. |
 | M5 · Interaction and simulation | Reversible 2D gestures, clocks and code models work. | Drive one assembly from three interfaces and run E. |
@@ -81,6 +147,49 @@ Only narrow conflict guards further if real concurrent edits justify it.
 **Pass when** a fresh agent completes A and demonstrates independent visual
 diagnosis. Record the separate reference exercise and missing E3 task 5 repeat.
 
+#### M2 · Patchable source and batched edits (AF-48 proposal)
+
+**Priority.** Run alongside the M4 responsive-page experiment. Keep the two
+measurements separate. One targets authoring effort, the other visual quality.
+The earlier [virtual file experiment](../../.claude/skills/run-iron/code-bench/vfs/prompts.ts)
+tested file tools and editable markup. Keep document structure in Iron and
+extend the existing JavaScript authoring environment with access to source.
+
+**Evidence.** In the vq-1 beam and filter builds, Iron ended around 119–120k
+context tokens versus 59–62k for web. The beam build took 27 model requests
+versus 7. A rejected stack option led to resending about 21,000 characters.
+These two traces motivate a trial. Cached reads accumulate across requests
+and do not count unique context or establish a compaction frequency.
+
+1. **Recover failed builds first.** Retain the submitted source as a draft
+   scoped to the agent thread and document, even when parsing or validation
+   fails. Return its handle, revision and a small error excerpt with location.
+   Allow a small guarded patch and an explicit retry without resending the
+   script. Never silently replay a script that may already have committed.
+   Keep failed transactions atomic and distinguish earlier successful commits.
+2. **Expose a small source workspace in one SDK call.** Offer familiar list,
+   bounded line reads, search with context, and guarded edits. Let JavaScript
+   filter, map, use regular expressions and assemble multiple edits locally.
+   Return compact matches, diffs and diagnostics by default. Show one working
+   example in discovery. Reuse the native provider's existing file tools for
+   real files. Avoid a shell parser or another language runtime in the browser.
+3. **Keep one owner per edit.** Draft changes affect only the draft. Live
+   code-model sources are projections addressed by stable document and node
+   identity. Route edits to several models and ordinary property changes through
+   one existing transaction, preview it, then commit once. Reject ambiguous or
+   stale replacements as a batch. A retained creation script cannot overwrite
+   subsequent human edits by regeneration. Keep shared modules and persistent
+   project files as separate M3/M6 design decisions.
+
+**Acceptance.** Replay a failed large build with a one-line correction, then
+change two models and a property in one call. Verify failure leaves the
+document untouched, one undo restores the whole successful edit, and a peer
+edit or document switch cannot redirect or overwrite work. Compare with the
+existing SDK on matched vq-1 tasks before changing the default. Record repeated
+source bytes, output tokens, requests, peak context, actual compactions, time,
+cost, correctness and final screenshots. In M6 trial C, replace the agent and
+verify the project remains editable without the original draft or chat.
+
 ### M3 — scale assets and partial loading
 
 Extend verified image references to geometry and persistent source files (PDFs,
@@ -101,6 +210,127 @@ shadows and environments → glTF/GLB import → programmable effects where B/E 
 need. Improve typography and combined 2D/3D presentation. Verify rendered
 pixels, transformed picking, bounds and resource reuse on WebGL2, WebGPU and
 native. Run B/D.
+
+#### B · Visual quality and refinement
+
+Start measuring now, alongside M2. The [historical comparison](round-2/2-visual.md)
+favoured web in 21 of 22 judgments on 11 pairs. Repeated judgments on a pair
+are correlated. Keep those results separate from the new benchmark.
+
+1. Match each Iron task to a specified web stack (plain HTML, React or Three.js).
+   Hold the model, brief, references, data, interaction requirements, time and
+   tool budgets constant. Use fresh participants. Include a linked 2D/3D view
+   and a control-heavy design. Keep the first attempt before giving either
+   author a chance to inspect screenshots and refine the same design.
+2. Compare the same document in light and dark at wide and narrow sizes.
+   Exercise a longer label and a changed draggable value. Preserve functionality
+   and data. Catch improvements obtained by hiding controls or dropping content.
+3. Blind judges to platform and author. Record ties, concrete visible defects
+   and per-axis preferences for hierarchy, spacing, typography, contrast, palette,
+   control affordances and visual explanation. Compare final quality and the
+   change from first draft separately. Keep correctness, effort and cost visible.
+4. Investigate recurring losses with small SDK probes. Check authorable theme
+   tokens, draggable accent colours, nested flex sizing and component resizing.
+   Score appearance without rewarding any particular implementation technique.
+   If a probe works but agents miss it, repeat with a concise worked example.
+   If the API is missing or the rendered result breaks, add the smallest general
+   capability or regression fix. Recheck on a held-out design before claiming a win.
+
+Record the first failing example and the next experiment here. Synthetic judging
+and scripted controls validate the harness only. Ask before paid comparisons.
+
+**State · 16 December.** The harness is built and checked offline
+(`creative/vq*.ts`: four cases, `vq-html-filter`, `vq-react-battery`,
+`vq-three-beam`, `vq-three-heatsink`; first draft and one screenshot-guided
+revision per arm; light/dark, wide/narrow, long label and dragged value per
+capture; `vq-check.ts` 166 assertions on synthetic fixtures). The brief leaves
+palette to the designer, so it no longer rewards orange controls. No paid round
+has run. Decided 16 December: run the first round after the design fixes
+below land and the probes pass, with no pre-fix baseline; the historical
+21-of-22 result is the reference (about 70–90 min and $30–40 at Opus 5.5 high,
+plus two judges).
+
+The design probes (`code-bench/design-probes/`, item 4) ran in Chrome at 1×:
+26 ok, 9 gap-api, 7 gap-docs, 8 bug-layout, 7 bug-component, 1 bug-render,
+11 unmeasured, 0 probe errors (`.agents/bench/design-probes/2026-12-16T06-52-31-051Z@1/`).
+First failing examples:
+
+- **Dark mode is unreadable.** Tokens switch (`@surface` #fcfcfb → #1a1a19) but
+  the captured page background stays #ffffff, so `@ink` text drops to 1.1–2.4:1.
+- **Orange inputs.** `std:slider` defaults to `@slider-accent` (#ae743e / #d5a06a).
+  Its `color` input accepts `'@accent'` and works, but no example passes it. Button,
+  field and clock have no colour input; track and thumb only via `tx.override`.
+- **Tokens.** `'@name'` works in props and place inputs but is undocumented; there is
+  no token list or create call, no capture in the other theme, and code-model scenes
+  reject `@tokens` (a param bound to a token works, undocumented).
+- **Components ignore their boxes.** The slider draws its label 15 px above and its
+  readout 78 px right of its box, overlapping the side column at 560 px. A 172 px
+  button label in a 120 px button and a 203 px field label in a 90 px slot overflow.
+- **Stretch does nothing.** In a stretched column, slider and a `defineComponent`
+  kernel with `alignSelf: 'stretch'` keep 200 px at both 900 and 560 px roots
+  (expected Δ 340). Code models cannot take `flexGrow` or learn their width.
+- **Idioms teach coordinates.** 8 literal x/y, 2 stacks, 0 `flexGrow`, 16 literal
+  hex colours (5 orange), 0 tokens.
+
+**Fixed · 16 December.** All six as general capabilities, the old defaults
+deleted (schema 28). The probes read 82 ok, 0 gap, 0 bug, 5 observed,
+0 unmeasured at both 1× and 2× and pass `--strict`
+(`.agents/bench/design-probes/2026-12-16T08-32-36-317Z@1/`, `…08-32-45-375Z@2/`);
+the static survey reads 16/16 ok.
+
+- **Dark mode.** Captures flatten onto the page colour, not white. A capture
+  observes its page, so a page no panel shows takes a theme switch that
+  happened while it rested. Shared instance drawings key on the token values
+  they read, so a light drawing is never reused on a dark page. Uncoloured
+  SDK text is `@ink`. Dark contrast measured on every page: title 16.2:1,
+  slider label 10.1–10.4:1, readout 16.2:1, legend 14.5–16.2:1.
+- **Inputs.** `slider-accent` is deleted. `std:slider` defaults to `@accent`
+  and takes `color`, `track` and `thumb`. Button, field and clock take `color`.
+- **Tokens.** `iron.tokens()`, `tx.token(name, { light, dark })`, `theme` on
+  `iron.capture` and `tx.preview`, `'@name'` in code-model scenes and records,
+  and the syntax and built-in names in `iron.d.ts`.
+- **Boxes.** A component whose picture is one stack lays out in its parent's
+  pass. The slider's label (wrapping) and value sit in its box. The button
+  hugs its label and wraps it inside a given width. A component placed
+  without a width is CSS `width: auto`, with its template width as minimum.
+- **Stretch.** `tx.stack` defaults `alignItems` to `'stretch'`. Placed parts,
+  sized kernels and code models (`flexGrow`, `alignSelf`, `ui.size`) take
+  the width they are given (Δ 340 between the 900 and 560 roots).
+- **Idioms.** IDIOM 1 is a nested flex page with tokens, an accent slider,
+  a code model that reads `ui.size`, and a dark capture. The idioms and
+  catalogue use 0 literal hex colours and 22 tokens.
+
+**Round vq-1 · 16 December · web 8/8 with both judges.** Four cases on
+`59537be8` (after the design fixes), Opus 5.5 high both arms, two turns each,
+$17.63 for agents. Blind judges Opus 5.5 and Sol 6.2 (high) agreed on all 8
+pairs, every one for the web arm, margin 2–3. Report:
+`.agents/bench/vq-1/vq-report.md`; a first attempt that hit account rate
+limits is kept aside in `.agents/bench/vq-1-ratelimited-2026-12-16/`.
+
+- **Narrow windows decide it.** Responsive layout scored 1.0 for Iron and
+  4.0 for web with both judges, on every case. All 12 of Iron's blocking
+  defects are the 900 px view being a crop of the 1600 px page, and the
+  harness's reflow check failed for Iron on every capture. Iron pages have a
+  fixed size and nothing lets a layout follow the view's width, so two agents
+  built "switch to compact layout" buttons instead. This is a missing
+  capability, not unfamiliarity.
+- **Elsewhere the gap is small.** Opus judge, post-refinement: design quality
+  3.75 vs 4.00, theme 4.00 vs 4.00, colour consistency 4.00 vs 4.00,
+  draggable affordance 3.50 vs 4.25. Sol is harsher (layout 2.0 vs 4.0), its
+  layout axis also counting the narrow crop. The design fixes closed the
+  theme and token gaps the probes found.
+- **3D looks plainer.** Three-d 3.0 vs 4.0–4.5: flat lighting, no ground or
+  shadow, stepped colour bands, weak colour-map range (M4 materials and lights).
+- **Refinement did little for either arm.** Composite gain ±0.03; revision turns
+  ran 1–2 min. The revision prompt, not Iron, is the likely limit.
+- **Functional:** Iron's heatsink exposed no draggable canvas handle the harness
+  could find. Effort: Iron 1.37× the cost and wall clock of web.
+
+Next experiment: **responsive pages.** Let a page's root size follow the view
+showing it (an Iron-owned boundary: views), so flex layout, wrapping and
+min/max sizes reflow at 900 px. Let `iron.capture`/`iron.verify` take a width
+so an agent can check both, and add a probe like the design probes. Then rerun
+vq-1's cases unchanged, comparing against this round.
 
 ### M5 — programmable interaction
 
@@ -186,13 +416,72 @@ needs. When a task fails, expose the smallest missing general capability.
 Do not build a special-purpose component for the test or rewrite the whole
 engine. See [the thesis](README.md) and [the original experiments](../specs/code-model-experiment.md).
 
+## Assigning work to Opus 5.5
+
+Give each Opus agent a complete outcome, including investigation, implementation,
+regressions and verification. Start with the first two rows in parallel. Advance
+each column of work as its dependencies clear. Keep a fresh trial participant
+separate from anyone who saw the fixture, grader or intended solution.
+
+| Start condition | Opus assignment | Evidence the lead independently checks |
+|---|---|---|
+| Now · M2 | Reproduce the optical controls, prepare the original trial, then fix observed SDK gaps and repeat with a fresh participant. | Inspect before/after pixels and the diagnosis trace, rerun preservation and verify undo. Obtain approval for paid trials. |
+| M2 · AF-48 proposal | Prototype draft repair and batched model edits after design approval. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
+| Now · M1 | Reconcile account and sync changes in the server design, then deliver the signed-in library and reconnect flow once the combined service contract is verified. | Two devices, same persistent ID, offline replay, revoked access and no silent data deletion. |
+| Native integration | Verify NA-1–7 against the current editor, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
+| M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
+| M4 after asset contracts | Deliver nested placement and shared geometry first. Then assign materials, lighting and import as a second complete rendering task. | Compare rendered pixels, transformed picks and resource reuse across backends, then B and D. |
+| M5 after placement | Build the linked assembly with reversible 3D controls, inspector and shared time. Run a separate frozen-engine interaction challenge. | Exercise cancellation, one undo and synchronized state, then E. |
+| M6 throughout | Maintain handoff fixtures and preservation measurements. Use observed failures to implement reuse, provenance and alternatives. | Replace the agent without history and compare early and late turns in C. |
+
+The lead owns shared contracts, scope decisions, trial independence, integration
+and release decisions. Give concurrent writers disjoint files. Serialize changes
+to the same protocol, generated files or shared runtime. In a shared checkout,
+the lead stages only reviewed files and owns plan updates, commits and pushes.
+Each handoff should include changed paths, reproducible commands, actual results,
+unverified cases and the next unmet check. Inspect the diff, reproduce the main
+user outcome and one failure case, and run the affected integrated checks before
+accepting work. Fix small issues directly. Return substantial gaps in a focused
+assignment with a failing example.
+
+### Integration dependencies checked 15 December 2026
+
+- [Native PR 20](https://github.com/sansseriff/Ironfell/pull/20) reports all seven
+  stages at `a768b8ab`. This supersedes the NA-4 progress snapshot above.
+  Check the single-document boundary and communicate the provider's existing
+  tool trust settings. Third-party registry install remains unverified.
+- [Accounts PR 2](https://github.com/sansseriff/iron-platform/pull/2) at
+  `170ab34` conflicts with `sync-replicas` at `f722732` in API, assets, room
+  and sync. Migration 0004 deletes scopes without organizations. Resolve the
+  combined branch, confirm data disposition and verify on disposable data
+  before any authorized merge that deploys to dev.
+
+**M1 implementation order after source review**
+
+1. Combine the server changes away from master. Both branches use migration
+   0004. Check applied versions before numbering the combined migrations.
+   Stop before deleting unassigned scopes unless their disposition is approved.
+   Verify deployment configuration and bootstrap on disposable data.
+2. Preserve schema 27 atomic publication. Authorize staging against the target
+   organization before a scope exists. Include organization, user, scope and
+   hash in staged identity. Verify membership again at creation. Test incomplete
+   publication and isolation across users and across one user's organizations.
+3. Coordinate server and editor role delivery before enabling the library.
+   Install viewers read-only. Distinguish changed roles, expired sign-in,
+   removed access and transport loss even if the socket never opens. Preserve
+   pending edits for their original account. Test switching users on one device,
+   role downgrade during editing and reconnect with unsent work.
+4. Prove automatic discovery and convergence on two devices with disposable
+   accounts. Verify native sign-in separately. These checks are pending.
+
+
 ## How to resume and when to stop
 
 1. Read this file, roadmap Status and the relevant implementation spec. Check
    both checkout and upstream state. Use the **next action** below unless a
    newer user request takes priority. Read it again after compaction or a handoff.
 2. Pick the first unmet acceptance check. Delegate most independent work to
-   Opus 5.5; try Gemini Neon when available. Keep cross-cutting decisions,
+   Opus 5.5 using the assignments above. Keep cross-cutting decisions,
    integration and verification with the lead. Give each agent one file boundary,
    an acceptance test and the relevant goal IDs. Do not wait to start independent work.
 3. Verify in the real editor as well as focused tests; follow AGENTS.md for smoke,
@@ -210,19 +499,19 @@ engine. See [the thesis](README.md) and [the original experiments](../specs/code
 
 **Baseline from 12 December — 14 working / 19 partial / 4 not started.**
 These historical counts predate recovery. The table tracks capability IDs,
-not M1–M6 progress. No comparative exit has been proven. Each numbered
+not M1–M6 progress. Trial A has since passed the unaided edit check. Visual diagnosis remains open. Each numbered
 item is counted once. W = implemented at the stated scope, P = incomplete or
 missing evidence, N = absent. Update totals and cite tests when moving an item.
 The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 
 | ID | State | Capability and remaining check |
 |---|---|---|
-| 1.1 | W | Keep tx.* over virtual files. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
+| 1.1 | W | Keep tx.* authoritative for document mutations. M2 proposes editable source drafts. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
 | 1.2 | W | Bounded declarative view, stable references and overrides. |
 | 1.3 | W | Guarded source edits, planning and stale-version rejection. |
 | 1.4 | W | Searchable typed discovery and executable examples. |
 | 1.5 | W | Actionable intent and layout errors; visual failures tracked under 2.8. |
-| 1.6 | P | Fresh-agent benchmark: run A, not merely the scripted fixture. |
+| 1.6 | P | Trial A passed the unaided edit on 15 December. E3 task 5 repetition remains. |
 | 2.1 | W | Evaluated scene inspection. |
 | 2.2 | W | Stable generated-object queries and keys. |
 | 2.3 | P | Pixel ↔ composition, bounds, 3D picks and generated-source trace verified. Raster identity remains. |

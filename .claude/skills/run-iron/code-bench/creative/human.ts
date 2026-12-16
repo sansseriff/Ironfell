@@ -12,6 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Check } from "../human";
 import type { MouseStep, PageHost } from "../page-host";
+import { visualQualityStep } from "./vq-human";
 
 export type CreativeArm = "a" | "b";
 export type CreativeMemory = { notes: string[]; [k: string]: unknown };
@@ -281,7 +282,7 @@ async function dragGesture(
   return { during, frames };
 }
 
-type CheckFn = (name: string, pass: boolean | null, detail: string, frames?: Check["frames"]) => void;
+export type CheckFn = (name: string, pass: boolean | null, detail: string, frames?: Check["frames"]) => void;
 
 async function snapshotDigest(arm: CreativeArm, h: PageDriver, shotPath: string) {
   const img = await shotHash(h, shotPath);
@@ -362,8 +363,8 @@ async function sliderCheck(
   await h.shot(join(dir, `human-${label}-after.png`));
 }
 
-async function handleGestureCheck(
-  stepId: CreativeHumanStepId,
+export async function handleGestureCheck(
+  stepId: CreativeHumanStepId | string,
   handleRe: RegExp | null,
   delta: [number, number],
   bowPx: number,
@@ -507,6 +508,10 @@ export async function creativeHumanStep(
 
   try {
     if (arm === "a") await h.eval(`${CREATIVE_A_LIB}; return true`);
+    if (id.startsWith("vq-")) {
+      await visualQualityStep(id, arm, h, dir, mem, check, out);
+      return out;
+    }
     switch (id) {
       case "vis1h1":
         await sliderCheck(/time|tof|flight|days/i, "tof", arm, h, dir, check);

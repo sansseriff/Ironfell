@@ -419,7 +419,9 @@ sleep 600
 eval (async () => [await bodies(), (await lasers())[0]])()
 # The 3D transform gizmo (manipulate.rs, transform-gizmo): selecting the torus
 # in the Assembly tab shows it; dragging its green (Y) arrow up moves the torus
-# along y only, as one "move mesh"; undo puts it back.
+# along y only, as one "move mesh"; undo puts it back. The default framing
+# (BL-18) puts the gizmo at the torus's centre, its Y arrowhead near
+# (372,330), above the view ring; 125 px up lifts the torus past y 2.
 tab Assembly
 sleep 600
 eval window.torusPos = async () => { const v = await __iron.view({fidelity:'full'}); return v.match(/<mesh id="#Q"[^>]*pos="([^"]+)"/)[1].split(',').map(Number); }
@@ -428,15 +430,17 @@ down
 sleep 200
 up
 sleep 800
-pmove assembly 520 242
+pmove assembly 372 330
 sleep 300
 down
 sleep 300
-pmove assembly 520 227
+pmove assembly 372 315
 sleep 300
-pmove assembly 520 197
+pmove assembly 372 285
 sleep 300
-pmove assembly 520 177
+pmove assembly 372 245
+sleep 300
+pmove assembly 372 205
 sleep 300
 up
 sleep 800
@@ -535,7 +539,7 @@ sleep 400
 # A constant set inside an instance becomes an override on its `use`,
 # which the tree view lists; undo removes it.
 eval (async () => { const [u, m] = await inside('meter', 'dial'); const r = await __iron.edit(`<edit><set id="${m[1]}" x="620" fill.color="#3366ccff"/></edit>`); const v = await __iron.view({fidelity:'full', scope: u}); return [r.ok === true, (v.match(/<override [^>]*>/g) || []).map(o => o.replace(/ (id|target)="[^"]+"/g, ''))]; })()
-eval (async () => { const [, m] = await inside('meter', 'dial'); return m[0].match(/ x="[^"]+"| fill\.color="[^"]+"/g); })()
+eval (async () => { const [, m] = await inside('meter', 'dial'); return m[0].match(/ x="[^"]+"| color="[^"]+"/g); })()
 key Meta+z
 sleep 400
 eval (async () => { const [u, m] = await inside('meter', 'dial'); const v = await __iron.view({fidelity:'full', scope: u}); return [m[0].match(/ x="[^"]+"/)[0], (v.match(/<override /g) || []).length]; })()
@@ -683,16 +687,24 @@ pmove components 320 604
 pmove components 380 624
 up
 sleep 600
-pmove library 80 184
+pmove library 200 284
 down
 pmove components 20 464
 pmove components 620 604
 pmove components 670 614
 up
 sleep 600
+# Cmd selects the slider (a plain press drives its value), showing its pins.
+# Each step gets a frame: the press must read the hit under the new spot.
+keydown Meta
+sleep 300
 pmove components 405 640
+sleep 300
 down
+sleep 200
 up
+sleep 300
+keyup Meta
 sleep 400
 pdrag components 580 638 670 628
 sleep 600

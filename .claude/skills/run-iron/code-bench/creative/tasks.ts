@@ -17,6 +17,7 @@
  *    with undo and multi-turn refinement.
  */
 import type { Step } from "../tasks";
+import { VQ_TASKS } from "./vq-cases";
 
 export type CreativeTrack = "visual-competition" | "novel-interaction";
 
@@ -194,12 +195,15 @@ export const CREATIVE_CASES: readonly CreativeCase[] = [
 ] as const;
 
 /**
- * Drop-in `Record<string, Step[]>` map compatible with `TASKS` in `../tasks.ts`.
+ * Drop-in `Record<string, Step[]>` map compatible with `TASKS` in `../tasks.ts`,
+ * including the visual-quality cases so `benchmark-code-model.ts --task vq-…` runs them.
  * Opt-in only: consumers must import from `code-bench/creative/tasks.ts`.
  */
-export const CREATIVE_TASKS: Record<string, Step[]> = Object.fromEntries(
-  CREATIVE_CASES.map((c) => [c.id, [...c.steps]]),
-);
+export const CREATIVE_TASKS: Record<string, Step[]> = {
+  ...Object.fromEntries(CREATIVE_CASES.map((c) => [c.id, [...c.steps]])),
+  // Visual-quality cases (`./vq-cases.ts`), judged by `./vq.ts`, not `./judge.ts`.
+  ...VQ_TASKS,
+};
 
 export function getCreativeCase(id: string): CreativeCase | undefined {
   return CREATIVE_CASES.find((c) => c.id === id);

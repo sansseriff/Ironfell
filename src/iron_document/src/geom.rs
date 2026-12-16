@@ -247,7 +247,8 @@ pub fn paint_padding(store: &dyn crate::reads::Reads, id: NodeId) -> f64 {
 /// The local bounds of a drawable 2D node (`rect`, `ellipse`, `slider`,
 /// `path`, `text`), or of a 3D embed's on-screen frame. `None` for a group, an
 /// embed of a 2D composition (its region is the source's content, which a
-/// spatial scene knows), and anything else.
+/// spatial scene knows), a node that draws nothing (an empty path, an empty
+/// auto-width text), and anything else.
 pub fn local_bounds(store: &dyn crate::reads::Reads, id: NodeId) -> Option<LocalBounds> {
     let doc = store.tree();
     let node = doc.live(id)?;
@@ -259,8 +260,24 @@ pub fn local_bounds(store: &dyn crate::reads::Reads, id: NodeId) -> Option<Local
             let outline = crate::shape::outline(store, id)?;
             (crate::shape::to_bez(&outline).bounding_box(), 0.0)
         }
-        "path" => (crate::contour::geometry(store, id).bounds(), PATH_HIT),
-        "text" => (crate::text::measure(store, id).frame, 0.0),
+        // Nothing drawn, nothing bounded: a path with no contours, or an
+        // auto-width text with no words, has no extent, not a box at its
+        // origin. (A scene template's unused shape and label are both, and
+        // would otherwise drag every item's bounds to the scene's origin.)
+        "path" => {
+            let g = crate::contour::geometry(store, id);
+            if g.is_empty() {
+                return None;
+            }
+            (g.bounds(), PATH_HIT)
+        }
+        "text" => {
+            let m = crate::text::measure(store, id);
+            if m.sizing == crate::text::Sizing::AutoWidth && crate::text::content(store, id).is_empty() {
+                return None;
+            }
+            (m.frame, 0.0)
+        }
         // A bare empty is its marker (the bridge draws a box with a cross);
         // one with children is a container, like a group, its bounds theirs.
         "empty" if doc.children(id).is_empty() => (Rect::new(-6.0, -6.0, 6.0, 6.0), 2.0),

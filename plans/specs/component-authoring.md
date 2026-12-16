@@ -216,11 +216,15 @@ dark screenshots. Run-iron fast smoke and the broad gesture fixture remain gates
 
 The built-in slider uses a 5 px rounded track and a 16 px rounded-square thumb at
 its default 24 px height. `slider.color`, `slider.track_color` and
-`slider.thumb_color` default to bindings to `@slider-accent`, `@slider-track` and
-`@slider-thumb`. The built-in accent is warm tan (light `#ae743e`, dark `#d5a06a`);
-all three fields accept custom colours or token bindings. The standard component
-exposes a typed `color | auto` input; Auto follows the theme token. Schema 13 adds
-these fields; schema 14 adds template contexts. Older schemas are refused.
+`slider.thumb_color` default to bindings to `@accent`, `@slider-track` and
+`@slider-thumb`. The level takes the theme's accent (light `#2a78d6`, dark
+`#3987e5`), the same as a primary button; the slider's own warm-tan
+`@slider-accent` was deleted on 2026-12-16 (schema 28). All three fields accept
+custom colours or token bindings. The standard component exposes typed
+`color | auto` inputs `color`, `track` and `thumb`; Auto follows the theme token.
+Its picture is a stack: a header (the label, which wraps, and the value) over the
+track, all inside the slider's box. Schema 13 adds these fields; schema 14 adds
+template contexts. Older schemas are refused.
 
 One geometry module supplies rendering, SVG export and hit testing. The whole
 visible thumb, including its overhang beyond either endpoint, plus a 3 px grab

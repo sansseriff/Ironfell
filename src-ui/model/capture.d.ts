@@ -11,6 +11,10 @@ export interface CaptureOptions {
   density?: number;
   /** A workspace panel showing this composition in 2D: frame what it shows now. Not with region. */
   panel?: string;
+  /** Picture it in this theme ('light' or 'dark'): its @tokens take that theme's values
+   *  and the page its background. Default: the theme the app shows. Another theme
+   *  is drawn in a throwaway copy, so the app never switches. Not with panel. */
+  theme?: 'light' | 'dark';
 }
 
 /** A 2D capture: pixel ↔ composition px. */
@@ -34,6 +38,21 @@ export interface CaptureFrame2d {
   content: Box | null;
   /** The panel whose visible region was framed, when one was asked for. */
   panel?: string;
+  /** How this picture relates to what the person sees (added by the SDK). */
+  presentation?: Presentation;
+}
+
+/** A 2D capture against the presentation frame: the part of a page the person sees. */
+export interface Presentation {
+  /** The presentation frame, composition px: [0, 0, 1600, 1000]. */
+  frame: Box;
+  /** The picture covers exactly that frame. A default capture frames the content
+   *  instead, and a region or panel crops: neither shows what the person sees. */
+  matches: boolean;
+  /** Painted content beyond each side of the frame, px, whatever this picture framed. */
+  contentPast: { side: 'left' | 'top' | 'right' | 'bottom'; by: number }[];
+  /** What to do when the picture is not the presentation frame or content runs past it. */
+  note?: string;
 }
 
 /** A 3D capture: its size and camera. Its pixels are rays, not composition points. */

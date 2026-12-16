@@ -88,8 +88,12 @@ fn the_library_recolours_its_cards_for_the_theme() {
     // meter's face, rim, label and reading, the button's and the clock's
     // face, edge and text, the slider's label and value, and the field's
     // label, box, edge and entry, the callout's leader, point and note,
-    // plot_grid's grid stroke (@grid), and plot_legend's box fill and edge (@surface, @grid).
-    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 2 + 4 + 3 + 3 + 2 + 4 + 3 + 3);
+    // and plot_legend's box fill and edge (@surface, @grid), and the three
+    // parts baked in @accent / @series-1 (a series swatch's fill and edge,
+    // the cursor dot), whose dark value is the accent's. plot_grid,
+    // plot_line and plot_area draw only from data, so their previews are
+    // empty paths, which bound nothing: no preview, nothing to recolour.
+    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 2 + 4 + 3 + 3 + 2 + 4 + 3 + 2 + 3);
     store.apply_session(dark).unwrap();
     assert!(standard::library_theme_ops(store.tree(), false).is_empty());
 }

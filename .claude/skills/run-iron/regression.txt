@@ -34,8 +34,9 @@ shot after-square-drag
 # The torus is in the 3D "assembly" composition, which the viewer's `main`
 # composition embeds as a camera view at (815,10) 200x350; the derived
 # default view frames the torus and the card plane, the torus near
-# document (875,200).
-ddrag 875 200 845 245
+# document (875,200). That is its hole: a press hits the mesh's triangles
+# (since 2026-12-13), so it grabs the ring's front, 17 px lower.
+ddrag 875 217 845 262
 shot after-torus-drag
 key Meta+z
 key Meta+z
@@ -163,7 +164,7 @@ key Meta+z
 sleep 400
 # Stage C1 (ECM phase 2 exit), in the main layout (ECM §7.4): the cartoon
 # box (scene, document 520,590 110x70) and the torus (the assembly's view,
-# near 875,200) are two compositions side by side in one viewer. Select the
+# ring's front near 875,217) are two compositions side by side in one viewer. Select the
 # box, shift-click the torus, press Link: one "link" transaction creates
 # one entity with both as figures.
 pclick viewer 575 625
@@ -171,7 +172,7 @@ pclick viewer 575 625
 # one frame, and the click then reads as a shift-click that adds.
 sleep 400
 keydown Shift
-pclick viewer 875 200
+pclick viewer 875 217
 keyup Shift
 sleep 400
 eval __iron.selection()
@@ -188,18 +189,19 @@ pclick viewer 300 720
 dmove 575 625
 sleep 600
 shot c1-hover-box
-dmove 875 200
+dmove 875 217
 sleep 600
 shot c1-hover-torus
 # Show in frames the counterpart: from the box, the viewer pans the
-# assembly's view to its centre (the torus then near 473,388); from the
+# assembly's view to its centre (the torus's hole then near 473,388, its
+# ring's front at 473,405); from the
 # torus, it pans the box to the centre.
 pclick viewer 575 625
 sleep 400
 click Show in assembly
 sleep 600
 shot c1-show-in-assembly
-pclick viewer 473 388
+pclick viewer 473 405
 sleep 400
 click Show in scene
 sleep 600

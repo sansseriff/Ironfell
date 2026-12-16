@@ -215,6 +215,16 @@ async function main() {
         console.log(`  arm ${arm}: ${m.ok ? "ok" : "FAILED " + m.error?.slice(0, 200)} ${Math.round(m.ms / 1000)} s, ${m.calls} calls, ${m.toolCalls} tools (${m.toolErrors} errors), out ${m.output}, $${m.costUsd.toFixed(2)}`);
         await record(arm, turn);
       }));
+      // An API failure (rate limit, overload) is the harness's fault, not the participant's:
+      // grading a half-built page or resuming a cut-off session would both be unfair, so
+      // stop and leave the case to be rerun from scratch in a fresh directory.
+      const infra = ARMS.filter((arm) => /API Error/.test(state.arms[arm].turns.at(-1)?.error ?? ""));
+      if (infra.length) {
+        save();
+        console.error(`ABORTED: API failure on arm ${infra.join(", ")} at turn ${turn}; rerun ${TASK} from scratch (no --resume of ${OUT})`);
+        for (const h of Object.values(hosts)) await h?.close();
+        process.exit(3);
+      }
     } else {
       for (const arm of ARMS) {
         const perform = Object.hasOwn(CREATIVE_TASKS, TASK) ? creativeHumanStep : humanStep;

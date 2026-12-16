@@ -18,7 +18,10 @@ use std::fmt;
 
 /// The format's version. Only this one loads: there are no saved files
 /// from earlier versions to keep (decided 2026-11-02), so a format change
-/// bumps it and drops the old reader rather than migrating. Schema 27 types
+/// bumps it and drops the old reader rather than migrating. Schema 28 adds
+/// CSS min/max sizes to layout containers (`layout.min_w` … `layout.max_h`)
+/// and drops the `slider-accent` token (sliders take the theme's accent).
+/// Schema 27 types
 /// `mesh.image` as an asset reference (`{"asset": "<sha256>"}`, `asset('…')`
 /// in a formula) instead of text, so saving walks authored references for
 /// its manifest (plans/integration-recovery.md 2A). Schema 26 moves
@@ -44,7 +47,7 @@ use std::fmt;
 /// (background, grid); 9 named
 /// the scope in the header (scopes.md §3); 8 packed paths' outlines into
 /// `path.d`; history before that is in git.
-pub const SCHEMA: u64 = 27;
+pub const SCHEMA: u64 = 28;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError(pub String);

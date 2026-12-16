@@ -235,11 +235,17 @@ fn a_stack_lays_out_placed_parts_and_a_plot_fills_the_room_left() {
         { "op": "place", "def": "std:button", "in": "$g", "id": "$b", "props": { "name": "b", "x": 0, "y": 0 } },
     ]));
     let (p, b) = (a["$p"], a["$b"]);
-    assert_eq!(num(&store, p, "size.w"), Value::Number(564.0), "700 less the gap and the button's 120");
-    assert_eq!((num(&store, p, "transform2d.y"), num(&store, b, "transform2d.x")), (Value::Number(0.0), Value::Number(580.0)), "top-aligned, then the button");
+    let f = |v: Value| v.as_f64().unwrap();
+    // The button hugs its label (CSS width: auto): "Button" and 14 px either side.
+    let bw = f(num(&store, b, "size.w"));
+    assert!((50.0..80.0).contains(&bw), "the button hugs its label: {bw}");
+    let pw = f(num(&store, p, "size.w"));
+    assert!((pw - (700.0 - 16.0 - bw)).abs() < 0.01, "700 less the gap and the button: {pw}");
+    assert_eq!(num(&store, p, "transform2d.y"), Value::Number(0.0), "top-aligned");
+    assert!((f(num(&store, b, "transform2d.x")) - (pw + 16.0)).abs() < 0.01, "then the button");
     let doc = store.tree();
     let frame = doc.descendants(p).into_iter().find(|&n| doc.get::<facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str()) == Some("frame")).unwrap();
-    assert_eq!(num(&store, frame, "size.w"), Value::Number(564.0), "the plot redraws at its new width");
+    assert!((f(num(&store, frame, "size.w")) - pw).abs() < 0.01, "the plot redraws at its new width");
 }
 
 /// The annotation parts (bitter-lesson `BL-9`) and the readout's headline:

@@ -2,6 +2,7 @@
 //! A binary of their own: in `suite`, registering would change every other
 //! test's text measure partway through the run.
 
+mod design;
 mod layout;
 #[allow(dead_code)]
 mod page;

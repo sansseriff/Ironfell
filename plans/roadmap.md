@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [M2 presentation verification](bitter-lesson/mission.md) | 2026-12-15 · Full-frame verification, commit feedback and capture framing. Saved trial A correctly flagged 303.6 px of overflow. Corrected scene passed at both densities. |
 | [Visual quality benchmark](bitter-lesson/mission.md) | 2026-12-15 · Defined paired design and refinement checks for M4 alongside M2. New comparisons pending. |
 | [M2 independent trial A](bitter-lesson/mission.md) | 2026-12-15 · Opus 5.5 centred the beam, preserved 11/11 and produced synchronized geometry. The standard frame clipped the explanation. Diagnosis relied on readouts. Startup retry verified with seed equality and six smoke assertions. |
 | [M2 evaluated bounds](bitter-lesson/mission.md) | 2026-12-15 · Empty template geometry excluded from bounds. Incremental empty-to-visible transitions match fresh indexing. All nine WebGL2 controls matched, including L1 at x=480. Independent visual diagnosis remains open. |

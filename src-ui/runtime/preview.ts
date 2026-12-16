@@ -9,7 +9,7 @@
  * pending transaction, and the worker is terminated afterwards.
  */
 import type { ModelImage } from '../model/images';
-import type { Box, CaptureFrame, CaptureOptions, CapturePixels } from '../model/capture-frame';
+import { PRESENTATION_SIZE, type Box, type CaptureFrame, type CaptureOptions, type CapturePixels } from '../model/capture-frame';
 import { readyPicture } from './ready_picture';
 import { encodeBase64 } from './image_decode';
 type AssetReader = (hash: string) => Promise<Uint8Array | null>;
@@ -67,7 +67,8 @@ export interface PreviewBatchAnswer {
   errors?: PreviewError[];
 }
 
-export const PREVIEW_DEFAULT: [number, number] = [1600, 1000];
+/** A preview's layout report viewport unless given: the presentation frame. */
+export const PREVIEW_DEFAULT: [number, number] = PRESENTATION_SIZE;
 const MIN_EDGE = 64;
 const MAX_EDGE = 2048;
 export const PREVIEW_DEADLINE_MS = 45_000;

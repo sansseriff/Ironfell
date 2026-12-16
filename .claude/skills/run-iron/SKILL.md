@@ -44,6 +44,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 |---|---|
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
+| `bun .claude/skills/run-iron/code-bench/presentation-smoke.ts` (Vite on 5197) | ~5 s. Expect `PASS: off-page generated items flagged by commit status, capture frame and iron.verify at 1x/2x; corrected page verifies` |
 | `bun .claude/skills/run-iron/code-bench/capture-frame-smoke.ts` (Vite on 5197) | ~3 s; expect `PASS: 1x/2x PNG pixels map to authored rectangles at full and reduced density` |
 | `bun code-bench/takeover-smoke.ts` (Vite 5198 WebGL2, or set IRON_URL) | ~8 s. Expect `PASS: two-tab transfer drains delayed edits, cancels drag and refuses stale writes`. |
 | `bun code-bench/reinstall-smoke.ts` (WebGL2, set IRON_URL) | ~10–20 s. Expect `PASS 4A-1: delayed local mock chat rejected across equal-version switches` and `PASS 4A-2: same-scope, same-version reinstall reset pending preview`, with model replay and matching red and blue pixel counts. |

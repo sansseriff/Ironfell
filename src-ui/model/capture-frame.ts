@@ -13,8 +13,8 @@
  * frame is a fact the agent reads, not one it must guess from the image.
  */
 
-import type { CaptureFrame, CaptureFrame2d } from './capture';
-export type { Box, CaptureOptions, CaptureFrame, CaptureFrame2d, CaptureFrame3d, CapturePixels } from './capture';
+import type { Box, CaptureFrame, CaptureFrame2d, Presentation } from './capture';
+export type { Box, CaptureOptions, CaptureFrame, CaptureFrame2d, CaptureFrame3d, CapturePixels, Presentation } from './capture';
 
 function planar(frame: CaptureFrame, what: string): CaptureFrame2d {
   if (frame?.dims === '2d') return frame;
@@ -31,4 +31,33 @@ export function fromPixel(frame: CaptureFrame, pixel: [number, number]): [number
 export function toPixel(frame: CaptureFrame, point: [number, number]): [number, number] {
   const f = planar(frame, 'toPixel');
   return [(point[0] - f.origin[0]) * f.density, (point[1] - f.origin[1]) * f.density];
+}
+
+/** The presentation frame: what the person sees of a 2D page at 1:1, composition px.
+ *  The layout report, previews and `iron.verify` all measure against this one box. */
+export const PRESENTATION: Box = [0, 0, 1600, 1000];
+/** Its width and height, px. */
+export const PRESENTATION_SIZE: [number, number] = [PRESENTATION[2] - PRESENTATION[0], PRESENTATION[3] - PRESENTATION[1]];
+
+type Side = Presentation['contentPast'][number]['side'];
+
+/** Content beyond `frame`'s sides by more than a pixel, rounded to 0.1 px. */
+export function pastSides(content: Box | null, frame: Box = PRESENTATION): { side: Side; by: number }[] {
+  if (!content) return [];
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  const sides: [Side, number][] = [['left', frame[0] - content[0]], ['top', frame[1] - content[1]], ['right', content[2] - frame[2]], ['bottom', content[3] - frame[3]]];
+  return sides.filter(([, by]) => by > 1).map(([side, by]) => ({ side, by: r1(by) }));
+}
+
+/** A 2D capture's relation to the presentation frame, from what the engine reported. */
+export function presentationOf(frame: CaptureFrame2d, view: Box = PRESENTATION): Presentation {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  const matches = frame.region.every((v, i) => near(v, view[i]));
+  const contentPast = pastSides(frame.content, view);
+  const framed = frame.panel ? `panel ${frame.panel}'s view` : matches ? 'the presentation frame' : `[${frame.region.map(Math.round).join(', ')}], not the presentation frame`;
+  const past = contentPast.map((p) => `${p.side} by ${p.by} px`).join(', ');
+  const note = contentPast.length
+    ? `Framed on ${framed}. Content runs past the ${view[2] - view[0]} × ${view[3] - view[1]} presentation frame (${past}); that part lies outside the standard page. Fix it, then check with iron.verify().`
+    : matches ? undefined : `Framed on ${framed}: the standard page is [${view.join(', ')}]. Check that with iron.verify().`;
+  return { frame: view, matches, contentPast, ...(note ? { note } : {}) };
 }

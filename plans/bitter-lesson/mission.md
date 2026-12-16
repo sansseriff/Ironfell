@@ -37,8 +37,13 @@ calls.jsonl, reply.txt, final.json, report.md, scored images and side.png.
   dashed original path and explanation. The standard frame clips both.
   The baffle is in model output but absent from drawn items as intended.
 
-**Next — M2.** Verify layout against the actual presentation frame after
-the last edit. Preserve A for comparison. Test visual diagnosis separately
+**M2 presentation check.** The SDK now exposes `iron.verify()` for the standard
+1600×1000 2D frame. Reopening the saved trial flagged 20 items, 303.6 px
+bottom overflow and model #22 with example keys. A corrected scene passed
+at 1× and 2×. Crops, stale reads and empty page lists cannot certify a pass.
+This checks the standard frame, independent of live panel zoom.
+
+**Next — M2.** Measure whether a fresh agent uses this feedback after its last edit. Preserve A for comparison. Test visual diagnosis separately
 with a fresh participant who must record image evidence before numerical
 readouts reveal the answer. Ask before another paid run.
 

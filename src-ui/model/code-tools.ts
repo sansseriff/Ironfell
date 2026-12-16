@@ -13,7 +13,7 @@
  */
 import type { ModelImage } from './images';
 import type { Picture } from './api';
-import { fromPixel, toPixel, type CaptureOptions } from './capture-frame';
+import { fromPixel, toPixel, presentationOf, PRESENTATION, PRESENTATION_SIZE, type CaptureFrame, type CaptureOptions } from './capture-frame';
 import { discovery } from './discovery';
 import { lookAt } from './look-at';
 
@@ -43,8 +43,8 @@ type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
 type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'library_list' | 'library_describe' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
-/** The person's view of a page at 1:1, px (the code-mode prompt says the same). */
-const VIEW: [number, number] = [1600, 1000];
+/** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
+const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
 type QueryOptions = { in?: string; type?: string; name?: string; hasMeta?: Record<string, unknown>; key?: string };
 type FindOptions = { in?: string; type?: string; name?: string; def?: string } & ReadOptions;
@@ -359,10 +359,18 @@ interface Session {
   logs: string[];
   /** Pictures the run took: sent as images, not as base64 in the text. */
   images: ModelImage[];
+  /** This run wrote (a commit or an undo); the last commit's layout report, when it read one. */
+  wrote?: { layout: Record<string, unknown> | null };
+  /** This run ran `iron.verify`, stale or not. */
+  verified?: { version: number; ok: boolean; failing: string[] } | null;
 }
 /** What the person did is measured per installed document: `mark`'s baseline and the marks
  *  `humanDelta` reported. Another instance starts afresh. */
-interface History { instance: string | null; baseline: number | null; reported: Map<string, any> }
+interface History {
+  instance: string | null; baseline: number | null; reported: Map<string, any>;
+  /** The version the agent's last write (commit or undo) left. */
+  wrote: number | null;
+}
 
 export class DocumentReplaced extends Error {
   name = 'DocumentReplaced';
@@ -370,38 +378,63 @@ export class DocumentReplaced extends Error {
 }
 
 export function makeCodeTools(host: CodeHost) {
-  let history: History = { instance: null, baseline: null, reported: new Map() };
+  const fresh = (instance: string | null): History => ({ instance, baseline: null, reported: new Map(), wrote: null });
+  let history: History = fresh(null);
   /** The history of `at`'s instance, replacing another instance's. */
   const historyOf = (at: DocumentIdentity) => {
-    if (history.instance !== at.instance) history = { instance: at.instance, baseline: null, reported: new Map() };
+    if (history.instance !== at.instance) history = fresh(at.instance);
     return history;
   };
   const open = (bindReads: boolean): Session => ({ signal: host.documentSignal?.(), bindReads, logs: [], images: [] });
   /** A one-shot read outside a script: its own session. */
-  const once = () => session(host, open(false), historyOf);
+  const once = () => session(host, open(false), historyOf, presented);
 
   /** Run an agent script: `iron` and `console` in scope, top-level await allowed. Each run has its
    *  own logs and pictures and is bound to the document it began on. */
   async function run(script: string) {
     const ctx = open(true);
-    const { iron, shown, bind } = session(host, ctx, historyOf);
+    const { iron, shown, bind } = session(host, ctx, historyOf, presented);
     // Bind as the run starts, before the script's first await: a replacement after
     // this point, seen by the host or not, can't redirect its reads or writes.
     bind();
     const console = { log: iron.log, info: iron.log, warn: iron.log, error: iron.log };
     const pictures = () => (ctx.images.length ? { images: ctx.images } : {});
+    const status = () => { const p = presentationStatus(ctx); return p ? { presentation: p } : {}; };
     try {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
       const value = await new AsyncFunction('iron', 'console', script)(iron, console);
-      return { ok: true, logs: ctx.logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value, shown)), ...pictures() };
+      return { ok: true, logs: ctx.logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value, shown)), ...status(), ...pictures() };
     } catch (e) {
-      return { ok: false, logs: ctx.logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ...pictures() };
+      return { ok: false, logs: ctx.logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ...status(), ...pictures() };
     }
   }
 
+  /** After a run that wrote or verified: whether the presentation frame was checked since the
+   *  agent's last write. Read from what the run already observed; nothing is captured here. */
+  function presentationStatus(ctx: Session) {
+    if (!ctx.wrote && ctx.verified === undefined) return null;
+    if (ctx.signal?.aborted) return null;
+    const v = ctx.verified;
+    if (v && (history.wrote === null || v.version >= history.wrote)) {
+      return { verified: true, version: v.version, ok: v.ok, ...(v.failing.length ? { failing: v.failing, next: 'Fix what iron.verify() reported, then verify again.' } : {}) };
+    }
+    return {
+      verified: false, version: history.wrote,
+      ...(ctx.wrote?.layout ? { layout: ctx.wrote.layout } : {}),
+      next: 'Nothing has checked the presentation frame since your last edit. Before finishing, run await iron.verify() and fix what it reports.',
+    };
+  }
+
+  /** A 2D capture's frame, with how it relates to the presentation frame. */
+  const presented = <F extends CaptureFrame | undefined>(frame: F): F =>
+    (frame?.dims === '2d' ? { ...frame, presentation: presentationOf(frame) } : frame);
+
   /** A content picture of a 2D or 3D composition (by name or `#id`, with any 3D
    *  embeds drawn) or of a 3D composition through a camera node (`#id`). */
-  const capture = (source: string, options?: CaptureOptions) => host.picture(source, options);
+  const capture = async (source: string, options?: CaptureOptions) => {
+    const picture = await host.picture(source, options);
+    return picture.frame?.dims === '2d' ? { ...picture, frame: presented(picture.frame) } : picture;
+  };
 
   return {
     run, capture,
@@ -420,7 +453,7 @@ export function makeCodeTools(host: CodeHost) {
   };
 }
 
-function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity) => History) {
+function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity) => History, presented: <F extends CaptureFrame | undefined>(frame: F) => F) {
   // Resolve participant context once per run, only when requested.
   let selected: string[] | undefined;
   const selection = () => [...(selected ??= [...host.selection()])];
@@ -468,6 +501,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     return now;
   }
   const version = async () => (await current()).version;
+  /** Record an agent write: the version it left, and its layout report when one was read. */
+  const wrote = (at: DocumentIdentity, made: number, layout: Record<string, unknown> | null = null) => {
+    const h = historyOf(at);
+    h.wrote = Math.max(h.wrote ?? 0, made);
+    ctx.wrote = { layout };
+  };
   /** A JSON replacer naming this session's pictures instead of inlining them. */
   const shown = (_: string, v: unknown) => {
     const i = ctx.images.indexOf(v as ModelImage);
@@ -1115,7 +1154,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const attach = (shot: Omit<PreviewAnswer, 'shots' | 'version'>) => {
         if (!shot.ok) return { ok: false, errors: this.say(shot.errors ?? [{ message: 'preview failed' }]) };
         if (shot.image) ctx.images.push(shot.image);
-        return shot;
+        return shot.frame ? { ...shot, frame: presented(shot.frame) } : shot;
       };
       if ('shots' in r) return { ok: r.ok, version: r.version, shots: r.shots.map(attach), ...(r.errors ? { errors: this.say(r.errors) } : {}) };
       return { ...attach(r), version: r.version };
@@ -1141,6 +1180,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         // Read after the observations, so they reflect no edit later than `observedVersion`.
         const now = await identify();
         if (now.instance !== this.instance) return stale;
+        wrote(now, r.version, layout);
         return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}) };
       } catch (error) {
         if (replaced() || error instanceof DocumentReplaced) return stale;
@@ -1153,14 +1193,76 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
    *  texts, texts running past their container, what runs past the view's edge, a large empty part
    *  of the view. Only pages with a finding. */
   async function layoutReport(): Promise<Record<string, unknown> | null> {
-    const comps = (await inventory({ type: 'composition', leaves: ['composition.dims'] })).nodes
-      .filter((c) => c.leaves?.['composition.dims']?.resolved !== '3d' && c.childCount > 0);
     const out: Record<string, unknown> = {};
-    for (const c of comps) {
+    for (const c of await pages()) {
       const r = await spatial({ in: c.id, report: VIEW });
       if (r.overlapCount || r.clippedCount || r.pastEdge?.length || r.largestEmpty) out[`${c.name ?? c.id} (${c.id})`] = r;
     }
     return Object.keys(out).length ? out : null;
+  }
+  /** The 2D pages with something on them: what the layout report and `iron.verify` look at. */
+  async function pages() {
+    return (await inventory({ type: 'composition', leaves: ['composition.dims'] })).nodes
+      .filter((c) => c.leaves?.['composition.dims']?.resolved !== '3d' && c.childCount > 0);
+  }
+
+  /** The final check after the last edit (`iron.verify`): each 2D page (or `page`) captured at exactly
+   *  the presentation frame, with the layout report for that frame, what runs past it and which code
+   *  model's item that is, and whether the picture is blank. Recorded only if no edit landed meanwhile. */
+  async function verify(page?: string) {
+    ctx.verified = null;
+    const at = await current();
+    const comps = await pages();
+    const names = new Map(comps.map((c) => [c.id, c.name || c.id]));
+    const ids = page === undefined ? comps.map((c) => c.id) : [String(page)];
+    const out: Record<string, unknown>[] = [];
+    if (!ids.length) return { ok: false, version: at.version, pages: out, next: 'No non-empty 2D pages to verify. Use iron.capture for 3D compositions.' };
+    // Layout reports identify drawn leaves, which can be children of the scene item.
+    const ownerOf = async (id: string) => {
+      const node = (await readTree({ scope: id, depth: 0, leaves: [] })).nodes[0];
+      const item = node?.owners?.find(o => o.kind === 'item' && o.models?.length);
+      return item?.kind === 'item' ? { model: item.model, key: item.key } : {};
+    };
+    const versions = new Set<number>([at.version]);
+    for (const id of ids) {
+      const { node: _node, frame, pixels, version: shot, ...image } = await host.picture(id, { region: PRESENTATION });
+      live();
+      if (frame?.dims !== '2d') throw new Error(`verify: ${id} is not a 2D page; look at a 3D composition with iron.capture`);
+      if (shot !== undefined) versions.add(shot);
+      ctx.images.push(image);
+      const report = await spatial({ in: frame.composition, report: VIEW }) as LayoutReport & Record<string, any>;
+      // What runs past the frame, each example located: its bounds and the code model and key that draw it.
+      const edges = (report.pastEdge ?? []) as { side: string; by: number; items: number; examples: string[] }[];
+      const located = edges.length ? await bounds([...new Set(edges.flatMap((p) => p.examples.map((e) => e.split(' ')[0])))]) : {};
+      const past = await Promise.all(edges.map(async (p) => {
+        const examples = await Promise.all(p.examples.map(async (e) => {
+          const [id, ...rest] = e.split(' ');
+          const text = rest.join(' ').replace(/^"|"$/g, '');
+          return { id, ...(text ? { text } : {}), bounds: located[id] ?? null, ...(await ownerOf(id)) };
+        }));
+        const limit = { left: 'x ≥ 0', top: 'y ≥ 0', right: `x ≤ ${PRESENTATION[2]}`, bottom: `y ≤ ${PRESENTATION[3]}` }[p.side] ?? '';
+        return { side: p.side, by: p.by, items: p.items, examples, fix: `${p.items} item(s) end ${p.by} px past the ${p.side} edge: keep them within ${limit}, shrink or rearrange the page` };
+      }));
+      const blank = !!pixels?.uniform;
+      const problems = [blank && 'blank', past.length && 'past the frame', report.clippedCount && 'clipped text', report.overlapCount && 'overlapping text'].filter(Boolean) as string[];
+      out.push({
+        page: names.get(frame.composition) ?? frame.composition, id: frame.composition, ok: !problems.length, ...(problems.length ? { problems } : {}),
+        image, frame: presented(frame), pixels,
+        ...(past.length ? { outside: past } : {}),
+        ...(report.clippedCount ? { clippedTexts: report.clippedTexts, clippedCount: report.clippedCount } : {}),
+        ...(report.overlapCount ? { overlappingTexts: report.overlappingTexts, overlapCount: report.overlapCount } : {}),
+        ...(report.largestEmpty ? { largestEmpty: report.largestEmpty } : {}),
+      });
+    }
+    const now = await current();
+    versions.add(now.version);
+    if (versions.size > 1) {
+      return { ok: false, stale: true, version: now.version, pages: out, next: 'The document changed while verifying: run iron.verify() again.' };
+    }
+    const failing = out.filter((p) => !p.ok).map((p) => String(p.page));
+    ctx.verified = { version: now.version, ok: !failing.length, failing };
+    return { ok: !failing.length, version: now.version, frame: PRESENTATION, pages: out,
+      ...(failing.length ? { next: 'Fix what each failing page reports, commit, then run iron.verify() again.' } : {}) };
   }
   /** `{ formula }` props (the raw escape hatch) as the intent's `{ bind }`. */
   const formulas = (props: Record<string, unknown>) => Object.fromEntries(Object.entries(props).map(([k, v]) =>
@@ -1212,6 +1314,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     },
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
     layoutIssues: layoutReport,
+    verify,
     project: (view: CameraView, point: number[]) => spatial({ ...cameraQuery(view), project: point }),
     unproject: (view: CameraView, pixel: [number, number], depth: number) => spatial({ ...cameraQuery(view), pixel, depth }),
     pick: (view: CameraView, pixel: [number, number]) => spatial({ ...cameraQuery(view), pixel }),
@@ -1235,7 +1338,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     async undo(): Promise<{ ok: boolean; error?: string }> {
       const { instance } = await bound();
       live();
-      return host.command({ op: 'agent_undo', instance });
+      const r = await host.command({ op: 'agent_undo', instance });
+      // The undo landed: record it as a write unless the document was replaced since.
+      const now = r.ok ? await identify().catch(() => null) : null;
+      if (now?.instance === instance) wrote(now, now.version);
+      return r;
     },
     /** A content picture of a composition (attached like a preview's), its id and how its
      *  pixels map to the composition: pass `frame` to fromPixel / toPixel. `options`
@@ -1247,7 +1354,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const { node, frame, pixels, version, ...image } = await host.picture(String(source), options ?? {});
       live();
       ctx.images.push(image);
-      return { node, frame, pixels, version, image };
+      return { node, frame: presented(frame), pixels, version, image };
     },
     fromPixel,
     toPixel,

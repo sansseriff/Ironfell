@@ -6,11 +6,14 @@
  */
 
 import { CAPTURE_DECLARATIONS, EXPLANATION_DECLARATIONS } from '../runtime/protocol.generated';
+import { PRESENTATION_SIZE } from './capture-frame';
+
+const [FRAME_W, FRAME_H] = PRESENTATION_SIZE;
 
 export const IRON_D_TS = `// ---- iron.d.ts ------------------------------------------------------------
 // A document is a tree of nodes with ids like "#12". A composition is a page:
-// 2D (px, origin top left, y down; the person's view shows about x 0..1600,
-// y 0..1000 at 1:1) or 3D. Durable state changes only through tx.commit():
+// 2D (px, origin top left, y down; the person sees x 0..${FRAME_W}, y 0..${FRAME_H} at 1:1,
+// the presentation frame, and nothing outside it) or 3D. Durable state changes only through tx.commit():
 // one transaction, one undo step for the person (Cmd+Z). Their drags and
 // clicks are undo steps too.
 
@@ -23,6 +26,15 @@ declare const iron: {
   view(id?: string | null, options?: { depth?: number; fidelity?: 'skeleton' | 'summary' | 'full'; expand?: string[]; connections?: string[] }): Promise<{ text: string; version: number }>; // document outline, default summary depth 3; expand instance ids, inspect connections by id
   explain(id: string, options?: { maxBindings?: number; maxInputs?: number; maxValue?: number }): Promise<Explanation>; // where a picked mesh/scene item/node comes from and what to edit
   layoutIssues(): Promise<Record<string, unknown> | null>;
+  /** The final check, after your last edit: each 2D page (or one) captured at exactly the presentation
+   *  frame [0, 0, ${FRAME_W}, ${FRAME_H}], what the person sees, with that frame's layout report. Per page:
+   *  ok, problems, the image (attached), outside (what runs past an edge: by how much, each item's id,
+   *  bounds, and the code model and key that draw it), clipped and overlapping texts, blank pictures.
+   *  A crop or a default (content-framed) capture can look right while the page is cut off: look here. */
+  verify(page?: string): Promise<{ ok: boolean; version: number; stale?: boolean; next?: string; pages: { page: string; id: string; ok: boolean; problems?: string[];
+    image: { name: string; mediaType: string; data: string }; frame: CaptureFrame; pixels: CapturePixels;
+    outside?: { side: string; by: number; items: number; fix: string; examples: { id: string; text?: string; bounds: [number, number, number, number] | null; model?: string; key?: string }[] }[];
+    clippedTexts?: unknown[]; overlappingTexts?: unknown[]; largestEmpty?: { rect: number[]; share: number } }[] }>;
   scene3d(comp: string): Promise<MeshInfo[]>; // evaluated meshes, not camera visibility
   lookAt(position: Vec3, target: Vec3, up?: Vec3): Vec3; // XYZ radians for tx.camera's rotation; default +Y up, camera faces -Z
   visibility(view: CameraView, target: string, options?: { grid?: number; near?: number }): Promise<Visibility>; // mesh id; geometric samples, NOT raster visibility. grid 1..8 per axis (4 default), near 0.1. Confirm with capture, especially for transparent or thin meshes.
@@ -47,7 +59,9 @@ declare const iron: {
   near(comp: string, point: [number, number], radius: number): Promise<{ id: string; bounds: [number, number, number, number]; sceneItem?: string }[]>;
   atPoint(comp: string, point: [number, number]): Promise<{ id: string; bounds: [number, number, number, number]; sceneItem?: string }[]>; // items whose bounds hold a composition point
   /** A content picture of a 2D or 3D composition or camera (name or id), attached to this run's result
-   *  like a preview's, with frame: how its pixels map to the composition. Pixel → source:
+   *  like a preview's, with frame: how its pixels map to the composition. A 2D one frames its content
+   *  (padded) unless cropped, which is not what the person sees: frame.presentation says whether it
+   *  matches the presentation frame and what content runs past it. Finish with iron.verify(). Pixel → source:
    *  const { frame } = await iron.capture('main'); await iron.atPoint(frame.composition, iron.fromPixel(frame, [x + 0.5, y + 0.5]))
    *  2D only, to look closer: { region: [x0, y0, x1, y1] } crops exactly that (composition px), { panel: 'viewer' }
    *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
@@ -225,7 +239,7 @@ interface Tx {
    *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
    *  stale: the document was replaced after your commit succeeded, so nothing was observed. Do not repeat the edit.
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
-   *  what runs past the view's 1600 × 1000 edge, and a large empty part of the view. Fix these before finishing a turn. */
+   *  what runs past the presentation frame's ${FRAME_W} × ${FRAME_H} edge, and a large empty part of it. Fix these, then iron.verify() before finishing a turn. */
   commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
@@ -337,7 +351,8 @@ function run({ gap, n, ov }, ui) {
   return { data: { spread }, scene };
 }${'`'} });
 tx.place('std:button', controls, { inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
-console.log(await tx.commit('dots study'));   // check status / error, then capture to look
+console.log(await tx.commit('dots study'));   // check status / error / layout
+console.log(await iron.verify(page.id));      // after the last edit: the page as the person sees it
 
 // ---- IDIOM 2 (with IDIOM 1's model): explain the result ---------------------------
 // One headline number with its unit, read against a reference, and one colour per meaning,
@@ -389,7 +404,8 @@ if (proposed.ok) await rotary.commit('Add rotary handles', proposed.version);
 `;
 
 export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.
-Never invent XML tags or formula syntax. Write TypeScript scripts with the iron_run tool and plain JavaScript in code model sources. Keep separate concerns in separate small code models wired through params. Always look at the result with iron_capture before finishing a turn, and fix what looks wrong.`;
+Never invent XML tags or formula syntax. Write TypeScript scripts with the iron_run tool and plain JavaScript in code model sources. Keep separate concerns in separate small code models wired through params.
+FINAL CHECK: after editing 2D content, finish with return await iron.verify() and inspect each returned image and layout report at the standard page size (the ${FRAME_W} × ${FRAME_H} presentation frame), with what runs past its edges and which code model draws it. Use iron.capture for 3D. A crop may hide overflow. If it reports problems, fix them, commit, and verify again. A run that edits says presentation.verified: false until you do.`;
 
 /** The system prompt for an agent driving Iron in code mode. */
 export function codePrompt(): string {
@@ -397,7 +413,7 @@ export function codePrompt(): string {
 
 TOOLS
 - iron_run: run a TypeScript script against the \`iron\` SDK below. Top-level await; console.log and the returned value come back.
-- iron_capture: a PNG of a composition as rendered, after its frame (how its pixels map to the composition: iron.fromPixel(frame, pixel)). iron.capture does the same inside a script.
+- iron_capture: a PNG of a composition as rendered, after its frame (how its pixels map to the composition: iron.fromPixel(frame, pixel); frame.presentation: how it relates to what the person sees). iron.capture does the same inside a script; iron.verify() is the final full-frame check.
 - iron_index / iron_library / iron_human_delta: shortcuts for iron.index() / iron.library.list() and describe(name) / iron.humanDelta().
 
 ${IRON_D_TS}

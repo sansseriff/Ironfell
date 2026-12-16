@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [M2 evaluated bounds](bitter-lesson/mission.md) | 2026-12-15 · Empty template geometry excluded from bounds. Incremental empty-to-visible transitions match fresh indexing. All nine WebGL2 controls matched, including L1 at x=480. Independent visual diagnosis remains open. |
 | [M2 optical grader](bitter-lesson/mission.md) | 2026-12-15 · Structured spatial query and nullable bounds. Missing layout reports are unscored. 44 focused tests and six WebGL2 smoke assertions passed. Eight dry controls exposed a separate L1 bounds regression. |
 | [M1 integration review](bitter-lesson/mission.md) | 2026-12-15 · Confirmed duplicate migration 0004, destructive scope cleanup, incompatible upload staging and missing viewer role at connect. Source review only. Combined server and two-device verification pending. |
 | [Product delivery](bitter-lesson/mission.md#assigning-work-to-opus-55) | 2026-12-15 · Assigned milestone boundaries and acceptance checks. Native and accounts PRs reviewed for integration dependencies. Neither merged. |

@@ -3211,6 +3211,78 @@ mod settled_tests {
         }
     }
 
+    /// The scene template as `code-tools.ts` (`scene2dChildren`) builds it:
+    /// a `shape` and a `decoration` path, one of them always empty, and a
+    /// `label` text, empty for every item but a text.
+    fn scene_template(group: &str) -> Json {
+        let f = |field: &str| json!({"bind": format!("{group}.repeat.item.{field}")});
+        let path = |name: &str, d: String| json!({"type":"path","props":{"name":name,"d":{"bind":d},"x":f("x"),"y":f("y"),
+            "fill.color":f("fill"),"stroke.color":f("stroke"),"stroke.width":f("sw"),"stroke.dash":f("dash"),"opacity":f("op")}});
+        let item = format!("{group}.repeat.item");
+        json!([
+            path("shape", format!("{item}.inert ? '' : {item}.d")),
+            path("decoration", format!("{item}.inert ? {item}.d : ''")),
+            {"type":"text","props":{"name":"label","x":f("tx"),"y":f("ty"),"content":f("text"),"font.size":f("size"),"font.weight":f("weight"),"fill.color":f("tcolor")}},
+        ])
+    }
+
+    /// One `normaliseScene` record (`src-ui/model/scene.ts`): a shape's
+    /// outline at its anchor, with the label's fields at their defaults.
+    fn scene_record(id: &str, kind: &str, x: f64, y: f64, d: &str, inert: bool) -> Json {
+        json!({"id":id,"key":id,"kind":kind,"x":x,"y":y,"d":d,"fill":"#a5d8ffff","stroke":"#1c7ed6ff","sw":1.0,"dash":"","op":1.0,
+            "text":"","tx":0.0,"ty":0.0,"size":14.0,"weight":400.0,"family":"Inter","tcolor":"#00000000","inert":inert})
+    }
+
+    /// Bench A's plan view (M2): a lens rect drawn at x 476 far from the
+    /// scene's origin reported bounds from [0, 0], because its template's
+    /// empty label text (at tx 0, ty 0) and empty path still counted as
+    /// drawn. An item's bounds are what it draws; nothing at the origin
+    /// picks it; and a label that gains words later is indexed then.
+    #[test]
+    fn scene_item_bounds_ignore_the_templates_empty_shape_and_label() {
+        let mut store = Store::new();
+        let a = apply(&mut store, json!([
+            {"op":"create","type":"composition","id":"$c","props":{"name":"C","dims":"2d"}},
+            {"op":"create","type":"code_model","id":"$m","in":"$c","props":{"name":"relay_trace","model":"code:js","source":"run()","debounce":0,"input":{"bind":"record()"}}},
+            {"op":"create","type":"group","id":"$s","in":"$c","props":{"name":"scene","repeat.each":{"bind":"get($m, 'scene', list())"}},"children":scene_template("$s")},
+        ]));
+        let mut app = scene_app(store);
+        let lens = scene_record("L1", "rect", 476.0, 155.0, "M 0 0 H 8 V 150 H 0 Z", false);
+        let ray = scene_record("rx0", "polyline", 300.0, 212.0, "M 0 0 L 180 0 L 360 18", true);
+        let mut label = scene_record("L1_lbl", "text", 480.0, 140.0, "", false);
+        label["text"] = json!("L1");
+        (label["tx"], label["ty"], label["tcolor"]) = (json!(474.44), json!(128.37), json!("#495057ff"));
+        resolve_scenes(&mut app, &[(a["$m"], json!([lens, ray, label]))]);
+        let bounds = |app: &mut WorkerApp| -> std::collections::BTreeMap<String, Json> {
+            let view = views(app, true, Some(a["$m"])).remove(0);
+            view["items"].as_array().unwrap().iter().map(|i| (i["key"].as_str().unwrap().to_owned(), i["bounds"].clone())).collect()
+        };
+        let b = bounds(&mut app);
+        assert_eq!(b["L1"], json!([476.0, 155.0, 484.0, 305.0]), "{b:?}");
+        assert_eq!(b["rx0"], json!([300.0, 212.0, 660.0, 230.0]), "{b:?}");
+        let lbl: Vec<f64> = serde_json::from_value(b["L1_lbl"].clone()).unwrap();
+        assert!((lbl[0] - 474.44).abs() < 1e-9 && (lbl[1] - 128.37).abs() < 1e-9 && lbl[2] > lbl[0] && lbl[3] > lbl[1], "{lbl:?}");
+        // Picking agrees: the lens is under its own middle, nothing under the origin.
+        let at = |app: &mut WorkerApp, p: [f64; 2]| -> Vec<Json> { serde_json::from_str(&super::spatial_query(app, json!({"in": a["$c"].to_string(), "point": p, "radius": 2.0}).to_string())).unwrap() };
+        assert!(at(&mut app, [1.0, 1.0]).is_empty(), "{:?}", at(&mut app, [1.0, 1.0]));
+        assert!(at(&mut app, [480.0, 230.0]).iter().any(|h| h["sceneItem"].as_str().is_some_and(|s| s.ends_with("~L1"))));
+        // The rect becomes a text in place (one item, its label gaining
+        // words): the label that drew nothing is indexed now, where it draws.
+        let mut moved = scene_record("L1", "text", 600.0, 60.0, "", false);
+        moved["text"] = json!("L1 moved");
+        (moved["tx"], moved["ty"], moved["tcolor"]) = (json!(600.0), json!(48.0), json!("#495057ff"));
+        {
+            // A source edit reruns the model.
+            let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
+            apply(&mut ds.0, json!([{"op":"set","id":a["$m"].to_string(),"props":{"source":"run() // moved"}}]));
+        }
+        resolve_scenes(&mut app, &[(a["$m"], json!([moved, ray]))]);
+        let b = bounds(&mut app);
+        let l1: Vec<f64> = serde_json::from_value(b["L1"].clone()).unwrap_or_else(|_| panic!("{b:?}"));
+        assert!((l1[0] - 600.0).abs() < 1e-9 && (l1[1] - 48.0).abs() < 1e-9 && l1[2] > 600.0, "{l1:?}");
+        assert!(at(&mut app, [480.0, 230.0]).iter().all(|h| !h["sceneItem"].as_str().is_some_and(|s| s.ends_with("~L1"))));
+    }
+
     /// 5C-1: a targeted scene read costs what the target draws, not what the
     /// document holds. `cargo test … scene_views_targeted_benchmark -- --ignored --nocapture`.
     #[test]

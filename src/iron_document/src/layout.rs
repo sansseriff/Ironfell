@@ -154,9 +154,6 @@ fn is_item(store: &dyn Reads, id: NodeId) -> bool {
 /// A node's content box in its own local space: its geometry, or for a
 /// group or `use`, its children's, through their transforms.
 fn content_bounds(store: &dyn Reads, id: NodeId) -> Option<Rect> {
-    if store.tree().ty_of(id).is_some_and(|t| t.name() == "text") && sizing(store, id) == Sizing::AutoWidth && text::content(store, id).is_empty() {
-        return None;
-    }
     if let Some(b) = crate::geom::local_bounds(store, id) {
         return Some(b.geometry);
     }

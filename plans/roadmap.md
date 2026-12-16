@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [M2 source editing proposal](bitter-lesson/mission.md#m2--patchable-source-and-batched-edits-af-48-proposal) | 2026-12-16 · Recorded vq-1 context findings, draft repair, batched editing and acceptance tests. Design only. |
 | [Broad pair green](../.claude/skills/run-iron/SKILL.md#regression-and-gestures-the-broad-pair) | 2026-12-16 · `regression.txt`, `gestures.txt` and `smoke.txt` pass whole. Fixed: a slider in a stack (`std:slider`'s track since the design fixes) dragged in sequence instead of driving its value (`std:row`/`std:column`). Script fixes: torus clicks off its hole (triangle picking), gizmo drag for BL-18's framing, the Library's laser past the new inputs. |
 | [M2 visual diagnosis](bitter-lesson/mission.md) | 2026-12-16 · Gated trials with fresh Opus 5.5, pictures before any SDK. Aligned control: correct, no edit. L1 y fault: L1 / y / − locked from pixels, corrected in one commit, blind reviewer rated every citation supported. Independent visual diagnosis shown at n = 1; four faults and repeat rate open. |
 | [B round vq-1](bitter-lesson/mission.md#b--visual-quality-and-refinement) | 2026-12-16 · Four cases, Iron vs HTML/React/Three.js after the design fixes. Both blind judges preferred web on 8/8 pairs. Responsive layout 1.0 vs 4.0 on every case: Iron pages cannot follow the view's width (all 12 blocking defects). Theme and colour consistency now at parity on the Opus judge; 3D 3.0 vs 4.0+. Responsive pages next. |

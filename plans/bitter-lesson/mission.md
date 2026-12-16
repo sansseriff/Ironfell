@@ -90,7 +90,7 @@ they do not change the baseline.
 | Work | Verified or reported so far | Next decision or check |
 |---|---|---|
 | M1 · Connected workspaces | Local multiplayer and recovery verified. Account server reported separately. | Check server PR and deployment, then open the same document from two signed-in devices. |
-| **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | Verify framing and isolate visual diagnosis. |
+| **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | Test patchable source and batched edits against the vq-1 build traces. Continue held-out visual diagnosis. |
 | M3 · Assets and scale | Typed image references, portable archives and lazy image demand work. | Measure partial loading, memory and eviction against full loading. |
 | M4 · Creative freedom | Generated scenes, indexed meshes, basic materials and image planes work. | Build hierarchy and shared geometry, then compare visual quality in B and scale in D. |
 | M5 · Interaction and simulation | Reversible 2D gestures, clocks and code models work. | Drive one assembly from three interfaces and run E. |
@@ -146,6 +146,49 @@ Only narrow conflict guards further if real concurrent edits justify it.
 
 **Pass when** a fresh agent completes A and demonstrates independent visual
 diagnosis. Record the separate reference exercise and missing E3 task 5 repeat.
+
+#### M2 · Patchable source and batched edits (AF-48 proposal)
+
+**Priority.** Run alongside the M4 responsive-page experiment. Keep the two
+measurements separate. One targets authoring effort, the other visual quality.
+The earlier [virtual file experiment](../../.claude/skills/run-iron/code-bench/vfs/prompts.ts)
+tested file tools and editable markup. Keep document structure in Iron and
+extend the existing JavaScript authoring environment with access to source.
+
+**Evidence.** In the vq-1 beam and filter builds, Iron ended around 119–120k
+context tokens versus 59–62k for web. The beam build took 27 model requests
+versus 7. A rejected stack option led to resending about 21,000 characters.
+These two traces motivate a trial. Cached reads accumulate across requests
+and do not count unique context or establish a compaction frequency.
+
+1. **Recover failed builds first.** Retain the submitted source as a draft
+   scoped to the agent thread and document, even when parsing or validation
+   fails. Return its handle, revision and a small error excerpt with location.
+   Allow a small guarded patch and an explicit retry without resending the
+   script. Never silently replay a script that may already have committed.
+   Keep failed transactions atomic and distinguish earlier successful commits.
+2. **Expose a small source workspace in one SDK call.** Offer familiar list,
+   bounded line reads, search with context, and guarded edits. Let JavaScript
+   filter, map, use regular expressions and assemble multiple edits locally.
+   Return compact matches, diffs and diagnostics by default. Show one working
+   example in discovery. Reuse the native provider's existing file tools for
+   real files. Avoid a shell parser or another language runtime in the browser.
+3. **Keep one owner per edit.** Draft changes affect only the draft. Live
+   code-model sources are projections addressed by stable document and node
+   identity. Route edits to several models and ordinary property changes through
+   one existing transaction, preview it, then commit once. Reject ambiguous or
+   stale replacements as a batch. A retained creation script cannot overwrite
+   subsequent human edits by regeneration. Keep shared modules and persistent
+   project files as separate M3/M6 design decisions.
+
+**Acceptance.** Replay a failed large build with a one-line correction, then
+change two models and a property in one call. Verify failure leaves the
+document untouched, one undo restores the whole successful edit, and a peer
+edit or document switch cannot redirect or overwrite work. Compare with the
+existing SDK on matched vq-1 tasks before changing the default. Record repeated
+source bytes, output tokens, requests, peak context, actual compactions, time,
+cost, correctness and final screenshots. In M6 trial C, replace the agent and
+verify the project remains editable without the original draft or chat.
 
 ### M3 — scale assets and partial loading
 
@@ -379,6 +422,7 @@ separate from anyone who saw the fixture, grader or intended solution.
 | Start condition | Opus assignment | Evidence the lead independently checks |
 |---|---|---|
 | Now · M2 | Reproduce the optical controls, prepare the original trial, then fix observed SDK gaps and repeat with a fresh participant. | Inspect before/after pixels and the diagnosis trace, rerun preservation and verify undo. Obtain approval for paid trials. |
+| M2 · AF-48 proposal | Prototype draft repair and batched model edits after design approval. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
 | Now · M1 | Reconcile account and sync changes in the server design, then deliver the signed-in library and reconnect flow once the combined service contract is verified. | Two devices, same persistent ID, offline replay, revoked access and no silent data deletion. |
 | Native integration | Verify NA-1–7 against the current editor, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
 | M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
@@ -458,7 +502,7 @@ The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 
 | ID | State | Capability and remaining check |
 |---|---|---|
-| 1.1 | W | Keep tx.* over virtual files. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
+| 1.1 | W | Keep tx.* authoritative for document mutations. M2 proposes editable source drafts. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
 | 1.2 | W | Bounded declarative view, stable references and overrides. |
 | 1.3 | W | Guarded source edits, planning and stale-version rejection. |
 | 1.4 | W | Searchable typed discovery and executable examples. |

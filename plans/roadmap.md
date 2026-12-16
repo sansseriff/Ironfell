@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [M2 visual diagnosis](bitter-lesson/mission.md) | 2026-12-16 · Gated trials with fresh Opus 5.5, pictures before any SDK. Aligned control: correct, no edit. L1 y fault: L1 / y / − locked from pixels, corrected in one commit, blind reviewer rated every citation supported. Independent visual diagnosis shown at n = 1; four faults and repeat rate open. |
 | [B design fixes](bitter-lesson/mission.md#b--visual-quality-and-refinement) | 2026-12-16 · Dark captures, pages captured while no panel showed them, and shared drawings follow the theme. Inputs default to `@accent` (`slider-accent` deleted, schema 28) and take colour ports. `iron.tokens`, `tx.token`, capture/preview `theme`, scene `@tokens`. Components lay out inside their boxes, and stretch, flexGrow and `ui.size` reach placed parts and code models. Flex-and-token idioms. Design probes 82 ok, 0 gap/bug at 1× and 2× (`--strict`). Paid round B next. |
 | [M2 presentation verification](bitter-lesson/mission.md) | 2026-12-15 · Full-frame verification, commit feedback and capture framing. Saved trial A correctly flagged 303.6 px of overflow. Corrected scene passed at both densities. |
 | [Visual quality benchmark](bitter-lesson/mission.md) | 2026-12-15 · Defined paired design and refinement checks for M4 alongside M2. New comparisons pending. |

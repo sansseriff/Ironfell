@@ -43,20 +43,44 @@ bottom overflow and model #22 with example keys. A corrected scene passed
 at 1× and 2×. Crops, stale reads and empty page lists cannot certify a pass.
 This checks the standard frame, independent of live panel zoom.
 
-**M2 visual diagnosis harness · 16 December · ready, not yet run.**
+**M2 visual diagnosis · 16 December · two trials, both passed.**
 `code-bench/bench-visual/` gates a fresh participant to four number-free
 pictures (top, side, P1 face, DET face) until it locks a diagnosis with pixel
 citations; only then does the SDK open. Five held-out faults and an aligned
 control, none of them A's fault. 28 offline tests and 11/11 dry scenarios
 matched, including a false alarm, an ungrounded answer and a wrong answer
 later corrected (scored as not independent). The pictures show each fault
-without readouts. A paid trial is the next check.
+without readouts.
+
+Trials on `7bfd7a21` (WebGL2), each a fresh Opus 5.5 high through the
+`claude` CLI in an empty `/tmp` directory with only Bash (curl) and Read; no
+repo context, no SDK before the lock (hash chains intact).
+
+- **`vd-0n`, aligned control (random draw):** locked "aligned" from pixel
+  measurements of all four views (7/10 citations grounded), then confirmed
+  through the SDK in 5 calls and made no edit. 69 s, $0.34.
+  `.agents/bench/visual-trial-b359e437-a904-467a-b785-50648636101f/`.
+- **`vd-3q`, L1 y −0.2 mm (fault drawn at random after the control):** locked
+  L1 / y / − before any SDK call (6/7 grounded), reasoning from L1's tick 4 px
+  low in the side view, the focus below the P1 crosshair with the pinhole
+  centred, and the DET spot above centre through the inverting relay. Then set
+  L1 `dy_mm` to 0 in one commit: spot (0, 0) µm, 100 % through P1, ledger kept,
+  `iron.verify` passed. 7 SDK calls, 65 s, $0.28.
+  `.agents/bench/visual-trial-dccce4e5-c071-4d3b-b7ab-026fcb1e09c3/`.
+- A blind reviewer who saw only the four pictures and the locked answer reached
+  the same diagnosis from the pixels and rated every citation **supported**.
+
+This meets the README's bar for **independent visual diagnosis** on one fault
+and one control: M2 exit 2 is met at n = 1. Still open: the other four faults
+(three include blocked light), and repeat runs to measure the rate rather than
+one success. The participant noted the gate keeps serving the pre-fix
+pictures after the lock, which is by design.
 
 **Next — M2.** Measure whether a fresh agent uses this feedback after its last edit. Preserve A for comparison. Test visual diagnosis separately
 with a fresh participant who must record image evidence before numerical
-readouts reveal the answer. The user approved running this trial
-(`bench-visual/`) once the design fixes in B land, alongside B's first round.
-The fixes landed on 16 December (B, "Fixed"), so both trials are unblocked.
+readouts reveal the answer. Done 16 December (above). Next for M2: run the
+remaining held-out faults and measure whether a fresh agent uses `iron.verify`
+after its last edit, which trial A missed.
 
 The first run preserved 11/11 ledger entries and passed the edit, but the trace
 and readouts explained the diagnosis. Nine scripted controls passed. The pre-recovery run recorded 13 calls, two errors, four image responses and 170 seconds to the last call. Neither

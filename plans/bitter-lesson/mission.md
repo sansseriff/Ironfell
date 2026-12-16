@@ -43,6 +43,15 @@ bottom overflow and model #22 with example keys. A corrected scene passed
 at 1× and 2×. Crops, stale reads and empty page lists cannot certify a pass.
 This checks the standard frame, independent of live panel zoom.
 
+**M2 visual diagnosis harness · 16 December · ready, not yet run.**
+`code-bench/bench-visual/` gates a fresh participant to four number-free
+pictures (top, side, P1 face, DET face) until it locks a diagnosis with pixel
+citations; only then does the SDK open. Five held-out faults and an aligned
+control, none of them A's fault. 28 offline tests and 11/11 dry scenarios
+matched, including a false alarm, an ungrounded answer and a wrong answer
+later corrected (scored as not independent). The pictures show each fault
+without readouts. A paid trial is the next check.
+
 **Next — M2.** Measure whether a fresh agent uses this feedback after its last edit. Preserve A for comparison. Test visual diagnosis separately
 with a fresh participant who must record image evidence before numerical
 readouts reveal the answer. Ask before another paid run.
@@ -160,6 +169,41 @@ are correlated. Keep those results separate from the new benchmark.
 
 Record the first failing example and the next experiment here. Synthetic judging
 and scripted controls validate the harness only. Ask before paid comparisons.
+
+**State · 16 December.** The harness is built and checked offline
+(`creative/vq*.ts`: four cases, `vq-html-filter`, `vq-react-battery`,
+`vq-three-beam`, `vq-three-heatsink`; first draft and one screenshot-guided
+revision per arm; light/dark, wide/narrow, long label and dragged value per
+capture; `vq-check.ts` 166 assertions on synthetic fixtures). The brief leaves
+palette to the designer, so it no longer rewards orange controls. No paid round
+has run; the baseline round on current master is the next check (about
+70–90 min and $30–40 at Opus 5.5 high, plus two judges).
+
+The design probes (`code-bench/design-probes/`, item 4) ran in Chrome at 1×:
+26 ok, 9 gap-api, 7 gap-docs, 8 bug-layout, 7 bug-component, 1 bug-render,
+11 unmeasured, 0 probe errors (`.agents/bench/design-probes/2026-12-16T06-52-31-051Z@1/`).
+First failing examples:
+
+- **Dark mode is unreadable.** Tokens switch (`@surface` #fcfcfb → #1a1a19) but
+  the captured page background stays #ffffff, so `@ink` text drops to 1.1–2.4:1.
+- **Orange inputs.** `std:slider` defaults to `@slider-accent` (#ae743e / #d5a06a).
+  Its `color` input accepts `'@accent'` and works, but no example passes it. Button,
+  field and clock have no colour input; track and thumb only via `tx.override`.
+- **Tokens.** `'@name'` works in props and place inputs but is undocumented; there is
+  no token list or create call, no capture in the other theme, and code-model scenes
+  reject `@tokens` (a param bound to a token works, undocumented).
+- **Components ignore their boxes.** The slider draws its label 15 px above and its
+  readout 78 px right of its box, overlapping the side column at 560 px. A 172 px
+  button label in a 120 px button and a 203 px field label in a 90 px slot overflow.
+- **Stretch does nothing.** In a stretched column, slider and a `defineComponent`
+  kernel with `alignSelf: 'stretch'` keep 200 px at both 900 and 560 px roots
+  (expected Δ 340). Code models cannot take `flexGrow` or learn their width.
+- **Idioms teach coordinates.** 8 literal x/y, 2 stacks, 0 `flexGrow`, 16 literal
+  hex colours (5 orange), 0 tokens.
+
+Next experiment: fix these as general capabilities (change the defaults
+and delete the old ones), rerun the probes to zero gap/bug, then run the paid
+round.
 
 ### M5 — programmable interaction
 

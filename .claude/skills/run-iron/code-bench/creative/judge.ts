@@ -115,7 +115,7 @@ const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n+/g, " ");
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 const f2 = (v: number) => (Number.isNaN(v) ? "–" : v.toFixed(2));
 
-function assertKeyOutsideJudgeDir(judgeDir: string, keyPath: string) {
+export function assertKeyOutsideJudgeDir(judgeDir: string, keyPath: string) {
   const rel = relative(resolve(judgeDir), resolve(keyPath));
   if (!rel.startsWith("..") && rel !== "") {
     throw new Error(

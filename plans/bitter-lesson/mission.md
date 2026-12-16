@@ -128,6 +128,34 @@ need. Improve typography and combined 2D/3D presentation. Verify rendered
 pixels, transformed picking, bounds and resource reuse on WebGL2, WebGPU and
 native. Run B/D.
 
+#### B · Visual quality and refinement
+
+Start measuring now, alongside M2. The [historical comparison](round-2/2-visual.md)
+favoured web in 21 of 22 judgments on 11 pairs. Repeated judgments on a pair
+are correlated. Keep those results separate from the new benchmark.
+
+1. Match each Iron task to a specified web stack (plain HTML, React or Three.js).
+   Hold the model, brief, references, data, interaction requirements, time and
+   tool budgets constant. Use fresh participants. Include a linked 2D/3D view
+   and a control-heavy design. Keep the first attempt before giving either
+   author a chance to inspect screenshots and refine the same design.
+2. Compare the same document in light and dark at wide and narrow sizes.
+   Exercise a longer label and a changed draggable value. Preserve functionality
+   and data. Catch improvements obtained by hiding controls or dropping content.
+3. Blind judges to platform and author. Record ties, concrete visible defects
+   and per-axis preferences for hierarchy, spacing, typography, contrast, palette,
+   control affordances and visual explanation. Compare final quality and the
+   change from first draft separately. Keep correctness, effort and cost visible.
+4. Investigate recurring losses with small SDK probes. Check authorable theme
+   tokens, draggable accent colours, nested flex sizing and component resizing.
+   Score appearance without rewarding any particular implementation technique.
+   If a probe works but agents miss it, repeat with a concise worked example.
+   If the API is missing or the rendered result breaks, add the smallest general
+   capability or regression fix. Recheck on a held-out design before claiming a win.
+
+Record the first failing example and the next experiment here. Synthetic judging
+and scripted controls validate the harness only. Ask before paid comparisons.
+
 ### M5 — programmable interaction
 
 Ray-based 3D pointer actions, JS constraints, custom handles, tools and

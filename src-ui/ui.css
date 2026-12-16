@@ -265,8 +265,12 @@ textarea.ui-input { display: block; padding: 6px 8px; line-height: 1.4; resize: 
    floating canvas tool, 36 px, filled with the accent when it is the tool
    in use; `is-tool-menu` the narrow chevron beside a tool that opens its
    group; `is-row` a 20 px button inside a 22 px list row (the timeline's
-   key buttons). */
+   key buttons); `is-window` below. */
 .ui-icon-button.is-nav { width: var(--control-h); height: var(--control-h); }
+/* `is-window` a window button (Windows, Linux: WindowControls.svelte), a
+   46 px column of the top row with square corners; close turns red. */
+.ui-icon-button.is-window { width: 46px; height: var(--panel-header-h); border-radius: 0; color: var(--fg); }
+.ui-icon-button.is-window.is-close:hover { background: #c42b1c; color: #ffffff; }
 .ui-icon-button.is-tool { width: 36px; height: 36px; border-radius: var(--radius-lg); color: var(--fg); }
 .ui-icon-button.is-tool[aria-pressed="true"],
 .ui-icon-button.is-tool[aria-pressed="true"]:hover:not(:disabled) { background: var(--accent); color: var(--accent-fg); }
@@ -430,7 +434,9 @@ textarea.ui-input { display: block; padding: 6px 8px; line-height: 1.4; resize: 
   gap: 4px;
   flex: 0 0 auto;
   min-height: var(--panel-header-h);
-  padding: 0 8px 0 calc(var(--panel-pad) - 6px);
+  /* `--corner-inset-*`: how far a window corner reaches into this row when
+     it is the window's top edge (window_chrome.ts, Workspace.svelte). */
+  padding: 0 calc(8px + var(--corner-inset-right, 0px)) 0 calc(var(--panel-pad) - 6px + var(--corner-inset-left, 0px));
   border-bottom: 1px solid var(--border);
 }
 .ui-panel-header .ui-spacer { flex: 1; }

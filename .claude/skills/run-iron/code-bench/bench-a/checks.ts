@@ -75,7 +75,7 @@ function evaluatedRecords(values, models) {
 }
 `;
 
-/** Read-only page script (for `__iron.code.run`) returning a Snapshot. */
+/** Read-only grader script for PageHost.eval, with iron = window.__iron.code. */
 export const SNAPSHOT_JS = RECORDS_JS + String.raw`
 const num = (v) => (typeof v === 'number' ? v : Number(v));
 const idx = await iron.index();
@@ -98,7 +98,7 @@ const { records, texts } = evaluatedRecords(values, idx.codeModels);
 const items = (await iron.sceneItems()).map((s) => ({ comp: s.composition, model: s.model, key: s.key, kind: s.kind, bounds: s.bounds }));
 const meshes = [];
 for (const c of idx.compositions.filter((c) => c.dims === '3d')) {
-  for (const m of await iron.scene3d(c.id).catch(() => [])) {
+  for (const m of await window.__iron.command({ op: 'spatial_query', query: { in: c.id, scene3d: true } })) {
     const key = String(m.parent ?? m.id).split('~').pop().split('/')[0];
     meshes.push({ comp: c.id, key, t: (m.world ?? []).slice(9, 12) });
   }

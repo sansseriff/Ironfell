@@ -6,11 +6,30 @@
   window.addEventListener('unhandledrejection', e => report.errors.push(String(e.reason)));
   const check = (name, condition, detail) => { report.checks.push({name, pass:!!condition, detail}); if (!condition) throw new Error(name + ': ' + JSON.stringify(detail)); };
   const timed = p => Promise.race([p, sleep(15000).then(() => { throw new Error('request timed out'); })]);
-  const key = (key, opts={}) => { window.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, ...opts})); window.dispatchEvent(new KeyboardEvent('keyup', {key, bubbles:true, ...opts})); };
+  // A real keypress carries its physical key: chords are read from `code`
+  // (src-ui/runtime/chords.ts), so Cmd+Z is `KeyZ` with the meta modifier.
+  const key = (key, opts={}) => {
+    const code = /^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : key;
+    window.dispatchEvent(new KeyboardEvent('keydown', {key, code, bubbles:true, ...opts}));
+    window.dispatchEvent(new KeyboardEvent('keyup', {key, code, bubbles:true, ...opts}));
+  };
   try {
-    for (let i=0;i<300;i++) { if (window.__iron && !document.querySelector('.loading')) break; await sleep(100); }
-    await sleep(4000);
-    check('shared workspace ready', !!window.__iron && !document.querySelector('.loading'));
+    // The bridge exists before the demo and its views finish installing. A
+    // fixed delay can race their edits, or sample pending reads during reload.
+    const ready = () => window.__iron && globalThis.__documentOpened && !document.querySelector('.loading');
+    for (let i=0; i<300 && !ready(); i++) await sleep(100);
+    check('shared workspace ready', ready());
+    const settledReads = async () => {
+      let quiet = 0;
+      for (let i=0; i<150; i++) {
+        await sleep(100);
+        const state = __iron.protocolState();
+        quiet = state.pending === 0 ? quiet + 1 : 0;
+        if (quiet === 10) return state;
+      }
+      throw new Error('workspace reads did not settle: ' + JSON.stringify(__iron.protocolState()));
+    };
+    await settledReads();
     check('native canvas has no browser GPU context', document.getElementById('bevy-canvas').getContext('2d') != null);
     const reloaded = sessionStorage.getItem('iron.native.protocol.reload');
     if (reloaded) {
@@ -20,15 +39,16 @@
       report.errors.push(...saved.report.errors);
       check('webview reload retains authored document', await timed(__iron.save()) === saved.authored);
       check('webview reload reports existing undo history', __iron.protocolState().canUndo === true, __iron.protocolState());
-      check('webview reload settles its initial reads', __iron.protocolState().pending === 0, __iron.protocolState());
+      const afterSave = await settledReads();
+      check('webview reload settles its initial reads', afterSave.pending === 0, afterSave);
       await timed(__iron.load(saved.baseline));
     } else {
     const baseline = await timed(__iron.save());
     check('real document loaded', baseline.length > 1000, baseline.length);
     for (const [name, args, expected] of [
       ['not_a_document_command', [], 'unknown document operation'],
-      ['next_ids', [], 'expected 1 arguments'],
-      ['next_ids', ['wrong type'], 'argument 0'],
+      ['netlists', [], 'expected 1 arguments'],
+      ['netlists', ['wrong type'], 'argument 0'],
     ]) {
       let error = '';
       try { await timed(__iron.rawDocumentCall(name, args)); } catch (e) { error = String(e); }

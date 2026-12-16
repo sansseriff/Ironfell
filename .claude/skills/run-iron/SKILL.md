@@ -142,7 +142,9 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ dispatcher Rust unit test, cold native Bevy 0.20 graph (`dev-opt`) | ~3 min |
 | ⏱ `bun run native:build`, cold native Bevy/Tauri graph (`dev-opt`) | ~6 min (6m 04s in a fresh worktree, 2026-10-27) |
 | `bun run native:build`, warm, after workspace test changes | ~21 s |
+| `bun run native:dmg` (app + drag-to-Applications `.dmg` in `target/aarch64-apple-darwin/dev-opt/bundle/dmg/`; `CI=true` skips the Finder layout script), warm | ~1 min |
 | `bun run native:build`, warm, after native Rust / plugin-selection changes | ~20–45 s |
+| ⏱ `bun run native:build`, warm, after a `src-native` source or `test/*.js` change (agent host, 2026-12-14) | ~2–2.3 min (2m 20s) |
 | ⏱ `bun run native:build`, after shared engine + native IPC changes | ~2 min (1m 59s, 2026-11-04) |
 | ⏱ `bun run native:dmg`, cold (`native-release`: fat LTO, one codegen unit; app + `.dmg` in `target/aarch64-apple-darwin/native-release/bundle/`) | ~11 min (11m 04s, 2026-12-16); warm rebuilds still relink the whole graph |
 | native Rust bin tests, warm (2 mailbox + 5 frame-budget checks) | ~3 s |
@@ -444,7 +446,81 @@ in `code-bench/`. `images.py` needs Pillow.
 Round 1 was regenerated through steps 3–6 from its original runs. The rebuilt pairs
 and key matched the ones the judges saw exactly.
 
-## Local agent runtime bootstrap
+## Native agents: the agent host (NA-1, plans/specs/native-agents.md)
+
+The native app starts `src-agent/` itself (`src-native/src/agent_host.rs`): the
+bundled `iron-agent-host` beside the executable, `IRON_AGENT_HOST_BIN`, or in a
+checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
+(`agent-host/threads/*.json`). In the native app the Model view is the agent panel.
+
+- **Build the sidecar:** `bun run agent:build` (~0.2 s) writes
+  `src-native/binaries/iron-agent-host-aarch64-apple-darwin` (gitignored, ~72 MB);
+  `native:build` runs it.
+- **Dev page:** `IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun run agent:dev` prints
+  `IRON_AGENT_HOST_READY {"port":4319}`, then the Claude Code path; open the Vite page
+  with `&agents` to show the agent panel there (it pairs over `POST /pair`).
+- **All three harnesses, live (paid, ~35 s):**
+  `IRON_LIVE_AGENT=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun test tests/agent-providers.live.test.ts tests/agent-host.live.test.ts`
+  → `9 pass`. `IRON_LIVE_PROVIDERS=codex` (or `claude`, `antigravity`) picks harnesses;
+  Antigravity runs `claude-opus-5-5` unless `IRON_LIVE_AGY_MODEL` says otherwise. On a
+  stall the timeout prints each chat's items.
+- **Registry and instances (NA-7, ~1 s, no network):** `bun test tests/agent-registry.test.ts`
+  → `7 pass` (loopback ACP Registry: checksum refusal, verified install and a chat turn
+  through the stdio bridge; a second Claude account's config folder; removal).
+- **Live test (paid, Haiku, ~3–30 s):**
+  `IRON_LIVE_AGENT=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd bun test tests/agent-host.live.test.ts`
+  → `2 pass`: a supervised Write waits for an approval and lands after it; Stop
+  interrupts a running `sleep 60`. Without `IRON_LIVE_AGENT` both skip.
+- **Native surface lifetime (free, ~15 s after `native:build` or `native:dmg`):**
+  `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_SURFACE_TEST=1 "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
+  → `IRON_SURFACE_SHOWN true`, `IRON_SURFACE_SHOWN false`, then one `IRON_NATIVE_TEST`
+  line with 6 passing checks: the scopes page has no surface session and is opaque, the
+  app (an unsaved `?demo`) shows the surface after it draws and is transparent over it,
+  and back on the scopes page the surface is gone and the page opaque again.
+- **Native top row (free, ~15 s):** `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_CHROME_TEST=1` and
+  the same binary → 13 passing checks. On the demo: platform `mac`, HTML from the window top
+  (no title bar), the rail's first icon below the traffic lights, the corner's header row
+  clearing 80 px, other rows unpadded, visible top-row controls never drag, empty tab-strip
+  space drags, zoom works, dragging is allowed (the capability), the window's appearance
+  drives the page theme. Then on the scopes page: the top row drags beside and over the
+  centred column, and nothing below the row drags.
+- **Screenshot the native window (only it, never the screen):** start it on a page and
+  capture by its exact process id, never `pgrep` by binary name (that also matches the
+  person's installed `/Applications/Iron Native.app`, and the `kill` after would close it).
+  - Cargo binary: `IRON_NATIVE_START_QUERY='demo' target/aarch64-apple-darwin/dev-opt/iron-native & pid=$!`
+  - Bundle: `open -n --env IRON_NATIVE_START_QUERY=demo "$PWD/target/…/Iron Native.app"`, then
+    `pid=$(pgrep -f "^$PWD/target/…/Iron Native.app/Contents/MacOS/iron-native")`. Run the
+    bundle through `open`, which activates it: started directly from a shell it stays
+    inactive behind other windows, WebKit stops painting, and the capture is white.
+  - Wait ~15 s, `swift .claude/skills/run-iron/window-shot.swift $pid out.png` (largest
+    on-screen window of that process, `screencapture -l`, no shadow), then `kill $pid`.
+- **Another platform's top row in a browser:** `?chrome=windows` (or `linux`, `mac`) draws
+  that platform's corners: Windows/Linux get Iron's window buttons top right
+  (`WindowControls.svelte`); the window calls do nothing outside Tauri.
+- **Native window resize (free, ~12 s):** `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_RESIZE_TEST=1 <binary> | python3 .claude/skills/run-iron/resize-count.py`
+  sweeps the window through 90 sizes, one a frame (~1.5 s), and prints what the engine got
+  between the sweep marks. Expect `viewPositions` ≈ 2 × steps (both canvas views every
+  frame; 176 on 2026-12-15, was 32 under the web's 100 ms throttle) and `surfaceResizes`
+  around 60–80 (61 in 2.1 s on 2026-12-16). The host prints `IRON_PANEL_VIEWPORT` only under this test.
+- **Native workspace self-test (free, ~30 s):** `IRON_NATIVE_SELF_TEST=1` and the same
+  binary → 23 passing checks. The harness waits for document installation and a
+  second of settled reads at startup and after the reload save. Keep the pointer
+  still during the idle GPU check. Synthetic keys must carry `code`:
+  chords are read from the physical key (`chords.ts`).
+- **Packaged native self-test (paid, one short turn, ~15–25 s after `native:build`):**
+  `IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_AGENT_HOST_TEST=1 IRON_CLAUDE_CONFIG_DIR=~/.claude_2nd "target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"`
+  → one `IRON_NATIVE_TEST` line with 9 passing checks (host started, editor loads, Model
+  view is the agent panel, panel connects, Claude builds `NA2Box` via `iron_run` and
+  captures it, both `iron_run` and `iron_capture` ran, `NA2Box` exists in the document,
+  `iron_capture` returns non-uniform PNG pixels, single undo removes `NA2Box`) and empty
+  `errors`; the app closes itself and no `iron-agent-host` process is left. It reloads once
+  with `&layout=default` and waits for `__documentOpened` before acting; the unbundled
+  `target/aarch64-apple-darwin/dev-opt/iron-native` runs the same test after a plain
+  `cargo build` (~2 min) when `iron-agent-host` sits beside it. If a check fails, the report adds `url`, `connection` and
+  `panel`; the host's saved threads (`~/Library/Application Support/org.ironfell.native-probe/agent-host/threads/`)
+  show whether Claude answered regardless of the UI.
+
+## Local agent runtime bootstrap (old bridge; NA-5 deletes it)
 
 Native with the second Claude profile: `bun run native:agent` (warm native
 build/run, then stays open). Expected banner includes `Native agent bridge ready`,

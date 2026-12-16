@@ -7,13 +7,26 @@
   import { controllerManager } from "./controller-manager.svelte";
   import LatencyFilm from "./lib/LatencyFilm.svelte";
   import CanvasMenu from "./lib/CanvasMenu.svelte";
+  import WelcomeOverlay from "./agent/WelcomeOverlay.svelte";
+  import { isNativeHost } from "./runtime/native_host";
+  import { agentClient } from "./agent/client.svelte";
 
   const filming = new URLSearchParams(location.search).get('latencyFilm') === '1';
 
   let canvasEl: HTMLCanvasElement;
 
+  const agentsEnabled = isNativeHost() || new URLSearchParams(location.search).has('agents');
+
+  $effect(() => {
+    if (!agentsEnabled) return;
+    agentClient().setDocumentId(controllerManager.docClient.scope.current?.id);
+  });
+
   onMount(() => {
     controllerManager.boot(canvasEl);
+    if (agentsEnabled) {
+      agentClient();
+    }
   });
 
   onDestroy(() => {
@@ -44,6 +57,7 @@
   <ConvertDialog />
   <LinkPopover />
   <CanvasMenu />
+  <WelcomeOverlay />
 
   <WebGL2Warning
     show={controllerManager.showBackendWarning}

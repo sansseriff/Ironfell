@@ -11,8 +11,7 @@
  *   await __iron.save()            -> canonical JSON string
  *   await __iron.load(text)        -> replaces the document
  *   await __iron.view({fidelity:'summary', depth: 2})
- *   await __iron.edit('<edit>…</edit>')   -> apply markup as the model would
- *   await __iron.ask('make the circle red') -> a real model turn
+ *   await __iron.edit('<edit>…</edit>')   -> apply markup as a transaction
  *   await __iron.bench(20, 200)    -> the solver benchmark in this build (JSON)
  *   __iron.selection()             -> picked node ids, in pick order
  *   await __iron.link('#a', '#b', keep?) -> link two pictures (ECM §7.2)
@@ -56,12 +55,6 @@ import { OpfsScopeStorage } from './scope_storage';
 import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
 import { persistent, scopesUrl, showScope, takeOpeningFile, target } from '../route';
 import { isNativeHost } from './native_host';
-import { ANTHROPIC_API_MODELS, isLoopbackOrigin, localEndpoint, type AgentProvider, type ModelEntry, type ServiceTier } from '../model/runtime-options';
-import { listLocalModels, makeModelTransport } from '../model/transport';
-import { MODEL_ASK_TIMEOUT_MS, STOPPED, eventBatcher, type AskLive } from '../model/progress';
-import { discoverLocalAgent } from '../model/local-pairing';
-import { discoverNativeAgent } from '../model/native-pairing';
-import type { ConversationOptions } from '../model/conversation';
 import { makeCodeTools, waitForModels } from '../model/code-tools';
 import { ImageAssetLoader } from './image_plane';
 import { theme as appTheme } from './theme.svelte';
@@ -89,8 +82,6 @@ export interface CompositionEntry { id: string; name: string | null; dims: strin
 export interface OpenedDocument { key: string; saved: string | null }
 
 const PAGE_LAYOUT_KEY = 'iron.workspace.v9';
-/** The agent runtime and the model picked for each (the composer's pickers). */
-const AGENT_CHOICE_KEY = 'iron.agent.v1';
 
 export class DocumentClient {
   view = $state('');
@@ -104,37 +95,6 @@ export class DocumentClient {
   fidelity: Fidelity = $state('full');
   depth: number | null = $state(null);
   error = $state('');
-
-  // The model surface's state, for the prompt panel.
-  apiKey = $state('');
-  modelName = $state('claude-opus-5');
-  agentProvider: AgentProvider = $state('codex');
-  agentEndpoint = $state('http://127.0.0.1:4318');
-  agentToken = $state('');
-  agentModel = $state('');
-  /** What the chosen runtime offers, for the model picker; `agentModelsFor`
-   *  says whose list it is (empty until the bridge answers). */
-  agentModels: ModelEntry[] = $state([]);
-  agentModelsFor: AgentProvider | null = $state(null);
-  /** The model picked for each runtime, remembered in this browser. */
-  private modelChoices: Partial<Record<AgentProvider, string>> = {};
-  /** The reasoning effort for the chosen runtime (`''`: its default), and
-   *  each runtime's, remembered in this browser. */
-  agentEffort = $state('');
-  private effortChoices: Partial<Record<AgentProvider, string>> = {};
-  /** The speed tier for the chosen runtime (`''`: its default; Codex's
-   *  `priority` is Fast), and each runtime's, remembered in this browser. */
-  agentTier = $state('');
-  private tierChoices: Partial<Record<AgentProvider, string>> = {};
-  agentPairing = $state(false);
-  private pairedToken = $state('');
-  private pairedEndpoint = $state('');
-  private pairingSequence = 0;
-  private nativeAgentPaired = false;
-  agentAutoPaired = $derived(!!this.agentToken && this.agentToken === this.pairedToken && this.agentEndpoint === this.pairedEndpoint);
-  canAsk = $derived(this.agentProvider === 'anthropic' ? !!this.apiKey : !!this.agentToken);
-  asking = $state(false);
-  lastAsk: any = $state(null);
 
   // What the pointer picked and hovers, as node ids (pushed by the engine).
   selection: string[] = $state([]);
@@ -251,24 +211,6 @@ export class DocumentClient {
       window.addEventListener('pagehide', () => void this.scopes!.flush());
     }
     this.error = '';
-    try {
-      this.apiKey = localStorage.getItem('iron.anthropicKey') ?? '';
-      const saved = JSON.parse(localStorage.getItem(AGENT_CHOICE_KEY) ?? 'null');
-      if (saved && ['codex', 'claude', 'anthropic'].includes(saved.provider)) {
-        this.modelChoices = saved.models ?? {};
-        this.effortChoices = saved.efforts ?? {};
-        this.agentProvider = saved.provider;
-        this.agentEffort = this.effortChoices[saved.provider as AgentProvider] ?? '';
-        this.tierChoices = saved.tiers ?? {};
-        this.agentTier = this.tierChoices[saved.provider as AgentProvider] ?? '';
-        this.agentModel = saved.provider === 'anthropic' ? '' : this.modelChoices[saved.provider as AgentProvider] ?? '';
-        if (this.modelChoices.anthropic) this.modelName = this.modelChoices.anthropic;
-      }
-    } catch {
-      // storage unavailable; the key is entered per session
-    }
-    void this.loadAgentModels();
-    void this.connectLocalAgent();
     const view = (q: ViewQuery) => this.request('documentView', { query: { scope: null, depth: null, ...q } });
     (window as any).__iron = {
       // Diagnostic access to JSON-returning operations, including contract errors.
@@ -296,7 +238,6 @@ export class DocumentClient {
       undo: () => this.undo(),
       view,
       edit: (xml: string, label?: string) => this.edit(xml, label),
-      ask: (instruction: string) => this.ask(instruction),
       // The agent's code mode (plans/specs/code-model-experiment.md §2.5):
       // index, run, capture, humanDelta, mark.
       runInDocument: async (id: string, script: string, token?: string) => (await import('./document_agent')).runInDocument(id, script, token),
@@ -309,8 +250,6 @@ export class DocumentClient {
         preview: request => this.preview(request),
         selection: () => [...this.selection],
       }),
-      configureAgent: (options: { provider: AgentProvider; endpoint?: string; token?: string; model?: string }) => this.configureAgent(options),
-      agentState: () => ({ provider: this.agentProvider, endpoint: this.agentEndpoint, paired: this.agentAutoPaired, connecting: this.agentPairing, hasToken: !!this.agentToken, canAsk: this.canAsk }),
       bench: async (iterations = 20, repeats = 200) =>
         JSON.parse(await this.request('solveBench', { iterations, repeats })),
       selection: () => [...this.selection],
@@ -397,132 +336,6 @@ export class DocumentClient {
     const anchor = this.menuAnchor;
     this.menuAnchor = null;
     this.menu = anchor && items.length ? { panel, items, ...anchor, at: performance.now() } : null;
-  }
-
-  setApiKey(key: string) {
-    this.apiKey = key;
-    try {
-      localStorage.setItem('iron.anthropicKey', key);
-    } catch {
-      // storage unavailable
-    }
-  }
-
-  configureAgent(options: { provider: AgentProvider; endpoint?: string; token?: string; model?: string }) {
-    if (!['codex', 'claude', 'anthropic'].includes(options.provider)) throw new Error('Unknown agent provider');
-    if (options.endpoint !== undefined) localEndpoint(options.endpoint);
-    this.agentProvider = options.provider;
-    if (options.endpoint !== undefined) this.agentEndpoint = options.endpoint;
-    if (options.token !== undefined) this.agentToken = options.token;
-    this.agentModel = options.model ?? (options.provider === 'anthropic' ? '' : this.modelChoices[options.provider] ?? '');
-    this.agentEffort = this.effortChoices[options.provider] ?? '';
-    this.agentTier = this.tierChoices[options.provider] ?? '';
-    this.saveAgentChoice();
-    if (options.provider !== 'anthropic' && options.token === undefined) void this.connectLocalAgent().then(() => this.loadAgentModels());
-    else void this.loadAgentModels();
-  }
-
-  /** The model for the chosen runtime (`''`: the runtime's default). */
-  setAgentModel(model: string) {
-    if (this.agentProvider === 'anthropic') this.modelName = model || ANTHROPIC_API_MODELS[0].id;
-    else this.agentModel = model;
-    this.modelChoices = { ...this.modelChoices, [this.agentProvider]: this.agentProvider === 'anthropic' ? this.modelName : model };
-    this.saveAgentChoice();
-  }
-
-  /** The chosen model's entry (the runtime's default model when none is
-   *  chosen); undefined until the runtime lists its models. */
-  private get chosenModel(): ModelEntry | undefined {
-    if (this.agentModelsFor !== this.agentProvider) return undefined;
-    const id = this.agentProvider === 'anthropic' ? this.modelName : this.agentModel;
-    return id ? this.agentModels.find(m => m.id === id) : this.agentModels.find(m => m.default);
-  }
-
-  /** The effort levels the chosen model takes; empty until listed. */
-  get agentEfforts(): string[] { return this.chosenModel?.efforts ?? []; }
-
-  /** The speed tiers the chosen model offers (Codex's Fast); empty until listed. */
-  get agentTiers(): ServiceTier[] { return this.chosenModel?.tiers ?? []; }
-
-  /** The tier a turn asks for: the chosen one if the model offers it. */
-  get effectiveTier(): string {
-    return this.agentTier && this.agentTiers.some(t => t.id === this.agentTier) ? this.agentTier : '';
-  }
-
-  /** The speed tier for the chosen runtime (`''`: its default). */
-  setAgentTier(tier: string) {
-    this.agentTier = tier;
-    this.tierChoices = { ...this.tierChoices, [this.agentProvider]: tier };
-    this.saveAgentChoice();
-  }
-
-  /** The effort a turn asks for: the chosen one, unless the model is known
-   *  not to take it (picked for another model), when it is the default. */
-  get effectiveEffort(): string {
-    const efforts = this.agentEfforts;
-    return this.agentEffort && (!efforts.length || efforts.includes(this.agentEffort)) ? this.agentEffort : '';
-  }
-
-  /** The reasoning effort for the chosen runtime (`''`: its default). */
-  setAgentEffort(effort: string) {
-    this.agentEffort = effort;
-    this.effortChoices = { ...this.effortChoices, [this.agentProvider]: effort };
-    this.saveAgentChoice();
-  }
-
-  private saveAgentChoice() {
-    try {
-      localStorage.setItem(AGENT_CHOICE_KEY, JSON.stringify({ provider: this.agentProvider, models: this.modelChoices, efforts: this.effortChoices, tiers: this.tierChoices }));
-    } catch {
-      // storage unavailable: the choice lasts this page
-    }
-  }
-
-  /** Ask what the chosen runtime offers: the bridge lists Codex's models
-   *  for this login and Claude Code's aliases; the API path has its own. */
-  async loadAgentModels(): Promise<void> {
-    const provider = this.agentProvider;
-    if (provider === 'anthropic') {
-      this.agentModels = ANTHROPIC_API_MODELS;
-      this.agentModelsFor = provider;
-      return;
-    }
-    if (!this.agentToken) return;
-    try {
-      const models = await listLocalModels(this.agentEndpoint, this.agentToken, provider);
-      if (provider === this.agentProvider) { this.agentModels = models; this.agentModelsFor = provider; }
-    } catch (e) {
-      console.warn(`[agent] could not list ${provider} models`, e);
-    }
-  }
-
-  async connectLocalAgent(): Promise<boolean> {
-    const native = isNativeHost();
-    if (!native && (!import.meta.env.DEV || !isLoopbackOrigin(location.origin))) return false;
-    if (this.agentProvider === 'anthropic' && (!native || this.nativeAgentPaired)) return false;
-    const sequence = ++this.pairingSequence;
-    const generation = this.generation;
-    const endpoint = this.agentEndpoint;
-    const previousToken = this.agentToken;
-    const provider = this.agentProvider;
-    this.agentPairing = true;
-    try {
-      const connection = native ? await discoverNativeAgent(command => (window as any).__TAURI__.core.invoke(command)) : null;
-      const token = native ? (connection?.endpoint === endpoint ? connection.token : null) : await discoverLocalAgent(endpoint);
-      if (!token || sequence !== this.pairingSequence || generation !== this.generation || endpoint !== this.agentEndpoint || previousToken !== this.agentToken || provider !== this.agentProvider) return false;
-      if (connection && !this.nativeAgentPaired) {
-        this.agentProvider = connection.provider;
-        this.agentModel = this.modelChoices[connection.provider] ?? '';
-        this.agentEffort = this.effortChoices[connection.provider] ?? '';
-        this.agentTier = this.tierChoices[connection.provider] ?? '';
-        this.nativeAgentPaired = true;
-      }
-      this.agentToken = token;
-      this.pairedToken = token;
-      this.pairedEndpoint = endpoint;
-      void this.loadAgentModels();
-      return true;
-    } finally { if (sequence === this.pairingSequence) this.agentPairing = false; }
   }
 
   /** Pick a tool, as its key would (V select, P pen, R rectangle, O ellipse). */
@@ -630,62 +443,26 @@ export class DocumentClient {
     URL.revokeObjectURL(url);
   }
 
-  /** Apply `<edit>` markup as the model would. Resolves with the outcome. */
+  /** Apply `<edit>` markup as one transaction. Resolves with the outcome. */
   async edit(xml: string, label?: string): Promise<any> {
     const life = this.documentLife.signal;
     const { instance } = await this.command({ op: 'version' });
     life.throwIfAborted();
-    const { applyEdit } = await import('../model/edit');
-    return applyEdit(await this.agentApi(instance, life), xml, label);
-  }
-
-  private async agentApi(instance: string, life: AbortSignal) {
     const { makeDocumentApi } = await import('../model/api');
-    life.throwIfAborted();
-    return makeDocumentApi(instance, command => {
+    const api = makeDocumentApi(instance, command => {
       life.throwIfAborted();
       return this.request('documentCall', documentArguments(command));
     }, (source, signal, options) => {
       life.throwIfAborted();
       return this.capturePicture(source, signal, options);
     });
-  }
-
-  /** One model turn: view, prompt, apply. */
-  async ask(instruction: string, conversation: ConversationOptions = {}, live: AskLive = {}): Promise<any> {
-    const generation = this.generation;
-    if (this.asking) throw new Error('a model turn is already running');
-    this.asking = true;
-    const life = this.documentLife.signal;
-    try {
-      const { instance } = await this.command({ op: 'version' });
-      if (this.agentProvider !== 'anthropic') await this.connectLocalAgent();
-      if (generation !== this.generation) throw new Error('session disposed');
-      life.throwIfAborted();
-      if (!this.canAsk) throw new Error(this.agentProvider === 'anthropic' ? 'no API key set' : 'start the local agent bridge and connect in Agent settings');
-      const runtime = this.agentProvider === 'anthropic' ? undefined : {
-        provider: this.agentProvider, endpoint: this.agentEndpoint, token: this.agentToken, model: this.agentModel || undefined, effort: this.effectiveEffort || undefined, serviceTier: this.effectiveTier || undefined,
-      };
-      if (live.signal?.aborted) throw new Error(STOPPED);
-      const payload = { instruction, apiKey: runtime ? '' : this.apiKey, model: this.modelName, effort: runtime ? undefined : this.effectiveEffort || undefined, runtime, ...$state.snapshot(conversation) };
-      const signal = AbortSignal.any([life, AbortSignal.timeout(MODEL_ASK_TIMEOUT_MS), ...(live.signal ? [live.signal] : [])]);
-      const { ask } = await import('../model/agent');
-      const api = await this.agentApi(instance, life);
-      const progress = eventBatcher(events => {
-        if (!life.aborted) for (const event of events) live.onEvent?.(event);
-      });
-      let result;
-      try {
-        result = await ask(api, makeModelTransport(payload), instruction, payload, { onEvent: progress.push, signal });
-      } finally {
-        progress.flush();
-      }
-      life.throwIfAborted();
-      if (generation === this.generation) this.lastAsk = result;
-      return result;
-    } finally {
-      if (generation === this.generation) this.asking = false;
-    }
+    const planned = await api.plan(xml);
+    if (!planned.ok) return { ok: false, failure: planned.failure ?? 'edit plan failed', errors: planned.errors ?? [] };
+    const { ops, expect_version, aliases, summary } = planned.plan;
+    const tx = { actor: 'model', ts: Date.now(), label: label ?? summary[0] ?? 'edit', ops };
+    const applied = await api.apply(tx, expect_version);
+    if (!applied.ok) return { ok: false, failure: applied.errors?.map(e => e.message).join('; ') || 'edit rejected', errors: applied.errors ?? [] };
+    return { ok: true, version: applied.version, aliases, summary, solver: applied.solver };
   }
 
   replaceSelection(nodes: string[]) {
@@ -977,7 +754,6 @@ export class DocumentClient {
     this.counterpartGeneration++;
     this.generation++;
     this.imageAssets.reset();
-    this.asking = false;
   }
 
   private request<T extends ClientRequest['ty']>(ty: T, payload: RequestPayload<T>): Promise<any> {

@@ -225,5 +225,10 @@ a {
   }
 }
 
-/* The native surface is below the webview; HTML panels keep their own fills. */
-:root[data-native], :root[data-native] body { background: transparent; }
+/* Native: the engine's surface is below the webview and outlives pages. A page
+   is opaque unless it holds an engine session whose surface has drawn
+   (`data-surface`, set by NativeAdapter on the host's `surfaceShown`), so a
+   page without one (scopes, and any page added later) never shows a stale
+   frame. With it, HTML panels keep their own fills over the surface. */
+:root[data-native] { background: var(--bg); }
+:root[data-native][data-surface], :root[data-native][data-surface] body { background: transparent; }

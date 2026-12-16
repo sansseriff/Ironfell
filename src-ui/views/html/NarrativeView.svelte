@@ -40,18 +40,13 @@
   import PenLine from "@lucide/svelte/icons/pen-line";
   import Rows2 from "@lucide/svelte/icons/rows-2";
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
-  import ChatPanel from '../../chat/ChatPanel.svelte';
-  import { panelHistory } from '../../chat/sessions.svelte';
-  import { narrativeMode, type ChatHandle, type ChatTurn, type NarrativeMode as Mode } from '../../chat/conversation';
-  import type { ConversationMessage } from '../../model/conversation';
-  import type { AskLive } from '../../model/progress';
-  import type { AskResult } from '../../model/agent';
+  import AgentPanel from '../../agent/AgentPanel.svelte';
+  import { narrativeMode, type NarrativeMode as Mode } from '../../chat/conversation';
   import Select from "../../lib/ui/Select.svelte";
   import { controllerManager } from "../../controller-manager.svelte";
   import type { ViewSpec } from "../views";
   import { showComposition } from "../workspace";
   import { NarrativeEditor, type CursorInfo, type MentionQuery } from "../../narrative/editor";
-  import { diff, sameContent, type StoredBlock } from "../../narrative/convert";
 
   let { spec, panel }: { spec: ViewSpec; panel?: string } = $props();
 
@@ -291,19 +286,6 @@
   });
 
   // ---- the conversation ----------------------------------------------
-  interface NarrativeReview {
-    source: string;
-    before: StoredBlock[];
-    after: StoredBlock[];
-    changed: string[];
-    reviewed: "" | "kept" | "reverted";
-    error?: string;
-  }
-  // This narrative's chats, saved with the scope (chat/sessions.svelte.ts).
-  const history = $derived(panelHistory(`narrative:${source}`));
-  const session = $derived(history.current);
-  const reviews = $derived(session.annotations as Record<string, NarrativeReview>);
-  let chat: ChatHandle | undefined = $state();
   let writeAtCursor = $state(true);
   const cursorLabel = $derived(
     cursor.selection
@@ -317,72 +299,13 @@
   });
   const targetLabel = $derived(writeAtCursor ? cursorLabel : "Conversation only");
 
-  /** The request with where the author is: a hint, not a rule (§4.2). */
-  function contextFor(text: string): string {
-    if (!writeAtCursor) return `${text}\n\n(The author is talking, not writing: change the narrative "${source}" only if asked to.)`;
+  /** Context appended to outgoing agent messages from this narrative panel. */
+  function narrativeContext(): string {
+    void editor?.flush();
+    if (!writeAtCursor) return `(The author is talking in narrative "${source}", not writing: edit it only if asked.)`;
     const at = cursor.block ? ` after block [${cursor.block}]` : " at its end";
-    const sel = cursor.selection ? `\nThe author has selected: "${cursor.selection.slice(0, 400)}". Keep the edit to the selection unless the request names somewhere else.` : "";
-    return `${text}\n\n(The author's cursor is in the narrative "${source}"${at}${cursor.heading ? `, under the heading "${cursor.heading}"` : ""}. Insert new text there with <write narrative="${source}" after="${cursor.block ?? "end"}">; edits elsewhere are allowed when the request implies them.)${sel}`;
-  }
-
-  async function performTurn(text: string, history: ConversationMessage[], turn: ChatTurn, live: AskLive = {}, xmlForTest?: string): Promise<AskResult> {
-    const instruction = contextFor(text);
-    const owner = session;
-    const currentSource = source;
-    const currentEditor = editor;
-    const generation = doc.generation;
-    await editor?.flush();
-    const before = currentEditor?.storedBlocks() ?? [];
-    let result: AskResult;
-    if (xmlForTest !== undefined) {
-      const outcome = await doc.edit(xmlForTest, `model: ${text.slice(0, 60)}`);
-      result = { ok: !!outcome.ok, note: '', edit: xmlForTest, outcome, attempts: 1, transport: 'scripted' };
-    } else {
-      result = await doc.ask(instruction, { history, allowTextReply: true, turnId: turn.id, images: turn.images }, live);
-    }
-    if (generation !== doc.generation) return result;
-    const read = await doc.command({ op: 'narrative_read', source: currentSource });
-    const after = read.ok ? read.blocks : [];
-    const was = new Map(before.map(block => [block.id, block]));
-    const changed = after.filter(block => !was.has(block.id) || !sameContent(was.get(block.id)!, block)).map(block => block.id);
-    if (before.some(block => !after.find(next => next.id === block.id))) changed.push('(deleted)');
-    owner.annotations[turn.id] = { source: currentSource, before, after, changed, reviewed: '' } satisfies NarrativeReview;
-    if (editor === currentEditor && source === currentSource) {
-      await editor?.refresh();
-      editor?.highlight(new Set(changed));
-      if (changed[0] && changed[0] !== '(deleted)') editor?.reveal(changed[0]);
-    }
-    return result;
-  }
-
-  function keep(index: number) {
-    const review = reviews[session.turns[index]?.id];
-    if (!review) return;
-    review.reviewed = 'kept';
-    history.save();
-    editor?.highlight(new Set());
-  }
-
-  /** Put the narrative back as it was before turn `i`, as one transaction. */
-  async function revert(index: number) {
-    const turn = session.turns[index];
-    const review = reviews[turn?.id];
-    if (!review || review.source !== source || !editor || doc.asking) return;
-    await editor.flush();
-    const now = editor.storedBlocks();
-    if (now.length !== review.after.length || now.some((block, blockIndex) => block.id !== review.after[blockIndex]?.id || !sameContent(block, review.after[blockIndex]))) {
-      review.error = 'The narrative changed after this reply. Revert would overwrite newer work; use Undo or edit the affected blocks instead.';
-      return;
-    }
-    const { edits } = diff(now, review.before.map(block => ({ id: block.id, content: block })));
-    if (edits.length) {
-      const result = await doc.command({ op: "narrative_edit", source, edits: JSON.stringify(edits), label: "revert model change", actor: "human" });
-      if (!result.ok) { review.error = result.error || 'Could not revert the model change.'; return; }
-    }
-    review.reviewed = 'reverted';
-    history.save();
-    editor.highlight(new Set());
-    await editor.refresh();
+    const sel = cursor.selection ? `\nThe author has selected: "${cursor.selection.slice(0, 400)}".` : "";
+    return `(The author's cursor is in the narrative "${source}"${at}${cursor.heading ? `, under the heading "${cursor.heading}"` : ""}.)${sel}`;
   }
 
   // ---- toolbar ---------------------------------------------------------
@@ -487,12 +410,6 @@
       editor: () => editor,
       mode: (m?: Mode) => (m ? (mode = m) : mode),
       flush: () => editor?.flush(),
-      askWith: (xml: string, text = "") => {
-        return chat?.submit(text || '(scripted edit)', (instruction, history, turn, live) => performTurn(instruction, history, turn, live, xml));
-      },
-      turns: () => session.turns.map(turn => ({ ...turn, ok: !!turn.result?.ok, note: turn.result?.note ?? '', ...reviews[turn.id], before: undefined, after: undefined })),
-      keep,
-      revert,
       status: () => ({ ...status, missing, cursor: { ...cursor }, target: targetLabel, shown: editor?.shown ?? "" }),
     };
   }
@@ -644,26 +561,7 @@
       </div>
     {/if}
     <div class="conversation-host" class:compact={mode === 'authoring'}>
-      <ChatPanel {session} {history} bind:this={chat} compact={mode === 'authoring'} target={targetLabel}
-        targets={[{ value: "cursor", label: cursorLabel }, { value: "conversation", label: "Conversation only" }]}
-        targetValue={writeAtCursor ? "cursor" : "conversation"} onTarget={(v) => (writeAtCursor = v === "cursor")} send={performTurn}>
-        {#snippet review(turn: ChatTurn)}
-          {@const change = reviews[turn.id]}
-          {@const index = session.turns.findIndex(item => item.id === turn.id)}
-          {#if change?.changed.length}
-            <div class="review" data-review={index}>
-              <span>Changed {change.changed.filter(id => id !== '(deleted)').length} block{change.changed.length === 1 ? '' : 's'}{change.changed.includes('(deleted)') ? ', deleted some' : ''}</span>
-              {#if change.reviewed}<span class="done">{change.reviewed}</span>
-              {:else}
-                <Button small onclick={() => editor?.reveal(change.changed.find(id => id !== '(deleted)') ?? '')}>Show</Button>
-                <Button variant="primary" small onclick={() => keep(index)} data-keep>Keep</Button>
-                <Button variant="outline" small onclick={() => revert(index)} data-revert disabled={doc.asking}>Revert</Button>
-              {/if}
-              {#if change.error}<span class="err" role="alert">{change.error}</span>{/if}
-            </div>
-          {/if}
-        {/snippet}
-      </ChatPanel>
+      <AgentPanel compact={mode === 'authoring'} contextPrefix={narrativeContext} />
     </div>
   </div>
   <input type="file" accept=".md,.markdown,.txt,text/markdown" bind:this={mdInput} hidden onchange={importMarkdown} />
@@ -943,16 +841,6 @@
   .chat-divider:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
   .narrative[data-mode="exploration"] .conversation-host {
     flex: 1;
-  }
-  .review {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-    font-size: var(--text-md);
-  }
-  .review .done {
-    color: var(--fg-faint);
   }
   /* The # menu: the shared menu surface (`.ui-menu`), at the caret. */
   .mentions {

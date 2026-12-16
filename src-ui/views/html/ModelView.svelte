@@ -1,18 +1,13 @@
 <script lang="ts">
-  import { controllerManager } from '../../controller-manager.svelte';
+  // The Model view is the agent panel (plans/specs/native-agents.md); its spec is unused.
   import type { ViewSpec } from '../views';
-  import ChatPanel from '../../chat/ChatPanel.svelte';
-  import { panelHistory } from '../../chat/sessions.svelte';
+  import AgentPanel from '../../agent/AgentPanel.svelte';
 
-  let { spec }: { spec: ViewSpec } = $props();
-  const doc = controllerManager.docClient;
-  // This panel's chats, saved with the scope (chat/sessions.svelte.ts).
-  const history = $derived(panelHistory(`model:${spec.source}`));
-  const session = $derived(history.current);
+  let {}: { spec: ViewSpec } = $props();
 </script>
 
 <section class="html-view model-view">
-  <ChatPanel {session} {history} target="Document and compositions" send={(text, history, turn, live) => doc.ask(text, { history, allowTextReply: true, turnId: turn.id, images: turn.images }, live)} />
+  <AgentPanel />
 </section>
 
 <style>

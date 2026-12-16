@@ -1,5 +1,5 @@
 //! Tauri owns the window/event loop; the shared Iron engine owns all product state.
-mod agent;
+mod agent_host;
 mod bridge;
 mod display_link;
 mod frame_budget;
@@ -26,6 +26,9 @@ struct Host {
     frames: u64,
     rendered_frames: u64,
     session_opened: bool,
+    /// Frames the current session has rendered with its views open, until
+    /// the surface is shown (`SURFACE_SHOW_FRAMES`); None once it is shown.
+    surface_pending: Option<u32>,
     trace: Option<simulation_probe::Trace>,
     surface: native_surface::NativeSurface,
     input: Option<native_input::NativeInput>,
@@ -112,6 +115,7 @@ impl Host {
             frames: 0,
             rendered_frames: 0,
             session_opened: false,
+            surface_pending: None,
             trace,
             surface,
             input,
@@ -129,7 +133,24 @@ impl Host {
             ironfell::engine_api::reset_host_session(&mut self.app);
             self.deferred_release = None;
             self.session_opened = true;
+            // Every session starts hidden: the surface still holds the last
+            // session's picture until this one's views have drawn.
+            self.surface.set_shown(false);
+            self.surface_pending = Some(0);
         }
+    }
+    /// The page that held the session is gone (the webview is loading another
+    /// page, or the page closed its session). The engine outlives pages, so
+    /// take its views and its picture off screen and stop the frame loop,
+    /// instead of leaving the document showing, and animating, under a page
+    /// that cannot see it. The next session's `prepare_session` starts over.
+    fn end_session(&mut self) {
+        ironfell::engine_api::reset_host_session(&mut self.app);
+        self.deferred_release = None;
+        self.session_opened = false;
+        self.surface_pending = None;
+        self.surface.set_shown(false);
+        self.driver.pause();
     }
     fn wake(&mut self) {
         self.prepare_session();
@@ -209,6 +230,10 @@ impl Host {
             let Some(request) = self.deferred_release.take().or_else(|| self.bridge.pop()) else {
                 break;
             };
+            // The resize self-test counts how often view positions arrive.
+            if matches!(request, Request::SetPanelViewport { .. }) && std::env::var_os("IRON_NATIVE_RESIZE_TEST").is_some() {
+                println!("IRON_PANEL_VIEWPORT");
+            }
             // Native motion and HTML button ownership arrive independently. Let
             // tools preview the final held pose before committing a release. A
             // short gesture can otherwise collapse to a click between ticks.
@@ -296,6 +321,19 @@ impl Host {
         }
         if self.app.rendered_last_frame() {
             self.rendered_frames += 1;
+            // Rendering is pipelined: the first frame submitted with the
+            // page's views may not be on screen yet, so show after the second.
+            if let Some(drawn) = self.surface_pending
+                && ironfell::engine_api::panel_count(&self.app) > 0
+            {
+                if drawn + 1 >= SURFACE_SHOW_FRAMES {
+                    self.surface_pending = None;
+                    self.surface.set_shown(true);
+                    self.bridge.send(json!({"ty":"surfaceShown"}));
+                } else {
+                    self.surface_pending = Some(drawn + 1);
+                }
+            }
         }
         if opened {
             let version = self
@@ -363,11 +401,22 @@ impl Host {
         self.pacing.save();
     }
 }
+/// Frames a new session renders with its views before its surface is shown.
+const SURFACE_SHOW_FRAMES: u32 = 2;
 pub(crate) fn tick(timing: pacing::DisplayTiming) {
     HOST.with(|host| {
         if let Some(host) = host.borrow_mut().as_mut() {
             host.tick(timing);
         }
+    });
+}
+fn end_session(app: &tauri::AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        HOST.with(|host| {
+            if let Some(host) = host.borrow_mut().as_mut() {
+                host.end_session();
+            }
+        })
     });
 }
 fn wake(app: &tauri::AppHandle) {
@@ -390,8 +439,10 @@ fn open_session(
     generation
 }
 #[tauri::command]
-fn close_session(bridge: tauri::State<'_, Arc<Bridge>>, generation: u32) {
-    bridge.close(generation);
+fn close_session(app: tauri::AppHandle, bridge: tauri::State<'_, Arc<Bridge>>, generation: u32) {
+    if bridge.close(generation) {
+        end_session(&app);
+    }
 }
 #[tauri::command]
 fn send_batch(
@@ -424,6 +475,12 @@ fn native_test(
         "resize" => window
             .set_size(tauri::PhysicalSize::new(1800, 1200))
             .map_err(|e| e.to_string())?,
+        // `{w, h}` in logical px: a resize test sweeps the window through sizes.
+        "size" => {
+            let size = report.as_ref().ok_or("size needs {w, h}")?;
+            let (w, h) = (size["w"].as_f64().ok_or("w")?, size["h"].as_f64().ok_or("h")?);
+            window.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?
+        }
         "minimize" => window.minimize().map_err(|e| e.to_string())?,
         "restore" => {
             window.unminimize().map_err(|e| e.to_string())?;
@@ -447,10 +504,17 @@ fn main() {
             open_session,
             close_session,
             send_batch,
-            agent::agent_connection,
+            agent_host::agent_host,
+            agent_host::open_external,
             native_test
         ])
         .on_page_load(|webview, payload| {
+            // A page load ends the old page's session, whatever it did
+            // before going (a reload, back to the scopes page, a crash).
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                webview.state::<Arc<Bridge>>().end();
+                end_session(webview.app_handle());
+            }
             if std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
                 && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
             {
@@ -458,9 +522,14 @@ fn main() {
                 if film && !payload.url().query_pairs().any(|(k,v)| k == "latencyFilm" && v == "1") {
                     return;
                 }
-                let script = if std::env::var_os("IRON_NATIVE_AGENT_TEST").is_some() {
-                    println!("IRON_NATIVE_AGENT_PHASE page-loaded");
-                    include_str!("../test/agent.js")
+                let script = if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {
+                    include_str!("../test/agent-host.js")
+                } else if std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_some() {
+                    include_str!("../test/surface.js")
+                } else if std::env::var_os("IRON_NATIVE_CHROME_TEST").is_some() {
+                    include_str!("../test/chrome.js")
+                } else if std::env::var_os("IRON_NATIVE_RESIZE_TEST").is_some() {
+                    include_str!("../test/resize.js")
                 } else if film {
                     include_str!("../test/film.js")
                 } else if std::env::var_os("IRON_NATIVE_CURSOR_TEST").is_some() {
@@ -474,6 +543,8 @@ fn main() {
             }
         })
         .setup(move |app| {
+            let data = app.path().app_data_dir()?.join("agent-host");
+            app.manage(agent_host::AgentHost::start(data));
             let native = app
                 .get_webview_window("main")
                 .ok_or("missing native window")?;
@@ -497,9 +568,17 @@ fn main() {
                 && std::env::var_os("IRON_NATIVE_AGENT_TOKEN").is_none()
                 && std::env::var_os("IRON_NATIVE_FILM").is_none()
                 && std::env::var_os("IRON_NATIVE_LATENCY").is_none()
+                && std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_none()
             {
                 let mut url = native.url()?;
                 url.query_pairs_mut().append_pair("demo", "");
+                native.navigate(url)?;
+            }
+            // Open a page directly, for screenshots and manual checks:
+            // `IRON_NATIVE_START_QUERY='demo&showcase'` is the unsaved demo.
+            if let Ok(query) = std::env::var("IRON_NATIVE_START_QUERY") {
+                let mut url = native.url()?;
+                url.set_query(Some(&query));
                 native.navigate(url)?;
             }
             if std::env::var_os("IRON_NATIVE_FILM").is_some() {
@@ -543,7 +622,7 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("native host construction failed");
-    app.run_return(move |_, event| match event {
+    app.run_return(move |handle, event| match event {
         RunEvent::MainEventsCleared if expose_diagnostic => {
             let window = HOST.with(|slot| slot.borrow().as_ref().map(|h| h.native.clone()));
             if let Some(window) = window {
@@ -561,9 +640,7 @@ fn main() {
                 let _ = window.show();
                 // Bounded GPU-readback controls need an unoccluded drawable.
                 // Keep only these automated test windows above other apps.
-                if std::env::var_os("IRON_NATIVE_PROBE_CAPTURE_DIR").is_some()
-                    || std::env::var_os("IRON_NATIVE_AGENT_TEST").is_some()
-                {
+                if std::env::var_os("IRON_NATIVE_PROBE_CAPTURE_DIR").is_some() {
                     let _ = window.set_always_on_top(true);
                 }
                 let _ = window.unminimize();
@@ -608,6 +685,11 @@ fn main() {
                 host.shutdown();
             }
         }),
+        RunEvent::Exit => {
+            if let Some(agents) = handle.try_state::<Arc<agent_host::AgentHost>>() {
+                agents.stop();
+            }
+        }
         _ => {}
     });
 }

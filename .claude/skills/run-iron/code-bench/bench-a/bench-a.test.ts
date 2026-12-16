@@ -185,7 +185,7 @@ describe("page scripts", () => {
   test("the snapshot requests a real layout report and preserves its counts", async () => {
     const iron = {
       index: async () => ({
-        compositions: [{ id: "#1", name: "main", dims: "2d" }],
+        compositions: [{ id: "#1", name: "main", dims: "2d" }, { id: "#2", name: "bench", dims: "3d" }],
         codeModels: [], placed: [], sliders: [], params: [], overrides: [], otherNodes: [],
       }),
       sceneItems: async () => [], find: async () => [],
@@ -193,16 +193,20 @@ describe("page scripts", () => {
     const calls: DocumentCommand[] = [];
     const command = async (request: DocumentCommand) => {
       calls.push(request);
+      if (request.op === "spatial_query" && "scene3d" in request.query)
+        return [{ parent: "#p~lens", world: [...Array(9).fill(0), 1, 2, 3] }];
       return request.op === "spatial_query" ? { overlapCount: 3, clippedCount: 2, pastEdge: [{}] } : {};
     };
     const snapshot = new AsyncFunction("iron", "window", SNAPSHOT_JS);
     const result = await snapshot(iron, { __iron: { command } });
     expect(calls).toEqual([
       { op: "leaf_json", nodes: [], leaf: "query.value" },
+      { op: "spatial_query", query: { in: "#2", scene3d: true } },
       { op: "spatial_query", query: { in: "#1", report: [1600, 1000] } },
     ] satisfies DocumentCommand[]);
+    expect(result.meshes).toEqual([{ comp: "#2", key: "lens", t: [1, 2, 3] }]);
     expect(result.layout).toEqual({ overlaps: 3, clipped: 2, past: 1 });
-    const missing = await snapshot(iron, { __iron: { command: async () => ({}) } });
+    const missing = await snapshot(iron, { __iron: { command: async () => [] } });
     expect(missing.layout).toBeNull();
   });
   for (const [name, src] of [["mount kernel", MOUNT_KERNEL], ["trace", TRACE_SOURCE], ["bench 3d", BENCH3D_SOURCE]]) {

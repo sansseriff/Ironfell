@@ -79,7 +79,8 @@ type Trial = {
 };
 
 const save = (h: PageHost) => h.eval(`return await window.__iron.save()`) as Promise<string>;
-const snapshot = async (h: PageHost) => (await code(h, SNAPSHOT_JS)) as Snapshot;
+// Only the trusted grader reads raw engine replies. Agent scripts have no window.
+const snapshot = (h: PageHost) => h.eval(`const iron = window.__iron.code;\n${SNAPSHOT_JS}`) as Promise<Snapshot>;
 
 async function openPage(): Promise<PageHost> {
   const host = await PageHost.launch({ size: "2240x1100@1" });

@@ -9,6 +9,12 @@ use bevy::window::CursorMoved;
 
 /// A replacement host session keeps authored state but loses its old viewports
 /// and input ownership. Cancellation still runs through the ordinary tool system.
+/// The views the host session has open (a native host shows its surface
+/// once the page's views have drawn).
+pub fn panel_count(app: &WorkerApp) -> usize {
+    app.world().get_resource::<Panels>().map_or(0, |panels| panels.iter().count())
+}
+
 pub fn reset_host_session(app: &mut WorkerApp) {
     if let Some(mut changes) = app.world_mut().get_resource_mut::<crate::document_bridge::ui::UiChanges>() { changes.reset_reader(); }
     if let Some(mut interests) = app.world_mut().get_resource_mut::<crate::document_bridge::ui::UiInterests>() { *interests = Default::default(); }
@@ -1269,28 +1275,6 @@ fn plan_edit(app: &mut WorkerApp, xml: &str, math: Option<iron_document::edit::M
         Err(Failure::Markup(failure)) => serde_json::json!({"ok": false, "version": version, "failure": failure}),
     }
     .to_string()
-}
-
-/// Apply a `<revise>` to the edit the store rejected (iron_document::reply):
-/// `{"ok": true, "edit": markup}` or `{"ok": false, "error": message}`.
-pub fn document_edit_revise(rejected: String, patch: String) -> String {
-    match iron_document::reply::revise(&rejected, &patch) {
-        Ok(edit) => serde_json::json!({"ok": true, "edit": edit}),
-        Err(error) => serde_json::json!({"ok": false, "error": error}),
-    }
-    .to_string()
-}
-
-/// What a model's reply asks for: its edit or revise, looks, topics,
-/// `<continue/>` and its note (iron_document::reply::read).
-pub fn document_reply_read(text: String) -> String {
-    serde_json::to_string(&iron_document::reply::read(&text)).expect("a reply serialises")
-}
-
-/// A reply as far as it has streamed: prose, the edit forming and its verbs
-/// (iron_document::reply::stream).
-pub fn document_reply_stream(text: String) -> String {
-    serde_json::to_string(&iron_document::reply::stream(&text)).expect("a stream serialises")
 }
 
 /// What an agent reads first (`EN-19`): the document's index, the pages to

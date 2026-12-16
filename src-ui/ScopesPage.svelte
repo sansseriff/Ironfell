@@ -25,6 +25,7 @@
   import { ScopeLibrary, webLocks } from "./runtime/scopes";
   import { importUrl, newScopeUrl, scopeUrl } from "./route";
   import { warmEngine } from "./runtime/warm_engine";
+  import WelcomeOverlay from "./agent/WelcomeOverlay.svelte";
 
   let { openApp }: { openApp: (url: string) => Promise<void> } = $props();
 
@@ -105,7 +106,7 @@
   }
 </script>
 
-<main class="scopes-page" data-scopes-page>
+<main class="scopes-page" data-scopes-page data-window-drag>
   <header>
     <div class="heading">
       <Database size={18} strokeWidth={1.75} />
@@ -205,6 +206,8 @@
     </AlertDialog.Content>
   </AlertDialog.Portal>
 </AlertDialog.Root>
+
+<WelcomeOverlay />
 
 <style>
   .scopes-page {

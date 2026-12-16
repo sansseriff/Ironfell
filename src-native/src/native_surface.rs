@@ -24,11 +24,11 @@ impl NativeSurface {
             unsafe { Retained::retain(webview.cast::<NSView>()) }.ok_or("missing WKWebView")?;
         let native_window = webview.window().ok_or("WKWebView has no window")?;
         // Only the webview overlay needs transparency. The OS window is fully
-        // backed by the GPU/content background; a clear NSWindow also makes its
-        // standard title bar show the desktop through it.
+        // backed by the GPU/content background. Its title bar is Tauri's
+        // overlay style (tauri.conf.json): no bar, the traffic lights drawn
+        // over the app's own top row (src-ui/runtime/window_chrome.ts).
         native_window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
         native_window.setOpaque(true);
-        native_window.setTitlebarAppearsTransparent(false);
         native_window.setAlphaValue(1.0);
         let parent = unsafe { webview.superview() }.ok_or("WKWebView has no parent")?;
         let view = NSView::initWithFrame(NSView::alloc(mtm), content_frame(&webview, &parent));
@@ -37,8 +37,19 @@ impl NativeSurface {
         // for each surface, including the temporary adapter-selection surface.
         let metal = objc2_quartz_core::CAMetalLayer::new();
         metal.setContentsScale(native_window.backingScaleFactor());
+        // While the window is being resized, the view takes its new size
+        // before the next frame is drawn at that size. Keep the last frame
+        // pinned at the top left meanwhile, as the page's own layout is,
+        // instead of stretching it to the new size.
+        metal.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityTopLeft });
         view.setLayer(Some(&metal));
         view.setWantsLayer(true);
+        // Hidden until a page's engine session has drawn (Host::tick): pages
+        // without a session (the scopes page) must never show a stale frame.
+        view.setAlphaValue(0.0);
+        // Resize with the window at once, as the webview does, rather than
+        // on the next frame's `sync`.
+        view.setAutoresizingMask(webview.autoresizingMask());
         parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(&webview));
         let mut raw = RawHandleWrapper::new(&WindowWrapper::new(window.clone()))?;
         // The parent view retains this child for the Tauri window's lifetime;
@@ -61,6 +72,19 @@ impl NativeSurface {
     }
     pub fn view(&self) -> &NSView {
         &self.view
+    }
+    /// Show or hide the GPU view. The engine renders on demand and an idle
+    /// frame keeps the last picture, so hiding is the only way to take a
+    /// session's frame off screen. By alpha, not `setHidden`: the display link
+    /// that drives every frame belongs to this view and stops firing while the
+    /// view is hidden, so a hidden surface could never draw the frame that
+    /// shows it again.
+    pub fn set_shown(&self, shown: bool) {
+        let alpha = if shown { 1.0 } else { 0.0 };
+        if self.view.alphaValue() != alpha {
+            self.view.setAlphaValue(alpha);
+            println!("IRON_SURFACE_SHOWN {shown}");
+        }
     }
     /// Diagnostic only: keep the native surface and its parent unchanged.
     pub fn probe_webview(&self, mode: &str) -> serde_json::Value {
@@ -129,15 +153,21 @@ impl Drop for NativeSurface {
     }
 }
 
-/// WKWebView's frame can extend under the title bar while its HTML viewport
-/// excludes that obscured area. AppKit's layout rectangle is the common content
-/// area, expressed in the sibling views' parent coordinates.
+/// The rectangle the HTML viewport covers, in the sibling views' parent
+/// coordinates. With the overlay title bar (tauri.conf.json: transparent, the
+/// content under it) that is the whole webview: the page draws the window's
+/// top row itself. Under an opaque title bar the webview's frame extends
+/// beneath it while its HTML viewport excludes that obscured area, so it is
+/// cut to AppKit's layout rectangle, the common content area.
 fn content_frame(webview: &NSView, parent: &NSView) -> objc2_foundation::NSRect {
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     let web = webview.frame();
     let Some(window) = webview.window() else {
         return web;
     };
+    if window.titlebarAppearsTransparent() {
+        return web;
+    }
     let layout = parent.convertRect_fromView(window.contentLayoutRect(), None);
     let x = web.origin.x.max(layout.origin.x);
     let y = web.origin.y.max(layout.origin.y);

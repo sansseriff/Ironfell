@@ -4,11 +4,14 @@ import './ui.css'
 
 import { isNativeHost } from './runtime/native_host'
 import { startTheme } from './runtime/theme.svelte'
+import { startWindowChrome } from './runtime/window_chrome'
 import { page } from './route'
 
 if (isNativeHost()) document.documentElement.dataset.native = 'true'
 
 startTheme()
+// The window's top row is the app's (no title bar): its corners and drag.
+startWindowChrome()
 
 // Two pages (route.ts): the scopes page needs only storage, so the app, and
 // with it the engine and its wasm, is imported only when a scope opens (the

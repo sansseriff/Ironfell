@@ -23,9 +23,6 @@ for (const asynchronous of [false, true]) {
     await api.selection();
     await api.index(['#3']);
     await api.netlists(['#4']);
-    await api.reply('<edit/>');
-    await api.stream('<ed');
-    await api.revise('<edit/>', '<revise/>');
     assert.deepEqual(calls, [
       ['schema', []],
       ['version', []],
@@ -33,7 +30,6 @@ for (const asynchronous of [false, true]) {
       ['edit_plan', ['<edit/>']],
       ['apply', ['{"ops":[]}', 12, 'installed']],
       ['selection', []], ['index', [['#3']]], ['netlists', [['#4']]],
-      ['reply_read', ['<edit/>']], ['reply_stream', ['<ed']], ['edit_revise', ['<edit/>', '<revise/>']],
     ]);
   });
 }

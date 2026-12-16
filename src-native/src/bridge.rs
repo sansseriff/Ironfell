@@ -51,14 +51,29 @@ impl Bridge {
         };
         generation
     }
-    pub fn close(&self, generation: u32) {
+    /// The page that opened the session is gone (the webview is loading
+    /// another): drop its channel and queue whatever its generation, so the
+    /// next page's `open` starts clean and `prepare` reports it again.
+    pub fn end(&self) {
         let mut s = self.0.lock().unwrap();
-        if s.generation == generation {
-            s.channel = None;
-            s.inbox.clear();
-            s.bytes = 0;
-            s.waiting_capacity = None;
+        s.channel = None;
+        s.ready = false;
+        s.inbox.clear();
+        s.bytes = 0;
+        s.waiting_capacity = None;
+    }
+    /// Close `generation` if it is still the current session; true if it was.
+    pub fn close(&self, generation: u32) -> bool {
+        let mut s = self.0.lock().unwrap();
+        if s.generation != generation || s.channel.is_none() {
+            return false;
         }
+        s.channel = None;
+        s.ready = false;
+        s.inbox.clear();
+        s.bytes = 0;
+        s.waiting_capacity = None;
+        true
     }
     pub fn enqueue(
         &self,
@@ -184,6 +199,20 @@ mod tests {
             Ok(())
         });
         (ch, capacity_events)
+    }
+    #[test]
+    fn a_page_load_ends_the_session_until_the_next_page_opens_one() {
+        let bridge = Bridge::default();
+        let old = bridge.open(channel());
+        assert!(bridge.prepare(true));
+        bridge
+            .enqueue(old, 1, vec![json!({"ty":"command","id":"undo"})])
+            .unwrap();
+        bridge.end();
+        assert!(bridge.pop().is_none(), "the old page's queue is dropped");
+        assert!(!bridge.prepare(true), "no page, nothing to prepare");
+        bridge.open(channel());
+        assert!(bridge.prepare(true), "the next page is prepared afresh");
     }
     #[test]
     fn replacement_rejects_stale_batches_and_disposal() {

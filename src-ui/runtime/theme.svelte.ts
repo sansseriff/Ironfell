@@ -6,6 +6,7 @@
  * through `onThemeChange` (PanelManager sends it to the app).
  */
 import { saveSettings, settings, type Appearance } from './settings.svelte';
+import { nativeWindow } from './window_chrome';
 
 export const theme = $state({ dark: false });
 
@@ -18,8 +19,15 @@ function apply(): void {
   if (forced === 'system') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', forced);
   if (theme.dark !== dark) theme.dark = dark;
+  // The native window takes the same appearance (its traffic lights, the
+  // window behind the page while it resizes); `null` follows the system.
+  if (forced !== windowAppearance) {
+    windowAppearance = forced;
+    void nativeWindow()?.setTheme(forced === 'system' ? null : forced).catch(() => {});
+  }
   for (const l of listeners) l(dark);
 }
+let windowAppearance: Appearance | null = null;
 
 /** Follow the system appearance; call once at startup. */
 export function startTheme(): void {

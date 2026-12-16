@@ -2,8 +2,10 @@
  * Where scopes live (plans/specs/scopes.md §4): per scope, versioned
  * snapshots, the log as one small segment file per batch of committed
  * transactions, and metadata. The engine provides the snapshot and the
- * transactions; this only stores them. The web implementation is OPFS on
- * Chromium; the memory one serves tests, `?demo` and the native build. When a
+ * transactions; this only stores them. The web implementation is OPFS, in
+ * Chromium and in WebKit (the native build's WKWebView, under
+ * ~/Library/WebKit/<bundle id>/WebsiteData); the memory one serves tests and
+ * `?demo`. When a
  * server arrives, a server-backed implementation plugs in here (§8).
  *
  *   <OPFS root>/iron/

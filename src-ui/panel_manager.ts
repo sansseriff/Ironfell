@@ -19,6 +19,10 @@ interface PanelEntry {
   composition: string;
   el: HTMLElement;
   ro: ResizeObserver;
+  /** The rect last sent, and to which session: an unchanged rect is not
+   *  sent again (a resize re-measures every frame), but a new session gets
+   *  every rect. */
+  sent?: { session: SessionAdapter; key: string };
 }
 
 /**
@@ -44,7 +48,9 @@ function hasWebGL2(): boolean {
   }
 }
 
-/** The least time between two canvas resizes while the window is resized. */
+/** The least time between two canvas resizes while the window is resized
+ *  (web: a resize reconfigures the worker's canvas; native follows every
+ *  frame, `handleWindowResize`). */
 const RESIZE_INTERVAL_MS = 100;
 
 export class PanelManager {
@@ -337,6 +343,15 @@ export class PanelManager {
    * never placed outside the canvas the engine still has.
    */
   private handleWindowResize(): void {
+    // Native: the host resizes its surface every frame by itself, so the
+    // views' positions must follow every frame too, or the canvas lags the
+    // HTML while a window is dragged. Once per animation frame, not throttled.
+    if (this.mode === 'native') {
+      if (this.resizeOwed) return;
+      this.resizeOwed = true;
+      requestAnimationFrame(() => this.applyCanvasSize());
+      return;
+    }
     if (this.resizeTimer !== null) {
       this.resizeOwed = true;
       return;
@@ -427,6 +442,9 @@ export class PanelManager {
       w: Math.max(1, Math.round(rect.width * dpr)),
       h: Math.max(1, Math.round(rect.height * dpr)),
     };
+    const key = `${msg.kind}|${msg.composition}|${msg.x}|${msg.y}|${msg.w}|${msg.h}`;
+    if (entry.sent?.session === this.session && entry.sent.key === key) return;
+    entry.sent = { session: this.session, key };
     this.session.setPanelViewport(msg);
   }
 }

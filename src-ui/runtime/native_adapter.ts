@@ -34,6 +34,13 @@ function parseBatchError(error: unknown): { kind: BatchErrorKind; message: strin
   return null;
 }
 
+/** Whether the page shows the engine's surface below it (app.css). */
+function markSurface(shown: boolean) {
+  if (typeof document === 'undefined') return;
+  if (shown) document.documentElement.dataset.surface = '';
+  else delete document.documentElement.dataset.surface;
+}
+
 /** Same UI protocol as the web adapters. Native display callbacks drive Bevy;
  * this adapter batches control traffic and never sends frame ticks. */
 export class NativeAdapter {
@@ -227,6 +234,9 @@ export class NativeAdapter {
       return;
     }
     if (data.ty === "enginePrepared") this.nativePointer = data.pointerSource === "native";
+    // The engine's surface below the webview has drawn this session's views:
+    // only now does the page turn transparent over it (app.css).
+    if (data.ty === 'surfaceShown') { markSurface(true); return; }
     if (data.ty === 'queries') { this.models.request(data.requests, data.reset); return; }
     const pending = this.publicRequests.get(data.requestId);
     if (pending) { clearTimeout(pending.timer); this.publicRequests.delete(data.requestId); }
@@ -265,6 +275,7 @@ export class NativeAdapter {
     this.inFlight = 0;
     for (const query of this.queries.values()) { clearTimeout(query.timer); query.reject(new Error('native session disposed')); }
     this.queries.clear();
+    markSurface(false);
     if (this.generation) void this.core.invoke('close_session', { generation: this.generation });
     this.channel.onmessage = () => {};
     this.onmessage = null;

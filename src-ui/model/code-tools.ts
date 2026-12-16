@@ -419,7 +419,12 @@ export function makeCodeTools(host: CodeHost) {
     const status = () => { const p = presentationStatus(ctx); return p ? { presentation: p } : {}; };
     try {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-      const value = await new AsyncFunction('iron', 'console', script)(iron, console);
+      // Shadow common host globals as a lightweight hint (not a JS sandbox boundary;
+      // supervised/auto-edit security relies on gating iron_run behind user approval).
+      const value = await new AsyncFunction(
+        'iron', 'console', 'window', 'globalThis', 'self', 'document', '__TAURI__', '__TAURI_INTERNALS__', 'fetch', 'WebSocket',
+        script,
+      )(iron, console, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
       return { ok: true, logs: ctx.logs, returned: value === undefined ? undefined : JSON.parse(JSON.stringify(value, shown)), ...status(), ...pictures() };
     } catch (e) {
       return { ok: false, logs: ctx.logs, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ...status(), ...pictures() };
@@ -455,6 +460,8 @@ export function makeCodeTools(host: CodeHost) {
 
   return {
     run, capture,
+    ...discovery,
+    undo: () => once().iron.undo(),
     index: () => once().index(),
     humanDelta: () => once().humanDelta(),
     mark: () => once().mark(),

@@ -29,37 +29,19 @@ export interface ApplyResult {
 
 type MaybePromise<T> = T | Promise<T>;
 
-/** What a model's reply asks for, read by the engine (iron_document::reply::read). */
-export interface Reply {
-  /** The first `<edit>` block, as written. */
-  edit: string | null;
-  /** The first `<revise>` block, as written. */
-  revise: string | null;
-  /** A `<look picture="…"/>`'s composition. */
-  picture: string | null;
-  /** The instances a `<look expand="…"/>` names, as `#id`s. */
-  expand: string[];
-  /** The nodes a `<look connections="…"/>` asks about, as `#id`s. */
-  connections: string[];
-  /** The pages and subtrees a `<look scope="…" depth="…"/>` opens (`EN-19`). */
-  scopes: { id: string; depth: number | null }[];
-  /** What `<topic name="…"/>` asks for. */
-  topics: string[];
-  /** `<continue/>`: more steps follow this edit. */
-  continue: boolean;
-  /** The reply without its edit (or revise) and picture looks, trimmed. */
-  note: string;
-  /** The reply without its picture looks only: what it said when its edit is not acted on. */
-  bare: string;
+export interface Plan {
+  ops: object[];
+  aliases: Record<string, string>;
+  op_verb: number[];
+  verbs: string[];
+  summary: string[];
+  expect_version: number;
+  exact: boolean;
 }
 
-/** A verb of an edit being written (or a step of a revise). */
-export interface StreamVerb { name: string; attrs: [string, string][]; closed: boolean }
-
-/** A reply as far as it has streamed (iron_document::reply::stream): its
- *  prose (half-written markup held back), the edit or revise forming, and
- *  its verbs whose opening tags have ended. */
-export interface StreamView { prose: string; edit: string | null; verbs: StreamVerb[] }
+export type PlanResult =
+  | { ok: true; version: number; plan: Plan }
+  | { ok: false; version?: number; errors?: { verb: number | null; kind: string; message: string }[]; failure?: string };
 
 export interface DocumentApi {
   /** A content-only GPU picture of a 2D or 3D composition, the composition's id
@@ -86,7 +68,7 @@ export interface DocumentApi {
   version(): MaybePromise<number>;
   /** Read one `<edit>` into a plan of one transaction, not applied
    *  (iron_document::edit; plans/specs/markup.md). */
-  plan(xml: string): MaybePromise<import('./edit').PlanResult>;
+  plan(xml: string): MaybePromise<PlanResult>;
   apply(transaction: object, expectVersion: number): MaybePromise<ApplyResult>;
   /** The transactions after `since`, one JSON object a line, or `gap` when the
    *  log no longer reaches back that far (`scope_log`; merge.ts). */
@@ -99,12 +81,6 @@ export interface DocumentApi {
   index(focus: string[]): MaybePromise<{ ok: boolean; index?: string; pages?: string[]; sheets?: string[]; error?: string }>;
   /** The netlists of `sheets`, SPICE-like, with each net's solved voltage. */
   netlists(sheets: string[]): MaybePromise<{ ok: boolean; netlists?: { sheet: string; netlist: string }[]; error?: string }>;
-  /** Read a model's reply (the engine's markup reader; plans/specs/markup.md). */
-  reply(text: string): MaybePromise<Reply>;
-  /** Read a reply as far as it has streamed. */
-  stream(text: string): MaybePromise<StreamView>;
-  /** Apply a `<revise>` to the edit the store rejected. */
-  revise(rejected: string, patch: string): MaybePromise<{ ok: true; edit: string } | { ok: false; error: string }>;
 }
 
 /** A host supplies only transport; operation names and decoding live here. */
@@ -173,8 +149,5 @@ export function makeDocumentApi(instance: string, call: DocumentCall, picture?: 
     selection: () => json({ op: 'selection' }),
     index: focus => json({ op: 'index', focus }),
     netlists: sheets => json({ op: 'netlists', sheets }),
-    reply: text => json({ op: 'reply_read', text }),
-    stream: text => json({ op: 'reply_stream', text }),
-    revise: (rejected, patch) => json({ op: 'edit_revise', rejected, patch }),
   };
 }

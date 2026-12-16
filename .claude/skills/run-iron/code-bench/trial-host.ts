@@ -24,7 +24,12 @@ try {
   const initial = await Bun.file(seed).text();
   await host.eval(`await __iron.load(${JSON.stringify(initial)}); return true`);
   await host.page.waitForFunction(async () => {
-    const index = await (window as any).__iron.code.index();
+    // A late installation notification can invalidate the first read after load.
+    const index = await (window as any).__iron.code.index().catch((error: Error) => {
+      if (error.name === 'DocumentReplaced') return null;
+      throw error;
+    });
+    if (!index) return false;
     return index.codeModels.length && index.codeModels.every((model: any) => !model.composition || model.status === 'ready');
   }, null, { timeout: 15000 });
   // Opening a copy assigns a fresh scope. Everything authored must survive.

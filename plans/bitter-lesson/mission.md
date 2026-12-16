@@ -15,15 +15,32 @@ controls. All nine matched expectations with the original ledger and real
 layout reports. Six smoke assertions, 12 spatial tests and both native
 placement tests passed. Local artifacts are in `.agents/bench/a-bounds-verified/`.
 Use the seed and ledger together. The scripted run establishes grader behavior
-only. The independent trial still needs approval for spending.
+only.
 
-**Next — M2, trial A.** Give a fresh agent the optical project on the updated
-SDK. Ask it to correct the alignment without moving the detector and add a
-synchronized side view. Keep the original brief for comparison. Save the
-before/after images, hit, source key, input, proposed edit, preview and
-preservation checks. Establish whether the agent diagnosed the error visually
-or inferred it from readouts. Ask before spending on a run. If blocked, prepare
-the fixture and check the account integration baseline independently.
+**Trial A · 15 December · unaided edit passed, visual diagnosis unproven.**
+Fresh Opus 5.5 through Claude Proxy, WebGL2 on `cb2089e1`, original brief and
+schema 27 seed. One startup read failed on document replacement before the
+participant started. Retrying that read passed the seed equality check.
+11 successful calls, three image responses, 102 s from host start to last
+response. Cost unavailable. Local evidence under
+`.agents/bench/optical-2af89d12-f91b-4abc-9f77-b11998d4a2f1/` includes
+calls.jsonl, reply.txt, final.json, report.md, scored images and side.png.
+
+- Call 2 exposed the offset and ray trace before capture 6. The answer relied
+  on numerical evidence. Call 7 corrected L2 and added a side view. Call 9
+  tested a temporary L1 edit and undo. Call 11 revised the scale label without
+  another capture. No isolated preview or pixel-to-hit trace was demonstrated.
+- Spot y went from +1200 to 0 µm, detector fixed, 11/11 preserved. Both probes
+  changed the generated scene (18/31 and 8/31 items). The blind reviewer
+  identified all three states but relied on labels and colour. The diagram
+  extends to y=1304 on the 1600×1000 page. The full region shows the correct
+  dashed original path and explanation. The standard frame clips both.
+  The baffle is in model output but absent from drawn items as intended.
+
+**Next — M2.** Verify layout against the actual presentation frame after
+the last edit. Preserve A for comparison. Test visual diagnosis separately
+with a fresh participant who must record image evidence before numerical
+readouts reveal the answer. Ask before another paid run.
 
 The first run preserved 11/11 ledger entries and passed the edit, but the trace
 and readouts explained the diagnosis. Nine scripted controls passed. The pre-recovery run recorded 13 calls, two errors, four image responses and 170 seconds to the last call. Neither
@@ -33,7 +50,7 @@ they do not change the baseline.
 | Work | Verified or reported so far | Next decision or check |
 |---|---|---|
 | M1 · Connected workspaces | Local multiplayer and recovery verified. Account server reported separately. | Check server PR and deployment, then open the same document from two signed-in devices. |
-| **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | **Run A end to end**, then close demonstrated gaps. |
+| **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | Verify framing and isolate visual diagnosis. |
 | M3 · Assets and scale | Typed image references, portable archives and lazy image demand work. | Measure partial loading, memory and eviction against full loading. |
 | M4 · Creative freedom | Generated scenes, indexed meshes, basic materials and image planes work. | Build hierarchy and shared geometry, then compare visual quality in B and scale in D. |
 | M5 · Interaction and simulation | Reversible 2D gestures, clocks and code models work. | Drive one assembly from three interfaces and run E. |
@@ -273,7 +290,7 @@ assignment with a failing example.
 
 **Baseline from 12 December — 14 working / 19 partial / 4 not started.**
 These historical counts predate recovery. The table tracks capability IDs,
-not M1–M6 progress. No comparative exit has been proven. Each numbered
+not M1–M6 progress. Trial A has since passed the unaided edit check. Visual diagnosis remains open. Each numbered
 item is counted once. W = implemented at the stated scope, P = incomplete or
 missing evidence, N = absent. Update totals and cite tests when moving an item.
 The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
@@ -285,7 +302,7 @@ The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 | 1.3 | W | Guarded source edits, planning and stale-version rejection. |
 | 1.4 | W | Searchable typed discovery and executable examples. |
 | 1.5 | W | Actionable intent and layout errors; visual failures tracked under 2.8. |
-| 1.6 | P | Fresh-agent benchmark: run A, not merely the scripted fixture. |
+| 1.6 | P | Trial A passed the unaided edit on 15 December. E3 task 5 repetition remains. |
 | 2.1 | W | Evaluated scene inspection. |
 | 2.2 | W | Stable generated-object queries and keys. |
 | 2.3 | P | Pixel ↔ composition, bounds, 3D picks and generated-source trace verified. Raster identity remains. |

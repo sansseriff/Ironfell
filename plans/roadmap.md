@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [M2 independent trial A](bitter-lesson/mission.md) | 2026-12-15 · Opus 5.5 centred the beam, preserved 11/11 and produced synchronized geometry. The standard frame clipped the explanation. Diagnosis relied on readouts. Startup retry verified with seed equality and six smoke assertions. |
 | [M2 evaluated bounds](bitter-lesson/mission.md) | 2026-12-15 · Empty template geometry excluded from bounds. Incremental empty-to-visible transitions match fresh indexing. All nine WebGL2 controls matched, including L1 at x=480. Independent visual diagnosis remains open. |
 | [M2 optical grader](bitter-lesson/mission.md) | 2026-12-15 · Structured spatial query and nullable bounds. Missing layout reports are unscored. 44 focused tests and six WebGL2 smoke assertions passed. Eight dry controls exposed a separate L1 bounds regression. |
 | [M1 integration review](bitter-lesson/mission.md) | 2026-12-15 · Confirmed duplicate migration 0004, destructive scope cleanup, incompatible upload staging and missing viewer role at connect. Source review only. Combined server and two-device verification pending. |

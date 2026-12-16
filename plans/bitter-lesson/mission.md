@@ -257,8 +257,37 @@ the static survey reads 16/16 ok.
   a code model that reads `ui.size`, and a dark capture. The idioms and
   catalogue use 0 literal hex colours and 22 tokens.
 
-Next unmet check: the first paid round (above), now unblocked. It needs the
-user's go-ahead for its cost.
+**Round vq-1 · 16 December · web 8/8 with both judges.** Four cases on
+`59537be8` (after the design fixes), Opus 5.5 high both arms, two turns each,
+$17.63 for agents. Blind judges Opus 5.5 and Sol 6.2 (high) agreed on all 8
+pairs, every one for the web arm, margin 2–3. Report:
+`.agents/bench/vq-1/vq-report.md`; a first attempt that hit account rate
+limits is kept aside in `.agents/bench/vq-1-ratelimited-2026-12-16/`.
+
+- **Narrow windows decide it.** Responsive layout scored 1.0 for Iron and
+  4.0 for web with both judges, on every case. All 12 of Iron's blocking
+  defects are the 900 px view being a crop of the 1600 px page, and the
+  harness's reflow check failed for Iron on every capture. Iron pages have a
+  fixed size and nothing lets a layout follow the view's width, so two agents
+  built "switch to compact layout" buttons instead. This is a missing
+  capability, not unfamiliarity.
+- **Elsewhere the gap is small.** Opus judge, post-refinement: design quality
+  3.75 vs 4.00, theme 4.00 vs 4.00, colour consistency 4.00 vs 4.00,
+  draggable affordance 3.50 vs 4.25. Sol is harsher (layout 2.0 vs 4.0), its
+  layout axis also counting the narrow crop. The design fixes closed the
+  theme and token gaps the probes found.
+- **3D looks plainer.** Three-d 3.0 vs 4.0–4.5: flat lighting, no ground or
+  shadow, stepped colour bands, weak colour-map range (M4 materials and lights).
+- **Refinement did little for either arm.** Composite gain ±0.03; revision turns
+  ran 1–2 min. The revision prompt, not Iron, is the likely limit.
+- **Functional:** Iron's heatsink exposed no draggable canvas handle the harness
+  could find. Effort: Iron 1.37× the cost and wall clock of web.
+
+Next experiment: **responsive pages.** Let a page's root size follow the view
+showing it (an Iron-owned boundary: views), so flex layout, wrapping and
+min/max sizes reflow at 900 px. Let `iron.capture`/`iron.verify` take a width
+so an agent can check both, and add a probe like the design probes. Then rerun
+vq-1's cases unchanged, comparing against this round.
 
 ### M5 — programmable interaction
 

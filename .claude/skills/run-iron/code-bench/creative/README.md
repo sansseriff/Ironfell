@@ -103,14 +103,16 @@ screenshots, mocked pages and generated scores; also re-runs `check-local.ts`):
 bun .claude/skills/run-iron/code-bench/creative/vq-check.ts [--keep-tmp]
 ```
 
-Collect real artifacts. **These turns are paid: check in with the user first.** It
+Collect real artifacts. **These turns are paid: check in with the user first.** A turn
+that fails with an API error (rate limit, overload) aborts its case with exit 3 rather
+than grading a half-built page; move that case's directory aside and rerun it from scratch. It
 needs Vite on :5173 for the Iron arm; each case takes roughly two agent turns per arm:
 
 ```sh
 bash .claude/skills/run-iron/serve.sh start
 for t in vq-html-filter vq-react-battery vq-three-beam vq-three-heatsink; do
   TURN_MINUTES=20 bun .claude/skills/run-iron/benchmark-code-model.ts --task $t \
-    --model claude-opus-5-5 --effort high --resume .agents/bench/vq-1/$t
+    --model claude-opus-5-5 --effort high --resume .agents/bench/vq-1/$t || break
 done
 ```
 

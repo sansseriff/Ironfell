@@ -54,7 +54,8 @@ without readouts. A paid trial is the next check.
 
 **Next — M2.** Measure whether a fresh agent uses this feedback after its last edit. Preserve A for comparison. Test visual diagnosis separately
 with a fresh participant who must record image evidence before numerical
-readouts reveal the answer. Ask before another paid run.
+readouts reveal the answer. The user approved running this trial
+(`bench-visual/`) once the design fixes in B land, alongside B's first round.
 
 The first run preserved 11/11 ledger entries and passed the edit, but the trace
 and readouts explained the diagnosis. Nine scripted controls passed. The pre-recovery run recorded 13 calls, two errors, four image responses and 170 seconds to the last call. Neither
@@ -176,8 +177,10 @@ and scripted controls validate the harness only. Ask before paid comparisons.
 revision per arm; light/dark, wide/narrow, long label and dragged value per
 capture; `vq-check.ts` 166 assertions on synthetic fixtures). The brief leaves
 palette to the designer, so it no longer rewards orange controls. No paid round
-has run; the baseline round on current master is the next check (about
-70–90 min and $30–40 at Opus 5.5 high, plus two judges).
+has run. Decided 16 December: run the first round after the design fixes
+below land and the probes pass, with no pre-fix baseline; the historical
+21-of-22 result is the reference (about 70–90 min and $30–40 at Opus 5.5 high,
+plus two judges).
 
 The design probes (`code-bench/design-probes/`, item 4) ran in Chrome at 1×:
 26 ok, 9 gap-api, 7 gap-docs, 8 bug-layout, 7 bug-component, 1 bug-render,

@@ -1,6 +1,6 @@
 # Iron product plan
 
-**15 December 2026 · One product queue for humans and agents.** Extend an
+**16 December 2026 · One product queue for humans and agents.** Extend an
 unfamiliar project more easily than rebuilding it, while matching the creative
 freedom of the open web. Start here after every handoff. The
 [roadmap](../roadmap.md#status) logs shipped changes. Specs describe mechanisms.
@@ -91,11 +91,11 @@ they do not change the baseline.
 |---|---|---|
 | M1 · Connected workspaces | Local multiplayer and recovery verified. Account server reported separately. | Check server PR and deployment, then open the same document from two signed-in devices. |
 | **M2 · Agent perception and authoring** | Capture, spatial queries, ownership, guarded edits and previews work individually. | Test patchable source and batched edits against the vq-1 build traces. Continue held-out visual diagnosis. |
-| M3 · Assets and scale | Typed image references, portable archives and lazy image demand work. | Measure partial loading, memory and eviction against full loading. |
+| M3 · Assets and scale | Typed image references, portable archives and lazy image demand work. | Round-trip a portable component offline. Measure partial loading and eviction against full loading. |
 | M4 · Creative freedom | Generated scenes, indexed meshes, basic materials and image planes work. | Build hierarchy and shared geometry, then compare visual quality in B and scale in D. |
 | M5 · Interaction and simulation | Reversible 2D gestures, clocks and code models work. | Drive one assembly from three interfaces and run E. |
-| M6 · Long-lived projects | Stable identities, undo, libraries and change inspection exist. | Measure real handoffs and preservation over twenty turns in C. |
-| Parallel · Native agents | Active separate worktree. Progress there is provisional until integrated. | Let its owner finish. Verify document targeting, captures and undo at merge. |
+| M6 · Long-lived projects | Stable identities, undo, libraries and change inspection exist. | Publish and update pinned packages. Measure handoffs and preservation in C. |
+| Native agents | NA-1–7 merged in PR 20. | Verify a real registry install and repeat live provider checks on master. |
 
 **Order.** Start M2 now. M1 account integration and native agents can advance
 independently. After the visual trial, exercise reference-driven authoring,
@@ -138,11 +138,11 @@ Only narrow conflict guards further if real concurrent edits justify it.
 2. Test actual visible pixels versus bounds, occlusion and blank frames.
    Extend existing 1×/2× region and density checks to 3D sizing, animated
    cameras, look-at, multiple times and views, and preview clock advancement.
-3. Once the native attachment interface settles, give an agent a technical PDF
+3. Use the native attachment interface to give an agent a technical PDF
    and ask it to build an editable explanation using a named figure and table.
    Retain page citations and check dimensions against the original. Let agents
-   use page images and searchable text as needed. Avoid a temporary upload path
-   in the retiring chat. M3 owns references that must survive the conversation.
+   use page images and searchable text as needed. M3 owns references
+   that must survive the conversation.
 
 **Pass when** a fresh agent completes A and demonstrates independent visual
 diagnosis. Record the separate reference exercise and missing E3 task 5 repeat.
@@ -190,7 +190,11 @@ source bytes, output tokens, requests, peak context, actual compactions, time,
 cost, correctness and final screenshots. In M6 trial C, replace the agent and
 verify the project remains editable without the original draft or chat.
 
-### M3 — scale assets and partial loading
+For component sources, expose the owning definition, pinned revision, part
+and placement. Distinguish editing a local definition from overriding an
+instance. Offer a local fork before editing an imported definition.
+
+### M3 — portable components, assets and partial loading
 
 Extend verified image references to geometry and persistent source files (PDFs,
 datasets and drawings). Keep transient attachments private unless explicitly
@@ -202,6 +206,45 @@ unloaded. Hidden edits invalidate but do not eagerly evaluate. Check cold bytes,
 incremental work, eviction/reopen and crossed remote edits against a full-load
 oracle; retain both axes of the sleeping scaling test.
 
+#### M3 · Portable component packages (planned, capability 5.3)
+
+Start with one local export and import alongside the asset work. Follow
+[component-model §10](../specs/component-model.md#10-libraries). A package is a
+small Iron document with named exports. Use the canonical document schema and
+loader. SDK calls and markup create the same authored data. M2's editable
+files expose that source, so deleting a draft cannot break a component.
+
+1. **Define the boundary.** Export the authored definition, templates, nested
+   entities and placements, bindings, overrides and optional JS kernel source.
+   Typed ports, contexts and slots remain the public interface. Rebuild expanded
+   instances and evaluated geometry on demand. Exclude session state, agent
+   history and credentials. Imported kernels retain ordinary kernel permissions
+   regardless of which agent installed them.
+2. **Resolve dependencies.** Walk all authored references, including inactive
+   branches, shared children, theme resources and binary assets. Require explicit
+   inputs for outside dependencies. Diagnose unresolved references and recursive
+   definitions before writing anything. Reuse the ID rewriting in
+   [copy.rs](../../src/iron_document/src/copy.rs). Clipboard semantics would
+   omit definitions and freeze external values, losing the live links.
+3. **Preserve identity.** A manifest records a stable package ID, exports,
+   origin, version and exact dependency hashes. Pin immutable revisions by content hash. Map
+   stable part IDs within each package to document IDs on import, keeping
+   instance identities separate. Share identical dependencies, allow two
+   revisions to coexist and preserve override targets across remapping.
+4. **Use one representation online and offline.** Fetch verified objects by hash
+   or bundle the entire closure for offline use. Extend the verified asset
+   transport in [scope_archive.ts](../../src-ui/runtime/scope_archive.ts).
+   Keep imported definitions available offline. Loading a project never
+   advances a pin.
+
+**First acceptance test.** Export a parent with two nested parts sharing a
+child, a kernel, an image and an override. Import into a fresh project with
+colliding IDs, place it twice with different inputs, save and reopen offline
+from a clean cache. Compare output, live edits, part references, override
+isolation and deduplication. Missing or corrupt content must leave the project
+unchanged. Import in one `iron_document` transaction and verify one undo
+restores the original project.
+
 ### M4 — remove the creative ceiling
 
 Nested transforms/groups and reusable 3D components → shared geometry,
@@ -209,7 +252,8 @@ instancing and dynamic buffers → UVs and textures → authored materials, ligh
 shadows and environments → glTF/GLB import → programmable effects where B/E show
 need. Improve typography and combined 2D/3D presentation. Verify rendered
 pixels, transformed picking, bounds and resource reuse on WebGL2, WebGPU and
-native. Run B/D.
+native. Import the same M3 part twice and verify shared geometry and materials
+with independent transforms and picks. Run B/D.
 
 #### B · Visual quality and refinement
 
@@ -338,7 +382,8 @@ Ray-based 3D pointer actions, JS constraints, custom handles, tools and
 inspectors, shared simulation time and scrubbing. One mechanical assembly must
 work from a 3D drag, linked schematic and generated inspector on the same
 parameters. Preview live, cancel cleanly on Escape/view closure/replacement,
-undo once. Run E.
+undo once. Reuse the assembly as an M3 package in another project. Check that
+controls and time bind through its declared interface. Run E.
 
 ### M6 — prove persistence
 
@@ -347,30 +392,39 @@ gaps from C. Rerun A–E with independent agents and real workflows. Publish
 negative results and costs too. A pass requires comparative evidence, not merely
 a harness or a scripted oracle.
 
-### Parallel track — Native agent ecosystem
+#### M6 · Publish, pin and update components (planned)
 
-The [native spec](../specs/native-agents.md#5-work-order) and its existing
-worktree own implementation. No duplicate host, chat rewrite or MCP server
-on the main track. As of 2026-12-15, NA-1–NA-7 are built on `t3/native-agents`
-(PR #20, not merged); the spec's "Still open" lists what is unverified. Live checks pass on Claude, Codex and Antigravity. The native app
-assumes one open document. Undo by actor (a small task) and research questions on very
-large and interrelated documents (one engine for several documents, agents working
-across them) are in [`../notes/agent-concurrency-and-multi-document.md`](../notes/agent-concurrency-and-multi-document.md).
-Reconcile at integration.
+Build the online component library on the M3 package and M1 access model.
+Publish immutable revisions, discover exports and inspect their interfaces,
+origin and dependencies before importing. Verify access to all dependencies
+at publication and fetch. Use the same import path as an offline bundle.
 
-- NA-1–3 cover the native host, Claude, Iron MCP tools and Codex.
-- NA-4–5 cover provider setup, sign-in and retirement of the enclosed agent
-  once its replacement works. Preserve benchmark access to the same tools.
-- NA-6–7 cover ACP, registries and multiple provider instances. Web provider
-  hosting and unattended job recovery remain separate future decisions.
+**Acceptance.** A fresh agent with no authoring history finds and uses the
+component in another project. Publish a revision that renames a port and
+removes an overridden part. Existing projects must reopen unchanged. Preview
+the affected placements and stale overrides, require explicit resolution,
+then update the pin, cached definitions and references in one transaction.
+Undo restores the previous revision and overrides offline. Demonstrate both
+**make local** (fork the definition and keep its instances linked) and
+**detach** (flatten just one placement). Repeat the handoff in C.
 
-**Merge checks.** Keep Iron account access, provider login, agent session,
-persistent document ID and replaceable runtime distinct. Start a delayed edit
-on A, switch the editor to B and verify B stays untouched. Test replacement,
-approval, cancellation, ready pixels, one-step undo and reference access.
-Reuse SDK transactions and capture readiness across providers. Keep live
-kernels isolated from agent privileges. Review the branch before an authorized
-merge. Native provider availability alone does not prove unattended execution.
+### Native agents · integrated
+
+[PR 20](https://github.com/sansseriff/Ironfell/pull/20) merged NA-1–NA-7.
+The [native spec](../specs/native-agents.md#5-work-order) records earlier live
+Claude, Codex and Antigravity trials. The host, provider setup, chat, Iron MCP
+and ACP adapters now share the editor's SDK. Native agents can target hidden
+pages in the one open document. A second saved document is browser-only.
+[Undo by actor and multi-document research](../notes/agent-concurrency-and-multi-document.md)
+remain separate.
+
+**Next verification.** Test an actual third-party registry installation beyond
+the loopback fixture. Explain that supervised Codex honors the user's existing
+trust settings for external tools. With approval for live calls, repeat delayed
+edit, replacement, stop, capture and undo on the integrated build. Switching
+from A to B must leave B untouched. Keep provider login, Iron account, agent
+session and document identity independent. Web provider hosting and unattended
+job recovery remain open.
 
 ## Completed foundations and remaining limits
 
@@ -386,7 +440,7 @@ the plot pilot. The historical HTML baseline won 21/22 visual judgments.
 [Plan 2](plan-2.md) and the syntax experiments informed M2. Preserve their
 benchmarks, including the BL-23 cost gate. Do not restart the editable markup
 experiment. Route instancing and colour rasters to M4, kernel timing, event
-ports and custom interaction to M5, reusable parts and history to M6.
+ports and custom interaction to M5, packaging to M3 and publication and history to M6.
 External [computational model interop](../specs/model-interop.md) remains
 a proposal requiring approval, separate from M5's built-in simulation work.
 
@@ -428,10 +482,12 @@ separate from anyone who saw the fixture, grader or intended solution.
 | Now · M2 | Reproduce the optical controls, prepare the original trial, then fix observed SDK gaps and repeat with a fresh participant. | Inspect before/after pixels and the diagnosis trace, rerun preservation and verify undo. Obtain approval for paid trials. |
 | M2 · AF-48 proposal | Prototype draft repair and batched model edits after design approval. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
 | Now · M1 | Reconcile account and sync changes in the server design, then deliver the signed-in library and reconnect flow once the combined service contract is verified. | Two devices, same persistent ID, offline replay, revoked access and no silent data deletion. |
-| Native integration | Verify NA-1–7 against the current editor, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
+| Native follow-up | Recheck live providers on master, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
+| M3 · Packages | Export and import one nested component with its complete dependencies using the document schema. | Reopen offline, verify shared children and independent overrides, then undo. |
 | M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
 | M4 after asset contracts | Deliver nested placement and shared geometry first. Then assign materials, lighting and import as a second complete rendering task. | Compare rendered pixels, transformed picks and resource reuse across backends, then B and D. |
 | M5 after placement | Build the linked assembly with reversible 3D controls, inspector and shared time. Run a separate frozen-engine interaction challenge. | Exercise cancellation, one undo and synchronized state, then E. |
+| M6 after M3 and M1 | Publish and discover pinned revisions. Preview updates, make local and detach. | Reuse in a second project, resolve broken overrides and undo offline. |
 | M6 throughout | Maintain handoff fixtures and preservation measurements. Use observed failures to implement reuse, provenance and alternatives. | Replace the agent without history and compare early and late turns in C. |
 
 The lead owns shared contracts, scope decisions, trial independence, integration
@@ -444,12 +500,15 @@ user outcome and one failure case, and run the affected integrated checks before
 accepting work. Fix small issues directly. Return substantial gaps in a focused
 assignment with a failing example.
 
-### Integration dependencies checked 15 December 2026
+### Integration dependencies checked 16 December 2026
 
-- [Native PR 20](https://github.com/sansseriff/Ironfell/pull/20) reports all seven
-  stages at `a768b8ab`. This supersedes the NA-4 progress snapshot above.
-  Check the single-document boundary and communicate the provider's existing
-  tool trust settings. Third-party registry install remains unverified.
+- [Native PR 20](https://github.com/sansseriff/Ironfell/pull/20) merged at
+  `7e2977fa`. Integration checks passed on `f2d9bfbd` with 316 Bun tests,
+  84 native Rust tests, six WebGL2 smoke assertions, 1×/2× presentation checks,
+  nine optical controls and three consecutive 23/23 packaged workspace runs.
+  The harness now waits for document readiness and settled reads. The grader
+  keeps raw reads outside agent scripts. The embedded side view still shifted
+  three pixels as in the pre-merge run, so it needs visual review. No paid rerun.
 - [Accounts PR 2](https://github.com/sansseriff/iron-platform/pull/2) at
   `170ab34` conflicts with `sync-replicas` at `f722732` in API, assets, room
   and sync. Migration 0004 deletes scopes without organizations. Resolve the
@@ -538,7 +597,7 @@ The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 | 4.7 | P | Simulation and rendering paths; measure sustained high-load interaction. |
 | 5.1 | P | Twenty-turn editing; scripted baseline only. |
 | 5.2 | P | Handoff context and human deltas; measure real agent replacement. |
-| 5.3 | P | Document libraries; cross-document reuse remains. |
+| 5.3 | P | Local libraries work. M3 owns portable packages and M6 owns publishing, pinned updates and independent reuse. |
 | 5.4 | P | History and undo; semantic provenance remains. |
 | 5.5 | N | Persistent alternatives, takes and comparison. |
 | 5.6 | P | Hidden-page and 2D scaling checked; large code-model and 3D workloads remain. |

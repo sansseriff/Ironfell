@@ -63,11 +63,15 @@
   <!-- Figma's auto layout: a drag reorders, the others opening a gap, and
        they glide when layout moves them. -->
   <rule match="children" affords.drag="sequence" motion.placement="out 160 layout"/>
+  <!-- A slider in a stack is still a control: a press drives its value
+       (std:slider's track sits in its body column). -->
+  <rule match="children type:slider" affords.drag="track"/>
 </context>
 
 <context name="std:column" for="type:group layout.mode=stack_y">
   <rule match="self" keys.nav="list-y"/>
   <rule match="children" affords.drag="sequence" motion.placement="out 160 layout"/>
+  <rule match="children type:slider" affords.drag="track"/>
 </context>
 
 <!-- The timeline (timeline.md §7), a session composition generated from the

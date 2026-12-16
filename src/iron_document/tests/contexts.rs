@@ -391,6 +391,34 @@ fn named_nodes(store: &Store, name: &str) -> Vec<NodeId> {
 }
 
 #[test]
+fn a_slider_in_a_stack_still_drives_its_value() {
+    // std:slider's track sits in its body column, and a column's children
+    // drag in sequence; a slider's press still drives its value, in a
+    // placed std:slider and in a stack someone builds of sliders.
+    let mut store = Store::new();
+    let comp = composition(&mut store, "bench", "free");
+    store.place_standard("slider", comp, [0.0, 0.0], Actor::Human).unwrap();
+    let r = Resolver::new(store.tree(), store.contexts());
+    let track = named_nodes(&store, "slider").into_iter().find(|n| n.is_expanded()).expect("the instance's track");
+    let chain = contexts::chain_of(store.tree(), track);
+    assert_eq!(r.get(&chain, chain.len() - 2, Field::DRAG), "point", "the body column");
+    assert_eq!(r.get(&chain, chain.len() - 1, Field::DRAG), "track");
+    assert_eq!(r.get(&chain, chain.len() - 1, Field::SELECTION), "modifier");
+    let ids = store.authored().next_ids(3);
+    let (g, a, b) = (ids[0], ids[1], ids[2]);
+    let mut layout = facet::Layout::default();
+    layout.mode = Slot::Const(Value::Enum("stack_y".into()));
+    let slider = |id, order| Op::Create { id, ty: TypeId::lookup("slider").unwrap(), parent: Some(g), order, facets: vec![facet::Transform2d::default().wrap(), facet::Slider::default().wrap()] };
+    store.apply(tx(vec![
+        Op::Create { id: g, ty: TypeId::lookup("group").unwrap(), parent: Some(comp), order: OrderKey::first(), facets: vec![facet::Transform2d::default().wrap(), layout.wrap()] },
+        slider(a, OrderKey::first()),
+        slider(b, OrderKey::after(&OrderKey::first())),
+    ])).unwrap();
+    let r = Resolver::new(store.tree(), store.contexts());
+    assert_eq!((r.get(&[g, a], 1, Field::DRAG), r.get(&[g, b], 1, Field::DRAG)), ("track".into(), "track".into()));
+}
+
+#[test]
 fn a_definitions_part_declares_its_drag_for_every_instance_and_drives_through_its_binding() {
     let mut store = Store::new();
     let comp = composition(&mut store, "bench", "free");

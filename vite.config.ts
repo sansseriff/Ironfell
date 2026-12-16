@@ -60,7 +60,10 @@ export default defineConfig(({ mode }) => ({
   },
   resolve: {
     alias: [
-      ...(mode === 'native' ? [{ find: /^\.\/adapter_bridge$/, replacement: fileURLToPath(new URL('./src-ui/runtime/native_bridge.ts', import.meta.url)) }] : []),
+      ...(mode === 'native' ? [
+        { find: /^\.\/adapter_bridge$/, replacement: fileURLToPath(new URL('./src-ui/runtime/native_bridge.ts', import.meta.url)) },
+        { find: /^\.\/document_agent$/, replacement: fileURLToPath(new URL('./src-ui/runtime/document_agent_native.ts', import.meta.url)) },
+      ] : []),
       { find: 'src', replacement: '/src-ui' }
     ]
   },

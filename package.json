@@ -10,6 +10,7 @@
     "native:run": "bun run native:ui && MACOSX_DEPLOYMENT_TARGET=14.0 cargo run -p iron-native --bin iron-native --profile dev-opt --target aarch64-apple-darwin",
     "native:agent": "bun scripts/native-agent.ts",
     "native:build": "bun run native:ui && cd src-native && bunx --bun @tauri-apps/cli@2 build --debug --target aarch64-apple-darwin --bundles app --no-sign -- --profile dev-opt --bin iron-native",
+    "native:dmg": "bun run native:ui && cd src-native && CI=true bunx --bun @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg --no-sign -- --profile native-release --bin iron-native",
     "native:ui": "vite build --mode native",
     "wasm": ".claude/skills/run-iron/build.sh",
     "wasm:fast": "PROFILE=wasm-bench .claude/skills/run-iron/build.sh",

@@ -218,3 +218,18 @@ lto = false
 codegen-units = 256
 debug = true
 overflow-checks = true
+
+# The native app as shipped (`bun run native:dmg`): full optimisation, whole-program
+# LTO across Bevy/wgpu/Tauri, one codegen unit, no debuginfo. Slow to build (cold
+# and warm alike: fat LTO relinks everything); use dev-opt while iterating.
+# panic = "abort" is safe: only tests catch_unwind, and they use the test profile.
+# rustc already targets apple-m1 for aarch64-apple-darwin, so no target-cpu flag.
+[profile.native-release]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true
+incremental = false

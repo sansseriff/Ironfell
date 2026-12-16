@@ -144,6 +144,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun run native:build`, warm, after workspace test changes | ~21 s |
 | `bun run native:build`, warm, after native Rust / plugin-selection changes | ~20–45 s |
 | ⏱ `bun run native:build`, after shared engine + native IPC changes | ~2 min (1m 59s, 2026-11-04) |
+| ⏱ `bun run native:dmg`, cold (`native-release`: fat LTO, one codegen unit; app + `.dmg` in `target/aarch64-apple-darwin/native-release/bundle/`) | ~11 min (11m 04s, 2026-12-16); warm rebuilds still relink the whole graph |
 | native Rust bin tests, warm (2 mailbox + 5 frame-budget checks) | ~3 s |
 | ⏱ native Rust bin tests, cold test/build feature graph | ~2 min (2m 00s for native connection test, 2026-11-04) |
 | ⏱ first standalone Bevy/winit dependency build | ~3 min |

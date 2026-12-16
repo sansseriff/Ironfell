@@ -13,6 +13,7 @@ Technical and scientific communication in age of AI
 | `native:run` | the native app (Tauri), unpackaged; adaptive frame mode |
 | `native:agent` | `native:run` plus the bridge, Claude on `~/.claude_2nd` |
 | `native:build` | the packaged native `.app` |
+| `native:dmg` | the optimised native `.app` and `.dmg` (`native-release`, fat LTO; slow) |
 | `native:ui` | the native app's frontend only (the other `native:` commands run it) |
 | `wasm`, `wasm:fast`, `wasm:smallfast` | the engine for the web: dev, optimized, shipped |
 | `build`, `preview` | the web app's static build, and serving it |

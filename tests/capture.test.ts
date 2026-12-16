@@ -118,7 +118,7 @@ describe('capture frames', () => {
     expect(ok.ok).toBe(true);
     expect(asked).toEqual([{}, { region: [0, 0, 50, 40], density: 3 }, { panel: 'viewer' }]);
     const typo = await tools.run(`await iron.capture('main', { regoin: [0, 0, 1, 1] })`);
-    expect(typo).toMatchObject({ ok: false, error: 'Error: capture: unknown option regoin; expected region, density or panel' });
+    expect(typo).toMatchObject({ ok: false, error: 'Error: capture: unknown option regoin; expected region, density, panel or theme' });
     expect(asked.length).toBe(3);
   });
 

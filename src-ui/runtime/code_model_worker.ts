@@ -13,7 +13,7 @@
  * `state` keeps it between runs and gets a fresh one when its source or an
  * input named in `resetOn` changes.
  */
-import { normaliseScene, ui } from '../model/scene';
+import { normaliseScene, tokensOf, ui, type Tokens } from '../model/scene';
 import { write } from './answer_buffer';
 
 type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
@@ -63,16 +63,26 @@ function compile(source: string): Model {
 }
 
 /** The inputs as the program sees them: `_kinds` marks the overrides
- *  records, which read `{}` until a drag writes one. */
+ *  records, which read `{}` until a drag writes one. `_ui` is Iron's, not the
+ *  program's: the theme's token colours and the box layout gave the model
+ *  (`uiOf`), wired as an input so a theme switch or a resize reruns it. */
 function inputsOf(input: unknown): Record<string, unknown> {
   const rec = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const kinds = (rec._kinds ?? {}) as Record<string, string>;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rec)) {
-    if (k === '_kinds') continue;
+    if (k === '_kinds' || k === '_ui') continue;
     out[k] = kinds[k] === 'overrides' && (typeof v !== 'object' || v === null || Array.isArray(v)) ? {} : v;
   }
   return out;
+}
+
+/** What `_ui` carries: token colours for `'@name'` scene colours, and `ui.size`. */
+function uiOf(input: unknown): { tokens: Tokens; size: { width: number; height: number } } {
+  const u = ((input && typeof input === 'object' ? (input as Record<string, unknown>)._ui : null) ?? {}) as { tokens?: unknown; size?: unknown };
+  const sz = Array.isArray(u.size) ? u.size : [];
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  return { tokens: tokensOf(u.tokens), size: { width: num(sz[0]), height: num(sz[1]) } };
 }
 
 /** Per node: the last answer of a stateless model, keyed by source and
@@ -89,7 +99,8 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   const started = performance.now();
   const model = compile(job.source);
   const stateful = model.state !== undefined;
-  const key = JSON.stringify(inputs);
+  const own = uiOf(job.input);
+  const key = JSON.stringify(inputs) + JSON.stringify((job.input as Record<string, unknown> | null)?._ui ?? null);
   let state: unknown;
   if (stateful) {
     const reset = JSON.stringify((model.resetOn ?? []).map((k) => inputs[k]));
@@ -117,9 +128,10 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
     const hit = memo.get(job.node);
     if (hit && hit.key === job.source + '\u0000' + key) return { ok: true, payload: { ...(hit.payload as object), ...extra } };
   }
-  const result = model.run(inputs, ui, state) as { data?: unknown; scene?: unknown; size?: unknown } | undefined;
+  // ui.size: the box layout gave it (0 where nothing set one); the rest is the shared ui.
+  const result = model.run(inputs, Object.assign(Object.create(ui), { size: own.size }), state) as { data?: unknown; scene?: unknown; size?: unknown } | undefined;
   const data = result && typeof result === 'object' && ('data' in result || 'scene' in result || 'size' in result) ? (result.data ?? {}) : (result ?? {});
-  const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {});
+  const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {}, own.tokens);
   const rawSize = result && typeof result === 'object' ? result.size : undefined;
   const size = Array.isArray(rawSize) && rawSize.length >= 2 && Number.isFinite(rawSize[0]) && Number.isFinite(rawSize[1]) && rawSize[0] > 0 && rawSize[1] > 0
     ? { w: Number(rawSize[0]), h: Number(rawSize[1]) }

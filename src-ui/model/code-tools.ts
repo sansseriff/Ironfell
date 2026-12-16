@@ -42,7 +42,7 @@ export interface CodeHost {
 type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
-type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'library_list' | 'library_describe' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'library_list' | 'library_describe' | 'tokens' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
 /** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
 const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
@@ -216,14 +216,22 @@ function boxProps(name: string, o: Record<string, unknown>, mode: Record<string,
   return {
     name, x: o.x ?? 0, y: o.y ?? 0, ...mode, 'layout.gap': o.gap ?? 16,
     'layout.pad_t': pt, 'layout.pad_r': pr, 'layout.pad_b': pb, 'layout.pad_l': pl,
-    ...(o.width !== undefined ? { 'layout.sizing_w': 'fixed', w: o.width } : {}),
-    ...(o.height !== undefined ? { 'layout.sizing_h': 'fixed', h: o.height } : {}),
+    // A box either way: fixed when given, else the size the layout gives it, published (iron.tree reads it).
+    ...(o.width !== undefined ? { 'layout.sizing_w': 'fixed', w: o.width } : { w: 0 }),
+    ...(o.height !== undefined ? { 'layout.sizing_h': 'fixed', h: o.height } : { h: 0 }),
+    ...limits(o),
     ...layoutItemProps(o, parentLayout),
   };
 }
+/** CSS min/max sizes of a laid-out box (`layout.min_w` …). */
+const LIMITS: Record<string, string> = { minWidth: 'layout.min_w', maxWidth: 'layout.max_w', minHeight: 'layout.min_h', maxHeight: 'layout.max_h' };
+function limits(o: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(LIMITS).filter(([k]) => o[k] !== undefined).map(([k, leaf]) => [leaf, o[k]]));
+}
 function stackMode(o: Record<string, unknown>): ['row' | 'column', Record<string, unknown>] {
   const dir = o.flexDirection === 'row' ? 'row' : 'column';
-  return [dir, { 'layout.mode': dir === 'row' ? 'stack_x' : 'stack_y', 'layout.align': normAlign(o.alignItems ?? 'start'), ...(o.justifyContent !== undefined ? { 'layout.justify': normJustify(o.justifyContent) } : {}) }];
+  // alignItems defaults to CSS's 'stretch': children without a width take the stack's.
+  return [dir, { 'layout.mode': dir === 'row' ? 'stack_x' : 'stack_y', 'layout.align': normAlign(o.alignItems ?? 'stretch'), ...(o.justifyContent !== undefined ? { 'layout.justify': normJustify(o.justifyContent) } : {}) }];
 }
 function gridMode(o: Record<string, unknown>): Record<string, unknown> {
   const cols = o.gridTemplateColumns;
@@ -256,7 +264,7 @@ export function cssProps(raw: Record<string, unknown>, opts: { isUse?: boolean; 
     ...BOX, fill: 'fill.color', fillOpacity: 'fill.opacity', stroke: 'stroke.color', strokeWidth: 'stroke.width',
     strokeDasharray: 'stroke.dash', strokeOpacity: 'stroke.opacity', opacity: 'appearance.opacity',
     fontSize: 'font.size', fontWeight: 'font.weight', fontFamily: 'font.family', textAlign: 'font.align',
-    gap: 'layout.gap', rowGap: 'layout.row_gap', gridTemplateColumns: 'layout.columns', gridTemplateRows: 'layout.rows',
+    gap: 'layout.gap', rowGap: 'layout.row_gap', gridTemplateColumns: 'layout.columns', gridTemplateRows: 'layout.rows', ...LIMITS,
   };
   for (const [k, v] of Object.entries(o)) {
     if (v === undefined) continue;
@@ -288,7 +296,16 @@ function formula(v: unknown): string {
   if (v instanceof Ref) return v.id ?? `${v.alias}.node`;
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '0 / 0';
   if (typeof v === 'boolean') return String(v);
-  if (typeof v === 'string') return /^#[\w/~]+$/.test(v) && !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v) ? v : `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  if (typeof v === 'string') {
+    // A theme token reads the theme's colour; a hex colour is a colour, even inside a list or record.
+    if (/^@[A-Za-z][\w-]*$/.test(v)) return v;
+    const hex = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/.exec(v);
+    if (hex) {
+      const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16));
+      return hex[2] ? `rgb(${r}, ${g}, ${b}, ${Math.round((parseInt(hex[2], 16) / 255) * 1000) / 1000})` : `rgb(${r}, ${g}, ${b})`;
+    }
+    return /^#[\w/~]+$/.test(v) ? v : `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  }
   if (Array.isArray(v)) return v.length && v.every((x) => typeof x === 'number') ? `series(${v.map(formula).join(', ')})` : `list(${v.map(formula).join(', ')})`;
   if (v && typeof v === 'object') {
     const entries = Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined);
@@ -728,9 +745,28 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       private types: Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>,
       libraryId: string | null = null,
       defs: Map<string, { id: string; inDefaults: Record<string, unknown>; outSpecs: Record<string, string> }> = new Map(),
+      /** Each code model's scene group (`_ui.size`), this transaction's included. */
+      private scenes = new Map<string, string>(),
+      /** Every token name `@name` reads: the document's and the built-ins (`iron.tokens()`). */
+      private tokenNames: string[] = [],
     ) {
       this.libraryId = libraryId;
       this.defs = defs;
+    }
+    /** Iron's own input to a code model (`_ui`, code_model_worker.ts): every token's colour in the theme
+     *  shown, for `'@name'` scene colours, and the box `size` reads (`ui.size`). As an input, a theme
+     *  switch or a resize reruns the model the way any input change does. */
+    private uiInput(size?: string) {
+      const names = [...new Set(this.tokenNames)];
+      const tokens = names.length ? `list(${names.map((t) => `list('${t}', @${t})`).join(', ')})` : 'list()';
+      return `record(tokens: ${tokens}${size ? `, size: list(${size}.size.w, ${size}.size.h)` : ''})`;
+    }
+    /** Make (or recolour) a theme token: '@name' then reads light or dark as the theme shown. */
+    token(name: string, o: { light: string; dark: string }) {
+      this.begin(`token ${JSON.stringify(name)}`);
+      if (!o || typeof o.light !== 'string' || typeof o.dark !== 'string') throw new Error("token: pass { light: '#rrggbb', dark: '#rrggbb' }");
+      this.push({ op: 'token', name, light: o.light, dark: o.dark });
+      if (!this.tokenNames.includes(name)) this.tokenNames.push(name);
     }
     private ref(type: string, dims?: '2d' | '3d', layout?: 'row' | 'column' | 'grid') {
       const r = new Ref(`$n${++this.n}`, type, dims, layout);
@@ -760,14 +796,17 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         case 'slider': return `${s}.slider.value`;
         case 'code_model': return `get(${s}${s.startsWith('$') ? '' : '.query.value'}, 'data', 0)`;
         case 'accumulate': return `${s}.accumulate.value`;
-        default: throw new Error(`input ${s} is a ${ty ?? 'missing node'}; inputs are params, overrides, sliders, clocks or other code models`);
+        case 'token': return `${s}.token.color`;
+        default: throw new Error(`input ${s} is a ${ty ?? 'missing node'}; inputs are params, overrides, sliders, clocks, tokens or other code models`);
       }
     }
-    private inputs(inputs: Record<string, NodeRef | Out>) {
+    /** A code model's input record, with Iron's `_ui` (`uiInput`) when `ui` is given. */
+    private inputs(inputs: Record<string, NodeRef | Out>, ui?: string) {
       const parts = Object.entries(inputs).map(([k, r]) => {
-        if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error(`input name "${k}" must be an identifier`);
+        if (!/^[A-Za-z_]\w*$/.test(k) || k === '_ui' || k === '_kinds') throw new Error(`input name "${k}" must be an identifier (not _ui or _kinds)`);
         return `${k}: ${r instanceof Out ? r.formula : this.input(r)}`;
       });
+      if (ui !== undefined) parts.push(`_ui: ${ui}`);
       return bind(`record(${parts.join(', ')})`);
     }
     private create(parent: NodeRef | null, type: string, r: Ref | null, props: Record<string, unknown>, children?: Intent[]) {
@@ -806,7 +845,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         case 'let': return new Out(`${s}${s.startsWith('$') ? '' : '.let.value'}`);
         case 'slider': return new Out(`${s}.slider.value`);
         case 'accumulate': return new Out(`${s}.accumulate.value`);
-        default: throw new Error(`${s} is a ${this.typeOf(node) ?? 'missing node'}: out() reads placed components, code models and params`);
+        case 'token': return new Out(`${s}.token.color`);
+        default: throw new Error(`${s} is a ${this.typeOf(node) ?? 'missing node'}: out() reads placed components, code models, params and tokens`);
       }
     }
     /** Place a library component (`iron.library.list()`; its inputs from
@@ -926,7 +966,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       };
       const makeKernel = (o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }) => {
         const m = this.ref('code_model');
-        body.push({ type: 'code_model', id: m.alias, props: { name: o.name ?? 'kernel', model: 'code:js', debounce: 0, source: o.source, initial: bind('record(data: record(), scene: list())'), input: this.inputs(o.inputs ?? {}) } });
+        // A kernel that reads the box (c.size) runs per picture, in the template, so each reads the box
+        // its own picture was given (a stretch, a flexGrow), as std:plot's does; one that only reads ports
+        // runs once for the instance, where output ports can read its data.
+        const sized = !!def.defaultSize && Object.values(o.inputs ?? {}).some((v) => v instanceof Out && v.formula.includes(`${tmplRef.alias}.size`));
+        (sized ? tmplChildren : body).push({ type: 'code_model', id: m.alias, props: { name: o.name ?? 'kernel', model: 'code:js', debounce: 0, source: o.source, initial: bind('record(data: record(), scene: list())'), input: this.inputs(o.inputs ?? {}, this.uiInput(sized ? tmplRef.alias : undefined)) } });
         if (o.draw !== false) {
           const sg = this.ref('group');
           tmplChildren.push({ type: 'group', id: sg.alias, props: { name: `${name} scene`, x: 0, y: 0, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, children: scene2dChildren(sg.alias) });
@@ -999,17 +1043,25 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       return def;
     }
     /** A code model: `source` defines run(inputs, ui) returning { data, scene }; its scene is drawn in `parent`'s composition. */
-    createCodeModel(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }) {
+    createCodeModel(parent: NodeRef, o: BoxOpts & { name: string; inputs?: Record<string, NodeRef | Out>; source: string }) {
       this.begin(`createCodeModel ${JSON.stringify(o.name)}`);
+      const opts = normKeys(o as Record<string, unknown>);
+      checkRemoved('createCodeModel', opts, [['w', 'width'], ['h', 'height'], ['fill', 'flexGrow']]);
       const m = this.ref('code_model');
       const s = this.ref('group');
-      this.create(parent, 'code_model', m, { name: o.name, model: 'code:js', debounce: 0, source: o.source, initial: bind('record(scene: list())'), input: this.inputs(o.inputs ?? {}) });
+      const flat = this.dimsOf(parent) !== '3d';
+      this.scenes.set(m.alias, s.alias);
+      this.create(parent, 'code_model', m, { name: o.name, model: 'code:js', debounce: 0, source: o.source, initial: bind('record(scene: list())'), input: this.inputs(o.inputs ?? {}, this.uiInput(flat ? s.alias : undefined)) });
       const item = `${s.alias}.repeat.item`, f = (field: string) => bind(`${item}.${field}`);
-      const template: Intent[] = this.dimsOf(parent) === '3d'
+      const template: Intent[] = !flat
         ? [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.geometry': f('geometry'), 'mesh.look': f('look'), 'mesh.roughness': f('rough'), 'mesh.metallic': f('metal'), 'transform3d.pos': f('p3'), 'transform3d.rot': f('r3'), 'transform3d.scale': f('s3'), 'fill.color': f('fill') } }]
         : scene2dChildren(s.alias);
       // Presses go through the group to the item under them; x/y gives it Transform2d so stacks/grids place it.
-      this.create(parent, 'group', s, { name: `${o.name} scene`, x: 0, y: 0, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, template);
+      // In 2D its box (size.w/h, 0: the size run returns) is what a stack or grid sizes, and what ui.size reads.
+      this.create(parent, 'group', s, {
+        name: `${o.name} scene`, x: opts.x ?? 0, y: opts.y ?? 0, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through',
+        ...(flat ? { 'size.w': opts.width ?? 0, 'size.h': opts.height ?? 0, ...layoutItemProps(opts, this.layoutOf(parent)) } : {}),
+      }, template);
       // 3D lines (BL-6) in their own group, so meshes carry no line node each.
       if (this.dimsOf(parent) === '3d') {
         const g = this.ref('group');
@@ -1033,7 +1085,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     }
     setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }) {
       this.begin(`setCodeModel ${id}`);
-      this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs) } : {}) } });
+      const scene = this.scenes.get(id.toString());
+      this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs, this.uiInput(scene)) } : {}) } });
     }
     editModel(id: string, old: string, replacement: string) {
       this.begin(`editModel ${id}`);
@@ -1067,7 +1120,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     createNode(parent: NodeRef, type: string, props: Record<string, unknown> = {}) {
       this.begin(`createNode ${type}`);
       const r = this.ref(type, type === 'composition' ? ((props.dims as '2d' | '3d') ?? '2d') : undefined);
-      this.create(parent, type, r, formulas(cssProps(props, { parentLayout: this.layoutOf(parent) })));
+      const fields = cssProps(props, { parentLayout: this.layoutOf(parent) });
+      // Uncoloured text takes the theme's ink, as CSS text takes the colour scheme's.
+      if (type === 'text' && fields['fill.color'] === undefined) fields['fill.color'] = '@ink';
+      this.create(parent, type, r, formulas(fields));
       return r;
     }
     set(id: NodeRef, props: Record<string, unknown>) {
@@ -1139,12 +1195,13 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       return [...new Set(errors.map((e) => say(e.op === null || e.op === undefined ? e.message : `${this.calls[e.op] ?? `intent ${e.op}`}: ${e.message}`)))];
     }
     /** Apply once in a throwaway worker. Preview aliases never bind live refs. */
-    async preview(o: { composition?: NodeRef; shots?: ({ source: NodeRef } & Pick<CaptureOptions, 'region' | 'density'>)[]; width?: number; height?: number }) {
+    async preview(o: { composition?: NodeRef; theme?: 'light' | 'dark'; shots?: ({ source: NodeRef } & Pick<CaptureOptions, 'region' | 'density' | 'theme'>)[]; width?: number; height?: number }) {
       if (!!o?.composition === (o?.shots !== undefined)) throw new Error('preview: pass { composition } or { shots }');
+      if (o.shots && o.theme !== undefined) throw new Error('preview: give each shot its theme');
       const common = { intents: JSON.stringify(this.intents), width: o.width, height: o.height };
       await ready();
       const r = await host.preview(o.composition
-        ? { ...common, composition: String(o.composition) }
+        ? { ...common, composition: String(o.composition), ...(o.theme !== undefined ? { theme: o.theme } : {}) }
         : { ...common, shots: o.shots!.map(s => ({ ...s, source: String(s.source) })) });
       // Preserve an explicit cancellation without attaching any obsolete shots.
       if (ctx.signal?.aborted && !r.ok && r.errors?.length)
@@ -1271,8 +1328,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   /** The node types, library root, and existing definitions' port metadata the transaction needs. */
   async function txMeta() {
     const out = new Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>();
-    const data = await inventory({ types: ['composition', 'group', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity'],
-      leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal'] });
+    const [data, theme] = await Promise.all([
+      inventory({ types: ['composition', 'group', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity', 'token'],
+        leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal', 'repeat.each'] }),
+      // A host without a theme (a test double) has no tokens to offer `_ui`.
+      (rpc({ op: 'tokens' }) as Promise<{ tokens?: { name: string }[] }>).catch(() => ({ tokens: [] })),
+    ]);
+    /** Each code model's scene group, which layout sizes (`_ui.size`). */
+    const scenes = new Map<string, string>();
     const [comps, groups, libs, defs] = ['composition', 'group', 'library', 'definition'].map(type => ({ nodes: data.nodes.filter(n => n.type === type) }));
     const dims = new Map(comps.nodes.map((c) => [c.id, (c.leaves?.['composition.dims']?.resolved as '2d' | '3d') ?? '2d']));
     for (const c of comps.nodes) out.set(c.id, { type: 'composition', dims: dims.get(c.id)!, parent: c.parent });
@@ -1280,6 +1343,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const m = g.leaves?.['layout.mode']?.resolved;
       const layout = m === 'stack_x' ? 'row' : m === 'stack_y' ? 'column' : m === 'grid' ? 'grid' : undefined;
       out.set(g.id, { type: 'group', dims: (g.page && dims.get(g.page)) || '2d', layout, parent: g.parent });
+      const each = (g.leaves?.['repeat.each']?.authored as { bind?: string } | undefined)?.bind;
+      const model = typeof each === 'string' ? /^get\((#[\w/~]+), 'scene'/.exec(each)?.[1] : undefined;
+      if (model) scenes.set(model, g.id);
     }
     for (const n of data.nodes) if (!['port_spec', 'definition', 'library'].includes(n.type) && !out.has(n.id)) out.set(n.id, { type: n.type, dims: (n.page && dims.get(n.page)) || '2d', parent: n.parent });
     const defMap = new Map<string, { id: string; inDefaults: Record<string, unknown>; outSpecs: Record<string, string> }>();
@@ -1299,7 +1365,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (d.name) defMap.set(d.name, entry);
       defMap.set(d.id, entry);
     }
-    return { types: out, libraryId: libs.nodes[0]?.id ?? null, defs: defMap };
+    return { types: out, libraryId: libs.nodes[0]?.id ?? null, defs: defMap, scenes, tokens: (theme.tokens ?? []).map((t) => t.name) };
   }
 
   const cameraQuery = ({ comp, camera, viewport }: CameraView) => ({ in: comp, scene3d: true as const, camera, viewport });
@@ -1325,13 +1391,20 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     raycast: (comp: string, origin: number[], direction: number[]) => spatial({ in: comp, scene3d: true, ray: { origin, direction } }),
     index, get, query, humanDelta,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
+    /** Every theme token '@name' reads, with its light and dark colour: the document's, then the
+     *  built-ins (id null until a first use adds the theme to the document), and the theme shown. */
+    async tokens(): Promise<{ theme: 'light' | 'dark'; tokens: { name: string; light: string; dark: string; id: string | null }[] }> {
+      const r = (await rpc({ op: 'tokens' })) as { dark?: boolean; tokens?: { name: string; light: string; dark: string; id: string | null }[] };
+      const hex = (h: string) => (/^#[0-9a-f]{6}ff$/i.test(h) ? h.slice(0, 7) : h);
+      return { theme: r.dark ? 'dark' : 'light', tokens: (r.tokens ?? []).map((t) => ({ name: t.name, light: hex(t.light), dark: hex(t.dark), id: t.id })) };
+    },
     /** The scene items of the code models, with bounds (composition px). */
     sceneItems,
     /** Bound before its first read (`txMeta`): it writes only the instance it read. */
     async tx() {
       const { instance } = await bound();
       const m = await txMeta();
-      return new Tx(instance, m.types, m.libraryId, m.defs);
+      return new Tx(instance, m.types, m.libraryId, m.defs, m.scenes, m.tokens);
     },
     log: (...a: unknown[]) => { ctx.logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
     /** Undo is a write, sent only to the bound instance: never after a replacement. */
@@ -1348,8 +1421,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
      *  pixels map to the composition: pass `frame` to fromPixel / toPixel. `options`
      *  crop a 2D one to a region or a panel's view (capture-frame.ts `CaptureOptions`). */
     async capture(source: string, options: CaptureOptions = {}) {
-      const unknown = Object.keys(options ?? {}).filter((k) => !['region', 'density', 'panel'].includes(k));
-      if (unknown.length) throw new Error(`capture: unknown option ${unknown.join(', ')}; expected region, density or panel`);
+      const unknown = Object.keys(options ?? {}).filter((k) => !['region', 'density', 'panel', 'theme'].includes(k));
+      if (unknown.length) throw new Error(`capture: unknown option ${unknown.join(', ')}; expected region, density, panel or theme`);
+      if (options?.theme !== undefined && options.theme !== 'light' && options.theme !== 'dark') throw new Error("capture: theme is 'light' or 'dark'");
       await ready();
       const { node, frame, pixels, version, ...image } = await host.picture(String(source), options ?? {});
       live();

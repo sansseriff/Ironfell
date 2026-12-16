@@ -26,6 +26,8 @@ export interface PreviewRequest {
   intents: string;
   /** A composition id, name, or an alias (`$n3`) the intents make. */
   composition: string;
+  /** The theme to picture it in (`CaptureOptions.theme`); default light. */
+  theme?: 'light' | 'dark';
   width?: number;
   height?: number;
 }
@@ -36,6 +38,8 @@ export interface PreviewShot {
   region?: Box;
   /** PNG px per composition px, > 0 (`CaptureOptions.density`). */
   density?: number;
+  /** The theme to picture it in (`CaptureOptions.theme`); default light. */
+  theme?: 'light' | 'dark';
 }
 export interface PreviewBatchRequest {
   intents: string;
@@ -80,9 +84,9 @@ export function previewSize(width?: number, height?: number): [number, number] {
   return [edge(width, PREVIEW_DEFAULT[0]), edge(height, PREVIEW_DEFAULT[1])];
 }
 
-const SINGLE_KEYS = new Set(['intents', 'composition', 'width', 'height']);
+const SINGLE_KEYS = new Set(['intents', 'composition', 'theme', 'width', 'height']);
 const BATCH_KEYS = new Set(['intents', 'shots', 'width', 'height']);
-const SHOT_KEYS = new Set(['source', 'region', 'density']);
+const SHOT_KEYS = new Set(['source', 'region', 'density', 'theme']);
 const unknownKeys = (o: object, allowed: Set<string>) =>
   Object.entries(o).filter(([k, v]) => v !== undefined && !allowed.has(k)).map(([k]) => k);
 const isBatch = (r: unknown): r is PreviewBatchRequest =>
@@ -97,11 +101,13 @@ export function previewProblems(request: PreviewRequest | PreviewBatchRequest): 
   for (const k of unknownKeys(request, batch ? BATCH_KEYS : SINGLE_KEYS)) {
     problems.push(k === 'composition'
       ? 'pass either composition or shots, not both'
-      : `unknown option ${JSON.stringify(k)} (a preview takes intents, ${batch ? 'shots' : 'composition'}, width, height)`);
+      : `unknown option ${JSON.stringify(k)} (a preview takes intents, ${batch ? 'shots' : 'composition, theme'}, width, height)`);
   }
+  const badTheme = (t: unknown) => t !== undefined && t !== 'light' && t !== 'dark';
   if (!batch) {
-    const { composition } = request as PreviewRequest;
+    const { composition, theme } = request as PreviewRequest;
     if (typeof composition !== 'string' || !composition) problems.push('composition: pass a composition id, name or alias');
+    if (badTheme(theme)) problems.push("theme: pass 'light' or 'dark'");
     return problems;
   }
   const { shots } = request;
@@ -113,7 +119,7 @@ export function previewProblems(request: PreviewRequest | PreviewBatchRequest): 
     const at = `shots[${i}]`;
     if (!shot || typeof shot !== 'object' || Array.isArray(shot)) return problems.push(`${at}: pass { source, region?, density? }`);
     for (const k of unknownKeys(shot, SHOT_KEYS)) {
-      problems.push(`${at}: unknown option ${JSON.stringify(k)} (a shot takes source, region, density${k === 'time' ? '; time is not supported yet' : ''})`);
+      problems.push(`${at}: unknown option ${JSON.stringify(k)} (a shot takes source, region, density, theme${k === 'time' ? '; time is not supported yet' : ''})`);
     }
     if (typeof shot.source !== 'string' || !shot.source) problems.push(`${at}.source: pass a composition id, name or alias`);
     const r = shot.region;
@@ -122,6 +128,7 @@ export function previewProblems(request: PreviewRequest | PreviewBatchRequest): 
     }
     const d = shot.density;
     if (d !== undefined && !(typeof d === 'number' && Number.isFinite(d) && d > 0)) problems.push(`${at}.density: pass a finite number > 0`);
+    if (badTheme(shot.theme)) problems.push(`${at}.theme: pass 'light' or 'dark'`);
   });
   return problems;
 }
@@ -170,7 +177,7 @@ async function previewOnce(
   revision?: AbortSignal,
 ): Promise<PreviewAnswer | PreviewBatchAnswer> {
   const size = previewSize(request.width, request.height);
-  const shots: PreviewShot[] = batch ? (request as PreviewBatchRequest).shots : [{ source: (request as PreviewRequest).composition }];
+  const shots: PreviewShot[] = batch ? (request as PreviewBatchRequest).shots : [{ source: (request as PreviewRequest).composition, theme: (request as PreviewRequest).theme }];
   const timeoutMs = deadlineMs ?? PREVIEW_DEADLINE_MS + (shots.length - 1) * PREVIEW_SHOT_MS;
   const controller = new AbortController();
   const deadline = revision ? AbortSignal.any([controller.signal, revision]) : controller.signal;
@@ -245,6 +252,7 @@ async function shoot(
     const options: CaptureOptions = {
       ...(shot.region ? { region: shot.region } : {}),
       ...(shot.density !== undefined ? { density: shot.density } : {}),
+      theme: shot.theme ?? 'light',
     };
     const picture = await detachedPicture(engine, source, options, textures);
     const { node, frame, pixels, version: _scratchVersion, ...image } = picture;
@@ -271,6 +279,9 @@ export function textureLoader(engine: DetachedEngine, readAsset?: AssetReader) {
 }
 
 export async function detachedPicture(engine: DetachedEngine, source: string, options: CaptureOptions, textures: (source: string) => Promise<void>) {
+  // This engine is not the app's: it shows whichever theme the picture asks for
+  // (light unless told), and its tokens switch before the readiness reads below.
+  engine.post({ ty: 'theme', dark: options.theme === 'dark' });
   return readyPicture({
     call: command => engine.call(command),
     fonts: engine.fonts,

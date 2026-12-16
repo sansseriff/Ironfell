@@ -11,6 +11,10 @@ export interface CaptureOptions {
   density?: number;
   /** A workspace panel showing this composition in 2D: frame what it shows now. Not with region. */
   panel?: string;
+  /** Picture it in this theme ('light' or 'dark'): its @tokens take that theme's values
+   *  and the page its background. Default: the theme the app shows. Another theme
+   *  is drawn in a throwaway copy, so the app never switches. Not with panel. */
+  theme?: 'light' | 'dark';
 }
 
 /** A 2D capture: pixel ↔ composition px. */

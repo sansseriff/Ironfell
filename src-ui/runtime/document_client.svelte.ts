@@ -64,6 +64,7 @@ import { discoverNativeAgent } from '../model/native-pairing';
 import type { ConversationOptions } from '../model/conversation';
 import { makeCodeTools, waitForModels } from '../model/code-tools';
 import { ImageAssetLoader } from './image_plane';
+import { theme as appTheme } from './theme.svelte';
 
 /** Whether this page keeps its document (scopes.md D11). */
 export type Fidelity = 'skeleton' | 'summary' | 'full';
@@ -545,6 +546,8 @@ export class DocumentClient {
   }
 
   async capturePicture(source: string, signal?: AbortSignal, options?: import('../model/capture-frame').CaptureOptions) {
+    // Another theme than the app shows: a throwaway copy draws it, so the app never switches.
+    if (options?.theme && (options.theme === 'dark') !== appTheme.dark) return this.themedPicture(source, options);
     const life = this.documentLife.signal;
     const deadline = AbortSignal.any([this.documentLife.signal, AbortSignal.timeout(15000), ...(signal ? [signal] : [])]);
     const { readyPicture } = await import('./ready_picture');
@@ -568,6 +571,16 @@ export class DocumentClient {
     }, source, options ?? {}, deadline);
   }
 
+  /** A picture of `source` in `options.theme`, from a preview with no intents. */
+  private async themedPicture(source: string, options: import('../model/capture-frame').CaptureOptions) {
+    if (options.panel) throw new Error('capture: a panel shows the app\'s theme; pass region instead of panel to picture another theme');
+    const r = await this.preview({ intents: '[]', shots: [{ source, theme: options.theme, ...(options.region ? { region: options.region } : {}), ...(options.density !== undefined ? { density: options.density } : {}) }] });
+    const shot = r.shots[0];
+    if (!r.ok || !shot?.ok || !shot.image) throw new Error((shot?.errors ?? r.errors ?? []).map((e) => e.message).join('; ') || 'Could not capture composition');
+    const node = shot.frame?.composition;
+    return { ...shot.image, ...(node ? { node } : {}), ...(shot.frame ? { frame: shot.frame } : {}), ...(shot.pixels ? { pixels: shot.pixels } : {}), version: r.version ?? this.version };
+  }
+
   /** `tx.preview`: the intents applied to a read-only copy of this document in a
    *  throwaway engine, and pictures of one or more compositions (runtime/preview.ts). */
   async preview(request: import('./preview').PreviewRequest): Promise<import('./preview').PreviewAnswer>;
@@ -577,7 +590,12 @@ export class DocumentClient {
     if (import.meta.env.MODE !== 'native' && !isNativeHost()) {
       const revision = this.documentLife.signal;
       const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
-      return runPreview(() => this.save(), await chooseBackend(), request, undefined, hash => this.imageAssets.read(hash), revision);
+      // Unless told otherwise, a preview shows the theme the app shows.
+      const shown = appTheme.dark ? 'dark' as const : 'light' as const;
+      const themed = 'shots' in request && Array.isArray(request.shots)
+        ? { ...request, shots: request.shots.map((s) => (s && typeof s === 'object' ? { ...s, theme: s.theme ?? shown } : s)) }
+        : { ...request, theme: (request as import('./preview').PreviewRequest).theme ?? shown };
+      return runPreview(() => this.save(), await chooseBackend(), themed, undefined, hash => this.imageAssets.read(hash), revision);
     }
     const errors = [{ message: 'preview needs the browser engine' }];
     return 'shots' in request && request.shots !== undefined

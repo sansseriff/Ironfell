@@ -56,6 +56,7 @@ without readouts. A paid trial is the next check.
 with a fresh participant who must record image evidence before numerical
 readouts reveal the answer. The user approved running this trial
 (`bench-visual/`) once the design fixes in B land, alongside B's first round.
+The fixes landed on 16 December (B, "Fixed"), so both trials are unblocked.
 
 The first run preserved 11/11 ledger entries and passed the edit, but the trace
 and readouts explained the diagnosis. Nine scripted controls passed. The pre-recovery run recorded 13 calls, two errors, four image responses and 170 seconds to the last call. Neither
@@ -204,9 +205,36 @@ First failing examples:
 - **Idioms teach coordinates.** 8 literal x/y, 2 stacks, 0 `flexGrow`, 16 literal
   hex colours (5 orange), 0 tokens.
 
-Next experiment: fix these as general capabilities (change the defaults
-and delete the old ones), rerun the probes to zero gap/bug, then run the paid
-round.
+**Fixed · 16 December.** All six as general capabilities, the old defaults
+deleted (schema 28). The probes read 82 ok, 0 gap, 0 bug, 5 observed,
+0 unmeasured at both 1× and 2× and pass `--strict`
+(`.agents/bench/design-probes/2026-12-16T08-32-36-317Z@1/`, `…08-32-45-375Z@2/`);
+the static survey reads 16/16 ok.
+
+- **Dark mode.** Captures flatten onto the page colour, not white. A capture
+  observes its page, so a page no panel shows takes a theme switch that
+  happened while it rested. Shared instance drawings key on the token values
+  they read, so a light drawing is never reused on a dark page. Uncoloured
+  SDK text is `@ink`. Dark contrast measured on every page: title 16.2:1,
+  slider label 10.1–10.4:1, readout 16.2:1, legend 14.5–16.2:1.
+- **Inputs.** `slider-accent` is deleted. `std:slider` defaults to `@accent`
+  and takes `color`, `track` and `thumb`. Button, field and clock take `color`.
+- **Tokens.** `iron.tokens()`, `tx.token(name, { light, dark })`, `theme` on
+  `iron.capture` and `tx.preview`, `'@name'` in code-model scenes and records,
+  and the syntax and built-in names in `iron.d.ts`.
+- **Boxes.** A component whose picture is one stack lays out in its parent's
+  pass. The slider's label (wrapping) and value sit in its box. The button
+  hugs its label and wraps it inside a given width. A component placed
+  without a width is CSS `width: auto`, with its template width as minimum.
+- **Stretch.** `tx.stack` defaults `alignItems` to `'stretch'`. Placed parts,
+  sized kernels and code models (`flexGrow`, `alignSelf`, `ui.size`) take
+  the width they are given (Δ 340 between the 900 and 560 roots).
+- **Idioms.** IDIOM 1 is a nested flex page with tokens, an accent slider,
+  a code model that reads `ui.size`, and a dark capture. The idioms and
+  catalogue use 0 literal hex colours and 22 tokens.
+
+Next unmet check: the first paid round (above), now unblocked. It needs the
+user's go-ahead for its cost.
 
 ### M5 — programmable interaction
 

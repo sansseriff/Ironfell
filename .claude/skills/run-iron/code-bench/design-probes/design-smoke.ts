@@ -20,7 +20,7 @@ import { PageHost } from "../page-host";
 import { decodePng, type PngImage } from "../png";
 import { ROOT, survey } from "./api-surface";
 import {
-  contrast, grow, hex, hueName, inkBounds, intersection, modalColour, near, overflow, overlaps, pixel, toRgb,
+  contrast, grow, hex, hueName, inkBounds, intersection, modalColour, near, overflow, overlaps, pixel, textColour, toRgb,
   type Box, type Finding, type RGB, type Verdict,
 } from "./measure";
 
@@ -50,9 +50,20 @@ async function boxes(rootId) {
   walk(t, 0, 0);
   return out;
 }
-async function capture(page, region, density) {
-  const c = await iron.capture(page, { region, density });
+async function capture(page, region, density, theme) {
+  const c = await iron.capture(page, { region, density, ...(theme ? { theme } : {}) });
   return { frame: c.frame, pixels: c.pixels, png: c.image.data };
+}
+/** boxes(rootId) once layout has landed: a stack eases to a new layout (a model answering), so read until two reads agree. */
+async function settled(rootId) {
+  let last = JSON.stringify(await boxes(rootId));
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    const now = JSON.stringify(await boxes(rootId));
+    if (now === last) return JSON.parse(now);
+    last = now;
+  }
+  return JSON.parse(last);
 }
 `;
 
@@ -68,10 +79,10 @@ async function attempt<T = any>(body: string, label: string): Promise<{ ok: true
 }
 
 interface Shot { frame: { origin: [number, number]; density: number; size: [number, number] }; img: PngImage; bg: RGB; file: string }
-async function shoot(page: string, region: Box, name: string): Promise<Shot> {
+async function shoot(page: string, region: Box, name: string, theme?: "light" | "dark"): Promise<Shot> {
   const side = Math.max(region[2] - region[0], region[3] - region[1]);
   const density = Math.min(DPR, Math.floor((1560 / side) * 100) / 100);
-  const c = await run<any>(`return await capture(${JSON.stringify(page)}, ${JSON.stringify(region)}, ${density});`, `capture ${name}`);
+  const c = await run<any>(`return await capture(${JSON.stringify(page)}, ${JSON.stringify(region)}, ${density}${theme ? `, ${JSON.stringify(theme)}` : ""});`, `capture ${name}`);
   const bytes = Buffer.from(c.png, "base64"), file = join(OUT, `${name}.png`);
   writeFileSync(file, bytes);
   const img = decodePng(bytes);
@@ -114,9 +125,10 @@ async function colourProbes() {
     tx.createNode(page, 'rect', { name: 'token bind', x: 360, y: 40, width: 120, height: 60, fill: { bind: '@series-2' } });
     tx.createNode(page, 'rect', { name: 'surface', x: 520, y: 40, width: 260, height: 60, fill: '@surface', stroke: '@axis', strokeWidth: 1 });
     tx.createNode(page, 'text', { name: 'ink', x: 536, y: 60, content: 'Ink on surface', fontSize: 18, fill: '@ink' });
-    const col = tx.stack(page, { x: 40, y: 180, gap: 44, name: 'sliders' });
-    const s = (name, color) => tx.place('std:slider', col, { name, width: 300, inputs: { label: name, level: 15, min: 0, max: 20, unit: 1, ...(color ? { color } : {}) } });
-    s('default'); s('token accent', '@accent'); s('literal green', '#1baf7a'); s('track override', '@accent');
+    const col = tx.stack(page, { x: 40, y: 140, width: 300, gap: 24, name: 'sliders' });
+    const s = (name, color, more = {}) => tx.place('std:slider', col, { name, width: 300, inputs: { label: name, level: 15, min: 0, max: 20, unit: 1, ...(color ? { color } : {}), ...more } });
+    s('default'); s('token accent', '@accent'); s('literal green', '#1baf7a'); s('track override', '@accent'); s('track port', null, { track: '#6250d6' });
+    tx.place('std:button', page, { name: 'accent button', x: 40, y: 600, inputs: { label: 'Primary', color: '@accent' } });
     tx.place('std:legend', page, { name: 'legend', x: 520, y: 180, inputs: { entries: [{ label: '@series-1 in a record', color: '@series-1', style: 'dot' }, { label: 'literal #e34948', color: '#e34948', style: 'dot' }] } });
     const r = await tx.commit('design probe: colour');
     if (!r.ok) throw new Error(JSON.stringify(r.errors));
@@ -146,29 +158,30 @@ async function colourProbes() {
     return { ok: r.ok, errors: r.errors ?? null, models: r.codeModels, data: got?.data ?? null, param: p.id };
   `, "token via param");
   const custom = await attempt(String.raw`
-    const pal = (await iron.find({ type: 'palette' }))[0];
-    if (!pal) return { palette: null };
     const tx = await iron.tx();
-    tx.createNode(pal.id, 'token', { name: 'probe-brand', 'token.light': '#0f766e', 'token.dark': '#5eead4' });
+    tx.token('probe-brand', { light: '#0f766e', dark: '#5eead4' });
     tx.createNode(${JSON.stringify(made.page)}, 'rect', { name: 'custom token', x: 360, y: 520, width: 120, height: 60, fill: '@probe-brand' });
     const r = await tx.commit('design probe: custom token');
-    return { palette: pal.id, ok: r.ok, errors: r.errors ?? null };
+    return { ok: r.ok, errors: r.errors ?? null, listed: (await iron.tokens()).tokens.find(t => t.name === 'probe-brand') ?? null };
   `, "custom token");
   const state = await run<any>(String.raw`
     const tokens = (await iron.find({ type: 'token', leaves: ['token.light', 'token.dark', 'token.color'] })).map(n => ({ id: n.id, name: n.name, light: n.value('token.light'), dark: n.value('token.dark'), color: n.value('token.color') }));
     const rects = (await iron.find({ in: ${JSON.stringify(made.page)}, type: 'rect', leaves: ['fill.color'] })).map(n => ({ name: n.name, fill: n.leaves['fill.color'] ?? null }));
-    const sliders = await boxes(${JSON.stringify(made.col)});
-    return { tokens, rects, sliders };
+    const sliders = await settled(${JSON.stringify(made.col)});
+    const button = (await boxes(${JSON.stringify(made.page)}))['accent button'] ?? null;
+    return { tokens, rects, sliders, button };
   `, "colour state");
   raw.colour = { override, sceneToken, viaParam, custom, state };
   const token = (name: string) => state.tokens.find((t: any) => t.name === name);
   const tl = (name: string) => toRgb(token(name)?.light), td = (name: string) => toRgb(token(name)?.dark);
   const centre = (x: number, y: number): [number, number] => [x + 60, y + 30];
 
+  // The track is the bottom 24 px of a slider's box (its label and value sit above it, inside).
   const sliderAt = (name: string, f: number): [number, number] | null => {
     const b = state.sliders[name]?.box as Box | null;
-    return b ? [b[0] + (b[2] - b[0]) * f, (b[1] + b[3]) / 2] : null;
+    return b ? [b[0] + (b[2] - b[0]) * f, b[3] - 12] : null;
   };
+  const buttonAt = (): [number, number] | null => { const b = state.button?.box as Box | null; return b ? [b[0] + 4, (b[1] + b[3]) / 2] : null; };
   const read = (s: Shot) => ({
     literal: sample(s, centre(40, 40)), tokenString: sample(s, centre(200, 40)), tokenBind: sample(s, centre(360, 40)),
     surface: sample(s, [760, 90]), sliderDefault: sliderAt("default", 0.3) && sample(s, sliderAt("default", 0.3)!, true),
@@ -176,6 +189,8 @@ async function colourProbes() {
     sliderLiteral: sliderAt("literal green", 0.3) && sample(s, sliderAt("literal green", 0.3)!, true),
     trackOverride: sliderAt("track override", 0.93) && sample(s, sliderAt("track override", 0.93)!, true),
     trackDefault: sliderAt("default", 0.93) && sample(s, sliderAt("default", 0.93)!, true),
+    trackPort: sliderAt("track port", 0.93) && sample(s, sliderAt("track port", 0.93)!, true),
+    button: buttonAt() && sample(s, buttonAt()!, true),
     sceneToken: sample(s, centre(40, 520)), viaParam: sample(s, centre(200, 520)), custom: sample(s, centre(360, 520)),
     corner: s.bg,
   });
@@ -202,11 +217,11 @@ async function colourProbes() {
     summary: settle === null ? `after switching the page to dark, captures kept the light token values for 8 s (corner ${show(L.corner)} → ${show(D.corner)})` : `captures follow the app theme ${settle} ms after the switch; capture background ${show(L.corner)} → ${show(D.corner)}, @surface ${show(L.surface)} → ${show(D.surface)}` });
 
   // Custom token and the code-model routes.
-  if (!custom.ok || !(custom as any).value.palette) say({ id: "custom-token", concern: "theme-tokens", verdict: custom.ok ? "unmeasured" : "gap-api", summary: custom.ok ? "no palette node after built-in token use" : `createNode(palette, 'token') refused: ${custom.error}` });
+  if (!custom.ok) say({ id: "custom-token", concern: "theme-tokens", verdict: "gap-api", summary: `tx.token refused: ${custom.error}` });
   else {
     const v = (custom as any).value;
-    say({ id: "custom-token", concern: "theme-tokens", verdict: !v.ok ? "gap-api" : near(L.custom, [15, 118, 110]) && near(D.custom, [94, 234, 212]) ? "gap-docs" : "bug-render",
-      summary: v.ok ? `createNode(palette, 'token', { 'token.light': '#0f766e', 'token.dark': '#5eead4' }) then fill '@probe-brand': light ${show(L.custom)}, dark ${show(D.custom)} (works only through an undocumented node type)` : `commit refused: ${JSON.stringify(v.errors)}` });
+    say({ id: "custom-token", concern: "theme-tokens", verdict: !v.ok ? "gap-api" : near(L.custom, [15, 118, 110]) && near(D.custom, [94, 234, 212]) && v.listed ? "ok" : "bug-render",
+      summary: v.ok ? `tx.token('probe-brand', { light: '#0f766e', dark: '#5eead4' }) then fill '@probe-brand': light ${show(L.custom)}, dark ${show(D.custom)}; iron.tokens() lists it: ${JSON.stringify(v.listed)}` : `commit refused: ${JSON.stringify(v.errors)}` });
   }
   const st = sceneToken.ok ? (sceneToken as any).value : null;
   const stModel = st?.models?.[0];
@@ -214,8 +229,8 @@ async function colourProbes() {
     summary: sceneToken.ok ? `code-model ui.rect({ fill: '@accent' }): model ${stModel?.status ?? "?"}${stModel?.error ? `, error ${JSON.stringify(String(stModel.error).slice(0, 160))}` : ""}; pixel light ${show(L.sceneToken)}, dark ${show(D.sceneToken)}` : `refused: ${sceneToken.error}` });
   const vp = viaParam.ok ? (viaParam as any).value : null;
   say({ id: "token-via-param", concern: "theme-tokens",
-    verdict: !viaParam.ok || !vp?.ok ? "gap-api" : follows(L.viaParam, D.viaParam, "accent") ? "gap-docs" : near(L.viaParam, tl("accent")) ? "bug-render" : "gap-api",
-    summary: viaParam.ok ? `createParam('@accent') as a code-model input: model received ${JSON.stringify(vp?.data?.got)} (${vp?.data?.type}); pixel light ${show(L.viaParam)}, dark ${show(D.viaParam)}${follows(L.viaParam, D.viaParam, "accent") ? " — works, the model reruns on a theme switch, but nothing documents it" : near(L.viaParam, tl("accent")) ? " — light right, but the model did not rerun for dark" : ""}` : `refused: ${viaParam.error}` });
+    verdict: !viaParam.ok || !vp?.ok ? "gap-api" : follows(L.viaParam, D.viaParam, "accent") ? "ok" : near(L.viaParam, tl("accent")) ? "bug-render" : "gap-api",
+    summary: viaParam.ok ? `createParam('@accent') as a code-model input: model received ${JSON.stringify(vp?.data?.got)} (${vp?.data?.type}); pixel light ${show(L.viaParam)}, dark ${show(D.viaParam)}${follows(L.viaParam, D.viaParam, "accent") ? " — the model reruns on a theme switch (the documented route is '@accent' in the scene)" : near(L.viaParam, tl("accent")) ? " — light right, but the model did not rerun for dark" : ""}` : `refused: ${viaParam.error}` });
   {
     // std:legend draws an entry's dot centred at (10, 8 + 20 i) from where it is placed (520, 180).
     const a = sample(light, [530, 188], true), b = sample(light, [530, 208], true);
@@ -224,31 +239,41 @@ async function colourProbes() {
   }
 
   // Slider accents.
-  say({ id: "slider-default-colour", concern: "slider-colour", verdict: "observed",
-    summary: `default std:slider level: light ${show(L.sliderDefault)} (${L.sliderDefault ? hueName(L.sliderDefault) : "?"}), dark ${show(D.sliderDefault)} (${D.sliderDefault ? hueName(D.sliderDefault) : "?"}); @slider-accent is ${show(tl("slider-accent"))} / ${show(td("slider-accent"))}` });
+  say({ id: "slider-default-colour", concern: "slider-colour", verdict: follows(L.sliderDefault, D.sliderDefault, "accent") ? "ok" : "bug-component",
+    summary: `default std:slider level: light ${show(L.sliderDefault)} (${L.sliderDefault ? hueName(L.sliderDefault) : "?"}), dark ${show(D.sliderDefault)} (${D.sliderDefault ? hueName(D.sliderDefault) : "?"}); the theme's @accent is ${show(tl("accent"))} / ${show(td("accent"))}` });
   say({ id: "slider-color-token", concern: "slider-colour", verdict: follows(L.sliderToken, D.sliderToken, "accent") ? "ok" : near(L.sliderToken, L.sliderDefault) ? "bug-component" : "bug-render",
     summary: `std:slider inputs.color '@accent': light ${show(L.sliderToken)}, dark ${show(D.sliderToken)} vs token ${show(tl("accent"))} / ${show(td("accent"))}` });
   say({ id: "slider-color-literal", concern: "slider-colour", verdict: near(L.sliderLiteral, [27, 175, 122]) ? "ok" : near(L.sliderLiteral, L.sliderDefault) ? "bug-component" : "bug-render",
     summary: `std:slider inputs.color '#1baf7a': light ${show(L.sliderLiteral)}` });
   const ov = override.ok ? (override as any).value : null;
-  say({ id: "slider-track-override", concern: "slider-colour", verdict: !override.ok || !ov?.ok ? "gap-api" : near(L.trackOverride, [98, 80, 214]) ? "gap-docs" : "bug-render",
+  say({ id: "slider-track-override", concern: "slider-colour", verdict: !override.ok || !ov?.ok ? "gap-api" : near(L.trackOverride, [98, 80, 214]) ? "ok" : "bug-render",
     summary: override.ok ? `tx.override(slider, 'slider', { 'slider.track_color': '#6250d6' }): commit ${ov?.ok ? "ok" : JSON.stringify(ov?.errors)}; track pixel ${show(L.trackOverride)} (default track ${show(L.trackDefault)})` : `refused: ${override.error}` });
+  say({ id: "slider-track-port", concern: "slider-colour", verdict: near(L.trackPort, [98, 80, 214]) ? "ok" : near(L.trackPort, L.trackDefault) ? "bug-component" : "bug-render",
+    summary: `std:slider inputs.track '#6250d6': track pixel ${show(L.trackPort)} (default track ${show(L.trackDefault)})` });
+  say({ id: "button-color-token", concern: "slider-colour", verdict: follows(L.button, D.button, "accent") ? "ok" : "bug-component",
+    summary: `std:button inputs.color '@accent' fills it: light ${show(L.button)}, dark ${show(D.button)} vs token ${show(tl("accent"))} / ${show(td("accent"))}` });
 
-  // A document-wide restyle: edit the built-in slider-accent token, look, undo.
+  // A document-wide restyle: recolour the theme's accent, look, undo.
   const restyle = await attempt(String.raw`
-    const t = (await iron.find({ type: 'token', name: 'slider-accent' }))[0];
     const tx = await iron.tx();
-    tx.set(t.id, { 'token.light': '#2a78d6', 'token.dark': '#3987e5' });
-    const r = await tx.commit('design probe: restyle sliders');
+    tx.token('accent', { light: '#0f766e', dark: '#5eead4' });
+    const r = await tx.commit('design probe: restyle the accent');
     return { ok: r.ok, errors: r.errors ?? null };
   `, "restyle");
   if (restyle.ok && (restyle as any).value.ok) {
     const after = read(await shoot(made.page, COLOUR_REGION, "colour-restyled"));
     await run(`const u = await iron.undo(); return u;`, "undo restyle");
     const back = read(await shoot(made.page, COLOUR_REGION, "colour-restyle-undone"));
-    say({ id: "slider-accent-token-edit", concern: "slider-colour", verdict: near(after.sliderDefault, [42, 120, 214]) ? (near(back.sliderDefault, L.sliderDefault) ? "ok" : "bug-render") : "bug-render",
-      summary: `tx.set(@slider-accent token, { 'token.light': '#2a78d6' }) recolours every default slider: ${show(L.sliderDefault)} → ${show(after.sliderDefault)}, undo → ${show(back.sliderDefault)}` });
-  } else say({ id: "slider-accent-token-edit", concern: "slider-colour", verdict: "gap-api", summary: `editing the slider-accent token was refused: ${restyle.ok ? JSON.stringify((restyle as any).value.errors) : restyle.error}` });
+    say({ id: "accent-token-edit", concern: "slider-colour", verdict: near(after.sliderDefault, [15, 118, 110]) && near(after.button, [15, 118, 110]) ? (near(back.sliderDefault, L.sliderDefault) ? "ok" : "bug-render") : "bug-render",
+      summary: `tx.token('accent', { light: '#0f766e', … }) recolours every default slider and accent button: slider ${show(L.sliderDefault)} → ${show(after.sliderDefault)}, button → ${show(after.button)}, undo → ${show(back.sliderDefault)}` });
+  } else say({ id: "accent-token-edit", concern: "slider-colour", verdict: "gap-api", summary: `recolouring the accent was refused: ${restyle.ok ? JSON.stringify((restyle as any).value.errors) : restyle.error}` });
+  // The other theme without switching the app: a capture's theme option.
+  {
+    const dark = read(await shoot(made.page, COLOUR_REGION, "colour-dark-option", "dark"));
+    const still = read(await shoot(made.page, COLOUR_REGION, "colour-light-after-option"));
+    say({ id: "capture-theme-option", concern: "theme-tokens", verdict: near(dark.tokenString, td("accent")) && near(dark.surface, D.surface) && near(still.tokenString, tl("accent")) ? "ok" : "bug-render",
+      summary: `iron.capture(page, { theme: 'dark' }) with the app light: @accent ${show(dark.tokenString)} (dark ${show(td("accent"))}), page ${show(dark.corner)}; the app stays light: ${show(still.tokenString)}` });
+  }
   const ready = async (dark: boolean) => near(read(await shoot(made.page, COLOUR_REGION, "theme-check")).tokenString, dark ? td("accent") : tl("accent"));
   return { page: made.page as string, ready };
 }
@@ -287,7 +312,7 @@ async function layoutPage(W: number, set: LabelSet) {
     tx.createNode(root, 'text', { name: 'footer', content: 'footer after the code model', fontSize: 13, fill: '@ink-2' });
     const r = await tx.commit('design probe: layout ${tag}');
     if (!r.ok) throw new Error(JSON.stringify(r.errors));
-    const b = await boxes(root.id);
+    const b = await settled(root.id);
     const items = await iron.sceneItems(model.id);
     return { page: page.id, root: root.id, model: model.id, layout: r.layout ?? null, boxes: b, modelItems: items.map(i => ({ key: i.key, bounds: i.bounds })) };
   `, `layout ${tag}`);
@@ -300,7 +325,8 @@ async function soloPage(set: LabelSet) {
     const T = ${JSON.stringify(T)};
     const tx = await iron.tx();
     const page = tx.createComposition('Design solo ${set}', '2d');
-    const col = tx.stack(page, { x: 120, y: 120, gap: 110, name: 'solo' });
+    // Start-aligned: each part at its own size, not stretched to its neighbours'.
+    const col = tx.stack(page, { x: 120, y: 120, gap: 110, alignItems: 'start', name: 'solo' });
     tx.place('std:slider', col, { name: 'slider', width: 260, inputs: { label: T.slider, level: 12, min: 0, max: 20, unit: 1, readout: true, suffix: ' mm' } });
     tx.place('std:field', col, { name: 'field', width: 260, inputs: { label: T.field, value: 3.5 } });
     tx.place('std:button', col, { name: 'button', inputs: { label: T.b[0] } });
@@ -311,7 +337,7 @@ async function soloPage(set: LabelSet) {
     tx.createNode(col, 'text', { name: 'field text', content: T.field, fontSize: 13 });
     const r = await tx.commit('design probe: solo ${set}');
     if (!r.ok) throw new Error(JSON.stringify(r.errors));
-    return { page: page.id, layout: r.layout ?? null, boxes: await boxes(col.id) };
+    return { page: page.id, layout: r.layout ?? null, boxes: await settled(col.id) };
   `, `solo ${set}`);
 }
 
@@ -338,15 +364,17 @@ async function layoutProbes() {
     const natural = (n: string) => { const b = solo.boxes[n]?.spatial as Box | null; return b ? Math.round(b[2] - b[0]) : null; };
     const btn = (solo_ as any).button, fld = (solo_ as any).field;
     const bw = natural("button text"), fw = natural("field text");
+    // A label fits its part when it fits on a line, or wraps and the part grows to hold it (no ink outside).
+    const fit = (natural: number, room: number, o: { max: number } | null) => natural <= room ? "fits on one line" : o && o.max <= 2 ? "wraps inside its box" : null;
     if (btn.box && bw !== null) {
-      const room = btn.box[2] - btn.box[0];
-      say({ id: `button-label-fit-${set}`, concern: "flex-sizing", verdict: bw <= room ? "ok" : "bug-component",
-        summary: `std:button label "${LABELS[set].b[0]}" is ${bw} px wide in a ${room} px button: ${bw <= room ? "fits" : btn.overflow?.max > 2 ? `drawn ${btn.overflow.max} px outside the button` : "clipped inside the button (no grow, no wrap)"}` });
+      const room = btn.box[2] - btn.box[0] - 28, how = fit(bw, room, btn.overflow);
+      say({ id: `button-label-fit-${set}`, concern: "flex-sizing", verdict: how ? "ok" : "bug-component",
+        summary: `std:button label "${LABELS[set].b[0]}" is ${bw} px wide; the button is ${Math.round(btn.box[2] - btn.box[0])} px (14 px padding each side): ${how ?? `drawn ${btn.overflow?.max ?? "?"} px outside the button`}` });
     }
     if (fld.box && fw !== null) {
-      const lw = Math.min(90, (fld.box[2] - fld.box[0]) * 0.45);
-      say({ id: `field-label-fit-${set}`, concern: "flex-sizing", verdict: fw <= lw ? "ok" : "bug-component",
-        summary: `std:field label "${LABELS[set].field}" is ${fw} px wide; the field gives it ${Math.round(lw)} px (min(90, 45%)) before its entry box${fw <= lw ? "" : `, so ${Math.round(fw - lw)} px of label lie under the entry box`}` });
+      const room = fld.box[2] - fld.box[0], how = fit(fw, room, fld.overflow);
+      say({ id: `field-label-fit-${set}`, concern: "flex-sizing", verdict: how ? "ok" : "bug-component",
+        summary: `std:field label "${LABELS[set].field}" is ${fw} px wide above a ${Math.round(room)} px entry: ${how ?? `drawn ${fld.overflow?.max ?? "?"} px outside the field`}` });
     }
     for (const name of ["slider", "field", "button", "readout", "legend"]) {
       const m = (solo_ as any)[name];
@@ -375,10 +403,12 @@ async function layoutProbes() {
       m.sliderWidth = slider && slider[2] - slider[0]; m.fieldWidth = field && field[2] - field[0]; m.sparkWidth = spark && spark[2] - spark[0];
       // Pixels: does the slider track span its box; what it draws outside; does the spark fill its box.
       if (slider) {
-        const mid = (slider[1] + slider[3]) / 2;
+        // The track is the bottom 24 px of the slider's box; sample a line across it, avoiding the thumb's height.
+        const mid = slider[3] - 12;
         const track = ink(s, [slider[0] - 2, mid - 1, slider[2] + 2, mid + 1]);
-        const readout = ink(s, [slider[2] + 1, slider[1], slider[2] + 400, slider[3]]);
-        // The label sits 18 px above the box, inside the root's 24 px gap under the title.
+        // Right of the box, up to the side column (whose own readout is not the slider's).
+        const readout = ink(s, [slider[2] + 1, slider[1], side && side[0] > slider[2] + 3 ? side[0] - 1 : slider[2] + 400, slider[3]]);
+        // Anything drawn in the 20 px above the box (inside the root's 24 px gap under the title) is the slider's own.
         const label = ink(s, [slider[0] - 2, slider[1] - 21, slider[0] + 900, slider[1] - 1]);
         Object.assign(m, { track: r1(track), readoutInk: r1(readout), labelInk: r1(label) });
         m.readoutIntoSide = readout && side ? r1(intersection(readout, side)) : null;
@@ -392,7 +422,8 @@ async function layoutProbes() {
       // Buttons: ink in the 8 px gaps between them is a label escaping its box.
       const bs = ["b1", "b2", "b3"].map(box);
       m.buttons = bs.map(r1);
-      m.buttonGapInk = bs.slice(0, -1).map((bx, i) => bx && bs[i + 1] ? r1(ink(s, [bx[2] + 1, bx[1] + 2, bs[i + 1]![0] - 1, bx[3] - 2])) : null);
+      // 2 px in from each edge: a 1 px outline at a fractional edge antialiases into the next pixel, a label does not stop there.
+      m.buttonGapInk = bs.slice(0, -1).map((bx, i) => bx && bs[i + 1] ? r1(ink(s, [bx[2] + 2, bx[1] + 2, bs[i + 1]![0] - 2, bx[3] - 2])) : null);
       m.buttonsPastControls = bs.map((bx) => (bx && controls ? Math.max(0, bx[2] - controls[2]) : null));
       // Side column: auto-sized readout/legend against the fixed 240 px column and the root edge.
       const readoutBox = box("readout"), legendBox = box("legend");
@@ -428,8 +459,10 @@ async function layoutProbes() {
         verdict: !spark || !sp ? "unmeasured" : root && Math.abs((spark[2] - spark[0]) - (root[2] - root[0] - 32)) > tol ? "bug-layout" : Math.abs(sp[0] - spark[0]) <= 3 && Math.abs(sp[2] - spark[2]) <= 3 ? "ok" : "bug-component",
         summary: `defineComponent kernel reading c.size.width, placed with alignSelf 'stretch': box ${JSON.stringify(r1(spark))}, ink ${JSON.stringify(sp)} ${where}` });
       const mo = m.modelOverlaps as any[];
-      say({ id: `code-model-in-stack-${W}-${set}`, concern: "flex-sizing", verdict: !modelBox ? "unmeasured" : mo.length ? "bug-layout" : "observed",
-        summary: `code model returning size [320, 50] in the column: drawn at ${JSON.stringify(r1(modelBox))}${mo.length ? `, overlapping ${mo.map((o) => `${o.a}/${o.b}`).join(", ")}` : ", in flow"}; it cannot take the column's width (no flexGrow/alignSelf, no width input) ${where}` });
+      const sceneBox = boxOf(b, `probe model ${W} ${set} scene`, leafOk);
+      const fills = !!sceneBox && !!root && Math.abs((sceneBox[2] - sceneBox[0]) - (root[2] - root[0] - 32)) <= tol;
+      say({ id: `code-model-in-stack-${W}-${set}`, concern: "flex-sizing", verdict: !modelBox ? "unmeasured" : mo.length ? "bug-layout" : fills ? "ok" : "bug-layout",
+        summary: `code model returning size [320, 50] in a stretching column: its box ${JSON.stringify(r1(sceneBox))} (ui.size; the column's inner width is ${root ? root[2] - root[0] - 32 : "?"}), drawn at ${JSON.stringify(r1(modelBox))}${mo.length ? `, overlapping ${mo.map((o) => `${o.a}/${o.b}`).join(", ")}` : ", in flow"} ${where}` });
       const sp2 = (m.sidePastRoot as (number | null)[]).filter((x) => (x ?? 0) > tol);
       say({ id: `side-column-${W}-${set}`, concern: "flex-sizing", verdict: sp2.length ? "bug-component" : "ok",
         summary: `auto-sized readout ${JSON.stringify(m.readoutBox)} and legend ${JSON.stringify(m.legendBox)} in a 240 px column${sp2.length ? ` run ${sp2.join(", ")} px past the root's right edge` : " stay inside the root"} ${where}` });
@@ -458,13 +491,19 @@ async function darkPass(pages: Record<string, any>, ready: (dark: boolean) => Pr
     const s = await shoot(p.page, region, `${name.replace(/ /g, "-")}-dark`);
     const title = p.boxes?.title?.box ?? p.boxes?.title?.spatial;
     const slider = p.boxes?.slider?.box;
-    const textContrast = (b: Box | null) => { if (!b) return null; const c = modalColour(s.img, pxBox(s, b), s.bg); return c ? Math.round(contrast(c, s.bg) * 10) / 10 : null; };
-    p.dark = { shot: relative(OUT, s.file), background: hex(s.bg), titleContrast: textContrast(title), sliderLabelContrast: slider ? textContrast([slider[0], slider[1] - 20, slider[2], slider[1] - 2]) : null };
+    // A part that drew nothing visible against the page (text left in the light theme's ink) is 1:1.
+    const textContrast = (b: Box | null) => { if (!b) return null; const c = textColour(s.img, pxBox(s, b), s.bg); return c ? Math.round(contrast(c, s.bg) * 10) / 10 : 1; };
+    // The readout's headline and the legend's labels: parts that draw in @ink, on every page.
+    const partBox = (n: string) => (p.boxes?.[n]?.box ?? p.boxes?.[n]?.spatial ?? null) as Box | null;
+    p.dark = { shot: relative(OUT, s.file), background: hex(s.bg), titleContrast: textContrast(title), sliderLabelContrast: slider ? textContrast([slider[0], slider[1], slider[2], slider[1] + 16]) : null,
+      readoutContrast: textContrast(partBox("readout")), legendContrast: textContrast(partBox("legend")) };
   }
   await setTheme(false, () => ready(false));
-  const low = Object.entries(pages).filter(([, p]) => p.dark && [p.dark.titleContrast, p.dark.sliderLabelContrast].some((c: number | null) => c !== null && c < 4.5));
-  say({ id: "dark-text-contrast", concern: "theme-tokens", verdict: settled === null ? "unmeasured" : low.length ? "bug-render" : "ok",
-    summary: settled === null ? "an @accent rect never took its dark value after switching to dark" : `dark captures: ${Object.entries(pages).filter(([, p]) => p.dark).map(([n, p]) => `${n} bg ${p.dark.background} title ${p.dark.titleContrast ?? "-"}:1 label ${p.dark.sliderLabelContrast ?? "-"}:1`).join("; ")}` });
+  const measured = (d: any) => [d.titleContrast, d.sliderLabelContrast, d.readoutContrast, d.legendContrast] as (number | null)[];
+  const low = Object.entries(pages).filter(([, p]) => p.dark && measured(p.dark).some((c) => c !== null && c < 4.5));
+  const blind = Object.entries(pages).filter(([, p]) => p.dark && measured(p.dark).every((c) => c === null)).map(([n]) => n);
+  say({ id: "dark-text-contrast", concern: "theme-tokens", verdict: settled === null || blind.length ? "unmeasured" : low.length ? "bug-render" : "ok",
+    summary: settled === null ? "an @accent rect never took its dark value after switching to dark" : `${blind.length ? `nothing measured on ${blind.join(", ")}; ` : ""}dark captures: ${Object.entries(pages).filter(([, p]) => p.dark).map(([n, p]) => `${n} bg ${p.dark.background} title ${p.dark.titleContrast ?? "-"}:1 label ${p.dark.sliderLabelContrast ?? "-"}:1 readout ${p.dark.readoutContrast ?? "-"}:1 legend ${p.dark.legendContrast ?? "-"}:1`).join("; ")}` });
 }
 
 function writeReport(api: Finding[], pages: unknown) {
@@ -477,7 +516,7 @@ function writeReport(api: Finding[], pages: unknown) {
     (["ok", "gap-api", "gap-docs", "bug-layout", "bug-component", "bug-render", "observed", "unmeasured", "error"] as Verdict[]).map((v) => `${v}: ${count(v)}`).join(" · "), "",
     "| source | concern | verdict | id | summary |", "|---|---|---|---|---|",
     ...all.map((f) => `| ${f.source} | ${f.concern} | ${f.verdict} | ${f.id} | ${f.summary.replace(/\|/g, "\\|")} |`), "",
-    "## Captures", "", ...["colour-light", "colour-dark", "colour-restyled", "solo-short-light", "solo-long-light", "layout-900-long-light", "layout-560-long-light", "layout-560-long-dark"].map((n) => `![${n}](${n}.png)`),
+    "## Captures", "", ...["colour-light", "colour-dark", "colour-dark-option", "colour-restyled", "solo-short-light", "solo-long-light", "layout-900-long-light", "layout-560-long-light", "layout-560-long-dark"].map((n) => `![${n}](${n}.png)`),
   ].join("\n");
   writeFileSync(join(OUT, "report.md"), md);
 }

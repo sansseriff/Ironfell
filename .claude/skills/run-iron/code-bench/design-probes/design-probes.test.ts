@@ -13,7 +13,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PngImage } from "../png";
-import { contrast, hueName, inkBounds, modalColour, near, overflow, overlaps, toRgb, type RGB } from "./measure";
+import { contrast, hueName, inkBounds, modalColour, textColour, near, overflow, overlaps, toRgb, type RGB } from "./measure";
 import { ROOT, builtInTokens, survey } from "./api-surface";
 import { hexColour } from "../../../../../src-ui/model/scene";
 
@@ -46,6 +46,16 @@ describe("measure", () => {
   test("modal colour is the fill, not its antialiased edge", () => {
     const img = fill(fill(image([252, 252, 251]), 10, 10, 60, 20, [42, 120, 214]), 70, 10, 1, 20, [150, 180, 230]);
     expect(near(modalColour(img, [0, 0, W, H], [252, 252, 251]), [42, 120, 214], 4)).toBe(true);
+  });
+  test("text colour is the covered core, not the antialiased edge that outnumbers it", () => {
+    const bg: RGB = [18, 19, 20];
+    // A thin label: 30 core pixels in ink, 80 edge pixels part way to the page.
+    const img = fill(fill(image(bg), 10, 10, 30, 1, [240, 239, 236]), 10, 11, 40, 2, [70, 70, 70]);
+    expect(modalColour(img, [0, 0, W, H], bg)).toEqual([70, 70, 70]);
+    expect(textColour(img, [0, 0, W, H], bg)).toEqual([240, 239, 236]);
+    // Text left in the light theme's ink on a dark page stands out from nothing.
+    const stale = fill(image(bg), 10, 10, 30, 2, [11, 11, 11]);
+    expect(contrast(textColour(stale, [0, 0, W, H], bg, 0.1, 4)!, bg)).toBeLessThan(1.5);
   });
   test("colour parsing covers Iron's resolved forms", () => {
     expect(toRgb("#ae743e")).toEqual([174, 116, 62]);
@@ -87,8 +97,9 @@ describe("shipped behaviour the survey describes", () => {
   const verdict = (id: string) => found.find((f) => f.id === id)?.verdict;
   test("code-model scene colours and @tokens", () => {
     expect(hexColour("#2a78d6")).toBe("#2a78d6ff");
+    // A model's scene names a token; its `_ui` input carries the theme's colours (code_model_worker.ts).
     let tokenAccepted: boolean;
-    try { hexColour("@accent"); tokenAccepted = true; } catch { tokenAccepted = false; }
+    try { tokenAccepted = hexColour("@accent", "#00000000", new Map([["accent", "#2a78d6ff"]])) === "#2a78d6ff"; } catch { tokenAccepted = false; }
     console.log(`scene hexColour('@accent'): ${tokenAccepted ? "accepted" : "throws"}`);
     expect(verdict("code-model-token-colours")).toBe(tokenAccepted ? "ok" : "gap-api");
   });

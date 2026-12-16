@@ -57,6 +57,24 @@ export function modalColour(img: PngImage, box: Box, skip?: RGB, tol = 24): RGB 
   return best ? [Math.round(best.s[0] / best.n), Math.round(best.s[1] / best.n), Math.round(best.s[2] / best.n)] : null;
 }
 
+/**
+ * The colour small text is drawn in: among the pixels unlike `bg`, the middle
+ * of the `share` that stand out most against it. Antialiased edges, which
+ * outnumber a 12 px label's covered pixels and spread over many shades, blend
+ * towards `bg` and never stand out more than the core does.
+ */
+export function textColour(img: PngImage, box: Box, bg: RGB, share = 0.1, tol = 24): RGB | null {
+  const [x0, y0, x1, y1] = clampBox(img, box);
+  const ink: { c: RGB; k: number }[] = [];
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const c = pixel(img, x, y);
+    if (distance(c, bg) > tol) ink.push({ c, k: contrast(c, bg) });
+  }
+  if (ink.length < 3) return null;
+  ink.sort((a, b) => b.k - a.k);
+  return ink[Math.floor((ink.length * share) / 2)].c;
+}
+
 /** Pixel bounds of everything unlike `bg` (by more than `tol`) inside `box` (default: the whole image). */
 export function inkBounds(img: PngImage, bg: RGB, box?: Box, tol = 24): Box | null {
   const [x0, y0, x1, y1] = clampBox(img, box ?? [0, 0, img.w, img.h]);

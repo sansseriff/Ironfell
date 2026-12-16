@@ -23,9 +23,9 @@ fn slider_defaults_follow_tokens_and_custom_colours_round_trip() {
     let apply = |store: &mut Store, ops| store.apply(TransactionInput { label: "slider".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: false, ops }).unwrap();
     apply(&mut store, vec![Op::Create { id, ty: TypeId::lookup("slider").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![Slider::default().wrap(), Transform2d::default().wrap(), Size::default().wrap()] }]);
     let color = "slider.color".parse().unwrap();
-    assert_eq!(store.resolved(id, color), Some(Value::Color(palette::hex("#ae743e"))));
+    assert_eq!(store.resolved(id, color), Some(Value::Color(palette::hex("#2a78d6"))));
     store.set_theme(true);
-    assert_eq!(store.resolved(id, color), Some(Value::Color(palette::hex("#d5a06a"))));
+    assert_eq!(store.resolved(id, color), Some(Value::Color(palette::hex("#3987e5"))));
     let bounds = geom::local_bounds(&store, id).unwrap();
     assert_eq!(bounds.hit_pad, 11.0);
     apply(&mut store, vec![Op::Set { id, path: color, slot: Value::Color(palette::hex("#123456")).into() }]);

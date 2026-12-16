@@ -5071,6 +5071,12 @@ impl StoreCore {
         self.dark
     }
 
+    /// Whether a layout change is still easing to where it lands: a picture
+    /// taken now would show the page between two layouts.
+    pub fn gliding(&self) -> bool {
+        self.reactive.gliding()
+    }
+
     /// Stage 2 recorded-read theme maker (EN-7): recomputes theme token leaves
     /// and light/dark tables only when token keys are touched; pure `set_theme`
     /// toggles publish the cached table in O(|tokens|) without scanning roots.

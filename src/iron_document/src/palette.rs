@@ -34,7 +34,6 @@ pub const BUILT_IN: &[(&str, &str, &str)] = &[
     ("grid", "#e1e0d9", "#2c2c2a"),
     ("axis", "#c3c2b7", "#383835"),
     ("accent", "#2a78d6", "#3987e5"),
-    ("slider-accent", "#ae743e", "#d5a06a"),
     ("slider-track", "#d5d2cc", "#5b5853"),
     ("slider-thumb", "#ffffff", "#ffffff"),
     ("series-1", "#2a78d6", "#3987e5"),

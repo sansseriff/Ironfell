@@ -1,20 +1,23 @@
 <!-- std:clock: seconds since it was placed, advancing while `playing`.
      Headless by default (`show: false`, `BL-18`) so it never adds a stray
      timer pill to a page; wire your own `std:button` to toggle `playing`, or
-     set `show: true` for a built-in Play/Pause button. -->
+     set `show: true` for a built-in Play/Pause button, which `color` fills
+     (a colour or a @token) as it does a std:button. -->
 <definition name="clock">
   <port_spec id="$playing" name="playing" kind="value" dir="in" datatype="bool" show="pin" group="Clock" signal="true"/>
   <port_spec id="$show" name="show" kind="value" dir="in" datatype="bool" show="auto" group="Clock" signal="false"/>
+  <port_spec id="$color" name="color" kind="value" dir="in" datatype="color | auto" show="auto" group="Clock" signal="NaN"/>
   <accumulate id="$t" name="time" initial="0" next="{= $playing ? $t + $t.accumulate.dt : $t}"/>
   <port_spec name="seconds" kind="value" dir="out" signal="{= $t}"/>
   <template id="$T" notation="free" size.w="0" size.h="0" context.name="std:input">
     <!-- Bound to the input, so the press's toggle writes the input. -->
     <let id="$p" name="playing" value="{= $playing}"/>
+    <let id="$tint" name="tinted" value="{= kind($color) == 'color'}"/>
     <group name="widget" when.is="{= $show}">
       <rect name="clock" x="0" y="0" w="{= $T.size.w > 0 ? $T.size.w : 84}" h="{= $T.size.h > 0 ? $T.size.h : 30}" corners.tl="6" corners.tr="6" corners.br="6" corners.bl="6"
-        fill.color="@surface" stroke.color="@axis" stroke.width="1"/>
+        fill.color="{= $tint ? $color : @surface}" stroke.color="{= $tint ? $color : @axis}" stroke.width="1"/>
       <text name="reading" x="0" y="{= ($T.size.h > 0 ? $T.size.h : 30) / 2 - 9}" size.w="{= $T.size.w > 0 ? $T.size.w : 84}" size.h="18" text.sizing="fixed" font.align="center"
-        content="{= $playing ? 'Pause' : 'Play'}" font.size="13" font.weight="500" fill.color="@ink"/>
+        content="{= $playing ? 'Pause' : 'Play'}" font.size="13" font.weight="500" fill.color="{= $tint ? rgb(255, 255, 255) : @ink}"/>
     </group>
     <on name="play or pause" event="click" write.target="$p" write.prop="let.value" write.verb="toggle"/>
   </template>

@@ -91,6 +91,11 @@ pub fn mouse_wheel(app: &mut WorkerApp, delta_x: f32, delta_y: f32, delta_mode: 
 pub fn set_dark_mode(app: &mut WorkerApp, dark: bool) {
     let colour = if dark { crate::bevy_app::CANVAS_DARK } else { crate::bevy_app::CANVAS_LIGHT };
     app.world_mut().insert_resource(ClearColor(colour));
+    // Tokens switch now, not next frame, so a read after this message (a
+    // preview's `settled`) already sees the models the switch made busy.
+    if let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() {
+        store.0.set_theme(dark);
+    }
     if let Some(mut active_info) = app.world_mut().get_resource_mut::<ActivityControl>() {
         active_info.remaining_frames = 10;
     }

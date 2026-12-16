@@ -57,8 +57,28 @@ pub struct Preview {
     pub floating: Option<(NodeId, [f64; 2])>,
 }
 
-/// The container a group's `layout` facet describes, if it lays out.
+/// A placed component's body: when its picture is one stack (the only
+/// thing its template draws is a laid-out group, as a standard slider's
+/// is), that group. Such a picture is a container in its parent's run, so
+/// its insides lay out in the same pass as the page: its width comes down
+/// from the page and its height goes up from what it draws, with no second
+/// layout reading the first.
+fn body_of(doc: DocTree<'_>, u: NodeId) -> Option<NodeId> {
+    if doc.live(u)?.ty.name() != "use" {
+        return None;
+    }
+    let kids = doc.children(u);
+    let mut drawn = kids.iter().copied().filter(|&c| doc.live(c).is_some_and(|n| n.ty.spec().allows(FacetKind::Transform2d) && !matches!(n.ty.name(), "empty" | "point")));
+    let body = drawn.next().filter(|&b| doc.live(b).is_some_and(|n| n.ty.name() == "group") && doc.has(b, FacetKind::Layout))?;
+    drawn.next().is_none().then_some(body)
+}
+
+/// The container a group's `layout` facet describes, if it lays out; for
+/// a component with a body (`body_of`), a column that stretches it.
 fn container(store: &dyn Reads, id: NodeId) -> Option<Container> {
+    if body_of(store.tree(), id).is_some() {
+        return Some(Container { mode: Mode::StackY, gap: [0.0, 0.0], pad: [0.0; 4], align: Align::Stretch, justify: Justify::Start, columns: Vec::new(), rows: Vec::new() });
+    }
     if !store.tree().has(id, FacetKind::Layout) {
         return None;
     }
@@ -139,6 +159,9 @@ struct Entry {
     offset: [f64; 2],
     fill: [bool; 2],
     auto_size: [bool; 2],
+    /// A box measured at this size unless the layout gives it another (an
+    /// auto width: a component or code model that hugs, and stretches).
+    natural: Option<[f64; 2]>,
 }
 
 /// Whether a node takes part in its parent's layout.
@@ -201,6 +224,30 @@ fn kernel_size(store: &dyn Reads, id: NodeId) -> Option<[f64; 2]> {
     crate::query::size_of(&val)
 }
 
+/// Whether `id`'s parent stretches it across its width: a column (or a
+/// grid) whose `align`, or the item's own, is `stretch`.
+fn stretched(store: &dyn Reads, id: NodeId) -> bool {
+    let Some(parent) = store.tree().live(id).and_then(|n| n.parent) else { return false };
+    if !matches!(word(store, parent, "layout.mode").as_str(), "stack_y" | "grid") || !store.tree().has(parent, FacetKind::Layout) {
+        return false;
+    }
+    match word(store, id, "layout_item.align").as_str() {
+        "" | "auto" => word(store, parent, "layout.align") == "stretch",
+        own => own == "stretch",
+    }
+}
+
+/// The box a placed component's template gives it (`size.w`, `size.h`), as
+/// constants: what a picture that was never resized holds.
+fn template_box(store: &dyn Reads, u: NodeId) -> Option<[f64; 2]> {
+    let doc = store.tree();
+    let def = crate::expand::main_definition(doc, u).or_else(|| crate::expand::use_entity(doc, u).and_then(|e| crate::expand::linked_definition(doc, e)))?;
+    let notation = doc.get::<crate::facet::Use>(u).and_then(|x| x.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free").to_owned();
+    let t = crate::definition::template_of(doc, def, &notation)?;
+    let constant = |leaf: &str| if doc.leaf(t, path(leaf)).is_some() { store.constant(t, path(leaf)).and_then(|v| v.as_f64()) } else { None };
+    Some([constant("size.w")?, constant("size.h")?])
+}
+
 /// A fixed-size item's box under its own rotation and scale (translation
 /// left out): its size, and where its top-left sits from its origin.
 fn placed_box(store: &dyn Reads, id: NodeId, local: Rect) -> ([f64; 2], [f64; 2]) {
@@ -250,6 +297,7 @@ impl Builder<'_> {
         let mut measured = false;
         let mut container_spec = None;
         let mut auto_size = [false, false];
+        let mut natural = None;
         match kind {
             Kind::Table => {
                 let width = num(store, id, "table.width", 0.0);
@@ -263,6 +311,21 @@ impl Builder<'_> {
                 container_spec = Some(Container { mode: Mode::Grid, gap: [0.0, 0.0], pad: [0.0; 4], align: Align::Stretch, justify: Justify::Start, columns, rows: Vec::new() });
             }
             Kind::Cell => measured = true,
+            Kind::Container if body_of(store.tree(), id).is_some() => {
+                // A component with a body: its own box (`size.w`, `size.h`),
+                // or where that is 0 what its body needs; a width it was never
+                // resized from is CSS's `auto`, so a stretching stack gives it
+                // its own (`stretched`).
+                let (w, h) = (num(store, id, "size.w", 0.0), num(store, id, "size.h", 0.0));
+                let unresized = template_box(store, id).is_some_and(|[tw, _]| (tw - w).abs() < 1e-9);
+                item.w = if w <= 0.0 || (unresized && stretched(store, id)) { Dim::Auto } else { Dim::Px(w as f32) };
+                item.h = if h <= 0.0 { Dim::Auto } else { Dim::Px(h as f32) };
+                // As CSS keeps an input at its intrinsic width: never narrower than its template's box.
+                if w > 0.0 && item.w == Dim::Auto {
+                    item.min[0] = Some(w as f32);
+                }
+                container_spec = container(store, id);
+            }
             Kind::Container if contained(store, id) && id != self.root => {
                 // A contained box (reactive-engine.md §9.2): a leaf of its
                 // own size here, sized as if empty where it hugs; its
@@ -312,9 +375,13 @@ impl Builder<'_> {
                 }
             },
             Kind::Rect => {
-                let is_use = store.tree().live(id).is_some_and(|n| n.ty.name() == "use");
+                // A placed component, or a code model's scene box (a group):
+                // boxes that size themselves. Size 0 hugs what it draws (or
+                // the size its kernel reports).
+                let ty = store.tree().live(id).map_or("", |n| n.ty.name());
+                let hugs = ty == "use" || ty == "group";
                 let (mut w, mut h) = (num(store, id, "size.w", 100.0), num(store, id, "size.h", 100.0));
-                if is_use && (w <= 0.0 || h <= 0.0) {
+                if hugs && (w <= 0.0 || h <= 0.0) {
                     let nat = kernel_size(store, id).or_else(|| content_bounds(store, id).map(|r| [r.x1.max(0.0), r.y1.max(0.0)])).unwrap_or([0.0, 0.0]);
                     if w <= 0.0 {
                         w = nat[0];
@@ -325,9 +392,22 @@ impl Builder<'_> {
                         auto_size[1] = true;
                     }
                 }
+                // Its width is CSS's `width: auto` when it hugs, or for a
+                // component never resized from its template's box: its own
+                // size unless the layout stretches it, and the layout
+                // publishes what it gives (`$T.size.w` follows). An explicit
+                // width, or a resize, fixes it. Heights stay its own.
+                let upright = num(store, id, "transform2d.rot", 0.0) == 0.0 && num(store, id, "transform2d.sx", 1.0) == 1.0 && num(store, id, "transform2d.sy", 1.0) == 1.0;
+                let unresized = ty == "use" && template_box(store, id).is_some_and(|[tw, _]| (tw - w).abs() < 1e-9);
                 let local = Rect::new(0.0, 0.0, w, h);
                 let (size, at) = placed_box(store, id, local);
                 (item.w, item.h, offset) = (Dim::Px(size[0] as f32), Dim::Px(size[1] as f32), at);
+                if upright && (auto_size[0] || unresized) {
+                    item.w = Dim::Auto;
+                    measured = true;
+                    natural = Some([w, h]);
+                    auto_size[0] = true;
+                }
             }
             Kind::Ellipse => {
                 let (rx, ry) = (num(store, id, "radius.rx", 50.0), num(store, id, "radius.ry", 50.0));
@@ -341,6 +421,11 @@ impl Builder<'_> {
                 (item.w, item.h, offset) = (Dim::Px(size[0] as f32), Dim::Px(size[1] as f32), at);
             }
         }
+        if kind == Kind::Container {
+            let limit = |leaf: &str| Some(num(store, id, leaf, 0.0)).filter(|v| *v > 0.0).map(|v| v as f32);
+            item.min = [limit("layout.min_w").or(item.min[0]), limit("layout.min_h").or(item.min[1])];
+            item.max = [limit("layout.max_w"), limit("layout.max_h")];
+        }
         if fills[0] {
             item.w = Dim::Fill;
         }
@@ -349,9 +434,12 @@ impl Builder<'_> {
         }
         let index = self.tree.nodes.len();
         self.tree.nodes.push(Node { key: id.raw(), item, container: container_spec, children: Vec::new(), measured });
-        self.entries.push(Entry { id, kind, offset, fill: fills, auto_size });
+        self.entries.push(Entry { id, kind, offset, fill: fills, auto_size, natural });
         if kind == Kind::Container && self.tree.nodes[index].container.is_some() {
-            let mut kids: Vec<NodeId> = store.tree().children(id).iter().copied().filter(|&c| is_item(store, c)).collect();
+            let mut kids: Vec<NodeId> = match body_of(store.tree(), id) {
+                Some(body) => vec![body],
+                None => store.tree().children(id).iter().copied().filter(|&c| is_item(store, c)).collect(),
+            };
             if let Some(p) = store.layout_preview().filter(|p| p.container == id) {
                 kids.sort_by_key(|k| p.order.iter().position(|o| o == k).unwrap_or(usize::MAX));
             }
@@ -385,12 +473,16 @@ fn contained(store: &dyn Reads, id: NodeId) -> bool {
 fn kind_of(store: &dyn Reads, id: NodeId) -> Kind {
     match store.tree().live(id).map(|n| n.ty.name()) {
         Some("group") if container(store, id).is_some() => Kind::Container,
+        Some("use") if body_of(store.tree(), id).is_some() => Kind::Container,
         Some("table") => Kind::Table,
         Some("text") => Kind::Text,
         Some("rect") => Kind::Rect,
-        // A placed part with a box (a plot): laid out by its box, and a
-        // fill resizes it, as a rect.
+        // A placed part with a box (a plot), or a code model's scene with
+        // one: laid out by its box, and a fill resizes it, as a rect.
         Some("use" | "embed") if store.tree().has(id, FacetKind::Size) => Kind::Rect,
+        Some("group") if store.tree().has(id, FacetKind::Size) && store.tree().has(id, FacetKind::Repeat) => Kind::Rect,
+        // A slider's track: its box, which a fill (a stretch across) resizes.
+        Some("slider") if store.tree().has(id, FacetKind::Size) => Kind::Rect,
         Some("ellipse") => Kind::Ellipse,
         _ => Kind::Other,
     }
@@ -428,6 +520,7 @@ pub(crate) fn lays_out(doc: DocTree<'_>, n: NodeId) -> bool {
     doc.live(n).is_some_and(|x| match x.ty.name() {
         "group" => doc.has(n, FacetKind::Layout),
         "table" => true,
+        "use" => body_of(doc, n).is_some(),
         _ => false,
     })
 }
@@ -470,16 +563,21 @@ pub(crate) fn lay_out(store: &dyn Reads, root: NodeId) -> (BTreeMap<Leaf, Value>
         let store: &dyn Reads = &fresh;
         let mut b = Builder { store, root, tree: Tree::default(), entries: Vec::new(), tables: BTreeMap::new() };
         b.tree.root = b.add(root, kind);
-        let by_key: BTreeMap<u64, (NodeId, [f64; 2])> = b.entries.iter().map(|e| (e.id.raw(), (e.id, if e.kind == Kind::Cell { text::cell_pad(store, e.id) } else { [0.0, 0.0] }))).collect();
+        let by_key: BTreeMap<u64, (NodeId, [f64; 2], Option<[f64; 2]>)> = b.entries.iter().map(|e| (e.id.raw(), (e.id, if e.kind == Kind::Cell { text::cell_pad(store, e.id) } else { [0.0, 0.0] }, e.natural))).collect();
         let result = b.tree.layout([None, None], &mut |key, ask: Ask| {
-            let (id, [px, py]) = by_key[&key];
+            let (id, [px, py], natural) = by_key[&key];
+            if let Some([nw, nh]) = natural {
+                return [ask.known[0].unwrap_or(nw as f32), ask.known[1].unwrap_or(nh as f32)];
+            }
             let width = ask.known[0].map(f64::from).or(if ask.min_content { Some(0.0) } else { ask.available[0].map(f64::from) }).map(|w| (w - 2.0 * px).max(0.0));
             let natural = text_layout(store, id, None);
             let l = match width {
                 Some(w) if w < natural.width => text_layout(store, id, Some(w)),
                 _ => natural,
             };
-            [ask.known[0].unwrap_or((l.width + 2.0 * px) as f32), ask.known[1].unwrap_or((l.height + 2.0 * py) as f32)]
+            // Asked for its narrowest, it is its longest word, not the zero it wraps at (CSS min-content).
+            let w = if ask.min_content { l.widest } else { l.width };
+            [ask.known[0].unwrap_or((w + 2.0 * px) as f32), ask.known[1].unwrap_or((l.height + 2.0 * py) as f32)]
         });
         for (&t, areas) in &b.tables {
             let tracks = result.tracks.get(&t.raw()).cloned().unwrap_or_default();
@@ -946,7 +1044,8 @@ pub(crate) fn make_root(cx: &crate::MakerCx<'_>, root: NodeId) -> BTreeMap<crate
     }
 
     let mut roots: BTreeSet<NodeId> = BTreeSet::new();
-    for n in doc.nodes_with_in(root, FacetKind::Layout).into_iter().chain(doc.nodes_of_type_in(root, table_ty)) {
+    // A component with a body (`body_of`) lays out too, as the root of its run when no layout holds it.
+    for n in doc.nodes_with_in(root, FacetKind::Layout).into_iter().chain(doc.nodes_of_type_in(root, table_ty)).chain(doc.nodes_of_type_in(root, use_ty)) {
         if lays_out(doc, n) && !doc.live(n).and_then(|x| x.parent).is_some_and(|p| lays_out(doc, p)) {
             roots.insert(n);
         }

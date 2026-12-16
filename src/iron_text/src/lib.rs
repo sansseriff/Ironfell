@@ -181,6 +181,9 @@ pub struct TextLayout {
     /// or widest line, by the sum of line heights.
     pub width: f64,
     pub height: f64,
+    /// Its widest line: at a wrap width narrower than a word, the longest
+    /// word (CSS's min-content width), where `width` is the wrap width.
+    pub widest: f64,
     /// Every outline glyph, positioned, in the text's local space, whatever
     /// its colour (previews and bounds use it).
     pub outline: Arc<BezPath>,
@@ -503,7 +506,7 @@ impl Inner {
             let widest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size as f64 * 0.55;
             let w = width.unwrap_or(widest).max(1.0);
             let h = lines.len() as f64 * size as f64 * 1.2;
-            return TextLayout { width: w, height: h, outline: Arc::new(BezPath::new()), paints: Arc::new(Vec::new()), pending: true, missing, generation, layout: Layout::new(), text: text.to_owned(), text_len: text.len() };
+            return TextLayout { width: w, height: h, widest: widest.max(1.0), outline: Arc::new(BezPath::new()), paints: Arc::new(Vec::new()), pending: true, missing, generation, layout: Layout::new(), text: text.to_owned(), text_len: text.len() };
         }
         // Each family falls back to the default face, then to the emoji
         // chunks (unloaded ones are simply absent).
@@ -647,6 +650,7 @@ impl Inner {
         let content_w = (layout.full_width() as f64).max(reach);
         TextLayout {
             width: width.unwrap_or(content_w).max(1.0),
+            widest: content_w.max(1.0),
             height: (layout.height() as f64).max(size as f64 * 1.2),
             outline: Arc::new(all),
             paints: Arc::new(paints),

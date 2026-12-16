@@ -653,7 +653,7 @@ pub fn instance_runs(store: &Store, id: NodeId) -> Option<Vec<InstanceRun>> {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (a.definition, &a.notation, i).hash(&mut h);
             for p in &parts {
-                for (k, v) in &p.key {
+                for (k, v) in p.key.iter().chain(&p.tokens) {
                     (k, format!("{v:?}")).hash(&mut h);
                 }
             }

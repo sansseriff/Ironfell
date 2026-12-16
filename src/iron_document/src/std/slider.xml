@@ -1,6 +1,9 @@
 <!-- std:slider: a level between min and max, out as a quantity (`unit`
-     1: a plain number). A label above and the value to the right when
-     given; the track fills the box. -->
+     1: a plain number). Its box holds all it draws: a header (the label,
+     wrapping, and the value when `readout`) over a track that spans the
+     box. Its width is the layout's unless given (CSS `width: auto`), its
+     height what it shows. `color` is the level, `track` and `thumb` the
+     rest: each a colour or a @token, the theme's by default. -->
 <definition name="slider">
   <port_spec id="$level" name="level" kind="value" dir="in" signal="10"/>
   <port_spec id="$min" name="min" kind="value" dir="in" signal="0"/>
@@ -12,10 +15,18 @@
   <port_spec id="$suffix" name="suffix" kind="value" dir="in" datatype="text" show="settings" group="Look" signal=""/>
   <port_spec id="$digits" name="digits" kind="value" dir="in" datatype="number" show="settings" group="Look" signal="2"/>
   <port_spec id="$color" name="color" kind="value" dir="in" datatype="color | auto" show="auto" group="Look" signal="NaN"/>
+  <port_spec id="$track" name="track" kind="value" dir="in" datatype="color | auto" show="settings" group="Look" signal="NaN"/>
+  <port_spec id="$thumb" name="thumb" kind="value" dir="in" datatype="color | auto" show="settings" group="Look" signal="NaN"/>
   <port_spec name="value" kind="value" dir="out" signal="{= $level * $unit}"/>
-  <template id="$T" notation="free" size.w="200" size.h="24" context.name="std:input">
-    <slider name="slider" x="0" y="0" size.w="{= $T.size.w}" size.h="{= $T.size.h}" min="{= $min}" max="{= $max}" step="{= $step}" value="{= $level}" slider.color="{= isnan($color) ? @slider-accent : $color}"/>
-    <text name="label" x="0" y="-18" content="{= $label}" font.size="13" fill.color="@ink-2"/>
-    <text name="value" x="{= $T.size.w + 12}" y="{= $T.size.h / 2 - 9}" content="{= $readout ? fmt($level, '', $digits) + $suffix : ''}" font.size="13" font.tabular="true" fill.color="@ink-2"/>
+  <template id="$T" notation="free" size.w="200" size.h="0" context.name="std:input">
+    <group name="body" x="0" y="0" layout.mode="stack_y" layout.gap="4" layout.align="stretch" size.w="0" size.h="0">
+      <group name="header" x="0" y="0" layout.mode="stack_x" layout.gap="8" layout.align="start" layout_item.absolute="{= $label == '' &amp;&amp; !$readout}">
+        <text name="label" content="{= $label}" font.size="13" fill.color="@ink-2" layout_item.w="fill"/>
+        <text name="value" content="{= $readout ? fmt($level, '', $digits) + $suffix : ''}" font.size="13" font.tabular="true" fill.color="@ink-2"/>
+      </group>
+      <slider name="slider" size.w="200" size.h="24" layout_item.w="fill" min="{= $min}" max="{= $max}" step="{= $step}" value="{= $level}"
+        slider.color="{= kind($color) == 'color' ? $color : @accent}" slider.track_color="{= kind($track) == 'color' ? $track : @slider-track}"
+        slider.thumb_color="{= kind($thumb) == 'color' ? $thumb : @slider-thumb}"/>
+    </group>
   </template>
 </definition>

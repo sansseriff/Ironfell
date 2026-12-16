@@ -109,6 +109,9 @@ pub struct Item {
     /// Keep its size: a stack does not shrink it below it (a contained box,
     /// whose interior is laid out at that size).
     pub keep: bool,
+    /// CSS min and max sizes (width, height), px.
+    pub min: [Option<f32>; 2],
+    pub max: [Option<f32>; 2],
 }
 
 /// One node of the tree to lay out.
@@ -195,6 +198,9 @@ fn style(n: &Node, c: Option<&Container>) -> Style {
         Dim::Auto | Dim::Fill => Dimension::auto(),
     };
     let mut s = Style { size: Size { width: dim(n.item.w), height: dim(n.item.h) }, ..Style::default() };
+    let limit = |v: Option<f32>| v.map_or(LengthPercentageAuto::auto(), LengthPercentageAuto::length);
+    s.min_size = Size { width: limit(n.item.min[0]), height: limit(n.item.min[1]) };
+    s.max_size = Size { width: limit(n.item.max[0]), height: limit(n.item.max[1]) };
     // A `Fill` dimension stretches across; along a stack it grows (below,
     // where the container's axis is known).
     s.align_self = n.item.align_self.map(align_items);

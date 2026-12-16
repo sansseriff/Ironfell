@@ -26,20 +26,21 @@ pub struct Entry {
     pub example: &'static str,
 }
 
-/// Examples place into `col`, a stack (`tx.stack(page, { x: 40, y: 40 })`):
-/// a layout places parts, not hand-picked coordinates (BL-9). A callout and
+/// Examples place into `col`, a stack (`tx.stack(page, { x: 40, y: 40, width: 360 })`):
+/// a layout places parts, not hand-picked coordinates (BL-9), and colours
+/// are theme tokens (`'@accent'`), so they read in light and dark. A callout and
 /// a band mark a spot, so they are placed at it.
 pub const ENTRIES: &[Entry] = &[
     Entry { key: "slider", name: "Slider", about: "a level the person drags between min and max; out: value (level × unit)",
-        example: "const gap = tx.place('std:slider', col, { width: 200, inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, readout: true, suffix: ' px' } });\n// a code model reads it: inputs: { gap: gap.out('value') }" },
+        example: "const gap = tx.place('std:slider', col, { inputs: { label: 'gap', level: 30, min: 10, max: 60, unit: 1, readout: true, suffix: ' px', color: '@accent' } });\n// fills its column (no width: CSS width auto); a code model reads it: inputs: { gap: gap.out('value') }" },
     Entry { key: "button", name: "Button", about: "a press that sets, toggles or steps one value (target's prop), and/or calls a code model's action; one undo step",
-        example: "const row = tx.stack(col, { flexDirection: 'row', gap: 10 });\ntx.place('std:button', row, { inputs: { label: 'Reset drags', target: overrides, to: '{}' } });\ntx.place('std:button', row, { inputs: { label: 'Next', target: n, verb: 'step', by: 1 } });\ntx.place('std:button', row, { inputs: { label: 'Quench', model: sim, action: 'quench' } });" },
+        example: "const row = tx.stack(col, { flexDirection: 'row', gap: 10 });\ntx.place('std:button', row, { inputs: { label: 'Reset drags', target: overrides, to: '{}' } });   // hugs its label\ntx.place('std:button', row, { inputs: { label: 'Next', target: n, verb: 'step', by: 1 } });\ntx.place('std:button', row, { inputs: { label: 'Quench', model: sim, action: 'quench', color: '@accent' } });   // the primary action, filled" },
     Entry { key: "clock", name: "Clock", about: "seconds since placed, advancing while playing (headless by default; show: true for a Play/Pause button); out: seconds",
         example: "const clock = tx.place('std:clock', page, { inputs: { playing: true } });\n// animate a code model: inputs: { t: clock.out('seconds') }" },
     Entry { key: "field", name: "Field", about: "a value the person types: a click types into it, Enter commits (one undo step) through what value is bound to",
-        example: "const n = tx.createParam(page, 'n', 12);\ntx.place('std:field', col, { width: 180, inputs: { label: 'thickness', value: n.out() } });" },
+        example: "const n = tx.createParam(page, 'n', 12);\ntx.place('std:field', col, { inputs: { label: 'thickness', value: n.out() } });" },
     Entry { key: "readout", name: "Readout", about: "a value as text, labelled, at fontSize (default 14; 28 for a headline), with a reference value to read it against",
-        example: "tx.place('std:readout', col, { inputs: { label: 'Spread', value: model.out('spread'), fontSize: 28, color: '#e8590c', reference: 20, reference_label: 'limit' } });" },
+        example: "tx.place('std:readout', col, { inputs: { label: 'Spread', value: model.out('spread'), fontSize: 28, color: '@series-1', reference: 20, reference_label: 'limit' } });" },
     Entry { key: "laser", name: "Laser", about: "an optical source with power and wavelength; out: optical power",
         example: "tx.place('std:laser', col);" },
     Entry { key: "fiber", name: "Fiber", about: "an optical fiber that delays and attenuates what goes in",
@@ -49,23 +50,23 @@ pub const ENTRIES: &[Entry] = &[
     Entry { key: "meter", name: "Dial meter", about: "a dial reading a value in", example: "tx.place('std:meter', col, { inputs: { value: model.out('power') } });" },
     Entry { key: "energy", name: "Energy meter", about: "optical energy received since it started", example: "tx.place('std:energy', col);" },
     Entry { key: "plot", name: "Plot", about: "axes, pan and zoom over data columns; place open Recharts-style children (std:plot_area, std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid) inside it, or pass xs/ys directly",
-        example: "const plot = tx.place('std:plot', col, { width: 520, height: 320, inputs: { data: model.out(), xKey: 'f', x_scale: 'log', title: 'Bode Magnitude', y_label: 'dB' } });\ntx.place('std:plot_area', plot, { inputs: { low: 'magA', high: 'magB', fill: '#1c7ed6', opacity: 0.2 } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '#1c7ed6' } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magB', stroke: '#e8590c', strokeDasharray: '6 3' } });\ntx.place('std:plot_axis', plot, { inputs: { axis: 'y', at: -3, label: '-3 dB' } });\ntx.place('std:plot_legend', plot, { inputs: { entries: [{ label: 'Cascade A', color: '#1c7ed6' }, { label: 'Cascade B', color: '#e8590c', style: 'dashed' }] } });" },
+        example: "const plot = tx.place('std:plot', col, { width: 520, height: 320, inputs: { data: model.out(), xKey: 'f', x_scale: 'log', title: 'Bode Magnitude', y_label: 'dB' } });\ntx.place('std:plot_area', plot, { inputs: { low: 'magA', high: 'magB', fill: '@series-1', opacity: 0.2 } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '@series-1' } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magB', stroke: '@series-2', strokeDasharray: '6 3' } });\ntx.place('std:plot_axis', plot, { inputs: { axis: 'y', at: -3, label: '-3 dB' } });\ntx.place('std:plot_legend', plot, { inputs: { entries: [{ label: 'Cascade A', color: '@series-1' }, { label: 'Cascade B', color: '@series-2', style: 'dashed' }] } });" },
     Entry { key: "plot_line", name: "Plot Line", about: "line series child inside std:plot naming a y column (`dataKey`) of the plot's data",
-        example: "tx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '#1c7ed6', strokeWidth: 2 } });" },
+        example: "tx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '@series-1', strokeWidth: 2 } });" },
     Entry { key: "plot_area", name: "Plot Area", about: "fill-between range band child inside std:plot (`low` to `high` columns, or baseline 0)",
-        example: "tx.place('std:plot_area', plot, { inputs: { low: 'magA', high: 'magB', fill: '#1c7ed6', opacity: 0.2 } });" },
+        example: "tx.place('std:plot_area', plot, { inputs: { low: 'magA', high: 'magB', fill: '@series-1', opacity: 0.2 } });" },
     Entry { key: "plot_grid", name: "Plot Grid", about: "customisable gridlines child inside std:plot",
         example: "tx.place('std:plot_grid', plot, { inputs: { strokeDasharray: '3 3' } });" },
     Entry { key: "plot_axis", name: "Plot Axis", about: "labelled reference axis/line child in data coordinates inside std:plot",
         example: "tx.place('std:plot_axis', plot, { inputs: { axis: 'y', at: -3, label: '-3 dB' } });" },
     Entry { key: "plot_legend", name: "Plot Legend", about: "in-plot corner legend child inside std:plot",
-        example: "tx.place('std:plot_legend', plot, { inputs: { entries: [{ label: 'A', color: '#1c7ed6' }], position: 'top-right' } });" },
+        example: "tx.place('std:plot_legend', plot, { inputs: { entries: [{ label: 'A', color: '@series-1' }], position: 'top-right' } });" },
     Entry { key: "dimension", name: "Dimension", about: "a dimension line, ticked at both ends, with its value or label: horizontal along width, vertical along height",
         example: "tx.place('std:dimension', col, { width: 240, inputs: { value: model.out('gap'), label: '' } });\n// vertical: { width: 24, height: 120, inputs: { value: ..., orientation: 'vertical' } }" },
     Entry { key: "callout", name: "Callout", about: "a note joined by a leader to the point it is placed at, dx, dy away",
         example: "tx.place('std:callout', page, { x: 320, y: 180, inputs: { text: 'focus', dx: 60, dy: -40 } });" },
     Entry { key: "legend", name: "Legend", about: "a key, one row per entry: a swatch (line, dashed, dot or area) in its colour and a label",
-        example: "tx.place('std:legend', col, { inputs: { entries: [{ label: 'measured', color: '#1c7ed6' }, { label: 'model', color: '#868e96', style: 'dashed' }] } });" },
+        example: "tx.place('std:legend', col, { inputs: { entries: [{ label: 'measured', color: '@series-1' }, { label: 'model', color: '@muted', style: 'dashed' }] } });" },
 ];
 
 /// The name of the session composition the Library tab shows.
@@ -374,8 +375,8 @@ pub fn library_colours(light: bool) -> ([f32; 4], [f32; 4], [f32; 4]) {
 /// The previews are baked in the light theme's colours; in the dark one each
 /// colour here (light, dark) becomes its partner, and back. They are the
 /// colours the baked previews hold: the Laser's body and the theme
-/// tokens as baked (palette.rs `BUILT_IN`: surface, grid, ink, ink-2, axis). Accents (the
-/// beam, the dial's level, fiber, series) and `muted` read on both and stay. Every
+/// tokens as baked (palette.rs `BUILT_IN`: surface, grid, ink, ink-2, axis). The accent swaps
+/// too; other accents (the beam, fiber, series) and `muted` read on both and stay. Every
 /// value is distinct, so the mapping runs either way.
 const PREVIEW_DARK: &[(u32, u32)] = &[
     (0x2e3342, 0x8a93a8), // laser body
@@ -384,7 +385,7 @@ const PREVIEW_DARK: &[(u32, u32)] = &[
     (0x0b0b0b, 0xf0efec), // @ink
     (0x52514e, 0xb4b3a8), // @ink-2 (its own dark value is @axis's light one)
     (0xc3c2b7, 0x383835), // @axis
-    (0xae743e, 0xd5a06a), // @slider-accent
+    (0x2a78d6, 0x3987e5), // @accent (and @series-1)
     (0xd5d2cc, 0x5b5853), // @slider-track
 ];
 

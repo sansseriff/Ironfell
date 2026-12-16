@@ -1,8 +1,9 @@
 <!-- std:legend (bitter-lesson BL-9): a key, one row per entry, its swatch
-     drawn as the series is (line, dashed, dot or area), in its colour. -->
+     drawn as the series is (line, dashed, dot or area), in its colour (a
+     colour or a @token). It sizes to its entries in a layout. -->
 <definition name="legend">
   <port_spec id="$entries" name="entries" kind="value" dir="in" datatype="list(record(label: text, color: color, style: choice(line|dashed|dot|area) = 'line'))" show="pin" group="Legend" signal="[]"/>
-  <template notation="free">
+  <template notation="free" size.w="0" size.h="0">
     <group id="$r" name="entries" repeat.each="{= $entries}">
       <let id="$e" name="entry" value="{= kind($r.repeat.item) == 'record' ? $r.repeat.item : record(label: '', color: @ink, style: 'line')}"/>
       <let id="$st" name="style" value="{= get($e, 'style', 'line')}"/>

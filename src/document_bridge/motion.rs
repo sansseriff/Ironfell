@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// with the views. The whole composition counts until views report their
 /// visible rectangles (phase 4, step 3). A loaded document is a new store:
 /// its observers are registered again.
-pub fn observe(mut store: ResMut<DocumentStore>, views: Res<super::PanelViews>, embeds: Res<super::EmbedViews>, mut held: Local<BTreeMap<String, (iron_document::ObserverId, iron_document::Interest)>>) {
+pub fn observe(mut store: ResMut<DocumentStore>, views: Res<super::PanelViews>, embeds: Res<super::EmbedViews>, captures: Query<&super::capture::CaptureView>, mut held: Local<BTreeMap<String, (iron_document::ObserverId, iron_document::Interest)>>) {
     if store.0.observing_all() {
         store.0.set_observe_all(false);
         held.clear();
@@ -31,6 +31,12 @@ pub fn observe(mut store: ResMut<DocumentStore>, views: Res<super::PanelViews>, 
         }
         for e in embeds.0.iter().filter(|e| e.open) {
             want.insert(e.key.clone(), iron_document::Interest::Region { composition: e.source, rect: everything, zoom: 1.0 });
+        }
+        // A picture being taken shows its page as a panel would: a page on
+        // no panel wakes for it, so what changed while it rested (a theme
+        // switch recolouring its tokens) reaches the drawing it reads.
+        for c in &captures {
+            want.insert(format!("capture/{}", c.ticket), iron_document::Interest::Region { composition: c.source, rect: everything, zoom: 1.0 });
         }
     }
     if want.len() == held.len() && want.iter().all(|(k, i)| held.get(k).is_some_and(|(_, h)| h == i)) {

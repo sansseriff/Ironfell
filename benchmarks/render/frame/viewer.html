@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Iron · mixed animation profile</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,light-dark(#202834,#e6ebf2));font:13px/1.42 var(--font-sans,system-ui);color-scheme:light dark;--line:var(--border,light-dark(#d9dfe6,#394352));--output:#17786e;--skip:#a63654;--test:#995410;--other:#556781;--self:#727782}
+main{max-width:1230px;margin:auto}button,input,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);padding:5px 9px;border-radius:6px}button,select{cursor:pointer}button:hover,button:focus-visible,select:focus{outline:2px solid var(--ring,#598aba);outline-offset:1px}
+small,.soft{font-size:12px;opacity:.82}strong{font-weight:650}b,td,.num{font-variant-numeric:tabular-nums}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px 0 12px;border-bottom:1px solid var(--line)}
+.metrics b{display:block;font-size:clamp(18px,3vw,24px);letter-spacing:-.04em}.line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0}
+.line input{flex:1;min-width:95px;width:125px}.line select{max-width:100%}
+#graph{position:relative;overflow:auto;max-height:415px;margin:8px 0}
+.bar{position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:3px;color:white;font:500 11px/21px var(--font-sans,system-ui);padding:0 5px;text-align:left;height:21px;min-width:0}
+.bar:hover,.bar:focus-visible{outline:2px solid currentColor;outline-offset:-3px;z-index:2;filter:brightness(1.16)}
+i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
+#readout{border-left:4px solid var(--test);padding:3px 10px;overflow-wrap:anywhere;min-height:76px}
+#readout b{font-size:14px}#readout div{margin:2px 0}.legend{gap:6px 13px;font-size:12px}
+#rows{max-height:232px;overflow:auto}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 76px 68px;align-items:center;border:0;border-bottom:1px solid var(--line);text-align:right;width:100%;border-radius:0;font-size:12px;padding:5px}
+.row span:first-child{text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.row:hover{outline-offset:-2px}
+.guide button{border-radius:10px;font-size:12px}.guide{margin-top:6px}
+#crumb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:80px}
+.pass{display:grid;grid-template-columns:minmax(95px,34%) 1fr 60px;gap:6px;align-items:center;margin-bottom:4px;font-size:12px}
+.pass span{overflow-wrap:anywhere}.pass div{background:var(--output);height:13px;border-radius:2px}
+[hidden]{display:none!important}details{margin:10px 0;font-size:12px}summary{cursor:pointer}table{width:100%;text-align:right;border-collapse:collapse}td,th{padding:4px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
+@media(max-width:490px){.metrics small{font-size:11px}.row{grid-template-columns:minmax(0,1fr) 60px 56px}.bar{font-size:10px}.line{gap:5px}}
+</style></head><body><main>
+<strong>Iron · mixed 2D and 3D playback</strong> <span class="soft"> / M5 · Chrome 158 · WebGPU · 1×</span>
+<div class="metrics" id="metrics"></div>
+<div class="line"><select id="view" aria-label="Profile view"></select><input type="search" placeholder="Find a system or function" id="search"><button id="reset">Reset</button></div>
+<div id="desc" class="soft"></div>
+<div class="line legend" id="legend"></div>
+<div class="line guide" id="guide"></div>
+<div id="nav" class="line"><button id="back">↑ Parent</button><span id="crumb"></span><small>Click a bar to zoom</small></div>
+<div id="graph"></div>
+<div id="readout" aria-live="polite"></div>
+<div id="head" class="row"></div>
+<div id="rows"></div>
+<details><summary>Timing windows and interpretation</summary><div id="windows"></div>
+<p>Mixed and fixed use the original optimized build. Only the 2D marker stops in fixed. Off uses the diagnostic build with timers off. Profile times the executor. Omit skips timeline sync, selection-overlay drawing and tilemap index updates. Audit compares emitted inputs separately. The active viewer is 960 × 714 CSS pixels. No editing, cursor motion or selection.</p>
+<p>Worker values are wall time and can include waits. Chrome CPU sums process counters across cores. GPU intervals overlap. Never add these three measures. Results describe this fixture and machine. Useful output still has optimization potential.</p></details>
+</main>
+<script>(()=>{
+const data=/*CAPTURE*/null;
+const $=id=>document.getElementById(id),el=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e};
+const fmt=x=>x.toFixed(2),sum=a=>a.reduce((a,b)=>a+b,0),median=a=>{a.sort((a,b)=>a-b);return (a[Math.floor(a.length/2)]+a[Math.ceil(a.length/2)-1])/2};
+const mixed=data.windows.filter(w=>w.label==='mixed'),metric=(label,n)=>{const e=el('div','');e.append(el('small',label),el('b',n));$('metrics').append(e)};
+const worker=w=>w.phases.frame.total/w.frames,cpu=w=>sum(Object.values(w.times))/w.frames;
+metric('Stock worker elapsed',fmt(median(mixed.map(worker)))+' ms');metric('Stock Chrome CPU',fmt(median(mixed.map(cpu)))+' ms');metric('GPU pass span',fmt(data.gpu[0].span)+' ms');
+const names={'Frame':'Bevy + Iron systems','Owners':'Worker by system owner','CPU':'Chrome CPU by process','Engine worker':'Worker samples · JS + Wasm','Code model':'Model worker samples','Page':'Page samples','Thread tasks':'Chrome tasks · partial','GPU':'GPU · mixed','Fixed':'GPU · marker held still'};
+for(const [key,label] of Object.entries(names))$('view').add(new Option(label,key));
+// Weight process deltas by the actual number of frames so child bars add up.
+const frames=sum(mixed.map(w=>w.frames));
+data.trees.CPU=Object.keys(mixed[0].times).map(k=>[0,k+' process',sum(mixed.map(w=>w.times[k]||0))/frames,0]);
+const colors={output:'Visible work',skip:'Skipped in test',test:'Review for reuse',other:'Other / unresolved',self:'Unattributed'};
+function dot(k){const d=el('i','');d.style.background='var(--'+k+')';return d}
+for(const [k,v]of Object.entries(colors)){const e=el('span','');e.append(dot(k),v);$('legend').append(e)}
+const notes=[
+ [/^Bevy systems$|^bevy_pbr$/,'other','Includes rendering and preparation required by the current Bevy implementation. This is not a measure of avoidable overhead.'],
+ [/^Iron systems$/,'other','Includes all work inside Iron systems, including calls into Vello and other libraries.'],
+ [/^GPU process$/,'other','CPU used by Chrome’s GPU service, including driver and compositing work. GPU execution is measured separately.'],
+ [/^renderer process$/,'other','Includes the page and its workers. The instrumented worker measures elapsed time, so subtracting it here would be misleading.'],
+ [/^Schedule Core3d$/,'output','Bevy records 3D passes here. Extraction, preparation, lighting and GPU execution are outside this bar.'],
+ [/^Update render world$/,'other','Includes Iron’s vector preparation, Bevy’s 3D preparation, graph execution and submission. The full bar cannot be attributed to engine overhead.'],
+ [/^Timeline sync$|Timeline returned unchanged/,'skip','The two sites together took 0.112 ms per entry. Both returned unchanged on every measured frame. Tested with sync bypassed during playback. Lane or theme edits can invalidate the result.'],
+ [/draw_select_overlay|update_tilemap_chunk_indices/,'skip','Bypassed with timeline sync. Two pinned viewer poses matched. This test has no active selection or tilemap. Editor state and other views were not compared.'],
+ [/prepare_scene|Build view strips|Encode display list|Fill shapes|Stroke shapes|vello_common/,'test','Only the marker rectangle changed encoding inputs in the audit. Seventy-eight other commands repeated. The camera pixels still change. Reusing static coverage is a candidate, not a measured saving.'],
+ [/render_document_layer/,'test','The original display-list phase got cheaper when only the marker stopped. Check which branches can stay recorded. The moving marker still needs a new placement.'],
+ [/Check after tools|No request or publication/,'test','No request or publication in the measured pre-collection checks. Same-frame tool edits still need this path. No proof the scan has no side effects.'],
+ [/gizmo|tilemap|FixedMain|FixedFirst|FixedLast|FixedPost/,'test','No gameplay or gizmo interaction here. Check maintenance and message dependencies before gating these systems.'],
+ [/upscaling/,'test','A full-resolution output transfer can still be required at 1×. Check format, blending and target lifetimes before merging.'],
+ [/advance$|Advance reactive graph|Send model requests|Publish after collection|Apply model answer|main_transparent_pass_3d|Composite camera texture|render_textured_scenes|Vello encode GPU passes|submit_pending_command_buffers|view texture convert/,'output','This path supplies current motion or delivers the updated image. The output is required. The implementation and its measured cost can change.'],
+ [/main_opaque_pass_3d/,'test','The opaque cutaway is stationary. A depth-correct result is needed behind moving pulses. Retaining colour and depth would require a separate validity test.'],
+ [/Check conditions/,'other','Timed around condition evaluation and dispatch bookkeeping. System body time and unmarked schedule work are separate.'],
+ [/Apply deferred/,'other','Applies buffered commands. The timer includes actual mutations as well as the scan.'],
+ [/^Unattributed/,'self','Parent elapsed time outside child spans. Includes wrapper work, clock and bookkeeping costs. Do not ascribe this entire interval to Bevy.'],
+ [/^\(program\)/,'other','Chrome did not expose a usable stack here. These samples cannot be assigned to app functions.']
+];
+const classify=s=>notes.find(([r])=>r.test(s))||[null,'other','No isolated removal control for this scope. Inclusive cost includes all children.'];
+const short=s=>s.replace(/^Schedule /,'').replace(/^System · /,'').replace(/^(?:\w+::)+([a-zA-Z_][\w]*)(<.*)?$/,'$1$2').replace(/_+/g,' ');
+let all,focus,mode,total,unit,desc,top,selected;
+function identify(n){return n.parent&&n.parent.id>0?short(n.parent.name)+' › '+short(n.name):short(n.name)}
+function detail(n){
+ const d=$('readout'),[_,k,reason]=classify(n.name);
+ d.style.borderColor='var(--'+k+')';d.replaceChildren(el('b',n.name));
+ const f=mode==='Frame'&&n!==top&&!n.name.startsWith('Unattributed')?' · '+(n.count/data.frames).toFixed(2)+' calls per entry':'';
+ d.append(el('div',unit(n.v)+' inclusive · '+(100*n.v/total).toFixed(1)+'% of root · '+unit(n.self)+' self'+f),el('small',reason));
+}
+function choose(n){focus=n;selected=n;$('search').value='';render()}
+function button(label,fn){const b=el('button',label);b.onclick=fn;return b}
+function load(){
+ mode=$('view').value;$('search').value='';const gpu=['GPU','Fixed'].includes(mode);
+ for(const id of ['legend','guide','nav','head','rows','search'])$(id).hidden=gpu;
+ $('guide').replaceChildren();
+ if(gpu){passes();return}
+ const rows=data.trees[mode],time=mode==='Frame',thread=mode==='Thread tasks';
+ unit=x=>time||mode==='Owners'||mode==='CPU'?(x<.1?(1000*x).toFixed(1)+' µs':fmt(x)+' ms'):thread?fmt(x/1000)+' ms':x+' samples';
+ $('desc').textContent=mode==='Owners'?'Exclusive slices grouped by enclosing system crate. Iron systems include Vello. Bevy systems include useful rendering. Schedule gaps stay separate.':mode==='CPU'?'Total process CPU divided by '+frames+' mixed frames. The header shows the median of four window means. Includes all threads, across cores.':time?'Instrumented mean per worker entry · '+data.frames+' entries. Wider bars take longer. Children divide their parent’s time.':thread?'Captured outer RunTask thread CPU over a separate 4.2 s trace. Partial coverage, with profiling overhead. No normalization to the stock windows.':'Non-idle V8 samples in a separate 4.2 s trace of the original build. Width is sample count, not elapsed time. Includes unresolved samples.';
+ top={id:0,name:names[mode],v:0,self:0,count:0,children:[]};all=[top];
+ for(const [p,name,v,count] of rows){
+  const parent=all[p],n={id:all.length,name,v,count,self:v,parent,children:[]};all.push(n);parent.children.push(n);
+  if(p)parent.self-=v;else top.v+=v;
+ }
+ total=top.v;
+ for(const n of all.slice(1)){
+  n.self=Math.max(0,n.self);
+  if(time&&n.name.startsWith('Schedule ')&&n.self>.0001){
+    const r={name:'Unattributed · '+n.name,id:all.length,v:n.self,self:n.self,count:n.count,parent:n,children:[]};n.children.push(r);all.push(r);n.self=0
+  }
+ }
+ for(const n of all)n.children.sort((a,b)=>b.v-a.v);
+ focus=top;selected=time?all.find(n=>n.name.endsWith('::prepare_scene')):top.children[0];
+ if(time)for(const [text,pat]of [['2D encoding','::prepare_scene'],['Graph','::ask_queries'],['Timeline','Timeline sync'],['3D','Schedule Core3d'],['Selection','draw_select_overlay']]){
+   const n=all.find(n=>n.name.endsWith(pat));if(n)$('guide').append(button(text,()=>{if(text==='Timeline'){focus=top;selected=n;$('search').value=pat;render()}else choose(n)}))
+ }
+ render()
+}
+function render(){
+ if(['GPU','Fixed'].includes(mode)){passes();return}
+ const g=$('graph'),q=$('search').value.trim().toLowerCase();
+ g.replaceChildren();g.style.maxHeight='';g.scrollTop=0;
+ $('back').disabled=!focus.parent;
+ const path=[];for(let n=focus;n;n=n.parent)path.unshift(short(n.name));
+ $('crumb').textContent=path.slice(-3).join(' › ')+' · '+unit(focus.v);$('crumb').title=path.join(' › ');
+ const width=g.clientWidth;let depth=0;const list=[];
+ function walk(n,x,level){
+   if(n!==top)list.push(n);
+   const w=width*n.v/(focus.v||1);
+   if(w>=1.5){
+     const b=button(w>31?short(n.name)+(w>160?'  '+unit(n.v):''):'',()=>choose(n));
+     b.title=n.name+' · '+unit(n.v);b.className='bar';b.setAttribute('aria-label',b.title);
+     b.style.cssText='left:'+x+'px;top:'+level*23+'px;width:'+Math.max(1,w-1)+'px;background:var(--'+classify(n.name)[1]+');padding:0 '+(w>31?4:0)+'px;';
+     if(q&&!n.name.toLowerCase().includes(q))b.style.opacity=.28;
+     b.onmouseenter=b.onfocus=()=>detail(n);g.append(b);depth=Math.max(level,depth)
+   }
+   let next=x;
+   for(const child of n.children){walk(child,next,level+1);next+=width*child.v/(focus.v||1)}
+ }
+ if(focus===top&&top.children.length===1)walk(top.children[0],0,0);else walk(focus,0,0);
+ g.style.height=Math.min(415,23*(depth+1))+'px';g.onmouseleave=()=>detail(selected);
+ detail(selected);
+ const matches=list.filter(n=>!q||n.name.toLowerCase().includes(q)).sort((a,b)=>b.self-a.self);
+ $('head').replaceChildren(el('span','Ranked by self · '+matches.length),el('span','Inclusive'),el('span','Self'));
+ const box=$('rows');box.replaceChildren();box.scrollTop=0;
+ let pos=0;
+ function more(){
+   for(const n of matches.slice(pos,pos+100)){
+     const b=button('',()=>choose(n));b.className='row';b.title=n.name;
+     const title=el('span',identify(n));title.prepend(dot(classify(n.name)[1]));
+     b.append(title,el('span',unit(n.v)),el('span',unit(n.self)));
+     b.onmouseenter=b.onfocus=()=>detail(n);box.append(b);
+   }
+   pos+=100;if(pos<matches.length){const m=button('More rows',()=>{m.remove();more()});box.append(m)}
+ }
+ more();box.onmouseleave=()=>detail(selected)
+}
+function passes(){
+ const s=data.gpu[mode==='GPU'?0:1],g=$('graph');
+ $('desc').textContent=s.n+' traced submissions · '+s.rows.length+' passes · '+s.writes+' buffer writes · '+s.bytes.toLocaleString('en')+' bytes per submission (medians).';
+ g.style.height='auto';g.scrollTop=0;g.style.maxHeight='none';g.replaceChildren();g.onmouseleave=null;
+ const scale=Math.max(...data.gpu.flatMap(s=>s.rows.map(r=>r[3])));
+ for(const [name,count,a,b] of s.rows){
+   const row=el('div','');row.className='pass';
+   const track=el('span',''),bar=el('div','');
+   bar.style.marginLeft=a/scale*100+'%';bar.style.width=b===null?'0':Math.max(.3,(b-a)/scale*100)+'%';
+   bar.style.background='var(--'+classify(name)[1]+')';track.append(bar);
+   const title=el('span',name+' ×'+count);row.append(title,track,el('span',b===null?'n/a':fmt(b-a)+' ms'));
+   row.title=b===null?'No timestamp':fmt(a)+'–'+fmt(b)+' ms · '+count+' draws or dispatches';
+   g.append(row)
+ }
+ $('readout').replaceChildren(el('b',fmt(s.span)+' ms median first-to-last span'),el('div','Median timestamp endpoints overlap. Do not add the durations. × counts draws or dispatches. Zero can reflect clock granularity. Presentation and queue waits are excluded.'))
+}
+$('back').onclick=()=>choose(focus.parent||top);$('view').onchange=load;$('reset').onclick=load;$('search').oninput=render;
+const table=el('table','');for(const row of [['Window','Frames','Worker ms','Chrome CPU ms'],...data.windows.map(w=>[w.label,w.frames,fmt(worker(w)),fmt(cpu(w))])]){
+ const tr=el('tr','');for(const c of row)tr.append(el('td',c));table.append(tr)
+}
+$('windows').append(table);load();window.addEventListener('resize',render);
+})()</script></body></html>

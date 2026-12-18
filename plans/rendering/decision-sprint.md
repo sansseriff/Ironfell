@@ -120,6 +120,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   Keep the normal path. The worker saves time on typical frames but
   tail latency and total Chrome CPU remain limiting. Next isolate full
   preparation after a material change and GPU process submission cost.
+  [Mixed frame profile](../../benchmarks/render/frame/README.md) measured
+  2.77 ms in Iron systems including Vello and 1.43 ms in Bevy systems.
+  One moving 2D mark invalidated the vector view during 3D playback.
+  Test retained static coverage against full rendering with identical
+  animation and check total Chrome CPU and p95 before changing engines.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

@@ -758,7 +758,11 @@ visible. Ask before spending. Start with existing harnesses under
   Bevy's prepared opaque phase and verified first-frame wake on a single
   warmed view. [Live coax](../../benchmarks/render/coax3d/validity.md)
   showed stable opaque inputs but changing bindings on every transition.
-  Defer replay and isolate shared playback costs. For M2/M4, projecting five
+  [Prepared replay in the editor](../../benchmarks/render/coax3d/retained.md)
+  bypassed extraction and preparation on about 72% of frames. Retain the
+  production path pending better p95 and total CPU. Next isolate the cost
+  of material changes and GPU process submissions.
+  For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.
   Preserve Vello analytic AA. Measure

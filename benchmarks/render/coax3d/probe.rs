@@ -2,6 +2,7 @@
 // Replay owns plain wgpu handles and immutable CPU data. No document writes.
 mod forward;
 pub(crate) mod validity;
+pub(crate) mod retained;
 use self::forward::{Draw, Forward, Frame, Geometry};
 use super::{Convert, ExtractedViews, HybridRenderer, Surround};
 use crate::bevy_app::scene3d::{EmbedCam, ScreenRect, ViewImage};
@@ -76,6 +77,7 @@ pub fn init(canvas: web_sys::OffscreenCanvas) {
 pub fn command(args: &[Value]) -> String {
     STATE.with_borrow_mut(|p| {
         if let Some(mode) = args.first().and_then(Value::as_str) {
+            if mode == "retained" { return retained::control(args.get(1).and_then(Value::as_str)); }
             if mode == "validity" {
                 return validity::control(args.get(1).and_then(Value::as_str));
             }
@@ -499,6 +501,7 @@ impl Gpu {
 pub fn live(subs: &mut SubApps) -> bool {
     STATE.with_borrow_mut(|p| {
         if p.mode.is_empty() {
+            if retained::live(subs) { return true; }
             validity::omit_camera(subs.main.world_mut());
             return false;
         }
@@ -522,6 +525,7 @@ pub fn live(subs: &mut SubApps) -> bool {
     })
 }
 pub fn replay(app: &mut crate::WorkerApp) -> bool {
+    if retained::frozen(app) { return true; }
     STATE.with_borrow_mut(|p| {
         if p.mode == "bare" && matches!(p.cut, Cut::Graph | Cut::Dynamic | Cut::LiveFused) {
             return false;

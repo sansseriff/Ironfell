@@ -115,7 +115,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   [Live coax](../../benchmarks/render/coax3d/validity.md) kept all seven
   opaque draws stable, but view and mesh bindings changed every frame.
   Freezing the embed only moved median Chrome CPU by 1.9–4.1%.
-  Defer replay. Measure shared playback and presentation costs next.
+  [Live prepared replay](../../benchmarks/render/coax3d/retained.md)
+  reused Bevy PBR and the compositor on coax and two 2,048-mesh grids.
+  Keep the normal path. The worker saves time on typical frames but
+  tail latency and total Chrome CPU remain limiting. Next isolate full
+  preparation after a material change and GPU process submission cost.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

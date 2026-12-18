@@ -155,6 +155,8 @@ impl WorkerApp {
                 }
             });
         }
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        crate::vector::probe::retained::wake(subs.main.world_mut());
         let redraw = subs.main.world().get_resource::<RedrawNeeded>().is_none_or(|r| r.now);
         if redraw {
             #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]

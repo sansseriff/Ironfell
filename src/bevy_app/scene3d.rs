@@ -618,6 +618,8 @@ pub(crate) fn sync_view_images(
         // below moves, so the 2D view drawing an embed's texture redraws too.
         let clear_changed = !matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == clear.0);
         let mut dirty = live || clear_changed || screen.is_changed() || pose.is_changed() || projection.is_changed() || removed_any;
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        if embed.is_some() && crate::vector::probe::retained::pinned() { dirty = true; }
         let mut awake: Option<u8> = None;
         match view {
             Some(mut v) if v.bucket == want => {

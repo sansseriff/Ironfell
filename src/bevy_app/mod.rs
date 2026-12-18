@@ -140,6 +140,8 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
     // Iron uses forward materials and no depth/normal prepasses.
     let mut default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest())
         .set(bevy::pbr::PbrPlugin {
+            #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+            use_gpu_instance_buffer_builder: !crate::vector::probe::retained::cpu_builder(),
             prepass_enabled: false,
             add_default_deferred_lighting_plugin: false,
             ..default()
@@ -214,6 +216,9 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
         DocumentPlugin,
         crate::perf::PerfPlugin,
     ));
+
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    crate::vector::probe::retained::install(&mut app);
 
     // A command that fails (one on an entity despawned earlier in the frame,
     // say) is logged, not fatal: a dead canvas loses the user's session, a

@@ -26,6 +26,11 @@ try {
     if (msg.type() === "error" && !msg.text().includes("net::ERR_CONNECTION_REFUSED")) errors.push(msg.text().slice(0, 300));
     if (process.env.VERBOSE) console.error(msg.text().slice(0,180));
   });
+  const trial=process.env.RETAINED;
+  if(trial) await page.route("**/retained.js*",async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:"globalThis.ironCpuBuilder="+(trial!=="stock")+";\n"+await response.text()});
+  });
   await page.goto((process.env.BASE ?? "http://localhost:5173/Ironfell/") + "?demo&showcase=0&gfx="+gfx);
   await page.waitForFunction(() => window.__iron && window.__documentOpened && !document.querySelector(".loading"), null, {timeout:60000});
   await page.evaluate(async data => {
@@ -45,6 +50,12 @@ try {
   const control = (...args) => page.evaluate(args => window.__iron.rawDocumentCall("coax_probe",args),args);
   const graph = !!process.env.GRAPH_TRACE;
   if (graph && !probe) throw Error("GRAPH_TRACE needs PROBE3D=1");
+  const state=cmd=>control("retained",...(cmd?[cmd]:[]));
+  if(trial){
+    await state(process.env.GRID==="dynamic"?"dynamic":process.env.GRID?"grid":"full");
+    await page.waitForTimeout(1100);
+    console.error(await state());
+  }
   const modes = graph ? ["bevy"] : probe ? ["bevy", process.env.MSAA ? "msaa" : "live", "hosted", "bare", "direct"] : [null];
   const runs = [];
   for (const mode of modes) {
@@ -79,6 +90,13 @@ try {
       break;
     }
     for (let i = 0; i < Number(process.env.RUNS ?? 3); ++i) {
+      let path, old;
+      if(trial){
+        path=trial==="stock"?"stock":[1,2].includes(i%4)?"reuse":"full";
+        await state(path==="reuse"?"reuse":"full");
+        await page.waitForTimeout(400);
+        old=await state();
+      }
       const omit = !!process.env.VALIDITY && [1,2].includes(i%4);
       if(process.env.VALIDITY){
         await control("validity",omit?"omit":"normal");
@@ -113,13 +131,92 @@ try {
       if (initial.length !== end.length) throw Error("Process exited during sample");
       const cpuPerRender = Object.values(ms).reduce((a,b) => a+b,0)/frames;
       const delta = key => Object.fromEntries(Object.entries(after[key]).map(([k,v])=>[k,v-(before[key][k]??0)]));
-      runs.push({...(process.env.VALIDITY && {omit}),...(graph && {reuse,graph:delta("graph"),answers:delta("answers")}),...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
+      let stats;
+      if(trial){
+        const now=await state();
+        stats={...now};
+        for(const k of ["full","hits","writes","tileWrites","sorted","missing","camera"]) stats[k]-=old[k];
+        console.error(path,stats);
+      }
+      runs.push({path,stats,...(process.env.VALIDITY && {omit}),...(graph && {reuse,graph:delta("graph"),answers:delta("answers")}),...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
       console.error({frames, cpuPerRender, ms, frame: phases.frame, changed: phases.changed_frame});
     }
     if (process.env.SHOTS && (mode === "hosted" || mode === "bare")) {
       await control("pin");
       await page.waitForTimeout(250);
       await page.locator('[data-panel-id="viewer"]').screenshot({path:process.env.SHOTS+mode+"-pin.png"});
+    }
+  }
+  let retained;
+  if(trial){
+    retained={gpu:{},checks:[]};
+    const wait=ms=>page.waitForTimeout(ms);
+    const shot=label=>page.locator('[data-panel-id="viewer"]').screenshot({path:process.env.CHECK+label+".png"});
+    if(process.env.PIN_SIGNAL){
+      // Cross-builder control. Hold time constant in the signal query on a
+      // disposable copy while keeping its other inputs and the kernel intact.
+      for(const t of [0.15,0.73]){
+        const result=await page.evaluate(async t=>{
+          const d=JSON.parse(await window.__iron.save());
+          const input=d.facets.query["#Q"].input.bind.replace(/^record\(t: [^,]+,/, "record(t: "+t+",");
+          return window.__iron.edit(`<edit><set id="#P" value="false"/><set id="#Q" query.input="{= ${input}}"/></edit>`);
+        },t);
+        if(!result.ok)throw Error(JSON.stringify(result.errors));
+        await wait(800);
+        if(t===0.15){
+          const old=await state();
+          for(let i=0;i<3;i++){await state(trial==="stock"?"full":"reuse");await wait(80)}
+          const now=await state();
+          retained.inactive=now.inactive-old.inactive;
+          if(!retained.inactive || now.hits!==old.hits)throw Error("Inactive view replayed");
+          await state("pin");
+        }
+        await state("full");await wait(120);
+        await shot("full-"+t);
+        if(trial!=="stock"){
+          const old=await state();
+          for(let i=0;i<3;i++){await state("reuse");await wait(100)}
+          if((await state()).hits===old.hits)throw Error("No pinned replay "+JSON.stringify([old,await state()]));
+          await shot("reuse-"+t);
+        }
+      }
+    }else if(process.env.CHECK && trial!=="stock"){
+      const pair=async label=>{
+        await state("freeze");
+        for(let i=0;i<30 && !(await state()).frozen;i++)await wait(40);
+        if(!(await state()).frozen) throw Error("Could not freeze "+label);
+        await wait(100);await shot(label);
+        const count=(await state()).references;
+        await state("reference");await wait(180);
+        if((await state()).references!==count+1)throw Error("Reference did not draw");
+        await shot(label+"-ref");
+        await state("resume");await wait(240);
+      };
+      await state("reuse");
+      await wait(350);
+      await pair("live");await pair("motion");
+      const check=async(label,action)=>{
+        const old=await state();
+        await action();await wait(650);
+        const now=await state();
+        retained.checks.push({label,full:now.full-old.full,hits:now.hits-old.hits,camera:now.camera-old.camera});
+        await pair(label);
+      };
+      await check("camera",()=>state("camera"));
+      await check("return",()=>state("camera"));
+      for(const [label,id,value] of [["length","#5",10.5],["cable","#A",1]]){
+        await check(label,async()=>{
+          const r=await page.evaluate(xml=>window.__iron.edit(xml),`<edit><set id="${id}" value="${value}"/></edit>`);
+          if(!r.ok)throw Error(JSON.stringify(r.errors));
+        });
+      }
+    }
+    if(!process.env.CHECK)for(const path of trial==="stock"?["stock"]:["full","reuse"]){
+      await state(path==="reuse"?"reuse":"full");
+      await wait(500);
+      if(!await state("start"))throw Error("No timestamp-query");
+      await wait(1500);
+      retained.gpu[path]=await state("stop");
     }
   }
   // Install WebGPU wrappers only after the CPU baseline.
@@ -199,7 +296,7 @@ try {
   }
   if (errors.length) throw Error(errors.join("\n"));
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-  console.log(JSON.stringify({...(process.env.CUTS && {headless:process.env.WINDOW !== "window"}),validity,browser: browser.version(), gfx, dpr: Number(process.env.DPR ?? 1), camera, fixture:hash(fixture),
+  console.log(JSON.stringify({...(process.env.CUTS && {headless:process.env.WINDOW !== "window"}),retained,validity,browser: browser.version(), gfx, dpr: Number(process.env.DPR ?? 1), camera, fixture:hash(fixture),
     wasm: hash(readFileSync("src-ui/wasm/"+gfx+"/ironfell_bg.wasm")), runs}));
 } finally {
   await browser.close();

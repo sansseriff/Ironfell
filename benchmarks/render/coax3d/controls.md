@@ -121,8 +121,9 @@ temporal flicker.
 | Three.js WebGPU ms | 3.67 | 7.70 | 5.64 |
 | Three.js WebGL2 ms | 2.70 | 3.80 | 5.69 |
 
-Keep the full 5K target single-sampled for now. For scientific strokes,
-test analytic coverage in the fragment shader with a one-pixel fringe.
+Keep the full 5K target single-sampled for now. Vello already supplies
+analytic coverage for vector strokes. The gaps measured above apply to
+the raw 3D ribbons. See the [backend follow-up](post.md).
 For general geometry, compare 4× MSAA on the actual 3D embed extent with
 a single-sample postprocess. Check the effective texture size first. The
 editor renders the whole embed at its on-screen scale, even when cropped.

@@ -105,6 +105,7 @@ flowchart TD
 ### Status
 
 | Stage | Status |
+| [Trial D · browser AA and CPU accounting](../benchmarks/render/coax3d/post.md) | 2026-12-18 · 66 CPU windows, 22 image checks, 600 completion samples and WebGPU smoke. Bevy GL took 12.05 ms with 4× MSAA vs 8.15 on WebGPU. Next test FXAA at the 3D embed extent. |
 | [Trial D · 5K AA, Bevy pass and timeline](../benchmarks/render/coax3d/controls.md) | 2026-12-18 · 99 standalone windows and 8 live windows. 4× MSAA preserved over 99.8% of thin trace crossings. Custom pass and timeline reuse failed to reduce total CPU convincingly against standard Bevy. Next measure analytic strokes and embed-local AA. |
 | [Trial D · packed Bevy and live graph](../benchmarks/render/coax3d/inside.md) | 2026-12-18 · 81 windows, 54 images and both WebGPU smokes passed. One indexed draw raised total CPU. 1,084 timeline checks returned unchanged. Next isolate GPU process cost and timeline plan inputs. |
 | [Trial D · Bevy responsibilities](../benchmarks/render/coax3d/bevy.md) | 2026-12-17 · 24 windows and 16 images verified. With Iron clustering the animated loop spent 0.47 ms in main schedules and 2.68 ms updating the render world. Test a packed draw inside Bevy next. |

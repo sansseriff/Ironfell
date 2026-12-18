@@ -44,6 +44,43 @@ export function gpuTimers(engine) {
     }
     return windows;
   };
+  // Independent end-of-queue latency sample. Yield to the browser before
+  // checking the GL fence. Busy waiting would prevent a WebGL sync update.
+  window.completion = async draw => {
+    const gl=engine==="webgl" ? document.querySelector("canvas").getContext("webgl2") : null;
+    const channel=new MessageChannel();
+    async function fence() {
+      if(!gl) return device.queue.onSubmittedWorkDone();
+      const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      gl.flush();
+      const deadline=performance.now()+4000;
+      try {
+        for(;;) {
+          await new Promise(resolve=>{
+            channel.port1.onmessage=resolve;
+            channel.port2.postMessage(0);
+          });
+          const status=gl.clientWaitSync(sync,0,0);
+          if(status===gl.WAIT_FAILED || performance.now()>deadline) throw Error("GL completion failed");
+          if(status!==gl.TIMEOUT_EXPIRED) return;
+        }
+      } finally {gl.deleteSync(sync)}
+    }
+    const samples=[];
+    await fence();
+    for(let i=0;i<65;i++){
+      await next();
+      const start=performance.now();
+      draw(i);
+      const submitted=performance.now();
+      await fence();
+      const end=performance.now();
+      if(i>=5) samples.push({elapsed:end-start,wait:end-submitted});
+    }
+    channel.port1.close();
+    channel.port2.close();
+    return samples;
+  };
   window.measureGpu = async draw => {
     // Drain queued work before the isolated timestamp samples.
     const start=performance.now();

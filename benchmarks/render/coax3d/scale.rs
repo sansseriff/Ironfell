@@ -123,6 +123,28 @@ impl Test {
             false,
         )
     }
+    #[cfg(feature = "mesh-aa")]
+    pub fn post(&mut self, mode: &str) {
+        use bevy::anti_alias::{fxaa::Fxaa, smaa::Smaa};
+        let Engine::Bevy(app) = &mut self.0 else {
+            unreachable!()
+        };
+        let world = app.world_mut();
+        let entity = world
+            .query_filtered::<Entity, With<Camera3d>>()
+            .single(world)
+            .unwrap();
+        let mut camera = world.entity_mut(entity);
+        match mode {
+            "fxaa" => {
+                camera.insert(Fxaa::default());
+            }
+            "smaa" => {
+                camera.insert(Smaa::default());
+            }
+            _ => panic!("unknown AA mode"),
+        }
+    }
     pub fn aa(&mut self, samples: u32, aspect: f32) {
         let Engine::Bevy(app) = &mut self.0 else {
             unreachable!()

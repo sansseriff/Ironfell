@@ -97,8 +97,10 @@ to the product from diagnostic code. Respect the repository's line budget.
   timing. Keep the host and ordinary meshes. [Rigid, AA and live controls](../../benchmarks/render/coax3d/controls.md)
   showed increased GPU process CPU even with standard merged geometry. Slot
   indexing made little difference. A custom pass and timeline reuse both
-  remain experiments. Next test analytic strokes and AA on the actual embed
-  extent. CPU-only mesh preparation remains unverified.
+  remain experiments. [5K AA and process checks](../../benchmarks/render/coax3d/post.md)
+  found that WebGL2 reduced Three CPU on the common renderer, with most
+  savings in the GPU process. Bevy GL lost on completion time and CPU.
+  Keep WebGPU and Vello analytic coverage. Next try FXAA on a real 3D embed. CPU-only mesh preparation remains unverified.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

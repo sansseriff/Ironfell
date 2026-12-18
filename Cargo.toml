@@ -60,7 +60,9 @@ crate-type = ["cdylib", "rlib"]
 # rather than a theoretical one; `src/lib.rs` enforces it with `compile_error!`.
 default = []
 webgpu = ["bevy/webgpu"]
-coax-probe = ["webgpu", "dep:bytemuck"]
+mesh-bench = ["dep:bytemuck"]
+coax-probe = ["webgpu", "mesh-bench"]
+mesh-aa = ["mesh-bench", "bevy/bevy_anti_alias", "bevy/smaa_luts"]
 webgl2 = ["bevy/webgl2"]
 # Native engine execution is independent of the window host.
 native = ["bevy/multi_threaded", "iron_text/system"]
@@ -237,4 +239,4 @@ incremental = false
 name = "mesh_scale"
 path = "benchmarks/render/coax3d/scale.rs"
 crate-type = ["cdylib"]
-required-features = ["coax-probe"]
+required-features = ["mesh-bench"]

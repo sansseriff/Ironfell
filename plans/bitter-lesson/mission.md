@@ -18,7 +18,7 @@ In parallel, measure native coax drag before changing scheduling.
 | Work | 🟢 Completed | Next check |
 |---|---|---|
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
-| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control | 🟡 AF-48 source workspace. 🔴 Four more faults, reference PDF and E3 repeat. |
+| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control | 🟡 AF-48 source workspace and native coax measurements. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
 | 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 First 3D test: change jacket colour without rebuilding the cable. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
@@ -164,7 +164,7 @@ and do not count unique context or establish a compaction frequency.
    Allow a small guarded patch and an explicit retry without resending the
    script. Never silently replay a script that may already have committed.
    Keep failed transactions atomic and distinguish earlier successful commits.
-2. 🔴 **Expose a small source workspace in one SDK call.** Offer familiar list,
+2. 🟡 **Expose a small source workspace in one SDK call.** Offer familiar list,
    bounded line reads, search with context, and guarded edits. Let JavaScript
    filter, map, use regular expressions and assemble multiple edits locally.
    Return compact matches, diffs and diagnostics by default. Show one working
@@ -215,7 +215,7 @@ instance. Offer a local fork before editing an imported definition.
 
 #### M2 · See what recomputed during a drag
 
-🔴 Start with a native baseline on the original cryogenic coax document.
+🟡 Start with a native baseline on the original cryogenic coax document.
 Cross cutaway shown/hidden with clock playing/paused. Include both plots,
 their child kernels and the signal model. Record input-to-present and
 release-to-final-frame latency, queue depth, requests, actual evaluations,
@@ -557,7 +557,8 @@ separate from anyone who saw the fixture, grader or intended solution.
 | 🔴 Native follow-up | Recheck live providers on master, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
 | 🔴 M3 · Packages | Export and import one nested component with its complete dependencies using the document schema. | Reopen offline, verify shared children and independent overrides, then undo. |
 | 🔴 M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
-| 🔴 M2 → M4 · Coax | Measure native drag and verify scheduler behaviour, then build the nested cable with narrow ports. | Compare model executions, bytes, picks and presented frames per control. |
+| 🟡 M2 · Coax baseline | Measure native drag with the current scheduler and original cable. | Compare model executions, bytes, picks and presented frames per control. |
+| 🔴 M2 → M4 · Coax follow-up | Verify scheduler behaviour against the baseline, then build the nested cable with narrow ports. | Confirm unchanged geometry is reused on a temperature change. |
 | 🔴 M4 · Responsive pages | Test view-sized root layout and width-aware capture and verification. | Compare 900 and 1600 px without changing authored data. |
 | 🔴 M4 after asset contracts | Deliver nested placement and shared geometry first. Then assign materials, lighting and import as a second complete rendering task. | Compare rendered pixels, transformed picks and resource reuse across backends, then B and D. |
 | 🔴 M5 after placement | Build the linked assembly with reversible 3D controls, inspector and shared time. Run a separate frozen-engine interaction challenge. | Exercise cancellation, one undo and synchronized state, then E. |

@@ -1,0 +1,408 @@
+// Probe-only adapter. Live capture reads the resolved scene just before extraction.
+// Replay owns plain wgpu handles and immutable CPU data. No document writes.
+mod forward;
+use self::forward::{Draw, Forward, Frame, Geometry};
+use super::{Convert, ExtractedViews, HybridRenderer, Surround};
+use crate::bevy_app::scene3d::{EmbedCam, ScreenRect, ViewImage};
+use bevy::render::{
+    render_asset::RenderAssets,
+    renderer::{RenderAdapter, RenderDevice, RenderQueue},
+    texture::GpuImage,
+};
+use bevy::{app::SubApps, camera::visibility::RenderLayers, mesh::VertexAttributeValues, prelude::*};
+use serde_json::{Value, json};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+thread_local! {static STATE:RefCell<Probe>=RefCell::default();}
+#[derive(Default)]
+struct Probe {
+    canvas: Option<web_sys::OffscreenCanvas>,
+    mode: String,
+    cache: HashMap<AssetId<Mesh>, Rc<Geometry>>,
+    frames: Vec<Frame>,
+    gpu: Option<Gpu>,
+    cursor: usize,
+    pinned: bool,
+    bytes: usize,
+    draws: usize,
+}
+struct Gpu {
+    d: wgpu::Device,
+    q: wgpu::Queue,
+    adapter: wgpu::Adapter,
+    forward: Forward,
+    target: wgpu::TextureView,
+    size: [u32; 2],
+    view: Entity,
+    pos: UVec2,
+    extent: UVec2,
+    output: wgpu::TextureView,
+    surround: Surround,
+    convert: Convert,
+    window: Option<WindowPass>,
+}
+pub fn init(canvas: web_sys::OffscreenCanvas) {
+    STATE.with_borrow_mut(|p| {
+        *p = Probe {
+            canvas: Some(canvas),
+            ..default()
+        }
+    });
+}
+// Each launch moves in one direction. Once the probe has configured the
+// worker surface Bevy cannot resume presenting to it.
+pub fn command(args: &[Value]) -> String {
+    STATE.with_borrow_mut(|p| {
+        if let Some(mode) = args.first().and_then(Value::as_str) {
+            match (p.mode.as_str(), mode) {
+                ("", "hold") | ("hold", "still") => {}
+                ("" | "still", "live" | "msaa") => {
+                    p.frames.clear();
+                    p.gpu = None;
+                }
+                ("live" | "msaa", "hosted") => assert_eq!(p.frames.len(), 60),
+                ("hosted", "bare") => {
+                    let g = p.gpu.as_mut().unwrap();
+                    g.window = Some(WindowPass::new(g, p.canvas.take().unwrap()));
+                }
+                ("bare", "direct") => {}
+                ("hosted" | "bare", "pin") => {
+                    p.cursor = 0;
+                    p.pinned = true;
+                    return "true".into();
+                }
+                _ => panic!("unexpected probe transition"),
+            }
+            p.mode = mode.into();
+            p.pinned = false;
+            p.cursor = 0;
+            p.draws = 0;
+            p.bytes = 0;
+        }
+        let counts = p.frames.first().map(|f| {
+            json!({
+                "objects": f.draws.len(), "lines": f.draws.iter().filter(|d| d.geometry.lines).count(),
+                "unlit": f.draws.iter().filter(|d| d.object[38]>0.).count(),
+                "blended": f.draws.iter().filter(|d| d.object[35]<1.).count(),
+                "indices": f.draws.iter().map(|d| d.geometry.indices.len()).sum::<usize>(),
+            })
+        });
+        json!({"mode":p.mode,"frames":p.frames.len(),"submitted":p.draws,"bytes":p.bytes,
+            "scene":counts,"size":p.gpu.as_ref().map(|g|g.size)})
+        .to_string()
+    })
+}
+fn geometry(mesh: &Mesh) -> Geometry {
+    let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        panic!("missing positions")
+    };
+    let lines = mesh.primitive_topology() == wgpu::PrimitiveTopology::LineList;
+    assert!(lines || mesh.primitive_topology() == wgpu::PrimitiveTopology::TriangleList);
+    let colors = mesh.attribute(Mesh::ATTRIBUTE_COLOR);
+    let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL);
+    let vertices = pos
+        .iter()
+        .enumerate()
+        .map(|(i, &[x, y, z])| {
+            let [a, b, c] = match normals {
+                Some(VertexAttributeValues::Float32x3(n)) => n[i],
+                _ if lines => [0., 0., 1.],
+                _ => panic!("missing normals"),
+            };
+            let [r, g, b2, alpha] = match colors {
+                Some(VertexAttributeValues::Float32x4(values)) => values[i],
+                None => [1.; 4],
+                _ => panic!("unsupported vertex colour"),
+            };
+            [x, y, z, a, b, c, r, g, b2, alpha]
+        })
+        .collect();
+    let indices = mesh.indices().map_or_else(
+        || (0..pos.len() as u32).collect(),
+        |idx| idx.iter().map(|i| i as u32).collect(),
+    );
+    Geometry {
+        vertices,
+        indices,
+        lines,
+    }
+}
+fn capture(
+    world: &mut World,
+    cache: &mut HashMap<AssetId<Mesh>, Rc<Geometry>>,
+) -> (Frame, Handle<Image>, [u32; 2]) {
+    let mut cams = world
+        .query_filtered::<(&mut Camera, &GlobalTransform, &RenderLayers, &ViewImage, &ScreenRect), With<EmbedCam>>(
+        );
+    let (mut cam, pose, layers, image, screen) = cams.single_mut(world).expect("one active coax embed");
+    let mut camera = [0.; 28];
+    camera[..16].copy_from_slice(&(cam.clip_from_view() * pose.to_matrix().inverse()).to_cols_array());
+    camera[16..19].copy_from_slice(&pose.translation().to_array());
+    let (layers, image, size) = (layers.clone(), image.image.clone(), screen.size.to_array());
+    cam.is_active = false;
+    let lights = world
+        .query::<(&PointLight, &GlobalTransform)>()
+        .iter(world)
+        .map(|(l, t)| t.translation().extend(l.intensity))
+        .collect::<Vec<_>>();
+    assert_eq!(lights.len(), 2);
+    for (dst, l) in camera[20..].chunks_exact_mut(4).zip(lights) {
+        dst.copy_from_slice(&l.to_array());
+    }
+    let [r, g, b, a] = world
+        .resource::<ClearColor>()
+        .0
+        .to_linear()
+        .to_f32_array()
+        .map(f64::from);
+    let mut frame = Frame {
+        camera,
+        clear: wgpu::Color { r, g, b, a },
+        draws: vec![],
+    };
+    let mut query = world.query::<(
+        Entity,
+        &Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+        &GlobalTransform,
+        &RenderLayers,
+        &InheritedVisibility,
+    )>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let materials = world.resource::<Assets<StandardMaterial>>();
+    let mut items: Vec<_> = query
+        .iter(world)
+        .filter(|(_, _, _, _, l, v)| v.get() && l.intersects(&layers))
+        .collect();
+    items.sort_by_key(|x| x.0);
+    for (_, mesh, material, t, _, _) in items {
+        let geo = cache
+            .entry(mesh.id())
+            .or_insert_with(|| Rc::new(geometry(meshes.get(mesh.id()).unwrap())))
+            .clone();
+        if geo.indices.is_empty() {
+            continue;
+        }
+        let m = materials.get(material.id()).unwrap();
+        assert!(m.base_color_texture.is_none());
+        let mut object = [0.; 40];
+        let model = t.to_matrix();
+        object[..16].copy_from_slice(&model.to_cols_array());
+        object[16..32].copy_from_slice(&model.inverse().transpose().to_cols_array());
+        object[32..36].copy_from_slice(&m.base_color.to_linear().to_f32_array());
+        object[36..].copy_from_slice(&[m.perceptual_roughness, m.metallic, f32::from(m.unlit), m.reflectance]);
+        frame.draws.push(Draw {
+            geometry: geo,
+            object,
+            double_sided: m.cull_mode.is_none(),
+        });
+    }
+    cache.retain(|id, _| meshes.contains(*id));
+    frame.draws.sort_by_key(|d| d.object[35] < 1.);
+    assert!(!frame.draws.is_empty());
+    (frame, image, size)
+}
+struct WindowPass {
+    surface: wgpu::Surface<'static>,
+    pipe: wgpu::RenderPipeline,
+    group: wgpu::BindGroup,
+}
+impl WindowPass {
+    fn new(g: &Gpu, canvas: web_sys::OffscreenCanvas) -> Self {
+        use wgpu::*;
+        let (w, h) = (canvas.width(), canvas.height());
+        let surface = Instance::default()
+            .create_surface(SurfaceTarget::OffscreenCanvas(canvas))
+            .unwrap();
+        let config = surface.get_default_config(&g.adapter, w, h).unwrap();
+        surface.configure(&g.d, &config);
+        let code = format!(
+            "const offset=vec2i({},{});\n{}",
+            g.pos.x,
+            g.pos.y,
+            include_str!("present.wgsl")
+        );
+        let shader = g.d.create_shader_module(ShaderModuleDescriptor {
+            label: None,
+            source: ShaderSource::Wgsl(code.into()),
+        });
+        let pipe = g.d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("coax present"),
+            layout: None,
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: default(),
+                buffers: &[],
+            },
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: default(),
+                targets: &[Some(config.format.into())],
+            }),
+            primitive: default(),
+            depth_stencil: None,
+            multisample: default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let group = g.d.create_bind_group(&BindGroupDescriptor {
+            layout: &pipe.get_bind_group_layout(0),
+            label: None,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&g.output),
+            }],
+        });
+        Self { surface, pipe, group }
+    }
+    fn record(&self, enc: &mut wgpu::CommandEncoder, g: &Gpu) -> wgpu::SurfaceTexture {
+        use wgpu::*;
+        let frame = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => panic!("lost canvas"),
+        };
+        let view = frame.texture.create_view(&default());
+        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::TRANSPARENT),
+                    store: StoreOp::Store,
+                },
+            })],
+            ..default()
+        });
+        pass.set_scissor_rect(g.pos.x, g.pos.y, g.extent.x, g.extent.y);
+        pass.set_pipeline(&self.pipe);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.draw(0..3, 0..1);
+        frame
+    }
+}
+impl Gpu {
+    fn new(subs: &SubApps, image: &Handle<Image>, size: [u32; 2], samples: u32) -> Self {
+        let w = subs.sub_apps.values().next().unwrap().world();
+        let d = w.resource::<RenderDevice>().wgpu_device().clone();
+        let q = w.resource::<RenderQueue>().clone().into_inner();
+        let adapter = w.resource::<RenderAdapter>().clone().into_inner();
+        let images = w.resource::<RenderAssets<GpuImage>>();
+        let target = (*images.get(image).unwrap().texture_view).clone();
+        let forward = Forward::new(&d, target.texture(), samples);
+        let state = w.resource::<HybridRenderer>().0.lock().unwrap();
+        let (view, s) = state
+            .targets
+            .iter()
+            .find_map(|(key, t)| {
+                let s = t.surround.as_ref()?;
+                (s.ready && t.textures[0].1 == *image).then_some((key.unwrap(), s))
+            })
+            .expect("coax surround must already be warm");
+        let surround = Surround {
+            view: s.view.clone(),
+            params: s.params.clone(),
+            rect: s.rect,
+            ready: true,
+        };
+        let v = &w.resource::<ExtractedViews>().0[&view];
+        let extent = subs.main.world().get::<crate::vector::VectorView>(view).unwrap().size;
+        let output = (*images.get(&v.image).unwrap().texture_view).clone();
+        let convert = Convert::new(&d);
+        Self {
+            d,
+            q,
+            adapter,
+            target,
+            forward,
+            size,
+            view,
+            extent,
+            pos: v.pos,
+            output,
+            surround,
+            convert,
+            window: None,
+        }
+    }
+    fn submit(&mut self, frame: &Frame) -> usize {
+        let mut enc = self.d.create_command_encoder(&default());
+        let bytes = self
+            .forward
+            .record(&self.d, &self.q, &mut enc, &self.target, self.size, frame);
+        let presented = self.window.as_ref().map(|window| {
+            self.convert
+                .record(&self.d, &mut enc, &self.target, &self.output, Some(&self.surround));
+            window.record(&mut enc, self)
+        });
+        self.q.submit([enc.finish()]);
+        if let Some(frame) = presented {
+            self.q.present(frame);
+        }
+        bytes
+    }
+}
+pub fn live(subs: &mut SubApps) -> bool {
+    STATE.with_borrow_mut(|p| {
+        if p.mode.is_empty() {
+            return false;
+        }
+        let (frame, image, size) = capture(subs.main.world_mut(), &mut p.cache);
+        let g = p
+            .gpu
+            .get_or_insert_with(|| Gpu::new(subs, &image, size, if p.mode == "msaa" { 4 } else { 1 }));
+        assert_eq!(g.size, size);
+        let start = bevy::platform::time::Instant::now();
+        p.bytes += g.submit(&frame);
+        crate::perf::schedule_named("coax forward", start);
+        p.draws += 1;
+        if p.frames.len() < 60 {
+            p.frames.push(frame);
+        }
+        g.window.is_some()
+    })
+}
+pub fn replay(app: &mut crate::WorkerApp) -> bool {
+    STATE.with_borrow_mut(|p| {
+        if p.mode == "hold" {
+            return true;
+        }
+        if p.mode == "still" && p.gpu.is_none() {
+            let subs = app.sub_apps_mut();
+            let (frame, image, size) = capture(subs.main.world_mut(), &mut p.cache);
+            p.gpu = Some(Gpu::new(subs, &image, size, 1));
+            p.frames.push(frame);
+        }
+        if !matches!(p.mode.as_str(), "hosted" | "bare" | "still") {
+            return false;
+        }
+        let start = bevy::platform::time::Instant::now();
+        let g = p.gpu.as_mut().unwrap();
+        p.bytes += g.submit(&p.frames[p.cursor]);
+        if !p.pinned {
+            p.cursor = (p.cursor + 1) % p.frames.len();
+        }
+        p.draws += 1;
+        if g.window.is_none() {
+            let subs = app.sub_apps_mut();
+            let sub = subs.sub_apps.values_mut().next().unwrap();
+            sub.world()
+                .resource::<HybridRenderer>()
+                .0
+                .lock()
+                .unwrap()
+                .targets
+                .get_mut(&Some(g.view))
+                .unwrap()
+                .rendered = false;
+            sub.extract(subs.main.world_mut());
+            sub.update();
+            subs.main.world_mut().clear_trackers();
+        }
+        crate::perf::schedule_named("coax replay", start);
+        crate::perf::end_frame(start);
+        true
+    })
+}

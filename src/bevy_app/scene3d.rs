@@ -546,7 +546,7 @@ fn place(_camera: &mut Mut<Camera>, screen: Option<Mut<ScreenRect>>, viewport: &
 /// A texture-backed camera's target and the quad that composites it.
 #[derive(Component, Debug)]
 pub(crate) struct ViewImage {
-    image: Handle<Image>,
+    pub(crate) image: Handle<Image>,
     bucket: UVec2,
     /// Renders this frame: its version moves on, so the 2D view drawing it
     /// re-renders in step (see `EmbedImages`).

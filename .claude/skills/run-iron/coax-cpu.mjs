@@ -40,37 +40,67 @@ try {
       throw Error("Expected the animated coax fixture on Main with cutaway");
     return c;
   });
-  if (process.env.SHOTS) {
-    for (const i of [0, 1]) {
-      await page.waitForTimeout(350);
-      await page.locator('[data-panel-id="viewer"]').screenshot({path: process.env.SHOTS+i+".png"});
-    }
-    await page.waitForTimeout(500);
-  }
-  if (![...modules].some(url => url.includes("/"+gfx+"/ironfell_bg.wasm")) ||
-      [...modules].some(url => !url.includes("/"+gfx+"/ironfell_bg.wasm")))
-    throw Error("Requested backend mismatch: "+[...modules]);
+  const probe = process.env.PROBE3D === "1";
+  const control = (...args) => page.evaluate(args => window.__iron.rawDocumentCall("coax_probe",args),args);
+  const modes = probe ? ["bevy", process.env.MSAA ? "msaa" : "live", "hosted", "bare", "direct"] : [null];
   const runs = [];
-  for (let i = 0; i < Number(process.env.RUNS ?? 3); ++i) {
-    await page.evaluate(() => window.__iron.timings(true));
-    const start = performance.now();
-    const initial = await cpu();
-    await page.waitForTimeout(duration);
-    const end = await cpu();
-    const elapsed = performance.now() - start;
-    const {phases, schedules, commands, drawn, raster} = await page.evaluate(() => window.__iron.timings(true));
-    const frames = schedules["render: update"]?.n;
-    if (!frames || frames < 20) throw Error("No rendered animation");
-    const ms = {};
-    for (const p of end) {
-      const prior = initial.find(q => q.id === p.id);
-      if (!prior) throw Error("Process started during sample");
-      ms[p.type] = (ms[p.type] ?? 0) + (p.cpuTime - prior.cpuTime)*1000;
+  for (const mode of modes) {
+    if (probe && mode !== "bevy") {
+      if (mode === "live" && process.env.SHOTS) {
+        for (const step of ["hold","still"]) {
+          await control(step);
+          await page.waitForTimeout(450);
+          await page.locator('[data-panel-id="viewer"]').screenshot({path:process.env.SHOTS+step+".png"});
+        }
+      }
+      await control(mode);
+      await page.waitForTimeout(2100);
+      const info = await control();
+      console.error(mode,info);
+      if (info.mode !== mode || info.frames !== 60 || !info.submitted) throw Error("Incomplete capture");
     }
-    if (initial.length !== end.length) throw Error("Process exited during sample");
-    const cpuPerRender = Object.values(ms).reduce((a,b) => a+b,0)/frames;
-    runs.push({elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
-    console.error({frames, cpuPerRender, ms, frame: phases.frame, changed: phases.changed_frame});
+    if (process.env.SHOTS) {
+      for (const i of [0, 1]) {
+        await page.waitForTimeout(350);
+        await page.locator('[data-panel-id="viewer"]').screenshot({path: process.env.SHOTS+(mode ? mode+"-" : "")+i+".png"});
+      }
+      await page.waitForTimeout(500);
+    }
+    if (![...modules].some(url => url.includes("/"+gfx+"/ironfell_bg.wasm")) ||
+        [...modules].some(url => !url.includes("/"+gfx+"/ironfell_bg.wasm")))
+      throw Error("Requested backend mismatch: "+[...modules]);
+    for (let i = 0; i < Number(process.env.RUNS ?? 3); ++i) {
+      const before = probe ? await control() : null;
+      await page.evaluate(() => window.__iron.timings(true));
+      const start = performance.now();
+      const initial = await cpu();
+      await page.waitForTimeout(duration);
+      const end = await cpu();
+      const elapsed = performance.now() - start;
+      const {phases, schedules, commands, drawn, raster} = await page.evaluate(() => window.__iron.timings(true));
+      const after = probe ? await control() : null;
+      const stage = mode === "direct" ? "coax forward"
+        : mode === "bare" || mode === "hosted" ? "coax replay" : "render: update";
+      const frames = schedules[stage]?.n;
+      const submitted = after && after.submitted-before.submitted;
+      if (probe && mode !== "bevy" && Math.abs(submitted-frames)>2) throw Error("Submission count mismatch");
+      if (!frames || frames < 20) throw Error("No rendered animation");
+      const ms = {};
+      for (const p of end) {
+        const prior = initial.find(q => q.id === p.id);
+        if (!prior) throw Error("Process started during sample");
+        ms[p.type] = (ms[p.type] ?? 0) + (p.cpuTime - prior.cpuTime)*1000;
+      }
+      if (initial.length !== end.length) throw Error("Process exited during sample");
+      const cpuPerRender = Object.values(ms).reduce((a,b) => a+b,0)/frames;
+      runs.push({...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
+      console.error({frames, cpuPerRender, ms, frame: phases.frame, changed: phases.changed_frame});
+    }
+    if (process.env.SHOTS && (mode === "hosted" || mode === "bare")) {
+      await control("pin");
+      await page.waitForTimeout(250);
+      await page.locator('[data-panel-id="viewer"]').screenshot({path:process.env.SHOTS+mode+"-pin.png"});
+    }
   }
   if (process.env.TRACE) {
     await browser.startTracing(page, {categories:["toplevel","devtools.timeline","v8","disabled-by-default-v8.cpu_profiler"]});
@@ -79,7 +109,7 @@ try {
   }
   // Untimed controls in the disposable browser only. Fractional placement
   // exercises normal Vello replay, undo must restore the aligned composite.
-  if (process.env.SHOTS) {
+  if (process.env.SHOTS && !probe) {
     for (const step of ["paused", "fractional", "restored"]) {
       await page.evaluate(async step => {
         if (step === "restored") await window.__iron.undo();

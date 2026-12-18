@@ -708,6 +708,10 @@ fn camera_rect(items: &[Item<'_>], viewport: Rect) -> Option<Rect> {
     camera
 }
 
+#[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+#[path = "../../benchmarks/render/coax3d/probe.rs"]
+pub(crate) mod probe;
+
 struct Surround {
     view: wgpu::TextureView,
     rect: Rect,

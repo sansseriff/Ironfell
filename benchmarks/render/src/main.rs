@@ -177,3 +177,11 @@ fn incremental_matches_fresh() {
         last = pixels;
     }
 }
+
+// Run the same indexed forward renderer without an app, ECS, or Bevy dependency.
+#[cfg(test)]
+#[path = "../coax3d/forward.rs"]
+mod forward;
+#[cfg(test)]
+#[path = "../coax3d/metal_test.rs"]
+mod metal_test;

@@ -527,7 +527,9 @@ pub(super) fn build_line_meshes(
         let ok = |p: &[f32; 3]| p.iter().all(|x| x.is_finite());
         let segments: Vec<[f32; 3]> = points.windows(2).filter(|w| ok(&w[0]) && ok(&w[1])).flat_map(|w| [w[0], w[1]]).collect();
         let bounds = segments.iter().map(|&p| transform.transform_point(Vec3::from_array(p))).fold(None::<(Vec3, Vec3)>, |acc, p| Some(match acc { Some((a, b)) => (a.min(p), b.max(p)), None => (p, p) }));
-        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::LineList, RenderAssetUsages::RENDER_WORLD);
+        // The browser probe captures lines after their first extraction.
+        let usage = if cfg!(feature = "coax-probe") { RenderAssetUsages::default() } else { RenderAssetUsages::RENDER_WORLD };
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::LineList, usage);
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, segments);
         let mut ec = commands.entity(e);
         ec.insert(Mesh3d(meshes.add(mesh)));

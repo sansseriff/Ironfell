@@ -4305,6 +4305,7 @@ dependencies = [
  "app-surface",
  "base64 0.22.1",
  "bevy",
+ "bytemuck",
  "console_error_panic_hook",
  "console_log",
  "getrandom 0.3.4",

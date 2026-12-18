@@ -76,8 +76,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   polygons. Next check is a mixed view with real data and scattered changes.
 - [Browser coax](../../benchmarks/render/coax.md) · Keep Bevy PBR, remove
   dormant features, use a single light cluster, retain vectors around the
-  moving camera. The browser CPU target remains open. Next replay the exact
-  cutaway updates with frozen outputs to separate model, host and GPU submission.
+  moving camera. The browser CPU target remains open. [Direct wgpu prototype](../../benchmarks/render/coax3d/README.md)
+  replayed 60 identical frames with and without Bevy rendering. Its full
+  live bypass saved 13.7% at 1× and 11.6% at 2× against trimmed Bevy.
+  Keep the experiment opt-in. Next attribute residual browser process CPU
+  in the live run before removing engine systems.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

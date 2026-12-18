@@ -765,8 +765,11 @@ visible. Ask before spending. Start with existing harnesses under
   [Mixed frame profile](../../benchmarks/render/frame/README.md) measured
   2.77 ms in Iron systems including Vello and 1.43 ms in Bevy systems.
   One moving 2D mark invalidated the vector view during 3D playback.
-  Test retained static coverage against full rendering with identical
-  animation and check total Chrome CPU and p95 before changing engines.
+  [Retained composition](../../benchmarks/render/frame/split.md) saved
+  15% Chrome CPU on this mixed case. Keep the vector and raster caches.
+  A separate foreground must wake composition even with the camera asleep.
+  All measured replay misses coincided with material handle changes.
+  Next test ordered interleaved plots with independent editor feedback.
   For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · retained composition](../benchmarks/render/frame/split.md) | 2026-12-18 · Signal-linked foreground with explicit wake saved 29% worker elapsed and 15% Chrome CPU on mixed coax. Eight settled poses matched. Next test interleaved plots and real editor overlays. |
 | [Trial D · mixed frame profile](../benchmarks/render/frame/README.md) | 2026-12-18 · 278 instrumented entries and 576 stock mixed frames. One moving rectangle triggers 1.24 ms of vector preparation. Test stable coverage reuse and total Chrome CPU next. |
 | [Trial D · live Bevy phase replay](../benchmarks/render/coax3d/retained.md) | 2026-12-18 · Two sweeps across coax and static and moving grids. Reuse skipped preparation on about 72% of frames. Coax CPU fell 6.7–6.8% against matched full preparation. Keep normal rendering and isolate fallback latency and GPU process work next. |
 | [Trial D · live coax](../benchmarks/render/coax3d/validity.md) | 2026-12-18 · All 358 transitions kept opaque inputs stable while view and mesh bindings changed. Freezing the camera moved median CPU by 2–4%. Narrow inputs eliminated a 3.6 MB cutaway answer on frequency edits. Next isolate common playback cost and test component-level edits. |

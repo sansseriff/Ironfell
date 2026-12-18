@@ -72,6 +72,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `BACKENDS=webgl2 build.sh`, cold isolated worktree | ~4–5 min (cargo 4m 38s plus binding generation in composition-settings, 2026-11-10; cargo 3m 25s, 2026-11-03) |
 | `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin bridge::` | ~5 min cold with desktop dependencies (4m 54s on 2026-12-13). Expect 6 bridge tests passing, including capacity notification and ordered image bursts. |
 | `PROFILE=wasm-bench BACKENDS="webgpu webgl2" .claude/skills/run-iron/build.sh` | M5, 2026-12-17, ~1m13 warm WebGPU + 4m48 cold WebGL2 during native compilation |
+| ⏱ [Mixed cache and composition controls](../../../benchmarks/render/frame/split.md) on M5 | ~5 min browser captures plus three diagnostic builds, ~25–50 s each with warm dependencies |
 | ⏱ [Mixed frame profile](../../../benchmarks/render/frame/README.md) on M5 | ~75 s for both browser captures, excluding builds. First diagnostic build ~100 s with warm dependencies. |
 | ⏱ [Live Bevy phase replay](../../../benchmarks/render/coax3d/retained.md) on M5 | ~3 min 15 s per 36-window sweep with images, ~17 s pinned controls, excluding build |
 | ⏱ [Live coax validity](../../../benchmarks/render/coax3d/validity.md) on M5 | ~96 s for 1× and 2× including paused edits, excluding build |

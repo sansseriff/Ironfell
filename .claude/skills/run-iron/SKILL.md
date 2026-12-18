@@ -156,6 +156,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `cargo build -p iron-native`, warm, after adding a native dependency (objc2-core-video) | ~2 min (2m 02s, 2026-10-27) |
 | five-second Metal HUD report of the host via System Events (`.agents/latency/standalone-hud/capture-host.sh`) | ~25 s |
 | native CPU pacing capture, with unlocked screen | ~25 s plus startup |
+| `zsh benchmarks/coax-drag/run.sh` ([fixture and dev-opt build](../../../benchmarks/coax-drag/README.md)) | ~70–90 s after build, keep the native window visible. Expect `IRON_NATIVE_TEST` with 15 passing checks, no errors and four condition summaries with plot samples. The runner stops after 180 s. |
 | packaged native workspace self-test (23 checks, including reload/mode) | ~19–23 s |
 | packaged native filming self-test (14 checks, warm) | ~4 s |
 | `validate-layers.py`, six native GPU readback controls | ~25 s when drawables are available |

@@ -17,7 +17,9 @@ import { normaliseScene, tokensOf, ui, type Tokens } from '../model/scene';
 import { write } from './answer_buffer';
 
 type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
-type Batch = { batch: number; jobs: Job[] };
+type Batch = { batch: number; jobs: Job[]; trace?: boolean };
+/** What the opt-in trace (`model_trace.ts`) learns about one job. */
+type Info = { memo: boolean; stateful: boolean; runMs: number; normaliseMs: number; bytes: number; inputBytes: number; inputHash: string; ports?: Record<string, string> };
 
 const send = postMessage.bind(globalThis);
 const steer = (name: string, instead: string) => () => {
@@ -87,7 +89,7 @@ function uiOf(input: unknown): { tokens: Tokens; size: { width: number; height: 
 
 /** Per node: the last answer of a stateless model, keyed by source and
  *  input; the state of a stateful one, and what resets it. */
-const memo = new Map<string, { key: string; payload: unknown }>();
+const memo = new Map<string, { key: string; payload: unknown; bytes: number }>();
 const states = new Map<string, { source: string; reset: string; state: unknown }>();
 
 function freshState(model: Model): unknown {
@@ -95,12 +97,17 @@ function freshState(model: Model): unknown {
   return s === undefined ? {} : structuredClone(s);
 }
 
-function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; payload: unknown } {
+function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: boolean; payload: unknown } {
   const started = performance.now();
   const model = compile(job.source);
   const stateful = model.state !== undefined;
   const own = uiOf(job.input);
   const key = JSON.stringify(inputs) + JSON.stringify((job.input as Record<string, unknown> | null)?._ui ?? null);
+  if (info) {
+    info.stateful = stateful; info.inputBytes = key.length; info.inputHash = hash(key);
+    // Per input port, so the trace can say which port changed between runs.
+    info.ports = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, hash(JSON.stringify(v) ?? '')]));
+  }
   let state: unknown;
   if (stateful) {
     const reset = JSON.stringify((model.resetOn ?? []).map((k) => inputs[k]));
@@ -126,10 +133,14 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
   if (!stateful) {
     states.delete(job.node);
     const hit = memo.get(job.node);
-    if (hit && hit.key === job.source + '\u0000' + key) return { ok: true, payload: { ...(hit.payload as object), ...extra } };
+    if (hit && hit.key === job.source + '\u0000' + key) {
+      if (info) { info.memo = true; info.bytes = hit.bytes; }
+      return { ok: true, payload: { ...(hit.payload as object), ...extra } };
+    }
   }
   // ui.size: the box layout gave it (0 where nothing set one); the rest is the shared ui.
   const result = model.run(inputs, Object.assign(Object.create(ui), { size: own.size }), state) as { data?: unknown; scene?: unknown; size?: unknown } | undefined;
+  const ran = info ? performance.now() : 0;
   const data = result && typeof result === 'object' && ('data' in result || 'scene' in result || 'size' in result) ? (result.data ?? {}) : (result ?? {});
   const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {}, own.tokens);
   const rawSize = result && typeof result === 'object' ? result.size : undefined;
@@ -139,10 +150,20 @@ function runJob(job: Job, inputs: Record<string, unknown>): { ok: boolean; paylo
       ? { w: Number((rawSize as any).width), h: Number((rawSize as any).height) }
       : undefined;
   // Through JSON: what Rust reads, and an early error for what is not data.
-  const payload = JSON.parse(JSON.stringify({ data, scene, rasters, lines, ...(size ? { size } : {}), ms: performance.now() - started, warnings }));
+  const normalised = performance.now();
+  const text = JSON.stringify({ data, scene, rasters, lines, ...(size ? { size } : {}), ms: normalised - started, warnings });
+  const payload = JSON.parse(text);
+  if (info) { info.runMs = ran - started; info.normaliseMs = normalised - ran; info.bytes = text.length; }
   if (stateful) memo.delete(job.node);
-  else memo.set(job.node, { key: job.source + '\u0000' + key, payload });
+  else memo.set(job.node, { key: job.source + '\u0000' + key, payload, bytes: text.length });
   return { ok: true, payload: { ...payload, ...extra } };
+}
+
+/** FNV-1a of a memo key, so the trace can tell repeated inputs apart without carrying them. */
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16) + ':' + s.length;
 }
 
 /** The value at `path` in an upstream model's data. */
@@ -161,7 +182,7 @@ self.onmessageerror = () => { throw new Error('could not decode code model reque
 
 self.onmessage = (e: MessageEvent<Batch | { shared: SharedArrayBuffer }>) => {
   if ('shared' in e.data) { shared = e.data.shared; return; }
-  const { batch, jobs } = e.data;
+  const { batch, jobs, trace } = e.data;
   /** The data of each model that ran in this batch, for the links downstream. */
   const fresh = new Map<string, unknown>();
   for (const job of jobs) {
@@ -169,8 +190,12 @@ self.onmessage = (e: MessageEvent<Batch | { shared: SharedArrayBuffer }>) => {
     let result: { node: string; ok: boolean; payload: unknown };
     try {
       const inputs = inputsOf(job.input);
-      for (const l of job.links) if (fresh.has(l.node)) inputs[l.field] = at(fresh.get(l.node), l.path);
-      const r = runJob(job, inputs);
+      const linked: string[] | undefined = trace ? [] : undefined;
+      for (const l of job.links) if (fresh.has(l.node)) { inputs[l.field] = at(fresh.get(l.node), l.path); linked?.push(l.field); }
+      const t0 = trace ? performance.now() : 0;
+      const info: Info | undefined = trace ? { memo: false, stateful: false, runMs: 0, normaliseMs: 0, bytes: 0, inputBytes: 0, inputHash: '' } : undefined;
+      const r = runJob(job, inputs, info);
+      if (info) send({ batch, trace: { t: performance.timeOrigin + performance.now(), node: job.node, ...info, totalMs: performance.now() - t0, linked } });
       fresh.set(job.node, (r.payload as { data: unknown }).data);
       result = { node: job.node, ...r };
     } catch (error) {

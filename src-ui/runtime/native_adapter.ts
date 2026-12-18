@@ -1,5 +1,6 @@
 import type { UiRequest } from './protocol';
 import { ModelLoader } from './model_loader';
+import { traceAck } from './model_trace';
 
 const MAX_BATCH_MESSAGES = 256;
 // Fits a valid 4 MiB PNG in base64 (~5.34 MiB) plus its JSON request envelope.
@@ -68,7 +69,9 @@ export class NativeAdapter {
   /** Models and code models run here, in the webview, as on the web; their
    *  answers go back as the same `query_result` call (bitter-lesson `BL-3`). */
   private models = new ModelLoader((node, seq, ok, payload) => {
-    this.query('query_result', [node, seq, ok, payload]).catch((e) => console.warn('query_result', e));
+    const sent = this.query('query_result', [node, seq, ok, payload]);
+    traceAck(node, seq, sent);
+    sent.catch((e) => console.warn('query_result', e));
   });
 
   constructor(core = (window as any).__TAURI__.core, options?: NativeAdapterOptions) {

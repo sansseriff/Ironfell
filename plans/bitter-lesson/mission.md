@@ -10,7 +10,8 @@ This document decides what remains, in what order, and what counts as success.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 
-**Next action · M2.** Measure native coax drag before changing scheduling.
+**Next action · M2.** Trace the exact physics result read by the coax cutaway
+before changing scheduling. Verify unchanged named outputs skip their consumers.
 AF-48 source editing passed its transaction and retry checks. Investigate
 the token preview rejection, then compare authoring effort on matched vq-1
 tasks when a paid rerun is approved.
@@ -18,7 +19,7 @@ tasks when a paid rerun is approved.
 | Work | 🟢 Completed | Next check |
 |---|---|---|
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
-| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control, AF-48 guarded source workspace | 🟡 Native coax measurements. 🔴 Matched AF-48 cost comparison. 🔴 Four more faults, reference PDF and E3 repeat. |
+| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control, AF-48 guarded source workspace and native coax baseline | 🟡 Trace duplicate cutaway work and hidden-view demand. 🔴 Matched AF-48 cost comparison. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
 | 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 First 3D test: change jacket colour without rebuilding the cable. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
@@ -229,23 +230,29 @@ instance. Offer a local fork before editing an imported definition.
 
 #### M2 · See what recomputed during a drag
 
-🟡 Start with a native baseline on the original cryogenic coax document.
-Cross cutaway shown/hidden with clock playing/paused. Include both plots,
-their child kernels and the signal model. Record input-to-present and
-release-to-final-frame latency, queue depth, requests, actual evaluations,
-memo hits, bytes sent and published results per model. Attribute the cost
-to changed input ports. Give agents a compact summary and an opt-in trace
-with an example of wiring named outputs instead of the entire physics record.
+🟢 **17 December · Native baseline.** The [coax benchmark](../../benchmarks/coax-drag/README.md)
+uses the original cable in an unsaved page. Each run crosses cutaway shown
+or hidden with clock playing or paused. It measures eight plot kernels,
+physics, signal and cutaway, including worker queues, port hashes, payload
+estimates, acknowledgements and presentation timing. See the benchmark for
+all runs, sample counts and limitations. The cutaway still computes and
+sends large answers when the embed is removed. No scheduling change yet.
 
-🔴 Check scheduling before changing transport. Trace a physics → cutaway
-update through `chain_code_models` and publication. A worker memo hit resent
-3,592,690 bytes in isolation. Verify whether it happens twice per change in
-the real app. Record the input actually consumed, avoid duplicate requests,
+🟡 **Scheduling before transport.** Physics batches include linked downstream
+jobs. Publication requests more cutaway work. The cutaway missed its memo
+throughout the baseline. Different key order in worker and Rust records can
+change the JSON memo key. Trace both representations of one update through
+`chain_code_models` and publication to establish when they are equivalent.
+Record the input actually consumed, avoid duplicate requests,
 coalesce pending work per model in dependency order and bound in-flight work.
 During a continuous drag show progress without allowing old responses to
 overwrite newer ones. Check convergence at release, cancellation, document
 replacement and explicit errors for oversized results. Test that an unchanged
 named output skips its consumer even when another field changes.
+
+🔴 Repeat with native input in a release build. Give agents a compact
+per-model cost summary and an example wiring named outputs instead of the
+entire physics record.
 
 ### M3 — portable components, assets and partial loading
 
@@ -571,8 +578,8 @@ separate from anyone who saw the fixture, grader or intended solution.
 | 🔴 Native follow-up | Recheck live providers on master, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
 | 🔴 M3 · Packages | Export and import one nested component with its complete dependencies using the document schema. | Reopen offline, verify shared children and independent overrides, then undo. |
 | 🔴 M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
-| 🟡 M2 · Coax baseline | Measure native drag with the current scheduler and original cable. | Compare model executions, bytes, picks and presented frames per control. |
-| 🔴 M2 → M4 · Coax follow-up | Verify scheduler behaviour against the baseline, then build the nested cable with narrow ports. | Confirm unchanged geometry is reused on a temperature change. |
+| 🟢 M2 · Coax baseline | Native dev-opt trace on the original cable, all four conditions. | Repeat in release with native input. |
+| 🟡 M2 → M4 · Coax follow-up | Verify scheduler behaviour against the baseline, then build the nested cable with narrow ports. | Confirm unchanged geometry is reused on a temperature change. |
 | 🔴 M4 · Responsive pages | Test view-sized root layout and width-aware capture and verification. | Compare 900 and 1600 px without changing authored data. |
 | 🔴 M4 after asset contracts | Deliver nested placement and shared geometry first. Then assign materials, lighting and import as a second complete rendering task. | Compare rendered pixels, transformed picks and resource reuse across backends, then B and D. |
 | 🔴 M5 after placement | Build the linked assembly with reversible 3D controls, inspector and shared time. Run a separate frozen-engine interaction challenge. | Exercise cancellation, one undo and synchronized state, then E. |

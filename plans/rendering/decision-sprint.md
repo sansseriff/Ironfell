@@ -127,7 +127,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   15% Chrome CPU on this mixed case. Keep the vector and raster caches.
   A separate foreground must wake composition even with the camera asleep.
   All measured replay misses coincided with material handle changes.
-  Next test ordered interleaved plots with independent editor feedback.
+  [Scientific plot](../../benchmarks/render/plot/README.md) tested
+  interleaved traces with a separate editor overlay. Retaining whole-pixel
+  translations at 16,384 samples per trace saved 33% Chrome CPU. No
+  general win for fractional motion or cursor-only updates. Next test
+  retained sample buffers with smooth transforms and incremental updates.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

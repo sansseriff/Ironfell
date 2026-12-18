@@ -769,7 +769,11 @@ visible. Ask before spending. Start with existing harnesses under
   15% Chrome CPU on this mixed case. Keep the vector and raster caches.
   A separate foreground must wake composition even with the camera asleep.
   All measured replay misses coincided with material handle changes.
-  Next test ordered interleaved plots with independent editor feedback.
+  [Scientific plot](../../benchmarks/render/plot/README.md) tested
+  interleaved traces with a separate editor overlay. Retaining whole-pixel
+  translations at 16,384 samples per trace saved 33% Chrome CPU. No
+  general win for fractional motion or cursor-only updates. Next test
+  retained sample buffers with smooth transforms and incremental updates.
   For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · scientific plot](../benchmarks/render/plot/README.md) | 2026-12-18 · 90 windows and 42 image comparisons. Dense whole-pixel motion saved 33% Chrome CPU. Keep current rendering for fractional and cursor-only cases. Next test retained sample buffers with smooth motion. |
 | [Trial D · retained composition](../benchmarks/render/frame/split.md) | 2026-12-18 · Signal-linked foreground with explicit wake saved 29% worker elapsed and 15% Chrome CPU on mixed coax. Eight settled poses matched. Next test interleaved plots and real editor overlays. |
 | [Trial D · mixed frame profile](../benchmarks/render/frame/README.md) | 2026-12-18 · 278 instrumented entries and 576 stock mixed frames. One moving rectangle triggers 1.24 ms of vector preparation. Test stable coverage reuse and total Chrome CPU next. |
 | [Trial D · live Bevy phase replay](../benchmarks/render/coax3d/retained.md) | 2026-12-18 · Two sweeps across coax and static and moving grids. Reuse skipped preparation on about 72% of frames. Coax CPU fell 6.7–6.8% against matched full preparation. Keep normal rendering and isolate fallback latency and GPU process work next. |

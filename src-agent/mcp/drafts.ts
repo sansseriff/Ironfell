@@ -11,6 +11,13 @@
  * a draft whose last attempt committed, or may have committed, is refused unless
  * the caller passes `confirmReplay`. Anything the host cannot prove (a relay
  * timeout, an abort, a lost ledger) counts as "may have committed".
+ *
+ * Peer safety: the ledger also records the installation and last version each attempt wrote or began
+ * at. A retry first checks the document is still at that version, before any of
+ * the script runs, so a person's or another script's edit made after the agent
+ * inspected the failure is never silently built over: the retry is refused until
+ * the caller rereads and passes `acceptChanges`. Source edits inside the script
+ * stay guarded per source by `rev` (iron.source, `sourceRev`).
  */
 import { randomUUID } from 'node:crypto';
 import { transpileScript } from './iron-tools';
@@ -51,6 +58,9 @@ export interface Draft {
   committed: DraftCommitted;
   /** Commits (and undos) the last attempt reached, in order. */
   commits: LedgerEntry[];
+  /** The document version the last attempt that reached Iron ended at; null when unknown. */
+  seen: number | null;
+  instance: string | null;
   error: string;
   at?: { line: number; column: number };
   running: boolean;
@@ -59,13 +69,26 @@ export interface Draft {
 
 const LEDGER_MARK = '\u0000iron-draft-ledger:';
 
+/** What one attempt reports through its ledger line. */
+export interface LedgerMark {
+  entries: LedgerEntry[];
+  instance: string | null;
+  /** Run start and last successful commit. Never adopt a peer edit as our own. */
+  start: number | null;
+  end: number | null;
+  /** The retry was refused before the script ran: the document was not at `expect`. */
+  stale?: boolean;
+}
+
 /**
  * Wrap transpiled script JS so its commits are recorded and reported in the
  * logs, whether it returns or throws. Appended after transpiling, so parse
- * locations stay those of the person's source.
+ * locations stay those of the person's source. With `expect`, nothing in the
+ * script runs unless the document is still at that version.
  */
-export function withLedger(js: string): string {
+export function withLedger(js: string, expect: number | null = null, instance: string | null = null, retry = false): string {
   return `const __draftIron = iron; const __draftLedger = [];
+const __draftAt = { start: null, end: null, instance: null };
 iron = Object.assign({}, __draftIron, {
   async tx(...args) {
     const t = await __draftIron.tx(...args);
@@ -74,9 +97,12 @@ iron = Object.assign({}, __draftIron, {
       const entry = { label: String(cargs[0] ?? 'agent script'), state: 'pending' };
       __draftLedger.push(entry);
       try {
+        // Protect property writes too if a peer edits between retry and commit.
+        if (${retry} && cargs[1] == null) cargs[1] = __draftAt.end;
         const r = await commit(...cargs);
         entry.state = r && r.ok === false ? 'rejected' : 'committed';
         if (r && typeof r.version === 'number') entry.version = r.version;
+        if (entry.state === 'committed' && entry.version !== undefined) __draftAt.end = entry.version;
         return r;
       } catch (e) { entry.state = 'unknown'; throw e; }
     };
@@ -85,15 +111,25 @@ iron = Object.assign({}, __draftIron, {
   async undo(...args) { __draftLedger.push({ label: 'iron.undo()', state: 'unknown' }); return __draftIron.undo(...args); },
 });
 try {
+const __draftIdentity = await __draftIron.runIdentity();
+__draftAt.start = __draftAt.end = __draftIdentity.version;
+__draftAt.instance = __draftIdentity.instance;
+if ((${JSON.stringify(instance)} !== null && __draftAt.instance !== ${JSON.stringify(instance)}) ||
+    (${JSON.stringify(expect)} !== null && __draftAt.start !== ${JSON.stringify(expect)})) {
+  __draftAt.stale = true;
+  throw new Error('DraftStale: the document changed since the last attempt (version ${expect} → ' + __draftAt.start + '); nothing ran');
+}
 ${js}
-} finally { __draftIron.log(${JSON.stringify(LEDGER_MARK)} + JSON.stringify(__draftLedger)); }`;
+} finally {
+  __draftIron.log(${JSON.stringify(LEDGER_MARK)} + JSON.stringify({ entries: __draftLedger, ...__draftAt }));
+}`;
 }
 
 /** Remove the ledger line from a run result's logs, returning it (undefined when absent). */
-export function takeLedger(result: unknown): LedgerEntry[] | undefined {
+export function takeLedger(result: unknown): LedgerMark | undefined {
   if (!result || typeof result !== 'object' || !Array.isArray((result as { logs?: unknown }).logs)) return undefined;
   const r = result as { logs: unknown[] };
-  let ledger: LedgerEntry[] | undefined;
+  let ledger: LedgerMark | undefined;
   r.logs = r.logs.filter(line => {
     if (typeof line !== 'string' || !line.startsWith(LEDGER_MARK)) return true;
     try { ledger = JSON.parse(line.slice(LEDGER_MARK.length)); } catch { ledger = undefined; }
@@ -200,6 +236,8 @@ export class DraftStore {
       failure: 'runtime',
       committed: 'none',
       commits: [],
+      seen: null,
+      instance: null,
       error: '',
       running: false,
       touched: Date.now(),
@@ -247,6 +285,7 @@ export function report(draft: Draft): Record<string, unknown> {
     failure: draft.failure,
     committed: draft.committed,
     ...(draft.commits.length ? { commits: draft.commits } : {}),
+    ...(draft.seen !== null ? { documentVersion: draft.seen } : {}),
     error: clip(draft.error, 600),
     ...(location ? { at: location, excerpt: excerpt(draft.source, draft.at!.line) } : {}),
     lines: draft.source.split('\n').length,

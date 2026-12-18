@@ -5,7 +5,7 @@ import { applyEdits, compile, excerpt, takeLedger, withLedger } from '../src-age
 
 /** A fake Iron: runs relayed scripts like `code.run`, with a document that counts commits. */
 function fakeIron() {
-  const state = { version: 1, commits: [] as string[], runs: [] as { document?: string }[], hang: false, rejectNext: false };
+  const state = { instance: "A", version: 1, commits: [] as string[], runs: [] as { document?: string }[], hang: false, rejectNext: false };
   const iron = {
     log: (...a: unknown[]) => logs.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')),
     async tx() {
@@ -21,6 +21,7 @@ function fakeIron() {
       };
     },
     async undo() { state.commits.pop(); return { ok: true }; },
+    async runIdentity() { return { instance: state.instance, version: state.version }; },
   };
   let logs: string[] = [];
   async function relay(_thread: string, tool: string, args: Record<string, unknown>) {
@@ -89,12 +90,18 @@ describe('draft helpers', () => {
     if (!('js' in compiled)) throw new Error(compiled.error);
     const js = withLedger(compiled.js);
     const logs: string[] = [];
-    const iron = { log: (s: string) => logs.push(s), tx: async () => ({ commit: async () => ({ ok: true, version: 3 }) }), undo: async () => ({}) };
+    let version = 2;
+    const iron = { log: (s: string) => logs.push(s), runIdentity: async () => ({ instance: 'A', version }), tx: async () => ({ commit: async () => ({ ok: true, version: ++version }) }), undo: async () => ({}) };
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     expect(await new AsyncFunction('iron', js)(iron)).toBe(7);
     const result = { logs };
-    expect(takeLedger(result)).toEqual([{ label: 'one', state: 'committed', version: 3 }]);
+    expect(takeLedger(result)).toEqual({ instance: 'A', entries: [{ label: 'one', state: 'committed', version: 3 }], start: 2, end: 3 });
     expect(result.logs).toEqual([]);
+    // With an expected version, nothing in the script runs once the document moved on.
+    const guarded = withLedger(compiled.js, 2);
+    await expect(new AsyncFunction('iron', guarded)(iron)).rejects.toThrow('DraftStale: the document changed since the last attempt (version 2 → 3)');
+    expect(version).toBe(3);
+    expect(takeLedger({ logs })).toEqual({ instance: 'A', entries: [], start: 3, end: 3, stale: true });
   });
 });
 
@@ -162,6 +169,28 @@ describe('iron_run drafts over MCP', () => {
     const ok = await call(auth, 'iron_draft', { draft: d.draft, action: 'retry', revision: 3, confirmReplay: true });
     expect(ok.isError).toBe(false);
     expect(iron.state.commits).toEqual(['first:first', 'second:second', 'third:third']);
+  });
+
+  test('a peer edit after a failed attempt refuses the retry until the agent accepts it', async () => {
+    const { iron, call, session } = setup();
+    const auth = session();
+    iron.state.rejectNext = true;
+    const failed = await call(auth, 'iron_run', { script: 'const t = await iron.tx(); t.add("bars"); return await t.commit("bars");' });
+    expect(failed.structuredContent).toMatchObject({ failure: 'rejected', committed: 'none', documentVersion: 1 });
+    const { draft } = failed.structuredContent;
+    // The person edits between the agent reading the failure and retrying it.
+    iron.state.version = 4;
+    iron.state.commits.push('person:drag');
+    const refused = await call(auth, 'iron_draft', { draft, action: 'patch', revision: 1, retry: true, edits: [{ old: 'commit("bars")', new: 'commit("bars v2")' }] });
+    expect(refused.isError, text(refused)).toBe(true);
+    expect(refused.structuredContent, text(refused)).toMatchObject({ stale: true, documentVersion: 1, now: 4, attempts: 1, committed: 'none', revision: 2 });
+    expect(text(refused)).toContain('acceptChanges');
+    expect(iron.state.commits).toEqual(['person:drag']);
+    // The patch stuck; the guard holds until the agent accepts the change.
+    expect((await call(auth, 'iron_draft', { draft, action: 'retry', revision: 2 })).isError).toBe(true);
+    const ok = await call(auth, 'iron_draft', { draft, action: 'retry', revision: 2, acceptChanges: true });
+    expect(ok.isError).toBe(false);
+    expect(iron.state.commits).toEqual(['person:drag', 'bars v2:bars']);
   });
 
   test('a returned preview rejection is repairable even when no commit ran', async () => {

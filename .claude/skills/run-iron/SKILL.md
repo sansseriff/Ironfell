@@ -45,6 +45,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |
+| `bun .claude/skills/run-iron/code-bench/source-workspace-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: source list/read/search bounded with revisions, peer edit refused a stale batch whole, fresh batch edited two models and a parameter with diffs keeping the peer edit, draft retry refused after a peer edit until accepted and still guarded, one undo restored each step, same-version reload refused` |
 | `bun .claude/skills/run-iron/code-bench/presentation-smoke.ts` (Vite on 5197) | ~5 s. Expect `PASS: off-page generated items flagged by commit status, capture frame and iron.verify at 1x/2x; corrected page verifies` |
 | `bun .claude/skills/run-iron/code-bench/capture-frame-smoke.ts` (Vite on 5197) | ~3 s; expect `PASS: 1x/2x PNG pixels map to authored rectangles at full and reduced density` |
 | `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" bun .claude/skills/run-iron/code-bench/design-probes/design-smoke.ts --strict` (`DPR=2` for 2×) | ~10 s at 1× or 2× (9 s, 10 s, 2026-12-16). Expect `71 browser findings (0 gaps/bugs, 0 probe errors)`, the report's count line `ok: 82 · … · observed: 5 · unmeasured: 0 · error: 0`, and exit 0; `--strict` exits 1 on any gap-* or bug-* |
@@ -155,6 +156,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `cargo build -p iron-native`, warm, after adding a native dependency (objc2-core-video) | ~2 min (2m 02s, 2026-10-27) |
 | five-second Metal HUD report of the host via System Events (`.agents/latency/standalone-hud/capture-host.sh`) | ~25 s |
 | native CPU pacing capture, with unlocked screen | ~25 s plus startup |
+| `zsh benchmarks/coax-drag/run.sh` ([fixture and dev-opt build](../../../benchmarks/coax-drag/README.md)) | ~70–90 s after build, keep the native window visible. Expect `IRON_NATIVE_TEST` with 15 passing checks, no errors and four condition summaries with plot samples. The runner stops after 180 s. |
 | packaged native workspace self-test (23 checks, including reload/mode) | ~19–23 s |
 | packaged native filming self-test (14 checks, warm) | ~4 s |
 | `validate-layers.py`, six native GPU readback controls | ~25 s when drawables are available |

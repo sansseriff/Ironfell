@@ -10,15 +10,16 @@ This document decides what remains, in what order, and what counts as success.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 
-**Next action · M2 / AF-48.** Add bounded source listing, line reads and
-search to the SDK. Use the existing guarded batch transaction for writes.
-Verify a peer edit between inspection and retry cannot be overwritten.
-In parallel, measure native coax drag before changing scheduling.
+**Next action · M2.** Trace the exact physics result read by the coax cutaway
+before changing scheduling. Verify unchanged named outputs skip their consumers.
+AF-48 source editing passed its transaction and retry checks. Investigate
+the token preview rejection, then compare authoring effort on matched vq-1
+tasks when a paid rerun is approved.
 
 | Work | 🟢 Completed | Next check |
 |---|---|---|
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
-| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control | 🟡 AF-48 source workspace and native coax measurements. 🔴 Four more faults, reference PDF and E3 repeat. |
+| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control, AF-48 guarded source workspace and native coax baseline | 🟡 Trace duplicate cutaway work and hidden-view demand. 🔴 Matched AF-48 cost comparison. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
 | 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 First 3D test: change jacket colour without rebuilding the cable. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
@@ -164,13 +165,13 @@ and do not count unique context or establish a compaction frequency.
    Allow a small guarded patch and an explicit retry without resending the
    script. Never silently replay a script that may already have committed.
    Keep failed transactions atomic and distinguish earlier successful commits.
-2. 🟡 **Expose a small source workspace in one SDK call.** Offer familiar list,
+2. 🟢 **Expose a small source workspace in one SDK call.** Offer familiar list,
    bounded line reads, search with context, and guarded edits. Let JavaScript
    filter, map, use regular expressions and assemble multiple edits locally.
    Return compact matches, diffs and diagnostics by default. Show one working
    example in discovery. Reuse the native provider's existing file tools for
    real files. Avoid a shell parser or another language runtime in the browser.
-3. 🟡 **Keep one owner per edit.** Draft changes affect only the draft. Live
+3. 🟢 **Keep one owner per edit.** Draft changes affect only the draft. Live
    code-model sources are projections addressed by stable document and node
    identity. Route edits to several models and ordinary property changes through
    one existing transaction, preview it, then commit once. Reject ambiguous or
@@ -182,8 +183,8 @@ and do not count unique context or establish a compaction frequency.
 host keeps failed scripts up to 512 KiB in memory per provider session and
 document. `iron_draft` supports numbered reads, guarded edits and explicit
 retry. Possible earlier writes require confirmation. Parse failures include
-locations. Runtime locations and document-version guards for arbitrary retries
-remain open. The benchmark MCP server does not have this tool.
+locations. Runtime locations remain open. A first parse failure never reaches
+the editor, so it has no version or installation to check against. The benchmark MCP server does not have this tool.
 
 Replaying the vq-1 beam scripts against WebGL2 reproduced the stack error
 and a separate token preview rejection. Both kept the document unchanged.
@@ -200,6 +201,20 @@ repair and isolated preview, both widths change from 5/10 to 21/28. Undo
 now waits for affected models and restores sources, parameter and widths
 before the next read. A timeout or replacement does not invite another undo.
 
+🟢 **17 December · Source workspace.** `iron.source.list` pages through models
+and kernels (50 by default, up to 200). `read` returns up to 200 numbered lines.
+`search` accepts text or a regular expression. Use the returned `rev` with
+`tx.editModel` or `tx.setCodeModel` for an atomic source check. SDK checks
+direct edits of imported kernels and recommends a fork. The Rust revision
+guard checks source content only. Use a document version for property edits.
+
+The [workspace smoke](../../.claude/skills/run-iron/code-bench/source-workspace-smoke.ts)
+verified stale batch refusal, a fresh two-model edit with a parameter and diffs,
+and one undo preserving the peer edit. Native retries after a version change
+require a reread and explicit acceptance. Even then a stale source fails, and
+a same-version reload requires a fresh run. The Rust suite also covers nested
+record overrides after a revision guard.
+
 **Acceptance.** Replay a failed large build with a one-line correction, then
 change two models and a property in one call. Verify failure leaves the
 document untouched, one undo restores the whole successful edit, and a peer
@@ -215,23 +230,29 @@ instance. Offer a local fork before editing an imported definition.
 
 #### M2 · See what recomputed during a drag
 
-🟡 Start with a native baseline on the original cryogenic coax document.
-Cross cutaway shown/hidden with clock playing/paused. Include both plots,
-their child kernels and the signal model. Record input-to-present and
-release-to-final-frame latency, queue depth, requests, actual evaluations,
-memo hits, bytes sent and published results per model. Attribute the cost
-to changed input ports. Give agents a compact summary and an opt-in trace
-with an example of wiring named outputs instead of the entire physics record.
+🟢 **17 December · Native baseline.** The [coax benchmark](../../benchmarks/coax-drag/README.md)
+uses the original cable in an unsaved page. Each run crosses cutaway shown
+or hidden with clock playing or paused. It measures eight plot kernels,
+physics, signal and cutaway, including worker queues, port hashes, payload
+estimates, acknowledgements and presentation timing. See the benchmark for
+all runs, sample counts and limitations. The cutaway still computes and
+sends large answers when the embed is removed. No scheduling change yet.
 
-🔴 Check scheduling before changing transport. Trace a physics → cutaway
-update through `chain_code_models` and publication. A worker memo hit resent
-3,592,690 bytes in isolation. Verify whether it happens twice per change in
-the real app. Record the input actually consumed, avoid duplicate requests,
+🟡 **Scheduling before transport.** Physics batches include linked downstream
+jobs. Publication requests more cutaway work. The cutaway missed its memo
+throughout the baseline. Different key order in worker and Rust records can
+change the JSON memo key. Trace both representations of one update through
+`chain_code_models` and publication to establish when they are equivalent.
+Record the input actually consumed, avoid duplicate requests,
 coalesce pending work per model in dependency order and bound in-flight work.
 During a continuous drag show progress without allowing old responses to
 overwrite newer ones. Check convergence at release, cancellation, document
 replacement and explicit errors for oversized results. Test that an unchanged
 named output skips its consumer even when another field changes.
+
+🔴 Repeat with native input in a release build. Give agents a compact
+per-model cost summary and an example wiring named outputs instead of the
+entire physics record.
 
 ### M3 — portable components, assets and partial loading
 
@@ -322,6 +343,9 @@ separate least-privilege Bun process only after proving sandboxing, resource
 limits, restart and signed builds. Keep agent credentials out of kernels.
 
 #### Remaining rendering work
+
+[Trial D rendering decisions](../rendering/decision-sprint.md) tracks the bounded GPU, host and vector comparisons.
+
 
 Nested transforms/groups and reusable 3D components → shared geometry,
 instancing and dynamic buffers → UVs and textures → authored materials, lights,
@@ -552,13 +576,13 @@ separate from anyone who saw the fixture, grader or intended solution.
 | Start condition | Opus assignment | Evidence the lead independently checks |
 |---|---|---|
 | 🔴 M2 · Trials | Run the four remaining held-out faults and measure final verification after fresh edits. | Inspect before/after pixels and the diagnosis trace, rerun preservation and verify undo. Obtain approval for paid trials. |
-| 🟡 M2 · AF-48 | Add bounded source reads and search. Check concurrent editing and compare with vq-1. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
+| 🟡 M2 · AF-48 | Source workspace and concurrent editing verified. Investigate token preview and compare with vq-1. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
 | 🔴 M1 · Deferred | Reconcile account and sync changes in the server design, then deliver the signed-in library and reconnect flow once the combined service contract is verified. | Two devices, same persistent ID, offline replay, revoked access and no silent data deletion. |
 | 🔴 Native follow-up | Recheck live providers on master, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
 | 🔴 M3 · Packages | Export and import one nested component with its complete dependencies using the document schema. | Reopen offline, verify shared children and independent overrides, then undo. |
 | 🔴 M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
-| 🟡 M2 · Coax baseline | Measure native drag with the current scheduler and original cable. | Compare model executions, bytes, picks and presented frames per control. |
-| 🔴 M2 → M4 · Coax follow-up | Verify scheduler behaviour against the baseline, then build the nested cable with narrow ports. | Confirm unchanged geometry is reused on a temperature change. |
+| 🟢 M2 · Coax baseline | Native dev-opt trace on the original cable, all four conditions. | Repeat in release with native input. |
+| 🟡 M2 → M4 · Coax follow-up | Verify scheduler behaviour against the baseline, then build the nested cable with narrow ports. | Confirm unchanged geometry is reused on a temperature change. |
 | 🔴 M4 · Responsive pages | Test view-sized root layout and width-aware capture and verification. | Compare 900 and 1600 px without changing authored data. |
 | 🔴 M4 after asset contracts | Deliver nested placement and shared geometry first. Then assign materials, lighting and import as a second complete rendering task. | Compare rendered pixels, transformed picks and resource reuse across backends, then B and D. |
 | 🔴 M5 after placement | Build the linked assembly with reversible 3D controls, inspector and shared time. Run a separate frozen-engine interaction challenge. | Exercise cancellation, one undo and synchronized state, then E. |
@@ -640,7 +664,7 @@ The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 
 | ID | State | Capability and remaining check |
 |---|---|---|
-| 1.1 | 🟢 W | Keep tx.* authoritative for document mutations. M2 proposes editable source drafts. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
+| 1.1 | 🟢 W | Keep tx.* authoritative for document mutations. M2 native drafts verified. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
 | 1.2 | 🟢 W | Bounded declarative view, stable references and overrides. |
 | 1.3 | 🟢 W | Guarded source edits, planning and stale-version rejection. |
 | 1.4 | 🟢 W | Searchable typed discovery and executable examples. |

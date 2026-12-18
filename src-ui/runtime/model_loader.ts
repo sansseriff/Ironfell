@@ -13,6 +13,7 @@
  */
 
 import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, type Answer } from './answer_buffer';
+import { now, record, tracing, type TraceEvent } from './model_trace';
 
 import type { EngineEvent } from './protocol.generated';
 export type QueryRequest = Extract<EngineEvent, { ty: 'queries' }>['requests'][number];
@@ -68,9 +69,10 @@ class CodeRunner {
       w.terminate();
       throw error;
     }
-    w.onmessage = (e: MessageEvent<{ batch: number; started?: string; poke?: true; result?: Answer['result'] }>) => {
+    w.onmessage = (e: MessageEvent<{ batch: number; started?: string; poke?: true; result?: Answer['result']; trace?: Omit<Extract<TraceEvent, { k: 'eval' }>, 'k' | 'batch'> }>) => {
       if (this.worker !== w) return;
-      const { batch, started, result } = e.data;
+      const { batch, started, result, trace } = e.data;
+      if (trace) { record({ k: 'eval', batch, ...trace }); return; }
       if (started !== undefined) {
         // Already answered through the buffer: it has finished.
         if (!this.batches.get(batch)?.some((j) => j.node === started)) return;
@@ -132,10 +134,16 @@ class CodeRunner {
   }
 
   private deliver(batch: number, job: QueryRequest, ok: boolean, payload: unknown) {
-    if (this.newest.get(job.node) !== batch) return;
+    const dropped = this.newest.get(job.node) !== batch;
+    if (tracing()) record({ k: 'deliver', t: now(), batch, node: job.node, seq: job.seq, dropped, collected: !dropped && !!this.sink });
+    if (dropped) return;
     this.newest.delete(job.node);
     if (this.sink) this.sink.push([job.node, job.seq, ok, payload]);
-    else this.answer(job.node, job.seq, ok, payload);
+    else if (tracing()) {
+      const t = now();
+      this.answer(job.node, job.seq, ok, payload);
+      record({ k: 'answer', t, node: job.node, seq: job.seq, ok, sendMs: now() - t });
+    } else this.answer(job.node, job.seq, ok, payload);
   }
 
   /** Jobs whose answer is still wanted. */
@@ -200,8 +208,10 @@ class CodeRunner {
     for (const j of jobs) this.newest.set(j.node, id);
     try {
       const worker = this.spawn();
-      worker.postMessage({ batch: id, jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
+      const trace = tracing();
+      worker.postMessage({ batch: id, ...(trace ? { trace } : {}), jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
       this.batches.set(id, [...jobs]);
+      if (trace) record({ k: 'batch', t: now(), batch: id, nodes: jobs.map((j) => j.node), outstanding: this.batches.size });
       this.watchStart();
     } catch (error) {
       // A synchronous clone/send error belongs to these jobs alone. Never
@@ -237,6 +247,13 @@ class CodeRunner {
 
 }
 
+/** A request's input when it is a record of plain scalars (for the trace). */
+function scalarsOf(input: unknown): { scalars?: Record<string, unknown> } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const values = Object.entries(input).filter(([k]) => k !== '_ui' && k !== '_kinds');
+  return values.every(([, v]) => v === null || typeof v !== 'object') ? { scalars: Object.fromEntries(values) } : {};
+}
+
 export class ModelLoader {
   private flights = new Map<string, AbortController>();
   private code: CodeRunner;
@@ -256,6 +273,7 @@ export class ModelLoader {
   request(requests: QueryRequest[], reset = false) {
     if (this.disposed) return;
     if (reset) this.reset();
+    if (tracing()) for (const r of requests) record({ k: 'request', t: now(), node: r.node, seq: r.seq, model: r.model, links: (r.links ?? []).map((l) => l.node), reset, ...scalarsOf(r.input) });
     this.code.run(requests.filter((r) => r.model.startsWith('code:')));
     for (const r of requests) if (!r.model.startsWith('code:')) void this.run(r);
   }

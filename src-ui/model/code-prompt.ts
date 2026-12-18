@@ -53,6 +53,18 @@ declare const iron: {
     list(): Promise<{ name: string; title: string; about: string }[]>;
     describe(name: string): Promise<string>;  // its inputs, outputs, example, AND full template/kernel source
   };
+  /** Code model and component kernel sources, read from the document each time (the node owns its source).
+   *  Every read gives each source's rev: pass it to tx.editModel / tx.setCodeModel and the commit is refused
+   *  if that source changed since (a person's edit, another script). Filter, map and regex the results here,
+   *  then put all edits and other changes in ONE tx: preview, commit once. Diffs come back as sources. */
+  source: {
+    list(o?: { in?: string; name?: string; offset?: number; limit?: number }): Promise<{ version: number; total: number; next?: number; sources: SourceFile[] }>;   // in: page or definition id. 50 entries by default, max 200. Pass next as offset.
+    read(id: string, range?: { from?: number; to?: number; around?: number }): Promise<{ id: string; name: string; rev: string; version: number; bytes: number;
+      lines: number; from: number; to: number; more?: true; text: string }>;   // at most 200 numbered lines; around: ±20, that line marked >
+    search(pattern: string | RegExp, o?: { ids?: string[]; context?: number; limit?: number }): Promise<{ version: number; total: number; truncated: boolean; matches: SourceMatch[] }>;
+                                              // a string matches literally; context lines 0..5 (1), limit 1..200 (50)
+  };
+  runIdentity(): Promise<{ instance: string; version: number }>; // document installation and version at script start, before any edits
   tokens(): Promise<{ theme: 'light' | 'dark'; tokens: { name: string; light: string; dark: string; id: string | null }[] }>; // every '@name', both colours, the theme shown
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
@@ -153,6 +165,15 @@ interface Index {
   selection: string[];
 }
 
+interface SourceFile {
+  id: string; name: string; kind: 'model' | 'kernel'; rev: string; lines: number; bytes: number; status?: string; error?: string;
+  // A kernel's definition: editing it changes every placed instance (an instance's own inputs: tx.set / tx.override).
+  owner: { kind: 'page'; composition: string | null } | { kind: 'definition'; definition: string; name: string; imported?: string };
+  editable: boolean; why?: string;          // imported std: kernels are read-only: tx.fork the definition first
+}
+interface SourceMatch { id: string; name: string; rev: string; line: number; column: number; match: string; text: string }   // text: numbered context, match line marked >
+interface SourceDiff { id: string; name: string; rev: string; diff: string }   // rev after the edit; diff: '@@ line N' with - / + lines
+
 interface HumanDelta {
   paramChanges: { id: string; name: string; before: unknown; after: unknown }[];  // sliders and params
   overrideChanges: { id: string; name: string; entries: Record<string, { before: unknown; after: unknown }> }[];  // drags
@@ -225,8 +246,8 @@ interface Tx {
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data).
    *  In a stack it is a box like any other: width / height fix it, flexGrow / alignSelf size it, else the size run returns; ui.size is what it got. */
   createCodeModel(parent: NodeRef, o: BoxOpts & { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
-  setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }): void;
-  editModel(id: string, old: string, replacement: string): void; // unique literal match at commit, sequential edits; don't mix with source replacement
+  setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out>; rev?: string }): void;   // replacing a source: pass its rev
+  editModel(id: string, old: string, replacement: string, o?: { rev?: string }): void; // unique literal match at commit, sequential edits; don't mix with source replacement
   setParam(id: NodeRef, value: number | string | boolean): void;   // a param, or a placed std:slider's level
   setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries as a constant record (any safe item key, drags keep committing; {} clears)
   /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content on a
@@ -241,22 +262,22 @@ interface Tx {
   set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
   reparent(id: NodeRef, parent: NodeRef): void;
-  plan(): Promise<{ ok: boolean; version: number; verbs?: string[]; operations?: number; errors?: unknown[] }>; // plan only, no mutation or execution; pass version to commit to reject intervening edits
+  plan(): Promise<{ ok: boolean; version: number; verbs?: string[]; operations?: number; errors?: unknown[]; sources?: SourceDiff[] }>; // plan only, no mutation or execution; pass version to commit to reject intervening edits
   /** Look before you commit: this tx applied to a throwaway copy of the document (as of version), code models run,
    *  and a picture of a 2D or 3D composition or camera (id, name, or a Ref this tx makes). The document, the person's undo
    *  and this tx are unchanged: commit it (with version to reject intervening edits) or change it and preview again.
    *  iron_run attaches the image. Width and height set the 2D layout report viewport, not the PNG dimensions. */
-  preview(o: { composition: NodeRef; theme?: 'light' | 'dark'; width?: number; height?: number }): Promise<PreviewShot & { version?: number }>;
+  preview(o: { composition: NodeRef; theme?: 'light' | 'dark'; width?: number; height?: number }): Promise<PreviewShot & { version?: number; sources?: SourceDiff[] }>;
   // 1–8 ordered compositions or cameras, including refs made in this transaction. One isolated copy.
   // Region and density are 2D only. Successful images survive individual failures. Running clocks may advance.
-  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number; theme?: 'light' | 'dark' }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[] }>;
+  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number; theme?: 'light' | 'dark' }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[]; sources?: SourceDiff[] }>;
   /** Applies everything atomically. Waits for affected models. If timedOut, the edit succeeded but results may still be pending. Do not repeat the edit.
    *  version is the one your commit made. codeModels and layout were read after it, as of observedVersion: when that is
    *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
    *  stale: the document was replaced after your commit succeeded, so nothing was observed. Do not repeat the edit.
    *  layout, per 2D page with a problem: texts that overlap (with where), texts running past their container,
    *  what runs past the presentation frame's ${FRAME_W} × ${FRAME_H} edge, and a large empty part of it. Fix these, then iron.verify() before finishing a turn. */
-  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+  commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; sources?: SourceDiff[]; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;
@@ -419,6 +440,19 @@ defineModel({
 })${'`'} });
 const proposed = await rotary.preview({ composition: panel });
 if (proposed.ok) await rotary.commit('Add rotary handles', proposed.version);
+
+// ---- IDIOM 5: source workspace — search every model, edit several and a param in one guarded commit ----
+const { matches, truncated, version } = await iron.source.search(/const scale = \d+/, { context: 1 });   // compact: id, rev, line, numbered context
+if (!matches.length || truncated) return 'Narrow the search by ids or check the pattern';
+console.log(matches.map(m => m.text).join('\n'));
+const lines = await iron.source.read(matches[0].id, { around: matches[0].line });     // ≤ 200 numbered lines when you need more
+const batch = await iron.tx();
+for (const m of matches) batch.editModel(m.id, m.match, m.match.replace(/\d+$/, n => String(+n * 2)), { rev: m.rev });
+batch.setParam((await iron.index()).params[0].id, 7);   // ordinary property changes join the same transaction
+const look = await batch.preview({ composition: (await iron.index()).compositions[0].id });   // look.sources: each diff
+if (!look.ok) return look.errors;   // a missing, ambiguous or stale match names its line; nothing changed
+const done = await batch.commit('Double every scale', version);   // all or nothing, one undo step; refused if a source changed since read
+return { ok: done.ok, errors: done.errors, sources: done.sources, models: done.codeModels };
 `;
 
 export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.

@@ -105,8 +105,11 @@ flowchart TD
 ### Status
 
 | Stage | Status |
+| [Trial D · rendering decisions](rendering/decision-sprint.md) | 2026-12-17 · Recorded the five-day comparison and decision thresholds. Next, measure matched controls and mixed scientific content. |
 |---|---|
 | [Trial D · renderer probe](../benchmarks/render/README.md) | 2026-12-17 · Standalone native wgpu benchmark and retained polygon renderer. Two M5 runs rotating 10k stars took 0.30–0.36 ms vs Vello GPU 6.24–6.67 ms offscreen. Next verify real M2 content and presentation. |
+| [M2 · Coax baseline](../benchmarks/coax-drag/README.md) | 2026-12-17 · Added opt-in worker, native and presentation tracing. In three complete four-condition runs, the cutaway sent an estimated 78–110 MB per drag even though only 0–8 acknowledgements per drag reported acceptance. Removing the embed left computation active. Next trace the exact upstream input before changing scheduling. |
+| [M2 · AF-48 workspace](bitter-lesson/mission.md#m2--patchable-source-and-batched-edits-af-48-proposal) | 2026-12-17 · Added paginated source listing, numbered reads, search and guarded multi-model edits. WebGL2 verified stale rejection, peer preservation, one undo and refusal after same-version reload. Rust regression covers record overrides after guards. Matched cost and context comparison pending. |
 | [M2 · AF-48](bitter-lesson/mission.md#m2--patchable-source-and-batched-edits-af-48-proposal) | 2026-12-17 · Native failed-script drafts, guarded patch/retry and affected-model readiness after undo. Controlled beam repair 173 vs 20,945 bytes. 327 Bun and 84 Rust tests passed, six WebGL2 smoke assertions, 1×/2× presentation and batch-edit checks passed. Next are bounded source search and peer-edit checks. |
 | [Reactive 3D components](bitter-lesson/mission.md#first-3d-check--fine-grained-reactivity-on-the-coax-cutaway) | 2026-12-17 · Planned native drag measurements and scheduling checks in M2, independently reactive cable parts in M4 and continuous-input verification in M5/D. |
 | [Product queue](bitter-lesson/mission.md#checkpoint-and-next-action) | 2026-12-17 · Added status markers, separated completed trials from remaining checks and selected M2 draft repair as the next step. |

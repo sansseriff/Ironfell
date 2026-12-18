@@ -87,6 +87,8 @@ pub struct FrameResult {
     pub gpu_done: Option<f64>,
     /// The vsync it was planned for; 0.0 when unplanned.
     pub planned: f64,
+    /// When it reached the display (`presentedTime`).
+    pub glass: f64,
     /// Reached the display at least half a refresh later than usual for its plan.
     pub missed: bool,
 }
@@ -209,7 +211,7 @@ impl PresentFeedback {
                 late > sorted[sorted.len() / 2] + self.period * 0.5
             };
             self.stats.misses += missed as u32;
-            results.push(FrameResult { start: frame.start, present: frame.present, gpu_done, planned: frame.planned, missed });
+            results.push(FrameResult { start: frame.start, present: frame.present, gpu_done, planned: frame.planned, glass, missed });
             self.stats.to_glass.push(to_glass);
             if frame.engaged {
                 self.stats.engaged_to_glass.push(to_glass);

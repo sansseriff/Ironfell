@@ -19,6 +19,7 @@ import { lookAt } from './look-at';
 
 import type { CameraView } from './discovery.generated';
 import { explain, type ExplainOptions } from './explain';
+import { checkEdits, describe, readLines, sourceRev, search as searchSources, type PendingEdit, type ReadRange, type SearchOptions, type SourceEntry, type SourceOwner } from './source-workspace';
 import type { DocumentCommand, DocumentReplies, ReplyOf, NodeDto, TreeAnswer, SceneView, SpatialHit, SpatialQuery } from '../runtime/protocol.generated';
 import type { PreviewAnswer, PreviewRequest, PreviewBatchRequest, PreviewBatchAnswer } from '../runtime/preview';
 
@@ -474,6 +475,11 @@ export function makeCodeTools(host: CodeHost) {
       list: () => once().library.list(),
       describe: (name: string) => once().library.describe(name),
     },
+    source: {
+      list: (o?: { in?: string; name?: string; offset?: number; limit?: number }) => once().source.list(o),
+      read: (id: string, range?: ReadRange) => once().source.read(id, range),
+      search: (pattern: string | RegExp, o?: SearchOptions) => once().source.search(pattern, o),
+    },
   };
 }
 
@@ -573,6 +579,64 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   const placedItems = (views: SceneView[]) => views.flatMap(({ items, ...view }) => items.map(item => ({ ...view, ...item })));
 
   const isOverrides = (v: unknown) => v === '{}' || (v !== null && typeof v === 'object' && !Array.isArray(v));
+
+  // ---- Sources (AF-48): code models and kernels, read from the document each time ----
+
+  /** Every authored code model's source, with who owns it, read in one document version. */
+  async function sourceEntries(): Promise<{ version: number; entries: SourceEntry[] }> {
+    const data = await inventory({ types: ['code_model', 'definition', 'template'], leaves: ['query.source', 'query.model', 'import.source'] });
+    const byId = new Map(data.nodes.map((n) => [n.id, n]));
+    const entries: SourceEntry[] = [];
+    for (const n of data.nodes) {
+      if (n.type !== 'code_model') continue;
+      const source = n.leaves?.['query.source']?.authored;
+      if (typeof source !== 'string' || n.leaves?.['query.model']?.resolved !== 'code:js') continue;
+      // A kernel sits in its definition, or in the definition's template.
+      let up = n.parent ? byId.get(n.parent) : undefined;
+      if (up?.type === 'template') up = up.parent ? byId.get(up.parent) : undefined;
+      const imported = up?.type === 'definition' ? up.leaves?.['import.source']?.resolved : undefined;
+      const owner: SourceOwner = up?.type === 'definition'
+        ? { kind: 'definition', definition: up.id, name: up.name ?? '', ...(typeof imported === 'string' && imported ? { imported } : {}) }
+        : { kind: 'page', composition: n.page ?? null };
+      const locked = owner.kind === 'definition' && owner.imported;
+      entries.push({
+        id: n.id, name: n.name ?? '', kind: owner.kind === 'definition' ? 'kernel' : 'model', owner, source,
+        editable: !locked,
+        ...(locked ? { why: `${n.id} is the kernel of imported ${owner.imported}: tx.fork(${JSON.stringify(owner.definition)}, name) makes a local copy to edit` } : {}),
+      });
+    }
+    return { version: data.version, entries };
+  }
+  /** The source workspace: bounded listing, numbered reads and search, each with revisions for guarded edits. */
+  const source = {
+    async list(o: { in?: string; name?: string; offset?: number; limit?: number } = {}) {
+      const { version, entries } = await sourceEntries();
+      const filtered = entries.filter((e) => (!o.in || (e.owner.kind === 'page' ? e.owner.composition : e.owner.definition) === o.in) && (!o.name || e.name.includes(o.name)));
+      const offset = Math.max(0, Math.floor(o.offset ?? 0));
+      const limit = Math.max(1, Math.min(200, Math.floor(o.limit ?? 50)));
+      if (!Number.isFinite(offset) || !Number.isFinite(limit)) throw new Error('source.list: invalid offset or limit');
+      const shown = filtered.slice(offset, offset + limit);
+      const live = shown.filter((e) => e.kind === 'model').map((e) => e.id);
+      const st = new Map((await status(live).catch(() => [])).map((m) => [m.id, m]));
+      return { version, total: filtered.length, ...(offset + limit < filtered.length ? { next: offset + limit } : {}), sources: shown.map((e) => {
+        const s = st.get(e.id);
+        return { ...describe(e), ...(s?.status ? { status: s.status } : {}), ...(s?.error ? { error: String(s.error).slice(0, 400) } : {}) };
+      }) };
+    },
+    async read(id: string, range: ReadRange = {}) {
+      // One numbered read should not pull every other model across the bridge.
+      const { version, nodes } = await readTree({ scope: String(id), depth: 0, leaves: ['query.source', 'query.model'] });
+      const node = nodes[0];
+      const text = node?.leaves?.['query.source']?.authored;
+      if (node?.type !== 'code_model' || node.leaves?.['query.model']?.resolved !== 'code:js' || typeof text !== 'string')
+        throw new Error(`${id} is not a code model or kernel with a literal source; iron.source.list() lists them`);
+      return { id: node.id, name: node.name ?? '', rev: sourceRev(text), version, bytes: new TextEncoder().encode(text).length, ...readLines(text, range) };
+    },
+    async search(pattern: string | RegExp, o: SearchOptions = {}) {
+      const { version, entries } = await sourceEntries();
+      return { version, ...searchSources(entries, pattern, o) };
+    },
+  };
 
   async function index() {
     const [data, groups] = await Promise.all([
@@ -738,6 +802,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
 
   class Tx {
     private intents: Intent[] = [];
+    /** The source edits among the intents, checked against the document before planning (`checkEdits`). */
+    private edits: PendingEdit[] = [];
     /** Which call wrote each intent, for errors. */
     private calls: string[] = [];
     private refs: Ref[] = [];
@@ -1090,14 +1156,32 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       }
       return m;
     }
-    setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out> }) {
+    setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out>; rev?: string }) {
       this.begin(`setCodeModel ${id}`);
+      if (o.rev !== undefined && typeof o.source !== 'string') throw new Error('setCodeModel: rev guards a source replacement; pass source with it');
+      if (typeof o.source === 'string' && !id.toString().startsWith('$')) {
+        if (o.rev !== undefined) this.push({ op: 'sourceRev', id: this.id(id), rev: String(o.rev) });
+        this.edits.push({ kind: 'replace', id: this.id(id), source: o.source, rev: o.rev, call: this.call });
+      }
       const scene = this.scenes.get(id.toString());
       this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs, this.uiInput(scene)) } : {}) } });
     }
-    editModel(id: string, old: string, replacement: string) {
+    /** Splice one unique literal match of a model's or kernel's source. With `rev` (from iron.source),
+     *  the whole commit is refused if that source changed since it was read. */
+    editModel(id: string, old: string, replacement: string, o: { rev?: string } = {}) {
       this.begin(`editModel ${id}`);
-      this.push({ op: 'editModel', id, old, new: replacement });
+      if (typeof old !== 'string' || typeof replacement !== 'string') throw new Error('editModel(id, old, replacement): old and replacement are strings');
+      const node = this.id(String(id));
+      if (o?.rev !== undefined) this.push({ op: 'sourceRev', id: node, rev: String(o.rev) });
+      this.edits.push({ kind: 'edit', id: node, old, new: replacement, rev: o?.rev, call: this.call });
+      this.push({ op: 'editModel', id: node, old, new: replacement });
+    }
+    /** The source edits applied to the sources as the document holds them now: diffs, or every problem. */
+    private async checkSources(): Promise<{ diffs: import('./source-workspace').SourceDiff[] } | { errors: string[] } | null> {
+      const edits = this.edits.filter((e) => !e.id.startsWith('$'));
+      if (!edits.length) return null;
+      const { entries } = await sourceEntries();
+      return checkEdits(edits, new Map(entries.map((e) => [e.id, e])));
     }
     setParam(id: NodeRef, value: number | string | boolean) {
       this.begin(`setParam ${id}`);
@@ -1191,10 +1275,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     }
 
     async plan() {
+      const checked = await this.checkSources();
+      if (checked && 'errors' in checked) return { ok: false, version: await version(), errors: checked.errors };
       live();
       const r = await host.command({ op: 'tx_plan', instance: this.instance, intents: this.intents });
       live();
-      return r;
+      return checked && r.ok ? { ...r, sources: checked.diffs } : r;
     }
     /** `tx_apply`'s errors, each named by the call that wrote its intent. */
     private say(errors: { op?: number | null; message: string }[]) {
@@ -1206,6 +1292,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (!!o?.composition === (o?.shots !== undefined)) throw new Error('preview: pass { composition } or { shots }');
       if (o.shots && o.theme !== undefined) throw new Error('preview: give each shot its theme');
       const common = { intents: JSON.stringify(this.intents), width: o.width, height: o.height };
+      const checked = await this.checkSources();
+      if (checked && 'errors' in checked) return { ok: false, version: await version(), errors: checked.errors };
+      const sources = checked ? { sources: checked.diffs } : {};
       await ready();
       const r = await host.preview(o.composition
         ? { ...common, composition: String(o.composition), ...(o.theme !== undefined ? { theme: o.theme } : {}) }
@@ -1220,11 +1309,15 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         if (shot.image) ctx.images.push(shot.image);
         return shot.frame ? { ...shot, frame: presented(shot.frame) } : shot;
       };
-      if ('shots' in r) return { ok: r.ok, version: r.version, shots: r.shots.map(attach), ...(r.errors ? { errors: this.say(r.errors) } : {}) };
-      return { ...attach(r), version: r.version };
+      if ('shots' in r) return { ok: r.ok, version: r.version, shots: r.shots.map(attach), ...(r.errors ? { errors: this.say(r.errors) } : {}), ...sources };
+      return { ...attach(r), version: r.version, ...sources };
     }
     async commit(label = 'agent script', expectVersion?: number) {
       if (!this.intents.length) return { ok: true, version: await version(), ids: {} };
+      // Caught here with lines; the planner checks the same again, atomically, with any revisions.
+      const checked = await this.checkSources();
+      if (checked && 'errors' in checked) return { ok: false, errors: checked.errors, version: await version() };
+      const sources = checked ? { sources: checked.diffs } : {};
       live();
       const r = await host.command({ op: 'tx_apply', instance: this.instance, request: { label, intents: this.intents, expect_version: expectVersion ?? null } });
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
@@ -1232,10 +1325,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
       this.intents = [];
       this.calls = [];
+      this.edits = [];
       // The write succeeded. Observations of another instance are discarded without
       // telling the caller to retry an already committed transaction. Peer edits
       // to the same instance keep the feedback, labelled with the version observed.
-      const stale = { ok: true, version: r.version, stale: true, codeModels: [], timedOut: false };
+      const stale = { ok: true, version: r.version, stale: true, codeModels: [], timedOut: false, ...sources };
       const replaced = () => ctx.signal?.aborted;
       try {
         const readiness = await waitForModels(host, r.models, 10000, ctx.signal);
@@ -1245,7 +1339,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const now = await identify();
         if (now.instance !== this.instance) return stale;
         wrote(now, r.version, layout);
-        return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}) };
+        return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}), ...sources };
       } catch (error) {
         if (replaced() || error instanceof DocumentReplaced) return stale;
         throw error;
@@ -1378,6 +1472,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   const cameraQuery = ({ comp, camera, viewport }: CameraView) => ({ in: comp, scene3d: true as const, camera, viewport });
   const iron = {
     ...discovery,
+    async runIdentity() {
+      const { instance, version } = await bound();
+      return { instance, version };
+    },
     async view(scope: string | null = null, options: ViewOptions = {}) {
       // Read the version first so a concurrent edit can only make a later commit stale.
       const at = await version();
@@ -1396,7 +1494,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     visibility: (view: CameraView, target: string, { grid, near }: { grid?: number; near?: number } = {}) =>
       spatial({ ...cameraQuery(view), visibility: target, grid, near }),
     raycast: (comp: string, origin: number[], direction: number[]) => spatial({ in: comp, scene3d: true, ray: { origin, direction } }),
-    index, get, query, humanDelta,
+    index, get, query, humanDelta, source,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
     /** Every theme token '@name' reads, with its light and dark colour: the document's, then the
      *  built-ins (id null until a first use adds the theme to the document), and the theme shown. */
@@ -1451,5 +1549,5 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     toPixel,
   };
 
-  return { iron, shown, bind: bound, index, humanDelta, mark, get, query, sceneItems, tree, find, library };
+  return { iron, shown, bind: bound, index, humanDelta, mark, get, query, sceneItems, tree, find, library, source };
 }

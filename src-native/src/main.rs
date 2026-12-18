@@ -2,6 +2,7 @@
 mod agent_host;
 mod bridge;
 mod display_link;
+mod drag_trace;
 mod frame_budget;
 mod gpu_timing;
 mod latency_probe;
@@ -84,6 +85,7 @@ impl Host {
         }
         let layer_probe = latency_probe::Probe::install(&mut app);
         let trace = simulation_probe::install(&mut app);
+        drag_trace::install();
         let pacing = pacing::install(&mut app);
         motion_3d::install(&mut app);
         app.finish();
@@ -225,6 +227,7 @@ impl Host {
         }
         self.prepare_session();
         let opened = std::mem::take(&mut self.session_opened);
+        drag_trace::begin_tick(start);
         for _ in 0..256 {
             let deferred = self.deferred_release.is_some();
             let Some(request) = self.deferred_release.take().or_else(|| self.bridge.pop()) else {
@@ -274,7 +277,10 @@ impl Host {
                 }}));
                 continue;
             }
+            drag_trace::popped();
+            let traced = drag_trace::answer_of(&request);
             let (answer, edge) = bridge::dispatch(&mut self.app, request);
+            drag_trace::answered(traced, answer.as_ref());
             if let Some(answer) = answer {
                 self.bridge.send(answer);
             }
@@ -301,6 +307,7 @@ impl Host {
             let results =
                 present.after_frame(start, self.pacing.planned_vsync(timing), step, self.pacing.engaged());
             self.pacing.observe_frames(&results);
+            drag_trace::presented(&results);
             present.note_margin(self.pacing.margin_ms());
         }
         // adaptive pacing: low latency while dragging. Left button held over the
@@ -315,6 +322,7 @@ impl Host {
                 .active_gesture()
                 .is_some();
         self.pacing.set_engaged(dragging);
+        drag_trace::end_tick(self.app.rendered_last_frame(), dragging);
         self.frames += 1;
         if self.frames == 30 {
             println!("IRON_NATIVE_PRESENTATION {}", self.surface.presentation());
@@ -461,11 +469,21 @@ fn native_test(
     window: tauri::WebviewWindow,
     action: String,
     report: Option<Value>,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     if std::env::var_os("IRON_NATIVE_SELF_TEST").is_none() {
         return Err("self-test controls disabled".into());
     }
     match action.as_str() {
+        // The drag trace (`drag_trace.rs`): `{cmd: start|clock|take|stop}`.
+        "drag_trace" => {
+            let cmd = report.as_ref().and_then(|r| r["cmd"].as_str()).ok_or("drag_trace needs {cmd}")?;
+            return drag_trace::control(cmd);
+        }
+        // Write a driver's measurement to `IRON_NATIVE_DRAG_TRACE_OUT`.
+        "dump" => {
+            let path = std::env::var("IRON_NATIVE_DRAG_TRACE_OUT").map_err(|_| "set IRON_NATIVE_DRAG_TRACE_OUT")?;
+            std::fs::write(path, serde_json::to_vec(&report).unwrap()).map_err(|e| e.to_string())?
+        }
         "trace" => std::fs::write(
             ".agents/native-concurrency.json",
             serde_json::to_vec_pretty(&report).unwrap(),
@@ -489,7 +507,7 @@ fn native_test(
         "close" => window.close().map_err(|e| e.to_string())?,
         _ => return Err("unknown self-test action".into()),
     }
-    Ok(())
+    Ok(Value::Null)
 }
 fn main() {
     let mut expose_diagnostic = std::env::var_os("IRON_NATIVE_LAYER_PROBE").is_some()
@@ -522,7 +540,20 @@ fn main() {
                 if film && !payload.url().query_pairs().any(|(k,v)| k == "latencyFilm" && v == "1") {
                     return;
                 }
-                let script = if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {
+                // The coax drag baseline loads a document from a file the
+                // harness names (a disposable copy), before its script runs.
+                if let Ok(path) = std::env::var("IRON_NATIVE_COAX_FIXTURE") {
+                    let fixture = std::fs::read_to_string(&path).unwrap_or_default();
+                    let config = std::env::var("IRON_NATIVE_COAX_CONFIG").unwrap_or_else(|_| "{}".into());
+                    let _ = webview.eval(format!(
+                        "window.__coaxFixture={};window.__coaxConfig={};",
+                        serde_json::to_string(&fixture).unwrap(),
+                        config
+                    ));
+                }
+                let script = if std::env::var_os("IRON_NATIVE_COAX_FIXTURE").is_some() {
+                    include_str!("../test/coax-drag.js")
+                } else if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {
                     include_str!("../test/agent-host.js")
                 } else if std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_some() {
                     include_str!("../test/surface.js")

@@ -1,0 +1,62 @@
+# Rendering decisions for trial D
+
+**Status:** In progress, 17 December 2026. Five working days maximum for the
+initial decisions. [Mission](../bitter-lesson/mission.md) M2–5. Keep Bevy PBR
+and Vello GPU in production. Use the existing wgpu device, Iron transforms,
+view textures and compositor. No new scene graph, port of Rive or path tracer.
+Leave advanced native lighting open. Iron owns identity, demand and revisions.
+An uploaded buffer is disposable. Kernels own scales, reduction and colormaps.
+
+## Day 1 · Attribute the original slowdown
+
+Replay the same input on the original M2 at its measured backing size and
+refresh rate in an optimized build. Compare full app, frozen model outputs
+with animation, evaluated geometry replay, resident geometry and composition
+alone. Check pixels and work counts at each cut. Record host phases, queue
+wait, GPU completion where available, presented intervals, p95 input delay
+and age of displayed data. Separate throughput from latency. Do not subtract
+unmatched trials or infer an M2 result from the M5.
+
+## Days 1–4 · Independent decisions
+
+- **A · Ship the smallest useful GPU path.** Start with resident marker quads,
+  thick connected segments with antialiased joins and caps, and scalar textures
+  with a separate palette. Keep placement, appearance and data independent.
+  Exercise 100k moving markers, 1M static points panning, 1M samples with
+  explicit extrema-preserving reduction, 10k rotating polygons and a 2048²
+  field recolour with zero field uploads. Target 120 Hz on M2. Record actual
+  density, memory, changed bytes, cold and steady costs, drops and p95.
+  Test adjacent vector annotations, ordering, clipping, translucent edges,
+  sample picking and 1×/2× on Metal, WebGPU and WebGL2. Adopt only proven paths.
+- **B · Keep, trim or remove Bevy.** Compare matched empty and active work
+  in current, trimmed and direct hosts. Exercise a mesh, vector texture,
+  composition, input and sleep. Measure compressed WASM, startup, idle and
+  active CPU, memory, latency and build cost. Trim first. Investigate removal
+  above 1 ms avoidable active CPU or 30% avoidable application download or
+  startup. A tiny unmatched binary cannot establish savings. Check whether
+  Bevy rendering can run without the unwanted schedules before extracting it.
+- **C · Keep or replace Vello.** Compare GPU 0.3, Classic and upstream C++ Rive
+  on Metal with shared inputs. Rotate paths, deform curves, stroke densely,
+  overlap transparent fills, clip/mask groups and replay an Iron capture.
+  Check images, preparation, completed throughput, GPU time and memory.
+  Below 1.5× drop the port, at 1.5–3× try local improvements, above 3× across
+  representative scenes check embedding, texture sharing and web portability.
+  Crossing 120 Hz may justify a smaller gain. Reconsider Classic if it wins.
+
+## Day 5 · Scientific handoff and decision
+
+Compare recorded, live and measured traces beside the coax apparatus. Keep
+original inputs, units, revision, evidence and annotations fixed as a colleague
+changes an assumption. Recover the original sample and reasoning after reload.
+Label synthetic controls explicitly. Check hidden work, synchronized picking,
+cancel and undo. Compare the team's ability to explain the discrepancy and
+update a decision. Browser demos are performance controls only.
+
+Publish commands, raw runs, limitations, decision and next unmet check for
+each track. Stop inconclusive experiments at the timebox. Separate changes
+to the product from diagnostic code. Respect the repository's line budget.
+
+## Evidence
+
+- [Initial M5 probe](../../benchmarks/render/README.md) isolates fixed-topology
+  polygons. Next check is a mixed view with real data and scattered changes.

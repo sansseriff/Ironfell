@@ -34,7 +34,7 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "image_asset" => check::<crate::document_replies::PictureAsset>(text),
         "import_image_plane" => check::<crate::document_replies::ImportedImage>(text),
         "demo" => check::<crate::document_replies::Demo>(text),
-        "agent_undo" => check::<crate::document_replies::Success>(text),
+        "agent_undo" => check::<crate::document_replies::Undone>(text),
         "select" => check::<crate::document_replies::Success>(text),
         "export_svg" => check::<crate::document_replies::Svg>(text),
         "to_path" => check::<crate::document_replies::Conversion>(text),

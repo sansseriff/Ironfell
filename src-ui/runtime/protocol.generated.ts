@@ -371,6 +371,7 @@ export type Composition = { id: string; name: string | null; dims: string; sessi
 export type PictureAsset = { ok: boolean; hash: string; width: number; height: number };
 export type ImportedImage = { ok: boolean; id: string };
 export type Demo = { ok: boolean; already?: boolean };
+export type Undone = { ok: boolean; version: number; models: (string)[] };
 export type Success = { ok: boolean };
 export type Svg = { ok: boolean; svg: string; cuts?: (string)[] };
 export type Conversion = { ok: boolean; error?: string; cuts?: (string)[]; nodes?: number; anchors?: number; definitions?: number; references?: number };
@@ -594,7 +595,7 @@ export interface DocumentReplies {
   doc_find: TreeAnswer;
   doc_changes: Changes;
   spatial_query: SpatialReply<SpatialQuery>;
-  agent_undo: Success & { error?: string; ok?: boolean };
+  agent_undo: Undone & { error?: string; ok?: boolean };
   tx_apply: (Applied & { ok: true }) | Failure;
   tx_plan: (Planned & { ok: true }) | Failure;
   query_lags: unknown;

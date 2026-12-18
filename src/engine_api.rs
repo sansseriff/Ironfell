@@ -3376,7 +3376,7 @@ pub fn agent_undo(app: &mut WorkerApp, instance: String) -> String {
     let result = match store.0.undo(0) {
         None => return err_json("Nothing to undo"),
         Some(Err(errors)) => return err_json(errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
-        Some(Ok(_)) => serde_json::json!({"ok":true,"version":store.0.authored().version().0}),
+        Some(Ok(applied)) => serde_json::json!({"ok":true, "version":applied.version.0, "models":store.0.committed_models(applied.version)}),
     };
     if let Some(mut active) = app.world_mut().get_resource_mut::<ActivityControl>() {
         active.remaining_frames = 10;

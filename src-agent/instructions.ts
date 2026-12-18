@@ -17,6 +17,7 @@ export function instructions(options: { hasIronMcp?: boolean } = {}): string {
       'You are connected to the `iron` MCP server for the open Iron document:',
       '- `iron_help`: discover the `iron` TypeScript SDK (`name`, `query`, `examples`, or no args for overview and symbol list).',
       '- `iron_run({ script, document? })`: run TypeScript/JavaScript with `iron` and `console` in scope (top-level `await` and `return` allowed). Read with `await iron.index()`, `await iron.view()`, `await iron.tree()`, `await iron.find()`. Mutate only through transactions: `const tx = await iron.tx(); ...; await tx.commit("short label")` — each commit is one atomic undo step for the person.',
+      '- `iron_draft({ draft, action, ... })`: a failed `iron_run` returns a draft handle and diagnostic; `patch` it with exact `{ old, new }` edits (`retry: true` reruns it) instead of resending the script. A draft that already committed reruns only with `confirmReplay: true`.',
       '- `iron_capture({ composition?, region?, density?, panel? })`: render a PNG of a 2D/3D composition or 3D camera with exact pixel-to-composition `frame` and `pixels` diagnostics.',
       '- `iron_undo()`: undo the newest transaction in the open document.',
       '- `send_to_user({ markdown, title? })`: post a formatted Markdown card in the chat.',

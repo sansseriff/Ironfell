@@ -1415,14 +1415,24 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     },
     log: (...a: unknown[]) => { ctx.logs.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x, shown, 1))).join(' ')); },
     /** Undo is a write, sent only to the bound instance: never after a replacement. */
-    async undo(): Promise<{ ok: boolean; error?: string }> {
+    async undo(): Promise<{ ok: boolean; error?: string; timedOut?: boolean; stale?: boolean }> {
       const { instance } = await bound();
       live();
       const r = await host.command({ op: 'agent_undo', instance });
-      // The undo landed: record it as a write unless the document was replaced since.
-      const now = r.ok ? await identify().catch(() => null) : null;
-      if (now?.instance === instance) wrote(now, now.version);
-      return r;
+      if (!r.ok) return r;
+      // Like a commit, undo changes sources before the worker publishes geometry.
+      // The write landed even if the document changes during observation.
+      const stale = { ok: true, stale: true };
+      const now = await identify().catch(() => null);
+      if (now?.instance !== instance || ctx.signal?.aborted) return stale;
+      wrote(now, r.version);
+      try {
+        const { timedOut } = await waitForModels(host, r.models, 10000, ctx.signal);
+        if (ctx.signal?.aborted || (await identify()).instance !== instance) return stale;
+        return { ok: true, timedOut };
+      } catch {
+        return stale;
+      }
     },
     /** A content picture of a composition (attached like a preview's), its id and how its
      *  pixels map to the composition: pass `frame` to fromPixel / toPixel. `options`

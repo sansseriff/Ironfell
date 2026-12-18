@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [M2 · AF-48](bitter-lesson/mission.md#m2--patchable-source-and-batched-edits-af-48-proposal) | 2026-12-17 · Native failed-script drafts, guarded patch/retry and affected-model readiness after undo. Controlled beam repair 173 vs 20,945 bytes. 327 Bun and 84 Rust tests passed, six WebGL2 smoke assertions, 1×/2× presentation and batch-edit checks passed. Next are bounded source search and peer-edit checks. |
 | [Reactive 3D components](bitter-lesson/mission.md#first-3d-check--fine-grained-reactivity-on-the-coax-cutaway) | 2026-12-17 · Planned native drag measurements and scheduling checks in M2, independently reactive cable parts in M4 and continuous-input verification in M5/D. |
 | [Product queue](bitter-lesson/mission.md#checkpoint-and-next-action) | 2026-12-17 · Added status markers, separated completed trials from remaining checks and selected M2 draft repair as the next step. |
 | [Native agents](specs/native-agents.md) | 2026-12-16 · [PR 20](https://github.com/sansseriff/Ironfell/pull/20) merged as `7e2977fa`. NA-1–7 integrated. Packaged workspace passed 23/23 three times, six WebGL2 smoke assertions and nine optical controls passed. Live provider reruns and a real third-party registry install remain open. |

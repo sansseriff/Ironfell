@@ -10,21 +10,22 @@ This document decides what remains, in what order, and what counts as success.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 
-**Next action · M2 / AF-48.** Replay the rejected vq-1 build. Repair one
-line without resending the script, verify stale edits fail and check undo.
-Then batch edits to two models and a property. Keep paid repetitions separate.
+**Next action · M2 / AF-48.** Add bounded source listing, line reads and
+search to the SDK. Use the existing guarded batch transaction for writes.
+Verify a peer edit between inspection and retry cannot be overwritten.
+In parallel, measure native coax drag before changing scheduling.
 
 | Work | 🟢 Completed | Next check |
 |---|---|---|
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
-| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control | 🟡 AF-48 draft repair. 🔴 Four more faults, reference PDF and E3 repeat. |
+| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control | 🟡 AF-48 source workspace. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
 | 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 First 3D test: change jacket colour without rebuilding the cable. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
 | 🟡 M6 · Long-lived projects | Local libraries, history and scripted baseline | 🔴 Real handoffs in C and pinned publishing after M3 and M1. |
 | 🟢 Native agents · NA-1–7 | PR 20 merged and packaged workspace verified | 🔴 Real registry installation and live provider reruns on master. |
 
-M2 leads. Measure native coax drag before changing scheduling. The M4 responsive experiment can proceed independently. Collect
+The M4 responsive experiment can proceed independently. Collect
 M6 handoff evidence throughout. Keep account deployment and paid trials
 subject to separate approval. Update the row and its evidence together.
 
@@ -169,13 +170,35 @@ and do not count unique context or establish a compaction frequency.
    Return compact matches, diffs and diagnostics by default. Show one working
    example in discovery. Reuse the native provider's existing file tools for
    real files. Avoid a shell parser or another language runtime in the browser.
-3. 🔴 **Keep one owner per edit.** Draft changes affect only the draft. Live
+3. 🟡 **Keep one owner per edit.** Draft changes affect only the draft. Live
    code-model sources are projections addressed by stable document and node
    identity. Route edits to several models and ordinary property changes through
    one existing transaction, preview it, then commit once. Reject ambiguous or
    stale replacements as a batch. A retained creation script cannot overwrite
    subsequent human edits by regeneration. Keep shared modules and persistent
    project files as separate M3/M6 design decisions.
+
+🟢 **17 December · Native draft repair and SDK batch test.** The native MCP
+host keeps failed scripts up to 512 KiB in memory per provider session and
+document. `iron_draft` supports numbered reads, guarded edits and explicit
+retry. Possible earlier writes require confirmation. Parse failures include
+locations. Runtime locations and document-version guards for arbitrary retries
+remain open. The benchmark MCP server does not have this tool.
+
+Replaying the vq-1 beam scripts against WebGL2 reproduced the stack error
+and a separate token preview rejection. Both kept the document unchanged.
+In a controlled replay with the same invalid stack option inserted once into
+the successful build, the patch took 173 bytes of JSON arguments vs 20,945
+for resending the corrected script. Six models built and one undo removed
+them. This measures payload only. Investigate the token preview failure
+separately (`token "surface": no node #12`).
+
+[Batch smoke](../../.claude/skills/run-iron/code-bench/batch-edit-smoke.ts)
+exercises the native handler in process with the real editor. A rejected
+second edit leaves the first model and parameter untouched. After a guarded
+repair and isolated preview, both widths change from 5/10 to 21/28. Undo
+now waits for affected models and restores sources, parameter and widths
+before the next read. A timeout or replacement does not invite another undo.
 
 **Acceptance.** Replay a failed large build with a one-line correction, then
 change two models and a property in one call. Verify failure leaves the
@@ -529,7 +552,7 @@ separate from anyone who saw the fixture, grader or intended solution.
 | Start condition | Opus assignment | Evidence the lead independently checks |
 |---|---|---|
 | 🔴 M2 · Trials | Run the four remaining held-out faults and measure final verification after fresh edits. | Inspect before/after pixels and the diagnosis trace, rerun preservation and verify undo. Obtain approval for paid trials. |
-| 🟡 M2 · AF-48 | Prototype guarded draft repair, then batch model edits. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
+| 🟡 M2 · AF-48 | Add bounded source reads and search. Check concurrent editing and compare with vq-1. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
 | 🔴 M1 · Deferred | Reconcile account and sync changes in the server design, then deliver the signed-in library and reconnect flow once the combined service contract is verified. | Two devices, same persistent ID, offline replay, revoked access and no silent data deletion. |
 | 🔴 Native follow-up | Recheck live providers on master, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
 | 🔴 M3 · Packages | Export and import one nested component with its complete dependencies using the document schema. | Reopen offline, verify shared children and independent overrides, then undo. |

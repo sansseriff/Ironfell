@@ -32,7 +32,7 @@ function engine(first: Doc) {
         case 'agent_undo': {
           if (command.instance !== d.instance) return { ok: false, error: 'the document was replaced' };
           undos.push(d.instance);
-          return { ok: true };
+          return { ok: true, version: ++d.version, models: d.models ?? [] };
         }
         case 'tx_apply': {
           if (command.instance !== d.instance) return { ok: false, error: 'the document was replaced', version: d.version };
@@ -220,6 +220,27 @@ describe('a run writes only the document it began on (4A-1)', () => {
     expect(r).toMatchObject({ ok: true, returned: { ok: true } });
     // The run bound to the identity it read, B; it never sees A.
     expect(f.undos).toEqual(['B']);
+  });
+
+  test('undo waits for the affected models and reports replacement without another write', async () => {
+    for (const replace of [false, true]) {
+      const e = engine(doc('A', 4, { models: ['#7'] }));
+      const subscribed = deferred();
+      let publish!: () => void;
+      e.host.subscribe = (query, send) => {
+        expect(query.nodes).toEqual(['#7']);
+        send({ done: false, seq: 1, models: [{ id: '#7', busy: true }] } as any);
+        publish = () => send({ done: true, seq: 1, models: [{ id: '#7', busy: false }] } as any);
+        subscribed.resolve();
+        return () => {};
+      };
+      const running = makeCodeTools(e.host).undo();
+      await subscribed.promise;
+      if (replace) e.replace(doc('B', 1));
+      else publish();
+      expect(await running).toEqual(replace ? { ok: true, stale: true } : { ok: true, timedOut: false });
+      expect(e.undos).toEqual(['A']);
+    }
   });
 
   test('an undo the host has not seen replaced is refused by instance', async () => {

@@ -155,7 +155,7 @@ describe('iron MCP HTTP server + WebSocket tool relay', () => {
 
       const listBody = await (await rpc(host.port, cred.authorizationHeader, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
       const names = listBody.result.tools.map((t: { name: string }) => t.name);
-      expect(names).toEqual(['iron_run', 'iron_capture', 'iron_help', 'iron_undo', 'send_to_user', 'ask_user', 'show_html']);
+      expect(names).toEqual(['iron_run', 'iron_draft', 'iron_capture', 'iron_help', 'iron_undo', 'send_to_user', 'ask_user', 'show_html']);
 
       // iron_run transpiles TS, relays to WS, and separates images.
       const runBody = await (await rpc(host.port, cred.authorizationHeader, {

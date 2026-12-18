@@ -35,7 +35,7 @@ function bench(o: { content?: Box; blank?: boolean; empty?: boolean } = {}) {
         case 'tx_apply':
           if (state.next) state.content = state.next;
           return { ok: true, version: ++state.version, aliases: {}, models: [] };
-        case 'agent_undo': state.version++; return { ok: true };
+        case 'agent_undo': return { ok: true, version: ++state.version, models: [] };
         case 'scene_views': return [{ group: '#27', composition: '#1', model: '#22', models: ['#22'],
           items: [{ id: '#40', key: 'note2', kind: 'text', bounds: [255, 1268, 900, 1304] }, { id: '#41', key: 'axis', kind: 'line', bounds: [255, 1100, 1425, 1101] }] }];
         case 'spatial_query': {

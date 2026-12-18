@@ -44,6 +44,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 |---|---|
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
+| `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |
 | `bun .claude/skills/run-iron/code-bench/presentation-smoke.ts` (Vite on 5197) | ~5 s. Expect `PASS: off-page generated items flagged by commit status, capture frame and iron.verify at 1x/2x; corrected page verifies` |
 | `bun .claude/skills/run-iron/code-bench/capture-frame-smoke.ts` (Vite on 5197) | ~3 s; expect `PASS: 1x/2x PNG pixels map to authored rectangles at full and reduced density` |
 | `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" bun .claude/skills/run-iron/code-bench/design-probes/design-smoke.ts --strict` (`DPR=2` for 2×) | ~10 s at 1× or 2× (9 s, 10 s, 2026-12-16). Expect `71 browser findings (0 gaps/bugs, 0 probe errors)`, the report's count line `ok: 82 · … · observed: 5 · unmeasured: 0 · error: 0`, and exit 0; `--strict` exits 1 on any gap-* or bug-* |

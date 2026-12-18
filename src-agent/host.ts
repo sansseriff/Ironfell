@@ -483,6 +483,7 @@ export async function startHost(options: HostOptions) {
     registry: mcpRegistry,
     dataDir: options.dataDir,
     relay: relayTool,
+    boundDocument: threadId => threads.get(threadId)?.thread.documentId,
     sendCard(threadId, title, markdown) {
       const thread = threads.get(threadId);
       if (!thread) return;

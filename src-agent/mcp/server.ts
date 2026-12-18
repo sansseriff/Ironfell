@@ -21,6 +21,18 @@ import {
   type McpContent,
   type McpToolResult,
 } from './iron-tools';
+import {
+  DraftStore,
+  applyEdits,
+  committedOf,
+  compile,
+  report,
+  show,
+  takeLedger,
+  withLedger,
+  MAX_DRAFT_BYTES,
+  type Draft,
+} from './drafts';
 
 export { transpileScript, type McpContent, type McpToolResult };
 
@@ -35,6 +47,8 @@ export interface McpHostDeps {
   askUser(threadId: string, questions: Question[], signal: AbortSignal): Promise<{ answers: Record<string, string> } | { cancelled: true; reason: string }>;
   /** Emit an HTML preview item on the thread. */
   showHtml(threadId: string, attachmentId: string, title: string | undefined, html: string, height?: number): void;
+  /** The stored document id the thread is bound to, if any (pins failed-run drafts). */
+  boundDocument?(threadId: string): string | undefined;
 }
 
 interface ToolDef {
@@ -76,23 +90,142 @@ function parseQuestions(raw: unknown): Question[] {
 }
 
 function buildTools(deps: McpHostDeps): ToolDef[] {
+  const drafts = new DraftStore();
+
+  /** Record a failed attempt on `existing`, or on a new draft pinned to the document it targeted. */
+  function failed(
+    scope: McpSessionScope, source: string, document: string | undefined, existing: Draft | undefined,
+    outcome: Pick<Draft, 'failure' | 'error' | 'at'> & Partial<Pick<Draft, 'committed' | 'commits'>>,
+  ): Draft {
+    const draft = existing ?? drafts.create(scope, { source, document: document ?? deps.boundDocument?.(scope.threadId) ?? null });
+    draft.attempts += 1;
+    draft.failure = outcome.failure;
+    draft.error = outcome.error;
+    draft.at = outcome.at;
+    // Only an attempt that reached Iron replaces what the last one left; a parse failure ran nothing.
+    if (outcome.committed) {
+      draft.committed = outcome.committed;
+      draft.commits = (outcome.commits ?? []).slice(0, 20);
+    }
+    return draft;
+  }
+
+  /** Transpile and run `source` with the commit ledger; a failure keeps (or updates) a draft. */
+  async function runSource(scope: McpSessionScope, signal: AbortSignal, source: string, document: string | undefined, existing?: Draft): Promise<McpToolResult> {
+    const compiled = compile(source);
+    if (!('js' in compiled)) {
+      const draft = failed(scope, source, document, existing, { failure: 'parse', error: compiled.error, at: compiled.at });
+      return { content: [textPart(report(draft))], structuredContent: report(draft), isError: true };
+    }
+    if (existing) existing.running = true;
+    let result: any;
+    try {
+      result = await deps.relay(scope.threadId, 'iron_run', { document, script: withLedger(compiled.js) }, signal);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const draft = failed(scope, source, document, existing, { failure: 'relay', error: message, at: undefined, committed: 'unknown', commits: [] });
+      return { content: [textPart(report(draft))], structuredContent: report(draft), isError: true };
+    } finally {
+      if (existing) existing.running = false;
+    }
+    const ledger = takeLedger(result);
+    const threw = !result || typeof result !== 'object' || result.ok === false;
+    // A disposable preview can fail without ever reaching commit.
+    const rejected = !threw && (ledger?.some(e => e.state === 'rejected') ||
+      (result.returned?.ok === false && Array.isArray(result.returned.errors)));
+    const formatted = formatRunResult(result);
+    if (!threw && !rejected) {
+      if (existing) drafts.delete(existing.id);
+      if (!existing) return formatted;
+      return { ...formatted, content: [...formatted.content, textPart({ draft: existing.id, succeeded: true, revision: existing.revision })] };
+    }
+    const error = threw
+      ? String(result?.error ?? 'iron_run failed')
+      : 'A transaction or preview was rejected. See the returned errors.';
+    const draft = failed(scope, source, document, existing, {
+      failure: threw ? 'runtime' : 'rejected', error, at: undefined, committed: committedOf(ledger), commits: ledger ?? [],
+    });
+    return { ...formatted, content: [...formatted.content, textPart(report(draft))], structuredContent: report(draft), isError: true };
+  }
+
   return [
     {
       name: 'iron_run',
-      description: IRON_RUN_DESCRIPTION,
+      description: `${IRON_RUN_DESCRIPTION} A failed run keeps the script as a draft (up to 512 KiB) and returns its handle, revision, parse location when available and whether anything already committed: fix it with \`iron_draft\` instead of resending.`,
       inputSchema: IRON_RUN_SCHEMA,
       async run(args, scope, signal) {
         const script = typeof args.script === 'string' ? args.script : '';
         if (!script.trim()) return { content: [textPart('iron_run requires a non-empty `script`.')], isError: true };
-        let js: string;
-        try {
-          js = transpileScript(script);
-        } catch (error) {
-          return { content: [textPart(`TypeScript did not parse: ${error instanceof Error ? error.message : String(error)}`)], isError: true };
-        }
         const document = typeof args.document === 'string' && args.document.trim() ? args.document.trim() : undefined;
-        const result = await deps.relay(scope.threadId, 'iron_run', { document, script: js }, signal);
-        return formatRunResult(result);
+        if (Buffer.byteLength(script, 'utf8') > MAX_DRAFT_BYTES) {
+          // The retention limit must not cap ordinary authoring.
+          const compiled = compile(script);
+          if (!('js' in compiled)) return { content: [textPart(compiled.error)], isError: true };
+          return formatRunResult(await deps.relay(scope.threadId, 'iron_run', { document, script: compiled.js }, signal));
+        }
+        return runSource(scope, signal, script, document);
+      },
+    },
+    {
+      name: 'iron_draft',
+      description:
+        'Repair and retry a failed `iron_run` script (its draft) without resending it. `show` returns numbered lines (`lines: [from, to]`, at most 80). `patch` applies exact-substring `edits` ([{ old, new }], each matching exactly once; all or none) at the given `revision`, and `retry: true` runs the patched draft right away. `retry` runs the draft at `revision` against the document it first targeted. A draft whose last attempt committed or may have committed is only retried with `confirmReplay: true`, after patching out the work already done. `discard` drops it. Drafts belong to this chat session.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          draft: { type: 'string', description: 'Draft handle returned by a failed iron_run.' },
+          action: { type: 'string', enum: ['show', 'patch', 'retry', 'discard'] },
+          revision: { type: 'number', description: 'The draft revision you are editing or running (required for patch and retry).' },
+          edits: {
+            type: 'array',
+            description: 'For patch: exact replacements applied in order.',
+            items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old', 'new'] },
+          },
+          retry: { type: 'boolean', description: 'For patch: run the draft after patching.' },
+          confirmReplay: { type: 'boolean', description: 'Run even though the last attempt committed or may have committed.' },
+          lines: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'For show: [from, to], 1-based inclusive.' },
+        },
+        required: ['draft', 'action'],
+      },
+      async run(args, scope, signal) {
+        const id = typeof args.draft === 'string' ? args.draft.trim() : '';
+        const draft = drafts.get(scope, id);
+        const fail = (text: string, extra?: Record<string, unknown>) =>
+          ({ content: [textPart(extra ? { error: text, ...extra } : text)], isError: true });
+        if (!draft) return fail(`No draft ${JSON.stringify(id)} in this session. Drafts belong to one chat session, at most 8 are kept, and a successful retry or discard removes one.`);
+        if (draft.running) return fail(`Draft ${draft.id} is running; wait for that attempt to finish.`);
+        draft.touched = Date.now();
+        const action = args.action;
+        if (action === 'show') return { content: [textPart(show(draft, args.lines)), textPart(report(draft))] };
+        if (action === 'discard') {
+          drafts.delete(draft.id);
+          return { content: [textPart({ draft: draft.id, discarded: true })] };
+        }
+        if (action !== 'patch' && action !== 'retry') return fail('`action` must be show, patch, retry or discard.');
+        if (args.revision !== draft.revision) {
+          return fail(`Stale revision: draft ${draft.id} is at revision ${draft.revision}. Nothing was changed or run.`, { draft: draft.id, revision: draft.revision });
+        }
+        let diff: string | undefined;
+        if (action === 'patch') {
+          const patched = applyEdits(draft.source, args.edits);
+          if ('error' in patched) return fail(patched.error, { draft: draft.id, revision: draft.revision });
+          draft.source = patched.source;
+          draft.revision += 1;
+          diff = patched.diff;
+          if (args.retry !== true) {
+            const parsed = compile(draft.source);
+            const check = 'js' in parsed ? { parses: true } : { parses: false, parseError: parsed.error, ...(parsed.at ? { at: `line ${parsed.at.line}, column ${parsed.at.column}` } : {}) };
+            return { content: [textPart(diff), textPart({ draft: draft.id, revision: draft.revision, ...check, committed: draft.committed })] };
+          }
+        }
+        if (!draft.document) return fail(report(draft).next as string, report(draft));
+        if (draft.committed !== 'none' && args.confirmReplay !== true) {
+          const why = draft.committed === 'some' ? 'already committed changes' : 'may already have committed changes';
+          const content = [textPart({ error: `Not run: the last attempt of ${draft.id} ${why}. Make sure the draft no longer repeats them, then retry with confirmReplay: true.`, ...report(draft) })];
+          return { content: diff ? [textPart(diff), ...content] : content, isError: true };
+        }
+        const result = await runSource(scope, signal, draft.source, draft.document, draft);
+        return diff ? { ...result, content: [textPart(diff), ...result.content] } : result;
       },
     },
     {

@@ -79,7 +79,7 @@ declare const iron: {
   toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
   bounds(ids: string[]): Promise<Record<string, [number, number, number, number] | null>>;   // composition px
   tx(): Promise<Tx>;
-  undo(): Promise<{ ok: boolean; error?: string }>; // undo the newest step (the person's or yours) in the document this run began on; await it
+  undo(): Promise<{ ok: boolean; error?: string; timedOut?: boolean; stale?: boolean }>; // undo the newest step (the person's or yours) and await affected models. If stale or timedOut, the undo landed; reread before observing geometry, never repeat it
   log(...a: unknown[]): void;                 // console.log works too
 };
 

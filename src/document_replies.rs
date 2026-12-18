@@ -403,7 +403,15 @@ pub struct Demo {
     pub already: Option<bool>,
 }
 
-// replies: agent_undo select
+// replies: agent_undo
+#[derive(serde::Deserialize)]
+pub struct Undone {
+    pub ok: bool,
+    pub version: u64,
+    pub models: Vec<String>,
+}
+
+// replies: select
 #[derive(serde::Deserialize)]
 pub struct Success {
     pub ok: bool,

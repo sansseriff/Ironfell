@@ -95,7 +95,7 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
   /** Record a failed attempt on `existing`, or on a new draft pinned to the document it targeted. */
   function failed(
     scope: McpSessionScope, source: string, document: string | undefined, existing: Draft | undefined,
-    outcome: Pick<Draft, 'failure' | 'error' | 'at'> & Partial<Pick<Draft, 'committed' | 'commits'>>,
+    outcome: Pick<Draft, 'failure' | 'error' | 'at'> & Partial<Pick<Draft, 'committed' | 'commits' | 'seen' | 'instance'>>,
   ): Draft {
     const draft = existing ?? drafts.create(scope, { source, document: document ?? deps.boundDocument?.(scope.threadId) ?? null });
     draft.attempts += 1;
@@ -106,12 +106,15 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
     if (outcome.committed) {
       draft.committed = outcome.committed;
       draft.commits = (outcome.commits ?? []).slice(0, 20);
+      draft.seen = outcome.seen ?? draft.seen;
+      draft.instance = outcome.instance ?? draft.instance;
     }
     return draft;
   }
 
   /** Transpile and run `source` with the commit ledger; a failure keeps (or updates) a draft. */
-  async function runSource(scope: McpSessionScope, signal: AbortSignal, source: string, document: string | undefined, existing?: Draft): Promise<McpToolResult> {
+  /** `expect`: a retry runs nothing unless the document is still at that version (`withLedger`). */
+  async function runSource(scope: McpSessionScope, signal: AbortSignal, source: string, document: string | undefined, existing?: Draft, expect: number | null = null): Promise<McpToolResult> {
     const compiled = compile(source);
     if (!('js' in compiled)) {
       const draft = failed(scope, source, document, existing, { failure: 'parse', error: compiled.error, at: compiled.at });
@@ -120,7 +123,7 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
     if (existing) existing.running = true;
     let result: any;
     try {
-      result = await deps.relay(scope.threadId, 'iron_run', { document, script: withLedger(compiled.js) }, signal);
+      result = await deps.relay(scope.threadId, 'iron_run', { document, script: withLedger(compiled.js, expect, existing?.instance ?? null, !!existing) }, signal);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const draft = failed(scope, source, document, existing, { failure: 'relay', error: message, at: undefined, committed: 'unknown', commits: [] });
@@ -128,7 +131,18 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
     } finally {
       if (existing) existing.running = false;
     }
-    const ledger = takeLedger(result);
+    const mark = takeLedger(result);
+    if (existing && mark?.stale) {
+      // Nothing ran: the draft, its attempts and its replay guard are as they were.
+      const replaced = existing.instance !== null && existing.instance !== mark.instance;
+      const refusal = {
+        ...report(existing), stale: true, documentVersion: existing.seen, now: mark.start,
+        error: replaced ? "Not run: the original document was reloaded or replaced." : `Not run: the document changed since the last attempt of ${existing.id} (version ${existing.seen} → ${mark.start}).`,
+        next: replaced ? 'Inspect the newly installed document and start a fresh iron_run.' : 'Reread what the draft depends on (iron.humanDelta(), iron.source.read), patch it if needed, then retry with acceptChanges: true.',
+      };
+      return { content: [textPart(refusal)], structuredContent: refusal, isError: true };
+    }
+    const ledger = mark?.entries;
     const threw = !result || typeof result !== 'object' || result.ok === false;
     // A disposable preview can fail without ever reaching commit.
     const rejected = !threw && (ledger?.some(e => e.state === 'rejected') ||
@@ -143,7 +157,7 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
       ? String(result?.error ?? 'iron_run failed')
       : 'A transaction or preview was rejected. See the returned errors.';
     const draft = failed(scope, source, document, existing, {
-      failure: threw ? 'runtime' : 'rejected', error, at: undefined, committed: committedOf(ledger), commits: ledger ?? [],
+      failure: threw ? 'runtime' : 'rejected', error, at: undefined, committed: committedOf(ledger), commits: ledger ?? [], seen: mark?.end ?? null, instance: mark?.instance ?? null,
     });
     return { ...formatted, content: [...formatted.content, textPart(report(draft))], structuredContent: report(draft), isError: true };
   }
@@ -169,7 +183,7 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
     {
       name: 'iron_draft',
       description:
-        'Repair and retry a failed `iron_run` script (its draft) without resending it. `show` returns numbered lines (`lines: [from, to]`, at most 80). `patch` applies exact-substring `edits` ([{ old, new }], each matching exactly once; all or none) at the given `revision`, and `retry: true` runs the patched draft right away. `retry` runs the draft at `revision` against the document it first targeted. A draft whose last attempt committed or may have committed is only retried with `confirmReplay: true`, after patching out the work already done. `discard` drops it. Drafts belong to this chat session.',
+        'Repair and retry a failed `iron_run` script (its draft) without resending it. `show` returns numbered lines (`lines: [from, to]`, at most 80). `patch` applies exact-substring `edits` ([{ old, new }], each matching exactly once; all or none) at the given `revision`, and `retry: true` runs the patched draft right away. `retry` runs the draft at `revision` against the document it first targeted. A draft whose last attempt committed or may have committed is only retried with `confirmReplay: true`, after patching out the work already done. A retry runs nothing if the document changed since the last attempt (a person or another script edited it): reread, patch if needed, then pass `acceptChanges: true`. `discard` drops it. Drafts belong to this chat session.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -183,6 +197,7 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
           },
           retry: { type: 'boolean', description: 'For patch: run the draft after patching.' },
           confirmReplay: { type: 'boolean', description: 'Run even though the last attempt committed or may have committed.' },
+          acceptChanges: { type: 'boolean', description: 'Run even though the document changed since the last attempt, after rereading what the draft depends on.' },
           lines: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'For show: [from, to], 1-based inclusive.' },
         },
         required: ['draft', 'action'],
@@ -224,7 +239,7 @@ function buildTools(deps: McpHostDeps): ToolDef[] {
           const content = [textPart({ error: `Not run: the last attempt of ${draft.id} ${why}. Make sure the draft no longer repeats them, then retry with confirmReplay: true.`, ...report(draft) })];
           return { content: diff ? [textPart(diff), ...content] : content, isError: true };
         }
-        const result = await runSource(scope, signal, draft.source, draft.document, draft);
+        const result = await runSource(scope, signal, draft.source, draft.document, draft, args.acceptChanges === true ? null : draft.seen);
         return diff ? { ...result, content: [textPart(diff), ...result.content] } : result;
       },
     },

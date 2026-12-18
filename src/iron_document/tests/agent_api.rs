@@ -36,6 +36,54 @@ fn guarded_model_edits_compose_and_undo_together() {
 }
 
 #[test]
+fn a_stale_source_revision_rejects_the_whole_batch() {
+    let (mut store, aliases) = desk();
+    let made = apply(&mut store, Actor::Model, json!([
+        { "op":"create", "type":"code_model", "id":"$a", "in":aliases["$c"].to_string(), "props":{"name":"a", "model":"code:js", "source":"const scale = 1;"} },
+        { "op":"create", "type":"code_model", "id":"$b", "in":aliases["$c"].to_string(), "props":{"name":"b", "model":"code:js", "source":"const scale = 2; // é"} },
+    ]));
+    let (a, b, k) = (made["$a"].to_string(), made["$b"].to_string(), aliases["$k"].to_string());
+    let source = |store: &Store, id: &str| store.tree().get::<facet::Query>(id.parse().unwrap()).unwrap().source.constant().unwrap().as_str().unwrap().to_owned();
+    // The revision is what the SDK computes: UTF-8 length in base 36, then FNV-1a 32.
+    assert_eq!(edit::source_rev(""), "0-811c9dc5");
+    assert_eq!(edit::source_rev("a"), "1-e40c292c");
+    let (rev_a, rev_b) = (edit::source_rev(&source(&store, &a)), edit::source_rev(&source(&store, &b)));
+    assert!(rev_b.starts_with("m-"), "{rev_b}");
+    // A guard consumes an intent index but no verb. Record literals use verb indices.
+    let value = |st: &Store| query::to_plain(&st.resolved(aliases["$k"], "let.value".parse().unwrap()).unwrap());
+    let before = value(&store);
+    apply(&mut store, Actor::Model, json!([
+        { "op":"sourceRev", "id":a, "rev":rev_a },
+        { "op":"set", "id":k, "props":{"let.value":{"record":{"via":{"x":7}}}} },
+    ]));
+    assert_eq!(value(&store), json!({"via":{"x":7.0}}));
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(value(&store), before);
+    // A peer edits b after the agent read it.
+    apply(&mut store, Actor::Human, json!([{ "op":"editModel", "id":b, "old":"// é", "new":"// peer" }]));
+    let batch = |rev_b: &str| json!([
+        { "op":"sourceRev", "id":a, "rev":rev_a }, { "op":"editModel", "id":a, "old":"scale = 1", "new":"scale = 3" },
+        { "op":"set", "id":k, "props":{ "value": 7 } },
+        { "op":"sourceRev", "id":b, "rev":rev_b }, { "op":"editModel", "id":b, "old":"scale = 2", "new":"scale = 4" },
+    ]);
+    let Err(Failure::Errors(es)) = edit::plan_intents(&store, &batch(&rev_b)) else { panic!("a stale revision must refuse the batch") };
+    assert_eq!((es[0].op, es[0].kind.as_str()), (Some(3), "stale"), "{es:?}");
+    assert_eq!((source(&store, &a), source(&store, &b)), ("const scale = 1;".to_owned(), "const scale = 2; // peer".to_owned()));
+    // Rebuilt from a fresh read, the batch lands as one step; errors name intents past the dropped guards.
+    let fresh = edit::source_rev(&source(&store, &b));
+    let plan = edit::plan_intents(&store, &batch(&fresh)).unwrap();
+    assert!(plan.op_verb.iter().all(|v| [1, 2, 4].contains(v)), "{:?}", plan.op_verb);
+    store.apply(tx(Actor::Model, plan.ops)).unwrap();
+    assert_eq!((source(&store, &a), source(&store, &b)), ("const scale = 3;".to_owned(), "const scale = 4; // peer".to_owned()));
+    let Err(Failure::Errors(es)) = edit::plan_intents(&store, &json!([
+        { "op":"sourceRev", "id":a, "rev":edit::source_rev("const scale = 3;") }, { "op":"editModel", "id":a, "old":"missing", "new":"x" },
+    ])) else { panic!() };
+    assert_eq!(es[0].op, Some(1));
+    store.undo(0).unwrap().unwrap();
+    assert_eq!((source(&store, &a), source(&store, &b)), ("const scale = 1;".to_owned(), "const scale = 2; // peer".to_owned()));
+}
+
+#[test]
 fn mesh_roughness_and_metallic_round_trip_and_default_to_the_look() {
     let mut store = Store::new();
     let a = apply(&mut store, Actor::Model, json!([

@@ -10,15 +10,15 @@ This document decides what remains, in what order, and what counts as success.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 
-**Next action · M2 / AF-48.** Add bounded source listing, line reads and
-search to the SDK. Use the existing guarded batch transaction for writes.
-Verify a peer edit between inspection and retry cannot be overwritten.
-In parallel, measure native coax drag before changing scheduling.
+**Next action · M2.** Measure native coax drag before changing scheduling.
+AF-48 source editing passed its transaction and retry checks. Investigate
+the token preview rejection, then compare authoring effort on matched vq-1
+tasks when a paid rerun is approved.
 
 | Work | 🟢 Completed | Next check |
 |---|---|---|
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
-| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control | 🟡 AF-48 source workspace and native coax measurements. 🔴 Four more faults, reference PDF and E3 repeat. |
+| 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control, AF-48 guarded source workspace | 🟡 Native coax measurements. 🔴 Matched AF-48 cost comparison. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
 | 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 First 3D test: change jacket colour without rebuilding the cable. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
@@ -164,13 +164,13 @@ and do not count unique context or establish a compaction frequency.
    Allow a small guarded patch and an explicit retry without resending the
    script. Never silently replay a script that may already have committed.
    Keep failed transactions atomic and distinguish earlier successful commits.
-2. 🟡 **Expose a small source workspace in one SDK call.** Offer familiar list,
+2. 🟢 **Expose a small source workspace in one SDK call.** Offer familiar list,
    bounded line reads, search with context, and guarded edits. Let JavaScript
    filter, map, use regular expressions and assemble multiple edits locally.
    Return compact matches, diffs and diagnostics by default. Show one working
    example in discovery. Reuse the native provider's existing file tools for
    real files. Avoid a shell parser or another language runtime in the browser.
-3. 🟡 **Keep one owner per edit.** Draft changes affect only the draft. Live
+3. 🟢 **Keep one owner per edit.** Draft changes affect only the draft. Live
    code-model sources are projections addressed by stable document and node
    identity. Route edits to several models and ordinary property changes through
    one existing transaction, preview it, then commit once. Reject ambiguous or
@@ -182,8 +182,8 @@ and do not count unique context or establish a compaction frequency.
 host keeps failed scripts up to 512 KiB in memory per provider session and
 document. `iron_draft` supports numbered reads, guarded edits and explicit
 retry. Possible earlier writes require confirmation. Parse failures include
-locations. Runtime locations and document-version guards for arbitrary retries
-remain open. The benchmark MCP server does not have this tool.
+locations. Runtime locations remain open. A first parse failure never reaches
+the editor, so it has no version or installation to check against. The benchmark MCP server does not have this tool.
 
 Replaying the vq-1 beam scripts against WebGL2 reproduced the stack error
 and a separate token preview rejection. Both kept the document unchanged.
@@ -199,6 +199,20 @@ second edit leaves the first model and parameter untouched. After a guarded
 repair and isolated preview, both widths change from 5/10 to 21/28. Undo
 now waits for affected models and restores sources, parameter and widths
 before the next read. A timeout or replacement does not invite another undo.
+
+🟢 **17 December · Source workspace.** `iron.source.list` pages through models
+and kernels (50 by default, up to 200). `read` returns up to 200 numbered lines.
+`search` accepts text or a regular expression. Use the returned `rev` with
+`tx.editModel` or `tx.setCodeModel` for an atomic source check. SDK checks
+direct edits of imported kernels and recommends a fork. The Rust revision
+guard checks source content only. Use a document version for property edits.
+
+The [workspace smoke](../../.claude/skills/run-iron/code-bench/source-workspace-smoke.ts)
+verified stale batch refusal, a fresh two-model edit with a parameter and diffs,
+and one undo preserving the peer edit. Native retries after a version change
+require a reread and explicit acceptance. Even then a stale source fails, and
+a same-version reload requires a fresh run. The Rust suite also covers nested
+record overrides after a revision guard.
 
 **Acceptance.** Replay a failed large build with a one-line correction, then
 change two models and a property in one call. Verify failure leaves the
@@ -552,7 +566,7 @@ separate from anyone who saw the fixture, grader or intended solution.
 | Start condition | Opus assignment | Evidence the lead independently checks |
 |---|---|---|
 | 🔴 M2 · Trials | Run the four remaining held-out faults and measure final verification after fresh edits. | Inspect before/after pixels and the diagnosis trace, rerun preservation and verify undo. Obtain approval for paid trials. |
-| 🟡 M2 · AF-48 | Add bounded source reads and search. Check concurrent editing and compare with vq-1. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
+| 🟡 M2 · AF-48 | Source workspace and concurrent editing verified. Investigate token preview and compare with vq-1. | Replay failed builds, inspect the diff, test stale writes and one undo, compare context and cost. |
 | 🔴 M1 · Deferred | Reconcile account and sync changes in the server design, then deliver the signed-in library and reconnect flow once the combined service contract is verified. | Two devices, same persistent ID, offline replay, revoked access and no silent data deletion. |
 | 🔴 Native follow-up | Recheck live providers on master, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
 | 🔴 M3 · Packages | Export and import one nested component with its complete dependencies using the document schema. | Reopen offline, verify shared children and independent overrides, then undo. |
@@ -640,7 +654,7 @@ The December 12 [audit](plan-2.md#original-12-audit-2026-12-12) is historical.
 
 | ID | State | Capability and remaining check |
 |---|---|---|
-| 1.1 | 🟢 W | Keep tx.* authoritative for document mutations. M2 proposes editable source drafts. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
+| 1.1 | 🟢 W | Keep tx.* authoritative for document mutations. M2 native drafts verified. E3 24.5 vs 30.5 calls; missing repetition makes this provisional. |
 | 1.2 | 🟢 W | Bounded declarative view, stable references and overrides. |
 | 1.3 | 🟢 W | Guarded source edits, planning and stale-version rejection. |
 | 1.4 | 🟢 W | Searchable typed discovery and executable examples. |

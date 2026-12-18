@@ -167,6 +167,13 @@ pub fn plan_with_math(store: &StoreCore, xml: &str, svg: Option<SvgImport>, math
 /// A prop is a number, text, a bool, a list (joined with commas),
 /// `{bind: formula}`, or `{record: {...}}` (constant record on `set`/`add`);
 /// `$name` refers to a node an earlier intent made.
+///
+/// `{op: "editModel", id, old, new}` splices a code model's literal source
+/// (one unique match, applied in order). `{op: "sourceRev", id, rev}` is a
+/// guard and writes nothing: the batch is refused unless the model's source,
+/// as the document holds it before this transaction, still has revision `rev`
+/// ([`source_rev`]), so an edit planned from an earlier read can't land on a
+/// source a person or another script changed since.
 pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Plan, Failure> {
     let parse = |m: String| Failure::Errors(vec![VerbError { op: None, kind: "parse".into(), message: m, verb: None }]);
     let list = intents.as_array().ok_or_else(|| parse("intents must be a list".into()))?;
@@ -176,10 +183,33 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
     }
     let mut sources = std::collections::HashMap::new();
     let mut consts = BTreeMap::new();
-    let els = list.iter().enumerate().map(|(index, item)| {
+    let literal_source = |node: NodeId| store.tree().get::<crate::facet::Query>(node)
+        .filter(|query| query.model.constant().and_then(|value| value.as_str()) == Some("code:js"))
+        .and_then(|query| query.source.constant()?.as_str().map(str::to_owned));
+    // Guards write no element; `kept[i]` is the intent each element came from, for errors.
+    let mut kept = Vec::new();
+    let els = list.iter().enumerate().filter_map(|(index, item)| {
         let error = |message: String| Failure::Errors(vec![VerbError { op: Some(index), kind: "parse".into(), message, verb: None }]);
+        if item["op"] == "sourceRev" {
+            let (Some(id), Some(rev)) = (item["id"].as_str(), item["rev"].as_str()) else {
+                return Some(Err(error("sourceRev needs string id and rev".into())));
+            };
+            let now = id.parse::<NodeId>().ok().and_then(literal_source).map(|s| source_rev(&s));
+            return match now {
+                None => Some(Err(error(format!("{id}: expected a code model with literal source")))),
+                Some(now) if now != rev => Some(Err(Failure::Errors(vec![VerbError {
+                    op: Some(index), kind: "stale".into(), verb: None,
+                    message: format!("{id}: source changed since it was read (rev {rev}, now {now}); reread it and rebuild the edit"),
+                }]))),
+                Some(_) => None,
+            };
+        }
+        // Record constants are looked up by element index, after dropping guards.
+        let verb = kept.len();
+        kept.push(index);
+        Some((|| {
         if item["op"] != "editModel" {
-            return intent(item, true, index, &mut consts).map_err(error);
+            return intent(item, true, verb, &mut consts).map_err(error);
         }
         let field = |name: &str| item[name].as_str().ok_or_else(|| error(format!("editModel needs string {name}")));
         let id = field("id")?;
@@ -188,11 +218,8 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
             ["source", "query.source"].iter().any(|key| !other["props"][*key].is_null())) {
             return Err(error(format!("{id}: cannot mix editModel and source replacement")));
         }
-        let original = store.tree().get::<crate::facet::Query>(node)
-            .filter(|query| query.model.constant().and_then(|value| value.as_str()) == Some("code:js"))
-            .and_then(|query| query.source.constant()?.as_str())
-            .ok_or_else(|| error(format!("{id}: expected a code model with literal source")))?;
-        let source = sources.entry(node).or_insert_with(|| original.to_owned());
+        let original = literal_source(node).ok_or_else(|| error(format!("{id}: expected a code model with literal source")))?;
+        let source = sources.entry(node).or_insert(original);
         let old = field("old")?;
         let new = field("new")?;
         let Some(start) = source.find(old).filter(|_| !old.is_empty() && old != new) else {
@@ -202,9 +229,43 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
             return Err(error(format!("{id}: ambiguous source match; include more context")));
         }
         source.replace_range(start..start + old.len(), new);
-        intent(&serde_json::json!({"op":"set", "id":id, "props":{"source":source}}), true, index, &mut consts).map_err(error)
+        intent(&serde_json::json!({"op":"set", "id":id, "props":{"source":source}}), true, verb, &mut consts).map_err(error)
+        })())
     }).collect::<Result<Vec<_>, _>>()?;
-    plan_elements(store, &els, 0, false, None, None, &consts)
+    // Name errors and ops by the intent, not the element, when a guard was dropped.
+    let at = |verb: usize| kept.get(verb).copied().unwrap_or(verb);
+    match plan_elements(store, &els, 0, false, None, None, &consts) {
+        Ok(mut plan) => {
+            for verb in &mut plan.op_verb {
+                *verb = at(*verb);
+            }
+            Ok(plan)
+        }
+        Err(Failure::Errors(mut errors)) => {
+            for e in &mut errors {
+                e.op = e.op.map(at);
+            }
+            Err(Failure::Errors(errors))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// A code model source's revision, as `iron.source` reports it and the
+/// `sourceRev` guard checks: its UTF-8 length in base 36, then its 32-bit
+/// FNV-1a hash in hex (`src-ui/model/source-workspace.ts` computes the same).
+pub fn source_rev(source: &str) -> String {
+    let hash = source.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let mut len = source.len();
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit((len % 36) as u32, 36).unwrap());
+        len /= 36;
+        if len == 0 {
+            break;
+        }
+    }
+    format!("{}-{hash:08x}", digits.iter().rev().collect::<String>())
 }
 
 /// Creation is write-once (bitter-lesson `BL-13`): a `create` or `place`

@@ -105,6 +105,7 @@ flowchart TD
 ### Status
 
 | Stage | Status |
+| [Trial D · JS comparison](../benchmarks/render/coax3d/comparison.md) | 2026-12-17 · M5 headless JS replay 4.46 ms vs Rust 4.61, standalone cube 3.03. Two pinned frames matched. Keep the renderer and trace live query and sync inputs next. |
 | [Trial D · Chrome CPU](../benchmarks/render/coax3d/cpu.md) | 2026-12-17 · M5 headless replay used 4.86 ms/tick, 2.40 ms offscreen, 4.50 ms presenting cached pixels. A blank WebGPU clear cost 2.89 ms. Next compare one-pass presentation. |
 | [Trial D · direct wgpu camera](../benchmarks/render/coax3d/README.md) | 2026-12-17 · M5 live browser CPU fell 13.7% / 11.6% bypassing Bevy rendering at 1× / 2×. Captured replay matched pixels. Keep Bevy pending browser CPU attribution. |
 | [Trial D · rendering decisions](rendering/decision-sprint.md) | 2026-12-17 · [Coax browser runs](../benchmarks/render/coax.md) · Trimmed Bevy and retained static vectors around a moving camera. M5 CPU/update fell 11.4–17.6% WebGPU and 5.0–10.5% WebGL2. See the direct camera follow-up above. |

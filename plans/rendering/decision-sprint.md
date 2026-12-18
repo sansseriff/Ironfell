@@ -81,8 +81,10 @@ to the product from diagnostic code. Respect the repository's line budget.
   live bypass saved 13.7% at 1× and 11.6% at 2× against trimmed Bevy.
   Keep the experiment opt-in. [Replay CPU attribution](../../benchmarks/render/coax3d/cpu.md)
   measured 4.86 ms full, 4.50 ms cached presentation and 2.40 ms offscreen
-  in headless Chrome. Next test one-pass presentation and separately trace
-  live model and editor costs before removing engine systems.
+  in headless Chrome. [Matched JavaScript and fused composition](../../benchmarks/render/coax3d/comparison.md)
+  showed no reliable CPU win. A standalone JS cube used 3.03 ms headless.
+  Live schedules without drawing used 4.73 ms. Next trace PostUpdate query
+  inputs and document reconciliation before skipping any work.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

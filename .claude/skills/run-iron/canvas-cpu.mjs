@@ -12,24 +12,48 @@ try {
   await page.route("http://localhost/", route => route.fulfill({contentType:"text/html",
     body:'<body style="margin:0"><canvas width="1600" height="1000"></canvas>'}));
   await page.goto("http://localhost/");
-  await page.evaluate(async () => {
+  const cube = process.env.CUBE ? await Bun.file("benchmarks/render/coax3d/cube.wgsl").text() : "";
+  await page.evaluate(async code => {
     const worker = new Worker(URL.createObjectURL(new Blob([`
-      let count = 0, mode;
+      let count = 0, mode, fault;
+      const code = ${JSON.stringify(code)};
       onmessage = async ({data}) => {
         if (typeof data === "string") {
           if (data !== "read") mode = data;
-          postMessage(count);
+          postMessage(fault ?? count);
           return;
         }
         const device = await (await navigator.gpu.requestAdapter()).requestDevice();
         const ctx = data.getContext("webgpu");
         ctx.configure({device,format:navigator.gpu.getPreferredCanvasFormat()});
-        device.onuncapturederror = e => postMessage(e.error.message);
+        device.onuncapturederror = e => { fault = e.error.message; };
+        let pipeline, rotation, bind, depth;
+        if (code) {
+          const module = device.createShaderModule({code});
+          pipeline = device.createRenderPipeline({layout:"auto",vertex:{module,entryPoint:"vs"},
+            fragment:{module,entryPoint:"fs",targets:[{format:navigator.gpu.getPreferredCanvasFormat()}]},
+            depthStencil:{format:"depth32float",depthWriteEnabled:true,depthCompare:"less"}});
+          rotation = device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+          bind = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+            entries:[{binding:0,resource:{buffer:rotation}}]});
+          depth = device.createTexture({format:"depth32float",size:[data.width,data.height],
+            usage:GPUTextureUsage.RENDER_ATTACHMENT}).createView();
+        }
         function tick() {
           count++;
           if (mode !== "idle") {
             const encoder = device.createCommandEncoder();
-            if (mode === "clear") {
+            if (mode === "cube") {
+              device.queue.writeBuffer(rotation,0,new Float32Array([count/60]));
+              const pass = encoder.beginRenderPass({colorAttachments:[{
+                view:ctx.getCurrentTexture().createView(),loadOp:"clear",storeOp:"store",
+                clearValue:[0.04,0.05,0.09,1]}],depthStencilAttachment:{
+                  view:depth,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"discard"}});
+              pass.setPipeline(pipeline);
+              pass.setBindGroup(0,bind);
+              pass.draw(36);
+              pass.end();
+            } else if (mode === "clear") {
               encoder.beginRenderPass({colorAttachments:[{
                 view:ctx.getCurrentTexture().createView(), loadOp:"clear",storeOp:"store",
                 clearValue:[(count%60)/60,0.25,0.5,1]}]}).end();
@@ -50,10 +74,18 @@ try {
       worker.postMessage(message,transfer);
     });
     await window.read(canvas,[canvas]);
-  });
+  },cube);
   const runs = [];
   const read = arg => page.evaluate(arg => window.read(arg),arg);
-  for (const cut of ["clear","idle","empty","empty","idle","clear","idle","clear","empty"]) {
+  if (cube && process.env.CHECK) {
+    await read("cube");
+    for (const i of [0,1]) {
+      await page.waitForTimeout(450);
+      await page.screenshot({path:process.env.CHECK+i+".png"});
+    }
+  }
+  const third = cube ? "cube" : "empty";
+  for (const cut of ["clear","idle",third,third,"idle","clear","idle","clear",third]) {
     await read(cut);
     await page.waitForTimeout(600);
     const start = await read("read");

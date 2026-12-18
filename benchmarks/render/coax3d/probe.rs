@@ -24,15 +24,21 @@ struct Probe {
     cursor: usize,
     pinned: bool,
     cut: Cut,
+    js: Option<js_sys::Function>,
     bytes: usize,
     draws: usize,
 }
 // Isolate worker, submission, drawing and presentation costs on the same
-// device. Only Full produces new visible camera pixels.
+// device. Graph and Dynamic resume live model evaluation.
 #[derive(Default, Clone, Copy, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Cut {
     Idle,
+    Javascript,
+    Fused,
+    Graph,
+    Dynamic,
+    LiveFused,
     Empty,
     Camera,
     Composite,
@@ -78,11 +84,20 @@ pub fn command(args: &[Value]) -> String {
                 ("live" | "msaa", "hosted") => assert_eq!(p.frames.len(), 60),
                 ("hosted", "bare") => {
                     let g = p.gpu.as_mut().unwrap();
-                    g.window = Some(WindowPass::new(g, p.canvas.take().unwrap()));
+                    g.window = Some(WindowPass::new(g, p.canvas.clone().unwrap()));
                 }
                 ("bare", "cut") => {
                     p.cut = serde_json::from_value(args[1].clone()).expect("unknown replay cut");
-                    p.cursor = 0;
+                    p.cursor = args.get(2).and_then(Value::as_u64).unwrap_or(0) as usize;
+                    assert!(p.cursor < p.frames.len());
+                    p.pinned = args.len()>2;
+                    if p.cut == Cut::Javascript && p.js.is_none() {
+                        p.js = Some(javascript(
+                            p.gpu.as_ref().unwrap(),
+                            p.canvas.as_ref().unwrap(),
+                            &p.frames,
+                        ));
+                    }
                     return "true".into();
                 }
                 ("bare", "direct") => {}
@@ -107,7 +122,7 @@ pub fn command(args: &[Value]) -> String {
                 "indices": f.draws.iter().map(|d| d.geometry.indices.len()).sum::<usize>(),
             })
         });
-        json!({"mode":p.mode,"frames":p.frames.len(),"submitted":p.draws,"bytes":p.bytes,
+        json!({"answers":ANSWERS.with_borrow(|a|a.clone()), "mode":p.mode,"frames":p.frames.len(),"submitted":p.draws,"bytes":p.bytes,
             "scene":counts,"size":p.gpu.as_ref().map(|g|g.size)})
         .to_string()
     })
@@ -222,10 +237,73 @@ fn capture(
     assert!(!frame.draws.is_empty());
     (frame, image, size)
 }
+use wasm_bindgen::prelude::*;
+#[wasm_bindgen(module = "/benchmarks/render/coax3d/webgpu.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = makeRenderer)]
+    fn make_renderer(
+        device: &JsValue,
+        canvas: &web_sys::OffscreenCanvas,
+        target: &JsValue,
+        output: &JsValue,
+        surround: &JsValue,
+        rect: &JsValue,
+        config: &str,
+    ) -> js_sys::Function;
+}
+
+// This control requires a static camera and geometry. Fail rather than silently
+// feeding the JS renderer stale meshes if the fixture changes.
+fn javascript(g: &Gpu, canvas: &web_sys::OffscreenCanvas, frames: &[Frame]) -> js_sys::Function {
+    let first = &frames[0];
+    let meshes: Vec<_> = first
+        .draws
+        .iter()
+        .map(|draw| {
+            assert!(!draw.geometry.lines);
+            json!({"vertices":draw.geometry.vertices,"indices":draw.geometry.indices,
+               "doubleSided":draw.double_sided,"alpha":draw.object[35]<1.})
+        })
+        .collect();
+    let objects: Vec<_> = frames
+        .iter()
+        .map(|frame| {
+            assert_eq!(frame.camera, first.camera);
+            assert_eq!(frame.draws.len(), first.draws.len());
+            frame
+                .draws
+                .iter()
+                .zip(&first.draws)
+                .map(|(d, initial)| {
+                    assert!(Rc::ptr_eq(&d.geometry, &initial.geometry));
+                    assert_eq!(d.double_sided, initial.double_sided);
+                    assert_eq!(d.object[35] < 1., initial.object[35] < 1.);
+                    d.object.as_slice()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let c = first.clear;
+    let config = json!({"camera":first.camera,"frames":objects,"meshes":meshes,"size":g.size,
+        "viewport":[g.pos.x,g.pos.y,g.extent.x,g.extent.y],"clear":[c.r,c.g,c.b,c.a],
+        "forward":include_str!("forward.wgsl"), "convert":super::CONVERT_WGSL,
+        "present":format!("const offset=vec2i({},{});\n{}",g.pos.x,g.pos.y,include_str!("present.wgsl"))});
+    make_renderer(
+        g.d.as_webgpu().unwrap().as_ref(),
+        canvas,
+        g.target.texture().as_webgpu().unwrap().as_ref(),
+        g.output.texture().as_webgpu().unwrap().as_ref(),
+        g.surround.view.as_webgpu().unwrap().as_ref(),
+        g.surround.params.as_webgpu().unwrap().as_ref(),
+        &config.to_string(),
+    )
+}
+
 struct WindowPass {
     surface: wgpu::Surface<'static>,
     pipe: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
+    fused: (wgpu::RenderPipeline, wgpu::BindGroup),
 }
 impl WindowPass {
     fn new(g: &Gpu, canvas: web_sys::OffscreenCanvas) -> Self {
@@ -242,30 +320,56 @@ impl WindowPass {
             g.pos.y,
             include_str!("present.wgsl")
         );
-        let shader = g.d.create_shader_module(ShaderModuleDescriptor {
+        let pipeline = |code: String, entry| {
+            let shader = g.d.create_shader_module(ShaderModuleDescriptor {
+                label: None,
+                source: ShaderSource::Wgsl(code.into()),
+            });
+            g.d.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("coax present"),
+                layout: None,
+                vertex: VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: default(),
+                    buffers: &[],
+                },
+                fragment: Some(FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: default(),
+                    targets: &[Some(config.format.into())],
+                }),
+                primitive: default(),
+                depth_stencil: None,
+                multisample: default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipe = pipeline(code, "fs");
+        let source = super::CONVERT_WGSL.replace(
+            "let pos = vec2<i32>(in.pos.xy);",
+            &format!("let pos = vec2<i32>(in.pos.xy) - vec2i({},{});", g.pos.x, g.pos.y),
+        );
+        let fused_pipe = pipeline(source, "composite");
+        let fused_group = g.d.create_bind_group(&BindGroupDescriptor {
+            layout: &fused_pipe.get_bind_group_layout(0),
             label: None,
-            source: ShaderSource::Wgsl(code.into()),
-        });
-        let pipe = g.d.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("coax present"),
-            layout: None,
-            vertex: VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: default(),
-                buffers: &[],
-            },
-            fragment: Some(FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: default(),
-                targets: &[Some(config.format.into())],
-            }),
-            primitive: default(),
-            depth_stencil: None,
-            multisample: default(),
-            multiview_mask: None,
-            cache: None,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&g.target),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&g.surround.view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: g.surround.params.as_entire_binding(),
+                },
+            ],
         });
         let group = g.d.create_bind_group(&BindGroupDescriptor {
             layout: &pipe.get_bind_group_layout(0),
@@ -275,9 +379,14 @@ impl WindowPass {
                 resource: BindingResource::TextureView(&g.output),
             }],
         });
-        Self { surface, pipe, group }
+        Self {
+            surface,
+            pipe,
+            group,
+            fused: (fused_pipe, fused_group),
+        }
     }
-    fn record(&self, enc: &mut wgpu::CommandEncoder, g: &Gpu) -> wgpu::SurfaceTexture {
+    fn record(&self, enc: &mut wgpu::CommandEncoder, g: &Gpu, fused: bool) -> wgpu::SurfaceTexture {
         use wgpu::*;
         let frame = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -297,8 +406,13 @@ impl WindowPass {
             ..default()
         });
         pass.set_scissor_rect(g.pos.x, g.pos.y, g.extent.x, g.extent.y);
-        pass.set_pipeline(&self.pipe);
-        pass.set_bind_group(0, &self.group, &[]);
+        let (pipe, group) = if fused {
+            (&self.fused.0, &self.fused.1)
+        } else {
+            (&self.pipe, &self.group)
+        };
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
         frame
     }
@@ -352,7 +466,7 @@ impl Gpu {
             return 0;
         }
         let mut enc = self.d.create_command_encoder(&default());
-        let bytes = if matches!(cut, Cut::Camera | Cut::Composite | Cut::Full) {
+        let bytes = if matches!(cut, Cut::Camera | Cut::Composite | Cut::Full | Cut::Fused) {
             self.forward
                 .record(&self.d, &self.q, &mut enc, &self.target, self.size, frame)
         } else {
@@ -365,8 +479,8 @@ impl Gpu {
         let presented = self
             .window
             .as_ref()
-            .filter(|_| matches!(cut, Cut::Present | Cut::Full))
-            .map(|window| window.record(&mut enc, self));
+            .filter(|_| matches!(cut, Cut::Present | Cut::Full | Cut::Fused))
+            .map(|window| window.record(&mut enc, self, cut == Cut::Fused));
         self.q.submit([enc.finish()]);
         if let Some(frame) = presented {
             self.q.present(frame);
@@ -379,13 +493,17 @@ pub fn live(subs: &mut SubApps) -> bool {
         if p.mode.is_empty() {
             return false;
         }
+        if p.mode == "bare" && p.cut == Cut::Graph {
+            p.draws += 1;
+            return true;
+        }
         let (frame, image, size) = capture(subs.main.world_mut(), &mut p.cache);
         let g = p
             .gpu
             .get_or_insert_with(|| Gpu::new(subs, &image, size, if p.mode == "msaa" { 4 } else { 1 }));
         assert_eq!(g.size, size);
         let start = bevy::platform::time::Instant::now();
-        p.bytes += g.submit(&frame, Cut::Full);
+        p.bytes += g.submit(&frame, if p.cut == Cut::LiveFused { Cut::Fused } else { Cut::Full });
         crate::perf::schedule_named("coax forward", start);
         p.draws += 1;
         if p.frames.len() < 60 {
@@ -396,6 +514,9 @@ pub fn live(subs: &mut SubApps) -> bool {
 }
 pub fn replay(app: &mut crate::WorkerApp) -> bool {
     STATE.with_borrow_mut(|p| {
+        if p.mode == "bare" && matches!(p.cut, Cut::Graph | Cut::Dynamic | Cut::LiveFused) {
+            return false;
+        }
         if p.mode == "hold" {
             return true;
         }
@@ -410,7 +531,16 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
         }
         let start = bevy::platform::time::Instant::now();
         let g = p.gpu.as_mut().unwrap();
-        p.bytes += g.submit(&p.frames[p.cursor], p.cut);
+        p.bytes += if p.cut == Cut::Javascript {
+            p.js.as_ref()
+                .unwrap()
+                .call1(&JsValue::UNDEFINED, &JsValue::from(p.cursor as u32))
+                .unwrap()
+                .as_f64()
+                .unwrap() as usize
+        } else {
+            g.submit(&p.frames[p.cursor], p.cut)
+        };
         if !p.pinned {
             p.cursor = (p.cursor + 1) % p.frames.len();
         }
@@ -435,4 +565,23 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
         crate::perf::end_frame(start);
         true
     })
+}
+
+pub(crate) struct Timer(&'static str, bevy::platform::time::Instant);
+impl Timer {
+    pub(crate) fn new(name: &'static str) -> Self {
+        Self(name, bevy::platform::time::Instant::now())
+    }
+}
+impl Drop for Timer {
+    fn drop(&mut self) {
+        crate::perf::schedule_named(self.0, self.1);
+    }
+}
+
+thread_local! {
+    static ANSWERS:RefCell<std::collections::BTreeMap<String,u64>>=RefCell::default();
+}
+pub(crate) fn answer(node: String) {
+    ANSWERS.with_borrow_mut(|a| *a.entry(node).or_default() += 1);
 }

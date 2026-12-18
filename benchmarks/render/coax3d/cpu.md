@@ -8,6 +8,8 @@ It excludes the rest of the worker tick, the page, interprocess communication,
 compositing and Chrome's GPU service. Process CPU sums work across cores.
 It cannot predict FPS or measure GPU execution time.
 
+[Follow-up measurements](comparison.md) cover matched JavaScript, direct canvas composition and live application work.
+
 ## Removing work
 
 Median of three 3 s samples per row, in total Chrome CPU ms per worker tick.

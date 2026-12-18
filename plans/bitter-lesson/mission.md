@@ -705,6 +705,11 @@ visible. Ask before spending. Start with existing harnesses under
   1M samples, thousands of instances, synchronized views, deforming surfaces and
   scrubbing with edits. Record cold load, memory, file size, incremental work,
   frame time, input latency and agent effort. No hidden-page work regression.
+  [Native renderer control](../../benchmarks/render/README.md) · 17 December.
+  Two 120-frame M5 runs and a 100k capacity check cover fixed-topology
+  polygons offscreen. Sparse updates match fresh uploads pixel for pixel.
+  Next verify scattered edits, changing curves and presentation in the M2
+  workload. Trial D remains open.
 - **E · invent an unsupported interaction (exit 4).** Freeze the engine. Build,
   for example, a moving 4D section with linked diagrams or a constrained sculpting
   tool using only the public SDK. Verify it works, diagnose missing primitives,

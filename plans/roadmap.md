@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · renderer probe](../benchmarks/render/README.md) | 2026-12-17 · Standalone native wgpu benchmark and retained polygon renderer. Two M5 runs rotating 10k stars took 0.30–0.36 ms vs Vello GPU 6.24–6.67 ms offscreen. Next verify real M2 content and presentation. |
 | [M2 · AF-48](bitter-lesson/mission.md#m2--patchable-source-and-batched-edits-af-48-proposal) | 2026-12-17 · Native failed-script drafts, guarded patch/retry and affected-model readiness after undo. Controlled beam repair 173 vs 20,945 bytes. 327 Bun and 84 Rust tests passed, six WebGL2 smoke assertions, 1×/2× presentation and batch-edit checks passed. Next are bounded source search and peer-edit checks. |
 | [Reactive 3D components](bitter-lesson/mission.md#first-3d-check--fine-grained-reactivity-on-the-coax-cutaway) | 2026-12-17 · Planned native drag measurements and scheduling checks in M2, independently reactive cable parts in M4 and continuous-input verification in M5/D. |
 | [Product queue](bitter-lesson/mission.md#checkpoint-and-next-action) | 2026-12-17 · Added status markers, separated completed trials from remaining checks and selected M2 draft repair as the next step. |

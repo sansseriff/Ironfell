@@ -85,6 +85,10 @@ to the product from diagnostic code. Respect the repository's line budget.
   showed no reliable CPU win. A standalone JS cube used 3.03 ms headless.
   Live schedules without drawing used 4.73 ms. Next trace PostUpdate query
   inputs and document reconciliation before skipping any work.
+  [Mesh scaling](../../benchmarks/render/coax3d/scale.md) compared one
+  million triangles in one mesh and 1,024 meshes. Direct and Bevy used
+  6.40 and 6.37 ms total CPU on tiles. Test grouped buffer writes and
+  draws independently before choosing a new renderer.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

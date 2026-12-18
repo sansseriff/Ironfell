@@ -232,3 +232,9 @@ panic = "abort"
 debug = false
 strip = true
 incremental = false
+
+[[example]]
+name = "mesh_scale"
+path = "benchmarks/render/coax3d/scale.rs"
+crate-type = ["cdylib"]
+required-features = ["coax-probe"]

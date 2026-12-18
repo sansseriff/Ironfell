@@ -105,6 +105,7 @@ flowchart TD
 ### Status
 
 | Stage | Status |
+| [Trial D · mesh scaling](../benchmarks/render/coax3d/scale.md) | 2026-12-17 · 36 Chrome windows and 24 images verified. At 1M triangles, one mesh cost 3.33–6.48 ms CPU and 1,024 meshes cost 6.37–7.35 ms. Next isolate grouped uploads and draws. |
 | [Trial D · JS comparison](../benchmarks/render/coax3d/comparison.md) | 2026-12-17 · M5 headless JS replay 4.46 ms vs Rust 4.61, standalone cube 3.03. Two pinned frames matched. Keep the renderer and trace live query and sync inputs next. |
 | [Trial D · Chrome CPU](../benchmarks/render/coax3d/cpu.md) | 2026-12-17 · M5 headless replay used 4.86 ms/tick, 2.40 ms offscreen, 4.50 ms presenting cached pixels. A blank WebGPU clear cost 2.89 ms. Next compare one-pass presentation. |
 | [Trial D · direct wgpu camera](../benchmarks/render/coax3d/README.md) | 2026-12-17 · M5 live browser CPU fell 13.7% / 11.6% bypassing Bevy rendering at 1× / 2×. Captured replay matched pixels. Keep Bevy pending browser CPU attribution. |

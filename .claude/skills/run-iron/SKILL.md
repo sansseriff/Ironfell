@@ -71,13 +71,15 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `build.sh` cold | ~3–5 min (5m 21s for agent-vision, 2026-11-09; 5m 08s in a fresh T3 worktree: webgpu 2m 56s, webgl2 2m 12s, 2026-11-06; 3m 00s in a fresh T3 worktree, 2026-11-12) |
 | ⏱ `BACKENDS=webgl2 build.sh`, cold isolated worktree | ~4–5 min (cargo 4m 38s plus binding generation in composition-settings, 2026-11-10; cargo 3m 25s, 2026-11-03) |
 | `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin bridge::` | ~5 min cold with desktop dependencies (4m 54s on 2026-12-13). Expect 6 bridge tests passing, including capacity notification and ordered image bursts. |
+| `PROFILE=wasm-bench BACKENDS="webgpu webgl2" .claude/skills/run-iron/build.sh` | M5, 2026-12-17, ~1m13 warm WebGPU + 4m48 cold WebGL2 during native compilation |
+| `bun .claude/skills/run-iron/coax-cpu.mjs` | ~26 s per build, backend and DPR with screenshots with a running server and private fixture. [Procedure and results](../../../benchmarks/render/coax.md) |
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04; 4.29 s, 2026-12-16); startup-dependent |
 | `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
 | `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |
 | Remote scope smoke (two Chrome contexts, warm local server) | ~5–10 s; schema 25 publish, conflict, independent copy, restored 3D model, lazy asset cache |
 | `bun code-bench/scale/run-scale.ts --counts 10,30 --ms 1000` | ~12 s for both modes with a warm server |
 | `regression.txt` (`GPU=1`): bindings, model edits, the pendulum, linking, save/load | ~1 min (1m 09s, 2026-11-09; 1m 10s, 2026-12-16) |
-| ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5–3 min (2m 25s, 2026-11-09; 2m 34s, 2026-11-13; 2m 45s, 2026-12-16) |
+| ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5–3 min (3m 10s under build load, 2026-12-17; 2m 25s, 2026-11-09; 2m 34s, 2026-11-13; 2m 45s, 2026-12-16) |
 | `snapping.txt` | ~30 s |
 | `snapping-motion.txt` (`GPU=1`) | ~10 s (2026-12-06) |
 | `canvas-grid.txt` (`GPU=1`): grid snapping, text edit under a pan, token rebinding, grid opacity | ~15 s (15.2 s, 2026-11-11) |

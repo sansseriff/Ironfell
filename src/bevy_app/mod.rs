@@ -137,7 +137,13 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
         return WorkerApp::new(app, window_entity);
     }
 
-    let mut default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest());
+    // Iron uses forward materials and no depth/normal prepasses.
+    let mut default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest())
+        .set(bevy::pbr::PbrPlugin {
+            prepass_enabled: false,
+            add_default_deferred_lighting_plugin: false,
+            ..default()
+        });
 
     // By default, a primary window gets spawned by `WindowPlugin`, contained in `DefaultPlugins`
     // Do NOT create an implicit primary window; all windows are created explicitly

@@ -62,7 +62,6 @@ pub use bevy_app::*; // re-export init_app symbols
 
 
 
-// mod asset_loader;
 
 // The 2D vector rendering seam: display lists in, backend-rendered pixels out.
 mod vector;

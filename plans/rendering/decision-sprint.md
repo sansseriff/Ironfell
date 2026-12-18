@@ -7,9 +7,23 @@ view textures and compositor. No new scene graph, port of Rive or path tracer.
 Leave advanced native lighting open. Iron owns identity, demand and revisions.
 An uploaded buffer is disposable. Kernels own scales, reduction and colormaps.
 
-## Day 1 · Attribute the original slowdown
+## Release criterion · browser CPU
 
-Replay the same input on the original M2 at its measured backing size and
+Cut **total CPU per rendered frame by at least 50%** on the playing coax
+document, cutaway visible, versus the pre-change app. The original 80 FPS
+observation was in a browser. Use available hardware (M5 here). M2 access
+is optional. Keep browser, backing size, refresh settings, scene, animation,
+build and observation period matched. Sum process CPU deltas in an isolated
+Chrome including UI, engine and model workers, browser and GPU-process CPU.
+Divide by render updates, report ticks and changed frames separately. Check
+throughput and freshness so skipping updates cannot count as a win. Collect
+at least three windows, report medians, show schedule and phase timing
+separately from CPU. Distinguish command submission from physical display.
+Prioritize unnecessary Bevy schedules and recurring work over peak FPS.
+
+## Day 1 · Attribute the slowdown
+
+Replay the same input in Chrome at its measured backing size and
 refresh rate in an optimized build. Compare full app, frozen model outputs
 with animation, evaluated geometry replay, resident geometry and composition
 alone. Check pixels and work counts at each cut. Record host phases, queue
@@ -24,7 +38,7 @@ unmatched trials or infer an M2 result from the M5.
   with a separate palette. Keep placement, appearance and data independent.
   Exercise 100k moving markers, 1M static points panning, 1M samples with
   explicit extrema-preserving reduction, 10k rotating polygons and a 2048²
-  field recolour with zero field uploads. Target 120 Hz on M2. Record actual
+  field recolour with zero field uploads. Treat 120 Hz as a secondary aspiration. Record actual
   density, memory, changed bytes, cold and steady costs, drops and p95.
   Test adjacent vector annotations, ordering, clipping, translucent edges,
   sample picking and 1×/2× on Metal, WebGPU and WebGL2. Adopt only proven paths.
@@ -60,3 +74,18 @@ to the product from diagnostic code. Respect the repository's line budget.
 
 - [Initial M5 probe](../../benchmarks/render/README.md) isolates fixed-topology
   polygons. Next check is a mixed view with real data and scattered changes.
+- [Browser coax](../../benchmarks/render/coax.md) · Keep Bevy PBR, remove
+  dormant features, use a single light cluster, retain vectors around the
+  moving camera. The browser CPU target remains open. Next replay the exact
+  cutaway updates with frozen outputs to separate model, host and GPU submission.
+  [Host control](../../benchmarks/render/host.md) uses a separate canvas.
+  It cannot price the ECS work of the real scene.
+- [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello
+  GPU for general content. Classic won five dense synthetic tests by 4.25–13.21×
+  with much higher allocation and visible coverage differences. Require a
+  dense live capture through the compositor before switching. No Rust Rive
+  port. Upstream shader build blocked on Apple's Metal compiler.
+- [WebGPU controls](../../benchmarks/render/coax.md#scientific-controls) ·
+  Evaluate opaque traces in a real mixed view next. Carry original indices
+  into picking, preserve raw data and units, test annotation alignment after
+  reload. No production plotting API or scientific handoff validated yet.

@@ -42,7 +42,10 @@ impl Deref for CurrentVolume {
 /// Lights on the scenery layer every 3D panel renders (`BL-18`: plain
 /// background, no ruled ground floor competing with the model). Content is
 /// materialised by `document_bridge`, and cameras come and go with panels.
-pub(crate) fn setup_3d_scene(mut commands: Commands) {
+pub(crate) fn setup_3d_scene(mut commands: Commands, mut clusters: ResMut<bevy::light::cluster::GlobalClusterSettings>) {
+    // Both lights cover the apparatus. A single CPU-assigned cluster
+    // avoids building and dispatching a per-view light grid every frame.
+    clusters.gpu_clustering = None;
     // Lights
     commands.spawn((
         PointLight {
@@ -172,6 +175,7 @@ pub(crate) fn sync_panel_cameras(
         }
         let mut ec = commands.spawn((
             Camera3d::default(),
+            bevy::light::cluster::ClusterConfig::Single,
             bevy::render::view::Msaa::Off,
             Tonemapping::BlenderFilmic,
             // No clear: a clear load op wipes the whole shared target, not
@@ -412,6 +416,7 @@ pub(crate) fn sync_embed_cameras(
             None => {
                 commands.spawn((
                         Camera3d::default(),
+                        bevy::light::cluster::ClusterConfig::Single,
                         bevy::render::view::Msaa::Off,
                         Tonemapping::BlenderFilmic,
                         Camera { order: free_order(&mut used), ..default() },

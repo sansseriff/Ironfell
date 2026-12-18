@@ -757,7 +757,7 @@ impl Draw<'_> {
                     let placement = self.world(id);
                     if let Some(img) = self.embed_images.0.get(&key) {
                         let to_embed = kurbo::Affine::scale_non_uniform(w / img.size.x.max(1) as f64, h / img.size.y.max(1) as f64);
-                        b.texture(base * placement * to_embed, img.image.clone(), img.size, img.version, false);
+                        b.texture(base * placement * to_embed, img.image.clone(), img.size, img.version, crate::vector::TextureKind::OpaqueCamera);
                     }
                     let frame = kurbo::Rect::new(0.0, 0.0, w, h);
                     let lit = self.lit(id).is_some();
@@ -863,7 +863,7 @@ impl Draw<'_> {
             && let Shape2d::Rect { w, h, .. } = d.shape
         {
             let to_box = kurbo::Affine::scale_non_uniform(w as f64 / img.size.x.max(1) as f64, h as f64 / img.size.y.max(1) as f64);
-            b.texture(affine * to_box, img.image.clone(), img.size, img.version, true);
+            b.texture(affine * to_box, img.image.clone(), img.size, img.version, crate::vector::TextureKind::Raster);
             return;
         }
         let shape = nest::draw_shape(&d.shape);

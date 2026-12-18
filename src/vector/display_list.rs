@@ -133,6 +133,14 @@ impl From<Color> for Brush {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureKind {
+    /// A camera with the opaque canvas clear colour, sampled linearly.
+    OpaqueCamera,
+    /// A raster may be translucent. Keep its cells square under zoom.
+    Raster,
+}
+
 /// One drawing operation, in painter order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DrawCmd {
@@ -157,8 +165,7 @@ pub enum DrawCmd {
         image: Handle<Image>,
         size: UVec2,
         version: u32,
-        /// Sampled nearest-neighbour: a raster's cells stay square when scaled up.
-        nearest: bool,
+        kind: TextureKind,
     },
     /// A rect's drop shadow, drawn analytically: a rounded rect blurred by a
     /// Gaussian of `std_dev`, with no offscreen pass (Vello's
@@ -393,8 +400,8 @@ impl DisplayListBuilder<'_> {
     }
 
     /// Draw another view's texture; see [`DrawCmd::Texture`].
-    pub fn texture(&mut self, transform: Affine, image: Handle<Image>, size: UVec2, version: u32, nearest: bool) {
-        self.out.push(DrawCmd::Texture { transform, image, size, version, nearest });
+    pub fn texture(&mut self, transform: Affine, image: Handle<Image>, size: UVec2, version: u32, kind: TextureKind) {
+        self.out.push(DrawCmd::Texture { transform, image, size, version, kind });
     }
 
     /// A rect's analytic drop shadow; see [`DrawCmd::BlurredRect`].

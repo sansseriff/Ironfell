@@ -24,9 +24,6 @@ bevy = { version = "0.20", features = [
     "png",
     "jpeg",
     "bevy_render",
-    "bevy_scene",
-    "bevy_gltf",
-    "bevy_picking",
     # bevy 0.18 no longer picks a zstd backend for you (used by KTX2/basis textures).
     # zstd_rust is the pure-Rust one — no C toolchain needed for the wasm build.
     "zstd_rust",

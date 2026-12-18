@@ -105,7 +105,7 @@ flowchart TD
 ### Status
 
 | Stage | Status |
-| [Trial D · rendering decisions](rendering/decision-sprint.md) | 2026-12-17 · Recorded the five-day comparison and decision thresholds. Next, measure matched controls and mixed scientific content. |
+| [Trial D · rendering decisions](rendering/decision-sprint.md) | 2026-12-17 · [Coax browser runs](../benchmarks/render/coax.md) · Trimmed Bevy and retained static vectors around a moving camera. M5 CPU/update fell 11.4–17.6% WebGPU and 5.0–10.5% WebGL2. Next isolate model and submission costs toward 50%. |
 |---|---|
 | [Trial D · renderer probe](../benchmarks/render/README.md) | 2026-12-17 · Standalone native wgpu benchmark and retained polygon renderer. Two M5 runs rotating 10k stars took 0.30–0.36 ms vs Vello GPU 6.24–6.67 ms offscreen. Next verify real M2 content and presentation. |
 | [M2 · Coax baseline](../benchmarks/coax-drag/README.md) | 2026-12-17 · Added opt-in worker, native and presentation tracing. In three complete four-condition runs, the cutaway sent an estimated 78–110 MB per drag even though only 0–8 acknowledgements per drag reported acceptance. Removing the embed left computation active. Next trace the exact upstream input before changing scheduling. |

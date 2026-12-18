@@ -100,7 +100,12 @@ to the product from diagnostic code. Respect the repository's line budget.
   remain experiments. [5K AA and process checks](../../benchmarks/render/coax3d/post.md)
   found that WebGL2 reduced Three CPU on the common renderer, with most
   savings in the GPU process. Bevy GL lost on completion time and CPU.
-  Keep WebGPU and Vello analytic coverage. Next try FXAA on a real 3D embed. CPU-only mesh preparation remains unverified.
+  [Matched geometry](../../benchmarks/render/coax3d/stack.md) reduced
+  Littlest Tokyo to one triangle. Raw Rust and JS WebGPU used the same
+  selected calls, while GL presentation included extra full-size copies
+  in wgpu. Keep WebGPU and Vello analytic coverage. Next record target
+  extents, passes and buffer writes on live coax, then test AA on the
+  actual 3D embed. CPU-only mesh preparation remains unverified.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

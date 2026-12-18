@@ -5,6 +5,7 @@ mod forward;
 #[path = "../../../src/perf.rs"]
 mod perf;
 mod phase;
+mod stack;
 #[path = "../../../src/surface.rs"]
 mod surface;
 mod tiles;
@@ -202,6 +203,32 @@ impl Test {
             }
         }
         true
+    }
+    pub fn reset_scene(&mut self) {
+        let Engine::Bevy(app) = &mut self.0 else {
+            unreachable!()
+        };
+        let w = app.world_mut();
+        let ids = w
+            .query_filtered::<Entity, With<Rank>>()
+            .iter(w)
+            .collect::<Vec<_>>();
+        for id in ids {
+            w.despawn(id);
+        }
+        for mut projection in w.query::<&mut Projection>().iter_mut(w) {
+            if let Projection::Perspective(ref mut p) = *projection {
+                p.fov = 40f32.to_radians();
+                p.near = 1.;
+            }
+        }
+    }
+    pub fn spin(&mut self, t: f32) {
+        let Engine::Bevy(app) = &mut self.0 else {
+            unreachable!()
+        };
+        *app.world_mut().resource_mut::<Pose>() = Pose(Quat::from_rotation_z(t), usize::MAX);
+        app.update();
     }
     pub fn add(&mut self, v: &[f32], indices: Vec<u32>, rank: usize) {
         match &mut self.0 {

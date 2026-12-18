@@ -749,7 +749,10 @@ visible. Ask before spending. Start with existing harnesses under
   total CPU win from a dedicated pass or timeline reuse. At 5K, 4× MSAA restored
   thin trace coverage but cost about 4.4 ms extra GPU time on the solid surface.
   [5K follow-up](../../benchmarks/render/coax3d/post.md) favors Bevy WebGPU.
-  Preserve Vello analytic AA. Test FXAA on 3D embeds. The 50% goal,
+  [Littlest Tokyo controls](../../benchmarks/render/coax3d/stack.md) found
+  similar bare WebGPU submission loops across languages and a large GL
+  cost from full-size transfers. Preserve Vello analytic AA. Measure
+  render-target area and FXAA on 3D embeds. The 50% goal,
   scattered edits, picking and scientific handoff remain open.
 - **E · invent an unsupported interaction (exit 4).** Freeze the engine. Build,
   for example, a moving 4D section with linked diagrams or a constrained sculpting

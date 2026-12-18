@@ -19,12 +19,12 @@ Then batch edits to two models and a property. Keep paid repetitions separate.
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
 | 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control | 🟡 AF-48 draft repair. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
-| 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 Reflow at 900 px, then repeat the comparison. Shared 3D geometry and materials remain open. |
+| 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 First 3D test: change jacket colour without rebuilding the cable. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
 | 🟡 M6 · Long-lived projects | Local libraries, history and scripted baseline | 🔴 Real handoffs in C and pinned publishing after M3 and M1. |
 | 🟢 Native agents · NA-1–7 | PR 20 merged and packaged workspace verified | 🔴 Real registry installation and live provider reruns on master. |
 
-M2 leads. The M4 responsive experiment can proceed independently. Collect
+M2 leads. Measure native coax drag before changing scheduling. The M4 responsive experiment can proceed independently. Collect
 M6 handoff evidence throughout. Keep account deployment and paid trials
 subject to separate approval. Update the row and its evidence together.
 
@@ -190,6 +190,26 @@ For component sources, expose the owning definition, pinned revision, part
 and placement. Distinguish editing a local definition from overriding an
 instance. Offer a local fork before editing an imported definition.
 
+#### M2 · See what recomputed during a drag
+
+🔴 Start with a native baseline on the original cryogenic coax document.
+Cross cutaway shown/hidden with clock playing/paused. Include both plots,
+their child kernels and the signal model. Record input-to-present and
+release-to-final-frame latency, queue depth, requests, actual evaluations,
+memo hits, bytes sent and published results per model. Attribute the cost
+to changed input ports. Give agents a compact summary and an opt-in trace
+with an example of wiring named outputs instead of the entire physics record.
+
+🔴 Check scheduling before changing transport. Trace a physics → cutaway
+update through `chain_code_models` and publication. A worker memo hit resent
+3,592,690 bytes in isolation. Verify whether it happens twice per change in
+the real app. Record the input actually consumed, avoid duplicate requests,
+coalesce pending work per model in dependency order and bound in-flight work.
+During a continuous drag show progress without allowing old responses to
+overwrite newer ones. Check convergence at release, cancellation, document
+replacement and explicit errors for oversized results. Test that an unchanged
+named output skips its consumer even when another field changes.
+
 ### M3 — portable components, assets and partial loading
 
 Extend verified image references to geometry and persistent source files (PDFs,
@@ -242,6 +262,43 @@ unchanged. Import in one `iron_document` transaction and verify one undo
 restores the original project.
 
 ### M4 — remove the creative ceiling
+
+#### First 3D check · Fine-grained reactivity on the coax cutaway
+
+🔴 Build on [3D components](../specs/component-3d.md) and the M2 trace.
+Iron already supports named outputs. [Placement](../../src/iron_document/src/compose.rs)
+still rejects a component in a 3D page. Support nested 3D groups, placements,
+slots and kernel-backed templates. Verify world transforms, picking, stable
+part identity and independent overrides on two instances. Use M3's authored
+definitions and asset references. Local placement can precede online publishing.
+
+Separate shape, material and motion. Give cable, jacket, shield, dielectric
+and core stable identities. Pass immutable geometry through typed ports and
+reuse its buffers. Bind jacket colour independently through UVs and a small
+kernel-produced texture (try 201 RGBA samples, 804 bytes). Wire arrows,
+stages and pulses only to the values they consume. Teach this structure with
+one SDK example. Avoid rebuilding entire meshes and diffing attributes
+afterward. Confirm an independent author can use the pattern.
+
+**Pass on the same device and workload as the baseline.**
+
+- With the clock paused, frequency changes cause zero cutaway geometry,
+  material or transform work. Measure any intended signal change separately.
+- Length changes update the jacket texture and about 15 arrow transforms
+  with low kilobytes of cutaway traffic and zero geometry rebuilds. Verify
+  temperature changes also preserve mesh identity.
+- A brass/copper change rebuilds only the affected cable parts. Compare
+  pixels, picks and latency before and after. Verify hidden views stay idle.
+- In M5/D, repeat under continuous input with pulses and plots running.
+  Measure dropped frames and final state after release, cancel and undo.
+
+🔴 **Separate scale experiment for D.** Profile remaining transfers before
+adding binary transport. Keep web kernel buffers isolated from the engine
+heap. Measure a single copy into WASM and raw native messages. Consider a
+separate least-privilege Bun process only after proving sandboxing, resource
+limits, restart and signed builds. Keep agent credentials out of kernels.
+
+#### Remaining rendering work
 
 Nested transforms/groups and reusable 3D components → shared geometry,
 instancing and dynamic buffers → UVs and textures → authored materials, lights,
@@ -477,6 +534,7 @@ separate from anyone who saw the fixture, grader or intended solution.
 | 🔴 Native follow-up | Recheck live providers on master, including provider setup, stop, undo and document replacement. Follow with PDF and table authoring on the settled attachment API. | Reproduce a live capture and undo. A native request for an unsupported second document must fail clearly. Check source citations. |
 | 🔴 M3 · Packages | Export and import one nested component with its complete dependencies using the document schema. | Reopen offline, verify shared children and independent overrides, then undo. |
 | 🔴 M3 after M2 | Deliver portable reference and geometry assets, then demand loading and eviction across save, export and remote edits. | Compare cold bytes, memory, hidden work and reopened content with a full load. |
+| 🔴 M2 → M4 · Coax | Measure native drag and verify scheduler behaviour, then build the nested cable with narrow ports. | Compare model executions, bytes, picks and presented frames per control. |
 | 🔴 M4 · Responsive pages | Test view-sized root layout and width-aware capture and verification. | Compare 900 and 1600 px without changing authored data. |
 | 🔴 M4 after asset contracts | Deliver nested placement and shared geometry first. Then assign materials, lighting and import as a second complete rendering task. | Compare rendered pixels, transformed picks and resource reuse across backends, then B and D. |
 | 🔴 M5 after placement | Build the linked assembly with reversible 3D controls, inspector and shared time. Run a separate frozen-engine interaction challenge. | Exercise cancellation, one undo and synchronized state, then E. |

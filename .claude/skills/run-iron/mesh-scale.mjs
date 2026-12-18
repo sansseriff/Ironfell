@@ -6,7 +6,8 @@ const dir = process.env.MESH_DIR;
 const ms = Number(process.env.MS ?? 3000);
 const rounds = Number(process.env.RUNS ?? 3);
 const study = process.env.STUDY;
-const engines = (process.env.ENGINES ?? (study==="bevy" ? "bevy-iron,bevy,packed,direct" : study ? "direct,webgl,writes,bevy,packed,webgpu" : "webgl,webgpu,direct,bevy")).split(",");
+const audit = study==="bevy" || study==="inside";
+const engines = (process.env.ENGINES ?? (study==="inside" ? "bevy-iron,bevy-packed,packed" : study==="bevy" ? "bevy-iron,bevy,packed,direct" : study ? "direct,webgl,writes,bevy,packed,webgpu" : "webgl,webgpu,direct,bevy")).split(",");
 const uncapped = study === "fast" || study === "bounded";
 for (const [k, workload] of ["small","dense","tiles"].entries()) {
   if (study && workload !== "tiles") continue;
@@ -32,14 +33,14 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
       });
       if (uncapped) await p.addInitScript(gpuTimers,engine);
       await p.goto("http://localhost/");
-      await p.evaluate(async ({engine,workload,study})=>{
+      await p.evaluate(async ({engine,workload,study,audit})=>{
         const canvas=document.querySelector("canvas");
         let add, draw, configure, writes=0;
         if (!["webgl","webgpu"].includes(engine)) {
           const wasm=await import("/mesh_scale.js");
           await wasm.default();
-          const test=await wasm.Test.init(canvas,engine,study==="bevy");
-          if(study==="bevy" && engine.startsWith("bevy")) window.report=()=>JSON.parse(test.report());
+          const test=await wasm.Test.init(canvas,engine,audit);
+          if(audit && engine.startsWith("bevy")) window.report=()=>JSON.parse(test.report());
           const start=performance.now();
           while (!test.ready()) {
             if (performance.now()-start>15000) throw Error("Plugins timeout");
@@ -124,9 +125,9 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           requestAnimationFrame(tick);
         }
         tick();
-      },{engine,workload,study});
+      },{engine,workload,study,audit});
       await p.waitForTimeout(1600);
-      const sizes = study==="bevy" ? [0,1024] : study==="sparse" ? [10,102,1024] : [workload==="tiles"?1024:1];
+      const sizes = study==="inside" ? [0,10,102,1024] : study==="bevy" ? [0,1024] : study==="sparse" ? [10,102,1024] : [workload==="tiles"?1024:1];
       for(const active of sizes){
         await p.evaluate(n=>window.change(n),active);
         for (const angle of [0,0.48]) {
@@ -163,7 +164,7 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           console.log(JSON.stringify({engine,study:"gpu",active,...gpu}));
         }
       }
-      if (study==="bevy") {
+      if (audit) {
         await p.evaluate(()=>window.drawAudit(0,1024));
         const frames=await p.evaluate(auditCommands);
         if(errors.length || frames.some(f=>!f.counts.submit)) throw Error(JSON.stringify({engine,errors,frames}));

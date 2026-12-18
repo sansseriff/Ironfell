@@ -6,6 +6,7 @@ mod forward;
 mod perf;
 #[path = "../../../src/surface.rs"]
 mod surface;
+mod tiles;
 use bevy::camera::CameraProjection;
 use bevy::{
     prelude::*,
@@ -46,7 +47,7 @@ pub struct Test(Engine, bool, bool);
 impl Test {
     pub async fn init(canvas: web_sys::HtmlCanvasElement, backend: &str, profile: bool) -> Test {
         console_error_panic_hook::set_once();
-        if matches!(backend, "bevy" | "bevy-iron") {
+        if matches!(backend, "bevy" | "bevy-iron" | "bevy-packed") {
             let mut app = App::new();
             let wrapper = WindowWrapper::new(app_surface::CanvasWrapper::new(
                 app_surface::Canvas::new("screen", 1),
@@ -70,6 +71,9 @@ impl Test {
                     ..default()
                 });
             app.add_plugins(plugins);
+            if backend == "bevy-packed" {
+                tiles::install(&mut app);
+            }
             surface::announce_window(&mut app, window);
             if profile {
                 app.add_plugins(perf::PerfPlugin);
@@ -160,6 +164,9 @@ impl Test {
     pub fn add(&mut self, v: &[f32], indices: Vec<u32>, rank: usize) {
         match &mut self.0 {
             Engine::Bevy(app) => {
+                if let Some(mut b) = app.world_mut().get_resource_mut::<tiles::Builder>() {
+                    return b.add(v, &indices, rank);
+                }
                 let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default());
                 mesh.insert_attribute(
                     Mesh::ATTRIBUTE_POSITION,
@@ -215,6 +222,11 @@ impl Test {
         }
     }
     pub fn configure(&mut self, mode: u32) {
+        if let Engine::Bevy(app) = &mut self.0 {
+            if app.world().contains_resource::<tiles::Builder>() {
+                tiles::finish(app.world_mut());
+            }
+        }
         let Engine::Direct(g) = &mut self.0 else {
             return;
         };

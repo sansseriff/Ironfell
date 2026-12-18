@@ -122,7 +122,7 @@ pub fn command(args: &[Value]) -> String {
                 "indices": f.draws.iter().map(|d| d.geometry.indices.len()).sum::<usize>(),
             })
         });
-        json!({"answers":ANSWERS.with_borrow(|a|a.clone()), "mode":p.mode,"frames":p.frames.len(),"submitted":p.draws,"bytes":p.bytes,
+        json!({"graph":GRAPH.with_borrow(|g|g.clone()),"answers":ANSWERS.with_borrow(|a|a.clone()), "mode":p.mode,"frames":p.frames.len(),"submitted":p.draws,"bytes":p.bytes,
             "scene":counts,"size":p.gpu.as_ref().map(|g|g.size)})
         .to_string()
     })
@@ -584,4 +584,33 @@ thread_local! {
 }
 pub(crate) fn answer(node: String) {
     ANSWERS.with_borrow_mut(|a| *a.entry(node).or_default() += 1);
+}
+
+// Keep graph counters separate from the borrowed render probe during live ticks.
+thread_local! {
+    static GRAPH: RefCell<std::collections::BTreeMap<&'static str, u64>> = RefCell::default();
+    static AFTER_TOOLS: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+pub(crate) fn count(key: &'static str, n: usize) {
+    GRAPH.with_borrow_mut(|c| *c.entry(key).or_default() += n as u64);
+}
+pub(crate) fn after_tools(after: bool) {
+    if !after { EARLY.with_borrow_mut(|e| e.clear()); }
+    AFTER_TOOLS.set(after);
+}
+pub(crate) fn sync_stage(early: &'static str, late: &'static str) -> &'static str {
+    if AFTER_TOOLS.get() { late } else { early }
+}
+
+thread_local! {
+    static EARLY: RefCell<std::collections::BTreeSet<iron_document::NodeId>> = RefCell::default();
+}
+pub(crate) fn affected(nodes: &std::collections::BTreeSet<iron_document::NodeId>) {
+    EARLY.with_borrow_mut(|earlier| {
+        if AFTER_TOOLS.get() {
+            count("both passes", earlier.intersection(nodes).count());
+        } else {
+            earlier.clone_from(nodes);
+        }
+    });
 }

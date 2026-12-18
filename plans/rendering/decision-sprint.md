@@ -92,9 +92,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   writes alone had little effect on total CPU. Verify a mixed view with
   scattered changes and picking before adopting the packed layout.
   [Bevy audit](../../benchmarks/render/coax3d/bevy.md) found most of the
-  standalone loop in the render world. Keep the host. Compare packed tiles
-  in a Bevy material or render phase with the same direct draw before
-  proposing replacement. CPU-only mesh preparation remains unverified.
+  standalone loop in the render world. [Packed material and graph trace](../../benchmarks/render/coax3d/inside.md)
+  reduced indexed draws to one but increased total CPU even without stage
+  timing. Keep the host and ordinary meshes. Next compare a rigid merged
+  mesh with the storage shader and test timeline invalidation on live coax.
+  CPU-only mesh preparation remains unverified.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

@@ -166,11 +166,30 @@ pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Re
         return;
     }
     let now = time.elapsed_secs_f64();
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let scan = {
+        crate::vector::probe::after_tools(true);
+        crate::vector::probe::Timer::new("graph before collection")
+    };
     let (mut due, mut published) = store.bypass_change_detection().0.ask_queries(now);
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        drop(scan);
+        crate::vector::probe::count("before requests", due.len());
+        crate::vector::probe::count("before published", published as usize);
+    }
     due.extend(store.bypass_change_detection().0.take_action_requests());
     send(&events, due);
     if collect(&mut store.bypass_change_detection().0) {
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        let scan = crate::vector::probe::Timer::new("graph after collection");
         let (due, more) = store.bypass_change_detection().0.ask_queries(now);
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        {
+            drop(scan);
+            crate::vector::probe::count("after requests", due.len());
+            crate::vector::probe::count("after published", more as usize);
+        }
         published |= more;
         if !due.is_empty() {
             // Pass 2 (`BL-17`): a kernel returned a size that changed Taffy layout,
@@ -199,6 +218,11 @@ pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<cr
         let _t = crate::perf::span(crate::perf::Phase::Advance);
         store.bypass_change_detection().0.advance(time.elapsed_secs_f64())
     };
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        crate::vector::probe::after_tools(false);
+        crate::vector::probe::count("advance requests", out.queries.len());
+    }
     send(&events, out.queries);
     if out.changed {
         store.set_changed();

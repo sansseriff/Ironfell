@@ -449,6 +449,10 @@ pub(crate) fn sync_document(
     }
     // A session page by name, from the document's index of root names
     // (`EN-10`).
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    use crate::vector::probe::{Timer, count, sync_stage};
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _sync = Timer::new(sync_stage("sync early", "sync late"));
     let session_named = |doc: Tree<'_>, name: &str| doc.roots_named(name).iter().any(|r| r.is_session());
     let build_latency = latency.0 && !session_named(store.0.tree(), iron_document::standard::LATENCY);
     let images_arrived = image_assets.as_ref().is_some_and(|a| a.has_arrived());
@@ -618,9 +622,25 @@ pub(crate) fn sync_document(
     }
     // The timeline (timeline.md §4.3): a session composition generated from
     // the clips, regenerated when what it shows changes.
-    if let Err(e) = iron_document::timeline_view::sync_themed(&mut store.0, &mut timeline, light) {
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _timeline = Timer::new(sync_stage("timeline early", "timeline late"));
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let before_timeline = store.0.session_version();
+    let timeline_result = iron_document::timeline_view::sync_themed(&mut store.0, &mut timeline, light);
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        drop(_timeline);
+        count(sync_stage("timeline early visible", "timeline late visible"),
+            timeline.as_ref().is_some_and(|(id, _)| store.0.shows(*id)) as usize);
+        count(sync_stage("timeline early unchanged", "timeline late unchanged"),
+            matches!(&timeline_result, Ok(None)) as usize);
+        count(sync_stage("timeline early session changes", "timeline late session changes"),
+            (before_timeline != store.0.session_version()) as usize);
+    }
+    if let Err(e) = timeline_result {
         warn!("timeline composition: {e}");
     }
+
     synced.0 = store.0.authored().version();
     *session_seen = store.0.session_version();
     // Everything that moved since the last sync, however it was applied
@@ -660,6 +680,14 @@ pub(crate) fn sync_document(
     if version != version_before {
         events.document_changed(version.0 as u32);
     }
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        crate::vector::probe::affected(&affected);
+        count(sync_stage("early passes", "late passes"), 1);
+        count(sync_stage("early nodes", "late nodes"), affected.len());
+        count(sync_stage("early rebuild", "late rebuild"), rebuild.len());
+        count(sync_stage("early empty", "late empty"), affected.is_empty() as usize);
+    }
     ui.record(&store.0, &affected, structure);
     if affected.is_empty() {
         return;
@@ -669,7 +697,11 @@ pub(crate) fn sync_document(
         warn!("mesh assets missing; cannot reconcile");
         return;
     };
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _materialize = Timer::new(sync_stage("materialize early", "materialize late"));
     materialize::reconcile(&store.0, &affected, &rebuild, &mut map, &mut layers, &mut commands, &assets, &mut drawables, &modes);
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    drop(_materialize);
     changes.nodes.extend(affected);
     // A load names no shapes: everything may have changed.
     if reloaded || (structure && shaped.is_empty()) {

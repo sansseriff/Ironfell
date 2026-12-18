@@ -742,8 +742,11 @@ visible. Ask before spending. Start with existing harnesses under
   found similar total CPU for both Rust paths at 1,024 meshes despite a
   shorter direct loop. [Packed tiles](../../benchmarks/render/coax3d/updates.md)
   cut direct CPU 35% in isolation. [Bevy audit](../../benchmarks/render/coax3d/bevy.md)
-  favors testing that draw inside Bevy with scattered edits and live picking. Next trace query and
-  document sync inputs during playback. The 50% goal and scientific handoff remain open.
+  led to a [packed Bevy test and live trace](../../benchmarks/render/coax3d/inside.md).
+  One draw increased Chrome CPU in all three full-motion comparisons. Keep the
+  ordinary path. Both syncs touch nodes, but 1,084 timeline calls returned unchanged.
+  Next isolate GPU process cost and timeline plan invalidation. The 50% goal,
+  scattered edits, picking and scientific handoff remain open.
 - **E · invent an unsupported interaction (exit 4).** Freeze the engine. Build,
   for example, a moving 4D section with linked diagrams or a constrained sculpting
   tool using only the public SDK. Verify it works, diagnose missing primitives,

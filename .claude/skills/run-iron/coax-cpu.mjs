@@ -43,7 +43,9 @@ try {
   });
   const probe = process.env.PROBE3D === "1";
   const control = (...args) => page.evaluate(args => window.__iron.rawDocumentCall("coax_probe",args),args);
-  const modes = probe ? ["bevy", process.env.MSAA ? "msaa" : "live", "hosted", "bare", "direct"] : [null];
+  const graph = !!process.env.GRAPH_TRACE;
+  if (graph && !probe) throw Error("GRAPH_TRACE needs PROBE3D=1");
+  const modes = graph ? ["bevy"] : probe ? ["bevy", process.env.MSAA ? "msaa" : "live", "hosted", "bare", "direct"] : [null];
   const runs = [];
   for (const mode of modes) {
     if (probe && mode !== "bevy") {
@@ -100,7 +102,8 @@ try {
       }
       if (initial.length !== end.length) throw Error("Process exited during sample");
       const cpuPerRender = Object.values(ms).reduce((a,b) => a+b,0)/frames;
-      runs.push({...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
+      const delta = key => Object.fromEntries(Object.entries(after[key]).map(([k,v])=>[k,v-(before[key][k]??0)]));
+      runs.push({...(graph && {graph:delta("graph"),answers:delta("answers")}),...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
       console.error({frames, cpuPerRender, ms, frame: phases.frame, changed: phases.changed_frame});
     }
     if (process.env.SHOTS && (mode === "hosted" || mode === "bare")) {

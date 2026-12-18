@@ -108,9 +108,12 @@ to the product from diagnostic code. Respect the repository's line budget.
   actual 3D embed. [Bevy cuts](../../benchmarks/render/coax3d/cuts.md)
   verified CPU-only mesh preparation and direct opaque output. Neither
   reached the 0.5 ms loop target. A retained unlit draw on the same device
-  did at one sample. Test a single rigid embed next. Wake on actual changes,
-  check removal and first-frame lighting, and compare total Chrome CPU
-  against the same live coax playback before adopting a second draw path.
+  did at one sample. [Reactive rendering A–D](../../benchmarks/render/coax3d/delta.md)
+  reused the existing Bevy opaque phase. The standalone 20-cell median
+  loop fell from 2.46 to 0.57 ms and process CPU from 6.65 to 4.18 ms.
+  Prefer one phase validity contract over individual schedule switches.
+  Trace invalidations on live coax, then test the existing embed target
+  against full rendering for first-frame correctness and total CPU.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

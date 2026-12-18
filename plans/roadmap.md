@@ -105,6 +105,7 @@ flowchart TD
 ### Status
 
 | Stage | Status |
+| [Trial D · reactive rendering](../benchmarks/render/coax3d/delta.md) | 2026-12-18 · 300 CPU windows, 320 discovery samples, 208 images and WebGPU smoke verified. Replayed Bevy's prepared opaque phase with a lit mesh and graph-driven buffer. Next measure phase invalidations on live coax. |
 | [Trial D · Bevy on demand](../benchmarks/render/coax3d/cuts.md) | 2026-12-18 · 72 CPU windows, 1,440 completion samples, 48 images and WebGPU smoke passed. Same-device rigid draws took 0.38–0.42 ms and restored lit rendering twice per test. Next verify first-frame wake and CPU on a live embed. |
 | [Trial D · Littlest Tokyo stack](../benchmarks/render/coax3d/stack.md) | 2026-12-18 · 186 CPU windows, 3,720 completion samples, 59 images and WebGPU smoke verified. Bare WebGPU draw calls matched across languages. Explicit GL resolves retained high latency even without a second blit. Next inventory live target sizes and intermediate passes. |
 | [Trial D · browser AA and CPU accounting](../benchmarks/render/coax3d/post.md) | 2026-12-18 · 66 CPU windows, 22 image checks, 600 completion samples and WebGPU smoke. Bevy GL took 12.05 ms with 4× MSAA vs 8.15 on WebGPU. Next test FXAA at the 3D embed extent. |

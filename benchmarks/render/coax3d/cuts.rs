@@ -37,10 +37,13 @@ pub fn install(app: &mut App, mode: &str) {
         .resource_mut::<MainScheduleOrder>()
         .labels
         .retain(|v| *v != RunFixedMainLoop.intern());
-    let direct = mode == "cut-direct";
+    let direct = matches!(mode, "cut-direct" | "cut-delta");
+    if mode == "cut-delta" {
+        super::delta::install(app);
+    }
     app.insert_resource(Cut { direct });
     let render = app.sub_app_mut(RenderApp);
-    if matches!(mode, "cut-cpu" | "cut-direct") {
+    if matches!(mode, "cut-cpu" | "cut-direct" | "cut-delta") {
         // MeshRenderPlugin decides in finish. RenderStartup refreshes the
         // capability before the first frame, so both decisions must agree.
         render.insert_resource(cpu()).add_systems(

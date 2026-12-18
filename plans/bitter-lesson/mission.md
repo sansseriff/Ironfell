@@ -754,7 +754,10 @@ visible. Ask before spending. Start with existing harnesses under
   cost from full-size transfers. The [Bevy cuts](../../benchmarks/render/coax3d/cuts.md)
   reached 0.38–0.42 ms per synchronous loop on a rigid unlit batch with
   MSAA off. Waking the full renderer every eighth tick raised p95 to 4.4 ms.
-  Test demand-driven wake on a live embed, including the first changed frame.
+  [Reactive rendering](../../benchmarks/render/coax3d/delta.md) replayed
+  Bevy's prepared opaque phase and verified first-frame wake on a single
+  warmed view. Measure invalidations in a live coax embed before enabling
+  replay there.
   Preserve Vello analytic AA. Measure
   render-target area and FXAA on 3D embeds. The 50% goal,
   scattered edits, picking and scientific handoff remain open.

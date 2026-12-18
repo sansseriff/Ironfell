@@ -1,6 +1,10 @@
-// Standalone main-thread comparison. No Iron document or compositor.
+// Standalone main-thread comparison. No editor compositor. The delta trial embeds an Iron store.
 #![cfg(target_arch = "wasm32")]
 mod cuts;
+mod delta;
+#[allow(dead_code)]
+#[path = "../../../src/vector/display_list.rs"]
+mod display_list;
 mod forward;
 #[allow(dead_code)]
 #[path = "../../../src/perf.rs"]
@@ -70,7 +74,10 @@ impl Test {
                     ..default()
                 })
                 .set(bevy::pbr::PbrPlugin {
-                    use_gpu_instance_buffer_builder: !matches!(backend, "cut-cpu" | "cut-direct"),
+                    use_gpu_instance_buffer_builder: !matches!(
+                        backend,
+                        "cut-cpu" | "cut-direct" | "cut-delta"
+                    ),
                     prepass_enabled: false,
                     add_default_deferred_lighting_plugin: false,
                     ..default()

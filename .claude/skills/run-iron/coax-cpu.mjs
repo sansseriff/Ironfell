@@ -79,6 +79,11 @@ try {
       break;
     }
     for (let i = 0; i < Number(process.env.RUNS ?? 3); ++i) {
+      const omit = !!process.env.VALIDITY && [1,2].includes(i%4);
+      if(process.env.VALIDITY){
+        await control("validity",omit?"omit":"normal");
+        await page.waitForTimeout(400);
+      }
       const reuse = graph && process.env.TIMELINE_AB === "1" && i%4 >= 1 && i%4 <= 2;
       if(graph && process.env.TIMELINE_AB === "1") {
         await control("timeline",reuse);
@@ -108,13 +113,67 @@ try {
       if (initial.length !== end.length) throw Error("Process exited during sample");
       const cpuPerRender = Object.values(ms).reduce((a,b) => a+b,0)/frames;
       const delta = key => Object.fromEntries(Object.entries(after[key]).map(([k,v])=>[k,v-(before[key][k]??0)]));
-      runs.push({...(graph && {reuse,graph:delta("graph"),answers:delta("answers")}),...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
+      runs.push({...(process.env.VALIDITY && {omit}),...(graph && {reuse,graph:delta("graph"),answers:delta("answers")}),...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
       console.error({frames, cpuPerRender, ms, frame: phases.frame, changed: phases.changed_frame});
     }
     if (process.env.SHOTS && (mode === "hosted" || mode === "bare")) {
       await control("pin");
       await page.waitForTimeout(250);
       await page.locator('[data-panel-id="viewer"]').screenshot({path:process.env.SHOTS+mode+"-pin.png"});
+    }
+  }
+  // Install WebGPU wrappers only after the CPU baseline.
+  let validity;
+  if(process.env.VALIDITY){
+    if(!graph)throw Error("VALIDITY requires GRAPH_TRACE");
+    if(process.env.SHOTS){
+      for(const state of ["omit","normal"]){
+        await control("validity",state);
+        for(let j=0;j<2;j++){
+          await page.waitForTimeout(400);
+          await page.locator('[data-panel-id="viewer"]').screenshot({path:process.env.SHOTS+state+"-"+j+".png"});
+        }
+      }
+    }
+    await control("validity","normal");
+    await page.waitForTimeout(500);
+    await control("validity","start");
+    await page.waitForTimeout(duration);
+    validity=await control("validity");
+    if(!validity.counts.frames)throw Error("No live phases");
+    const edit=async ops=>{
+      const r=await page.evaluate(xml=>window.__iron.edit(xml),`<edit>${ops}</edit>`);
+      if(!r.ok)throw Error(JSON.stringify(r.errors));
+      await page.waitForTimeout(850);
+    };
+    const set=(id,value)=>`<set id="${id}" value="${value}"/>`;
+    await edit(set("#P",false));
+    const diff=(a,b)=>Object.fromEntries(Object.entries(b).map(([k,v])=>[k,v-(a[k]??0)]));
+    const read=async()=>{
+      const {counts,cutawayHash}=await control("validity");
+      return {trace:counts,cutawayHash,graph:(await control()).graph};
+    };
+    validity.edits=[];
+    for(const wiring of ["original","nested","narrow"]){
+      if(wiring!=="original"){
+        // Same JS kernel. Project just its five inputs in a nested record.
+        // This also changes scheduling because query::links recognizes
+        // only top-level data references.
+        const fields=["T","Th","Tc","eps","cable"].map(k=>`${k}: get(get(#B.query.value, 'data', record()), '${k}', 0)`);
+        await edit(set("#6",1.2000000000000002)+set("#5",9.5)+set("#A",0));
+        const data=wiring==="nested"
+          ? "get(record(up: get(#B.query.value, 'data', record())), 'up', record())"
+          : `record(${fields.join(", ")})`;
+        await edit(`<set id="#J" query.input="{= record(d: ${data})}"/>`);
+      }
+      let before=await read();
+      for(const [test,id,value] of [["idle"],["frequency","#6",2],["length","#5",10.5],["cable","#A",1]]){
+        if(id)await edit(set(id,value));
+        else await page.waitForTimeout(850);
+        const after=await read();
+        validity.edits.push({test,wiring,cutawayHash:after.cutawayHash,trace:diff(before.trace,after.trace),graph:diff(before.graph,after.graph)});
+        before=after;
+      }
     }
   }
   if (process.env.TRACE) {
@@ -140,7 +199,7 @@ try {
   }
   if (errors.length) throw Error(errors.join("\n"));
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-  console.log(JSON.stringify({...(process.env.CUTS && {headless:process.env.WINDOW !== "window"}),browser: browser.version(), gfx, dpr: Number(process.env.DPR ?? 1), camera, fixture:hash(fixture),
+  console.log(JSON.stringify({...(process.env.CUTS && {headless:process.env.WINDOW !== "window"}),validity,browser: browser.version(), gfx, dpr: Number(process.env.DPR ?? 1), camera, fixture:hash(fixture),
     wasm: hash(readFileSync("src-ui/wasm/"+gfx+"/ironfell_bg.wasm")), runs}));
 } finally {
   await browser.close();

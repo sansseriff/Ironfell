@@ -108,7 +108,10 @@ fn emit(events: &crate::host_events::HostEvents, event: crate::host_events::Engi
 /// the answer was the one waited for.
 pub fn take_answer(store: &mut iron_document::Store, node: NodeId, seq: u64, ok: bool, mut payload: serde_json::Value) -> bool {
     #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
-    crate::vector::probe::answer(node.to_string());
+    {
+        crate::vector::probe::answer(node.to_string());
+        crate::vector::probe::validity::answer(node, &payload);
+    }
     #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
     let _timer = crate::vector::probe::Timer::new("graph take_answer");
     let writes = payload.as_object_mut().and_then(|p| p.remove("writes"));

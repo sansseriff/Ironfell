@@ -112,8 +112,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   reused the existing Bevy opaque phase. The standalone 20-cell median
   loop fell from 2.46 to 0.57 ms and process CPU from 6.65 to 4.18 ms.
   Prefer one phase validity contract over individual schedule switches.
-  Trace invalidations on live coax, then test the existing embed target
-  against full rendering for first-frame correctness and total CPU.
+  [Live coax](../../benchmarks/render/coax3d/validity.md) kept all seven
+  opaque draws stable, but view and mesh bindings changed every frame.
+  Freezing the embed only moved median Chrome CPU by 1.9–4.1%.
+  Defer replay. Measure shared playback and presentation costs next.
+  For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

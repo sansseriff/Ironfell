@@ -1,6 +1,7 @@
 // Probe-only adapter. Live capture reads the resolved scene just before extraction.
 // Replay owns plain wgpu handles and immutable CPU data. No document writes.
 mod forward;
+pub(crate) mod validity;
 use self::forward::{Draw, Forward, Frame, Geometry};
 use super::{Convert, ExtractedViews, HybridRenderer, Surround};
 use crate::bevy_app::scene3d::{EmbedCam, ScreenRect, ViewImage};
@@ -75,6 +76,9 @@ pub fn init(canvas: web_sys::OffscreenCanvas) {
 pub fn command(args: &[Value]) -> String {
     STATE.with_borrow_mut(|p| {
         if let Some(mode) = args.first().and_then(Value::as_str) {
+            if mode == "validity" {
+                return validity::control(args.get(1).and_then(Value::as_str));
+            }
             if mode == "timeline" {
                 TIMELINE.set(args[1].as_bool().unwrap());
                 return "true".into();
@@ -495,6 +499,7 @@ impl Gpu {
 pub fn live(subs: &mut SubApps) -> bool {
     STATE.with_borrow_mut(|p| {
         if p.mode.is_empty() {
+            validity::omit_camera(subs.main.world_mut());
             return false;
         }
         if p.mode == "bare" && p.cut == Cut::Graph {

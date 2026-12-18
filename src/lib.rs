@@ -170,6 +170,8 @@ impl WorkerApp {
                 let t = bevy::platform::time::Instant::now();
                 sub.update();
                 crate::perf::schedule_named("render: update", t);
+                #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                crate::vector::probe::validity::observe(subs.main.world_mut(), sub.world_mut());
             }
         }
         subs.main.world_mut().clear_trackers();

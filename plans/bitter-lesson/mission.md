@@ -756,8 +756,11 @@ visible. Ask before spending. Start with existing harnesses under
   MSAA off. Waking the full renderer every eighth tick raised p95 to 4.4 ms.
   [Reactive rendering](../../benchmarks/render/coax3d/delta.md) replayed
   Bevy's prepared opaque phase and verified first-frame wake on a single
-  warmed view. Measure invalidations in a live coax embed before enabling
-  replay there.
+  warmed view. [Live coax](../../benchmarks/render/coax3d/validity.md)
+  showed stable opaque inputs but changing bindings on every transition.
+  Defer replay and isolate shared playback costs. For M2/M4, projecting five
+  fields avoided a 3.6 MB answer for frequency. Test named outputs through
+  normal chaining and keep geometry resident for length edits next.
   Preserve Vello analytic AA. Measure
   render-target area and FXAA on 3D embeds. The 50% goal,
   scattered edits, picking and scientific handoff remain open.

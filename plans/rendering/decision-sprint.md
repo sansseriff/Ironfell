@@ -134,8 +134,13 @@ to the product from diagnostic code. Respect the repository's line budget.
   [WebGPU traces](../../benchmarks/render/gpu_plot/README.md) inside
   Bevy saved 34% Chrome CPU on dense fractional motion and 33% with
   incremental updates. GPU span grew 0.39 ms and edges differed from
-  Vello. Next test a typed series output with stable data, changed
-  ranges and separate placement. Check joins and high-DPR cost.
+  Vello. [Retained series](../../benchmarks/render/series/README.md)
+  read placement directly and kept display-list time near 0.09 ms at
+  16,384 and 65,536 samples per trace. At the larger size, total CPU
+  fell 68% from Vello and 5% from the previous GPU median, with
+  overlapping GPU-mode windows. The small streaming case regressed
+  in total CPU. Next bound GPU work by visible resolution and verify
+  extrema, gaps and picking before changing the standard plot kernel.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

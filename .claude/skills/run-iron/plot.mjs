@@ -11,7 +11,8 @@ const browser=await chromium.launch({headless:true,
 try{
   const cdp=await browser.newBrowserCDPSession();
   const cpu=async()=> (await cdp.send("SystemInfo.getProcessInfo")).processInfo;
-  const page=await browser.newPage({viewport:{width:1600,height:1000},deviceScaleFactor:1});
+  const scale=Number(process.env.SERIES_DPR||1);
+  const page=await browser.newPage({viewport:{width:1600,height:1000},deviceScaleFactor:scale});
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.on("console",msg=>{
@@ -37,6 +38,9 @@ try{
   await wait(2800);
   const signal="#1B/14.port.signal";
   const count=Number(process.env.SAMPLES||2048);
+  const series=!!process.env.SERIES, bare=!!process.env.PATH_FREE;
+  const samples=[[],[],[]];
+  const output=data=>state("series:"+JSON.stringify(data));
   const names=["Trace A","Trace B","Trace C","Time cursor"];
   const colors=["#007f8aff","#c24e17ff","#6846c5ff"];
   let snap=false;
@@ -55,10 +59,15 @@ try{
     for(let i=0;i<count;i++){
       const t=i/(count-1),p=t*2*Math.PI;
       const y=91-42*Math.sin([4,6,9][j]*p+j)*Math.exp(-0.65*t)-6*Math.cos(51*p+j);
+      if(series)samples[j].push([+((816*t).toFixed(3)),+y.toFixed(3)]);
+      if(bare)continue;
       d+=(i?"L":"M")+(816*t).toFixed(3)+" "+y.toFixed(3);
     }
-    plot+=`<path in="#1" name="${names[j]}" x="${x(j)}" y="0" d="${d}" fill.opacity="0" stroke.color="${colors[j]}" stroke.width="1.5"/>`;
-    if(!j)plot+=rect(60,90,840,3,"#354b65ff");
+    plot+=`<path in="#1" name="${names[j]}" x="${x(j)}" y="0" d="${bare?"M0 91L1 91":d}" fill.opacity="0" stroke.color="${colors[j]}" stroke.width="1.5"/>`;
+    if(!j){
+      const line=rect(60,90,840,3,"#354b65ff");
+      plot+=series?line.replace("<rect ",'<rect name="Series reference" '):line;
+    }
   }
   plot+=`<rect in="#1" name="${names[3]}" x="${x(3)}" y="27" w="5" h="130" fill.color="#db116bff"/>`;
   await edit(plot);
@@ -66,9 +75,14 @@ try{
   const doc=await page.evaluate(async()=>JSON.parse(await window.__iron.save()));
   const ids=names.map(n=>Object.keys(doc.facets.name).find(k=>doc.facets.name[k].text===n));
   if(!ids.every(Boolean))throw Error("Missing series");
+  if(series){
+    const ref=Object.keys(doc.facets.name).find(k=>doc.facets.name[k].text==="Series reference");
+    await output({scale,ids:[ids[0],ref,...ids.slice(1)],samples});
+  }
   const set=(i,t)=>`<set id="${ids[i]}" transform2d.x="${x(i,t)}"/>`;
   const fixed=t=>`${t} + 0 * ${signal}`;
   const result={browser:browser.version(),fixture:hash(fixture),wasm:hash(readFileSync("src-ui/wasm/webgpu/ironfell_bg.wasm")),count,runs:[],checks:[]};
+  if(series)Object.assign(result,{pathFree:bare,scale});
   let timer;
   if(process.env.PLOT_TIMESTAMPS){
     for(const w of page.workers())if(await w.evaluate(()=>!!globalThis.startPasses))timer=w;
@@ -136,14 +150,48 @@ try{
       if((await page.evaluate(()=>window.__iron.selection())).length)throw Error("Selection persisted");
       // Replace actual sample geometry while the other traces and camera are stationary.
       const a=await state();
-      await edit(`<set id="${ids[1]}" path.d="M0 91 L200 91 L320 46 L420 136 L580 54 L816 91"/>`);
+      if(mode==="series"||mode==="updates"){
+        await output({revision:100000,points:[[0,91],[200,91],[320,46],[420,136],[580,54],[816,91]]});
+      }else await edit(`<set id="${ids[1]}" path.d="M0 91 L200 91 L320 46 L420 136 L580 54 L816 91"/>`);
       await wait(450);
       const b=await state();
       result.checks.push({mode,edit:true,builds:b?.builds.map((x,i)=>x-a.builds[i])});
       await shot(mode+"edit");
       const original=plot.match(/name="Trace B"[^>]* d="([^"]+)"/)[1];
-      await edit(`<set id="${ids[1]}" path.d="${original}"/>`);
+      if(mode==="series"||mode==="updates"){
+        await output({revision:100001,points:samples[1]});
+      }else await edit(`<set id="${ids[1]}" path.d="${original}"/>`);
       await wait(350);
+    }
+    if(series){
+      snap=false;
+      await state("series");
+      await edit(ids.map((_,i)=>set(i,fixed(0.73))).join(""));
+      await wait(500);
+      const dx=72+12*Math.sin(3*.73);
+      const indices=[0,1,Math.floor(count/2),count-2,count-1];
+      for(const i of indices){
+        const picked=await output({pick:dx+samples[1][i][0]});
+        if(picked!==i)throw Error("Incorrect sample index "+picked+" for "+i);
+      }
+      result.picks=indices;
+      await shot("before");
+      async function update(name,change){
+        const a=await state();
+        await output(change);
+        await wait(350);
+        const b=await state();
+        result.checks.push({name,builds:b.builds.map((x,i)=>x-a.builds[i])});
+        await shot(name);
+      }
+      const start=count/2-64;
+      const points=samples[1].slice(start,start+128).map(([x,y])=>[x,y-24]);
+      await update("range",{revision:200000,start,points});
+      await update("stale",{revision:199999,start,points:samples[1].slice(start,start+128)});
+      await update("style",{paint:[0,0.7,0,1],clip:[0,520]});
+      await update("hidden",{paint:[0,0.7,0,0],clip:[0,520]});
+      await update("gap",{revision:200001,start:count/4,points:samples[1].slice(count/4,count/4+count/32).map(([x])=>[x,1e30])});
+      await update("visible",{paint:[0,0.7,0,1],clip:[0,520]});
     }
     console.error(JSON.stringify(result.checks));
   }

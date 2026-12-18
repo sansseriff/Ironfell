@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · retained series](../benchmarks/render/series/README.md) | 2026-12-18 · Direct graph placement skipped trace recordings. At 65,536 samples per trace, worker elapsed fell from 4.39 to 3.28 ms versus the earlier GPU path. Next measure resolution-aware GPU drawing with extrema and gaps. |
 | [Trial D · retained WebGPU traces](../benchmarks/render/gpu_plot/README.md) | 2026-12-18 · 44 CPU windows, five GPU windows, 42 image comparisons and viewport edges. Dense smooth motion saved 34% Chrome CPU. Next test typed series updates and improve coverage and GPU cost. |
 | [Trial D · scientific plot](../benchmarks/render/plot/README.md) | 2026-12-18 · 90 windows and 42 image comparisons. Dense whole-pixel motion saved 33% Chrome CPU. Keep current rendering for fractional and cursor-only cases. Next test retained sample buffers with smooth motion. |
 | [Trial D · retained composition](../benchmarks/render/frame/split.md) | 2026-12-18 · Signal-linked foreground with explicit wake saved 29% worker elapsed and 15% Chrome CPU on mixed coax. Eight settled poses matched. Next test interleaved plots and real editor overlays. |

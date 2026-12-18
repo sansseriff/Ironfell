@@ -23,9 +23,24 @@ struct Probe {
     gpu: Option<Gpu>,
     cursor: usize,
     pinned: bool,
+    cut: Cut,
     bytes: usize,
     draws: usize,
 }
+// Isolate worker, submission, drawing and presentation costs on the same
+// device. Only Full produces new visible camera pixels.
+#[derive(Default, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Cut {
+    Idle,
+    Empty,
+    Camera,
+    Composite,
+    Present,
+    #[default]
+    Full,
+}
+
 struct Gpu {
     d: wgpu::Device,
     q: wgpu::Queue,
@@ -64,6 +79,11 @@ pub fn command(args: &[Value]) -> String {
                 ("hosted", "bare") => {
                     let g = p.gpu.as_mut().unwrap();
                     g.window = Some(WindowPass::new(g, p.canvas.take().unwrap()));
+                }
+                ("bare", "cut") => {
+                    p.cut = serde_json::from_value(args[1].clone()).expect("unknown replay cut");
+                    p.cursor = 0;
+                    return "true".into();
                 }
                 ("bare", "direct") => {}
                 ("hosted" | "bare", "pin") => {
@@ -327,16 +347,26 @@ impl Gpu {
             window: None,
         }
     }
-    fn submit(&mut self, frame: &Frame) -> usize {
+    fn submit(&mut self, frame: &Frame, cut: Cut) -> usize {
+        if cut == Cut::Idle {
+            return 0;
+        }
         let mut enc = self.d.create_command_encoder(&default());
-        let bytes = self
-            .forward
-            .record(&self.d, &self.q, &mut enc, &self.target, self.size, frame);
-        let presented = self.window.as_ref().map(|window| {
+        let bytes = if matches!(cut, Cut::Camera | Cut::Composite | Cut::Full) {
+            self.forward
+                .record(&self.d, &self.q, &mut enc, &self.target, self.size, frame)
+        } else {
+            0
+        };
+        if self.window.is_some() && matches!(cut, Cut::Composite | Cut::Full) {
             self.convert
                 .record(&self.d, &mut enc, &self.target, &self.output, Some(&self.surround));
-            window.record(&mut enc, self)
-        });
+        }
+        let presented = self
+            .window
+            .as_ref()
+            .filter(|_| matches!(cut, Cut::Present | Cut::Full))
+            .map(|window| window.record(&mut enc, self));
         self.q.submit([enc.finish()]);
         if let Some(frame) = presented {
             self.q.present(frame);
@@ -355,7 +385,7 @@ pub fn live(subs: &mut SubApps) -> bool {
             .get_or_insert_with(|| Gpu::new(subs, &image, size, if p.mode == "msaa" { 4 } else { 1 }));
         assert_eq!(g.size, size);
         let start = bevy::platform::time::Instant::now();
-        p.bytes += g.submit(&frame);
+        p.bytes += g.submit(&frame, Cut::Full);
         crate::perf::schedule_named("coax forward", start);
         p.draws += 1;
         if p.frames.len() < 60 {
@@ -380,7 +410,7 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
         }
         let start = bevy::platform::time::Instant::now();
         let g = p.gpu.as_mut().unwrap();
-        p.bytes += g.submit(&p.frames[p.cursor]);
+        p.bytes += g.submit(&p.frames[p.cursor], p.cut);
         if !p.pinned {
             p.cursor = (p.cursor + 1) % p.frames.len();
         }

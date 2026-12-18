@@ -104,8 +104,8 @@ The frozen host comparison saved 2.81 / 1.88 ms. It includes changes in
 window composition and submission, so it cannot isolate ECS overhead. At
 2× the bare worker took 0.30 ms but GPU-process CPU alone took 3.83 ms.
 The much smaller savings in live operation are the relevant product result.
-Run a matched browser trace separating main thread, model worker, engine
-worker and GPU process before considering further removal. Windows overlap
+The [browser CPU follow-up](cpu.md) isolates replay presentation. Live
+model and editor work still need separate attribution. Windows overlap
 in cost across modes, especially the two live camera variants. Repeat across
 launches before relying on small differences. No M2 or physical 120 Hz test.
 

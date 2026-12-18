@@ -79,8 +79,10 @@ to the product from diagnostic code. Respect the repository's line budget.
   moving camera. The browser CPU target remains open. [Direct wgpu prototype](../../benchmarks/render/coax3d/README.md)
   replayed 60 identical frames with and without Bevy rendering. Its full
   live bypass saved 13.7% at 1× and 11.6% at 2× against trimmed Bevy.
-  Keep the experiment opt-in. Next attribute residual browser process CPU
-  in the live run before removing engine systems.
+  Keep the experiment opt-in. [Replay CPU attribution](../../benchmarks/render/coax3d/cpu.md)
+  measured 4.86 ms full, 4.50 ms cached presentation and 2.40 ms offscreen
+  in headless Chrome. Next test one-pass presentation and separately trace
+  live model and editor costs before removing engine systems.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

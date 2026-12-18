@@ -736,7 +736,9 @@ visible. Ask before spending. Start with existing harnesses under
   measured 11.4–17.6% lower WebGPU CPU/update on M5 after retaining the
   camera surround and trimming Bevy. The [direct camera probe](../../benchmarks/render/coax3d/README.md)
   verified frozen replay and saved 11.6–13.7% on live coax versus the trimmed
-  baseline. Next profile browser process CPU and check synchronized picking. The 50% goal and scientific handoff remain open.
+  baseline. [Chrome CPU controls](../../benchmarks/render/coax3d/cpu.md)
+  identified presentation as the largest replay cost. Compare one-pass
+  presentation with matched pixels, cadence and synchronized picking. The 50% goal and scientific handoff remain open.
 - **E · invent an unsupported interaction (exit 4).** Freeze the engine. Build,
   for example, a moving 4D section with linked diagrams or a constrained sculpting
   tool using only the public SDK. Verify it works, diagnose missing primitives,

@@ -8,6 +8,7 @@ const fixture = readFileSync(process.env.COAX_FIXTURE ?? ".agents/bench/coax/fix
 const gfx = process.env.GFX ?? "webgpu";
 const duration = Number(process.env.MS ?? 5000);
 const browser = await chromium.launch({
+  headless: process.env.WINDOW !== "window",
   executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
 });
@@ -69,6 +70,12 @@ try {
     if (![...modules].some(url => url.includes("/"+gfx+"/ironfell_bg.wasm")) ||
         [...modules].some(url => !url.includes("/"+gfx+"/ironfell_bg.wasm")))
       throw Error("Requested backend mismatch: "+[...modules]);
+    if (probe && process.env.CUTS) {
+      if (mode !== "bare") continue;
+      const {measure} = await import("./replay-cpu.mjs");
+      await measure({page,control,cpu,duration,runs});
+      break;
+    }
     for (let i = 0; i < Number(process.env.RUNS ?? 3); ++i) {
       const before = probe ? await control() : null;
       await page.evaluate(() => window.__iron.timings(true));
@@ -103,7 +110,7 @@ try {
     }
   }
   if (process.env.TRACE) {
-    await browser.startTracing(page, {categories:["toplevel","devtools.timeline","v8","disabled-by-default-v8.cpu_profiler"]});
+    await browser.startTracing(page, {categories:["gpu","viz","cc","blink","toplevel","devtools.timeline","v8","disabled-by-default-v8.cpu_profiler"]});
     await page.waitForTimeout(3000);
     await Bun.write(process.env.TRACE, await browser.stopTracing());
   }
@@ -125,7 +132,7 @@ try {
   }
   if (errors.length) throw Error(errors.join("\n"));
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-  console.log(JSON.stringify({browser: browser.version(), gfx, dpr: Number(process.env.DPR ?? 1), camera, fixture:hash(fixture),
+  console.log(JSON.stringify({...(process.env.CUTS && {headless:process.env.WINDOW !== "window"}),browser: browser.version(), gfx, dpr: Number(process.env.DPR ?? 1), camera, fixture:hash(fixture),
     wasm: hash(readFileSync("src-ui/wasm/"+gfx+"/ironfell_bg.wasm")), runs}));
 } finally {
   await browser.close();

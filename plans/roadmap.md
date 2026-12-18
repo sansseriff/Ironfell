@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Product queue](bitter-lesson/mission.md#checkpoint-and-next-action) | 2026-12-17 · Added status markers, separated completed trials from remaining checks and selected M2 draft repair as the next step. |
 | [Native agents](specs/native-agents.md) | 2026-12-16 · [PR 20](https://github.com/sansseriff/Ironfell/pull/20) merged as `7e2977fa`. NA-1–7 integrated. Packaged workspace passed 23/23 three times, six WebGL2 smoke assertions and nine optical controls passed. Live provider reruns and a real third-party registry install remain open. |
 | [Component packages](bitter-lesson/mission.md#m3--portable-components-assets-and-partial-loading) | 2026-12-16 · Planned only. M3 owns portable authored definitions and offline dependencies. M6 owns online publishing, pinned updates and reuse across projects. |
 | [M2 source editing proposal](bitter-lesson/mission.md#m2--patchable-source-and-batched-edits-af-48-proposal) | 2026-12-16 · Recorded vq-1 context findings, draft repair, batched editing and acceptance tests. Design only. |

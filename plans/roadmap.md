@@ -105,6 +105,7 @@ flowchart TD
 ### Status
 
 | Stage | Status |
+| [Trial D · Bevy responsibilities](../benchmarks/render/coax3d/bevy.md) | 2026-12-17 · 24 windows and 16 images verified. With Iron clustering the animated loop spent 0.47 ms in main schedules and 2.68 ms updating the render world. Test a packed draw inside Bevy next. |
 | [Trial D · sparse updates and throughput](../benchmarks/render/coax3d/updates.md) | 2026-12-17 · One packed draw cut M5 CPU from 6.99 to 4.53 ms for 1,024 moving tiles. Pinned pixels matched at all three densities. Next check live picking and 120 Hz presentation. |
 | [Trial D · mesh scaling](../benchmarks/render/coax3d/scale.md) | 2026-12-17 · 36 Chrome windows and 24 images verified. At 1M triangles, one mesh cost 3.33–6.48 ms CPU and 1,024 meshes cost 6.37–7.35 ms. Next isolate grouped uploads and draws. |
 | [Trial D · JS comparison](../benchmarks/render/coax3d/comparison.md) | 2026-12-17 · M5 headless JS replay 4.46 ms vs Rust 4.61, standalone cube 3.03. Two pinned frames matched. Keep the renderer and trace live query and sync inputs next. |

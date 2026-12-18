@@ -741,7 +741,8 @@ visible. Ask before spending. Start with existing harnesses under
   reproduced two frames without consistent CPU savings. [Mesh scaling](../../benchmarks/render/coax3d/scale.md)
   found similar total CPU for both Rust paths at 1,024 meshes despite a
   shorter direct loop. [Packed tiles](../../benchmarks/render/coax3d/updates.md)
-  cut direct CPU 35% in isolation. Check scattered edits and picking live. Next trace query and
+  cut direct CPU 35% in isolation. [Bevy audit](../../benchmarks/render/coax3d/bevy.md)
+  favors testing that draw inside Bevy with scattered edits and live picking. Next trace query and
   document sync inputs during playback. The 50% goal and scientific handoff remain open.
 - **E · invent an unsupported interaction (exit 4).** Freeze the engine. Build,
   for example, a moving 4D section with linked diagrams or a constrained sculpting

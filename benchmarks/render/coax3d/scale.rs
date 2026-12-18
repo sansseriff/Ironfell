@@ -1,6 +1,9 @@
 // Standalone main-thread comparison. No Iron document or compositor.
 #![cfg(target_arch = "wasm32")]
 mod forward;
+#[allow(dead_code)]
+#[path = "../../../src/perf.rs"]
+mod perf;
 #[path = "../../../src/surface.rs"]
 mod surface;
 use bevy::camera::CameraProjection;
@@ -38,12 +41,12 @@ enum Engine {
     Bevy(App),
 }
 #[wasm_bindgen]
-pub struct Test(Engine);
+pub struct Test(Engine, bool, bool);
 #[wasm_bindgen]
 impl Test {
-    pub async fn init(canvas: web_sys::HtmlCanvasElement, bevy: bool) -> Test {
+    pub async fn init(canvas: web_sys::HtmlCanvasElement, backend: &str, profile: bool) -> Test {
         console_error_panic_hook::set_once();
-        if bevy {
+        if matches!(backend, "bevy" | "bevy-iron") {
             let mut app = App::new();
             let wrapper = WindowWrapper::new(app_surface::CanvasWrapper::new(
                 app_surface::Canvas::new("screen", 1),
@@ -56,20 +59,22 @@ impl Test {
                 default(),
             );
             app.insert_non_send(wrapper);
-            app.add_plugins(
-                DefaultPlugins
-                    .set(WindowPlugin {
-                        primary_window: None,
-                        ..default()
-                    })
-                    .set(bevy::pbr::PbrPlugin {
-                        prepass_enabled: false,
-                        add_default_deferred_lighting_plugin: false,
-                        ..default()
-                    }),
-            );
+            let plugins = DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    ..default()
+                })
+                .set(bevy::pbr::PbrPlugin {
+                    prepass_enabled: false,
+                    add_default_deferred_lighting_plugin: false,
+                    ..default()
+                });
+            app.add_plugins(plugins);
             surface::announce_window(&mut app, window);
-            return Test(Engine::Bevy(app));
+            if profile {
+                app.add_plugins(perf::PerfPlugin);
+            }
+            return Test(Engine::Bevy(app), profile, backend != "bevy");
         }
         let i = wgpu::Instance::default();
         let surface = i
@@ -96,18 +101,22 @@ impl Test {
                 * Mat4::from_translation(Vec3::NEG_Z * 5.))
             .to_cols_array(),
         );
-        Test(Engine::Direct(Direct {
-            surface,
-            d,
-            q,
-            pass: None,
-            mode: 0,
-            frame: Frame {
-                camera,
-                clear: wgpu::Color::BLACK,
-                draws: vec![],
-            },
-        }))
+        Test(
+            Engine::Direct(Direct {
+                surface,
+                d,
+                q,
+                pass: None,
+                mode: 0,
+                frame: Frame {
+                    camera,
+                    clear: wgpu::Color::BLACK,
+                    draws: vec![],
+                },
+            }),
+            false,
+            false,
+        )
     }
     pub fn ready(&mut self) -> bool {
         if let Engine::Bevy(app) = &mut self.0 {
@@ -127,7 +136,12 @@ impl Test {
                 .insert_resource(Pose(Quat::IDENTITY, 0))
                 .add_systems(Update, animate);
             app.insert_resource(ClearColor(Color::BLACK));
-            app.world_mut().spawn((
+            if self.2 {
+                app.world_mut()
+                    .resource_mut::<bevy::light::cluster::GlobalClusterSettings>()
+                    .gpu_clustering = None;
+            }
+            let mut camera = app.world_mut().spawn((
                 Camera3d::default(),
                 Projection::Perspective(PerspectiveProjection {
                     fov: 0.8,
@@ -137,6 +151,9 @@ impl Test {
                 Msaa::Off,
                 bevy::core_pipeline::tonemapping::Tonemapping::None,
             ));
+            if self.2 {
+                camera.insert(bevy::light::cluster::ClusterConfig::Single);
+            }
         }
         true
     }
@@ -221,12 +238,36 @@ impl Test {
             g.frame.draws[0].geometry = packed.into();
         }
     }
+    pub fn report(&mut self) -> String {
+        if let Engine::Bevy(app) = &mut self.0 {
+            perf::count_systems(app);
+        }
+        perf::report(true).to_string()
+    }
     pub fn draw(&mut self, t: f32, active: usize) -> usize {
         let rotation = Quat::from_rotation_y(t) * Quat::from_rotation_x(0.32);
         match &mut self.0 {
             Engine::Bevy(app) => {
                 *app.world_mut().resource_mut::<Pose>() = Pose(rotation, active);
-                app.update();
+                if self.1 {
+                    // Mirror SubApps::update in Bevy 0.20, including tracker resets.
+                    use bevy::platform::time::Instant;
+                    let subs = app.sub_apps_mut();
+                    let start = Instant::now();
+                    subs.main.run_default_schedule();
+                    perf::schedule_named("main", start);
+                    for sub in subs.sub_apps.values_mut() {
+                        let start = Instant::now();
+                        sub.extract(subs.main.world_mut());
+                        perf::schedule_named("extract", start);
+                        let start = Instant::now();
+                        sub.update();
+                        perf::schedule_named("update", start);
+                    }
+                    subs.main.world_mut().clear_trackers();
+                } else {
+                    app.update();
+                }
                 0
             }
             Engine::Direct(g) => {

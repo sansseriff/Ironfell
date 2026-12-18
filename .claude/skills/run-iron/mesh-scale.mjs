@@ -1,11 +1,12 @@
 // Run from the checkout root. See benchmarks/render/coax3d/scale.md.
+import { auditCommands } from "./mesh-audit.mjs";
 import { gpuTimers } from "./mesh-gpu.mjs";
 import { chromium } from "playwright-core";
 const dir = process.env.MESH_DIR;
 const ms = Number(process.env.MS ?? 3000);
 const rounds = Number(process.env.RUNS ?? 3);
 const study = process.env.STUDY;
-const engines = (process.env.ENGINES ?? (study ? "direct,webgl,writes,bevy,packed,webgpu" : "webgl,webgpu,direct,bevy")).split(",");
+const engines = (process.env.ENGINES ?? (study==="bevy" ? "bevy-iron,bevy,packed,direct" : study ? "direct,webgl,writes,bevy,packed,webgpu" : "webgl,webgpu,direct,bevy")).split(",");
 const uncapped = study === "fast" || study === "bounded";
 for (const [k, workload] of ["small","dense","tiles"].entries()) {
   if (study && workload !== "tiles") continue;
@@ -37,7 +38,8 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
         if (!["webgl","webgpu"].includes(engine)) {
           const wasm=await import("/mesh_scale.js");
           await wasm.default();
-          const test=await wasm.Test.init(canvas,engine==="bevy");
+          const test=await wasm.Test.init(canvas,engine,study==="bevy");
+          if(study==="bevy" && engine.startsWith("bevy")) window.report=()=>JSON.parse(test.report());
           const start=performance.now();
           while (!test.ready()) {
             if (performance.now()-start>15000) throw Error("Plugins timeout");
@@ -100,8 +102,11 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           active=n;count=0;pin=0;
         };
         window.pin=t=>{pin=t};
-        window.sample=()=>{const out={samples:values,calls};values=[];calls=0;return out};
+        window.sample=()=>{
+          const report=window.report?.();
+          const out={samples:values,calls,stages:report?.schedules,systems:report?.systems};values=[];calls=0;return out};
         let running=true;
+        window.drawAudit=(t,n)=>{running=false;draw(t,n)};
         window.complete=(rounds,ms)=>{
           running=false;
           return window.bounded(i=>draw(0.48*Math.sin((i%120)*Math.PI/60),active),rounds,ms);
@@ -121,7 +126,7 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
         tick();
       },{engine,workload,study});
       await p.waitForTimeout(1600);
-      const sizes = study==="sparse" ? [10,102,1024] : [workload==="tiles"?1024:1];
+      const sizes = study==="bevy" ? [0,1024] : study==="sparse" ? [10,102,1024] : [workload==="tiles"?1024:1];
       for(const active of sizes){
         await p.evaluate(n=>window.change(n),active);
         for (const angle of [0,0.48]) {
@@ -142,14 +147,14 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           const start=performance.now(),before=await cpu();
           await p.waitForTimeout(ms);
           const after=await cpu(), elapsed=performance.now()-start;
-          const {samples,calls}=await p.evaluate(()=>window.sample());
+          const {samples,calls,stages,systems}=await p.evaluate(()=>window.sample());
           const ticks=samples.length;
           if(errors.length || ticks<10 || before.length!==after.length) throw Error(JSON.stringify({engine,workload,ticks,errors}));
           const costs={};
           for(const x of after) costs[x.type]=(costs[x.type]??0)+(x.cpuTime-before.find(y=>y.id===x.id).cpuTime)*1000/ticks;
           samples.sort((a,b)=>a-b);
           const total=Object.values(costs).reduce((a,b)=>a+b);
-          console.log(JSON.stringify({engine,workload,study,active,calls,run,device,chrome:browser.version(),ticks,elapsed,total,costs,
+          console.log(JSON.stringify({engine,workload,study,active,calls,stages,systems,run,device,chrome:browser.version(),ticks,elapsed,total,costs,
             p50:samples[Math.floor(ticks*.5)],p95:samples[Math.floor(ticks*.95)],mean:samples.reduce((a,b)=>a+b)/ticks}));
         }
         if (uncapped) {
@@ -157,6 +162,12 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           if(errors.length) throw Error(String(errors));
           console.log(JSON.stringify({engine,study:"gpu",active,...gpu}));
         }
+      }
+      if (study==="bevy") {
+        await p.evaluate(()=>window.drawAudit(0,1024));
+        const frames=await p.evaluate(auditCommands);
+        if(errors.length || frames.some(f=>!f.counts.submit)) throw Error(JSON.stringify({engine,errors,frames}));
+        console.log(JSON.stringify({engine,study:"commands",frames}));
       }
     } finally { await browser.close(); }
   }

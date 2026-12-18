@@ -91,6 +91,10 @@ to the product from diagnostic code. Respect the repository's line budget.
   cut full-update CPU by 35% versus the individual direct draws. Grouping
   writes alone had little effect on total CPU. Verify a mixed view with
   scattered changes and picking before adopting the packed layout.
+  [Bevy audit](../../benchmarks/render/coax3d/bevy.md) found most of the
+  standalone loop in the render world. Keep the host. Compare packed tiles
+  in a Bevy material or render phase with the same direct draw before
+  proposing replacement. CPU-only mesh preparation remains unverified.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

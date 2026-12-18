@@ -122,9 +122,10 @@ export async function setup(engine,samples){
         return clip=>bare.draw(clip);
       };
     } else {
-      const app=await wasm.Test.init(canvas,"bevy-iron",false);
+      const app=await wasm.Test.init(canvas,engine.startsWith("cut-")?engine:"bevy-iron",false);
       while(!app.ready())await new Promise(r=>setTimeout(r,10));
       app.aa(samples,aspect);
+      let hot;
       upload=({vertices,indices,ends,bases})=>{
         app.reset_scene();
         let start=0;
@@ -133,6 +134,16 @@ export async function setup(engine,samples){
           app.add(vertices.subarray(base*6,limit*6),indices.slice(start,end).map(x=>x-base),i);
           start=end;
         });
+        if(["cut-main","cut-hot","cut-periodic"].includes(engine)){
+          hot?.free();
+          hot=new wasm.Hot(app,engine==="cut-main",samples,vertices,indices,new Uint32Array(ends));
+          window.lighting=on=>hot.lighting(app,on);
+          let n=0;
+          return (clip,angle)=>{
+            if(engine==="cut-periodic" && ++n%8===0)app.spin(angle);
+            else hot.frame(app,clip,angle);
+          };
+        }
         return (_,angle)=>app.spin(angle);
       };
     }
@@ -180,6 +191,7 @@ export async function setup(engine,samples){
     if(gl)wrap(WebGL2RenderingContext.prototype,["drawArrays","drawElements","drawArraysInstanced","drawElementsInstanced","blitFramebuffer","bindFramebuffer","bindTexture","useProgram","bindVertexArray","uniformMatrix4fv","bufferSubData","fenceSync","flush","finish","readPixels","clear","clearBufferfv"]);
     else {
       wrap(GPUQueue.prototype,["submit","writeBuffer"]);
+      wrap(GPUComputePassEncoder.prototype,["dispatchWorkgroups","dispatchWorkgroupsIndirect"]);
       wrap(GPUCommandEncoder.prototype,["beginRenderPass","beginComputePass","copyTextureToTexture"]);
       wrap(GPURenderPassEncoder.prototype,["draw","drawIndexed","setBindGroup","setPipeline","setVertexBuffer","setIndexBuffer"]);
     }

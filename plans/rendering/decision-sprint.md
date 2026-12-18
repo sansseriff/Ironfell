@@ -105,7 +105,12 @@ to the product from diagnostic code. Respect the repository's line budget.
   selected calls, while GL presentation included extra full-size copies
   in wgpu. Keep WebGPU and Vello analytic coverage. Next record target
   extents, passes and buffer writes on live coax, then test AA on the
-  actual 3D embed. CPU-only mesh preparation remains unverified.
+  actual 3D embed. [Bevy cuts](../../benchmarks/render/coax3d/cuts.md)
+  verified CPU-only mesh preparation and direct opaque output. Neither
+  reached the 0.5 ms loop target. A retained unlit draw on the same device
+  did at one sample. Test a single rigid embed next. Wake on actual changes,
+  check removal and first-frame lighting, and compare total Chrome CPU
+  against the same live coax playback before adopting a second draw path.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

@@ -5,6 +5,9 @@ use wgpu::{util::DeviceExt, *};
 #[wasm_bindgen]
 pub struct Bare {
     surface: Surface<'static>,
+    draw: Draw,
+}
+pub struct Draw {
     device: Device,
     queue: Queue,
     pipeline: RenderPipeline,
@@ -49,6 +52,33 @@ impl Bare {
         let mut config = surface.get_default_config(&adapter, width, height).unwrap();
         config.format = config.format.remove_srgb_suffix();
         surface.configure(&device, &config);
+        Bare {
+            surface,
+            draw: Draw::new(device, queue, width, height, config.format, samples),
+        }
+    }
+    pub fn upload(&mut self, vertices: &[f32], indices: &[u32], ends: Vec<u32>) {
+        self.draw.upload(vertices, indices, ends);
+    }
+    pub fn draw(&self, clip: &[f32]) {
+        let output = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => panic!("surface lost"),
+        };
+        let target = output.texture.create_view(&Default::default());
+        self.draw.record(clip, target);
+        self.draw.queue.present(output);
+    }
+}
+impl Draw {
+    pub fn new(
+        device: Device,
+        queue: Queue,
+        width: u32,
+        height: u32,
+        format: TextureFormat,
+        samples: u32,
+    ) -> Self {
         let attachment = |format| {
             device
                 .create_texture(&TextureDescriptor {
@@ -68,7 +98,7 @@ impl Bare {
                 .create_view(&Default::default())
         };
         let depth = attachment(TextureFormat::Depth24Plus);
-        let color = (samples > 1).then(|| attachment(config.format));
+        let color = (samples > 1).then(|| attachment(format));
         let shader = device.create_shader_module(include_wgsl!("stack.wgsl"));
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: None,
@@ -102,7 +132,7 @@ impl Bare {
                 module: &shader,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(config.format.into())],
+                targets: &[Some(format.into())],
             }),
             cache: None,
             multiview_mask: None,
@@ -121,8 +151,7 @@ impl Bare {
                 resource: camera.as_entire_binding(),
             }],
         });
-        Bare {
-            surface,
+        Self {
             device,
             queue,
             pipeline,
@@ -147,15 +176,10 @@ impl Bare {
             ends,
         ));
     }
-    pub fn draw(&self, clip: &[f32]) {
+    pub fn record(&self, clip: &[f32], target: TextureView) {
         let (v, i, ends) = self.geometry.as_ref().unwrap();
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(clip));
-        let output = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
-            _ => panic!("surface lost"),
-        };
-        let target = output.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -193,6 +217,5 @@ impl Bare {
             }
         }
         self.queue.submit([encoder.finish()]);
-        self.queue.present(output);
     }
 }

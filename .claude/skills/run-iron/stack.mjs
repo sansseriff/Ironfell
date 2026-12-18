@@ -34,7 +34,7 @@ for(const samples of (process.env.SAMPLES??"4,1").split(",").map(Number)){
       });
       await p.addInitScript(gpuTimers,gl?"webgl":engine);
       await p.goto("http://localhost/");
-      if(/^(bevy|rust)/.test(engine)){
+      if(/^(bevy|rust|cut-)/.test(engine)){
         const bytes=Buffer.from(await Bun.file(wasmDir+"/mesh_scale_bg.wasm").arrayBuffer());
         await p.evaluate(n=>{window.binary=new ArrayBuffer(n);},bytes.length);
         for(let offset=0;offset<bytes.length;offset+=8<<20){
@@ -81,10 +81,24 @@ for(const samples of (process.env.SAMPLES??"4,1").split(",").map(Number)){
           if(!ticks||before.length!==after.length)throw Error("invalid window");
           const costs={};
           for(const x of after)costs[x.type]=(costs[x.type]??0)+1000*(x.cpuTime-before.find(y=>y.id===x.id).cpuTime)/ticks;
-          windows.push({ticks,elapsed,costs,cpu:Object.values(costs).reduce((a,b)=>a+b),loop:times.reduce((a,b)=>a+b)/ticks});
+          windows.push({ticks,elapsed,costs,...(engine.startsWith("cut-")?{p95:[...times].sort((a,b)=>a-b)[Math.ceil(.95*ticks)-1]}:{}),cpu:Object.values(costs).reduce((a,b)=>a+b),loop:times.reduce((a,b)=>a+b)/ticks});
         }
         const completion=await p.evaluate(()=>window.finish());
         const audit=await p.evaluate(()=>window.audit());
+        if(engine==="cut-periodic"){
+          audit.cycle=[audit.counts];
+          for(let i=1;i<8;i++)audit.cycle.push((await p.evaluate(()=>window.audit())).counts);
+        }
+        if(["cut-main","cut-hot"].includes(engine)){
+          for(const phase of ["lit","restored","relit","back"]){
+            await p.evaluate(on=>{window.lighting(on);window.resume();},phase.endsWith("lit"));
+            await p.waitForTimeout(650);
+            await p.evaluate(()=>window.pin());
+            await p.waitForTimeout(150);
+            await p.screenshot({path:out+"/"+[width,samples,engine,stage,phase].join("-")+".png"});
+            audit[phase]=(await p.evaluate(()=>window.audit())).counts;
+          }
+        }
         if(errors.length)throw Error(errors.join("\n").slice(0,500));
         console.log(JSON.stringify({device,chrome:browser.version(),engine,width,samples,stage,info,windows,completion,audit}));
       }

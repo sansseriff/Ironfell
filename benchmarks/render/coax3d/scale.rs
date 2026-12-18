@@ -1,5 +1,6 @@
 // Standalone main-thread comparison. No Iron document or compositor.
 #![cfg(target_arch = "wasm32")]
+mod cuts;
 mod forward;
 #[allow(dead_code)]
 #[path = "../../../src/perf.rs"]
@@ -49,7 +50,8 @@ pub struct Test(Engine, bool, bool);
 impl Test {
     pub async fn init(canvas: web_sys::HtmlCanvasElement, backend: &str, profile: bool) -> Test {
         console_error_panic_hook::set_once();
-        if backend.starts_with("bevy") {
+        let cut = backend.starts_with("cut-");
+        if backend.starts_with("bevy") || cut {
             let mut app = App::new();
             let wrapper = WindowWrapper::new(app_surface::CanvasWrapper::new(
                 app_surface::Canvas::new("screen", 1),
@@ -68,12 +70,26 @@ impl Test {
                     ..default()
                 })
                 .set(bevy::pbr::PbrPlugin {
+                    use_gpu_instance_buffer_builder: !matches!(backend, "cut-cpu" | "cut-direct"),
                     prepass_enabled: false,
                     add_default_deferred_lighting_plugin: false,
                     ..default()
                 });
+            let plugins = if cut && backend != "cut-default" {
+                #[cfg(feature = "mesh-aa")]
+                let plugins = plugins.disable::<bevy::anti_alias::AntiAliasPlugin>();
+                plugins
+                    .disable::<bevy::input::InputPlugin>()
+                    .disable::<bevy::sprite_render::SpriteRenderPlugin>()
+                    .disable::<bevy::sprite::SpritePlugin>()
+            } else {
+                plugins
+            };
             app.add_plugins(plugins);
-            if !matches!(backend, "bevy" | "bevy-iron") {
+            if cut {
+                cuts::install(&mut app, backend);
+            }
+            if !cut && !matches!(backend, "bevy" | "bevy-iron") {
                 tiles::install(&mut app, backend);
             }
             surface::announce_window(&mut app, window);
@@ -188,6 +204,10 @@ impl Test {
                     .resource_mut::<bevy::light::cluster::GlobalClusterSettings>()
                     .gpu_clustering = None;
             }
+            let direct = app
+                .world()
+                .get_resource::<cuts::Cut>()
+                .is_some_and(|c| c.direct);
             let mut camera = app.world_mut().spawn((
                 Camera3d::default(),
                 Projection::Perspective(PerspectiveProjection {
@@ -199,6 +219,9 @@ impl Test {
                 bevy::core_pipeline::tonemapping::Tonemapping::None,
             ));
             if self.2 {
+                if direct {
+                    cuts::select(&mut camera);
+                }
                 camera.insert(bevy::light::cluster::ClusterConfig::Single);
             }
         }

@@ -69,3 +69,41 @@ fn forward_reuses_geometry_and_respects_depth() {
         assert_eq!(color, [255, 0, 0]);
     }
 }
+
+#[test]
+#[ignore = "requires a GPU"]
+fn forward_coalesces_only_adjacent_records() {
+    let g = futures_lite::future::block_on(Gpu::new());
+    let mut pass = Forward::new(&g.device, g.view.texture(), 1);
+    pass.coalesce = true;
+    let geo = Rc::new(Geometry {
+        vertices: vec![[0.; 10]; 3],
+        indices: vec![0, 1, 2],
+        lines: false,
+    });
+    let mut frame = Frame {
+        camera: [0.; 28],
+        clear: wgpu::Color::BLACK,
+        draws: (0..6)
+            .map(|_| Draw {
+                geometry: geo.clone(),
+                object: [1.; 40],
+                double_sided: false,
+            })
+            .collect(),
+    };
+    let mut update = |ids: &[usize]| {
+        for &i in ids {
+            frame.draws[i].object[12] += 1.;
+        }
+        let mut e = g.device.create_command_encoder(&Default::default());
+        let bytes = pass.record(&g.device, &g.queue, &mut e, &g.view, [W, H], &frame);
+        g.queue.submit([e.finish()]);
+        (pass.writes, bytes)
+    };
+    assert_eq!(update(&[]).0, 1);
+    assert_eq!(update(&[]), (0, 0));
+    assert_eq!(update(&[0, 1, 3, 5]), (3, 640));
+    assert_eq!(update(&[1, 2, 3, 4, 5]), (1, 800));
+    assert_eq!(update(&[]), (0, 0));
+}

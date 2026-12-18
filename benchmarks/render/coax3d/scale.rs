@@ -14,9 +14,14 @@ use wasm_bindgen::prelude::*;
 #[derive(Resource)]
 struct Shared(Handle<StandardMaterial>);
 #[derive(Resource)]
-struct Pose(Quat);
-fn animate(pose: Res<Pose>, mut meshes: Query<&mut Transform, With<Mesh3d>>) {
-    for mut tr in &mut meshes {
+struct Pose(Quat, usize);
+#[derive(Component)]
+struct Rank(usize);
+fn animate(pose: Res<Pose>, mut meshes: Query<(&Rank, &mut Transform)>) {
+    for (rank, mut tr) in &mut meshes {
+        if rank.0 >= pose.1 {
+            continue;
+        }
         tr.rotation = pose.0;
     }
 }
@@ -26,6 +31,7 @@ struct Direct {
     q: wgpu::Queue,
     frame: Frame,
     pass: Option<Forward>,
+    mode: u32,
 }
 enum Engine {
     Direct(Direct),
@@ -95,6 +101,7 @@ impl Test {
             d,
             q,
             pass: None,
+            mode: 0,
             frame: Frame {
                 camera,
                 clear: wgpu::Color::BLACK,
@@ -117,7 +124,7 @@ impl Test {
                     ..default()
                 });
             app.insert_resource(Shared(h))
-                .insert_resource(Pose(Quat::IDENTITY))
+                .insert_resource(Pose(Quat::IDENTITY, 0))
                 .add_systems(Update, animate);
             app.insert_resource(ClearColor(Color::BLACK));
             app.world_mut().spawn((
@@ -133,7 +140,7 @@ impl Test {
         }
         true
     }
-    pub fn add(&mut self, v: &[f32], indices: Vec<u32>) {
+    pub fn add(&mut self, v: &[f32], indices: Vec<u32>, rank: usize) {
         match &mut self.0 {
             Engine::Bevy(app) => {
                 let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default());
@@ -154,7 +161,7 @@ impl Test {
                 let world = app.world_mut();
                 let h = world.resource_mut::<Assets<Mesh>>().add(mesh);
                 let mat = world.resource::<Shared>().0.clone();
-                world.spawn((Mesh3d(h), MeshMaterial3d(mat)));
+                world.spawn((Mesh3d(h), MeshMaterial3d(mat), Rank(rank)));
             }
             Engine::Direct(g) => {
                 // The browser swapchain is unorm. The probe normally relies on
@@ -190,16 +197,41 @@ impl Test {
             }
         }
     }
-    pub fn draw(&mut self, t: f32) {
+    pub fn configure(&mut self, mode: u32) {
+        let Engine::Direct(g) = &mut self.0 else {
+            return;
+        };
+        g.mode = mode;
+        if mode == 2 {
+            // Pack once. Keep the same object table and per-tile transform indices.
+            let mut packed = Geometry {
+                vertices: vec![],
+                indices: vec![],
+                lines: false,
+            };
+            for draw in &g.frame.draws {
+                let geo = &draw.geometry;
+                assert_eq!(geo.vertices.len(), 561);
+                let offset = packed.vertices.len() as u32;
+                packed.vertices.extend_from_slice(&geo.vertices);
+                packed
+                    .indices
+                    .extend(geo.indices.iter().map(|i| i + offset));
+            }
+            g.frame.draws[0].geometry = packed.into();
+        }
+    }
+    pub fn draw(&mut self, t: f32, active: usize) -> usize {
         let rotation = Quat::from_rotation_y(t) * Quat::from_rotation_x(0.32);
         match &mut self.0 {
             Engine::Bevy(app) => {
-                app.world_mut().resource_mut::<Pose>().0 = rotation;
+                *app.world_mut().resource_mut::<Pose>() = Pose(rotation, active);
                 app.update();
+                0
             }
             Engine::Direct(g) => {
                 let m = Mat4::from_quat(rotation).to_cols_array();
-                for draw in &mut g.frame.draws {
+                for draw in g.frame.draws.iter_mut().take(active) {
                     draw.object[..16].copy_from_slice(&m);
                     draw.object[16..32].copy_from_slice(&m)
                 }
@@ -208,9 +240,14 @@ impl Test {
                     | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
                     _ => panic!("surface lost"),
                 };
-                let pass = g
-                    .pass
-                    .get_or_insert_with(|| Forward::new(&g.d, &output.texture, 1));
+                let pass = g.pass.get_or_insert_with(|| {
+                    if g.mode == 2 {
+                        Forward::with_vertex(&g.d, &output.texture, 1, "vs_tiles")
+                    } else {
+                        Forward::new(&g.d, &output.texture, 1)
+                    }
+                });
+                pass.coalesce = g.mode != 0;
                 let mut enc = g.d.create_command_encoder(&default());
                 pass.record(
                     &g.d,
@@ -222,6 +259,7 @@ impl Test {
                 );
                 g.q.submit([enc.finish()]);
                 g.q.present(output);
+                pass.writes
             }
         }
     }

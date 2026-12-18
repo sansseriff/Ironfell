@@ -30,6 +30,9 @@ pub struct Forward {
     msaa: Option<TextureView>,
     slots: Vec<Slot>,
     last: Vec<[f32; 40]>,
+    packed: bool,
+    pub coalesce: bool,
+    pub writes: usize,
     last_camera: Option<[f32; 28]>,
 }
 fn buffer(d: &Device, size: u64, usage: BufferUsages) -> Buffer {
@@ -42,6 +45,9 @@ fn buffer(d: &Device, size: u64, usage: BufferUsages) -> Buffer {
 }
 impl Forward {
     pub fn new(d: &Device, target: &Texture, samples: u32) -> Self {
+        Self::with_vertex(d, target, samples, "vs")
+    }
+    pub fn with_vertex(d: &Device, target: &Texture, samples: u32, entry: &str) -> Self {
         let shader = d.create_shader_module(include_wgsl!("forward.wgsl"));
         let camera = buffer(d, 112, BufferUsages::UNIFORM);
         let objects = buffer(d, 160 * 1024, BufferUsages::STORAGE);
@@ -101,7 +107,7 @@ impl Forward {
                     layout: Some(&layout),
                     vertex: VertexState {
                         module: &shader,
-                        entry_point: Some("vs"),
+                        entry_point: Some(entry),
                         compilation_options: Default::default(),
                         buffers: &[Some(VertexBufferLayout {
                             array_stride: 40,
@@ -153,6 +159,9 @@ impl Forward {
             msaa: (samples > 1).then(|| attachment(target.format())),
             slots: vec![],
             last: vec![],
+            packed: entry == "vs_tiles",
+            coalesce: false,
+            writes: 0,
             last_camera: None,
         }
     }
@@ -172,16 +181,39 @@ impl Forward {
             bytes += 112;
         }
         assert!(frame.draws.len() <= 1024);
+        // Combine adjacent dirty records without uploading unchanged gaps.
+        self.writes = 0;
+        let mut i = 0;
+        while i < frame.draws.len() {
+            if self.last.get(i) == Some(&frame.draws[i].object) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            loop {
+                let object = frame.draws[i].object;
+                if i == self.last.len() {
+                    self.last.push(object)
+                } else {
+                    self.last[i] = object
+                }
+                i += 1;
+                if !self.coalesce || i == frame.draws.len() || self.last.get(i) == Some(&frame.draws[i].object) {
+                    break;
+                }
+            }
+            q.write_buffer(
+                &self.objects,
+                160 * start as u64,
+                bytemuck::cast_slice(&self.last[start..i]),
+            );
+            self.writes += 1;
+            bytes += 160 * (i - start);
+        }
         for (i, draw) in frame.draws.iter().enumerate() {
             let geo = &draw.geometry;
-            if self.last.get(i) != Some(&draw.object) {
-                q.write_buffer(&self.objects, 160 * i as u64, bytemuck::cast_slice(&draw.object));
-                bytes += 160;
-                if i == self.last.len() {
-                    self.last.push(draw.object)
-                } else {
-                    self.last[i] = draw.object
-                }
+            if i > 0 && self.packed {
+                break;
             }
             if self.slots.get(i).is_some_and(|s| Rc::ptr_eq(&s.data, geo)) {
                 continue;

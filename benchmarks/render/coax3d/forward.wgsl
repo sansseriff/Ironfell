@@ -19,6 +19,13 @@ struct Vertex {
     @location(2) @interpolate(flat) id: u32,
 }
 @vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) tint: vec4f, @builtin(instance_index) id: u32) -> Vertex {
+    return transform_vertex(p, n, tint, id);
+}
+// The scale fixture packs its indexed 33 by 17 vertex grids in tile order.
+@vertex fn vs_tiles(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) tint: vec4f, @builtin(vertex_index) vertex: u32) -> Vertex {
+    return transform_vertex(p, n, tint, vertex / 561u);
+}
+fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
     let obj = objects[id];
     let world = obj.model * vec4f(p,1);
     return Vertex(camera.clip * world, world.xyz, (obj.normal * vec4f(n,0)).xyz, tint, id);

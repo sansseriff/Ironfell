@@ -1,13 +1,18 @@
 // Run from the checkout root. See benchmarks/render/coax3d/scale.md.
+import { gpuTimers } from "./mesh-gpu.mjs";
 import { chromium } from "playwright-core";
 const dir = process.env.MESH_DIR;
 const ms = Number(process.env.MS ?? 3000);
 const rounds = Number(process.env.RUNS ?? 3);
-const engines = (process.env.ENGINES ?? "webgl,webgpu,direct,bevy").split(",");
+const study = process.env.STUDY;
+const engines = (process.env.ENGINES ?? (study ? "direct,webgl,writes,bevy,packed,webgpu" : "webgl,webgpu,direct,bevy")).split(",");
+const uncapped = study === "fast" || study === "bounded";
 for (const [k, workload] of ["small","dense","tiles"].entries()) {
+  if (study && workload !== "tiles") continue;
   if (process.env.ONLY && workload !== process.env.ONLY) continue;
   for (const engine of k%2 ? [...engines].reverse() : engines) {
     const browser = await chromium.launch({headless:false,
+      args:uncapped ? ["--disable-frame-rate-limit","--disable-gpu-vsync"] : [],
       executablePath:process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"});
     try {
       const cdp = await browser.newBrowserCDPSession();
@@ -24,11 +29,12 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
         if (["mesh_scale.js","mesh_scale_bg.wasm"].includes(f)) return r.fulfill({path:dir+"/"+f});
         return r.abort();
       });
+      if (uncapped) await p.addInitScript(gpuTimers,engine);
       await p.goto("http://localhost/");
-      await p.evaluate(async ({engine,workload})=>{
+      await p.evaluate(async ({engine,workload,study})=>{
         const canvas=document.querySelector("canvas");
-        let add, draw;
-        if (engine==="direct" || engine==="bevy") {
+        let add, draw, configure, writes=0;
+        if (!["webgl","webgpu"].includes(engine)) {
           const wasm=await import("/mesh_scale.js");
           await wasm.default();
           const test=await wasm.Test.init(canvas,engine==="bevy");
@@ -37,8 +43,9 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
             if (performance.now()-start>15000) throw Error("Plugins timeout");
             await new Promise(r=>setTimeout(r,10));
           }
-          add=(v,i)=>test.add(v,i);
-          draw=t=>test.draw(t);
+          add=(v,i,rank)=>test.add(v,i,rank);
+          configure=()=>test.configure(engine==="packed"?2:engine==="writes"?1:0);
+          draw=(t,n)=>{writes=test.draw(t,n)};
         } else {
           const gpu=engine==="webgpu";
           const T=await import(gpu?"/three.webgpu.js":"/three.module.js");
@@ -60,14 +67,17 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
             g.setIndex(new T.BufferAttribute(i,1));
             scene.add(new T.Mesh(g,material));
           };
-          draw=t=>{
-            for(const mesh of scene.children) mesh.rotation.set(0.32,t,0,"YXZ");
+          draw=(t,n)=>{
+            for(let i=0;i<n;i++) scene.children[i].rotation.set(0.32,t,0,"YXZ");
             r.render(scene,camera);
           };
         }
         const parts=workload==="tiles"?32:1;
         const w=(workload==="small"?32:1024)/parts,h=w/2;
-        for(let j=0;j<parts;j++) for(let i=0;i<parts;i++){
+        // Consecutive buffer slots map to spatially dispersed tiles.
+        for(let rank=0;rank<parts*parts;rank++){
+          const tile=study ? (397*rank)%(parts*parts) : rank;
+          const i=tile%parts,j=Math.floor(tile/parts);
           const v=new Float32Array((w+1)*(h+1)*6), idx=new Uint32Array(w*h*6);
           let a=0,b=0;
           for(let y=0;y<=h;y++) for(let x=0;x<=w;x++){
@@ -81,41 +91,72 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
               idx[b++]=n+1;idx[b++]=n+w+2;idx[b++]=n+w+1;
             }
           }
-          add(v,idx);
+          add(v,idx,rank);
         }
-        let pin=0, count=0, values=[];
+        configure?.();
+        let pin=0, count=0, values=[], active=parts*parts, calls=0;
+        window.change=n=>{
+          draw(0,parts*parts);
+          active=n;count=0;pin=0;
+        };
         window.pin=t=>{pin=t};
-        window.sample=()=>{const out=values;values=[];return out};
+        window.sample=()=>{const out={samples:values,calls};values=[];calls=0;return out};
+        let running=true;
+        window.complete=(rounds,ms)=>{
+          running=false;
+          return window.bounded(i=>draw(0.48*Math.sin((i%120)*Math.PI/60),active),rounds,ms);
+        };
+        window.profile=()=>{
+          running=false;
+          return window.measureGpu(i=>draw(0.48*Math.sin(i*Math.PI/30),active));
+        };
         function tick(){
+          if(!running) return;
           const start=performance.now();
-          draw(pin??0.48*Math.sin(count++*Math.PI/60));
+          draw(pin??0.48*Math.sin((count++%120)*Math.PI/60),active);
+          calls+=writes;
           values.push(performance.now()-start);
           requestAnimationFrame(tick);
         }
         tick();
-      },{engine,workload});
+      },{engine,workload,study});
       await p.waitForTimeout(1600);
-      for (const angle of [0,0.48]) {
-        await p.evaluate(t=>window.pin(t),angle);
-        await p.waitForTimeout(400);
-        await p.screenshot({path:dir+"/"+engine+"-"+workload+"-"+angle+".png"});
-      }
-      await p.evaluate(()=>window.pin(null));
-      await p.waitForTimeout(1200);
-      for(let run=0;run<rounds;run++) {
-        await p.evaluate(()=>window.sample());
-        const start=performance.now(),before=await cpu();
-        await p.waitForTimeout(ms);
-        const after=await cpu(), elapsed=performance.now()-start;
-        const samples=await p.evaluate(()=>window.sample());
-        const ticks=samples.length;
-        if(errors.length || ticks<10 || before.length!==after.length) throw Error(JSON.stringify({engine,workload,ticks,errors}));
-        const costs={};
-        for(const x of after) costs[x.type]=(costs[x.type]??0)+(x.cpuTime-before.find(y=>y.id===x.id).cpuTime)*1000/ticks;
-        samples.sort((a,b)=>a-b);
-        const total=Object.values(costs).reduce((a,b)=>a+b);
-        console.log(JSON.stringify({engine,workload,run,device,chrome:browser.version(),ticks,elapsed,total,costs,
-          p50:samples[Math.floor(ticks*.5)],p95:samples[Math.floor(ticks*.95)],mean:samples.reduce((a,b)=>a+b)/ticks}));
+      const sizes = study==="sparse" ? [10,102,1024] : [workload==="tiles"?1024:1];
+      for(const active of sizes){
+        await p.evaluate(n=>window.change(n),active);
+        for (const angle of [0,0.48]) {
+          await p.evaluate(t=>window.pin(t),angle);
+          await p.waitForTimeout(400);
+          await p.screenshot({path:dir+"/"+engine+"-"+workload+(study?"-"+active:"")+"-"+angle+".png"});
+        }
+        if (study==="bounded") {
+          const windows=await p.evaluate(([n,t])=>window.complete(n,t),[rounds,ms]);
+          if (errors.length) throw Error(String(errors));
+          console.log(JSON.stringify({engine,study,active,device,chrome:browser.version(),windows}));
+          continue;
+        }
+        await p.evaluate(()=>window.pin(null));
+        await p.waitForTimeout(1200);
+        for(let run=0;run<rounds;run++) {
+          await p.evaluate(()=>window.sample());
+          const start=performance.now(),before=await cpu();
+          await p.waitForTimeout(ms);
+          const after=await cpu(), elapsed=performance.now()-start;
+          const {samples,calls}=await p.evaluate(()=>window.sample());
+          const ticks=samples.length;
+          if(errors.length || ticks<10 || before.length!==after.length) throw Error(JSON.stringify({engine,workload,ticks,errors}));
+          const costs={};
+          for(const x of after) costs[x.type]=(costs[x.type]??0)+(x.cpuTime-before.find(y=>y.id===x.id).cpuTime)*1000/ticks;
+          samples.sort((a,b)=>a-b);
+          const total=Object.values(costs).reduce((a,b)=>a+b);
+          console.log(JSON.stringify({engine,workload,study,active,calls,run,device,chrome:browser.version(),ticks,elapsed,total,costs,
+            p50:samples[Math.floor(ticks*.5)],p95:samples[Math.floor(ticks*.95)],mean:samples.reduce((a,b)=>a+b)/ticks}));
+        }
+        if (uncapped) {
+          const gpu=await p.evaluate(()=>window.profile());
+          if(errors.length) throw Error(String(errors));
+          console.log(JSON.stringify({engine,study:"gpu",active,...gpu}));
+        }
       }
     } finally { await browser.close(); }
   }

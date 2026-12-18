@@ -87,8 +87,10 @@ to the product from diagnostic code. Respect the repository's line budget.
   inputs and document reconciliation before skipping any work.
   [Mesh scaling](../../benchmarks/render/coax3d/scale.md) compared one
   million triangles in one mesh and 1,024 meshes. Direct and Bevy used
-  6.40 and 6.37 ms total CPU on tiles. Test grouped buffer writes and
-  draws independently before choosing a new renderer.
+  6.40 and 6.37 ms total CPU on tiles. [Grouping draws](../../benchmarks/render/coax3d/updates.md)
+  cut full-update CPU by 35% versus the individual direct draws. Grouping
+  writes alone had little effect on total CPU. Verify a mixed view with
+  scattered changes and picking before adopting the packed layout.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

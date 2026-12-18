@@ -6,10 +6,13 @@ const dir = process.env.MESH_DIR;
 const ms = Number(process.env.MS ?? 3000);
 const rounds = Number(process.env.RUNS ?? 3);
 const study = process.env.STUDY;
+const aa = process.env.AA;
+const width = Number(process.env.WIDTH ?? 1600), height = aa ? width*9/16 : 1000;
 const audit = study==="bevy" || study==="inside";
 const engines = (process.env.ENGINES ?? (study==="inside" ? "bevy-iron,bevy-packed,packed" : study==="bevy" ? "bevy-iron,bevy,packed,direct" : study ? "direct,webgl,writes,bevy,packed,webgpu" : "webgl,webgpu,direct,bevy")).split(",");
 const uncapped = study === "fast" || study === "bounded";
-for (const [k, workload] of ["small","dense","tiles"].entries()) {
+const workloads=aa ? [process.env.TRACES ? "traces" : "small"] : ["small","dense","tiles"];
+for (const [k, workload] of workloads.entries()) {
   if (study && workload !== "tiles") continue;
   if (process.env.ONLY && workload !== process.env.ONLY) continue;
   for (const engine of k%2 ? [...engines].reverse() : engines) {
@@ -20,7 +23,7 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
       const cdp = await browser.newBrowserCDPSession();
       const cpu = async () => (await cdp.send("SystemInfo.getProcessInfo")).processInfo;
       const device = (await cdp.send("SystemInfo.getInfo")).gpu.devices[0].deviceString;
-      const p = await browser.newPage({viewport:{width:1600,height:1000},deviceScaleFactor:1});
+      const p = await browser.newPage({viewport:{width,height},deviceScaleFactor:1});
       const errors = [];
       p.on("pageerror",e=>{errors.push(e);console.error(e)});
       p.on("console",m=>{if(m.type()==="error"){errors.push(m.text());console.error(m.text().slice(0,500))}});
@@ -31,10 +34,23 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
         if (["mesh_scale.js","mesh_scale_bg.wasm"].includes(f)) return r.fulfill({path:dir+"/"+f});
         return r.abort();
       });
-      if (uncapped) await p.addInitScript(gpuTimers,engine);
+      if (uncapped || aa || study==="rigid") await p.addInitScript(gpuTimers,engine);
       await p.goto("http://localhost/");
-      await p.evaluate(async ({engine,workload,study,audit})=>{
+      await p.evaluate(async ({engine,workload,study,audit,aa,width,height})=>{
         const canvas=document.querySelector("canvas");
+        const scale=aa==="ssaa"?1.5:1;
+        const samples=aa==="msaa"?4:1;
+        canvas.width=width*scale;canvas.height=height*scale;
+        canvas.style.cssText="display:block;width:"+width+"px;height:"+height+"px";
+        const counts=new Set();
+        if(aa && engine!=="webgl"){
+          const create=GPUDevice.prototype.createTexture;
+          GPUDevice.prototype.createTexture=function(d){
+            if((d.size.width??d.size[0])===width*scale) counts.add(d.sampleCount??1);
+            return create.call(this,d);
+          };
+        }
+        window.check=()=>({w:canvas.width,h:canvas.height,samples:Math.max(1,...counts)});
         let add, draw, configure, writes=0;
         if (!["webgl","webgpu"].includes(engine)) {
           const wasm=await import("/mesh_scale.js");
@@ -46,6 +62,7 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
             if (performance.now()-start>15000) throw Error("Plugins timeout");
             await new Promise(r=>setTimeout(r,10));
           }
+          if(aa)test.aa(samples,width/height);
           add=(v,i,rank)=>test.add(v,i,rank);
           configure=()=>test.configure(engine==="packed"?2:engine==="writes"?1:0);
           draw=(t,n)=>{writes=test.draw(t,n)};
@@ -53,12 +70,14 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           const gpu=engine==="webgpu";
           const T=await import(gpu?"/three.webgpu.js":"/three.module.js");
           if (T.REVISION!=="187") throw Error("Expected r187");
-          const r=gpu?new T.WebGPURenderer({canvas}):new T.WebGLRenderer({canvas});
+          const options={canvas,antialias:samples>1};
+          const r=gpu?new T.WebGPURenderer(options):new T.WebGLRenderer(options);
+          if(!gpu && aa) counts.add(r.getContext().getParameter(r.getContext().SAMPLES));
           if (gpu) {
             await r.init();
             if (!r.backend.isWebGPUBackend) throw Error("WebGPU unavailable");
           }
-          const scene=new T.Scene(), camera=new T.PerspectiveCamera(0.8*180/Math.PI,1.6,0.1,100);
+          const scene=new T.Scene(), camera=new T.PerspectiveCamera(0.8*180/Math.PI,width/height,0.1,100);
           camera.position.z=5;
           r.setClearColor(0x000000,1);
           const material=new T.MeshBasicMaterial({vertexColors:true});
@@ -81,6 +100,21 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
         for(let rank=0;rank<parts*parts;rank++){
           const tile=study ? (397*rank)%(parts*parts) : rank;
           const i=tile%parts,j=Math.floor(tile/parts);
+          if(workload==="traces"){
+            // Thin opaque ribbons. Blue is constant to quantify broken coverage.
+            const vertices=[], indices=[];
+            for(let line=0;line<64;line++) {
+              for(let step=0;step<=64;step++){
+                const y=step/32-1;
+                const x=(line-31.5)*.06+.016*Math.sin(7*y+line*.2);
+                const n=vertices.length/6;
+                for(const dx of [-.0005,.0005]) vertices.push(x+dx,y,0,.4,.8,1);
+                if(step) indices.push(n-2,n-1,n,n-1,n+1,n);
+              }
+            }
+            add(new Float32Array(vertices),new Uint32Array(indices),0);
+            break;
+          }
           const v=new Float32Array((w+1)*(h+1)*6), idx=new Uint32Array(w*h*6);
           let a=0,b=0;
           for(let y=0;y<=h;y++) for(let x=0;x<=w;x++){
@@ -125,16 +159,18 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           requestAnimationFrame(tick);
         }
         tick();
-      },{engine,workload,study,audit});
+      },{engine,workload,study,audit,aa,width,height});
       await p.waitForTimeout(1600);
       const sizes = study==="inside" ? [0,10,102,1024] : study==="bevy" ? [0,1024] : study==="sparse" ? [10,102,1024] : [workload==="tiles"?1024:1];
       for(const active of sizes){
         await p.evaluate(n=>window.change(n),active);
-        for (const angle of [0,0.48]) {
+        for (const angle of (aa?[0.48]:[0,0.48])) {
           await p.evaluate(t=>window.pin(t),angle);
           await p.waitForTimeout(400);
-          await p.screenshot({path:dir+"/"+engine+"-"+workload+(study?"-"+active:"")+"-"+angle+".png"});
+          await p.screenshot({path:dir+"/"+(aa?width+"-"+aa+"-":"")+engine+"-"+workload+(study?"-"+active:"")+"-"+angle+".png"});
         }
+        const surface=aa?await p.evaluate(()=>window.check()):undefined;
+        if(aa && (surface.w!==width*(aa==="ssaa"?1.5:1)||surface.h!==height*(aa==="ssaa"?1.5:1)||surface.samples!==(aa==="msaa"?4:1))) throw Error(JSON.stringify(surface));
         if (study==="bounded") {
           const windows=await p.evaluate(([n,t])=>window.complete(n,t),[rounds,ms]);
           if (errors.length) throw Error(String(errors));
@@ -155,13 +191,13 @@ for (const [k, workload] of ["small","dense","tiles"].entries()) {
           for(const x of after) costs[x.type]=(costs[x.type]??0)+(x.cpuTime-before.find(y=>y.id===x.id).cpuTime)*1000/ticks;
           samples.sort((a,b)=>a-b);
           const total=Object.values(costs).reduce((a,b)=>a+b);
-          console.log(JSON.stringify({engine,workload,study,active,calls,stages,systems,run,device,chrome:browser.version(),ticks,elapsed,total,costs,
+          console.log(JSON.stringify({engine,workload,study,aa,width,surface,active,calls,stages,systems,run,device,chrome:browser.version(),ticks,elapsed,total,costs,
             p50:samples[Math.floor(ticks*.5)],p95:samples[Math.floor(ticks*.95)],mean:samples.reduce((a,b)=>a+b)/ticks}));
         }
-        if (uncapped) {
+        if (uncapped || aa || study==="rigid") {
           const gpu=await p.evaluate(()=>window.profile());
           if(errors.length) throw Error(String(errors));
-          console.log(JSON.stringify({engine,study:"gpu",active,...gpu}));
+          console.log(JSON.stringify({engine,aa,width,workload,study:"gpu",active,...gpu}));
         }
       }
       if (audit) {

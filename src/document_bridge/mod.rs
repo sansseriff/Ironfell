@@ -626,14 +626,29 @@ pub(crate) fn sync_document(
     let _timeline = Timer::new(sync_stage("timeline early", "timeline late"));
     #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
     let before_timeline = store.0.session_version();
-    let timeline_result = iron_document::timeline_view::sync_themed(&mut store.0, &mut timeline, light);
+    // Probe-only upper bound for uninterrupted fixture playback. A real cache
+    // also needs invalidation from resolved lanes, errors and axis changes.
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let reuse = crate::vector::probe::TIMELINE.get()
+        && !reloaded && store.0.authored().version() == version_before
+        && store.0.pinned_state().is_none()
+        && timeline.as_ref().is_some_and(|(c, p)| !p.is_stale() && p.inside.is_none()
+            && p.light == light && p.focus == store.0.timeline_focus() && store.0.shows(*c));
+    #[cfg(not(all(feature = "coax-probe", target_arch = "wasm32")))]
+    let reuse = false;
+    let timeline_result = if reuse {
+        Ok(None)
+    } else {
+        iron_document::timeline_view::sync_themed(&mut store.0, &mut timeline, light)
+    };
     #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
     {
         drop(_timeline);
+        count("timeline reused", reuse as usize);
         count(sync_stage("timeline early visible", "timeline late visible"),
             timeline.as_ref().is_some_and(|(id, _)| store.0.shows(*id)) as usize);
         count(sync_stage("timeline early unchanged", "timeline late unchanged"),
-            matches!(&timeline_result, Ok(None)) as usize);
+            (!reuse && matches!(&timeline_result, Ok(None))) as usize);
         count(sync_stage("timeline early session changes", "timeline late session changes"),
             (before_timeline != store.0.session_version()) as usize);
     }

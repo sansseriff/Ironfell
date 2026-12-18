@@ -75,6 +75,10 @@ pub fn init(canvas: web_sys::OffscreenCanvas) {
 pub fn command(args: &[Value]) -> String {
     STATE.with_borrow_mut(|p| {
         if let Some(mode) = args.first().and_then(Value::as_str) {
+            if mode == "timeline" {
+                TIMELINE.set(args[1].as_bool().unwrap());
+                return "true".into();
+            }
             match (p.mode.as_str(), mode) {
                 ("", "hold") | ("hold", "still") => {}
                 ("" | "still", "live" | "msaa") => {
@@ -588,6 +592,7 @@ pub(crate) fn answer(node: String) {
 
 // Keep graph counters separate from the borrowed render probe during live ticks.
 thread_local! {
+    pub(crate) static TIMELINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static GRAPH: RefCell<std::collections::BTreeMap<&'static str, u64>> = RefCell::default();
     static AFTER_TOOLS: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
 }

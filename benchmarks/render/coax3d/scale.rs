@@ -4,6 +4,7 @@ mod forward;
 #[allow(dead_code)]
 #[path = "../../../src/perf.rs"]
 mod perf;
+mod phase;
 #[path = "../../../src/surface.rs"]
 mod surface;
 mod tiles;
@@ -47,7 +48,7 @@ pub struct Test(Engine, bool, bool);
 impl Test {
     pub async fn init(canvas: web_sys::HtmlCanvasElement, backend: &str, profile: bool) -> Test {
         console_error_panic_hook::set_once();
-        if matches!(backend, "bevy" | "bevy-iron" | "bevy-packed") {
+        if backend.starts_with("bevy") {
             let mut app = App::new();
             let wrapper = WindowWrapper::new(app_surface::CanvasWrapper::new(
                 app_surface::Canvas::new("screen", 1),
@@ -55,8 +56,8 @@ impl Test {
             let window = surface::spawn_external_window(
                 &mut app,
                 RawHandleWrapper::new(&wrapper).unwrap(),
-                1600,
-                1000,
+                canvas.width(),
+                canvas.height(),
                 default(),
             );
             app.insert_non_send(wrapper);
@@ -71,8 +72,8 @@ impl Test {
                     ..default()
                 });
             app.add_plugins(plugins);
-            if backend == "bevy-packed" {
-                tiles::install(&mut app);
+            if !matches!(backend, "bevy" | "bevy-iron") {
+                tiles::install(&mut app, backend);
             }
             surface::announce_window(&mut app, window);
             if profile {
@@ -121,6 +122,25 @@ impl Test {
             false,
             false,
         )
+    }
+    pub fn aa(&mut self, samples: u32, aspect: f32) {
+        let Engine::Bevy(app) = &mut self.0 else {
+            unreachable!()
+        };
+        let world = app.world_mut();
+        for (mut msaa, mut projection) in world
+            .query::<(&mut Msaa, &mut Projection)>()
+            .iter_mut(world)
+        {
+            *msaa = match samples {
+                1 => Msaa::Off,
+                4 => Msaa::Sample4,
+                _ => panic!("unsupported samples"),
+            };
+            if let Projection::Perspective(ref mut p) = *projection {
+                p.aspect_ratio = aspect;
+            }
+        }
     }
     pub fn ready(&mut self) -> bool {
         if let Engine::Bevy(app) = &mut self.0 {
@@ -224,7 +244,7 @@ impl Test {
     pub fn configure(&mut self, mode: u32) {
         if let Engine::Bevy(app) = &mut self.0 {
             if app.world().contains_resource::<tiles::Builder>() {
-                tiles::finish(app.world_mut());
+                tiles::finish(app);
             }
         }
         let Engine::Direct(g) = &mut self.0 else {

@@ -30,6 +30,8 @@ impl Material for Tiles {
 
 #[derive(Resource, Default)]
 pub struct Builder {
+    merged: bool,
+    phase: bool,
     positions: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
     slots: Vec<[f32; 2]>,
@@ -71,25 +73,53 @@ fn update(pose: Res<Pose>, mut batch: ResMut<Batch>, queue: Res<RenderQueue>) {
     queue.write_buffer(&batch.buffer, 0, bytemuck::cast_slice(changed));
 }
 
-pub fn install(app: &mut App) {
+pub fn install(app: &mut App, backend: &str) {
+    let merged = backend == "bevy-merged";
+    let phase = backend == "bevy-phase";
+    app.insert_resource(Builder {
+        phase,
+        merged,
+        ..default()
+    });
+    if merged {
+        return;
+    }
+    app.add_systems(Update, update);
+    if phase {
+        super::phase::install(app);
+        return;
+    }
+    let source = include_str!("tiles.wesl");
+    let shader = match backend {
+        "bevy-packed" => source.to_owned(),
+        "bevy-single" => source.replace("transforms[u32(slot.x)]", "transforms[0]"),
+        _ => panic!("unknown tile mode"),
+    };
     app.world_mut()
         .resource_mut::<Assets<Shader>>()
-        .insert(
-            SHADER.id(),
-            Shader::from_wesl(include_str!("tiles.wesl"), file!()),
-        )
+        .insert(SHADER.id(), Shader::from_wesl(shader, file!()))
         .unwrap();
-    app.add_plugins(MaterialPlugin::<Tiles>::default())
-        .init_resource::<Builder>()
-        .add_systems(Update, update);
+    app.add_plugins(MaterialPlugin::<Tiles>::default());
 }
-pub fn finish(world: &mut World) {
+pub fn finish(app: &mut App) {
+    let world = app.world_mut();
     let b = world.remove_resource::<Builder>().unwrap();
-    let mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, b.positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, b.colors)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, b.slots)
-        .with_inserted_indices(bevy::mesh::Indices::U32(b.indices));
+    let mesh = |positions: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, slots: Vec<[f32; 2]>, indices| {
+        Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, slots)
+            .with_inserted_indices(bevy::mesh::Indices::U32(indices))
+    };
+    if b.merged {
+        let n = b.positions.len();
+        let mesh = mesh(b.positions, b.colors, b.slots, b.indices)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; n]);
+        let h = world.resource_mut::<Assets<Mesh>>().add(mesh);
+        let mat = world.resource::<super::Shared>().0.clone();
+        world.spawn((Mesh3d(h), MeshMaterial3d(mat), super::Rank(0)));
+        return;
+    }
     let matrices = vec![Mat4::IDENTITY.to_cols_array(); b.count];
     let buffer = world
         .resource::<RenderDevice>()
@@ -102,6 +132,15 @@ pub fn finish(world: &mut World) {
     world
         .resource::<RenderQueue>()
         .write_buffer(&buffer, 0, bytemuck::cast_slice(&matrices));
+    if b.phase {
+        world.insert_resource(Batch {
+            buffer: buffer.clone(),
+            matrices,
+        });
+        super::phase::upload(app, b.positions, b.colors, b.slots, b.indices, buffer);
+        return;
+    }
+    let mesh = mesh(b.positions, b.colors, b.slots, b.indices);
     let material = world.resource_mut::<Assets<Tiles>>().add(Tiles {
         matrices: buffer.clone(),
     });

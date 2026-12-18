@@ -94,9 +94,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   [Bevy audit](../../benchmarks/render/coax3d/bevy.md) found most of the
   standalone loop in the render world. [Packed material and graph trace](../../benchmarks/render/coax3d/inside.md)
   reduced indexed draws to one but increased total CPU even without stage
-  timing. Keep the host and ordinary meshes. Next compare a rigid merged
-  mesh with the storage shader and test timeline invalidation on live coax.
-  CPU-only mesh preparation remains unverified.
+  timing. Keep the host and ordinary meshes. [Rigid, AA and live controls](../../benchmarks/render/coax3d/controls.md)
+  showed increased GPU process CPU even with standard merged geometry. Slot
+  indexing made little difference. A custom pass and timeline reuse both
+  remain experiments. Next test analytic strokes and AA on the actual embed
+  extent. CPU-only mesh preparation remains unverified.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.
 - [M5 vector comparison](../../benchmarks/render/vector.md) · Keep Vello

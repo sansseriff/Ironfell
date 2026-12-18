@@ -745,7 +745,10 @@ visible. Ask before spending. Start with existing harnesses under
   led to a [packed Bevy test and live trace](../../benchmarks/render/coax3d/inside.md).
   One draw increased Chrome CPU in all three full-motion comparisons. Keep the
   ordinary path. Both syncs touch nodes, but 1,084 timeline calls returned unchanged.
-  Next isolate GPU process cost and timeline plan invalidation. The 50% goal,
+  [Follow-up controls](../../benchmarks/render/coax3d/controls.md) found no clear
+  total CPU win from a dedicated pass or timeline reuse. At 5K, 4× MSAA restored
+  thin trace coverage but cost about 4.4 ms extra GPU time on the solid surface.
+  Next test analytic trace coverage and embed-local AA. The 50% goal,
   scattered edits, picking and scientific handoff remain open.
 - **E · invent an unsupported interaction (exit 4).** Freeze the engine. Build,
   for example, a moving 4D section with linked diagrams or a constrained sculpting

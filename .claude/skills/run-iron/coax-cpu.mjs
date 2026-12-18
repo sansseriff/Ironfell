@@ -79,6 +79,11 @@ try {
       break;
     }
     for (let i = 0; i < Number(process.env.RUNS ?? 3); ++i) {
+      const reuse = graph && process.env.TIMELINE_AB === "1" && i%4 >= 1 && i%4 <= 2;
+      if(graph && process.env.TIMELINE_AB === "1") {
+        await control("timeline",reuse);
+        await page.waitForTimeout(300);
+      }
       const before = probe ? await control() : null;
       await page.evaluate(() => window.__iron.timings(true));
       const start = performance.now();
@@ -103,7 +108,7 @@ try {
       if (initial.length !== end.length) throw Error("Process exited during sample");
       const cpuPerRender = Object.values(ms).reduce((a,b) => a+b,0)/frames;
       const delta = key => Object.fromEntries(Object.entries(after[key]).map(([k,v])=>[k,v-(before[key][k]??0)]));
-      runs.push({...(graph && {graph:delta("graph"),answers:delta("answers")}),...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
+      runs.push({...(graph && {reuse,graph:delta("graph"),answers:delta("answers")}),...(probe && {mode,submitted,bytes:after.bytes-before.bytes,scene:after.scene,size:after.size}),elapsed, frames, cpuPerRender, ms, phases, schedules, commands, drawn, raster});
       console.error({frames, cpuPerRender, ms, frame: phases.frame, changed: phases.changed_frame});
     }
     if (process.env.SHOTS && (mode === "hosted" || mode === "bare")) {

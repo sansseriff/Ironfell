@@ -26,6 +26,11 @@ try{
     if(!r.ok)throw Error(JSON.stringify(r.errors));
   };
   const state=MODE==="stock"?async()=>null:(...args)=>page.evaluate(a=>window.__iron.rawDocumentCall("coax_probe",["retained",...a]),args);
+  if(process.env.PLOT_TIMESTAMPS)await page.route("**/webgpu/ironfell.js*",async route=>{
+    const response=await route.fetch();
+    const prefix=readFileSync("benchmarks/render/frame/passes.js","utf8");
+    await route.fulfill({response,body:prefix+"\n"+await response.text()});
+  });
   await page.goto(BASE+"?demo&showcase=0&gfx=webgpu");
   await page.waitForFunction(()=>window.__iron&&window.__documentOpened&&!document.querySelector(".loading"),null,{timeout:60000});
   await page.evaluate(async data=>{await window.__iron.load(data);window.__dock.getPanel("viewer").api.setActive()},fixture);
@@ -64,12 +69,24 @@ try{
   const set=(i,t)=>`<set id="${ids[i]}" transform2d.x="${x(i,t)}"/>`;
   const fixed=t=>`${t} + 0 * ${signal}`;
   const result={browser:browser.version(),fixture:hash(fixture),wasm:hash(readFileSync("src-ui/wasm/webgpu/ironfell_bg.wasm")),count,runs:[],checks:[]};
+  let timer;
+  if(process.env.PLOT_TIMESTAMPS){
+    for(const w of page.workers())if(await w.evaluate(()=>!!globalThis.startPasses))timer=w;
+    if(!timer)throw Error("Missing GPU timer");
+    await timer.evaluate(()=>globalThis.startPasses());
+  }
   for(const scene of (process.env.SCENES||"all,cursor").split(",").filter(v=>v!=="skip")){
     snap=scene==="pixel";
     await edit(ids.map((_,i)=>set(i,scene!=="cursor"||i===3?signal:fixed(0.15))).join(""));
     await wait(600);
     for(const label of process.env.ORDER.split(",")){
       await state(label);await wait(800);
+      if(timer){
+        await timer.evaluate(()=>{globalThis.passSamples=[]});
+        await wait(Number(process.env.MS||2000));
+        result.runs.push({scene,label,passes:await timer.evaluate(()=>globalThis.passSamples)});
+        continue;
+      }
       const start=await state();await timing();
       const before=await cpu();
       await wait(Number(process.env.MS||2000));
@@ -129,6 +146,20 @@ try{
       await wait(350);
     }
     console.error(JSON.stringify(result.checks));
+  }
+  if(process.env.PLOT_CLIP){
+    // Cross both horizontal viewport boundaries. Keep the other traces fixed.
+    await edit('<set id="#P" value="false"/>'+ids.map((_,i)=>set(i,fixed(0.73))).join("")+
+      `<set id="${ids[1]}" path.d="M-150 44 L85 85 L105 35 L125 85 L780 88 L1000 43"/>`);
+    for(const mode of ["base","gpu"]){
+      await state(mode);
+      await edit(set(3,fixed(0.15)));
+      await wait(350);
+      await edit(set(3,fixed(0.73)));
+      await wait(800);
+      result.checks.push({mode,builds:(await state()).builds});
+      await shot(mode);
+    }
   }
   if(errors.length)throw Error(errors.join("\n"));
   writeFileSync(OUT+"/"+MODE+".json",JSON.stringify(result));

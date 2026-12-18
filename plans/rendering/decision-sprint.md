@@ -130,8 +130,12 @@ to the product from diagnostic code. Respect the repository's line budget.
   [Scientific plot](../../benchmarks/render/plot/README.md) tested
   interleaved traces with a separate editor overlay. Retaining whole-pixel
   translations at 16,384 samples per trace saved 33% Chrome CPU. No
-  general win for fractional motion or cursor-only updates. Next test
-  retained sample buffers with smooth transforms and incremental updates.
+  general win for fractional motion or cursor-only updates.
+  [WebGPU traces](../../benchmarks/render/gpu_plot/README.md) inside
+  Bevy saved 34% Chrome CPU on dense fractional motion and 33% with
+  incremental updates. GPU span grew 0.39 ms and edges differed from
+  Vello. Next test a typed series output with stable data, changed
+  ranges and separate placement. Check joins and high-DPR cost.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

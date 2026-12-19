@@ -1,0 +1,86 @@
+{
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "adapter": "AdapterInfo { name: \"Apple M5\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+  "skia": "144.1",
+  "thorvg": "1.1.4",
+  "seed": 427,
+  "scene_sha256": "e1e7ddc39f9e88e23a88abfc4cb112692f2c58577e4c0a07419e85866f1727aa",
+  "launches": 5,
+  "samples": 120,
+  "failures": [
+    [
+      "dense",
+      1,
+      "thorvg",
+      [
+        "reference disagreement"
+      ]
+    ],
+    [
+      "dense",
+      2,
+      "thorvg",
+      [
+        "reference disagreement"
+      ]
+    ]
+  ],
+  "worst": {
+    "basic": {"iron": {"mae": 0.0, "max": 0, "edge_mae": 0.0, "bad_interior": 0, "large_error": 0, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.0, "max": 0, "edge_mae": 0.0, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 0.0, "max": 0, "edge_mae": 0.0, "bad_interior": 0, "large_error": 0}, "skia": {"mae": 0.0, "max": 0, "edge_mae": 0.0, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.02116, "max": 1, "edge_mae": 0.04098, "bad_interior": 0, "large_error": 0}},
+    "stroke": {"iron": {"mae": 0.28025, "max": 151, "edge_mae": 4.6497, "bad_interior": 0, "large_error": 124, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.29549, "max": 69, "edge_mae": 4.90257, "bad_interior": 0, "large_error": 8}, "gpu": {"mae": 0.346, "max": 122, "edge_mae": 5.74055, "bad_interior": 0, "large_error": 203}, "skia": {"mae": 0.30847, "max": 105, "edge_mae": 5.11795, "bad_interior": 0, "large_error": 287}, "thorvg": {"mae": 0.09207, "max": 46, "edge_mae": 1.52757, "bad_interior": 0, "large_error": 0}},
+    "crossings": {"iron": {"mae": 0.48383, "max": 110, "edge_mae": 3.9624, "bad_interior": 0, "large_error": 137, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.02869, "max": 182, "edge_mae": 0.23499, "bad_interior": 0, "large_error": 33}, "gpu": {"mae": 0.02869, "max": 182, "edge_mae": 0.23499, "bad_interior": 0, "large_error": 33}, "skia": {"mae": 0.05277, "max": 64, "edge_mae": 0.43219, "bad_interior": 0, "large_error": 2}, "thorvg": {"mae": 0.05174, "max": 182, "edge_mae": 0.42373, "bad_interior": 0, "large_error": 36}},
+    "clip": {"iron": {"mae": 0.03821, "max": 42, "edge_mae": 1.80304, "bad_interior": 0, "large_error": 0, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.05163, "max": 48, "edge_mae": 2.43587, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 0.05297, "max": 36, "edge_mae": 2.50476, "bad_interior": 0, "large_error": 0}, "skia": {"mae": 0.0373, "max": 39, "edge_mae": 1.76705, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.00924, "max": 11, "edge_mae": 0.43587, "bad_interior": 0, "large_error": 0}},
+    "static": {"iron": {"mae": 0.92115, "max": 53, "edge_mae": 3.48064, "bad_interior": 0, "large_error": 0, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.86781, "max": 57, "edge_mae": 3.27911, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 1.13522, "max": 58, "edge_mae": 4.28953, "bad_interior": 0, "large_error": 0}, "skia": {"mae": 0.61909, "max": 55, "edge_mae": 2.3393, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.2524, "max": 22, "edge_mae": 0.9194, "bad_interior": 0, "large_error": 0}},
+    "pan": {"iron": {"mae": 1.08721, "max": 69, "edge_mae": 3.93395, "bad_interior": 0, "large_error": 384, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.86956, "max": 57, "edge_mae": 3.28922, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 1.14713, "max": 59, "edge_mae": 4.30276, "bad_interior": 0, "large_error": 0}, "skia": {"mae": 0.61909, "max": 55, "edge_mae": 2.34652, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.26044, "max": 24, "edge_mae": 0.92223, "bad_interior": 0, "large_error": 0}},
+    "zoom": {"iron": {"mae": 0.99357, "max": 82, "edge_mae": 3.70951, "bad_interior": 0, "large_error": 146, "fresh_mae": 0.18695, "fresh_max": 60}, "classic": {"mae": 1.01489, "max": 78, "edge_mae": 4.2776, "bad_interior": 0, "large_error": 246}, "gpu": {"mae": 1.13522, "max": 74, "edge_mae": 4.69967, "bad_interior": 0, "large_error": 36}, "skia": {"mae": 0.6207, "max": 61, "edge_mae": 2.38332, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.32581, "max": 41, "edge_mae": 1.23243, "bad_interior": 0, "large_error": 0}},
+    "edit": {"iron": {"mae": 0.92223, "max": 76, "edge_mae": 3.48547, "bad_interior": 0, "large_error": 2, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.87066, "max": 62, "edge_mae": 3.29094, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 1.13634, "max": 64, "edge_mae": 4.2949, "bad_interior": 0, "large_error": 1}, "skia": {"mae": 0.6195, "max": 60, "edge_mae": 2.34144, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.25263, "max": 24, "edge_mae": 0.92051, "bad_interior": 0, "large_error": 0}},
+    "animate": {"iron": {"mae": 1.0958, "max": 79, "edge_mae": 4.11026, "bad_interior": 0, "large_error": 192, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 1.05751, "max": 58, "edge_mae": 4.02561, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 1.38896, "max": 71, "edge_mae": 5.28734, "bad_interior": 0, "large_error": 384}, "skia": {"mae": 0.74177, "max": 61, "edge_mae": 2.82371, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.43628, "max": 34, "edge_mae": 1.62581, "bad_interior": 0, "large_error": 0}},
+    "dense": {"iron": {"mae": 0.58008, "max": 28, "edge_mae": 1.125, "bad_interior": 0, "large_error": 0, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.05469, "max": 1, "edge_mae": 0.10606, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 0.04688, "max": 1, "edge_mae": 0.09259, "bad_interior": 0, "large_error": 0}, "skia": {"mae": 0.02734, "max": 1, "edge_mae": 0.05303, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 8.76562, "max": 140, "edge_mae": 17.0, "bad_interior": 0, "large_error": 18432}},
+    "rebuild": {"iron": {"mae": 1.00782, "max": 76, "edge_mae": 3.86521, "bad_interior": 0, "large_error": 192, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.89184, "max": 57, "edge_mae": 3.4204, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 1.19716, "max": 61, "edge_mae": 4.66118, "bad_interior": 0, "large_error": 0}, "skia": {"mae": 0.61909, "max": 55, "edge_mae": 2.3393, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.2524, "max": 25, "edge_mae": 0.9194, "bad_interior": 0, "large_error": 0}},
+    "lifetime": {"iron": {"mae": 0.92223, "max": 73, "edge_mae": 3.48502, "bad_interior": 0, "large_error": 1, "fresh_mae": 0.0, "fresh_max": 0}, "classic": {"mae": 0.86843, "max": 61, "edge_mae": 3.28172, "bad_interior": 0, "large_error": 0}, "gpu": {"mae": 1.1353, "max": 61, "edge_mae": 4.29018, "bad_interior": 0, "large_error": 0}, "skia": {"mae": 0.61918, "max": 60, "edge_mae": 2.33981, "bad_interior": 0, "large_error": 0}, "thorvg": {"mae": 0.25248, "max": 24, "edge_mae": 0.91978, "bad_interior": 0, "large_error": 0}}
+  },
+  "timing": {
+    "iron": {
+      "animate": {"submit_ms": {"p50": 0.0849, "p95": 0.10275, "p99": 0.1163}, "drained_ms": {"p50": 0.32625, "p95": 0.90393, "p99": 2.54221}, "setup_ms": 1.57375, "first_ms": 5.44338},
+      "basic": {"submit_ms": {"p50": 0.01467, "p95": 0.02177, "p99": 0.04754}, "drained_ms": {"p50": 0.26058, "p95": 0.72669, "p99": 1.6096}, "setup_ms": 1.12888, "first_ms": 0.74442},
+      "clip": {"submit_ms": {"p50": 0.02438, "p95": 0.03345, "p99": 0.0453}, "drained_ms": {"p50": 0.31423, "p95": 0.40321, "p99": 2.18178}, "setup_ms": 1.17142, "first_ms": 0.70375},
+      "crossings": {"submit_ms": {"p50": 0.01765, "p95": 0.02452, "p99": 0.05116}, "drained_ms": {"p50": 0.26071, "p95": 0.3265, "p99": 1.67237}, "setup_ms": 1.00408, "first_ms": 0.61367},
+      "dense": {"submit_ms": {"p50": 0.54467, "p95": 0.59205, "p99": 0.65116}, "drained_ms": {"p50": 1.06152, "p95": 2.19925, "p99": 3.17884}, "setup_ms": 0.99596, "first_ms": 19.872},
+      "edit": {"submit_ms": {"p50": 0.09587, "p95": 0.11605, "p99": 0.13122}, "drained_ms": {"p50": 0.35456, "p95": 0.53802, "p99": 1.72601}, "setup_ms": 1.17683, "first_ms": 2.7765},
+      "lifetime": {"submit_ms": {"p50": 0.10925, "p95": 1.68921, "p99": 1.78037}, "drained_ms": {"p50": 0.38221, "p95": 2.5471, "p99": 3.6666}, "setup_ms": 1.0575, "first_ms": 2.70604},
+      "pan": {"submit_ms": {"p50": 0.08544, "p95": 0.09989, "p99": 0.11194}, "drained_ms": {"p50": 0.32744, "p95": 0.42207, "p99": 1.86955}, "setup_ms": 1.10287, "first_ms": 2.62433},
+      "rebuild": {"submit_ms": {"p50": 1.86854, "p95": 1.96841, "p99": 2.06549}, "drained_ms": {"p50": 2.6321, "p95": 4.60678, "p99": 5.73912}, "setup_ms": 1.00121, "first_ms": 2.68542},
+      "static": {"submit_ms": {"p50": 0.07187, "p95": 0.09547, "p99": 0.10425}, "drained_ms": {"p50": 0.3154, "p95": 0.62283, "p99": 1.93498}, "setup_ms": 1.1245, "first_ms": 2.62704},
+      "stroke": {"submit_ms": {"p50": 0.01383, "p95": 0.01925, "p99": 0.04652}, "drained_ms": {"p50": 0.26067, "p95": 0.31669, "p99": 1.00982}, "setup_ms": 1.09763, "first_ms": 0.79338},
+      "zoom": {"submit_ms": {"p50": 0.08629, "p95": 0.10334, "p99": 0.11247}, "drained_ms": {"p50": 0.33204, "p95": 0.69663, "p99": 2.23126}, "setup_ms": 0.99071, "first_ms": 2.65321}
+    },
+    "classic": {
+      "animate": {"submit_ms": {"p50": 0.11715, "p95": 0.13407, "p99": 0.15133}, "drained_ms": {"p50": 0.74217, "p95": 0.81469, "p99": 2.75594}, "setup_ms": 9.30442, "first_ms": 8.00867},
+      "basic": {"submit_ms": {"p50": 0.1201, "p95": 0.14072, "p99": 0.16021}, "drained_ms": {"p50": 0.74854, "p95": 0.90202, "p99": 2.7775}, "setup_ms": 8.92817, "first_ms": 5.58563},
+      "clip": {"submit_ms": {"p50": 0.11829, "p95": 0.1381, "p99": 0.17189}, "drained_ms": {"p50": 0.74115, "p95": 0.86164, "p99": 2.88395}, "setup_ms": 8.90667, "first_ms": 5.323},
+      "crossings": {"submit_ms": {"p50": 0.11348, "p95": 0.12909, "p99": 0.14546}, "drained_ms": {"p50": 0.71206, "p95": 0.87076, "p99": 2.89972}, "setup_ms": 8.82687, "first_ms": 5.72008},
+      "dense": {"submit_ms": {"p50": 0.16362, "p95": 0.18269, "p99": 0.19645}, "drained_ms": {"p50": 0.78056, "p95": 0.8562, "p99": 2.94793}, "setup_ms": 8.97562, "first_ms": 6.02342},
+      "edit": {"submit_ms": {"p50": 0.12144, "p95": 0.13748, "p99": 0.15201}, "drained_ms": {"p50": 0.72833, "p95": 0.80256, "p99": 2.89163}, "setup_ms": 8.77133, "first_ms": 5.54379},
+      "lifetime": {"submit_ms": {"p50": 0.11938, "p95": 0.13537, "p99": 0.16073}, "drained_ms": {"p50": 0.72158, "p95": 0.79155, "p99": 2.7884}, "setup_ms": 8.76071, "first_ms": 5.17371},
+      "pan": {"submit_ms": {"p50": 0.12094, "p95": 0.14168, "p99": 0.15995}, "drained_ms": {"p50": 0.7326, "p95": 0.87443, "p99": 2.73742}, "setup_ms": 8.81146, "first_ms": 5.39617},
+      "rebuild": {"submit_ms": {"p50": 0.12233, "p95": 0.13642, "p99": 0.15405}, "drained_ms": {"p50": 0.73048, "p95": 0.84429, "p99": 2.83534}, "setup_ms": 8.65504, "first_ms": 5.43279},
+      "static": {"submit_ms": {"p50": 0.11969, "p95": 0.13838, "p99": 0.16073}, "drained_ms": {"p50": 0.72533, "p95": 0.85092, "p99": 2.8352}, "setup_ms": 8.67304, "first_ms": 5.8765},
+      "stroke": {"submit_ms": {"p50": 0.11321, "p95": 0.13136, "p99": 0.14557}, "drained_ms": {"p50": 0.71165, "p95": 0.85696, "p99": 2.66173}, "setup_ms": 8.87187, "first_ms": 5.45196},
+      "zoom": {"submit_ms": {"p50": 0.12169, "p95": 0.13567, "p99": 0.15561}, "drained_ms": {"p50": 0.72929, "p95": 0.80035, "p99": 2.68298}, "setup_ms": 8.82392, "first_ms": 5.50667}
+    },
+    "gpu": {
+      "animate": {"submit_ms": {"p50": 0.15694, "p95": 0.17648, "p99": 0.18964}, "drained_ms": {"p50": 0.40244, "p95": 0.69367, "p99": 2.54041}, "setup_ms": 5.16138, "first_ms": 3.85613},
+      "basic": {"submit_ms": {"p50": 0.0359, "p95": 0.04632, "p99": 0.05743}, "drained_ms": {"p50": 0.3245, "p95": 0.58763, "p99": 1.03817}, "setup_ms": 4.85992, "first_ms": 0.74438},
+      "clip": {"submit_ms": {"p50": 0.04087, "p95": 0.05083, "p99": 0.06651}, "drained_ms": {"p50": 0.32737, "p95": 0.43734, "p99": 2.31408}, "setup_ms": 4.85058, "first_ms": 0.67063},
+      "crossings": {"submit_ms": {"p50": 0.03631, "p95": 0.0506, "p99": 0.06478}, "drained_ms": {"p50": 0.32644, "p95": 0.68279, "p99": 2.32398}, "setup_ms": 4.69046, "first_ms": 0.8265},
+      "dense": {"submit_ms": {"p50": 0.19183, "p95": 0.21852, "p99": 0.23644}, "drained_ms": {"p50": 0.45083, "p95": 0.63085, "p99": 2.67194}, "setup_ms": 4.82696, "first_ms": 0.94021},
+      "edit": {"submit_ms": {"p50": 0.15369, "p95": 0.1789, "p99": 0.18521}, "drained_ms": {"p50": 0.39621, "p95": 0.67812, "p99": 2.49494}, "setup_ms": 4.58192, "first_ms": 0.93429},
+      "lifetime": {"submit_ms": {"p50": 0.05385, "p95": 0.16401, "p99": 0.17743}, "drained_ms": {"p50": 0.3399, "p95": 0.48386, "p99": 1.83749}, "setup_ms": 4.76696, "first_ms": 0.60271},
+      "pan": {"submit_ms": {"p50": 0.15352, "p95": 0.17475, "p99": 0.18692}, "drained_ms": {"p50": 0.39371, "p95": 0.60208, "p99": 2.23359}, "setup_ms": 4.65392, "first_ms": 0.87346},
+      "rebuild": {"submit_ms": {"p50": 0.15583, "p95": 0.17615, "p99": 0.1901}, "drained_ms": {"p50": 0.39885, "p95": 0.67118, "p99": 2.26513}, "setup_ms": 4.568, "first_ms": 0.8865},
+      "static": {"submit_ms": {"p50": 0.0495, "p95": 0.06301, "p99": 0.08069}, "drained_ms": {"p50": 0.32273, "p95": 0.40755, "p99": 1.46976}, "setup_ms": 4.65229, "first_ms": 0.87083},
+      "stroke": {"submit_ms": {"p50": 0.03442, "p95": 0.04271, "p99": 0.05542}, "drained_ms": {"p50": 0.32646, "p95": 0.6735, "p99": 1.9905}, "setup_ms": 4.60633, "first_ms": 0.73354},
+      "zoom": {"submit_ms": {"p50": 0.15767, "p95": 0.17533, "p99": 0.19038}, "drained_ms": {"p50": 0.39692, "p95": 0.58574, "p99": 2.28629}, "setup_ms": 4.52604, "first_ms": 0.84258}
+    }
+  }
+}

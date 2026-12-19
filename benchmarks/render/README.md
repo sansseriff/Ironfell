@@ -1,5 +1,9 @@
 # Native retained rendering experiment
 
+For the current production meshes and five-engine comparison, run the
+[renderer qualification suite](qualification/README.md). The experiment
+below uses a specialized star fan.
+
 Run from the Iron checkout with a native GPU. Cargo defaults to wasm in this
 repository, so select the host explicitly. No Bevy, window or Iron engine runs.
 

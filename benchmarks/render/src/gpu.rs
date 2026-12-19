@@ -11,6 +11,9 @@ const FEATURES: Features =
     Features::TIMESTAMP_QUERY.union(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
 impl Gpu {
     pub async fn new() -> Self {
+        Self::with_usage(TextureUsages::empty()).await
+    }
+    pub async fn with_usage(extra: TextureUsages) -> Self {
         let adapter = Instance::default()
             .request_adapter(&Default::default())
             .await
@@ -26,7 +29,7 @@ impl Gpu {
             })
             .await
             .unwrap();
-        let view = texture(&device, 1).create_view(&Default::default());
+        let view = texture(&device, 1, extra).create_view(&Default::default());
         Self {
             device,
             queue,
@@ -35,7 +38,7 @@ impl Gpu {
         }
     }
     pub fn texture(&self, samples: u32) -> Texture {
-        texture(&self.device, samples)
+        texture(&self.device, samples, TextureUsages::empty())
     }
     pub fn wait(&self, index: Option<SubmissionIndex>) {
         self.device
@@ -109,7 +112,7 @@ impl Gpu {
             .collect()
     }
 }
-fn texture(d: &Device, samples: u32) -> Texture {
+fn texture(d: &Device, samples: u32, extra: TextureUsages) -> Texture {
     d.create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d {
@@ -123,7 +126,7 @@ fn texture(d: &Device, samples: u32) -> Texture {
         format: FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT
             | if samples == 1 {
-                TextureUsages::COPY_SRC
+                TextureUsages::COPY_SRC | extra
             } else {
                 TextureUsages::empty()
             },

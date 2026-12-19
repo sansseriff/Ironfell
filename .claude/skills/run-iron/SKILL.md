@@ -42,6 +42,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |
 | ⏱ `demo-shots.ts` with all 27 tabs at both densities in both themes | ~3–4 min per browser backend. Set `SHOT_ROOT` for a separate tree. Compare two trees with `python3 compare-demos.py reference candidate` and Pillow. |
 | ⏱ `coax-cpu.mjs` with three builds at two densities | ~3 min total, three 5 s windows per launch, one launch per build and density. |
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |

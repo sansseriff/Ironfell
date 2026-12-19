@@ -6,6 +6,8 @@ mod composite_material;
 mod display_list;
 mod retained;
 mod mesh;
+#[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
+pub mod qualification;
 mod series;
 #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
 pub(crate) use retained::probe;

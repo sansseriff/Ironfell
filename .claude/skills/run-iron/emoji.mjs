@@ -69,17 +69,23 @@ try {
   );
   await page.waitForTimeout(1200);
   if (pair) assert.equal(loaded.size, 2);
-  await page.evaluate(() => window.__iron.raster(false));
+  const atlas = process.env.ATLAS === "1";
+  await page.evaluate((enabled) => window.__iron.raster(enabled), atlas);
   const rows = [
     ["😀", "🚀", "🎉", "🔥", "🦋", "🌍"],
     ["🥰", "👋🏽", "👩🏾‍🚀", "🏳️‍🌈", "🇧🇷", "🇯🇵"],
   ];
+  // Blend groups intentionally stay live. Exercise tile eligibility in
+  // a separate gesture scene, after the ordinary flag regression check.
+  if (process.env.GESTURE) rows[1].splice(4,2,"🦊","🌻");
   let xml =
     '<edit><composition id="$sheet" name="emoji" notation="free" dims="2d"/><rect in="$sheet" x="0" y="0" w="960" h="600" fill.color="#ffffff"/>';
   for (const [j, row] of rows.entries())
     for (const [i, s] of row.entries())
       xml +=
-        '<text in="$sheet" x="' +
+        '<text in="$sheet" ' +
+        (i === 0 && j === 0 ? 'id="$face" ' : "") +
+        'x="' +
         (12 + 157 * i) +
         '" y="' +
         (20 + 180 * j) +
@@ -93,6 +99,11 @@ try {
       '" y="396">' +
       svg.slice(svg.indexOf("<svg")) +
       "</import-svg>";
+  }
+  if (process.env.GESTURE) {
+    // Include a dense strip that crosses multiple potential tile boundaries.
+    for (const y of [340, 355, 370])
+      xml += `<text in="$sheet" x="10" y="${y}" content="${"🎉🦋".repeat(30)}" font.size="12"/>`;
   }
   const result = await page.evaluate(
     (x) => window.__iron.edit(x),
@@ -168,12 +179,76 @@ try {
     [255, 255, 255],
     [187, 0, 44],
   ];
-  samples.forEach((rgb, i) =>
+  if (!process.env.GESTURE) samples.forEach((rgb, i) =>
     assert.ok(
       rgb.every((v, c) => Math.abs(v - reference[i][c]) <= 5),
       "flag composite sample " + i + " was " + rgb,
     ),
   );
+  // The same input sequence runs in separate live and atlas launches.
+  // Capture during the drag, including the return, before releasing the mouse.
+  if (process.env.GESTURE) {
+    const prefix = process.env.GESTURE;
+    const stats = {};
+    const capture = async (label) => {
+      await page.waitForTimeout(160);
+      const area = await panel.boundingBox();
+      const { raster } = await page.evaluate(() =>
+        window.__iron.timings(false),
+      );
+      stats[label] = {
+        baked: raster.baked,
+        tiles: raster.tiles,
+        displayed: Object.values(raster.views ?? {}).reduce(
+          (n, v) => n + (v.squares?.tile ?? 0),
+          0,
+        ),
+      };
+      await page.screenshot({
+        clip: { x: area.x, y: area.y, width: 960, height: 548 },
+        path: prefix + label + ".png",
+      });
+    };
+    const camera = () =>
+      page.evaluate(() =>
+        window.__iron.rawDocumentCall("view_camera", ["emoji"]),
+      );
+    const start = await camera();
+    assert.ok(start.ok);
+    await page.mouse.move(box.x + 500, box.y + 365);
+    await page.waitForTimeout(120);
+    await page.mouse.down({ button: "middle" });
+    await page.waitForTimeout(120);
+    for (const dx of [4, 16, 32, 48, 24, 0]) {
+      await page.mouse.move(box.x + 500 + dx, box.y + 365 + dx / 2);
+      await capture("pan-" + dx);
+      const current = await camera();
+      assert.ok(
+        Math.abs((start.x - current.x) * start.zoom - dx) < 0.01 &&
+          Math.abs((start.y - current.y) * start.zoom - dx / 2) < 0.01,
+        JSON.stringify({ start, current, dx }),
+      );
+    }
+    await page.mouse.up({ button: "middle" });
+    await page.mouse.move(box.x + 965, box.y + 560);
+    await capture("return");
+    const edit = await page.evaluate(
+      (id) =>
+        window.__iron.edit(
+          '<edit><set id="' + id + '" transform2d.x="31.5"/></edit>',
+        ),
+      result.aliases.$face,
+    );
+    assert.ok(edit.ok, JSON.stringify(edit.errors));
+    await capture("fractional");
+    await page.evaluate(() => window.__iron.undo());
+    await capture("undo");
+    await page.setViewportSize({ width: 1760, height: 1060 });
+    await capture("resize");
+    await page.setViewportSize({ width: 1680, height: 1000 });
+    await capture("restore");
+    await Bun.write(prefix + "stats.json", JSON.stringify(stats));
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

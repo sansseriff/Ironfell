@@ -65,6 +65,8 @@ pub use bevy_app::*; // re-export init_app symbols
 
 // The 2D vector rendering seam: display lists in, backend-rendered pixels out.
 mod vector;
+#[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
+pub use vector::qualification;
 
 // The authored store's runtime projection: reconciler, provenance, writeback.
 pub mod document_bridge;

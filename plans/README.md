@@ -18,7 +18,8 @@ the product handoff, numbered Bitter Lesson plans and integration recovery queue
      [`specs/engine.md`](specs/engine.md), the grounded discrete-variation & inspectability
      plan in [`specs/patches.md`](specs/patches.md), and the post-mortem of the reverted
      universal patch algebra in [`notes/postmortem-universal-patch-algebra.md`](notes/postmortem-universal-patch-algebra.md).
-   - **Rendering performance** (stage H) uses [the rendering handoff](handoff-render.md) §4.
+   - **Rendering performance** (stage H) uses [the rendering handoff](handoff-render.md) §4. See the
+  [Trial D investigation report](rendering/investigation-report.md) for renderer choices, measurements and open questions.
    - [Recovery verification](integration-recovery.md) and the [audit](notes/integration-audit.md)
      are historical evidence.
 3. **[`.claude/skills/run-iron/SKILL.md`](../.claude/skills/run-iron/SKILL.md)**: build,

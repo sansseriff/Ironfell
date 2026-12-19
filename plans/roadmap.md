@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · investigation report](rendering/investigation-report.md) | 2026-12-18 · Reconciled browser CPU, vector, Bevy, AA, graph, scientific plot and pan results. Next verify the full branch on the original fixture and obtain the missing matched Rive result. |
 | [Trial D · retained plot lines](rendering/retained-series.md) | 2026-12-18 · Linear solid std:plot_line shares resident edges, supports partial uploads and tile bakes. Two warm coax pans needed zero series work. Frame medians still 3.42–3.72 ms. Next isolate camera-only composition. |
 | [Trial D · on-demand series](../benchmarks/render/demand/README.md) | 2026-12-18 · 100 edits took 0.56 ms to prepare versus 1.31 ms eager. Next integrate the [series contract](rendering/retained-series.md) into std:plot_line. |
 | [Trial D · per-view resolution](../benchmarks/render/view_lod/README.md) | 2026-12-18 · Selecting 1× removed 70% of pulse segments. All 600 picks passed. Next test a lazy overview to avoid repairing unused levels. |

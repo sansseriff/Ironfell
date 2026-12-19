@@ -344,7 +344,7 @@ limits, restart and signed builds. Keep agent credentials out of kernels.
 
 #### Remaining rendering work
 
-[Trial D rendering decisions](../rendering/decision-sprint.md) tracks the bounded GPU, host and vector comparisons.
+The [Trial D investigation report](../rendering/investigation-report.md) consolidates the [rendering comparisons](../rendering/decision-sprint.md). The initial integrated change reduced playing coax WebGPU CPU by 11.4–17.6%. The 50% target and general renderer choice remain open. Next compare the integrated branch with the original playing fixture and complete the missing Rive comparison.
 
 
 Nested transforms/groups and reusable 3D components → shared geometry,

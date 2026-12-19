@@ -1,5 +1,7 @@
 # Rendering decisions for trial D
 
+[Investigation report through 18 December](investigation-report.md) reconciles the results below with the integrated plot line, warm pan measurements and unanswered renderer choices. The 50% live CPU goal remains unverified.
+
 **Status:** In progress, 17 December 2026. Five working days maximum for the
 initial decisions. [Mission](../bitter-lesson/mission.md) M2–5. Keep Bevy PBR
 and Vello GPU in production. Use the existing wgpu device, Iron transforms,

@@ -147,6 +147,10 @@ try{
       }
     }
   }
+  if(process.env.DEMAND_CHECK){
+    const {compare}=await import("../../../benchmarks/render/demand/poses.mjs");
+    await compare({state,output,edit,ids,set,fixed,wait,shot,result});
+  }
   if(process.env.VIEW_CHECK){
     const {compare}=await import("../../../benchmarks/render/view_lod/poses.mjs");
     await compare({state,output,edit,ids,set,fixed,wait,shot,result});

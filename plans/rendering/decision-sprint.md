@@ -159,7 +159,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   [Per-view levels](../../benchmarks/render/view_lod/README.md)
   cut submitted segments by 18% for smooth traces and 70% for pulses at
   1×. All 600 picks passed. Repairing all five levels cost 1.40 ms versus
-  0.37 ms for 100 edits. Next test a lazy overview with block invalidation.
+  0.37 ms for 100 edits. [On-demand levels](../../benchmarks/render/demand/README.md)
+  reduced that preparation to 0.56 ms but added 0.82 ms during continuous
+  zoom. Proceed to the [retained series integration](../rendering/retained-series.md)
+  in a real `std:plot_line` with shared data and separate views. Keep
+  the fine representation current and defer optional zoom refinements.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

@@ -62,10 +62,12 @@ pub use bevy_app::*; // re-export init_app symbols
 
 
 
-// mod asset_loader;
 
+mod retained_buffer;
 // The 2D vector rendering seam: display lists in, backend-rendered pixels out.
 mod vector;
+#[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
+pub use vector::qualification;
 
 // The authored store's runtime projection: reconciler, provenance, writeback.
 pub mod document_bridge;
@@ -156,8 +158,16 @@ impl WorkerApp {
                 }
             });
         }
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        crate::vector::probe::retained::wake(subs.main.world_mut());
         let redraw = subs.main.world().get_resource::<RedrawNeeded>().is_none_or(|r| r.now);
         if redraw {
+            #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+            if crate::vector::probe::live(subs) {
+                subs.main.world_mut().clear_trackers();
+                crate::perf::end_frame(start);
+                return;
+            }
             for (_, sub) in subs.sub_apps.iter_mut() {
                 let t = bevy::platform::time::Instant::now();
                 sub.extract(subs.main.world_mut());
@@ -165,6 +175,8 @@ impl WorkerApp {
                 let t = bevy::platform::time::Instant::now();
                 sub.update();
                 crate::perf::schedule_named("render: update", t);
+                #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                crate::vector::probe::validity::observe(subs.main.world_mut(), sub.world_mut());
             }
         }
         subs.main.world_mut().clear_trackers();
@@ -376,7 +388,7 @@ pub struct SelectionState {
     pub marked: Vec<iron_document::NodeId>,
 }
 
-// Marker for a composite vector group (single VelloScene acting as many shapes)
+// Marker for a composite vector group (one display list containing multiple shapes)
 #[derive(Component, Debug)]
 pub struct GroupAggregate {
     pub version: u32,

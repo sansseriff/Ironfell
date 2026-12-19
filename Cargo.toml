@@ -3,7 +3,7 @@ cargo-features = ["panic-immediate-abort"]
 
 [workspace]
 exclude = ["src/iron_latency_probe"]
-members = [".", "src/iron_document", "src/iron_solve", "src/iron_engine_kernel", "src/iron_spatial", "src/iron_renderer_probe", "src/iron_svg", "src/iron_text", "src/iron_layout", "src/iron_sync", "src-native"]
+members = ["benchmarks/render", ".", "src/iron_document", "src/iron_solve", "src/iron_engine_kernel", "src/iron_spatial", "src/iron_renderer_probe", "src/iron_svg", "src/iron_text", "src/iron_layout", "src/iron_sync", "src-native"]
 
 
 [workspace.dependencies]
@@ -24,9 +24,6 @@ bevy = { version = "0.20", features = [
     "png",
     "jpeg",
     "bevy_render",
-    "bevy_scene",
-    "bevy_gltf",
-    "bevy_picking",
     # bevy 0.18 no longer picks a zstd backend for you (used by KTX2/basis textures).
     # zstd_rust is the pure-Rust one — no C toolchain needed for the wasm build.
     "zstd_rust",
@@ -63,6 +60,9 @@ crate-type = ["cdylib", "rlib"]
 # rather than a theoretical one; `src/lib.rs` enforces it with `compile_error!`.
 default = []
 webgpu = ["bevy/webgpu"]
+mesh-bench = []
+coax-probe = ["webgpu", "mesh-bench"]
+mesh-aa = ["mesh-bench", "bevy/bevy_anti_alias", "bevy/smaa_luts"]
 webgl2 = ["bevy/webgl2"]
 # Native engine execution is independent of the window host.
 native = ["bevy/multi_threaded", "iron_text/system"]
@@ -93,13 +93,7 @@ iron_svg = { path = "./src/iron_svg" }
 # Text layout and the font catalog (plans/specs/text.md). Bevy-free.
 iron_text = { path = "./src/iron_text" }
 
-# Classic Vello (compute flattening, WebGPU only) is not wired in. `bevy_vello`
-# lags Bevy releases; when a Classic backend returns it is a sibling of
-# `vector::hybrid` on the shared view-texture path (plans/handoff-render.md).
-
-# Geometry and style vocabulary shared by the app's display lists and
-# `vello_hybrid`. Versions must match the renderer's resolved versions so their
-# types unify at the rendering seam.
+# Display list geometry and paints.
 kurbo = "0.13.1"
 # The 3D transform gizmo's math and drawing, framework-agnostic: it previews
 # through the store like any drag (bevy_app/manipulate.rs), unlike its Bevy
@@ -110,24 +104,14 @@ transform-gizmo = "0.11"
 getrandom = { version = "0.3.4", features = ["wasm_js"] }
 peniko = "0.6.1"
 
-# Sparse-strips vector renderer.
-# `text` is off: canvas text draws as glyph outlines from `iron_text` through
-# the ordinary fill path (plans/specs/text.md §5). glifo's glyph atlas is the
-# later optimisation; it needs the renderer's `Resources` at encode time.
-# `vello_gpu` is `vello_hybrid` renamed at 0.3 (wgpu 30; `TargetInit`,
-# `ClearSettings::Rects`, image paints in place of `draw_texture_rects`).
-vello_gpu = { version = "0.3.0", default-features = false, features = [
-    "wgpu",
-] }
-# For `RectU16` (texture-rect source regions), which `vello_gpu` uses but
-# does not re-export. Same version as `vello_gpu` resolves.
-vello_common = { version = "0.3.0", default-features = false }
+lyon_tessellation = "1.0.23"
 
 # Pin app-surface: it must resolve to the SAME wgpu major as bevy_render, or the
 # two end up with incompatible wgpu types. bevy 0.20 -> wgpu 30, and app-surface
 # 1.13 is the release on wgpu ^30.
 raw-window-handle = "0.6"
 wgpu = "30"
+bytemuck = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 app-surface = { version = "=1.13.0", features = ["web_rwh"] }
@@ -233,3 +217,9 @@ panic = "abort"
 debug = false
 strip = true
 incremental = false
+
+[[example]]
+name = "mesh_scale"
+path = "benchmarks/render/coax3d/scale.rs"
+crate-type = ["cdylib"]
+required-features = ["mesh-bench"]

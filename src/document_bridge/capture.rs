@@ -365,7 +365,7 @@ pub(crate) fn advance(
 fn captured(event: On<ReadbackComplete>, mut commands: Commands, views: Query<&CaptureView>, mut captures: ResMut<Captures>, time: Res<Time>) {
     let Ok(view) = views.get(event.entity) else { return };
     if !captures.results.contains_key(&view.ticket) { return; }
-    // Vello's 2D texture is premultiplied; a 3D camera's is straight.
+    // The 2D texture is premultiplied; a 3D camera's is straight.
     let result = encode(&event.data, view.size, view.stride, !view.three, view.background)
         .map(|(data, pixels)| serde_json::json!({"ok": true, "node": view.source.to_string(), "frame": view.frame_json(), "pixels": pixels.json(),
             "image": {"name": format!("{} composition", view.source), "mediaType": "image/png", "data": data}}))
@@ -409,7 +409,7 @@ fn encode(data: &[u8], size: UVec2, stride: usize, premultiplied: bool, backgrou
     for (y, row) in data.chunks(stride).take(size.y as usize).enumerate() {
         for (x, p) in row[..width].chunks_exact(4).enumerate() {
             // Flattened onto the page colour. Both textures hold sRGB-encoded
-            // bytes (`Rgba8Unorm` from Vello, `Rgba8UnormSrgb` from a camera).
+            // bytes (`Rgba8Unorm` from a 2D target, `Rgba8UnormSrgb` from a camera).
             let alpha = p[3] as u16;
             let flat = |c: u8, bg: u8| {
                 let under = ((bg as u16 * (255 - alpha) + 127) / 255) as u8;

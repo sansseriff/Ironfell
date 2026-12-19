@@ -5,8 +5,8 @@
    *  still they are concentric; a lagging one slides off centre while it
    *  moves. scripts/latency/ reads the same table. */
   export const TRACKERS = [
-    { key: "square", label: "Document drag (Vello, select tool)", color: "#ffd600", radius: 20, square: true },
-    { key: "engine", label: "Engine pointer (Vello overlay)", color: "#ff00aa", radius: 34 },
+    { key: "square", label: "Document drag (canvas, select tool)", color: "#ffd600", radius: 20, square: true },
+    { key: "engine", label: "Engine pointer (canvas overlay)", color: "#ff00aa", radius: 34 },
     { key: "canvas", label: "Canvas2D, drawn in the event", color: "#00e000", radius: 44 },
     { key: "raf", label: "Canvas2D, drawn on rAF", color: "#ff7a00", radius: 54 },
     { key: "svg", label: "SVG, moved in the event", color: "#9a4dff", radius: 64 },
@@ -23,7 +23,7 @@
   // judging input-to-display latency inside the app, beside whatever other
   // views are open. Its canvas part is the session `latency` composition: a
   // yellow square dragged with the ordinary select tool (input → engine →
-  // gesture → document → Vello), and a magenta ring the engine draws at its
+  // gesture → document → canvas), and a magenta ring the engine draws at its
   // pointer (src/bevy_app/latency_view.rs). Over them, on the main thread, a
   // Canvas2D ring drawn in the pointer event, another drawn on the next
   // animation frame, and an SVG ring moved in the event. Grab the square at

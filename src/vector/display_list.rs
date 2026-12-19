@@ -2,7 +2,7 @@
 //!
 //! This is the seam described in `plans/vision/01_layered-architecture-overview.md`
 //! (Layer 4, "presentation projections"). App code describes *what* to draw; a
-//! backend decides *how*. Nothing here mentions Vello, and nothing here knows
+//! backend decides *how*. This module knows nothing
 //! about Bevy rendering.
 //!
 //! `kurbo` and `peniko` types are used directly rather than being re-wrapped.
@@ -10,16 +10,6 @@
 //! renderer types, so
 //! wrapping would add conversion cost and no isolation.
 //!
-//! # Why shapes stay shapes
-//!
-//! [`Shape`] keeps rectangles, rounded rectangles, circles and lines distinct
-//! instead of flattening everything to a [`BezPath`]. Backends have materially
-//! faster paths for these: Vello Hybrid has `fill_rect` and
-//! `fill_blurred_rounded_rect`, and upstream's "blit rect" work
-//! ([Zulip, Feb 2026](https://xi.zulipchat.com/#narrow/channel/197075-vello))
-//! turns unclipped rects into a quad blit that skips strip generation entirely.
-//! Throwing that information away at the seam cannot be recovered downstream.
-
 use bevy::prelude::*;
 use kurbo;
 use peniko;
@@ -56,6 +46,7 @@ pub enum Shape {
     Circle(Circle),
     Line(Line),
     Path(SharedPath),
+    Series(std::sync::Arc<iron_document::retained::Series>),
 }
 
 impl From<Rect> for Shape {
@@ -97,6 +88,7 @@ impl Shape {
             Self::RoundedRect(s) => s.to_path(0.1),
             Self::Circle(s) => s.to_path(0.1),
             Self::Line(s) => s.to_path(0.1),
+            Self::Series(s) => (**s.fallback().outline()).clone(),
             Self::Path(s) => (*s.0).clone(),
         }
     }
@@ -108,6 +100,7 @@ impl Shape {
             Self::RoundedRect(s) => s.bounding_box(),
             Self::Circle(s) => s.bounding_box(),
             Self::Line(s) => s.bounding_box(),
+            Self::Series(s) => s.bounds,
             Self::Path(s) => s.bounding_box(),
         }
     }
@@ -131,6 +124,14 @@ impl From<Color> for Brush {
     fn from(v: Color) -> Self {
         Self::Solid(v)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureKind {
+    /// A camera with the opaque canvas clear colour, sampled linearly.
+    OpaqueCamera,
+    /// A raster may be translucent. Keep its cells square under zoom.
+    Raster,
 }
 
 /// One drawing operation, in painter order.
@@ -157,12 +158,9 @@ pub enum DrawCmd {
         image: Handle<Image>,
         size: UVec2,
         version: u32,
-        /// Sampled nearest-neighbour: a raster's cells stay square when scaled up.
-        nearest: bool,
+        kind: TextureKind,
     },
-    /// A rect's drop shadow, drawn analytically: a rounded rect blurred by a
-    /// Gaussian of `std_dev`, with no offscreen pass (Vello's
-    /// `fill_blurred_rounded_rect`, the reason [`Shape`] keeps rects).
+    /// A rounded rectangle with a Gaussian blur.
     BlurredRect {
         transform: Affine,
         color: Color,
@@ -393,8 +391,8 @@ impl DisplayListBuilder<'_> {
     }
 
     /// Draw another view's texture; see [`DrawCmd::Texture`].
-    pub fn texture(&mut self, transform: Affine, image: Handle<Image>, size: UVec2, version: u32, nearest: bool) {
-        self.out.push(DrawCmd::Texture { transform, image, size, version, nearest });
+    pub fn texture(&mut self, transform: Affine, image: Handle<Image>, size: UVec2, version: u32, kind: TextureKind) {
+        self.out.push(DrawCmd::Texture { transform, image, size, version, kind });
     }
 
     /// A rect's analytic drop shadow; see [`DrawCmd::BlurredRect`].
@@ -477,7 +475,13 @@ impl DisplayListBuilder<'_> {
         self.depth += 1;
         f(self);
         self.depth -= 1;
-        self.out.push(DrawCmd::PopLayer);
+        // A hidden overlay often records just its panel clip. Removing
+        // empty scopes here also removes nested empty clips, inside out.
+        if matches!(self.out.last(), Some(DrawCmd::PushClip { .. })) {
+            self.out.pop();
+        } else {
+            self.out.push(DrawCmd::PopLayer);
+        }
     }
 }
 
@@ -538,6 +542,15 @@ impl DisplayListRebuild for Mut<'_, DisplayList> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_nested_clips_leave_no_coverage() {
+        let rec = Recorded::record(|b| b.clipped(Affine::IDENTITY, Rect::new(0.,0.,20.,20.), |b| {
+            b.clipped(Affine::IDENTITY, Rect::new(0.,0.,10.,10.), |_| {});
+        }));
+        assert!(rec.cmds().is_empty());
+        assert_eq!(rec.bounds(), None);
+    }
 
     #[test]
     fn a_blur_layer_covers_what_it_drew_and_its_spread() {

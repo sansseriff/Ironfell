@@ -10,6 +10,8 @@ fn argument<T:DeserializeOwned>(args:&[Value],index:usize)->Result<T,String>{
     serde_json::from_value(args.get(index).cloned().unwrap_or(Value::Null)).map_err(|e|format!("argument {index}: {e}"))
 }
 pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    if name == "coax_probe" { return Ok(crate::vector::probe::command(args)); }
     let text = match name {
         "load" => { arity(args,1)?; crate::engine_api::document_load(app,argument::<String>(args,0)?)?; String::new() },
         "save" => { arity(args,0)?; crate::engine_api::document_save(app) },

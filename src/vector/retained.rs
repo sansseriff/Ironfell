@@ -1,20 +1,4 @@
-//! Sparse-strips backend, via `vello_gpu` (`vello_hybrid` before 0.3).
-//!
-//! Vello Hybrid realizes the app's renderer-independent display lists. It
-//! flattens, tiles and computes antialiasing coverage on
-//! the **CPU**, in **device space**, and uses only vertex/fragment passes. Three
-//! consequences drive the design here:
-//!
-//! - **One `Scene` for the whole view.** Every public `render()` clears its
-//!   target, so layers cannot be composited as separate scenes. All layers merge
-//!   into a single `Scene`, sorted by [`VectorLayer::order`] — which is why that
-//!   ordering had to become explicit before this backend could exist.
-//! - **The `Scene` is pixel-sized and screen-space.** Screen layers pass straight
-//!   through, and *world* layers are the ones needing a camera transform.
-//! - **Rebuilding is the expensive part.** Regenerating strips for 10k+ paths is
-//!   milliseconds. So the `Scene` is retained and only rebuilt when some layer's
-//!   commands actually changed — roughly a 10x saving on idle frames, and the
-//!   single most valuable behaviour in this file.
+//! Iron retained meshes and textured layers in the Bevy render world.
 //!
 //! # Raster layers
 //!
@@ -23,7 +7,7 @@
 //! gone cold draw from tiles on shared atlas pages, and only hot or
 //! uncacheable layers are encoded command by command ([`emit_list`]).
 //! Pages baked this frame render first in [`render_scene`], so every view
-//! after them samples this frame's tiles. The pages hold Vello's own output,
+//! after them samples this frame's tiles. The pages hold premultiplied output,
 //! so they are bound as they are, without the `Convert` pass that Bevy
 //! cameras' images need.
 
@@ -39,23 +23,17 @@ use bevy::render::{
     texture::GpuImage,
 };
 use bevy::window::PrimaryWindow;
-use kurbo::{Affine, BezPath, PathEl, Rect, Shape as _};
-use peniko::Fill;
+use kurbo::{Affine, Rect};
+use std::sync::Arc;
 use std::sync::Mutex;
-use vello_common::TextureId;
-use vello_common::geometry::{RectU16, SizeU16};
-use vello_common::paint::{Image as VelloImage, ImageSource};
-use vello_gpu::{
-    ClearSettings, LayersConfig, MemorySettings, RenderSettings, RenderSize, RenderTargetConfig, Renderer,
-    Resources, Scene, TargetInit,
-};
+use super::mesh::{Effect, Geometry, Renderer, Scene, TextureBindings, TextureId, stretch};
 use wgpu::TextureFormat;
 
 use super::backend::{LayerSpace, Offscreen, Overlay, VectorLayer, VectorView};
 use super::view_composite::{MODE_PREMULTIPLIED_RAW, ViewCompositeMaterial, bucket, unit_quad};
 use super::composite::{VECTOR_LAYER, VectorCamera};
 use super::composite_material::{VectorCompositeMaterial, fullscreen_quad};
-use super::display_list::{Brush, DisplayList, DrawCmd, Recorded, Shape};
+use super::display_list::{TextureKind, Brush, DisplayList, DrawCmd, Recorded, Shape};
 use super::raster::{Item, Raster};
 
 /// Format of the texture the backend renders into and Bevy samples.
@@ -64,16 +42,10 @@ use super::raster::{Item, Raster};
 /// target rather than draw into a populated `ViewTarget`. The cost is one
 /// full-window texture; the alternative is erasing everything Bevy drew first.
 ///
-/// UNORM, not sRGB: Vello writes sRGB-encoded *premultiplied* bytes, and letting
+/// UNORM, not sRGB: Iron writes sRGB-encoded *premultiplied* bytes, and letting
 /// the hardware decode them would darken every antialiased edge. The composite
 /// shader un-premultiplies and converts instead — see `composite_material`.
 const TARGET_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
-
-/// Tolerance for converting analytic shapes to paths, in device pixels.
-///
-/// Only reached for shapes `vello_hybrid` has no direct entry point for
-/// (rounded rects, circles, lines); rects keep their fast path.
-const PATH_TOLERANCE: f64 = 0.1;
 
 // ---------------------------------------------------------------------------
 // Main-world side
@@ -81,7 +53,7 @@ const PATH_TOLERANCE: f64 = 0.1;
 
 /// The offscreen image this backend renders into, and the quad that composites it.
 #[derive(Resource, Debug, Clone)]
-pub struct HybridTarget {
+pub struct RetainedTarget {
     pub image: Handle<Image>,
     /// Entity holding the clip-space quad and its compositing material.
     pub composite: Entity,
@@ -114,9 +86,9 @@ pub struct VectorStats {
     pub layer_rebuilds: HashMap<Entity, u64>,
 }
 
-pub struct HybridBackend;
+pub struct RetainedBackend;
 
-impl Plugin for HybridBackend {
+impl Plugin for RetainedBackend {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, setup_target)
             // Before the asset events, so a texture they make is on the GPU
@@ -156,7 +128,7 @@ impl Plugin for HybridBackend {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
-        render_app.init_resource::<HybridRenderer>();
+        render_app.init_resource::<RetainedRenderer>();
     }
 }
 
@@ -196,11 +168,11 @@ fn setup_target(
             // bounds that assume otherwise.
             bevy::camera::visibility::NoFrustumCulling,
             Visibility::Visible,
-            Name::new("Hybrid Backend Composite"),
+            Name::new("Retained Backend Composite"),
         ))
         .id();
 
-    commands.insert_resource(HybridTarget {
+    commands.insert_resource(RetainedTarget {
         window: size,
         image,
         composite,
@@ -210,7 +182,7 @@ fn setup_target(
 }
 
 fn new_target_image(size: UVec2) -> Image {
-    // `vello_hybrid::Renderer::render` clears the complete target before every
+    // The color pass clears the complete target before every
     // draw. Supplying initialized pixels here would allocate and upload a
     // full-window zero buffer that can never be observed, on startup and on
     // every resize. Keep this GPU-only target data-less instead.
@@ -243,7 +215,7 @@ fn new_target_image(size: UVec2) -> Image {
 fn sync_target(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<VectorCompositeMaterial>>,
-    mut target: ResMut<HybridTarget>,
+    mut target: ResMut<RetainedTarget>,
     composites: Query<&MeshMaterial2d<VectorCompositeMaterial>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     layers: Query<&VectorLayer>,
@@ -416,13 +388,13 @@ struct ExtractedView {
 #[derive(Resource, Default)]
 struct ExtractedViews(HashMap<Entity, ExtractedView>);
 
-/// Mirror of [`HybridTarget::image`], so the render world can find the texture.
+/// Mirror of [`RetainedTarget::image`], so the render world can find the texture.
 #[derive(Resource)]
-struct HybridTargetView(Handle<Image>);
+struct RetainedTargetView(Handle<Image>);
 
-fn extract_target(mut commands: Commands, target: Extract<Option<Res<HybridTarget>>>) {
+fn extract_target(mut commands: Commands, target: Extract<Option<Res<RetainedTarget>>>) {
     if let Some(target) = target.as_ref() {
-        commands.insert_resource(HybridTargetView(target.image.clone()));
+        commands.insert_resource(RetainedTargetView(target.image.clone()));
     }
 }
 
@@ -448,9 +420,21 @@ fn extract_views(
     }
 }
 
+// An external texture's version is a pixel invalidation. Its binding and
+// encoded paint remain valid while all the other command fields match.
+fn same_encoding(a: &[DrawCmd], b: &[DrawCmd]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| match (a, b) {
+        (DrawCmd::Texture { transform, image, size, kind, version: _ },
+         DrawCmd::Texture { transform: t, image: i, size: s, kind: n, version: _ }) =>
+            transform == t && image == i && size == s && kind == n,
+        _ => a == b,
+    })
+}
+
 fn extract_layers(
+    renderer: Res<RetainedRenderer>,
     mut extracted: ResMut<ExtractedLayers>,
-    target: Extract<Option<Res<HybridTarget>>>,
+    target: Extract<Option<Res<RetainedTarget>>>,
     layers: Extract<Query<(Entity, Ref<VectorLayer>, Ref<DisplayList>, Ref<GlobalTransform>)>>,
     camera: Extract<Option<Res<VectorCamera>>>,
     camera_transforms: Extract<Query<&GlobalTransform, With<Camera>>>,
@@ -503,6 +487,27 @@ fn extract_layers(
         if !list.is_changed() && !moved && !retargeted && extracted.layers.contains_key(&entity) {
             continue;
         }
+        // A live texture's version invalidates pixels only. Keep the same
+        // recording (and therefore the meshes on either side of the image)
+        // across camera ticks, even during a simultaneous pan or atlas bake.
+        // The sampled GPU image is looked up again at render time.
+        let mut recording = list.shared();
+        if layer.cache.is_none()
+            && let Some(old) = extracted.layers.get(&entity)
+            && old.cache.is_none()
+            && old.list.cmds().iter().any(|c| matches!(c, DrawCmd::Texture { .. }))
+            && (Arc::ptr_eq(&old.list, &recording) || same_encoding(old.list.cmds(), recording.cmds()))
+        {
+            if !moved && !retargeted
+                && let Some(t) = renderer.0.lock().expect("retained renderer lock").targets.get_mut(&layer.view)
+                && t.pages.is_empty() && !t.textures.is_empty()
+            {
+                t.rendered = false;
+                copied = true;
+                continue;
+            }
+            recording = old.list.clone();
+        }
         if let Some(old) = extracted.layers.get(&entity) {
             let old_view = old.view;
             extracted.dirty.insert(old_view);
@@ -512,7 +517,7 @@ fn extract_layers(
             ExtractedLayer {
                 order: (layer.order, layer.sub),
                 transform: layer_transform(layer.space, &global, view, layer.affine),
-                list: list.shared(),
+                list: recording,
                 view: layer.view,
                 cache: layer.cache,
             },
@@ -561,7 +566,7 @@ struct ViewMapping {
 /// 3. apply the entity's own world transform.
 ///
 /// The flip must stay *outside* the entity transform. Commands inside a layer
-/// are authored in the same y-up space as the entity — `vello_world_demo` cancels
+/// are authored in the same y-up space as the entity — a translated world layer cancels
 /// its own translation that way — so flipping first would break that
 /// cancellation while still looking plausible on symmetric shapes.
 ///
@@ -599,32 +604,24 @@ fn layer_transform(space: LayerSpace, global: &GlobalTransform, view: ViewMappin
 
 /// The renderer, its persistent resources, and one retained scene per target.
 ///
-/// Behind a `Mutex` because `vello_hybrid::Scene` holds `RefCell`/`OnceCell`
-/// internally and so is `Send` but not `Sync`, while Bevy resources must be
-/// both. There is no contention to speak of: only the two render-world systems
-/// below ever take the lock, and they are ordered.
 #[derive(Resource)]
-struct HybridRenderer(Mutex<HybridInner>);
+struct RetainedRenderer(Mutex<RetainedInner>);
 
-impl Default for HybridRenderer {
+impl Default for RetainedRenderer {
     fn default() -> Self {
-        Self(Mutex::new(HybridInner::default()))
+        Self(Mutex::new(RetainedInner::default()))
     }
 }
 
 #[derive(Default)]
-struct HybridInner {
-    /// Created lazily: constructing a `Renderer` needs the device, which does
-    /// not exist when the plugin is built. One renderer serves every target:
-    /// `render` takes the size per call.
-    inner: Option<(Renderer, Resources)>,
+struct RetainedInner {
+    series: super::series::Cache,
+    geometry: Geometry,
+    inner: Option<Renderer>,
     /// The window-sized target's size, which the renderer was configured for.
     size: UVec2,
     targets: HashMap<TargetKey, TargetScene>,
-    /// Scratch path buffer, so shape conversion allocates once rather than
-    /// once per shape per rebuild.
-    scratch: BezPath,
-    /// The pass that turns a Bevy camera's image into what Vello samples.
+    /// The pass that turns a Bevy camera's image into what the mesh renderer samples.
     convert: Option<Convert>,
     /// Converted copies of other views' textures, by source image.
     converted: HashMap<AssetId<Image>, (wgpu::Texture, wgpu::TextureView, UVec2)>,
@@ -635,6 +632,8 @@ struct HybridInner {
 
 /// One target's retained scene.
 struct TargetScene {
+    lines: super::series::Layers,
+    surround: Option<Surround>,
     scene: Scene,
     size: UVec2,
     /// The texture holds the current scene: with retention, nothing to do.
@@ -643,19 +642,57 @@ struct TargetScene {
     textures: Vec<(TextureId, Handle<Image>, UVec2)>,
     /// Atlas pages its raster layers sample, bound at render time.
     pages: Vec<u16>,
-    /// A target that draws textures renders inside the render graph, in its
-    /// shared submission, so it has its own renderer: the queue writes a
-    /// renderer stages for its buffers land before the whole submission, and
-    /// two targets sharing one would overwrite each other's.
-    own: Option<(Renderer, Resources)>,
+
+}
+
+// A single opaque camera between static vector draws can animate behind
+// a retained foreground. Knock out its integer-aligned rectangle, then
+// source-over the later commands as usual. Clips around the embed, blending
+// with the backdrop, filtering and multiple images need ordinary mesh replay.
+fn camera_rect(items: &[Item<'_>], viewport: Rect) -> Option<Rect> {
+    let mut camera = None;
+    for item in items {
+        let mut depth = 0;
+        for cmd in item.list.cmds() {
+            match cmd {
+                DrawCmd::Texture { transform, size, kind: TextureKind::OpaqueCamera, .. } if depth == 0 && camera.is_none() => {
+                    let [a, b, c, d, x, y] = (item.base * *transform).as_coeffs();
+                    if [a, b, c, d] != [1., 0., 0., 1.] || x.fract() != 0. || y.fract() != 0. {
+                        return None;
+                    }
+                    let rect = Rect::new(x, y, x + size.x as f64, y + size.y as f64);
+                    if rect.intersect(viewport).is_zero_area() { return None; }
+                    camera = Some(rect);
+                }
+                DrawCmd::Texture { .. } | DrawCmd::PushBlend { .. } | DrawCmd::PushBlur { .. }
+                | DrawCmd::PushShadow { .. } => return None,
+                DrawCmd::PushClip { .. } | DrawCmd::PushOpacity { .. } => depth += 1,
+                DrawCmd::PopLayer => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    camera
+}
+
+#[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+#[path = "../../benchmarks/render/coax3d/probe.rs"]
+pub(crate) mod probe;
+
+struct Surround {
+    view: wgpu::TextureView,
+    rect: Rect,
+    params: wgpu::Buffer,
+    ready: bool,
 }
 
 /// Rebuild each target's scene, but only when one of its layers changed.
 fn prepare_scene(
-    renderer: Res<HybridRenderer>,
+    renderer: Res<RetainedRenderer>,
     mut extracted: ResMut<ExtractedLayers>,
     views: Res<ExtractedViews>,
     mut stats: ResMut<VectorStats>,
+    queue: Res<RenderQueue>,
     device: Res<RenderDevice>,
 ) {
     let size = extracted.target_size;
@@ -667,13 +704,10 @@ fn prepare_scene(
     // re-encodes the overlay shows as zero content encodes.
     let mut content_ms: Option<f32> = None;
     let mut overlay_ms: Option<f32> = None;
-    let mut state = renderer.0.lock().expect("hybrid renderer lock");
+    let mut state = renderer.0.lock().expect("retained renderer lock");
 
     if state.size != window {
         state.size = window;
-        // The renderer is built against a fixed target config, and the view
-        // belongs to a texture that no longer exists, so a resize retires both.
-        state.inner = None;
         extracted.dirty.insert(None);
     }
     // Targets that went away.
@@ -686,6 +720,7 @@ fn prepare_scene(
     keys.extend(views.0.keys().map(|&e| Some(e)));
     let mut culled = 0_u32;
     let mut emitted = 0_u32;
+    let mut coverage = None;
     for key in keys {
         let (offset, tsize, overlay) = match key {
             None => (UVec2::ZERO, size, false),
@@ -698,6 +733,9 @@ fn prepare_scene(
         let raster_work = state.raster.as_ref().is_some_and(|r| r.wants_rebuild(key));
         let changed = fresh || extracted.dirty.contains(&key);
         if !changed && !raster_work {
+            if let Some(e) = key && !overlay && !state.targets[&key].rendered {
+                crate::view_rates::rendered_2d(e);
+            }
             continue;
         }
         extracted.dirty.remove(&key);
@@ -707,14 +745,10 @@ fn prepare_scene(
             crate::view_rates::rendered_2d(e);
         }
         let started = bevy::platform::time::Instant::now();
-        // `Scene::new` takes u16; a 5K display is well inside that, but a bad
-        // size should clamp rather than wrap.
-        let (w, h) = (tsize.x.min(u16::MAX as u32) as u16, tsize.y.min(u16::MAX as u32) as u16);
-        let HybridInner { targets, scratch, raster, .. } = &mut *state;
+        let RetainedInner { targets, geometry, raster, series, .. } = &mut *state;
         let raster = raster.as_mut().expect("made above");
-        let target = targets.entry(key).or_insert_with(|| TargetScene { scene: Scene::new(w, h), size: tsize, rendered: false, textures: Vec::new(), pages: Vec::new(), own: None });
-        // Reuse the allocation; `reset_and_resize` keeps its buffers.
-        target.scene.reset_and_resize(w, h);
+        let target = targets.entry(key).or_insert_with(|| TargetScene { lines: Default::default(), surround: None, scene: Scene::default(), size: tsize, rendered: false, textures: Vec::new(), pages: Vec::new() });
+        target.scene.reset();
         target.size = tsize;
         target.rendered = false;
         target.textures.clear();
@@ -732,9 +766,39 @@ fn prepare_scene(
         // draw from tiles, baked here as needed (`raster`). A layer whose
         // content cannot touch the viewport costs nothing either way.
         let items: Vec<Item<'_>> = ordered.iter().map(|l| Item { cache: l.cache, base: to_target * l.transform, list: &l.list }).collect();
-        let TargetScene { scene, textures, pages, .. } = target;
-        let mut emit = |scene: &mut Scene, list: &Recorded, base: Affine, cull: Rect| emit_list(scene, textures, list, base, cull, scratch);
+        // Bound the extra RGBA8 surface to 16 MiB per view. Larger
+        // targets reuse meshes without retaining another full pixel copy.
+        let rect = (tsize.x as u64 * tsize.y as u64 <= 4 * 1024 * 1024 && ordered.iter().any(|l| l.cache.is_none() && l.list.cmds().iter()
+            .any(|cmd| matches!(cmd, DrawCmd::Texture { kind: TextureKind::OpaqueCamera, .. }))))
+            .then(|| camera_rect(&items, viewport)).flatten();
+        target.surround = rect.map(|rect| {
+            use wgpu::util::DeviceExt;
+            if let Some(mut old) = target.surround.take()
+                && old.rect == rect && old.view.texture().width() == tsize.x && old.view.texture().height() == tsize.y
+            {
+                old.ready = false;
+                return old;
+            }
+            let params = device.wgpu_device().create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("embed rect"),
+                contents: &[rect.x0, rect.y0, rect.x1, rect.y1].map(|v| (v as i32).to_ne_bytes()).concat(),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let (_, view, _) = Convert::target(device.wgpu_device(), tsize);
+            Surround { rect, params, view, ready: false }
+        });
+        let TargetScene { scene, textures, pages, lines, .. } = target;
+        let mut strokes = series.begin(device.wgpu_device(), queue.as_ref(), &mut coverage, lines);
+        let mut emit = |scene: &mut Scene, list: &Arc<Recorded>, base: Affine, cull: Rect, tile: Option<&mut TextureBindings>| {
+            let first = strokes.count();
+            let n = emit_list(scene, &mut strokes, textures, list, base, cull, geometry, device.wgpu_device(), queue.as_ref(), rect.is_some());
+            if let Some(bindings) = tile {
+                strokes.bind_tile(first, bindings);
+            }
+            n
+        };
         let built = raster.draw_view(key, &items, viewport, !changed, device.wgpu_device(), scene, pages, &mut emit);
+        strokes.finish();
         culled += built.culled;
         if !overlay {
             emitted += built.emitted;
@@ -746,6 +810,9 @@ fn prepare_scene(
         let total = if overlay { &mut overlay_ms } else { &mut content_ms };
         *total = Some(total.unwrap_or(0.0) + ms);
     }
+    state.series.collect();
+    state.geometry.collect();
+    if let Some(encoder) = coverage { queue.submit([encoder.finish()]); }
     if let Some(r) = state.raster.as_mut() {
         r.end_frame();
     }
@@ -757,7 +824,7 @@ fn prepare_scene(
         stats.scene_rebuilds += 1;
         stats.layers_culled = culled;
         stats.commands_emitted = emitted;
-        debug!("hybrid rebuild #{}: {emitted} commands, {culled} layers culled", stats.scene_rebuilds);
+        debug!("retained rebuild #{}: {emitted} commands, {culled} layers culled", stats.scene_rebuilds);
         crate::perf::set_encode_counts(emitted, culled);
     }
 }
@@ -767,200 +834,70 @@ fn prepare_scene(
 /// Commands wholly outside `viewport` (scene px) are skipped.
 ///
 /// Returns the number of commands emitted.
-fn emit_list(scene: &mut Scene, textures: &mut Vec<(TextureId, Handle<Image>, UVec2)>, list: &Recorded, base: Affine, viewport: Rect, scratch: &mut BezPath) -> u32 {
+fn emit_list(scene: &mut Scene, strokes: &mut super::series::Frame<'_>, textures: &mut Vec<(TextureId, Handle<Image>, UVec2)>, list: &Arc<Recorded>, base: Affine, viewport: Rect, geometry: &mut Geometry, device: &wgpu::Device, queue: &wgpu::Queue, knockout: bool) -> u32 {
+    let mut i = 0;
     let mut emitted = 0;
-    for (cmd, bounds) in list.cmds().iter().zip(list.cmd_bounds()) {
-        // A drawing command wholly off screen costs nothing; scopes always
-        // go out, so pushes and pops stay balanced. A chunk is culled whole
-        // by its bounds before this; this is what still culls inside one
-        // that is partly visible.
-        let draws = matches!(cmd, DrawCmd::Fill { .. } | DrawCmd::Stroke { .. } | DrawCmd::BlurredRect { .. } | DrawCmd::Texture { .. });
-        if draws && bounds.is_some_and(|b| base.transform_rect_bbox(b).intersect(viewport).is_zero_area()) {
-            continue;
-        }
+    while i < list.cmds().len() {
+        let cmd = &list.cmds()[i];
+        let start = i;
+        i += 1;
         match cmd {
-            DrawCmd::Fill {
-                transform,
-                brush,
-                fill_rule,
-                shape,
-            } => {
-                scene.set_transform(base * *transform);
-                scene.set_fill_rule(*fill_rule);
-                match brush { Brush::Solid(c) => scene.set_paint(*c), Brush::Gradient(g) => scene.set_paint(g.clone()) };
-                match shape {
-                    // Rects have a dedicated entry point that skips path
-                    // handling entirely — the reason `Shape` keeps them apart.
-                    Shape::Rect(r) => scene.fill_rect(r),
-                    // A path is drawn where it is, not copied first.
-                    Shape::Path(p) => scene.fill_path(p),
-                    other => {
-                        fill_scratch(scratch, other);
-                        scene.fill_path(scratch);
-                    }
-                }
-            }
-            DrawCmd::Stroke {
-                transform,
-                style,
-                brush,
-                shape,
-            } => {
-                scene.set_transform(base * *transform);
-                match brush { Brush::Solid(c) => scene.set_paint(*c), Brush::Gradient(g) => scene.set_paint(g.clone()) };
-                scene.set_stroke(style.clone());
-                match shape {
-                    Shape::Rect(r) => scene.stroke_rect(r),
-                    Shape::Path(p) => scene.stroke_path(p),
-                    other => {
-                        fill_scratch(scratch, other);
-                        scene.stroke_path(scratch);
-                    }
-                }
-            }
-            DrawCmd::BlurredRect { transform, color, rect, radius, std_dev } => {
-                scene.set_transform(base * *transform);
-                scene.set_paint(*color);
-                scene.fill_blurred_rounded_rect(rect, *radius as f32, *std_dev as f32, false);
+            DrawCmd::Stroke { transform, style, brush: Brush::Solid(color), shape: Shape::Series(s) }
+                if strokes.paint(scene, s, base * *transform, style, *color, viewport).is_some() => {}
+            DrawCmd::Fill { .. } | DrawCmd::Stroke { .. } | DrawCmd::PushClip { .. } =>
+                i = geometry.run(device, queue, scene, list, start, base),
+            DrawCmd::BlurredRect { transform, std_dev, .. } => {
+                scene.begin(Effect::Blur((std_dev * stretch(base * *transform)) as f32));
+                i = geometry.run(device, queue, scene, list, start, base);
+                scene.pop();
             }
             DrawCmd::PushShadow { transform, color, offset, std_dev, .. } => {
-                use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
-                // The filter reads its offset and blur in the transform
-                // current when the layer is pushed.
-                scene.set_transform(base * *transform);
-                scene.push_filter_layer(Filter::from_primitive(FilterPrimitive::DropShadow {
-                    dx: offset.x as f32,
-                    dy: offset.y as f32,
-                    std_deviation: *std_dev as f32,
-                    color: *color,
-                    edge_mode: EdgeMode::None,
-                }));
+                let m = base * *transform;
+                let v = m * offset.to_point() - m * kurbo::Point::ORIGIN;
+                scene.begin(Effect::Shadow((std_dev * stretch(m)) as f32, [v.x as f32,v.y as f32], *color));
             }
-            DrawCmd::PushBlur { transform, std_dev, .. } => {
-                use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
-                scene.set_transform(base * *transform);
-                scene.push_filter_layer(Filter::from_primitive(FilterPrimitive::GaussianBlur { std_deviation: *std_dev as f32, edge_mode: EdgeMode::None }));
-            }
-            DrawCmd::PushClip { transform, shape } => {
-                scene.set_transform(base * *transform);
-                fill_scratch(scratch, shape);
-                scene.push_clip_layer(scratch);
-            }
-            DrawCmd::PushOpacity { opacity, .. } => scene.push_opacity_layer(*opacity),
-            DrawCmd::PushBlend { mode } => scene.push_blend_layer(*mode),
-            DrawCmd::PopLayer => scene.pop_layer(),
-            DrawCmd::Texture { transform, image, size, nearest, .. } => {
+            DrawCmd::PushBlur { transform, std_dev, .. } => scene.begin(Effect::Blur((std_dev * stretch(base * *transform)) as f32)),
+            DrawCmd::PushOpacity { opacity, .. } => scene.begin(Effect::Opacity(*opacity)),
+            DrawCmd::PushBlend { mode } => scene.begin(Effect::Blend(*mode)),
+            DrawCmd::PopLayer => scene.pop(),
+            DrawCmd::Texture { transform, image, size, kind, .. } => {
                 let id = texture_id(image);
                 if !textures.iter().any(|(t, ..)| *t == id) {
                     textures.push((id, image.clone(), *size));
                 }
-                scene.set_transform(base * *transform);
-                let (w, h) = (size.x.clamp(1, u16::MAX as u32) as u16, size.y.clamp(1, u16::MAX as u32) as u16);
-                // 0.3: an external texture is a paint; the rect it fills is
-                // its whole source region in local px (as `draw_texture_rects`
-                // drew in 0.2). The view's texture is premultiplied and may
-                // be transparent outside its content.
-                scene.set_paint(VelloImage {
-                    image: ImageSource::external_texture(id, RectU16::new(0, 0, w, h), true),
-                    sampler: peniko::ImageSampler { quality: if *nearest { peniko::ImageQuality::Low } else { peniko::ImageQuality::Medium }, ..Default::default() },
-                });
-                scene.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
+                scene.image(id, base * *transform, Rect::new(0.,0.,size.x as f64,size.y as f64), Affine::IDENTITY, *kind == TextureKind::Raster, knockout);
             }
         }
-        emitted += 1;
+        emitted += (i-start) as u32;
     }
-    // Leaving state set would leak into the next retained command stream.
-    scene.reset_transform();
-    scene.set_fill_rule(Fill::NonZero);
     emitted
-}
-
-/// Convert a shape into the scratch path, reusing its allocation.
-fn fill_scratch(scratch: &mut BezPath, shape: &Shape) {
-    match shape {
-        Shape::Path(p) => {
-            // Already a path; clone into scratch rather than borrowing, so the
-            // caller has one code path.
-            scratch.truncate(0);
-            scratch.extend(p.elements().iter().copied());
-        }
-        Shape::Rect(s) => refill(scratch, s.path_elements(PATH_TOLERANCE)),
-        Shape::RoundedRect(s) => refill(scratch, s.path_elements(PATH_TOLERANCE)),
-        Shape::Circle(s) => refill(scratch, s.path_elements(PATH_TOLERANCE)),
-        Shape::Line(s) => refill(scratch, s.path_elements(PATH_TOLERANCE)),
-    }
-}
-
-fn refill(scratch: &mut BezPath, els: impl Iterator<Item = PathEl>) {
-    scratch.truncate(0);
-    scratch.extend(els);
 }
 
 /// Render each target's scene into its texture: the window-sized one, and
 /// every view's own. With retention, a target whose scene did not change
 /// keeps last frame's pixels and costs nothing.
 fn render_scene(
-    renderer: Res<HybridRenderer>,
-    target: Option<Res<HybridTargetView>>,
+    renderer: Res<RetainedRenderer>,
+    target: Option<Res<RetainedTargetView>>,
     views: Res<ExtractedViews>,
     gpu_images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
-    let mut state = renderer.0.lock().expect("hybrid renderer lock");
+    let mut state = renderer.0.lock().expect("retained renderer lock");
     let size = state.size;
     if size.x == 0 || size.y == 0 {
         return;
     }
 
-    if state.inner.is_none() {
-        // Clip and blend layers are composited through intermediate textures,
-        // and `LayersConfig` caps their size at 4096 by default. A clip wider
-        // than that — a full-width panel on a 5K display, say — is rejected
-        // outright with "exceeds maximum", so the cap has to follow the device
-        // rather than a constant.
-        //
-        // Only the *maximum* is raised. `min_texture_size` stays at its default:
-        // upstream notes that large minimums cost memory and hurt mobile GPUs,
-        // and it is a batching hint rather than a correctness limit.
-        let device_max = device
-            .limits()
-            .max_texture_dimension_2d
-            .min(u16::MAX as u32) as u16;
-        info!(
-            "vello_gpu renderer {}x{}, intermediate layer textures capped at {device_max}",
-            size.x, size.y
-        );
-        state.inner = Some(Renderer::new_with(
-            device.wgpu_device(),
-            &RenderTargetConfig {
-                format: TARGET_FORMAT,
-                width: size.x.min(u16::MAX as u32) as u16,
-                height: size.y.min(u16::MAX as u32) as u16,
-            },
-            RenderSettings {
-                memory_settings: MemorySettings {
-                    layers_config: LayersConfig {
-                        max_texture_size: SizeU16::new(device_max),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        ));
-    }
+    state.inner.get_or_insert_with(|| Renderer::new(device.wgpu_device()));
     let timing = crate::perf::span(crate::perf::Phase::Render);
-    let mut rendered = false;
-    let HybridInner { inner, targets, convert, converted, raster, .. } = &mut *state;
-    let (renderer_inner, resources) = inner.as_mut().expect("created above");
-    let convert = convert.get_or_insert_with(|| Convert::new(device.wgpu_device()));
-    // Converted copies nobody draws any more.
-    converted.retain(|id, _| targets.values().any(|t| t.textures.iter().any(|(_, h, _)| h.id() == *id)));
-    let _ = (&convert, &converted);
+    let mut batch = None;
+    let RetainedInner { inner, targets, raster, .. } = &mut *state;
+    let renderer_inner = inner.as_mut().expect("created above");
     // This frame's tiles first: every view below may sample them.
     if let Some(raster) = raster.as_mut() {
-        raster.render_pages(renderer_inner, resources, device.wgpu_device(), queue.as_ref());
+        raster.render_pages(renderer_inner, device.wgpu_device(), queue.as_ref(), &mut batch);
     }
     for (key, t) in targets.iter_mut() {
         // Targets that draw other views' textures render in the graph
@@ -968,7 +905,8 @@ fn render_scene(
         if t.rendered || !t.textures.is_empty() {
             continue;
         }
-        let mut bindings = vello_gpu::TextureBindings::new();
+        let mut bindings = TextureBindings::new();
+        t.lines.bind(&mut bindings);
         if let Some(raster) = raster.as_ref() {
             raster.bind(&t.pages, &mut bindings);
         }
@@ -981,38 +919,18 @@ fn render_scene(
             // after it is created; skipping until then is normal.
             continue;
         };
-        // One encoder and submit per target: consecutive renders reuse the
-        // renderer's upload buffers.
-        let mut encoder = device
-            .wgpu_device()
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("vello_gpu") });
-        // Note: `render` clears `view` before drawing. That is why this backend
-        // owns its targets instead of writing into Bevy's `ViewTarget`.
-        if let Err(err) = renderer_inner.render(
-            &t.scene,
-            resources,
-            device.wgpu_device(),
-            queue.as_ref(),
-            &mut encoder,
-            &RenderSize { width: t.size.x.min(u16::MAX as u32) as u16, height: t.size.y.min(u16::MAX as u32) as u16 },
-            &gpu_image.texture_view,
-            None,
-            &bindings,
-            TargetInit::Clear(ClearSettings::default()),
-        ) {
-            error!("vello_gpu render failed: {err}");
-            continue;
-        }
-        queue.submit([encoder.finish()]);
+        let encoder = batch.get_or_insert_with(|| device.wgpu_device().create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Iron views") }));
+        renderer_inner.render(&mut t.scene, device.wgpu_device(), queue.as_ref(), encoder, &gpu_image.texture_view, &bindings);
         t.rendered = true;
-        rendered = true;
     }
-    if !rendered {
+    if let Some(encoder) = batch {
+        queue.submit([encoder.finish()]);
+    } else {
         timing.discard();
     }
 }
 
-/// A stable Vello texture id for a Bevy image.
+/// A stable mesh renderer texture id for a Bevy image.
 fn texture_id(image: &Handle<Image>) -> TextureId {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1021,11 +939,11 @@ fn texture_id(image: &Handle<Image>) -> TextureId {
 }
 
 /// sRGB texture (as a Bevy camera writes it) → UNORM texture of sRGB-encoded,
-/// premultiplied bytes (as Vello samples it). One full-target triangle per
+/// premultiplied bytes (as the mesh renderer samples it). One full-target triangle per
 /// texture, run whenever a scene that draws it re-renders.
 struct Convert {
+    composite: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
 }
 
 const CONVERT_WGSL: &str = r#"
@@ -1051,6 +969,17 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     let c = textureLoad(src, vec2<i32>(in.pos.xy), 0);
     return vec4(encode(c.rgb) * c.a, c.a);
 }
+
+@group(0) @binding(1) var surround: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> rect: vec4<i32>;
+@fragment
+fn composite(in: VOut) -> @location(0) vec4<f32> {
+    let pos = vec2<i32>(in.pos.xy);
+    let fg = textureLoad(surround, pos, 0);
+    if any(pos < rect.xy) || any(pos >= rect.zw) { return fg; }
+    let c = textureLoad(src, pos - rect.xy, 0);
+    return fg + (1.0 - fg.a) * vec4(encode(c.rgb), 1.0);
+}
 "#;
 
 impl Convert {
@@ -1059,31 +988,13 @@ impl Convert {
             label: Some("view texture convert"),
             source: wgpu::ShaderSource::Wgsl(CONVERT_WGSL.into()),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let make = |entry| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("view texture convert"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("view texture convert"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("view texture convert"),
-            layout: Some(&pipeline_layout),
+            layout: None,
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs"),
+                entry_point: Some(entry),
                 targets: &[Some(wgpu::ColorTargetState { format: TARGET_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
                 compilation_options: Default::default(),
             }),
@@ -1093,10 +1004,10 @@ impl Convert {
             multiview_mask: None,
             cache: None,
         });
-        Convert { pipeline, layout }
+        Convert { pipeline: make("fs"), composite: make("composite") }
     }
 
-    fn target(&self, device: &wgpu::Device, size: UVec2) -> (wgpu::Texture, wgpu::TextureView, UVec2) {
+    fn target(device: &wgpu::Device, size: UVec2) -> (wgpu::Texture, wgpu::TextureView, UVec2) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("view texture (converted)"),
             size: wgpu::Extent3d { width: size.x.max(1), height: size.y.max(1), depth_or_array_layers: 1 },
@@ -1111,11 +1022,19 @@ impl Convert {
         (texture, view, size)
     }
 
-    fn record(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, dst: &wgpu::TextureView) {
+    fn record(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, dst: &wgpu::TextureView, surround: Option<&Surround>) {
+        let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) }];
+        let pipeline = if let Some(s) = surround {
+            entries.push(wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&s.view) });
+            entries.push(wgpu::BindGroupEntry { binding: 2, resource: s.params.as_entire_binding() });
+            &self.composite
+        } else {
+            &self.pipeline
+        };
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view texture convert"),
-            layout: &self.layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) }],
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
         });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1131,7 +1050,7 @@ impl Convert {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -1141,24 +1060,24 @@ impl Convert {
 /// Render the targets that draw other views' textures (3D compositions seen
 /// in 2D), inside the window camera's schedule: every 3D camera has recorded
 /// its pass by now, so the texture is this frame's and the 2D view that draws
-/// it shows it this frame. Each texture is converted for Vello first (a Bevy
-/// camera writes sRGB that samples as linear; Vello reads raw sRGB-encoded,
+/// it shows it this frame. Each texture is converted for the mesh renderer first (a Bevy
+/// camera writes sRGB that samples as linear; the mesh renderer reads raw sRGB-encoded,
 /// premultiplied bytes), all into the graph's encoder.
 fn render_textured_scenes(
-    renderer: Res<HybridRenderer>,
+    renderer: Res<RetainedRenderer>,
     views: Res<ExtractedViews>,
-    target: Option<Res<HybridTargetView>>,
+    target: Option<Res<RetainedTargetView>>,
     gpu_images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut ctx: bevy::render::renderer::RenderContext,
 ) {
-    let mut state = renderer.0.lock().expect("hybrid renderer lock");
+    let mut state = renderer.0.lock().expect("retained renderer lock");
     let window = state.size;
     if window.x == 0 || window.y == 0 {
         return;
     }
-    let HybridInner { targets, convert, converted, raster, .. } = &mut *state;
+    let RetainedInner { inner, targets, convert, converted, raster, .. } = &mut *state;
     let convert = convert.get_or_insert_with(|| Convert::new(device.wgpu_device()));
     converted.retain(|id, _| targets.values().any(|t| t.textures.iter().any(|(_, h, _)| h.id() == *id)));
     for (key, t) in targets.iter_mut() {
@@ -1170,49 +1089,99 @@ fn render_textured_scenes(
             Some(e) => views.0.get(e).map(|v| &v.image),
         };
         let Some(gpu_image) = handle.and_then(|h| gpu_images.get(h)) else { continue };
-        let mut bindings = vello_gpu::TextureBindings::new();
+        let mut bindings = TextureBindings::new();
+        t.lines.bind(&mut bindings);
         if let Some(raster) = raster.as_ref() {
             raster.bind(&t.pages, &mut bindings);
         }
+        let camera = t.surround.as_ref().and_then(|_| gpu_images.get(&t.textures[0].1));
+        if let Some(s) = &t.surround {
+            let Some(src) = camera else { continue };
+            if s.ready {
+                convert.record(device.wgpu_device(), ctx.command_encoder(), &src.texture_view, &gpu_image.texture_view, Some(s));
+                t.rendered = true;
+                continue;
+            }
+        }
         let mut missing = false;
         for (id, image, size) in &t.textures {
+            if camera.is_some() { break; }
             let Some(src) = gpu_images.get(image) else {
                 missing = true;
                 continue;
             };
-            let entry = converted.entry(image.id()).or_insert_with(|| convert.target(device.wgpu_device(), *size));
+            let entry = converted.entry(image.id()).or_insert_with(|| Convert::target(device.wgpu_device(), *size));
             if entry.2 != *size {
-                *entry = convert.target(device.wgpu_device(), *size);
+                *entry = Convert::target(device.wgpu_device(), *size);
             }
-            convert.record(device.wgpu_device(), ctx.command_encoder(), &src.texture_view, &entry.1);
+            convert.record(device.wgpu_device(), ctx.command_encoder(), &src.texture_view, &entry.1, None);
             bindings.insert(*id, entry.1.clone());
         }
         if missing {
             // A texture not on the GPU yet; try again next frame.
             continue;
         }
-        let (own, resources) = t.own.get_or_insert_with(|| {
-            Renderer::new_with(
-                device.wgpu_device(),
-                &RenderTargetConfig { format: TARGET_FORMAT, width: window.x.min(u16::MAX as u32) as u16, height: window.y.min(u16::MAX as u32) as u16 },
-                RenderSettings::default(),
-            )
-        });
-        if let Err(err) = own.render(
-            &t.scene,
-            resources,
-            device.wgpu_device(),
-            queue.as_ref(),
-            ctx.command_encoder(),
-            &RenderSize { width: t.size.x.min(u16::MAX as u32) as u16, height: t.size.y.min(u16::MAX as u32) as u16 },
-            &gpu_image.texture_view,
-            None,
-            &bindings,
-            TargetInit::Clear(ClearSettings::default()),
-        ) {
-            error!("vello_gpu render failed: {err}");
-            continue;
+        let renderer = inner.get_or_insert_with(|| Renderer::new(device.wgpu_device()));
+        renderer.render(&mut t.scene, device.wgpu_device(), queue.as_ref(), ctx.command_encoder(),
+            t.surround.as_ref().map_or(&*gpu_image.texture_view, |s| &s.view), &bindings);
+        if let (Some(s), Some(src)) = (&mut t.surround, camera) {
+            s.ready = true;
+            convert.record(device.wgpu_device(), ctx.command_encoder(), &src.texture_view, &gpu_image.texture_view, Some(s));
         }
         t.rendered = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_requires_one_unscoped_opaque_pixel_aligned_camera() {
+        let viewport = Rect::new(0., 0., 80., 80.);
+        let check = |at, kind, count, clipped| {
+            let list = std::sync::Arc::new(Recorded::record(|b| {
+                for _ in 0..count {
+                    let draw = |b: &mut super::super::DisplayListBuilder<'_>| {
+                        b.texture(at, Handle::default(), UVec2::splat(64), 1, kind);
+                    };
+                    if clipped { b.clipped(Affine::IDENTITY, viewport, draw); } else { draw(b); }
+                }
+                b.fill(Affine::IDENTITY, peniko::Color::BLACK, viewport);
+            }));
+            camera_rect(&[Item { cache: None, base: Affine::IDENTITY, list: &list }], viewport)
+        };
+        let camera = TextureKind::OpaqueCamera;
+        assert_eq!(check(Affine::translate((-10., 4.)), camera, 1, false), Some(Rect::new(-10., 4., 54., 68.)));
+        assert!(check(Affine::IDENTITY, camera, 2, false).is_none());
+        assert!(check(Affine::IDENTITY, camera, 1, true).is_none());
+        assert!(check(Affine::IDENTITY, TextureKind::Raster, 1, false).is_none());
+        assert!(check(Affine::scale(2.), camera, 1, false).is_none());
+        assert!(check(Affine::translate((0.5, 0.)), camera, 1, false).is_none());
+    }
+
+    #[test]
+    fn only_texture_pixels_can_change_without_reencoding() {
+        let texture = |version, transform, size, kind, image| DrawCmd::Texture {
+            version, transform, size, kind, image,
+        };
+        let id = Affine::IDENTITY;
+        let size = UVec2::splat(64);
+        let initial = [texture(1, id, size, TextureKind::OpaqueCamera, Handle::default())];
+        let changed = [texture(2, id, size, TextureKind::OpaqueCamera, Handle::default())];
+        assert!(same_encoding(&initial, &changed));
+        for cmd in [
+            texture(2, Affine::scale(2.), size, TextureKind::OpaqueCamera, Handle::default()),
+            texture(2, id, size * 2, TextureKind::OpaqueCamera, Handle::default()),
+            texture(2, id, size, TextureKind::Raster, Handle::default()),
+            texture(2, id, size, TextureKind::OpaqueCamera, bevy::asset::uuid_handle!("b0b746d2-1b36-44c8-a6c8-9f87f11b2668")),
+            DrawCmd::PopLayer,
+        ] {
+            assert!(!same_encoding(&initial, &[cmd]));
+        }
+        assert!(!same_encoding(&initial, &[]));
+        let mut both = changed.to_vec();
+        both.push(DrawCmd::PopLayer);
+        assert!(!same_encoding(&initial, &both));
     }
 }

@@ -1,6 +1,6 @@
 //! Alpha-blending stress fixture, behind `?bevy=alpha`.
 //!
-//! Exists to verify that the two vector backends composite translucency
+//! Exists to verify that WebGPU and WebGL2 composite translucency
 //! identically. Semi-transparent overlap is where the backends can differ
 //! without it being obvious: premultiplied-vs-straight alpha, and sRGB decode
 //! applied to premultiplied colour, are both invisible at α = 1 and both wrong
@@ -19,15 +19,12 @@
 //!
 //! # What it deliberately covers
 //!
-//! - every [`Shape`](crate::vector::DisplayList) variant, so the `fill_rect`
-//!   fast path and the general path pipeline are both exercised;
+//! - rectangles, rounded rectangles, circles and paths;
 //! - fills *and* strokes, since stroke expansion produces its own coverage;
 //! - alphas from 0.06 to 0.85, including values low enough that a squared alpha
 //!   would be visually obvious;
 //! - deep overlap, so per-pixel error compounds rather than cancelling;
-//! - translucent content **inside clip layers**, which is where Vello Hybrid
-//!   routes through intermediate textures and composites them back — the path
-//!   most likely to differ.
+//! - translucent content inside nested stencil clips.
 
 use bevy::prelude::*;
 use kurbo;
@@ -120,8 +117,6 @@ pub fn render_alpha_stress_static(
                 ]);
                 let t = kurbo::Affine::IDENTITY;
                 match i % 4 {
-                    // Axis-aligned rect: takes Vello Hybrid's `fill_rect` fast
-                    // path, which is a different code path from the rest.
                     0 => b.fill(
                         t,
                         color,
@@ -165,9 +160,7 @@ pub fn render_alpha_stress_static(
                 );
             }
 
-            // Translucent content inside a nested clip. Hybrid composites layers
-            // through intermediate textures, so this is the path where an alpha
-            // convention error is most likely to survive everything above.
+            // Overlap translucent shapes under a second stencil reference.
             let inner = kurbo::Rect::new(x0 + w * 0.10, y0 + h * 0.55, x0 + w * 0.62, y0 + h * 0.95);
             b.clipped(kurbo::Affine::IDENTITY, inner, |b| {
                 for k in 0..26 {

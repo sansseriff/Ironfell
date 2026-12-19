@@ -73,7 +73,10 @@ page.on("console", (m) => {
   if (text.includes("drawn a frame late")) late.push(text);
   // Rust panics can be caught by the frame wrapper rather than surfacing as
   // pageerror. They must still fail a smoke/benchmark run.
-  if (text.includes("panicked at")) commandFailed = true;
+  if (/panicked at|Caught rendering error|renderer stopped|path tessellation failed/i.test(text)) {
+    commandFailed = true;
+    if (errors.length < 10) errors.push(text.slice(0, 500));
+  }
 });
 
 // Default panel offsets are CSS px. Benchmarks address physical panel px,

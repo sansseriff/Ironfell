@@ -18,7 +18,9 @@ the product handoff, numbered Bitter Lesson plans and integration recovery queue
      [`specs/engine.md`](specs/engine.md), the grounded discrete-variation & inspectability
      plan in [`specs/patches.md`](specs/patches.md), and the post-mortem of the reverted
      universal patch algebra in [`notes/postmortem-universal-patch-algebra.md`](notes/postmortem-universal-patch-algebra.md).
-   - **Rendering performance** (stage H) uses [the rendering handoff](handoff-render.md) §4.
+   - **Rendering performance** (stage H) uses [the rendering handoff](handoff-render.md) §4. See the
+  [retained mesh renderer](rendering/retained-mesh.md) for the current implementation and the
+  [Trial D investigation report](rendering/investigation-report.md) for earlier measurements.
    - [Recovery verification](integration-recovery.md) and the [audit](notes/integration-audit.md)
      are historical evidence.
 3. **[`.claude/skills/run-iron/SKILL.md`](../.claude/skills/run-iron/SKILL.md)**: build,
@@ -137,6 +139,8 @@ that orders them gives them a key.
 
 | Document | Use it for |
 |---|---|
+| [Reactive rendering](rendering/reactive-rendering.md) | Aardvark, Rive and ThorVG findings, shared 2D and 3D resources, live camera experiment and Bevy decision |
+| [Renderer qualification](rendering/renderer-qualification.md) | Reference renderers, pixel tolerances, independent motion and benchmark coverage |
 | [`architecture.md`](rendering/architecture.md) | How 2D rendering works now, what Vello can retain, the decisions, caching contracts and acceptance tests |
 | [`render-benchmark.md`](rendering/render-benchmark.md) | In-app measurements and protocol; raw runs in [`benchmarks/`](rendering/benchmarks/) |
 | [`renderer-sanity-checks.md`](rendering/renderer-sanity-checks.md) | Build/DPR pitfalls, Canvas2D/ThorVG/standalone Vello controls, renderer-family experiments (§10) |

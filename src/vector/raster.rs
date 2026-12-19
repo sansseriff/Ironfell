@@ -33,9 +33,9 @@
 //!
 //! Baking is budgeted ([`BAKE_MS`] of encode a frame, visible tiles first,
 //! nearest the centre first). Each tile is encoded into a scene of its own
-//! slot's size, so Vello culls everything outside it, then rendered and
+//! slot's size, clipped by the viewport, then rendered and
 //! copied into its slot: a scene the size of a page would make every tile
-//! pay for strips across the whole page.
+//! clear the whole page.
 
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::platform::time::Instant;
@@ -43,10 +43,8 @@ use bevy::prelude::Entity;
 use kurbo::{Affine, BezPath, Rect, Shape as _};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use vello_common::TextureId;
-use vello_common::geometry::RectU16;
-use vello_common::paint::{Image as VelloImage, ImageSource};
-use vello_gpu::{ClearSettings, RenderSize, Renderer, Resources, Scene, TargetInit, TextureBindings};
+use super::mesh::{TextureId,TextureBindings,Scene,Renderer};
+
 
 /// Baked tile scenes kept for reuse; more than a frame's bakes need.
 const POOL: usize = 16;
@@ -108,7 +106,7 @@ const BAKE_MS: f32 = 6.0;
 /// existing tiling instead of baking one.
 const STRETCH: (f64, f64) = (0.5, 2.0);
 
-/// Texture ids of atlas pages, as Vello knows them: page `i` is `BASE + i`.
+/// Texture ids of atlas pages, in the mesh renderer: page `i` is `BASE + i`.
 const PAGE_TEXTURE_BASE: u64 = 0x7261_7374_6572_0000;
 
 /// Some view has raster work left (tiles to bake, a chunk about to turn
@@ -226,7 +224,7 @@ pub(super) struct Item<'a> {
 
 /// Draws a list into a scene under `base`, culled to `cull` (scene px):
 /// the backend's `emit_list`. Returns the commands emitted.
-pub(super) type Emit<'a> = dyn FnMut(&mut Scene, &Recorded, Affine, Rect) -> u32 + 'a;
+pub(super) type Emit<'a> = dyn FnMut(&mut Scene, &Arc<Recorded>, Affine, Rect, Option<&mut TextureBindings>) -> u32 + 'a;
 
 /// What a view's build cost.
 #[derive(Default)]
@@ -414,9 +412,9 @@ impl Page {
     }
 
     /// A slot's rectangle on the page, gutter included.
-    fn rect(slot: u16) -> RectU16 {
+    fn rect(slot: u16) -> Rect {
         let (x, y) = ((slot as i32 % ROW) * SLOT, (slot as i32 / ROW) * SLOT);
-        RectU16::new(x as u16, y as u16, (x + SLOT) as u16, (y + SLOT) as u16)
+        Rect::new(x as f64, y as f64, (x + SLOT) as f64, (y + SLOT) as f64)
     }
 }
 
@@ -483,7 +481,7 @@ pub(super) struct Raster {
     enabled: bool,
     /// This frame's baked tiles, each a slot-sized scene, rendered and
     /// copied into their slots by `render_pages`; and spent scenes.
-    bakes: Vec<(Scene, Slot)>,
+    bakes: Vec<(Scene, Slot, TextureBindings)>,
     pool: Vec<Scene>,
     /// Where a tile renders before it is copied into its slot.
     scratch: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -804,7 +802,7 @@ impl Raster {
             }
             let it = &items[i];
             if visible(it) {
-                let n = emit(scene, it.list, it.base, viewport);
+                let n = emit(scene, it.list, it.base, viewport, None);
                 built.emitted += n;
                 built.live_cmds += n;
             } else if it.list.bounds().is_some() {
@@ -955,10 +953,9 @@ impl Raster {
                 if h < members.len() && !cull.is_zero_area() {
                     let m = &members[h];
                     if m.list.bounds().is_some_and(|b| !m.base.transform_rect_bbox(b).intersect(cull).is_zero_area()) {
-                        scene.reset_transform();
-                        scene.push_clip_path(&clip);
-                        let n = emit(scene, m.list, m.base, cull);
-                        scene.pop_clip();
+                        scene.clip_path(device, &clip);
+                        let n = emit(scene, m.list, m.base, cull, None);
+                        scene.pop();
                         drawn += n;
                         built.live_cmds += n;
                     }
@@ -1060,16 +1057,15 @@ impl Raster {
                 clip.extend(r.path_elements(0.1));
                 cull = cull.union(*r);
             }
-            scene.reset_transform();
-            scene.push_clip_path(&clip);
+            scene.clip_path(device, &clip);
             for m in members {
                 if m.list.bounds().is_some_and(|b| !m.base.transform_rect_bbox(b).intersect(cull).is_zero_area()) {
-                    let n = emit(scene, m.list, m.base, cull);
+                    let n = emit(scene, m.list, m.base, cull, None);
                     drawn += n;
                     built.live_cmds += n;
                 }
             }
-            scene.pop_clip();
+            scene.pop();
         }
         drawn
     }
@@ -1124,15 +1120,9 @@ impl Raster {
             pages.push(s.page);
         }
         let slot = Page::rect(s.slot);
-        scene.reset_transform();
-        scene.set_paint(VelloImage {
-            image: ImageSource::external_texture(TextureId(PAGE_TEXTURE_BASE + s.page as u64), slot, true),
-            sampler: peniko::ImageSampler::default(),
-        });
-        // Image px (from the slot's corner) → bucket px → scene px.
-        scene.set_paint_transform(to_scene * Affine::translate(((t.0 * TILE - GUTTER) as f64, (t.1 * TILE - GUTTER) as f64)));
-        scene.fill_rect(&r);
-        scene.reset_paint_transform();
+        let placement = to_scene * Affine::translate(((t.0 * TILE - GUTTER) as f64, (t.1 * TILE - GUTTER) as f64));
+        let source = Affine::translate(slot.origin().to_vec2()) * placement.inverse();
+        scene.image(TextureId(PAGE_TEXTURE_BASE + s.page as u64), Affine::IDENTITY, r, source, false, false);
         1
     }
 
@@ -1166,14 +1156,15 @@ impl Raster {
         let touches = |m: &Item<'_>| m.list.bounds().is_some_and(|b| !b.intersect(reach).is_zero_area());
         let mut tile = Tile::Empty;
         if members.iter().any(touches) {
-            let mut scene = self.pool.pop().unwrap_or_else(|| Scene::new(SLOT as u16, SLOT as u16));
+            let mut scene = self.pool.pop().unwrap_or_default();
             // List space → slot px: the square's corner lands inside the
             // gutter.
             let to_slot = Affine::translate(((GUTTER - t.0 * TILE) as f64, (GUTTER - t.1 * TILE) as f64)) * at.to_bucket();
             let cull = Rect::new(0.0, 0.0, SLOT as f64, SLOT as f64).inflate(2.0, 2.0);
             let mut n = 0;
+            let mut bindings = TextureBindings::new();
             for m in members.iter().filter(|m| touches(m)) {
-                n += emit(&mut scene, m.list, to_slot, cull);
+                n += emit(&mut scene, m.list, to_slot, cull, Some(&mut bindings));
             }
             self.last_bake_cmds = n;
             let slot = if n > 0 { self.alloc(device) } else { None };
@@ -1182,7 +1173,7 @@ impl Raster {
                     let page = &mut self.pages[s.page as usize];
                     page.owner[s.slot as usize] = Some(Owner { group: id, tiling: key, tile: t });
                     page.used[s.slot as usize] = self.now;
-                    self.bakes.push((scene, s));
+                    self.bakes.push((scene, s, bindings));
                     tile = Tile::At(s);
                 }
                 None => {
@@ -1306,10 +1297,9 @@ impl Raster {
     }
 
     /// Render this frame's baked tiles into their slots, before any view
-    /// samples them: each into the scratch texture, then copied. One
-    /// submission each, since consecutive renders share the renderer's
-    /// upload buffers.
-    pub fn render_pages(&mut self, renderer: &mut Renderer, resources: &mut Resources, device: &wgpu::Device, queue: &wgpu::Queue) {
+    /// samples them. The copy follows its render in the same submission,
+    /// so the scratch attachment can be reused for the next slot.
+    pub fn render_pages(&mut self, renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, batch: &mut Option<wgpu::CommandEncoder>) {
         if self.bakes.is_empty() {
             return;
         }
@@ -1328,31 +1318,15 @@ impl Raster {
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             (texture, view)
         });
-        for (mut scene, s) in self.bakes.drain(..) {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("raster bake") });
-            match renderer.render(
-                &scene,
-                resources,
-                device,
-                queue,
-                &mut encoder,
-                &RenderSize { width: SLOT as u16, height: SLOT as u16 },
-                scratch_view,
-                None,
-                &TextureBindings::new(),
-                TargetInit::Clear(ClearSettings::default()),
-            ) {
-                Ok(()) => {
-                    let slot = Page::rect(s.slot);
-                    encoder.copy_texture_to_texture(
-                        wgpu::TexelCopyTextureInfo { texture: scratch, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                        wgpu::TexelCopyTextureInfo { texture: &self.pages[s.page as usize].texture, mip_level: 0, origin: wgpu::Origin3d { x: slot.x0 as u32, y: slot.y0 as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
-                        wgpu::Extent3d { width: SLOT as u32, height: SLOT as u32, depth_or_array_layers: 1 },
-                    );
-                }
-                Err(err) => bevy::log::error!("raster bake failed: {err}"),
-            }
-            queue.submit([encoder.finish()]);
+        let encoder = batch.get_or_insert_with(|| device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Iron tiles and views") }));
+        for (mut scene, s, bindings) in self.bakes.drain(..) {
+            renderer.render(&mut scene, device, queue, encoder, scratch_view, &bindings);
+            let slot = Page::rect(s.slot);
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo { texture: scratch, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo { texture: &self.pages[s.page as usize].texture, mip_level: 0, origin: wgpu::Origin3d { x: slot.x0 as u32, y: slot.y0 as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::Extent3d { width: SLOT as u32, height: SLOT as u32, depth_or_array_layers: 1 },
+            );
             scene.reset();
             if self.pool.len() < POOL {
                 self.pool.push(scene);
@@ -1388,7 +1362,7 @@ fn cost(list: &Recorded) -> usize {
 /// every frame), no filter (a drop shadow reads beyond a tile), and no blend
 /// that reads what is under it.
 fn bakeable(list: &Recorded) -> bool {
-    !list.cmds().iter().any(|c| matches!(c, DrawCmd::Texture { .. } | DrawCmd::PushShadow { .. } | DrawCmd::PushBlur { .. } | DrawCmd::PushBlend { .. }))
+    !list.cmds().iter().any(|c| matches!(c, DrawCmd::Texture { .. } | DrawCmd::BlurredRect { .. } | DrawCmd::PushShadow { .. } | DrawCmd::PushBlur { .. } | DrawCmd::PushBlend { .. }))
 }
 
 /// What a recording change could have repainted, in composition space: the

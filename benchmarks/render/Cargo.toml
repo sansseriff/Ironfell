@@ -1,0 +1,32 @@
+[package]
+name = "iron-render-bench"
+default-run = "iron-render-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wgpu = "30"
+vello_gpu = { version = "0.3.0", default-features = false, features = ["wgpu"] }
+kurbo = "0.13.1"
+peniko = "0.6.1"
+bytemuck = "1"
+futures-lite = "2"
+serde_json = "1"
+
+[features]
+qualification = ["dep:ironfell", "dep:vello"]
+
+[dependencies.ironfell]
+path = "../.."
+optional = true
+features = ["webgpu", "mesh-bench"]
+
+[dependencies.vello]
+version = "=0.12.1"
+optional = true
+
+[[bin]]
+name = "qualify"
+path = "src/qualify.rs"
+required-features = ["qualification"]

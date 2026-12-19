@@ -55,6 +55,7 @@ pub fn draw_shape(shape: &Shape2d) -> crate::vector::Shape {
             iron_document::shape::to_bez(&iron_document::shape::ellipse_outline(rx as f64, ry as f64, arc)).into()
         }
         // The packed path's cached outline itself (packed-paths.md §2.1).
+        Shape2d::Series(s) => Shape::Series(s.clone()),
         Shape2d::Path { outline, .. } => outline.clone().into(),
     }
 }

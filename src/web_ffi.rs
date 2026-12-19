@@ -43,6 +43,8 @@ pub fn init_bevy_app_with_canvas(
         "init_bevy_app_with_canvas variant_flags={variant_flags}"
     ));
 
+    #[cfg(feature = "coax-probe")]
+    crate::vector::probe::init(canvas.clone());
     let offscreen_canvas = OffscreenCanvas::new(canvas, scale_factor, 1);
     let view_obj = ViewObj::from_offscreen_canvas(offscreen_canvas);
 
@@ -109,6 +111,9 @@ pub fn set_frame_time(ptr: u64, ahead_ms: f64) {
 pub fn enter_frame_with_mouse(ptr: u64, mouse_x: f32, mouse_y: f32, has_mouse_update: bool) {
     let app = unsafe { &mut *(ptr as *mut WorkerApp) };
     
+    #[cfg(feature = "coax-probe")]
+    if crate::vector::probe::replay(app) { return; }
+
     // Update mouse position first if provided
     if has_mouse_update {
         let position = app.to_physical_size(mouse_x, mouse_y);

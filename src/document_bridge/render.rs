@@ -757,7 +757,7 @@ impl Draw<'_> {
                     let placement = self.world(id);
                     if let Some(img) = self.embed_images.0.get(&key) {
                         let to_embed = kurbo::Affine::scale_non_uniform(w / img.size.x.max(1) as f64, h / img.size.y.max(1) as f64);
-                        b.texture(base * placement * to_embed, img.image.clone(), img.size, img.version, false);
+                        b.texture(base * placement * to_embed, img.image.clone(), img.size, img.version, crate::vector::TextureKind::OpaqueCamera);
                     }
                     let frame = kurbo::Rect::new(0.0, 0.0, w, h);
                     let lit = self.lit(id).is_some();
@@ -863,7 +863,7 @@ impl Draw<'_> {
             && let Shape2d::Rect { w, h, .. } = d.shape
         {
             let to_box = kurbo::Affine::scale_non_uniform(w as f64 / img.size.x.max(1) as f64, h as f64 / img.size.y.max(1) as f64);
-            b.texture(affine * to_box, img.image.clone(), img.size, img.version, true);
+            b.texture(affine * to_box, img.image.clone(), img.size, img.version, crate::vector::TextureKind::Raster);
             return;
         }
         let shape = nest::draw_shape(&d.shape);
@@ -937,7 +937,7 @@ impl Draw<'_> {
                             let rule = if *even_odd { peniko::Fill::EvenOdd } else { peniko::Fill::NonZero };
                             b.fill_with_rule(affine, brush, rule, f.clone());
                         }
-                        Shape2d::Path { fill: None, .. } => {}
+                        Shape2d::Series(_) | Shape2d::Path { fill: None, .. } => {}
                         _ => b.fill(affine, brush, painted.clone()),
                     }
                 }
@@ -954,8 +954,9 @@ impl Draw<'_> {
                     let offset = kurbo::Vec2::new(s.dx as f64, s.dy as f64);
                     let color = peniko::Color::new(s.color);
                     let std_dev = s.std_dev as f64;
-                    // A plain or evenly rounded rect: Vello's analytic blur,
-                    // no offscreen pass. Anything else: a filter layer.
+                    // Plain and evenly rounded rectangles can describe their
+                    // shadow with a single blurred shape. Other shadows
+                    // use the painted group's alpha as their source.
                     let analytic = match &painted {
                         crate::vector::Shape::Rect(r) => Some((*r, 0.0)),
                         crate::vector::Shape::RoundedRect(r) => r.radii().as_single_radius().map(|radius| (r.rect(), radius)),

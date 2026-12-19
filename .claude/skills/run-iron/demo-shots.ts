@@ -17,7 +17,7 @@ const [w, h] = (process.env.SIZE ?? '1680x1000').split('x').map(Number);
 const schemes = (process.env.SCHEMES ?? 'light,dark').split(',') as ('light' | 'dark')[];
 const dprs = (process.env.DPRS ?? '1,2').split(',').map(Number);
 const only = process.argv.slice(2);
-const root = join(import.meta.dir, '../../../.agents/demo-shots');
+const root = process.env.SHOT_ROOT ?? join(import.meta.dir, '../../../.agents/demo-shots');
 const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'],
@@ -28,6 +28,11 @@ try {
       const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, colorScheme: scheme });
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
+      page.on('console', (msg) => {
+        if (/Caught rendering error|renderer stopped|panicked at|validation error|path tessellation failed/i.test(msg.text())) {
+          errors.push(msg.text().slice(0, 500));
+        }
+      });
       await page.goto(url);
       await page.waitForSelector('.loading', { state: 'detached', timeout: 60000 });
       await page.waitForFunction(() => ((window as any).__dock?.panels.length ?? 0) > 3, undefined, { timeout: 30000 });
@@ -36,6 +41,7 @@ try {
       await page.waitForTimeout(1500);
       const titles: string[] = await page.evaluate(() =>
         (window as any).__dock.panels.filter((p: any) => p.params?.spec?.notation === 'composition' && (p.id === 'viewer' || p.params.spec.source.startsWith('#'))).map((p: any) => p.title));
+      if (!titles.length || only.some(t => !titles.includes(t))) throw Error('Missing demo tabs');
       const dir = join(root, `${scheme}-${dpr}x`);
       await mkdir(dir, { recursive: true });
       for (const title of titles) {
@@ -51,7 +57,7 @@ try {
         await page.screenshot({ path: file, clip: rect });
         console.log(file);
       }
-      if (errors.length) console.log(`page errors (${scheme} ${dpr}x): ${errors.join(' | ')}`);
+      if (errors.length) throw Error(`page errors (${scheme} ${dpr}x): ${errors.join(' | ')}`);
       await page.close();
     }
   }

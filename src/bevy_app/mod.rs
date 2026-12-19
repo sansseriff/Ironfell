@@ -63,11 +63,6 @@ pub const VARIANT_EMPTY: u32 = 1 << 2;
 /// Add the alpha-blending stress fixture (`?bevy=alpha`). Combines with
 /// the other diagnostic variants.
 pub const VARIANT_ALPHA_STRESS: u32 = 1 << 4;
-/// Once selected classic Vello instead of Hybrid. Classic is no longer wired
-/// in (`bevy_vello` lags Bevy releases; see plans/handoff-render.md), so the
-/// flag is accepted and ignored.
-pub const VARIANT_CLASSIC_BACKEND: u32 = 1 << 5;
-
 /// The canvas background in the light and dark themes: behind 2D panels and
 /// in 3D views. Both match the shell's `--bg` (src-ui/app.css), so the
 /// active tab joins the canvas beneath it.
@@ -137,7 +132,15 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
         return WorkerApp::new(app, window_entity);
     }
 
-    let mut default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest());
+    // Iron uses forward materials and no depth/normal prepasses.
+    let mut default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest())
+        .set(bevy::pbr::PbrPlugin {
+            #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+            use_gpu_instance_buffer_builder: !crate::vector::probe::retained::cpu_builder(),
+            prepass_enabled: false,
+            add_default_deferred_lighting_plugin: false,
+            ..default()
+        });
 
     // By default, a primary window gets spawned by `WindowPlugin`, contained in `DefaultPlugins`
     // Do NOT create an implicit primary window; all windows are created explicitly
@@ -195,9 +198,7 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
 
     app.add_plugins((
         default_plugins,
-        // One renderer: the sparse-strips backend. A second one would be a
-        // sibling of `vector::hybrid` on the same view-texture path.
-        VectorPlugin::hybrid_only(),
+        VectorPlugin,
         FrameTimeDiagnosticsPlugin {
             max_history_length: MAX_HISTORY_LENGTH,
             smoothing_factor: 2.0 / (MAX_HISTORY_LENGTH as f64 + 1.0),
@@ -208,6 +209,9 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
         DocumentPlugin,
         crate::perf::PerfPlugin,
     ));
+
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    crate::vector::probe::retained::install(&mut app);
 
     // A command that fails (one on an entity despawned earlier in the frame,
     // say) is logged, not fatal: a dead canvas loses the user's session, a

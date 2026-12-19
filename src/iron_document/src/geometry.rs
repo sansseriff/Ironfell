@@ -33,10 +33,11 @@ impl PackedContour {
 }
 
 /// A path's outlines. The drawn outlines and bounds are built on first read
-/// and kept behind a boxed `OnceLock` so `Geometry` stays compact (40 bytes).
+/// and kept behind a boxed `OnceLock` so `Geometry` stays compact.
 #[derive(Default)]
 pub struct Geometry {
     contours: Vec<PackedContour>,
+    series: Option<Arc<crate::retained::Series>>,
     cache: OnceLock<Box<Outlines>>,
 }
 
@@ -148,7 +149,15 @@ impl ArcLenTable {
 
 impl Geometry {
     pub fn new(contours: Vec<PackedContour>) -> Geometry {
-        Geometry { contours, cache: OnceLock::new() }
+        Geometry { contours, ..Default::default() }
+    }
+
+    pub fn series(&self) -> Option<&Arc<crate::retained::Series>> {
+        self.series.as_ref()
+    }
+
+    pub(crate) fn from_series(series: crate::retained::Series) -> Self {
+        Self { series: Some(Arc::new(series)), ..Default::default() }
     }
 
     /// The empty geometry, shared: `path.d`'s default.
@@ -244,35 +253,35 @@ impl Geometry {
 
     /// `self`'s contours followed by `other`'s: `+` on paths (plot.md §2.1).
     pub fn join(&self, other: &Geometry) -> Geometry {
-        Geometry::new(self.contours.iter().chain(other.contours.iter()).cloned().collect())
+        Geometry::new(self.contours().iter().chain(other.contours().iter()).cloned().collect())
     }
 
     pub fn contours(&self) -> &[PackedContour] {
-        &self.contours
+        self.series().map_or(&self.contours, |s| s.fallback().contours())
     }
 
     pub fn into_contours(self) -> Vec<PackedContour> {
-        self.contours
+        if let Some(s) = self.series { s.fallback().contours().to_vec() } else { self.contours }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.contours.is_empty()
+        self.series().map_or_else(|| self.contours.is_empty(), |s| s.origin().is_none())
     }
 
     pub fn anchor_count(&self) -> usize {
-        self.contours.iter().map(|c| c.anchors.len()).sum()
+        self.contours().iter().map(|c| c.anchors.len()).sum()
     }
 
     /// Every anchor mapped through `f`, contours and closedness kept.
     pub fn map_anchors(&self, mut f: impl FnMut(Anchor) -> Anchor) -> Geometry {
-        Geometry::new(self.contours.iter().map(|c| PackedContour { closed: c.closed, anchors: c.anchors.iter().map(|&a| f(a)).collect() }).collect())
+        Geometry::new(self.contours().iter().map(|c| PackedContour { closed: c.closed, anchors: c.anchors.iter().map(|&a| f(a)).collect() }).collect())
     }
 
     fn outlines(&self) -> &Outlines {
         self.cache.get_or_init(|| {
             let mut outline = BezPath::new();
             let mut fill = BezPath::new();
-            for c in &self.contours {
+            for c in self.contours() {
                 append(&mut outline, &c.anchors, c.closed);
                 if c.draws_closed() {
                     append(&mut fill, &c.anchors, true);
@@ -307,14 +316,14 @@ impl Geometry {
 
     /// The outline's tight bounds, in the path's space.
     pub fn bounds(&self) -> Rect {
-        self.outlines().bounds
+        self.series().map_or_else(|| self.outlines().bounds, |s| s.bounds)
     }
 
     /// The file form: `[[closed, [x, y, ix, iy, ox, oy, …]], …]`.
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::Value as J;
         J::Array(
-            self.contours
+            self.contours()
                 .iter()
                 .map(|c| {
                     let nums = c.anchors.iter().flat_map(|a| [a.at.x, a.at.y, a.inn.x, a.inn.y, a.out.x, a.out.y]).map(|n| serde_json::json!(n)).collect();
@@ -365,13 +374,13 @@ pub(crate) fn append(path: &mut BezPath, points: &[Anchor], closed: bool) {
 
 impl Clone for Geometry {
     fn clone(&self) -> Geometry {
-        Geometry::new(self.contours.clone())
+        Self { series: self.series.clone(), contours: self.contours.clone(), ..Default::default() }
     }
 }
 
 impl PartialEq for Geometry {
     fn eq(&self, other: &Geometry) -> bool {
-        std::ptr::eq(self, other) || self.contours == other.contours
+        std::ptr::eq(self, other) || (self.series == other.series && self.contours == other.contours)
     }
 }
 
@@ -385,7 +394,7 @@ impl fmt::Display for Geometry {
     /// The model surface's summary: `38 contours, 2,140 anchors`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let plural = |n: usize, one: &str| format!("{} {one}{}", thousands(n), if n == 1 { "" } else { "s" });
-        write!(f, "{}, {}", plural(self.contours.len(), "contour"), plural(self.anchor_count(), "anchor"))
+        write!(f, "{}, {}", plural(self.contours().len(), "contour"), plural(self.anchor_count(), "anchor"))
     }
 }
 

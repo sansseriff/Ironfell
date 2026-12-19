@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// visible rectangles (phase 4, step 3). A loaded document is a new store:
 /// its observers are registered again.
 pub fn observe(mut store: ResMut<DocumentStore>, views: Res<super::PanelViews>, embeds: Res<super::EmbedViews>, captures: Query<&super::capture::CaptureView>, mut held: Local<BTreeMap<String, (iron_document::ObserverId, iron_document::Interest)>>) {
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _timer = crate::vector::probe::Timer::new("graph observe");
     if store.0.observing_all() {
         store.0.set_observe_all(false);
         held.clear();
@@ -67,6 +69,8 @@ pub fn observe(mut store: ResMut<DocumentStore>, views: Res<super::PanelViews>, 
 
 /// The requests to the host's Model service (`model_loader.ts`).
 fn send(events: &crate::host_events::HostEvents, due: Vec<iron_document::query::Request>) {
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _timer = crate::vector::probe::Timer::new("graph send");
     if due.is_empty() {
         return;
     }
@@ -103,6 +107,13 @@ fn emit(events: &crate::host_events::HostEvents, event: crate::host_events::Engi
 /// set (`writes`, bitter-lesson BL-5), applied as one undo step. Whether
 /// the answer was the one waited for.
 pub fn take_answer(store: &mut iron_document::Store, node: NodeId, seq: u64, ok: bool, mut payload: serde_json::Value) -> bool {
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        crate::vector::probe::answer(node.to_string());
+        crate::vector::probe::validity::answer(node, &payload);
+    }
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _timer = crate::vector::probe::Timer::new("graph take_answer");
     let writes = payload.as_object_mut().and_then(|p| p.remove("writes"));
     let action = payload.as_object_mut().and_then(|p| p.remove("action")).and_then(|a| a.as_str().map(str::to_owned));
     let result = if ok { Ok(iron_document::query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
@@ -152,15 +163,36 @@ fn collect(store: &mut iron_document::Store) -> bool {
 /// answers are collected (`collect`). Runs before the gesture's document
 /// sync, so what it publishes is drawn this frame.
 pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<crate::host_events::HostEvents>) {
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _timer = crate::vector::probe::Timer::new("graph ask_queries");
     if !store.0.motion_enabled() {
         return;
     }
     let now = time.elapsed_secs_f64();
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let scan = {
+        crate::vector::probe::after_tools(true);
+        crate::vector::probe::Timer::new("graph before collection")
+    };
     let (mut due, mut published) = store.bypass_change_detection().0.ask_queries(now);
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        drop(scan);
+        crate::vector::probe::count("before requests", due.len());
+        crate::vector::probe::count("before published", published as usize);
+    }
     due.extend(store.bypass_change_detection().0.take_action_requests());
     send(&events, due);
     if collect(&mut store.bypass_change_detection().0) {
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        let scan = crate::vector::probe::Timer::new("graph after collection");
         let (due, more) = store.bypass_change_detection().0.ask_queries(now);
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        {
+            drop(scan);
+            crate::vector::probe::count("after requests", due.len());
+            crate::vector::probe::count("after published", more as usize);
+        }
         published |= more;
         if !due.is_empty() {
             // Pass 2 (`BL-17`): a kernel returned a size that changed Taffy layout,
@@ -179,6 +211,8 @@ pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Re
 }
 
 pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<crate::host_events::HostEvents>, mut sources: ResMut<LiveSources>, mut marked: Local<BTreeSet<NodeId>>) {
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let _timer = crate::vector::probe::Timer::new("graph advance");
     // A loaded document is a new store: turn its motion on too.
     if !store.0.motion_enabled() {
         store.0.set_motion(true);
@@ -187,6 +221,11 @@ pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<cr
         let _t = crate::perf::span(crate::perf::Phase::Advance);
         store.bypass_change_detection().0.advance(time.elapsed_secs_f64())
     };
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        crate::vector::probe::after_tools(false);
+        crate::vector::probe::count("advance requests", out.queries.len());
+    }
     send(&events, out.queries);
     if out.changed {
         store.set_changed();

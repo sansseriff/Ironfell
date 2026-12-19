@@ -2556,7 +2556,7 @@ impl Reactive {
                     let out = n
                         .compiled
                         .eval(&n.expr, &read, Some(&n.ctx))
-                        .and_then(|v| as_leaf_kind(leaf, v))
+                        .and_then(|v| as_leaf_kind(leaf, v, resolved))
                         .and_then(|v| {
                             if leaf.path.is_structural() {
                                 Err(crate::expr::EvalError::Type(format!("{} decides structure and is read as its set value; a formula here is not used yet", leaf.path)))
@@ -3726,8 +3726,17 @@ fn read_with(
 /// A bound value as its leaf holds it: SVG path data on a geometry leaf
 /// (`path.d`) becomes geometry (plans/specs/plot.md §2), and a quoted word
 /// on a text leaf is text.
-fn as_leaf_kind(leaf: Leaf, v: Value) -> Result<Value, crate::expr::EvalError> {
+fn as_leaf_kind(leaf: Leaf, v: Value, resolved: &BTreeMap<Leaf, Value>) -> Result<Value, crate::expr::EvalError> {
     match v {
+        Value::Record { .. } if leaf.path.kind() == crate::value::ValueKind::Geometry && v.field("series").is_some() => {
+            let previous = match resolved.get(&leaf) {
+                Some(Value::Geometry(g)) => g.series().map(|s| s.as_ref()),
+                _ => None,
+            };
+            crate::retained::Series::resolve(v.field("series").unwrap(), previous)
+                .map(|s| Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_series(s))))
+                .ok_or_else(|| crate::expr::EvalError::Type("Invalid series columns or projection".into()))
+        }
         // Text on a path is SVG path data.
         Value::Str(text) | Value::Enum(text) if leaf.path.kind() == crate::value::ValueKind::Geometry => crate::geometry::Geometry::from_svg_path(&text)
             .map(|g| Value::Geometry(std::sync::Arc::new(g)))

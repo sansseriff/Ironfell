@@ -49,7 +49,7 @@ fn linear_from_srgb(srgb: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Vello's bytes: premultiplied and sRGB-encoded, in a UNORM texture.
+    // The 2D target contains premultiplied and sRGB-encoded, in a UNORM texture.
     let c = textureSample(plane_texture, plane_sampler, in.uv * uv_scale.xy);
     if (c.a <= 0.0) {
         discard;

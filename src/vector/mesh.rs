@@ -1,0 +1,1242 @@
+//! Immutable display-list runs become device-local triangle buffers. Placement,
+//! clipping and sampled images are per occurrence, including atlas bakes.
+use super::display_list::{Brush, DrawCmd, Recorded, Shape};
+use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
+use lyon_tessellation::{
+    BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers,
+    path::{Path, math::point},
+};
+use peniko::{Color, Fill};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
+use wgpu::{util::DeviceExt, *};
+
+#[derive(Copy, Clone, Eq, PartialEq, Hash)]
+pub(super) struct TextureId(pub u64);
+pub(super) type TextureBindings = HashMap<TextureId, TextureView>;
+type Vertex = [f32; 8];
+type Triangles = VertexBuffers<Vertex, u32>;
+
+fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
+    let [r, g, b, a] = c.components;
+    [p.x as f32, p.y as f32, uv.x as f32, uv.y as f32, r * a, g * a, b * a, a]
+}
+
+fn fill(
+    out: &mut Triangles,
+    tess: &mut FillTessellator,
+    shape: &Shape,
+    style: Option<&kurbo::Stroke>,
+    rule: Fill,
+    m: Affine,
+    color: Color,
+    scale: f64,
+) {
+    if let Shape::Rect(r) = shape
+        && style.is_none()
+    {
+        let first = out.vertices.len() as u32;
+        for p in [
+            Point::new(r.x0, r.y0),
+            Point::new(r.x1, r.y0),
+            Point::new(r.x0, r.y1),
+            Point::new(r.x1, r.y1),
+        ] {
+            out.vertices.push(vertex(m * p, p, color));
+        }
+        out.indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+        return;
+    }
+    let tol = (0.12 / (scale * stretch(m)).max(0.0001)).clamp(1e-6, 1.);
+    if style.is_none()
+        && let Shape::Path(p) = shape
+    {
+        triangulate(out, tess, p, rule, m, color, tol);
+        return;
+    }
+    let path = match shape {
+        Shape::Circle(s) => s.to_path(tol),
+        Shape::RoundedRect(s) => s.to_path(tol),
+        _ => shape.to_path(),
+    };
+    let path = if let Some(style) = style {
+        kurbo::stroke(path, style, &Default::default(), tol)
+    } else {
+        path
+    };
+    triangulate(out, tess, &path, rule, m, color, tol);
+}
+
+fn triangulate(
+    out: &mut Triangles,
+    tess: &mut FillTessellator,
+    path: &BezPath,
+    rule: Fill,
+    m: Affine,
+    color: Color,
+    tol: f64,
+) {
+    use kurbo::PathEl::*;
+    let mut b = Path::builder();
+    let mut open = false;
+    let pt = |p: Point| point(p.x as f32, p.y as f32);
+    for el in path.iter() {
+        match el {
+            MoveTo(p) => {
+                if open {
+                    b.end(true);
+                }
+                b.begin(pt(p));
+                open = true;
+            }
+            LineTo(p) if open => {
+                b.line_to(pt(p));
+            }
+            QuadTo(q, p) if open => {
+                b.quadratic_bezier_to(pt(q), pt(p));
+            }
+            CurveTo(q, r, p) if open => {
+                b.cubic_bezier_to(pt(q), pt(r), pt(p));
+            }
+            ClosePath if open => {
+                b.end(true);
+                open = false;
+            }
+            _ => {}
+        }
+    }
+    if open {
+        b.end(true);
+    }
+    let options = FillOptions::default()
+        .with_fill_rule(if rule == Fill::NonZero {
+            FillRule::NonZero
+        } else {
+            FillRule::EvenOdd
+        })
+        .with_tolerance(tol as f32);
+    if let Err(e) = tess.tessellate_path(
+        &b.build(),
+        &options,
+        &mut BuffersBuilder::new(out, |v: FillVertex| {
+            let p = Point::new(v.position().x as f64, v.position().y as f64);
+            vertex(m * p, p, color)
+        }),
+    ) {
+        bevy::log::warn!("path tessellation failed {e:?}");
+    }
+}
+
+pub(super) fn stretch(m: Affine) -> f64 {
+    let [a, b, c, d, ..] = m.as_coeffs();
+    (a + d).hypot(b - c) * 0.5 + (a - d).hypot(b + c) * 0.5
+}
+
+struct Mesh {
+    bounds: Rect,
+    vertices: Buffer,
+    indices: Buffer,
+    count: u32,
+}
+fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
+    if t.indices.is_empty() {
+        return None;
+    }
+    let buffer = |usage, contents| {
+        d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Iron retained triangles"),
+            usage,
+            contents,
+        })
+    };
+    let bounds = t
+        .vertices
+        .iter()
+        .map(|v| Rect::new(v[0] as f64, v[1] as f64, v[0] as f64, v[1] as f64))
+        .reduce(|a, b| a.union(b))
+        .unwrap();
+    Some(Arc::new(Mesh {
+        bounds,
+        vertices: buffer(BufferUsages::VERTEX, bytemuck::cast_slice(&t.vertices)),
+        indices: buffer(BufferUsages::INDEX, bytemuck::cast_slice(&t.indices)),
+        count: t.indices.len() as u32,
+    }))
+}
+
+struct Run {
+    end: usize,
+    mesh: Option<Arc<Mesh>>,
+    paint: Paint,
+}
+struct Entry {
+    owner: Weak<Recorded>,
+    scale: f64,
+    runs: HashMap<usize, Run>,
+}
+#[derive(Default)]
+pub(super) struct Geometry {
+    lists: HashMap<usize, Entry>,
+    tess: FillTessellator,
+    ramps: Ramps,
+}
+
+#[derive(Clone, Default)]
+enum Paint {
+    #[default]
+    Solid,
+    Composite(TextureView, TextureView, Composite),
+    Image(TextureId, Affine, bool),
+    Ramp(Arc<TextureView>, [f32; 4], [f32; 4]),
+    Layer(TextureView, [f32; 4], [f32; 4]),
+}
+#[derive(Clone, Copy)]
+pub(super) enum Effect {
+    Opacity(f32),
+    Blur(f32),
+    Shadow(f32, [f32; 2], Color),
+    Blend(peniko::BlendMode),
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Over,
+    Enter,
+    Leave,
+    Erase,
+    Mask,
+}
+#[derive(Clone)]
+struct Draw {
+    mesh: Option<Arc<Mesh>>,
+    m: Affine,
+    paint: Paint,
+    mode: Mode,
+}
+// The two non-default composites in the shipped COLRv1 fonts. Skrifa
+// isolates each backdrop in an outer source-over group, then nests its
+// source as the last child. Only that pair may be combined this way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Composite {
+    SourceIn,
+    SoftLight,
+}
+fn isolated_pair(parent: Effect, source: Effect) -> Option<Composite> {
+    use peniko::{Compose, Mix};
+    let (Effect::Blend(outer), Effect::Blend(inner)) = (parent, source) else {
+        return None;
+    };
+    if outer != peniko::BlendMode::default() {
+        return None;
+    }
+    match (inner.mix, inner.compose) {
+        (Mix::Normal, Compose::SrcIn) => Some(Composite::SourceIn),
+        (Mix::SoftLight, Compose::SrcOver) => Some(Composite::SoftLight),
+        _ => None,
+    }
+}
+
+fn composite_rect(draws: &[Draw], size: Extent3d) -> Rect {
+    let viewport = Rect::new(0., 0., size.width as f64, size.height as f64);
+    draws
+        .iter()
+        .filter(|d| !matches!(d.mode, Mode::Enter | Mode::Leave))
+        .map(|d| {
+            d.m.transform_rect_bbox(d.mesh.as_ref().map_or(Rect::new(0., 0., 1., 1.), |m| m.bounds))
+        })
+        .reduce(|a, b| a.union(b))
+        .unwrap_or_default()
+        .expand()
+        .intersect(viewport)
+}
+
+enum Op {
+    Draw(Draw),
+    Begin(Effect),
+    End,
+}
+#[derive(Default)]
+pub(super) struct Scene {
+    ops: Vec<Op>,
+    stack: Vec<Option<Draw>>,
+    // One independent allocation per pass. Queue writes precede the
+    // submission, so neither a sibling view nor a filter can alias it.
+    placements: Vec<Placements>,
+}
+// Keep the rapidly changing data together. A pan changes the translations
+// at the front, leaving linear transforms, paint coordinates and stops intact.
+// Consecutive draws can share both inputs independently.
+type Placements = crate::retained_buffer::Words;
+
+fn append_distinct<const N: usize>(dst: &mut Vec<f32>, row: [f32; N]) -> u64 {
+    if !dst.ends_with(&row) {
+        dst.extend(row);
+    }
+    ((dst.len() - N) * 4) as u64
+}
+
+impl Scene {
+    pub fn reset(&mut self) {
+        self.ops.clear();
+        self.stack.clear();
+    }
+    pub fn begin(&mut self, e: Effect) {
+        self.ops.push(Op::Begin(e));
+        self.stack.push(None);
+    }
+    pub fn pop(&mut self) {
+        match self.stack.pop().expect("balanced display list") {
+            Some(mut draw) => {
+                draw.mode = Mode::Leave;
+                self.ops.push(Op::Draw(draw));
+            }
+            None => self.ops.push(Op::End),
+        }
+    }
+    fn clip(&mut self, mesh: Option<Arc<Mesh>>, m: Affine) {
+        // A degenerate unit quad advances the stencil reference without
+        // covering any samples when tessellation produced an empty path.
+        let transform = if mesh.is_none() { Affine::scale(0.) } else { m };
+        self.push_clip(mesh, transform);
+    }
+    fn push_clip(&mut self, mesh: Option<Arc<Mesh>>, m: Affine) {
+        let draw = Draw {
+            mesh,
+            m,
+            paint: Paint::Solid,
+            mode: Mode::Enter,
+        };
+        self.stack.push(Some(draw.clone()));
+        self.ops.push(Op::Draw(draw));
+    }
+    pub fn clip_path(&mut self, d: &Device, p: &BezPath) {
+        let mut t = Triangles::new();
+        triangulate(
+            &mut t,
+            &mut FillTessellator::new(),
+            p,
+            Fill::NonZero,
+            Affine::IDENTITY,
+            Color::WHITE,
+            0.1,
+        );
+        self.clip(upload(d, &t), Affine::IDENTITY);
+    }
+    pub fn image(&mut self, id: TextureId, m: Affine, r: Rect, source: Affine, nearest: bool, erase: bool) {
+        let quad = Affine::translate(r.origin().to_vec2()) * Affine::scale_non_uniform(r.width(), r.height());
+        self.ops.push(Op::Draw(Draw {
+            mesh: None,
+            m: m * quad,
+            paint: if erase {
+                Paint::Solid
+            } else {
+                Paint::Image(id, source * quad, nearest)
+            },
+            mode: if erase { Mode::Erase } else { Mode::Over },
+        }));
+    }
+}
+
+impl Geometry {
+    #[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
+    pub fn gradient_widths(&self) -> Vec<u32> {
+        let mut widths: Vec<_> = self
+            .ramps
+            .values()
+            .filter_map(Weak::upgrade)
+            .map(|v| v.texture().width())
+            .collect();
+        widths.sort_unstable();
+        widths
+    }
+
+    pub fn collect(&mut self) {
+        self.lists.retain(|_, e| e.owner.strong_count() > 0);
+        self.ramps.retain(|_, v| v.strong_count() > 0);
+    }
+    pub fn run(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        scene: &mut Scene,
+        list: &Arc<Recorded>,
+        start: usize,
+        base: Affine,
+    ) -> usize {
+        if let DrawCmd::PushClip {
+            transform,
+            shape: Shape::Rect(r),
+        } = &list.cmds()[start]
+        {
+            let m = base
+                * *transform
+                * Affine::translate(r.origin().to_vec2())
+                * Affine::scale_non_uniform(r.width(), r.height());
+            scene.push_clip(None, m);
+            return start + 1;
+        }
+        let key = Arc::as_ptr(list) as usize;
+        let scale = stretch(base).max(1.).log2().ceil().exp2();
+        let entry = self.lists.entry(key).or_insert_with(|| Entry {
+            owner: Arc::downgrade(list),
+            scale,
+            runs: Default::default(),
+        });
+        if scale > entry.scale {
+            entry.scale = scale;
+            entry.runs.clear();
+        }
+        let is_clip = matches!(list.cmds()[start], DrawCmd::PushClip { .. });
+        let run = entry.runs.entry(start).or_insert_with(|| {
+            let mut t = Triangles::new();
+            let mut paint = Paint::Solid;
+            let mut end = start;
+            for cmd in &list.cmds()[start..] {
+                let (shape, transform, style, rule, brush) = match cmd {
+                    DrawCmd::Fill {
+                        shape,
+                        transform,
+                        brush,
+                        fill_rule,
+                    } => (shape, *transform, None, *fill_rule, brush),
+                    DrawCmd::Stroke {
+                        shape,
+                        transform,
+                        brush,
+                        style,
+                    } if end == start || !matches!(shape, Shape::Series(_)) => {
+                        (shape, *transform, Some(style), Fill::NonZero, brush)
+                    }
+                    DrawCmd::PushClip { shape, transform } if end == start => (
+                        shape,
+                        *transform,
+                        None,
+                        Fill::NonZero,
+                        &Brush::Solid(Color::WHITE),
+                    ),
+                    DrawCmd::BlurredRect {
+                        rect,
+                        radius,
+                        color,
+                        transform,
+                        ..
+                    } if end == start => {
+                        fill(
+                            &mut t,
+                            &mut self.tess,
+                            &Shape::RoundedRect(rect.to_rounded_rect(*radius)),
+                            None,
+                            Fill::NonZero,
+                            *transform,
+                            *color,
+                            scale,
+                        );
+                        end += 1;
+                        break;
+                    }
+                    _ => break,
+                };
+                let color = match brush {
+                    Brush::Solid(c) => *c,
+                    Brush::Gradient(g) if end == start => {
+                        paint = ramp(d, q, g, &mut self.ramps);
+                        Color::WHITE
+                    }
+                    _ => break,
+                };
+                fill(
+                    &mut t,
+                    &mut self.tess,
+                    shape,
+                    style,
+                    rule,
+                    transform,
+                    color,
+                    scale,
+                );
+                end += 1;
+                if is_clip || !matches!(paint, Paint::Solid) {
+                    break;
+                }
+            }
+            assert!(end > start);
+            Run {
+                mesh: upload(d, &t),
+                end,
+                paint,
+            }
+        });
+        if is_clip {
+            scene.clip(run.mesh.clone(), base);
+        } else if run.mesh.is_some() {
+            scene.ops.push(Op::Draw(Draw {
+                mesh: run.mesh.clone(),
+                m: base,
+                paint: run.paint.clone(),
+                mode: Mode::Over,
+            }));
+        }
+        run.end
+    }
+}
+
+type Ramps = HashMap<Vec<[u32; 5]>, Weak<TextureView>>;
+
+fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient, ramps: &mut Ramps) -> Paint {
+    use peniko::{GradientKind::*, color::Srgb};
+    let rgba = |s: &peniko::ColorStop| s.color.to_alpha_color::<Srgb>().premultiply().components;
+    // Only the sampled stop sequence affects the ramp. Start/end, spread,
+    // projection and occurrence transforms remain independent uniforms.
+    let key = g
+        .stops
+        .iter()
+        .map(|s| {
+            let [r, g, b, a] = rgba(s);
+            [s.offset, r, g, b, a].map(f32::to_bits)
+        })
+        .collect::<Vec<_>>();
+    let view = ramps.get(&key).and_then(Weak::upgrade).unwrap_or_else(|| {
+        let width = match &g.stops[..] {
+            [_] => 2,
+            [a, b] if a.offset == 0. && b.offset == 1. => 2,
+            _ => 1024,
+        };
+        let mut pixels = vec![[0u8; 4]; width];
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            let x = i as f32 / (width - 1) as f32;
+            let j = g.stops.partition_point(|s| s.offset <= x);
+            if g.stops.is_empty() {
+                break;
+            }
+            let a = &g.stops[j.saturating_sub(1)];
+            let b = &g.stops[j.min(g.stops.len() - 1)];
+            let f = ((x - a.offset) / (b.offset - a.offset).max(1e-9)).clamp(0., 1.);
+            let (u, v) = (rgba(a), rgba(b));
+            *pixel = std::array::from_fn(|k| ((u[k] + (v[k] - u[k]) * f) * 255.).round() as u8);
+        }
+        let tex = d.create_texture_with_data(
+            q,
+            &TextureDescriptor {
+                label: Some("gradient"),
+                size: Extent3d {
+                    width: width as u32,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            util::TextureDataOrder::default(),
+            bytemuck::cast_slice(&pixels),
+        );
+        let view = Arc::new(tex.create_view(&Default::default()));
+        ramps.insert(key, Arc::downgrade(&view));
+        view
+    });
+    let (kind, p, dr) = match g.kind {
+        Linear(l) => (
+            2.,
+            [
+                l.start.x as f32,
+                l.start.y as f32,
+                l.end.x as f32,
+                l.end.y as f32,
+            ],
+            [0., 0.],
+        ),
+        Radial(r) => (
+            3.,
+            [
+                r.start_center.x as f32,
+                r.start_center.y as f32,
+                r.end_center.x as f32,
+                r.end_center.y as f32,
+            ],
+            [r.start_radius, r.end_radius],
+        ),
+        Sweep(s) => (
+            4.,
+            [
+                s.center.x as f32,
+                s.center.y as f32,
+                s.start_angle,
+                s.end_angle,
+            ],
+            [0., 0.],
+        ),
+    };
+    Paint::Ramp(view, [kind, g.extend as u8 as f32, dr[0], dr[1]], p)
+}
+
+const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
+// No 2D operation reads depth. Backends may internally widen Stencil8.
+const STENCIL: TextureFormat = TextureFormat::Stencil8;
+const DIRECT: usize = Mode::Mask as usize + 1;
+const COLOR_ONLY: usize = DIRECT + 1;
+const PIPELINES: usize = COLOR_ONLY + 1;
+fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> TextureView {
+    let mut usage = TextureUsages::RENDER_ATTACHMENT;
+    if sample_count == 1 {
+        usage |= TextureUsages::TEXTURE_BINDING;
+    } else if !cfg!(target_arch = "wasm32") {
+        // These attachments always clear and discard. Native Metal can
+        // keep them in tile memory. Browser support for this flag varies.
+        usage |= TextureUsages::TRANSIENT_ATTACHMENT;
+    }
+    d.create_texture(&TextureDescriptor {
+        label: Some("Iron vector surface"),
+        size,
+        mip_level_count: 1,
+        sample_count,
+        dimension: TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+    .create_view(&Default::default())
+}
+pub(super) struct Renderer {
+    pipelines: [RenderPipeline; PIPELINES],
+    unit: Arc<Mesh>,
+    solid: [BindGroup; PIPELINES],
+    linear: Sampler,
+    nearest: Sampler,
+    scratch: Vec<(TextureView, Option<TextureView>)>,
+    words: Vec<f32>,
+    styles: Vec<f32>,
+    offsets: Vec<(u64, u64)>,
+}
+fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler, backdrop: &TextureView) -> BindGroup {
+    d.create_bind_group(&BindGroupDescriptor {
+        label: Some("Iron paint"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(v),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::TextureView(backdrop),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::Sampler(s),
+            },
+        ],
+    })
+}
+
+// Atlas tiles, isolated effects and series coverage already carry edge coverage.
+// Integer-aligned textured quads need neither a multisample resolve nor stencil.
+fn resolved(draw: &Draw) -> bool {
+    let [a, b, c, d, x, y] = draw.m.as_coeffs();
+    draw.mode == Mode::Over && draw.mesh.is_none() && b == 0. && c == 0. && [a, d, x, y].iter().all(|v| v.fract() == 0.)
+}
+// Plain source-over draws need no stencil. Other passes use the full
+// pipeline set so clips and destination operations keep painter order.
+fn common_pipeline(draws: &[Draw]) -> Option<usize> {
+    let mut pipeline = DIRECT;
+    for draw in draws {
+        if draw.mode != Mode::Over {
+            return None;
+        }
+        if !resolved(draw) {
+            pipeline = COLOR_ONLY;
+        }
+    }
+    Some(pipeline)
+}
+
+impl Renderer {
+    pub fn new(d: &Device) -> Self {
+        let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
+        let make = |(i, mode): (usize, Mode)| {
+            let face = StencilFaceState {
+                compare: CompareFunction::Equal,
+                pass_op: match mode {
+                    Mode::Enter => StencilOperation::IncrementClamp,
+                    Mode::Leave => StencilOperation::DecrementClamp,
+                    _ => StencilOperation::Keep,
+                },
+                ..Default::default()
+            };
+            let blend = if matches!(mode, Mode::Erase | Mode::Mask) {
+                let c = BlendComponent {
+                    src_factor: BlendFactor::Zero,
+                    dst_factor: if mode == Mode::Erase {
+                        BlendFactor::OneMinusSrcAlpha
+                    } else {
+                        BlendFactor::SrcAlpha
+                    },
+                    operation: BlendOperation::Add,
+                };
+                BlendState { color: c, alpha: c }
+            } else {
+                BlendState::PREMULTIPLIED_ALPHA_BLENDING
+            };
+            d.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("Iron retained 2D"),
+                layout: None,
+                vertex: VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[
+                        Some(VertexBufferLayout {
+                            array_stride: 32,
+                            step_mode: VertexStepMode::Vertex,
+                            attributes: &vertex_attr_array![0=>Float32x4,1=>Float32x4],
+                        }),
+                        Some(VertexBufferLayout {
+                            array_stride: 72,
+                            step_mode: VertexStepMode::Instance,
+                            attributes: &vertex_attr_array![2=>Float32x4,3=>Float32x2,4=>Float32x4,5=>Float32x4,6=>Float32x4],
+                        }),
+                        Some(VertexBufferLayout {
+                            array_stride:8,
+                            step_mode:VertexStepMode::Instance,
+                            attributes:&vertex_attr_array![7=>Float32x2],
+                        }),
+                    ],
+                },
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState {
+                        format: COLOR,
+                        blend: Some(blend),
+                        write_mask: if matches!(mode, Mode::Enter | Mode::Leave) {
+                            ColorWrites::empty()
+                        } else {
+                            ColorWrites::ALL
+                        },
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: (i < DIRECT).then_some(DepthStencilState {
+                    format: STENCIL,
+                    depth_write_enabled: None,
+                    depth_compare: None,
+                    stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
+                    bias: Default::default(),
+                }),
+                multisample: MultisampleState { count: if i == DIRECT { 1 } else { 4 }, ..Default::default() },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipelines = [
+            Mode::Over,
+            Mode::Enter,
+            Mode::Leave,
+            Mode::Erase,
+            Mode::Mask,
+            Mode::Over, // DIRECT
+            Mode::Over, // COLOR_ONLY
+        ]
+        .into_iter()
+        .enumerate()
+        .map(make)
+        .collect::<Vec<_>>();
+        let pipelines: [RenderPipeline; PIPELINES] = pipelines.try_into().unwrap();
+        let nearest = d.create_sampler(&Default::default());
+        let empty = surface(d, Extent3d::default(), COLOR, 1);
+        let solid = std::array::from_fn(|i| bind(d, &pipelines[i], &empty, &nearest, &empty));
+        let unit = upload(
+            d,
+            &Triangles {
+                vertices: [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]
+                    .map(|p| vertex(p.into(), p.into(), Color::WHITE))
+                    .to_vec(),
+                indices: vec![0, 1, 2, 2, 1, 3],
+            },
+        )
+        .unwrap();
+        Self {
+            pipelines,
+            unit,
+            solid,
+            linear: d.create_sampler(&SamplerDescriptor {
+                min_filter: FilterMode::Linear,
+                mag_filter: FilterMode::Linear,
+                ..Default::default()
+            }),
+            nearest,
+            scratch: Vec::new(),
+            words: Vec::new(),
+            styles: Vec::new(),
+            offsets: Vec::new(),
+        }
+    }
+    pub fn render(
+        &mut self,
+        scene: &mut Scene,
+        d: &Device,
+        q: &Queue,
+        encoder: &mut CommandEncoder,
+        dst: &TextureView,
+        textures: &TextureBindings,
+    ) {
+        let size = dst.texture().size();
+        let mut layers = vec![];
+        let mut draws = vec![];
+        let full = Affine::scale_non_uniform(size.width as f64, size.height as f64);
+        let layer = |tex: TextureView, mode, a, b| Draw {
+            mesh: None,
+            m: full,
+            paint: Paint::Layer(tex, a, b),
+            mode,
+        };
+        let mut pass_index = 0;
+        let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw]| {
+            if pass_index == scene.placements.len() {
+                scene.placements.push(Placements::default());
+            }
+            renderer.pass(
+                d,
+                q,
+                encoder,
+                dst,
+                draws,
+                textures,
+                &mut scene.placements[pass_index],
+            );
+            pass_index += 1;
+        };
+        let mut ops = scene.ops.iter().peekable();
+        while let Some(op) = ops.next() {
+            match op {
+                Op::Draw(draw) => draws.push(draw.clone()),
+                Op::Begin(effect) => layers.push((*effect, draws.len())),
+                Op::End => {
+                    let (effect, n) = layers.pop().unwrap();
+                    if matches!(ops.peek(), Some(Op::End))
+                        && let Some(&(parent, start)) = layers.last()
+                        && let Some(kind) = isolated_pair(parent, effect)
+                    {
+                        layers.pop();
+                        ops.next();
+                        // A flag occupies only its local bounds, even on a 5K
+                        // target. Integer offsets preserve the sample grid.
+                        let r = composite_rect(&draws[start..], size);
+                        if r.is_zero_area() {
+                            draws.truncate(start);
+                            continue;
+                        }
+                        let extent = Extent3d {
+                            width: r.width() as u32,
+                            height: r.height() as u32,
+                            depth_or_array_layers: 1,
+                        };
+                        let local = Affine::translate(-r.origin().to_vec2());
+                        for draw in &mut draws[start..] {
+                            draw.m = local * draw.m;
+                        }
+                        let back = surface(d, extent, COLOR, 1);
+                        let src = surface(d, extent, COLOR, 1);
+                        record(self, &back, &draws[start..n]);
+                        record(self, &src, &draws[n..]);
+                        draws.truncate(start);
+                        draws.push(Draw {
+                            mesh: None,
+                            m: Affine::translate(r.origin().to_vec2())
+                                * Affine::scale_non_uniform(r.width(), r.height()),
+                            paint: Paint::Composite(src, back, kind),
+                            mode: Mode::Over,
+                        });
+                        continue;
+                    }
+                    // Keep all overlapping children in one group. The integer
+                    // offset preserves the sample grid. Filters require outsets.
+                    let r = if matches!(effect, Effect::Opacity(_)) {
+                        composite_rect(&draws[n..], size)
+                    } else {
+                        Rect::new(0., 0., size.width as f64, size.height as f64)
+                    };
+                    if r.is_zero_area() {
+                        draws.truncate(n);
+                        continue;
+                    }
+                    let extent = Extent3d {
+                        width: r.width() as u32,
+                        height: r.height() as u32,
+                        ..size
+                    };
+                    if r.x0 != 0. || r.y0 != 0. {
+                        for draw in &mut draws[n..] {
+                            draw.m = Affine::translate(-r.origin().to_vec2()) * draw.m;
+                        }
+                    }
+                    let src = surface(d, extent, COLOR, 1);
+                    record(self, &src, &draws[n..]);
+                    draws.truncate(n);
+                    let mut mode = Mode::Over;
+                    let mut alpha = 1.;
+                    match effect {
+                        Effect::Opacity(a) => alpha = a,
+                        Effect::Blend(b) => {
+                            mode = match b.compose {
+                                peniko::Compose::DestIn => Mode::Mask,
+                                peniko::Compose::DestOut => Mode::Erase,
+                                _ => Mode::Over,
+                            }
+                        }
+                        Effect::Blur(s) | Effect::Shadow(s, ..) => {
+                            let temp = surface(d, size, COLOR, 1);
+                            record(
+                                self,
+                                &temp,
+                                &[layer(src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
+                            );
+                            if let Effect::Shadow(_, offset, c) = effect {
+                                draws.push(layer(
+                                    temp,
+                                    mode,
+                                    [8., s, offset[0], offset[1]],
+                                    c.premultiply().components,
+                                ));
+                            } else {
+                                draws.push(layer(temp, mode, [7., s, 0., 0.], [0.; 4]));
+                                continue;
+                            }
+                        }
+                    }
+                    let mut result = layer(src, mode, [5., alpha, 0., 0.], [0.; 4]);
+                    result.m = Affine::translate(r.origin().to_vec2())
+                        * Affine::scale_non_uniform(r.width(), r.height());
+                    draws.push(result);
+                }
+            }
+        }
+        record(self, dst, &draws);
+        scene.placements.truncate(pass_index);
+    }
+    fn pass(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        encoder: &mut CommandEncoder,
+        dst: &TextureView,
+        draws: &[Draw],
+        textures: &TextureBindings,
+        placements: &mut Placements,
+    ) {
+        let size = dst.texture().size();
+        let common = common_pipeline(draws);
+        let direct = common == Some(DIRECT);
+        let index = |draw: &Draw| common.unwrap_or(draw.mode as usize);
+        let attachments = if direct {
+            None
+        } else {
+            let slot = self
+                .scratch
+                .iter()
+                .position(|(v, _)| v.texture().size() == size);
+            let mut pair = slot
+                .map(|i| self.scratch.swap_remove(i))
+                .unwrap_or_else(|| (surface(d, size, COLOR, 4), None));
+            if common.is_none() {
+                pair.1.get_or_insert_with(|| surface(d, size, STENCIL, 4));
+            }
+            self.scratch.push(pair);
+            while self.scratch.len() > 1
+                && self
+                    .scratch
+                    .iter()
+                    .map(|(v, _)| v.texture().width() as u64 * v.texture().height() as u64)
+                    .sum::<u64>()
+                    > 8_388_608
+            {
+                self.scratch.remove(0);
+            }
+            self.scratch.last()
+        };
+        let stencil = attachments
+            .and_then(|(_, v)| v.as_ref())
+            .filter(|_| common.is_none());
+        self.words.clear();
+        self.styles.clear();
+        self.offsets.clear();
+        let mut groups = Vec::new();
+        let mut bound = HashMap::new();
+        for draw in draws {
+            let [a, b, c, e, x, y] = draw.m.as_coeffs().map(|v| v as f32);
+            let mut attrs = [
+                a,
+                b,
+                c,
+                e,
+                2. / size.width as f32,
+                -2. / size.height as f32,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+            ];
+            let mut sampler = &self.linear;
+            let mut backdrop = None;
+            let view = match &draw.paint {
+                Paint::Composite(src, back, kind) => {
+                    backdrop = Some(back);
+                    attrs[6] = match kind {
+                        Composite::SourceIn => 9.,
+                        Composite::SoftLight => 10.,
+                    };
+                    Some(src)
+                }
+                Paint::Solid => None,
+                Paint::Image(id, uv, nearest) => {
+                    let v = &textures[id];
+                    if *nearest {
+                        sampler = &self.nearest;
+                    }
+                    let [a, b, c, e, x, y] = uv.as_coeffs().map(|f| f as f32);
+                    attrs[6..].copy_from_slice(&[
+                        1.,
+                        0.,
+                        0.,
+                        0.,
+                        a,
+                        b,
+                        c,
+                        e,
+                        x,
+                        y,
+                        1. / v.texture().width() as f32,
+                        1. / v.texture().height() as f32,
+                    ]);
+                    Some(v)
+                }
+                Paint::Ramp(v, p, r) => {
+                    attrs[6..10].copy_from_slice(p);
+                    attrs[10..14].copy_from_slice(r);
+                    Some(v.as_ref())
+                }
+                Paint::Layer(v, p, r) => {
+                    attrs[6..10].copy_from_slice(p);
+                    attrs[10..14].copy_from_slice(r);
+                    Some(v)
+                }
+            };
+            let pos = append_distinct(&mut self.words, [x, y]);
+            let style = append_distinct(&mut self.styles, attrs);
+            self.offsets.push((pos, style));
+            let i = index(draw);
+            groups.push(match view {
+                None => self.solid[i].clone(),
+                Some(v) => bound
+                    .entry((i, v, sampler, backdrop))
+                    .or_insert_with(|| {
+                        bind(d, &self.pipelines[i], v, sampler, backdrop.unwrap_or(v))
+                    })
+                    .clone(),
+            });
+        }
+        let style_start = self.words.len() as u64 * 4;
+        self.words.append(&mut self.styles);
+        let instances = (!self.words.is_empty()).then(|| {
+            placements.allocate(d, BufferUsages::VERTEX, self.words.len(), "Iron placements");
+            placements.write(q, &mut self.words);
+            placements.buffer()
+        });
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Iron retained 2D"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: attachments.map_or(dst, |(v, _)| v),
+                resolve_target: attachments.map(|_| dst),
+                depth_slice: None,
+                ops: Operations {
+                    load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: if direct {
+                        StoreOp::Store
+                    } else {
+                        StoreOp::Discard
+                    },
+                },
+            })],
+            depth_stencil_attachment: stencil.map(|stencil| RenderPassDepthStencilAttachment {
+                view: stencil,
+                depth_ops: None,
+                stencil_ops: Some(Operations {
+                    load: LoadOp::Clear(0),
+                    store: StoreOp::Discard,
+                }),
+            }),
+            ..Default::default()
+        });
+        let mut depth = 0;
+        let mut previous = None;
+        let mut last = (u64::MAX, u64::MAX);
+        for (i, draw) in draws.iter().enumerate() {
+            if stencil.is_some() {
+                pass.set_stencil_reference(depth);
+            }
+            if draw.mode == Mode::Enter {
+                depth += 1;
+            } else if draw.mode == Mode::Leave {
+                depth -= 1;
+            }
+            let mesh = draw.mesh.as_ref().unwrap_or(&self.unit);
+            if previous != Some((index(draw), &groups[i])) {
+                pass.set_pipeline(&self.pipelines[index(draw)]);
+                pass.set_bind_group(0, &groups[i], &[]);
+                previous = Some((index(draw), &groups[i]));
+            }
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            let offsets = self.offsets[i];
+            if last.1 != offsets.1 {
+                pass.set_vertex_buffer(1, instances.unwrap().slice(style_start + offsets.1..));
+            }
+            if last.0 != offsets.0 {
+                pass.set_vertex_buffer(2, instances.unwrap().slice(offsets.0..));
+            }
+            last = offsets;
+            pass.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, 0..1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn area(t: &Triangles) -> f32 {
+        t.indices
+            .chunks_exact(3)
+            .map(|tri| {
+                let [a, b, c] = [0, 1, 2].map(|i| t.vertices[tri[i] as usize]);
+                ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
+            })
+            .sum()
+    }
+
+    #[test]
+    fn color_composites_only_consume_an_isolated_backdrop() {
+        use peniko::{BlendMode, Compose, Mix};
+        let outer = Effect::Blend(BlendMode::default());
+        let mask = Effect::Blend(BlendMode::new(Mix::Normal, Compose::SrcIn));
+        let sheen = Effect::Blend(BlendMode::new(Mix::SoftLight, Compose::SrcOver));
+        assert_eq!(isolated_pair(outer, mask), Some(Composite::SourceIn));
+        assert_eq!(isolated_pair(outer, sheen), Some(Composite::SoftLight));
+        assert_eq!(isolated_pair(mask, sheen), None);
+        assert_eq!(isolated_pair(Effect::Opacity(0.5), mask), None);
+        assert_eq!(isolated_pair(outer, outer), None);
+    }
+
+    #[test]
+    fn composite_bounds_round_out_and_clip_to_target() {
+        let draw = |x| Draw {
+            mesh: None,
+            m: Affine::translate((x, 5.25)) * Affine::scale_non_uniform(8.5, 10.),
+            paint: Paint::Solid,
+            mode: Mode::Over,
+        };
+        let size = Extent3d {
+            width: 32,
+            height: 20,
+            depth_or_array_layers: 1,
+        };
+        assert_eq!(
+            composite_rect(&[draw(1.25), draw(27.)], size),
+            Rect::new(1., 5., 32., 16.)
+        );
+        assert!(composite_rect(&[draw(-20.)], size).is_zero_area());
+        assert!(composite_rect(&[], size).is_zero_area());
+    }
+
+    #[test]
+    fn shared_translations_and_style_changes_have_independent_offsets() {
+        let mut words = vec![];
+        assert_eq!(append_distinct(&mut words, [1., 2.]), 0);
+        assert_eq!(append_distinct(&mut words, [1., 2.]), 0);
+        assert_eq!(append_distinct(&mut words, [2., 3.]), 8);
+        let mut moved = words.clone();
+        moved[2..].copy_from_slice(&[10., 11.]);
+        words.extend([5.; 18]);
+        moved.extend([5.; 18]);
+        assert_eq!(super::super::changed_range(&words, &moved), 2..4);
+        assert!(super::super::changed_range(&words, &words).is_empty());
+        assert_eq!(super::super::changed_range(&words, &moved[..4]), 0..4);
+    }
+
+    #[test]
+    fn glyph_contours_keep_their_fill_rule() {
+        let mut path = Rect::new(0., 0., 10., 10.).to_path(0.1);
+        path.extend(Rect::new(1., 1., 9., 9.).path_elements(0.1));
+        for (rule, expected) in [(Fill::NonZero, 100.), (Fill::EvenOdd, 36.)] {
+            let mut t = Triangles::new();
+            triangulate(
+                &mut t,
+                &mut FillTessellator::new(),
+                &path,
+                rule,
+                Affine::IDENTITY,
+                Color::WHITE,
+                0.1,
+            );
+            assert_eq!(area(&t), expected);
+        }
+    }
+
+    #[test]
+    fn consecutive_rectangles_append_indices_and_keep_local_paint_coordinates() {
+        let mut t = Triangles::new();
+        for x in [0., 15.] {
+            fill(
+                &mut t,
+                &mut FillTessellator::new(),
+                &Shape::Rect(Rect::new(0., 0., 5., 2.)),
+                None,
+                Fill::NonZero,
+                Affine::translate((x, 0.)),
+                Color::WHITE,
+                1.,
+            );
+        }
+        assert_eq!(area(&t), 20.);
+        assert_eq!(t.indices[6], 4);
+        assert_eq!(t.vertices[4][..4], [15., 0., 0., 0.]);
+    }
+
+    #[test]
+    fn only_aligned_coverage_can_skip_multisampling() {
+        let mut s = Scene::default();
+        for (offset, erase, ok) in [(2., false, true), (2.5, false, false), (2., true, false)] {
+            s.image(
+                TextureId(5),
+                Affine::translate((offset, 0.)),
+                Rect::new(0., 0., 16., 24.),
+                Affine::IDENTITY,
+                false,
+                erase,
+            );
+            let Some(Op::Draw(d)) = s.ops.last() else { panic!() };
+            assert_eq!(resolved(d), ok);
+            let expected = if erase {
+                None
+            } else if ok {
+                Some(DIRECT)
+            } else {
+                Some(COLOR_ONLY)
+            };
+            assert_eq!(common_pipeline(std::slice::from_ref(d)), expected);
+            let mut clip = d.clone();
+            clip.mode = Mode::Enter;
+            assert_eq!(common_pipeline(&[d.clone(), clip]), None);
+        }
+    }
+}

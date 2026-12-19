@@ -42,7 +42,10 @@ impl Deref for CurrentVolume {
 /// Lights on the scenery layer every 3D panel renders (`BL-18`: plain
 /// background, no ruled ground floor competing with the model). Content is
 /// materialised by `document_bridge`, and cameras come and go with panels.
-pub(crate) fn setup_3d_scene(mut commands: Commands) {
+pub(crate) fn setup_3d_scene(mut commands: Commands, mut clusters: ResMut<bevy::light::cluster::GlobalClusterSettings>) {
+    // Both lights cover the apparatus. A single CPU-assigned cluster
+    // avoids building and dispatching a per-view light grid every frame.
+    clusters.gpu_clustering = None;
     // Lights
     commands.spawn((
         PointLight {
@@ -172,6 +175,7 @@ pub(crate) fn sync_panel_cameras(
         }
         let mut ec = commands.spawn((
             Camera3d::default(),
+            bevy::light::cluster::ClusterConfig::Single,
             bevy::render::view::Msaa::Off,
             Tonemapping::BlenderFilmic,
             // No clear: a clear load op wipes the whole shared target, not
@@ -412,6 +416,7 @@ pub(crate) fn sync_embed_cameras(
             None => {
                 commands.spawn((
                         Camera3d::default(),
+                        bevy::light::cluster::ClusterConfig::Single,
                         bevy::render::view::Msaa::Off,
                         Tonemapping::BlenderFilmic,
                         Camera { order: free_order(&mut used), ..default() },
@@ -541,7 +546,7 @@ fn place(_camera: &mut Mut<Camera>, screen: Option<Mut<ScreenRect>>, viewport: &
 /// A texture-backed camera's target and the quad that composites it.
 #[derive(Component, Debug)]
 pub(crate) struct ViewImage {
-    image: Handle<Image>,
+    pub(crate) image: Handle<Image>,
     bucket: UVec2,
     /// Renders this frame: its version moves on, so the 2D view drawing it
     /// re-renders in step (see `EmbedImages`).
@@ -613,6 +618,8 @@ pub(crate) fn sync_view_images(
         // below moves, so the 2D view drawing an embed's texture redraws too.
         let clear_changed = !matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == clear.0);
         let mut dirty = live || clear_changed || screen.is_changed() || pose.is_changed() || projection.is_changed() || removed_any;
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        if embed.is_some() && crate::vector::probe::retained::pinned() { dirty = true; }
         let mut awake: Option<u8> = None;
         match view {
             Some(mut v) if v.bucket == want => {

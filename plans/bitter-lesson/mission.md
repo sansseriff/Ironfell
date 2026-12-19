@@ -344,6 +344,21 @@ limits, restart and signed builds. Keep agent credentials out of kernels.
 
 #### Remaining rendering work
 
+The [retained mesh renderer](../rendering/retained-mesh.md) replaces the
+application's Vello path. All 27 composition demos ran in two themes at two
+densities on both browser APIs. Both interaction checks and the series edit
+and pan checks passed. The [earlier investigation](../rendering/investigation-report.md)
+records the baseline. The 50% aggregate Chrome CPU goal remains unmet.
+The follow-up retained placement buffers and camera-border geometry.
+A warm 60-step pan wrote 7,200 bytes of placement data with zero placement
+allocations. Requested 5K multisample storage fell to 225–281.25 MiB.
+[Emoji qualification](../rendering/renderer-qualification.md) verified
+isolated source-in and soft light on both browser APIs. The previous
+renderer failed the new flag check. The [qualification suite](../../benchmarks/render/qualification/README.md)
+passed 57 Iron frames and both browser gesture checks at 1× and 2×.
+Next isolate CPU time rebuilding 192 paths and submitting 1,536 independent
+draws. Bound filter regions, measure memory and preserve SVG gradients.
+
 Nested transforms/groups and reusable 3D components → shared geometry,
 instancing and dynamic buffers → UVs and textures → authored materials, lights,
 shadows and environments → glTF/GLB import → programmable effects where B/E show
@@ -726,6 +741,91 @@ visible. Ask before spending. Start with existing harnesses under
   1M samples, thousands of instances, synchronized views, deforming surfaces and
   scrubbing with edits. Record cold load, memory, file size, incremental work,
   frame time, input latency and agent effort. No hidden-page work regression.
+  [Native renderer control](../../benchmarks/render/README.md) · 17 December.
+  Two 120-frame M5 runs and a 100k capacity check cover fixed-topology
+  polygons offscreen. Sparse updates match fresh uploads pixel for pixel.
+  [Animated coax and plotting controls](../../benchmarks/render/coax.md)
+  measured 11.4–17.6% lower WebGPU CPU/update on M5 after retaining the
+  camera surround and trimming Bevy. The [direct camera probe](../../benchmarks/render/coax3d/README.md)
+  verified frozen replay and saved 11.6–13.7% on live coax versus the trimmed
+  baseline. [Chrome CPU controls](../../benchmarks/render/coax3d/cpu.md)
+  identified presentation as the largest replay cost. [Matched JS and fused composition](../../benchmarks/render/coax3d/comparison.md)
+  reproduced two frames without consistent CPU savings. [Mesh scaling](../../benchmarks/render/coax3d/scale.md)
+  found similar total CPU for both Rust paths at 1,024 meshes despite a
+  shorter direct loop. [Packed tiles](../../benchmarks/render/coax3d/updates.md)
+  cut direct CPU 35% in isolation. [Bevy audit](../../benchmarks/render/coax3d/bevy.md)
+  led to a [packed Bevy test and live trace](../../benchmarks/render/coax3d/inside.md).
+  One draw increased Chrome CPU in all three full-motion comparisons. Keep the
+  ordinary path. Both syncs touch nodes, but 1,084 timeline calls returned unchanged.
+  [Follow-up controls](../../benchmarks/render/coax3d/controls.md) found no clear
+  total CPU win from a dedicated pass or timeline reuse. At 5K, 4× MSAA restored
+  thin trace coverage but cost about 4.4 ms extra GPU time on the solid surface.
+  [5K follow-up](../../benchmarks/render/coax3d/post.md) favors Bevy WebGPU.
+  [Littlest Tokyo controls](../../benchmarks/render/coax3d/stack.md) found
+  similar bare WebGPU submission loops across languages and a large GL
+  cost from full-size transfers. The [Bevy cuts](../../benchmarks/render/coax3d/cuts.md)
+  reached 0.38–0.42 ms per synchronous loop on a rigid unlit batch with
+  MSAA off. Waking the full renderer every eighth tick raised p95 to 4.4 ms.
+  [Reactive rendering](../../benchmarks/render/coax3d/delta.md) replayed
+  Bevy's prepared opaque phase and verified first-frame wake on a single
+  warmed view. [Live coax](../../benchmarks/render/coax3d/validity.md)
+  showed stable opaque inputs but changing bindings on every transition.
+  [Prepared replay in the editor](../../benchmarks/render/coax3d/retained.md)
+  bypassed extraction and preparation on about 72% of frames. Retain the
+  production path pending better p95 and total CPU. Next isolate the cost
+  of material changes and GPU process submissions.
+  [Mixed frame profile](../../benchmarks/render/frame/README.md) measured
+  2.77 ms in Iron systems including Vello and 1.43 ms in Bevy systems.
+  One moving 2D mark invalidated the vector view during 3D playback.
+  [Retained composition](../../benchmarks/render/frame/split.md) saved
+  15% Chrome CPU on this mixed case. Keep the vector and raster caches.
+  A separate foreground must wake composition even with the camera asleep.
+  All measured replay misses coincided with material handle changes.
+  [Scientific plot](../../benchmarks/render/plot/README.md) tested
+  interleaved traces with a separate editor overlay. Retaining whole-pixel
+  translations at 16,384 samples per trace saved 33% Chrome CPU. No
+  general win for fractional motion or cursor-only updates.
+  [WebGPU traces](../../benchmarks/render/gpu_plot/README.md) inside
+  Bevy saved 34% Chrome CPU on dense fractional motion and 33% with
+  incremental updates. GPU span grew 0.39 ms and edges differed from
+  Vello. [Retained series](../../benchmarks/render/series/README.md)
+  read placement directly and kept display-list time near 0.09 ms at
+  16,384 and 65,536 samples per trace. At the larger size, total CPU
+  fell 68% from Vello and 5% from the previous GPU median, with
+  overlapping GPU-mode windows. The small streaming case regressed
+  in total CPU. [Resolution-aware drawing](../../benchmarks/render/resolution/README.md)
+  cut the 65,536-point GPU span from 7.01 to 1.38 ms with half-pixel
+  intervals. No consistent CPU savings. Spikes and picks survived, but
+  rapid reversals differed and continuous zoom rebuilt all three levels.
+  [Retained levels](../../benchmarks/render/multiscale/README.md)
+  removed zoom uploads and kept peak errors within eight RGB levels.
+  One fine level matched five on zoom worker time. Five cut the steep
+  pulse GPU span by 35%. [Draw fragmentation](../../benchmarks/render/fragmentation/README.md)
+  fell from 258 to three plot draws with CPU packing or GPU gathering.
+  No consistent CPU or GPU time win on three traces. GPU gathering
+  moved 9,096 B of indices and metadata across 128 sequential edits
+  versus 632,804 B for CPU packing. [Many series](../../benchmarks/render/many/README.md)
+  exposed draw costs at 100 edited traces. Going from 25,600 draws to
+  100 cut the plot GPU pass from 8.78 to 4.65–4.98 ms. Keep bounded
+  draws. [Coverage controls](../../benchmarks/render/coverage/README.md)
+  showed substantial segment cost even when clipped. One changed series
+  took 9–12 µs of preparation. No consistent CPU win from dirty gathers.
+  [Per-view levels](../../benchmarks/render/view_lod/README.md)
+  cut submitted segments by 18% for smooth traces and 70% for pulses at
+  1×. All 600 picks passed. Repairing all five levels cost 1.40 ms versus
+  0.37 ms for 100 edits. [On-demand levels](../../benchmarks/render/demand/README.md)
+  reduced that preparation to 0.56 ms but added 0.82 ms during continuous
+  zoom. The [retained series integration](../rendering/retained-series.md)
+  now shares one upload across two `std:plot_line` occurrences. Browser
+  edit, undo and redo checks passed. Warm mixed pans had no series work
+  but no consistent whole-frame gain. Next isolate camera-only composition
+  and verify independent panels. Optional zoom refinements remain deferred.
+  For M2/M4, projecting five
+  fields avoided a 3.6 MB answer for frequency. Test named outputs through
+  normal chaining and keep geometry resident for length edits next.
+  Preserve Vello analytic AA. Measure
+  render-target area and FXAA on 3D embeds. The 50% goal,
+  scattered edits, picking and scientific handoff remain open.
 - **E · invent an unsupported interaction (exit 4).** Freeze the engine. Build,
   for example, a moving 4D section with linked diagrams or a constrained sculpting
   tool using only the public SDK. Verify it works, diagnose missing primitives,

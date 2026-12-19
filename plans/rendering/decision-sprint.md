@@ -143,8 +143,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   cut the 65,536-point GPU span from 7.01 to 1.38 ms with half-pixel
   intervals. No consistent CPU savings. Spikes and picks survived, but
   rapid reversals differed and continuous zoom rebuilt all three levels.
-  Next test reusable scales with error-based refinement before changing
-  the standard plot kernel.
+  [Retained levels](../../benchmarks/render/multiscale/README.md)
+  removed zoom uploads and kept peak errors within eight RGB levels.
+  One fine level matched five on zoom worker time. Five cut the steep
+  pulse GPU span by 35%. Next bound draw fragmentation on scattered
+  edits and compare on-demand coarse levels before production use.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · retained levels](../benchmarks/render/multiscale/README.md) | 2026-12-18 · Zoom worker elapsed fell from 4.16 to 3.26 ms with zero geometry uploads. One fine level reached 3.27 ms. Next bound draw fragmentation on scattered edits. |
 | [Trial D · resolution-aware drawing](../benchmarks/render/resolution/README.md) | 2026-12-18 · Half-pixel bins cut dense GPU span 80%. Continuous zoom added 0.81 ms worker time. Next reuse levels and refine steep reversals. |
 | [Trial D · retained series](../benchmarks/render/series/README.md) | 2026-12-18 · Direct graph placement skipped trace recordings. At 65,536 samples per trace, worker elapsed fell from 4.39 to 3.28 ms versus the earlier GPU path. Next measure resolution-aware GPU drawing with extrema and gaps. |
 | [Trial D · retained WebGPU traces](../benchmarks/render/gpu_plot/README.md) | 2026-12-18 · 44 CPU windows, five GPU windows, 42 image comparisons and viewport edges. Dense smooth motion saved 34% Chrome CPU. Next test typed series updates and improve coverage and GPU cost. |

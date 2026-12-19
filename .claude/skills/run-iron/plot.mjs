@@ -58,7 +58,9 @@ try{
     let d="";
     for(let i=0;i<count;i++){
       const t=i/(count-1),p=t*2*Math.PI;
-      const y=91-42*Math.sin([4,6,9][j]*p+j)*Math.exp(-0.65*t)-6*Math.cos(51*p+j);
+      const y=process.env.MULTI_PULSES
+        ? 124-88*Math.exp(-1*(((i+23*j)%128-64)/14)**2)
+        : 91-42*Math.sin([4,6,9][j]*p+j)*Math.exp(-0.65*t)-6*Math.cos(51*p+j);
       if(series)samples[j].push([+((816*t).toFixed(3)),+y.toFixed(3)]);
       if(bare)continue;
       d+=(i?"L":"M")+(816*t).toFixed(3)+" "+y.toFixed(3);
@@ -83,6 +85,7 @@ try{
   const fixed=t=>`${t} + 0 * ${signal}`;
   const result={browser:browser.version(),fixture:hash(fixture),wasm:hash(readFileSync("src-ui/wasm/webgpu/ironfell_bg.wasm")),count,runs:[],checks:[]};
   if(series)Object.assign(result,{pathFree:bare,scale});
+  if(process.env.MULTI_PULSES)result.pulses=true;
   let timer;
   if(process.env.PLOT_TIMESTAMPS){
     for(const w of page.workers())if(await w.evaluate(()=>!!globalThis.startPasses))timer=w;
@@ -94,6 +97,7 @@ try{
     await edit(ids.map((_,i)=>set(i,scene!=="cursor"||i===3?signal:fixed(0.15))).join(""));
     await wait(600);
     for(const label of process.env.ORDER.split(",")){
+      const prior=process.env.MULTISCALE?await state():null;
       await state(label);
       if(process.env.LOD_ZOOM)await output({zoom:result.zoom=Number(process.env.LOD_ZOOM)});
       await wait(800);
@@ -123,6 +127,7 @@ try{
       const row={scene,label,n,times,worker:phases.frame.total/n,p95:phases.frame.p95,encode:phases.encode.total/n,
         list:phases.display_list.total/n,tiles:raster.tiles,mb:raster.mb,commands,area:end?.area,
         builds:end?.builds.map((x,i)=>x-start.builds[i]),render:schedules["render: update"].mean};
+      if(prior)row.setup=start.builds.map((x,i)=>x-prior.builds[i]);
       console.error(JSON.stringify(row));result.runs.push(row);
       if(process.env.MOTION && result.runs.filter(r=>r.label===label&&r.scene===scene).length===1){
         await shot(scene+label+"a");await wait(310);await shot(scene+label+"b");

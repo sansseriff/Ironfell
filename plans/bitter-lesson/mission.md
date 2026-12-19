@@ -785,8 +785,11 @@ visible. Ask before spending. Start with existing harnesses under
   cut the 65,536-point GPU span from 7.01 to 1.38 ms with half-pixel
   intervals. No consistent CPU savings. Spikes and picks survived, but
   rapid reversals differed and continuous zoom rebuilt all three levels.
-  Next test reusable scales with error-based refinement before changing
-  the standard plot kernel.
+  [Retained levels](../../benchmarks/render/multiscale/README.md)
+  removed zoom uploads and kept peak errors within eight RGB levels.
+  One fine level matched five on zoom worker time. Five cut the steep
+  pulse GPU span by 35%. Next bound draw fragmentation on scattered
+  edits and compare on-demand coarse levels before production use.
   For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.

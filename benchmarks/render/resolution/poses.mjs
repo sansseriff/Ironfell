@@ -15,7 +15,8 @@ export async function compare({state,output,edit,ids,set,fixed,wait,shot,samples
   await edit('<set id="#P" value="false"/>'+ids.map((_,i)=>set(i,fixed(t))).join(""));
   await wait(650);
   let revision=10000;
-  for(const mode of ["series","pixel","half"]){
+  const multi=!!process.env.MULTISCALE;
+  for(const mode of multi?["series","half","fixed","tree"]:["series","pixel","half"]){
     await state(mode);
     await edit(ids.map((_,i)=>set(i,fixed(.73))).join(""));
     await wait(200);
@@ -26,7 +27,8 @@ export async function compare({state,output,edit,ids,set,fixed,wait,shot,samples
     await wait(550);
     await shot(mode+"smooth");
     await output({revision:revision++,points:data});
-    for(const z of [1,4,16]){
+    if(multi)await wait(450);
+    for(const z of multi?[1,1.01,2,2.01,4,8.01,16]:[1,4,16]){
       const start=await state();
       await output({zoom:z});
       await wait(400);
@@ -46,5 +48,10 @@ export async function compare({state,output,edit,ids,set,fixed,wait,shot,samples
     const end=await state();
     result.checks.push({mode,edit:true,counts:end.builds.map((v,i)=>v-start.builds[i])});
     await shot(mode+"edit");
+    if(multi){
+      await output({zoom:1});
+      await wait(350);
+      await shot(mode+"back");
+    }
   }
 }

@@ -618,3 +618,68 @@ fn plots_get_at_least_three_ticks_and_formatted_log_labels() {
     assert!(ys.iter().all(|t| !t.contains("e+") && !t.contains("e-")), "no raw scientific notation: {ys:?}");
     assert!(ys.contains(&"10µ".to_owned()) && ys.contains(&"100µ".to_owned()), "{ys:?}");
 }
+
+#[test]
+fn retained_line_reads_named_columns() {
+    let (mut store, c) = desk();
+    let plan = edit::plan_intents(&store, &serde_json::json!([
+        { "op": "place", "def": "std:plot", "in": c.to_string(), "id": "$p", "props": {
+            "w": 520, "h": 320, "data": { "bind": "record(f: series(1, 2, 3, 4), a: series(0, 1, 0, 2))" },
+            "xKey": "f", "columns": { "bind": "list('a')" }
+        } },
+        { "op": "place", "def": "std:plot_line", "in": "$p", "id": "$line", "props": {
+            "frame": { "bind": "$p.frame" }, "dataKey": "a"
+        } },
+        { "op": "place", "def": "std:plot_line", "in": "$p", "id": "$smooth", "props": {
+            "frame": { "bind": "$p.frame" }, "dataKey": "a", "smooth": true
+        } },
+        { "op": "place", "def": "std:plot_line", "in": "$p", "id": "$dash", "props": {
+            "frame": { "bind": "$p.frame" }, "dataKey": "a", "strokeDasharray": "3 2"
+        } }
+    ])).unwrap_or_else(|e| panic!("{}", e.message()));
+    apply(&mut store, "plot", plan.ops);
+    assert!(store.reactive().errors.is_empty(), "{:?}", store.reactive().errors);
+    let id = part(&store, plan.aliases["$line"], "line");
+    let g = contour::geometry(&store, id);
+    let s = g.series().expect("retained stroke");
+    assert_eq!(&*s.y, &[0., 1., 0., 2.]);
+    for key in ["$dash", "$smooth"] {
+        let fallback = contour::geometry(&store, part(&store, plan.aliases[key], "line"));
+        assert!(fallback.series().is_none() && fallback.anchor_count() == 4);
+    }
+    assert_eq!(s.pick(s.sample(1).unwrap(), 0.1), Some(1));
+    let tree = store.agent_tree(&agent_api::TreeQuery {
+        scope: Some(plan.aliases["$p"].to_string()), depth: Some(0), ..Default::default()
+    }).unwrap();
+    let entity = tree.nodes[0].entity.as_ref().unwrap().parse().unwrap();
+    let centre = let_of(&store, entity, "centre x");
+    apply(&mut store, "pan", vec![Op::Set { id: centre, path: path("let.value"), slot: Slot::Const(Value::Number(0.6)) }]);
+    let moved = contour::geometry(&store, id);
+    let t = moved.series().unwrap();
+    assert_ne!(s.placement, t.placement);
+    assert!(std::sync::Arc::ptr_eq(&s.x, &t.x) && std::sync::Arc::ptr_eq(&s.y, &t.y));
+    assert_eq!(t.pick(t.sample(1).unwrap(), 0.1), Some(1));
+}
+
+#[test]
+fn retained_line_keeps_gaps_and_isolated_samples() {
+    let (mut store, c) = desk();
+    let plan = edit::plan_intents(&store, &serde_json::json!([
+        { "op": "create", "type": "let", "in": c.to_string(), "id": "$samples", "props": { "value": 0 } },
+        { "op": "create", "type": "path", "in": c.to_string(), "id": "$trace", "props": {
+            "d": { "bind": "record(series: record(xs: series(0, 1, 2, 3, 4, 5), ys: $samples, x0: 0, x1: 5, y0: 0, y1: 1, w: 500, h: 100))" }
+        } }
+    ])).unwrap_or_else(|e| panic!("{}", e.message()));
+    let mut ops = plan.ops;
+    ops.push(Op::Set {
+        id: plan.aliases["$samples"], path: path("let.value"),
+        slot: Slot::Const(Value::series(vec![0., 1., f64::NAN, 1., f64::NAN, 0.], Dim::NONE))
+    });
+    apply(&mut store, "gaps", ops);
+    let g = contour::geometry(&store, plan.aliases["$trace"]);
+    let s = g.series().unwrap();
+    assert_eq!(s.edges().collect::<Vec<_>>(), vec![(0, 1), (3, 3), (5, 5)]);
+    assert_eq!(s.pick((200., 0.).into(), 5.), None);
+    assert_eq!(s.pick((300., 0.).into(), 5.), Some(3));
+    assert_eq!(g.contours().len(), 3);
+}

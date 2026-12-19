@@ -60,7 +60,7 @@ crate-type = ["cdylib", "rlib"]
 # rather than a theoretical one; `src/lib.rs` enforces it with `compile_error!`.
 default = []
 webgpu = ["bevy/webgpu"]
-mesh-bench = ["dep:bytemuck"]
+mesh-bench = []
 coax-probe = ["webgpu", "mesh-bench"]
 mesh-aa = ["mesh-bench", "bevy/bevy_anti_alias", "bevy/smaa_luts"]
 webgl2 = ["bevy/webgl2"]
@@ -128,7 +128,7 @@ vello_common = { version = "0.3.0", default-features = false }
 # 1.13 is the release on wgpu ^30.
 raw-window-handle = "0.6"
 wgpu = "30"
-bytemuck = { version = "1", optional = true }
+bytemuck = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 app-surface = { version = "=1.13.0", features = ["web_rwh"] }

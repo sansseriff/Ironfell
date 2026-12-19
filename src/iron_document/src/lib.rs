@@ -55,6 +55,7 @@ pub mod geom;
 pub mod slider;
 mod presentation;
 pub mod geometry;
+pub mod retained;
 pub mod interaction;
 pub mod gesture;
 pub mod anchor;

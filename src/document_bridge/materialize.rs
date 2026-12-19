@@ -43,6 +43,7 @@ pub struct Shadow2d {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape2d {
+    Series(std::sync::Arc<iron_document::retained::Series>),
     /// Spans `(0, 0)` to `(w, h)`: the node origin is the top-left corner.
     /// `radii` round its corners, clockwise from the top-left.
     Rect { w: f32, h: f32, radii: [f32; 4] },
@@ -187,6 +188,7 @@ impl Shape2d {
                 use kurbo::Shape;
                 super::nest::shape_path(self).winding(kurbo::Point::new(p.x as f64, p.y as f64)) != 0
             }
+            Shape2d::Series(s) => s.pick(kurbo::Point::new(p.x as f64, p.y as f64), PATH_HIT).is_some(),
             Shape2d::Path { outline, fill, even_odd } => {
                 use kurbo::{ParamCurveNearest, Shape};
                 let q = kurbo::Point::new(p.x as f64, p.y as f64);
@@ -952,10 +954,14 @@ impl Reader<'_> {
                     use iron_document::contour;
                     // A packed path's outlines are cached with its value.
                     let geometry = contour::geometry(store, id);
-                    let fill = geometry.fill_outline();
-                    let fill = (!fill.elements().is_empty() && (r.color("fill.color").is_some() || r.color("gradient.start").is_some())).then(|| fill.clone());
-                    let even_odd = contour::fill_rule(store, id) == contour::FillRule::EvenOdd;
-                    Shape2d::Path { outline: geometry.outline().clone(), fill, even_odd }
+                    if let Some(s) = geometry.series() {
+                        Shape2d::Series(s.clone())
+                    } else {
+                        let fill = geometry.fill_outline();
+                        let fill = (!fill.elements().is_empty() && (r.color("fill.color").is_some() || r.color("gradient.start").is_some())).then(|| fill.clone());
+                        let even_odd = contour::fill_rule(store, id) == contour::FillRule::EvenOdd;
+                        Shape2d::Path { outline: geometry.outline().clone(), fill, even_odd }
+                    }
                 }
                 "text" => {
                     let m = iron_document::text::measure(store, id);
@@ -1005,6 +1011,7 @@ fn trimmed(r: &Reader, shape: Shape2d) -> Shape2d {
     let mode = iron_document::geometry::TrimMode::named(&r.str("trim.mode").unwrap_or_default());
     let cut = |outline: &kurbo::BezPath| std::sync::Arc::new(iron_document::geometry::trim(outline, start, end, offset, mode));
     match shape {
+        Shape2d::Series(s) => Shape2d::Path { outline: cut(s.fallback().outline()), fill: None, even_odd: false },
         Shape2d::Path { outline, fill, even_odd } => Shape2d::Path { outline: cut(&outline), fill, even_odd },
         Shape2d::Rect { w, h, radii } => {
             let anchors = iron_document::shape::rect_outline(w as f64, h as f64, radii.map(f64::from));

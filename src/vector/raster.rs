@@ -226,7 +226,7 @@ pub(super) struct Item<'a> {
 
 /// Draws a list into a scene under `base`, culled to `cull` (scene px):
 /// the backend's `emit_list`. Returns the commands emitted.
-pub(super) type Emit<'a> = dyn FnMut(&mut Scene, &Recorded, Affine, Rect) -> u32 + 'a;
+pub(super) type Emit<'a> = dyn FnMut(&mut Scene, &Recorded, Affine, Rect, Option<&mut TextureBindings>) -> u32 + 'a;
 
 /// What a view's build cost.
 #[derive(Default)]
@@ -483,7 +483,7 @@ pub(super) struct Raster {
     enabled: bool,
     /// This frame's baked tiles, each a slot-sized scene, rendered and
     /// copied into their slots by `render_pages`; and spent scenes.
-    bakes: Vec<(Scene, Slot)>,
+    bakes: Vec<(Scene, Slot, TextureBindings)>,
     pool: Vec<Scene>,
     /// Where a tile renders before it is copied into its slot.
     scratch: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -804,7 +804,7 @@ impl Raster {
             }
             let it = &items[i];
             if visible(it) {
-                let n = emit(scene, it.list, it.base, viewport);
+                let n = emit(scene, it.list, it.base, viewport, None);
                 built.emitted += n;
                 built.live_cmds += n;
             } else if it.list.bounds().is_some() {
@@ -957,7 +957,7 @@ impl Raster {
                     if m.list.bounds().is_some_and(|b| !m.base.transform_rect_bbox(b).intersect(cull).is_zero_area()) {
                         scene.reset_transform();
                         scene.push_clip_path(&clip);
-                        let n = emit(scene, m.list, m.base, cull);
+                        let n = emit(scene, m.list, m.base, cull, None);
                         scene.pop_clip();
                         drawn += n;
                         built.live_cmds += n;
@@ -1064,7 +1064,7 @@ impl Raster {
             scene.push_clip_path(&clip);
             for m in members {
                 if m.list.bounds().is_some_and(|b| !m.base.transform_rect_bbox(b).intersect(cull).is_zero_area()) {
-                    let n = emit(scene, m.list, m.base, cull);
+                    let n = emit(scene, m.list, m.base, cull, None);
                     drawn += n;
                     built.live_cmds += n;
                 }
@@ -1172,8 +1172,9 @@ impl Raster {
             let to_slot = Affine::translate(((GUTTER - t.0 * TILE) as f64, (GUTTER - t.1 * TILE) as f64)) * at.to_bucket();
             let cull = Rect::new(0.0, 0.0, SLOT as f64, SLOT as f64).inflate(2.0, 2.0);
             let mut n = 0;
+            let mut bindings = TextureBindings::new();
             for m in members.iter().filter(|m| touches(m)) {
-                n += emit(&mut scene, m.list, to_slot, cull);
+                n += emit(&mut scene, m.list, to_slot, cull, Some(&mut bindings));
             }
             self.last_bake_cmds = n;
             let slot = if n > 0 { self.alloc(device) } else { None };
@@ -1182,7 +1183,7 @@ impl Raster {
                     let page = &mut self.pages[s.page as usize];
                     page.owner[s.slot as usize] = Some(Owner { group: id, tiling: key, tile: t });
                     page.used[s.slot as usize] = self.now;
-                    self.bakes.push((scene, s));
+                    self.bakes.push((scene, s, bindings));
                     tile = Tile::At(s);
                 }
                 None => {
@@ -1328,7 +1329,7 @@ impl Raster {
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             (texture, view)
         });
-        for (mut scene, s) in self.bakes.drain(..) {
+        for (mut scene, s, bindings) in self.bakes.drain(..) {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("raster bake") });
             match renderer.render(
                 &scene,
@@ -1339,7 +1340,7 @@ impl Raster {
                 &RenderSize { width: SLOT as u16, height: SLOT as u16 },
                 scratch_view,
                 None,
-                &TextureBindings::new(),
+                &bindings,
                 TargetInit::Clear(ClearSettings::default()),
             ) {
                 Ok(()) => {

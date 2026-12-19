@@ -937,7 +937,7 @@ impl Draw<'_> {
                             let rule = if *even_odd { peniko::Fill::EvenOdd } else { peniko::Fill::NonZero };
                             b.fill_with_rule(affine, brush, rule, f.clone());
                         }
-                        Shape2d::Path { fill: None, .. } => {}
+                        Shape2d::Series(_) | Shape2d::Path { fill: None, .. } => {}
                         _ => b.fill(affine, brush, painted.clone()),
                     }
                 }

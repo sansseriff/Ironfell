@@ -56,6 +56,7 @@ pub enum Shape {
     Circle(Circle),
     Line(Line),
     Path(SharedPath),
+    Series(std::sync::Arc<iron_document::retained::Series>),
 }
 
 impl From<Rect> for Shape {
@@ -97,6 +98,7 @@ impl Shape {
             Self::RoundedRect(s) => s.to_path(0.1),
             Self::Circle(s) => s.to_path(0.1),
             Self::Line(s) => s.to_path(0.1),
+            Self::Series(s) => (**s.fallback().outline()).clone(),
             Self::Path(s) => (*s.0).clone(),
         }
     }
@@ -108,6 +110,7 @@ impl Shape {
             Self::RoundedRect(s) => s.bounding_box(),
             Self::Circle(s) => s.bounding_box(),
             Self::Line(s) => s.bounding_box(),
+            Self::Series(s) => s.bounds,
             Self::Path(s) => s.bounding_box(),
         }
     }

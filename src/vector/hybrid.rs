@@ -641,6 +641,7 @@ impl Default for HybridRenderer {
 
 #[derive(Default)]
 struct HybridInner {
+    series: super::series::Cache,
     /// Created lazily: constructing a `Renderer` needs the device, which does
     /// not exist when the plugin is built. One renderer serves every target:
     /// `render` takes the size per call.
@@ -662,6 +663,7 @@ struct HybridInner {
 
 /// One target's retained scene.
 struct TargetScene {
+    lines: super::series::Layers,
     surround: Option<Surround>,
     scene: Scene,
     size: UVec2,
@@ -725,6 +727,7 @@ fn prepare_scene(
     mut extracted: ResMut<ExtractedLayers>,
     views: Res<ExtractedViews>,
     mut stats: ResMut<VectorStats>,
+    queue: Res<RenderQueue>,
     device: Res<RenderDevice>,
 ) {
     let size = extracted.target_size;
@@ -755,6 +758,7 @@ fn prepare_scene(
     keys.extend(views.0.keys().map(|&e| Some(e)));
     let mut culled = 0_u32;
     let mut emitted = 0_u32;
+    let mut coverage = None;
     for key in keys {
         let (offset, tsize, overlay) = match key {
             None => (UVec2::ZERO, size, false),
@@ -782,9 +786,9 @@ fn prepare_scene(
         // `Scene::new` takes u16; a 5K display is well inside that, but a bad
         // size should clamp rather than wrap.
         let (w, h) = (tsize.x.min(u16::MAX as u32) as u16, tsize.y.min(u16::MAX as u32) as u16);
-        let HybridInner { targets, scratch, raster, .. } = &mut *state;
+        let HybridInner { targets, scratch, raster, series, .. } = &mut *state;
         let raster = raster.as_mut().expect("made above");
-        let target = targets.entry(key).or_insert_with(|| TargetScene { surround: None, scene: Scene::new(w, h), size: tsize, rendered: false, textures: Vec::new(), pages: Vec::new(), own: None });
+        let target = targets.entry(key).or_insert_with(|| TargetScene { lines: Default::default(), surround: None, scene: Scene::new(w, h), size: tsize, rendered: false, textures: Vec::new(), pages: Vec::new(), own: None });
         // Reuse the allocation; `reset_and_resize` keeps its buffers.
         target.scene.reset_and_resize(w, h);
         target.size = tsize;
@@ -825,9 +829,18 @@ fn prepare_scene(
             let (_, view, _) = Convert::target(device.wgpu_device(), tsize);
             Surround { rect, params, view, ready: false }
         });
-        let TargetScene { scene, textures, pages, .. } = target;
-        let mut emit = |scene: &mut Scene, list: &Recorded, base: Affine, cull: Rect| emit_list(scene, textures, list, base, cull, scratch, rect.is_some());
+        let TargetScene { scene, textures, pages, lines, .. } = target;
+        let mut strokes = series.begin(device.wgpu_device(), queue.as_ref(), &mut coverage, lines);
+        let mut emit = |scene: &mut Scene, list: &Recorded, base: Affine, cull: Rect, tile: Option<&mut vello_gpu::TextureBindings>| {
+            let first = strokes.count();
+            let n = emit_list(scene, &mut strokes, textures, list, base, cull, scratch, rect.is_some());
+            if let Some(bindings) = tile {
+                strokes.bind_tile(first, bindings);
+            }
+            n
+        };
         let built = raster.draw_view(key, &items, viewport, !changed, device.wgpu_device(), scene, pages, &mut emit);
+        strokes.finish();
         culled += built.culled;
         if !overlay {
             emitted += built.emitted;
@@ -839,6 +852,8 @@ fn prepare_scene(
         let total = if overlay { &mut overlay_ms } else { &mut content_ms };
         *total = Some(total.unwrap_or(0.0) + ms);
     }
+    state.series.collect();
+    if let Some(encoder) = coverage { queue.submit([encoder.finish()]); }
     if let Some(r) = state.raster.as_mut() {
         r.end_frame();
     }
@@ -860,7 +875,7 @@ fn prepare_scene(
 /// Commands wholly outside `viewport` (scene px) are skipped.
 ///
 /// Returns the number of commands emitted.
-fn emit_list(scene: &mut Scene, textures: &mut Vec<(TextureId, Handle<Image>, UVec2)>, list: &Recorded, base: Affine, viewport: Rect, scratch: &mut BezPath, knockout: bool) -> u32 {
+fn emit_list(scene: &mut Scene, strokes: &mut super::series::Frame<'_>, textures: &mut Vec<(TextureId, Handle<Image>, UVec2)>, list: &Recorded, base: Affine, viewport: Rect, scratch: &mut BezPath, knockout: bool) -> u32 {
     let mut emitted = 0;
     for (cmd, bounds) in list.cmds().iter().zip(list.cmd_bounds()) {
         // A drawing command wholly off screen costs nothing; scopes always
@@ -901,6 +916,12 @@ fn emit_list(scene: &mut Scene, textures: &mut Vec<(TextureId, Handle<Image>, UV
             } => {
                 scene.set_transform(base * *transform);
                 match brush { Brush::Solid(c) => scene.set_paint(*c), Brush::Gradient(g) => scene.set_paint(g.clone()) };
+                if let (Shape::Series(s), Brush::Solid(color)) = (shape, brush)
+                    && strokes.paint(scene, s, base * *transform, style, *color, viewport).is_some()
+                {
+                    emitted += 1;
+                    continue;
+                }
                 scene.set_stroke(style.clone());
                 match shape {
                     Shape::Rect(r) => scene.stroke_rect(r),
@@ -984,6 +1005,7 @@ fn fill_scratch(scratch: &mut BezPath, shape: &Shape) {
             scratch.truncate(0);
             scratch.extend(p.elements().iter().copied());
         }
+        Shape::Series(s) => refill(scratch, s.fallback().outline().elements().iter().copied()),
         Shape::Rect(s) => refill(scratch, s.path_elements(PATH_TOLERANCE)),
         Shape::RoundedRect(s) => refill(scratch, s.path_elements(PATH_TOLERANCE)),
         Shape::Circle(s) => refill(scratch, s.path_elements(PATH_TOLERANCE)),
@@ -1069,6 +1091,7 @@ fn render_scene(
             continue;
         }
         let mut bindings = vello_gpu::TextureBindings::new();
+        t.lines.bind(&mut bindings);
         if let Some(raster) = raster.as_ref() {
             raster.bind(&t.pages, &mut bindings);
         }
@@ -1272,6 +1295,7 @@ fn render_textured_scenes(
         };
         let Some(gpu_image) = handle.and_then(|h| gpu_images.get(h)) else { continue };
         let mut bindings = vello_gpu::TextureBindings::new();
+        t.lines.bind(&mut bindings);
         if let Some(raster) = raster.as_ref() {
             raster.bind(&t.pages, &mut bindings);
         }

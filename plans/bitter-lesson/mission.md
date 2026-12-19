@@ -803,9 +803,11 @@ visible. Ask before spending. Start with existing harnesses under
   1×. All 600 picks passed. Repairing all five levels cost 1.40 ms versus
   0.37 ms for 100 edits. [On-demand levels](../../benchmarks/render/demand/README.md)
   reduced that preparation to 0.56 ms but added 0.82 ms during continuous
-  zoom. Proceed to the [retained series integration](../rendering/retained-series.md)
-  in a real `std:plot_line` with shared data and separate views. Keep
-  the fine representation current and defer optional zoom refinements.
+  zoom. The [retained series integration](../rendering/retained-series.md)
+  now shares one upload across two `std:plot_line` occurrences. Browser
+  edit, undo and redo checks passed. Warm mixed pans had no series work
+  but no consistent whole-frame gain. Next isolate camera-only composition
+  and verify independent panels. Optional zoom refinements remain deferred.
   For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.

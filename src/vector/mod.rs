@@ -25,6 +25,7 @@ mod composite;
 mod composite_material;
 mod display_list;
 mod hybrid;
+mod series;
 #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
 pub(crate) use hybrid::probe;
 pub mod raster;

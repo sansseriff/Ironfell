@@ -1,7 +1,7 @@
 //! The Latency view's engine tracker (plans/rendering/latency-view.md): a
-//! magenta ring drawn by Vello at the engine's pointer position, over every
+//! magenta ring drawn by the 2D renderer at the engine's pointer position, over every
 //! panel showing the Latency session composition. Render-only: never a
-//! document node or a pick target, so it measures input → engine → Vello →
+//! document node or a pick target, so it measures input → engine → 2D renderer →
 //! screen without the gesture and document path the view's yellow square
 //! takes. The HTML trackers (Canvas2D, SVG) are in
 //! `src-ui/views/html/LatencyView.svelte`; all of them are centred on the

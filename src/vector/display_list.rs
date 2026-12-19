@@ -475,7 +475,13 @@ impl DisplayListBuilder<'_> {
         self.depth += 1;
         f(self);
         self.depth -= 1;
-        self.out.push(DrawCmd::PopLayer);
+        // A hidden overlay often records just its panel clip. Removing
+        // empty scopes here also removes nested empty clips, inside out.
+        if matches!(self.out.last(), Some(DrawCmd::PushClip { .. })) {
+            self.out.pop();
+        } else {
+            self.out.push(DrawCmd::PopLayer);
+        }
     }
 }
 
@@ -536,6 +542,15 @@ impl DisplayListRebuild for Mut<'_, DisplayList> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_nested_clips_leave_no_coverage() {
+        let rec = Recorded::record(|b| b.clipped(Affine::IDENTITY, Rect::new(0.,0.,20.,20.), |b| {
+            b.clipped(Affine::IDENTITY, Rect::new(0.,0.,10.,10.), |_| {});
+        }));
+        assert!(rec.cmds().is_empty());
+        assert_eq!(rec.bounds(), None);
+    }
 
     #[test]
     fn a_blur_layer_covers_what_it_drew_and_its_spread() {

@@ -1299,7 +1299,7 @@ impl Raster {
     /// Render this frame's baked tiles into their slots, before any view
     /// samples them. The copy follows its render in the same submission,
     /// so the scratch attachment can be reused for the next slot.
-    pub fn render_pages(&mut self, renderer: &mut Renderer, device: &wgpu::Device, batch: &mut Option<wgpu::CommandEncoder>) {
+    pub fn render_pages(&mut self, renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, batch: &mut Option<wgpu::CommandEncoder>) {
         if self.bakes.is_empty() {
             return;
         }
@@ -1320,7 +1320,7 @@ impl Raster {
         });
         let encoder = batch.get_or_insert_with(|| device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Iron tiles and views") }));
         for (mut scene, s, bindings) in self.bakes.drain(..) {
-            renderer.render(&scene, device, encoder, scratch_view, &bindings);
+            renderer.render(&mut scene, device, queue, encoder, scratch_view, &bindings);
             let slot = Page::rect(s.slot);
             encoder.copy_texture_to_texture(
                 wgpu::TexelCopyTextureInfo { texture: scratch, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },

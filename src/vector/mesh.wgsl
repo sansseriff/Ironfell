@@ -8,11 +8,11 @@ struct V {
  @location(3) @interpolate(flat) params:vec4f,
 }
 @vertex fn vs(@location(0) point:vec4f,@location(1) color:vec4f,
- @location(2) axes:vec4f,@location(3) view:vec4f,@location(4) paint:vec4f,
- @location(5) p:vec4f,@location(6) tex:vec4f)->V {
- let pos=axes.xy*point.x+axes.zw*point.y+view.xy;
+ @location(2) axes:vec4f,@location(3) scale:vec2f,@location(4) paint:vec4f,
+ @location(5) p:vec4f,@location(6) tex:vec4f, @location(7) origin:vec2f)->V {
+ let pos=axes.xy*point.x+axes.zw*point.y+origin;
  let uv=select(point.zw,(p.xy*point.z+p.zw*point.w+tex.xy)*tex.zw,paint.x==1.);
- return V(vec4f(pos*view.zw+vec2f(-1,1),0,1),color,uv,paint,p);
+ return V(vec4f(pos*scale+vec2f(-1,1),0,1),color,uv,paint,p);
 }
 fn sample_at(uv:vec2f)->vec4f{return textureSampleLevel(img,smp,uv,0.);}
 @fragment fn fs(v:V)->@location(0) vec4f {

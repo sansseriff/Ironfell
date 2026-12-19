@@ -487,20 +487,26 @@ fn extract_layers(
         if !list.is_changed() && !moved && !retargeted && extracted.layers.contains_key(&entity) {
             continue;
         }
-        // Re-submit the existing meshes for a changing embedded view. A
-        // simultaneous layer/layout change still dirties the whole target.
-        // Atlas slots can be evicted between draws, so keep their usual path.
-        if !moved && !retargeted && layer.cache.is_none()
-            && let Some(old) = extracted.layers.get_mut(&entity)
+        // A live texture's version invalidates pixels only. Keep the same
+        // recording (and therefore the meshes on either side of the image)
+        // across camera ticks, even during a simultaneous pan or atlas bake.
+        // The sampled GPU image is looked up again at render time.
+        let mut recording = list.shared();
+        if layer.cache.is_none()
+            && let Some(old) = extracted.layers.get(&entity)
+            && old.cache.is_none()
             && old.list.cmds().iter().any(|c| matches!(c, DrawCmd::Texture { .. }))
-            && same_encoding(old.list.cmds(), list.cmds())
-            && let Some(t) = renderer.0.lock().expect("retained renderer lock").targets.get_mut(&layer.view)
-            && t.pages.is_empty() && !t.textures.is_empty()
+            && (Arc::ptr_eq(&old.list, &recording) || same_encoding(old.list.cmds(), recording.cmds()))
         {
-            old.list = list.shared();
-            t.rendered = false;
-            copied = true;
-            continue;
+            if !moved && !retargeted
+                && let Some(t) = renderer.0.lock().expect("retained renderer lock").targets.get_mut(&layer.view)
+                && t.pages.is_empty() && !t.textures.is_empty()
+            {
+                t.rendered = false;
+                copied = true;
+                continue;
+            }
+            recording = old.list.clone();
         }
         if let Some(old) = extracted.layers.get(&entity) {
             let old_view = old.view;
@@ -511,7 +517,7 @@ fn extract_layers(
             ExtractedLayer {
                 order: (layer.order, layer.sub),
                 transform: layer_transform(layer.space, &global, view, layer.affine),
-                list: list.shared(),
+                list: recording,
                 view: layer.view,
                 cache: layer.cache,
             },
@@ -891,7 +897,7 @@ fn render_scene(
     let renderer_inner = inner.as_mut().expect("created above");
     // This frame's tiles first: every view below may sample them.
     if let Some(raster) = raster.as_mut() {
-        raster.render_pages(renderer_inner, device.wgpu_device(), &mut batch);
+        raster.render_pages(renderer_inner, device.wgpu_device(), queue.as_ref(), &mut batch);
     }
     for (key, t) in targets.iter_mut() {
         // Targets that draw other views' textures render in the graph
@@ -914,7 +920,7 @@ fn render_scene(
             continue;
         };
         let encoder = batch.get_or_insert_with(|| device.wgpu_device().create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Iron views") }));
-        renderer_inner.render(&t.scene, device.wgpu_device(), encoder, &gpu_image.texture_view, &bindings);
+        renderer_inner.render(&mut t.scene, device.wgpu_device(), queue.as_ref(), encoder, &gpu_image.texture_view, &bindings);
         t.rendered = true;
     }
     if let Some(encoder) = batch {
@@ -1063,6 +1069,7 @@ fn render_textured_scenes(
     target: Option<Res<RetainedTargetView>>,
     gpu_images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
     mut ctx: bevy::render::renderer::RenderContext,
 ) {
     let mut state = renderer.0.lock().expect("retained renderer lock");
@@ -1115,7 +1122,7 @@ fn render_textured_scenes(
             continue;
         }
         let renderer = inner.get_or_insert_with(|| Renderer::new(device.wgpu_device()));
-        renderer.render(&t.scene, device.wgpu_device(), ctx.command_encoder(),
+        renderer.render(&mut t.scene, device.wgpu_device(), queue.as_ref(), ctx.command_encoder(),
             t.surround.as_ref().map_or(&*gpu_image.texture_view, |s| &s.view), &bindings);
         if let (Some(s), Some(src)) = (&mut t.surround, camera) {
             s.ready = true;

@@ -138,7 +138,7 @@ impl Cache {
         };
         let (buffer, range) = if let Some(layer) = old.filter(|l| l.mesh.buffer.size() == size) {
             let source = &layer.mesh;
-            let range = changed(&source.edges, &edges);
+            let range = super::changed_range(&source.edges, &edges);
             if Arc::strong_count(source) == 2 {
                 // cache and one layer
                 self.meshes.remove(&source.key());
@@ -185,18 +185,6 @@ impl Cache {
         self.meshes.insert(key, (Arc::downgrade(s), mesh.clone()));
         Some(mesh)
     }
-}
-
-fn changed(old: &[Edge], new: &[Edge]) -> std::ops::Range<usize> {
-    let mut start = 0;
-    let mut end = new.len();
-    while start < end && old[start] == new[start] {
-        start += 1;
-    }
-    while end > start && old[end - 1] == new[end - 1] {
-        end -= 1;
-    }
-    start..end
 }
 
 impl Frame<'_> {

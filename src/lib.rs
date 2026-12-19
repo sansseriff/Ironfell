@@ -385,7 +385,7 @@ pub struct SelectionState {
     pub marked: Vec<iron_document::NodeId>,
 }
 
-// Marker for a composite vector group (single VelloScene acting as many shapes)
+// Marker for a composite vector group (one display list containing multiple shapes)
 #[derive(Component, Debug)]
 pub struct GroupAggregate {
     pub version: u32,

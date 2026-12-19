@@ -24,7 +24,7 @@ pub enum Phase {
     DisplayList,
     /// `extract_layers`: copy changed display lists into the render world.
     Extract,
-    /// `prepare_scene`: encode changed views' display lists into Vello scenes
+    /// `prepare_scene`: encode changed views' display lists into retained scenes
     /// (flatten, tile and strip on the CPU).
     Encode,
     /// `prepare_scene` for editor-feedback views ([`crate::vector::Overlay`]):

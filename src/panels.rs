@@ -13,7 +13,7 @@
 //! - a `composition` panel shows one composition (ECM §7.1): its 2D content
 //!   drawn and picked inside the rect, or a 3D camera viewport on its layer
 //!   (`document_bridge::panel_views` resolves which)
-//! - vello panels (ui) draw in screen space clipped to their rect
+//! - 2D panels (ui) draw in screen space clipped to their rect
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -111,7 +111,7 @@ pub fn overlay_world_from_screen(rect: PanelRect, screen: Vec2) -> Vec2 {
 }
 
 /// Kurbo affine mapping overlay-world coords (panel-center origin, y-up) to
-/// screen-space vello coords (window top-left origin, y-down).
+/// screen-space 2D coordinates (window top-left origin, y-down).
 pub fn overlay_affine(rect: PanelRect) -> kurbo::Affine {
     let c = rect.center();
     kurbo::Affine::new([1.0, 0.0, 0.0, -1.0, c.x as f64, c.y as f64])
@@ -124,7 +124,7 @@ pub fn document_from_screen(rect: PanelRect, screen: Vec2) -> Option<Vec2> {
     rect.contains(screen).then(|| Vec2::new(screen.x - rect.x, screen.y - rect.y))
 }
 
-/// Kurbo affine mapping document 2D space to screen-space vello coords.
+/// Kurbo affine mapping document 2D space to screen-space 2D coordinates.
 pub fn document_affine(rect: PanelRect) -> kurbo::Affine {
     kurbo::Affine::translate((rect.x as f64, rect.y as f64))
 }

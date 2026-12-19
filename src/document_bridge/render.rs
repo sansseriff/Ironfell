@@ -954,8 +954,9 @@ impl Draw<'_> {
                     let offset = kurbo::Vec2::new(s.dx as f64, s.dy as f64);
                     let color = peniko::Color::new(s.color);
                     let std_dev = s.std_dev as f64;
-                    // A plain or evenly rounded rect: Vello's analytic blur,
-                    // no offscreen pass. Anything else: a filter layer.
+                    // Plain and evenly rounded rectangles can describe their
+                    // shadow with a single blurred shape. Other shadows
+                    // use the painted group's alpha as their source.
                     let analytic = match &painted {
                         crate::vector::Shape::Rect(r) => Some((*r, 0.0)),
                         crate::vector::Shape::RoundedRect(r) => r.radii().as_single_radius().map(|radius| (r.rect(), radius)),

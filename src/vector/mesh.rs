@@ -212,7 +212,52 @@ enum Op {
 pub(super) struct Scene {
     ops: Vec<Op>,
     stack: Vec<Option<Draw>>,
+    // One independent allocation per pass. Queue writes precede the
+    // submission, so neither a sibling view nor a filter can alias it.
+    placements: Vec<Placements>,
 }
+// Keep the rapidly changing data together. A pan changes the translations
+// at the front, leaving linear transforms, paint coordinates and stops intact.
+// Consecutive draws can share both inputs independently.
+#[derive(Default)]
+struct Placements {
+    buffer: Option<Buffer>,
+    previous: Vec<f32>,
+}
+
+impl Placements {
+    fn sync(&mut self, d: &Device, q: &Queue, data: &mut Vec<f32>) -> Option<&Buffer> {
+        if data.is_empty() {
+            return None;
+        }
+        let bytes = (data.len() * 4) as u64;
+        let range = if self.buffer.as_ref().is_none_or(|b| b.size() < bytes) {
+            self.buffer = Some(d.create_buffer(&BufferDescriptor {
+                label: Some("Iron placements"),
+                size: bytes.next_power_of_two(),
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            0..data.len()
+        } else {
+            super::changed_range(&self.previous, data)
+        };
+        let buffer = self.buffer.as_ref().unwrap();
+        if !range.is_empty() {
+            q.write_buffer(buffer, range.start as u64 * 4, bytemuck::cast_slice(&data[range]));
+            std::mem::swap(&mut self.previous, data);
+        }
+        Some(buffer)
+    }
+}
+
+fn append_distinct<const N: usize>(dst: &mut Vec<f32>, row: [f32; N]) -> u64 {
+    if !dst.ends_with(&row) {
+        dst.extend(row);
+    }
+    ((dst.len() - N) * 4) as u64
+}
+
 impl Scene {
     pub fn reset(&mut self) {
         self.ops.clear();
@@ -232,7 +277,12 @@ impl Scene {
         }
     }
     fn clip(&mut self, mesh: Option<Arc<Mesh>>, m: Affine) {
-        // An empty clip still advances the stencil reference.
+        // A degenerate unit quad advances the stencil reference without
+        // covering any samples when tessellation produced an empty path.
+        let transform = if mesh.is_none() { Affine::scale(0.) } else { m };
+        self.push_clip(mesh, transform);
+    }
+    fn push_clip(&mut self, mesh: Option<Arc<Mesh>>, m: Affine) {
         let draw = Draw {
             mesh,
             m,
@@ -283,6 +333,18 @@ impl Geometry {
         start: usize,
         base: Affine,
     ) -> usize {
+        if let DrawCmd::PushClip {
+            transform,
+            shape: Shape::Rect(r),
+        } = &list.cmds()[start]
+        {
+            let m = base
+                * *transform
+                * Affine::translate(r.origin().to_vec2())
+                * Affine::scale_non_uniform(r.width(), r.height());
+            scene.push_clip(None, m);
+            return start + 1;
+        }
         let key = Arc::as_ptr(list) as usize;
         let scale = stretch(base).max(1.).log2().ceil().exp2();
         let entry = self.lists.entry(key).or_insert_with(|| Entry {
@@ -440,11 +502,19 @@ fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient) -> Paint {
 }
 
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
-const STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
+// No 2D operation reads depth. Backends may internally widen Stencil8.
+const STENCIL: TextureFormat = TextureFormat::Stencil8;
+const DIRECT: usize = Mode::Mask as usize + 1;
+const COLOR_ONLY: usize = DIRECT + 1;
+const PIPELINES: usize = COLOR_ONLY + 1;
 fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> TextureView {
     let mut usage = TextureUsages::RENDER_ATTACHMENT;
     if sample_count == 1 {
         usage |= TextureUsages::TEXTURE_BINDING;
+    } else if !cfg!(target_arch = "wasm32") {
+        // These attachments always clear and discard. Native Metal can
+        // keep them in tile memory. Browser support for this flag varies.
+        usage |= TextureUsages::TRANSIENT_ATTACHMENT;
     }
     d.create_texture(&TextureDescriptor {
         label: Some("Iron vector surface"),
@@ -459,12 +529,15 @@ fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32)
     .create_view(&Default::default())
 }
 pub(super) struct Renderer {
-    pipelines: [RenderPipeline; 6],
+    pipelines: [RenderPipeline; PIPELINES],
     unit: Arc<Mesh>,
-    solid: [BindGroup; 6],
+    solid: [BindGroup; PIPELINES],
     linear: Sampler,
     nearest: Sampler,
-    scratch: Vec<(TextureView, TextureView)>,
+    scratch: Vec<(TextureView, Option<TextureView>)>,
+    words: Vec<f32>,
+    styles: Vec<f32>,
+    offsets: Vec<(u64, u64)>,
 }
 fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler) -> BindGroup {
     d.create_bind_group(&BindGroupDescriptor {
@@ -489,6 +562,21 @@ fn resolved(draw: &Draw) -> bool {
     let [a, b, c, d, x, y] = draw.m.as_coeffs();
     draw.mode == Mode::Over && draw.mesh.is_none() && b == 0. && c == 0. && [a, d, x, y].iter().all(|v| v.fract() == 0.)
 }
+// Plain source-over draws need no stencil. Other passes use the full
+// pipeline set so clips and destination operations keep painter order.
+fn common_pipeline(draws: &[Draw]) -> Option<usize> {
+    let mut pipeline = DIRECT;
+    for draw in draws {
+        if draw.mode != Mode::Over {
+            return None;
+        }
+        if !resolved(draw) {
+            pipeline = COLOR_ONLY;
+        }
+    }
+    Some(pipeline)
+}
+
 impl Renderer {
     pub fn new(d: &Device) -> Self {
         let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
@@ -530,9 +618,14 @@ impl Renderer {
                             attributes: &vertex_attr_array![0=>Float32x4,1=>Float32x4],
                         }),
                         Some(VertexBufferLayout {
-                            array_stride: 80,
+                            array_stride: 72,
                             step_mode: VertexStepMode::Instance,
-                            attributes: &vertex_attr_array![2=>Float32x4,3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4],
+                            attributes: &vertex_attr_array![2=>Float32x4,3=>Float32x2,4=>Float32x4,5=>Float32x4,6=>Float32x4],
+                        }),
+                        Some(VertexBufferLayout {
+                            array_stride:8,
+                            step_mode:VertexStepMode::Instance,
+                            attributes:&vertex_attr_array![7=>Float32x2],
                         }),
                     ],
                 },
@@ -551,14 +644,14 @@ impl Renderer {
                     })],
                 }),
                 primitive: Default::default(),
-                depth_stencil: (i != 5).then_some(DepthStencilState {
+                depth_stencil: (i < DIRECT).then_some(DepthStencilState {
                     format: STENCIL,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(CompareFunction::Always),
+                    depth_write_enabled: None,
+                    depth_compare: None,
                     stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
                     bias: Default::default(),
                 }),
-                multisample: MultisampleState { count: if i == 5 { 1 } else { 4 }, ..Default::default() },
+                multisample: MultisampleState { count: if i == DIRECT { 1 } else { 4 }, ..Default::default() },
                 multiview_mask: None,
                 cache: None,
             })
@@ -569,13 +662,14 @@ impl Renderer {
             Mode::Leave,
             Mode::Erase,
             Mode::Mask,
-            Mode::Over,
+            Mode::Over, // DIRECT
+            Mode::Over, // COLOR_ONLY
         ]
         .into_iter()
         .enumerate()
         .map(make)
         .collect::<Vec<_>>();
-        let pipelines: [RenderPipeline; 6] = pipelines.try_into().unwrap();
+        let pipelines: [RenderPipeline; PIPELINES] = pipelines.try_into().unwrap();
         let nearest = d.create_sampler(&Default::default());
         let empty = surface(d, Extent3d::default(), COLOR, 1);
         let solid = std::array::from_fn(|i| bind(d, &pipelines[i], &empty, &nearest));
@@ -600,12 +694,16 @@ impl Renderer {
             }),
             nearest,
             scratch: Vec::new(),
+            words: Vec::new(),
+            styles: Vec::new(),
+            offsets: Vec::new(),
         }
     }
     pub fn render(
         &mut self,
-        scene: &Scene,
+        scene: &mut Scene,
         d: &Device,
+        q: &Queue,
         encoder: &mut CommandEncoder,
         dst: &TextureView,
         textures: &TextureBindings,
@@ -620,6 +718,14 @@ impl Renderer {
             paint: Paint::Layer(tex, a, b),
             mode,
         };
+        let mut pass_index = 0;
+        let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw]| {
+            if pass_index == scene.placements.len() {
+                scene.placements.push(Placements::default());
+            }
+            renderer.pass(d, q, encoder, dst, draws, textures, &mut scene.placements[pass_index]);
+            pass_index += 1;
+        };
         for op in &scene.ops {
             match op {
                 Op::Draw(draw) => draws.push(draw.clone()),
@@ -627,7 +733,7 @@ impl Renderer {
                 Op::End => {
                     let (effect, n) = layers.pop().unwrap();
                     let src = surface(d, size, COLOR, 1);
-                    self.pass(d, encoder, &src, &draws[n..], textures);
+                    record(self, &src, &draws[n..]);
                     draws.truncate(n);
                     let mut mode = Mode::Over;
                     let mut alpha = 1.;
@@ -642,13 +748,7 @@ impl Renderer {
                         }
                         Effect::Blur(s) | Effect::Shadow(s, ..) => {
                             let temp = surface(d, size, COLOR, 1);
-                            self.pass(
-                                d,
-                                encoder,
-                                &temp,
-                                &[layer(src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
-                                textures,
-                            );
+                            record(self, &temp, &[layer(src.clone(), mode, [6., s, 0., 0.], [0.; 4])]);
                             if let Effect::Shadow(_, offset, c) = effect {
                                 draws.push(layer(
                                     temp,
@@ -666,26 +766,33 @@ impl Renderer {
                 }
             }
         }
-        self.pass(d, encoder, dst, &draws, textures);
+        record(self, dst, &draws);
+        scene.placements.truncate(pass_index);
     }
     fn pass(
         &mut self,
         d: &Device,
+        q: &Queue,
         encoder: &mut CommandEncoder,
         dst: &TextureView,
         draws: &[Draw],
         textures: &TextureBindings,
+        placements: &mut Placements,
     ) {
         let size = dst.texture().size();
-        let direct = draws.iter().all(resolved);
-        let index = |draw: &Draw| if direct { 5 } else { draw.mode as usize };
+        let common = common_pipeline(draws);
+        let direct = common == Some(DIRECT);
+        let index = |draw: &Draw| common.unwrap_or(draw.mode as usize);
         let attachments = if direct {
             None
         } else {
             let slot = self.scratch.iter().position(|(v, _)| v.texture().size() == size);
-            let pair = slot
+            let mut pair = slot
                 .map(|i| self.scratch.swap_remove(i))
-                .unwrap_or_else(|| (surface(d, size, COLOR, 4), surface(d, size, STENCIL, 4)));
+                .unwrap_or_else(|| (surface(d, size, COLOR, 4), None));
+            if common.is_none() {
+                pair.1.get_or_insert_with(|| surface(d, size, STENCIL, 4));
+            }
             self.scratch.push(pair);
             while self.scratch.len() > 1
                 && self
@@ -699,7 +806,10 @@ impl Renderer {
             }
             self.scratch.last()
         };
-        let mut data = Vec::<[f32; 20]>::new();
+        let stencil = attachments.and_then(|(_, v)| v.as_ref()).filter(|_| common.is_none());
+        self.words.clear();
+        self.styles.clear();
+        self.offsets.clear();
         let mut groups = Vec::new();
         let mut bound = HashMap::new();
         for draw in draws {
@@ -709,8 +819,6 @@ impl Renderer {
                 b,
                 c,
                 e,
-                x,
-                y,
                 2. / size.width as f32,
                 -2. / size.height as f32,
                 0.,
@@ -728,18 +836,14 @@ impl Renderer {
             ];
             let mut sampler = &self.linear;
             let view = match &draw.paint {
-                Paint::Solid => {
-                    groups.push(self.solid[index(draw)].clone());
-                    data.push(attrs);
-                    continue;
-                }
+                Paint::Solid => None,
                 Paint::Image(id, uv, nearest) => {
                     let v = &textures[id];
                     if *nearest {
                         sampler = &self.nearest;
                     }
                     let [a, b, c, e, x, y] = uv.as_coeffs().map(|f| f as f32);
-                    attrs[8..].copy_from_slice(&[
+                    attrs[6..].copy_from_slice(&[
                         1.,
                         0.,
                         0.,
@@ -753,30 +857,29 @@ impl Renderer {
                         1. / v.texture().width() as f32,
                         1. / v.texture().height() as f32,
                     ]);
-                    v
+                    Some(v)
                 }
                 Paint::Ramp(v, p, r) | Paint::Layer(v, p, r) => {
-                    attrs[8..12].copy_from_slice(p);
-                    attrs[12..16].copy_from_slice(r);
-                    v
+                    attrs[6..10].copy_from_slice(p);
+                    attrs[10..14].copy_from_slice(r);
+                    Some(v)
                 }
             };
-            data.push(attrs);
-            let pipeline = &self.pipelines[index(draw)];
-            groups.push(
-                bound
-                    .entry((index(draw), view, sampler))
-                    .or_insert_with(|| bind(d, pipeline, view, sampler))
+            let pos = append_distinct(&mut self.words, [x, y]);
+            let style = append_distinct(&mut self.styles, attrs);
+            self.offsets.push((pos, style));
+            let i = index(draw);
+            groups.push(match view {
+                None => self.solid[i].clone(),
+                Some(v) => bound
+                    .entry((i, v, sampler))
+                    .or_insert_with(|| bind(d, &self.pipelines[i], v, sampler))
                     .clone(),
-            );
+            });
         }
-        let instances = (!data.is_empty()).then(|| {
-            d.create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("Iron placements"),
-                usage: BufferUsages::VERTEX,
-                contents: bytemuck::cast_slice(&data),
-            })
-        });
+        let style_start = self.words.len() as u64 * 4;
+        self.words.append(&mut self.styles);
+        let instances = placements.sync(d, q, &mut self.words);
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Iron retained 2D"),
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -788,7 +891,7 @@ impl Renderer {
                     store: if direct { StoreOp::Store } else { StoreOp::Discard },
                 },
             })],
-            depth_stencil_attachment: attachments.map(|(_, stencil)| RenderPassDepthStencilAttachment {
+            depth_stencil_attachment: stencil.map(|stencil| RenderPassDepthStencilAttachment {
                 view: stencil,
                 depth_ops: None,
                 stencil_ops: Some(Operations {
@@ -800,17 +903,15 @@ impl Renderer {
         });
         let mut depth = 0;
         let mut previous = None;
+        let mut last = (u64::MAX, u64::MAX);
         for (i, draw) in draws.iter().enumerate() {
-            if !direct {
+            if stencil.is_some() {
                 pass.set_stencil_reference(depth);
             }
             if draw.mode == Mode::Enter {
                 depth += 1;
             } else if draw.mode == Mode::Leave {
                 depth -= 1;
-            }
-            if draw.mesh.is_none() && matches!(draw.mode, Mode::Enter | Mode::Leave) {
-                continue;
             }
             let mesh = draw.mesh.as_ref().unwrap_or(&self.unit);
             if previous != Some((index(draw), &groups[i])) {
@@ -819,7 +920,14 @@ impl Renderer {
                 previous = Some((index(draw), &groups[i]));
             }
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_vertex_buffer(1, instances.as_ref().unwrap().slice(i as u64 * 80..));
+            let offsets = self.offsets[i];
+            if last.1 != offsets.1 {
+                pass.set_vertex_buffer(1, instances.unwrap().slice(style_start + offsets.1..));
+            }
+            if last.0 != offsets.0 {
+                pass.set_vertex_buffer(2, instances.unwrap().slice(offsets.0..));
+            }
+            last = offsets;
             pass.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..mesh.count, 0, 0..1);
         }
@@ -837,6 +945,21 @@ mod tests {
                 ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
             })
             .sum()
+    }
+
+    #[test]
+    fn shared_translations_and_style_changes_have_independent_offsets() {
+        let mut words = vec![];
+        assert_eq!(append_distinct(&mut words, [1., 2.]), 0);
+        assert_eq!(append_distinct(&mut words, [1., 2.]), 0);
+        assert_eq!(append_distinct(&mut words, [2., 3.]), 8);
+        let mut moved = words.clone();
+        moved[2..].copy_from_slice(&[10., 11.]);
+        words.extend([5.; 18]);
+        moved.extend([5.; 18]);
+        assert_eq!(super::super::changed_range(&words, &moved), 2..4);
+        assert!(super::super::changed_range(&words, &words).is_empty());
+        assert_eq!(super::super::changed_range(&words, &moved[..4]), 0..4);
     }
 
     #[test]
@@ -892,6 +1015,17 @@ mod tests {
             );
             let Some(Op::Draw(d)) = s.ops.last() else { panic!() };
             assert_eq!(resolved(d), ok);
+            let expected = if erase {
+                None
+            } else if ok {
+                Some(DIRECT)
+            } else {
+                Some(COLOR_ONLY)
+            };
+            assert_eq!(common_pipeline(std::slice::from_ref(d)), expected);
+            let mut clip = d.clone();
+            clip.mode = Mode::Enter;
+            assert_eq!(common_pipeline(&[d.clone(), clip]), None);
         }
     }
 }

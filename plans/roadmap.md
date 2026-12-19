@@ -106,7 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
-| [Trial D · retained 2D meshes](rendering/retained-mesh.md) | 2026-12-18 · Replaced application Vello drawing and tile composition with retained wgpu geometry. Compared 216 demo captures, verified both browser interaction suites and measured live coax. Next reduce remaining pan allocations and high-DPI surface costs. |
+| [Trial D · retained 2D meshes](rendering/retained-mesh.md) | 2026-12-18 · Replaced application Vello drawing and tile composition with retained wgpu geometry. Compared 216 demo captures, verified both browser interaction suites and measured live coax. Reused pass placements and reduced requested high-DPI attachment storage. Warm return pan allocated zero placement buffers. Next bound effect regions and check color glyph blending. |
 | [Trial D · investigation report](rendering/investigation-report.md) | 2026-12-18 · Reconciled browser CPU, vector, Bevy, AA, graph, scientific plot and pan results. Next verify the full branch on the original fixture and obtain the missing matched Rive result. |
 | [Trial D · retained plot lines](rendering/retained-series.md) | 2026-12-18 · Linear solid std:plot_line shares resident edges, supports partial uploads and tile bakes. Two warm coax pans needed zero series work. Frame medians still 3.42–3.72 ms. Next isolate camera-only composition. |
 | [Trial D · on-demand series](../benchmarks/render/demand/README.md) | 2026-12-18 · 100 edits took 0.56 ms to prepare versus 1.31 ms eager. Next integrate the [series contract](rendering/retained-series.md) into std:plot_line. |

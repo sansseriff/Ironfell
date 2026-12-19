@@ -9,12 +9,33 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: 1680, height: 1000 } });
   const buffers = [];
+  const passes = {};
   const events = [],
     errors = [];
   const gpu = process.env.GFX !== "webgl2";
+  // PAN_CPU loads an archived WebGPU build and disables API interception.
+  // The normal buffer assertions would bias the CPU comparison by logging
+  // every write in one build and every allocation in the other.
+  const pair = process.env.PAN_CPU;
+  const instrument = gpu && !pair;
+  const served = new Set();
+  const cdp = pair && await browser.newBrowserCDPSession();
+  const cpu = async () => (await cdp.send("SystemInfo.getProcessInfo")).processInfo;
+  if (pair) {
+    assert.ok(gpu && process.env.DENSE);
+    for (const file of ["ironfell.js", "ironfell_bg.wasm"]) {
+      await page.route("**/webgpu/" + file + "*", route => {
+        if (new URL(route.request().url()).searchParams.has("url")) return route.continue();
+        served.add(file);
+        const path = ".agents/coax-pair/" + pair + "/webgpu/" + file;
+        return route.continue({url: new URL(path, process.env.BASE ?? "http://localhost:5379/Ironfell/").href});
+      });
+    }
+  }
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (msg) => {
     const s = msg.text();
+    if (s.startsWith("attachments:")) passes[s] = (passes[s] ?? 0) + 1;
     if (s.startsWith("mesh:")) buffers.push(s.slice(5));
     if (s.startsWith("stroke:")) events.push(s.slice(7));
     if ((msg.type() === "error" && !s.includes("ERR_CONNECTION_REFUSED")) || /panicked at|validation error/i.test(s)) {
@@ -22,7 +43,7 @@ try {
       errors.push(s);
     }
   });
-  await page.route("**/webgpu/ironfell.js*", async (route) => {
+  if (instrument) await page.route("**/webgpu/ironfell.js*", async (route) => {
     const response = await route.fetch();
     const prefix = `
     if(typeof GPUQueue!=="undefined"){
@@ -33,10 +54,15 @@ try {
       };
       const write=GPUQueue.prototype.writeBuffer,pass=GPUCommandEncoder.prototype.beginRenderPass;
       GPUQueue.prototype.writeBuffer=function(b,offset,src,start=0,size){
+        if(b.label==="Iron placements") console.log("mesh:placement-write "+(size===undefined?src.byteLength:size*(src.BYTES_PER_ELEMENT??1)));
         if(b.label?.startsWith("series ")) console.log("stroke:"+b.label+" "+(size===undefined?src.byteLength:size*(src.BYTES_PER_ELEMENT??1)));
         return write.apply(this,arguments);
       };
       GPUCommandEncoder.prototype.beginRenderPass=function(d){
+        if(d.label==="Iron retained 2D") {
+          const color=d.colorAttachments[0], mask=d.depthStencilAttachment?.view;
+          console.log("attachments:"+(mask?"stencil":color.resolveTarget?"color-only":"direct"));
+        }
         if(d.label==="series coverage") console.log("stroke:coverage");
         return pass.apply(this,arguments);
       };
@@ -109,9 +135,9 @@ try {
   const before = await pink();
   assert.ok(before.count > 500);
   const timing = () => page.evaluate(() => window.__iron.timings(true));
-  if (gpu) assert.equal(events.includes("coverage"), !control);
+  if (instrument) assert.equal(events.includes("coverage"), !control);
   const uploads = () => events.filter((s) => s.startsWith("series edges"));
-  if (gpu && !control) assert.deepEqual(uploads(), [dense ? "series edges 262128" : "series edges 64"]);
+  if (instrument && !control) assert.deepEqual(uploads(), [dense ? "series edges 262128" : "series edges 64"]);
   events.length = 0;
   await page.mouse.move(box.x + 300, box.y + 150);
   await page.mouse.down({ button: "middle" });
@@ -136,19 +162,39 @@ try {
     buffers.length = 0;
     await page.mouse.down({ button: "middle" });
     await timing();
+    const start = pair && await cpu();
     for (let i = 59; i >= 0; i--) await page.mouse.move(box.x + 300 + 2 * i, box.y + 150 + i);
+    const end = pair && await cpu();
     const { phases, schedules } = await timing();
+    if (pair) {
+      assert.equal(served.size, 2);
+      assert.equal(start.length, end.length);
+      const ms = end.reduce((sum, p) => {
+        const prior = start.find(q => q.id === p.id);
+        assert.ok(prior, "Chrome process changed during pan");
+        return sum + 1000 * (p.cpuTime - prior.cpuTime);
+      }, 0);
+      const frames = schedules["render: update"].n;
+      assert.ok(frames > 0);
+      console.log("pan CPU", JSON.stringify({pair, frames, ms, cpuPerRender:ms/frames, worker:phases.frame}));
+    }
     console.log(JSON.stringify({ phases, schedules }));
     await page.mouse.up({ button: "middle" });
     await wait(600);
     console.log("warm", events);
-    if (gpu) {
+    if (instrument) {
       const bytes = label => buffers.filter(b => b.startsWith(label)).map(b => Number(b.split(" ").at(-1)));
       const triangles = bytes("Iron retained triangles");
       const placements = bytes("Iron placements");
+      const writes = bytes("placement-write");
+      console.log("passes through warm pan", passes);
       console.log("warm GPU buffers", JSON.stringify({triangles:triangles.length, triangleBytes:triangles.reduce((a,b)=>a+b,0),
+        writes:writes.length, writeBytes:writes.reduce((a,b)=>a+b,0), maxWrite:Math.max(0,...writes),
         largest:Math.max(0,...triangles), placements:placements.length, placementBytes:placements.reduce((a,b)=>a+b,0)}));
-      assert.ok(placements.length > 0);
+      if (!process.env.COAX_FIXTURE) {
+        assert.ok(writes.length > 0, "expected the pan to update resident placements");
+        assert.equal(placements.length, 0, "warm pan allocated a placement buffer");
+      }
     }
     assert.deepEqual(events, []);
     const back = await pink();
@@ -161,8 +207,8 @@ try {
     await wait(500);
     const edited = await pink();
     console.log("edit", events, edited);
-    if (gpu) assert.deepEqual(uploads(), ["series edges 32"]);
-    if (gpu) assert.ok(events.filter((s) => s === "coverage").length >= 2);
+    if (instrument) assert.deepEqual(uploads(), ["series edges 32"]);
+    if (instrument) assert.ok(events.filter((s) => s === "coverage").length >= 2);
     assert.notEqual(after.count, edited.count);
     for (const [key, expected] of [
       ["Meta+z", after],

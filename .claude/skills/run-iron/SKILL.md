@@ -1,6 +1,6 @@
 ---
 name: run-iron
-description: Build, run, drive, screenshot, and test the Iron app (Bevy + Vello in wasm, Svelte shell). Use when asked to start Iron, build the wasm, take a screenshot of the running app, drag something in the viewer, check the console for applied transactions, or run the document store tests.
+description: Build, run, drive, screenshot, and test the Iron app (Bevy + Iron retained meshes in wasm, Svelte shell). Use when asked to start Iron, build the wasm, take a screenshot of the running app, drag something in the viewer, check the console for applied transactions, or run the document store tests.
 ---
 
 Iron is a Bevy app compiled to wasm, running in a web worker behind a Svelte
@@ -42,6 +42,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| ⏱ `demo-shots.ts` with all 27 tabs at both densities in both themes | ~3–4 min per browser backend. Set `SHOT_ROOT` for a separate tree. Compare two trees with `python3 compare-demos.py reference candidate` and Pillow. |
+| ⏱ `coax-cpu.mjs` with three builds at two densities | ~3 min total, three 5 s windows per launch, one launch per build and density. |
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |

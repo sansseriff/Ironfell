@@ -31,9 +31,9 @@
   const modeDetail = $derived.by(() => {
     const m = frameMode.mode;
     const what = m === "off" ? "Frame mode: off (frame modes are not running)"
-      : m === "early" ? "Frame mode: early (Vello in the same frame as the page)"
-      : m === "late" ? "Frame mode: late (Vello one frame behind the page, steady)"
-      : m === "half" ? "Frame mode: half rate (Vello every second frame, steady)"
+      : m === "early" ? "Frame mode: early (canvas in the same frame as the page)"
+      : m === "late" ? "Frame mode: late (canvas one frame behind the page, steady)"
+      : m === "half" ? "Frame mode: half rate (canvas every second frame, steady)"
       : "Frame mode: ahead (between interactions: frames drawn for the frame they are shown at)";
     const n = frameMode.numbers;
     const last = frameMode.lastLate;

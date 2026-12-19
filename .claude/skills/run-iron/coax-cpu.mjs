@@ -16,6 +16,20 @@ try {
   const cdp = await browser.newBrowserCDPSession();
   const cpu = async () => (await cdp.send("SystemInfo.getProcessInfo")).processInfo;
   const page = await browser.newPage({ viewport: {width:1600, height:1000}, deviceScaleFactor: Number(process.env.DPR ?? 1) });
+  // Compare archived wasm-bindgen pairs under the same shell. Keep
+  // production files untouched while switching builds between launches.
+  const build = process.env.WASM_PAIR && ".agents/coax-pair/"+process.env.WASM_PAIR+"/"+gfx;
+  const served = new Set();
+  if (build) {
+    for (const file of ["ironfell.js", "ironfell_bg.wasm"]) {
+      await page.route("**/"+gfx+"/"+file+"*", async route => {
+        if (new URL(route.request().url()).searchParams.has("url")) return route.continue();
+        served.add(file);
+        const url = new URL(build+"/"+file, process.env.BASE ?? "http://localhost:5173/Ironfell/");
+        await route.continue({url:url.href});
+      });
+    }
+  }
   const errors = [];
   const modules = new Set();
   page.on("response", response => {
@@ -38,6 +52,7 @@ try {
     window.__dock.getPanel("viewer").api.setActive();
   }, fixture);
   await page.waitForTimeout(3500);
+  if (build && served.size !== 2) throw Error("Incomplete wasm override "+[...served]);
   const camera = await page.evaluate(async () => {
     const d = JSON.parse(await window.__iron.save());
     const c = await window.__iron.rawDocumentCall("view_camera", ["viewer"]);
@@ -279,7 +294,7 @@ try {
     await Bun.write(process.env.TRACE, await browser.stopTracing());
   }
   // Untimed controls in the disposable browser only. Fractional placement
-  // exercises normal Vello replay, undo must restore the aligned composite.
+  // exercises ordinary texture replay, undo must restore the aligned composite.
   if (process.env.SHOTS && !probe) {
     for (const step of ["paused", "fractional", "restored"]) {
       await page.evaluate(async step => {
@@ -297,7 +312,7 @@ try {
   if (errors.length) throw Error(errors.join("\n"));
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
   console.log(JSON.stringify({...(process.env.CUTS && {headless:process.env.WINDOW !== "window"}),retained,validity,browser: browser.version(), gfx, dpr: Number(process.env.DPR ?? 1), camera, fixture:hash(fixture),
-    wasm: hash(readFileSync("src-ui/wasm/"+gfx+"/ironfell_bg.wasm")), runs}));
+    wasm: hash(readFileSync((build ?? "src-ui/wasm/"+gfx)+"/ironfell_bg.wasm")), runs}));
 } finally {
   await browser.close();
 }

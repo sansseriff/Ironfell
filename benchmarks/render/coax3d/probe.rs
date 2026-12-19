@@ -4,7 +4,7 @@ mod forward;
 pub(crate) mod validity;
 pub(crate) mod retained;
 use self::forward::{Draw, Forward, Frame, Geometry};
-use super::{Convert, ExtractedViews, HybridRenderer, Surround};
+use super::{Convert, ExtractedViews, RetainedRenderer, Surround};
 use crate::bevy_app::scene3d::{EmbedCam, ScreenRect, ViewImage};
 use bevy::render::{
     render_asset::RenderAssets,
@@ -436,7 +436,7 @@ impl Gpu {
         let images = w.resource::<RenderAssets<GpuImage>>();
         let target = (*images.get(image).unwrap().texture_view).clone();
         let forward = Forward::new(&d, target.texture(), samples);
-        let state = w.resource::<HybridRenderer>().0.lock().unwrap();
+        let state = w.resource::<RetainedRenderer>().0.lock().unwrap();
         let (view, s) = state
             .targets
             .iter()
@@ -562,7 +562,7 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
             let subs = app.sub_apps_mut();
             let sub = subs.sub_apps.values_mut().next().unwrap();
             sub.world()
-                .resource::<HybridRenderer>()
+                .resource::<RetainedRenderer>()
                 .0
                 .lock()
                 .unwrap()

@@ -2,7 +2,7 @@ import { isNativeHost } from './native_host';
 /**
  * App settings: how this browser runs Iron, never document state. Kept in
  * browser storage. The Settings dialog (views/SettingsDialog.svelte)
- * changes them; the renderer and runtime restart the app, the render scale
+ * changes them; the runtime restarts the app, the render scale
  * does not.
  *
  *   renderScale  canvas pixels per CSS pixel. `auto` is the display's own
@@ -13,8 +13,6 @@ import { isNativeHost } from './native_host';
  *                cannot tell such a display from a native 5K one (both report
  *                2560 wide at 2×), so this is a choice, not a detection.
  *                Applies live, like a move to a screen of another density.
- *   renderer     the 2D vector renderer. `classic` needs a WebGPU build with
- *                the `classic` feature; `?bevy=classic` in the URL wins.
  *   runtime      the app in a worker (default) or on the main thread.
  *   appearance   light or dark: the system's (default), or forced
  *                (runtime/theme.svelte.ts).
@@ -25,19 +23,18 @@ import { isNativeHost } from './native_host';
 import type { RuntimeMode } from './session_adapter';
 
 export type RenderScale = 'auto' | 'panel4k' | '2' | '1.5' | '1';
-export type Renderer = 'hybrid' | 'classic';
+
 export type Appearance = 'system' | 'light' | 'dark';
 
 export interface Settings {
   renderScale: RenderScale;
-  renderer: Renderer;
   runtime: RuntimeMode;
   appearance: Appearance;
   developer: boolean;
 }
 
 const KEY = 'iron.settings.v1';
-const DEFAULTS: Settings = { renderScale: 'auto', renderer: 'hybrid', runtime: 'worker', appearance: 'system', developer: false };
+const DEFAULTS: Settings = { renderScale: 'auto', runtime: 'worker', appearance: 'system', developer: false };
 
 function read(): Settings {
   try {

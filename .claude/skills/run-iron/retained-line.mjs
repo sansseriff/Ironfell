@@ -8,12 +8,14 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ viewport: { width: 1680, height: 1000 } });
+  const buffers = [];
   const events = [],
     errors = [];
   const gpu = process.env.GFX !== "webgl2";
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (msg) => {
     const s = msg.text();
+    if (s.startsWith("mesh:")) buffers.push(s.slice(5));
     if (s.startsWith("stroke:")) events.push(s.slice(7));
     if ((msg.type() === "error" && !s.includes("ERR_CONNECTION_REFUSED")) || /panicked at|validation error/i.test(s)) {
       console.error(s.slice(0, 800));
@@ -24,6 +26,11 @@ try {
     const response = await route.fetch();
     const prefix = `
     if(typeof GPUQueue!=="undefined"){
+      const allocate=GPUDevice.prototype.createBuffer;
+      GPUDevice.prototype.createBuffer=function(d){
+        if(d.label==="Iron retained triangles"||d.label==="Iron placements") console.log("mesh:"+d.label+" "+d.size);
+        return allocate.apply(this,arguments);
+      };
       const write=GPUQueue.prototype.writeBuffer,pass=GPUCommandEncoder.prototype.beginRenderPass;
       GPUQueue.prototype.writeBuffer=function(b,offset,src,start=0,size){
         if(b.label?.startsWith("series ")) console.log("stroke:"+b.label+" "+(size===undefined?src.byteLength:size*(src.BYTES_PER_ELEMENT??1)));
@@ -53,6 +60,7 @@ try {
     assert.ok(r.ok, JSON.stringify(r.errors));
     return r.aliases;
   };
+  if (process.env.LIVE_MESH) await page.evaluate(() => window.__iron.raster(false));
   const control = !!process.env.EMBEDDED;
   if (process.env.COAX_FIXTURE && !control) {
     // A saved document embeds its original standard definitions. Detach
@@ -125,6 +133,7 @@ try {
   assert.deepEqual(uploads(), []);
   if (dense) {
     events.length = 0;
+    buffers.length = 0;
     await page.mouse.down({ button: "middle" });
     await timing();
     for (let i = 59; i >= 0; i--) await page.mouse.move(box.x + 300 + 2 * i, box.y + 150 + i);
@@ -133,6 +142,14 @@ try {
     await page.mouse.up({ button: "middle" });
     await wait(600);
     console.log("warm", events);
+    if (gpu) {
+      const bytes = label => buffers.filter(b => b.startsWith(label)).map(b => Number(b.split(" ").at(-1)));
+      const triangles = bytes("Iron retained triangles");
+      const placements = bytes("Iron placements");
+      console.log("warm GPU buffers", JSON.stringify({triangles:triangles.length, triangleBytes:triangles.reduce((a,b)=>a+b,0),
+        largest:Math.max(0,...triangles), placements:placements.length, placementBytes:placements.reduce((a,b)=>a+b,0)}));
+      assert.ok(placements.length > 0);
+    }
     assert.deepEqual(events, []);
     const back = await pink();
     assert.equal(back.count, before.count);

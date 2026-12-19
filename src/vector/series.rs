@@ -36,15 +36,15 @@ struct Layer {
 #[derive(Default)]
 pub(super) struct Layers(Vec<Layer>);
 impl Layers {
-    pub fn bind(&self, bindings: &mut vello_gpu::TextureBindings) {
+    pub fn bind(&self, bindings: &mut super::mesh::TextureBindings) {
         for (i, layer) in self.0.iter().enumerate() {
             bindings.insert(id(i), layer.view.clone());
         }
     }
 }
 
-fn id(i: usize) -> vello_common::TextureId {
-    vello_common::TextureId(0x7365_7269_0000_0000 + i as u64)
+fn id(i: usize) -> super::mesh::TextureId {
+    super::mesh::TextureId(0x7365_7269_0000_0000 + i as u64)
 }
 
 #[derive(Default)]
@@ -206,7 +206,7 @@ impl Frame<'_> {
 
     // Bake jobs consume only the coverage emitted for that tile. They
     // run after the coverage submission and before any dependent view.
-    pub fn bind_tile(&self, first: usize, bindings: &mut vello_gpu::TextureBindings) {
+    pub fn bind_tile(&self, first: usize, bindings: &mut super::mesh::TextureBindings) {
         for i in first..self.used {
             bindings.insert(id(i), self.layers.0[i].view.clone());
         }
@@ -218,17 +218,13 @@ impl Frame<'_> {
 
     pub fn paint(
         &mut self,
-        scene: &mut vello_gpu::Scene,
+        scene: &mut super::mesh::Scene,
         s: &Arc<Series>,
         m: Affine,
         style: &Stroke,
         color: peniko::Color,
         viewport: Rect,
     ) -> Option<()> {
-        use vello_common::{
-            geometry::RectU16,
-            paint::{Image, ImageSource},
-        };
         let [a, b, c, d, _, _] = m.as_coeffs();
         let scale = a.hypot(b);
         if !style.dash_pattern.is_empty()
@@ -350,19 +346,7 @@ impl Frame<'_> {
             pass.set_vertex_buffer(0, layer.mesh.buffer.slice(..));
             pass.draw(0..6, 0..layer.mesh.edges.len() as u32);
         }
-        scene.set_transform(Affine::translate(rect.origin().to_vec2()));
-        scene.set_paint(Image {
-            image: ImageSource::external_texture(
-                id(self.used),
-                RectU16::new(0, 0, w as u16, h as u16),
-                true,
-            ),
-            sampler: peniko::ImageSampler {
-                quality: peniko::ImageQuality::Low,
-                ..Default::default()
-            },
-        });
-        scene.fill_rect(&Rect::new(0., 0., w as f64, h as f64));
+        scene.image(id(self.used), Affine::translate(rect.origin().to_vec2()), Rect::new(0.,0.,w as f64,h as f64), Affine::IDENTITY, true, false);
         self.used += 1;
         self.pixels = pixels;
         Some(())

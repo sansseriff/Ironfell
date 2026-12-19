@@ -344,8 +344,13 @@ limits, restart and signed builds. Keep agent credentials out of kernels.
 
 #### Remaining rendering work
 
-The [Trial D investigation report](../rendering/investigation-report.md) consolidates the [rendering comparisons](../rendering/decision-sprint.md). The initial integrated change reduced playing coax WebGPU CPU by 11.4–17.6%. The 50% target and general renderer choice remain open. Next compare the integrated branch with the original playing fixture and complete the missing Rive comparison.
-
+The [retained mesh renderer](../rendering/retained-mesh.md) replaces the
+application's Vello path. All 27 composition demos ran in two themes at two
+densities on both browser APIs. Both interaction checks and the series edit
+and pan checks passed. The [earlier investigation](../rendering/investigation-report.md)
+records the baseline. The 50% aggregate Chrome CPU goal remains unmet.
+Next trace remaining mesh allocations on warm pans and bound high-DPI color
+and stencil memory. Verify color glyph blending independently.
 
 Nested transforms/groups and reusable 3D components → shared geometry,
 instancing and dynamic buffers → UVs and textures → authored materials, lights,

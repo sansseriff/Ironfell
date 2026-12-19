@@ -1,0 +1,897 @@
+//! Immutable display-list runs become device-local triangle buffers. Placement,
+//! clipping and sampled images are per occurrence, including atlas bakes.
+use super::display_list::{Brush, DrawCmd, Recorded, Shape};
+use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
+use lyon_tessellation::{
+    BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers,
+    path::{Path, math::point},
+};
+use peniko::{Color, Fill};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
+use wgpu::{util::DeviceExt, *};
+
+#[derive(Copy, Clone, Eq, PartialEq, Hash)]
+pub(super) struct TextureId(pub u64);
+pub(super) type TextureBindings = HashMap<TextureId, TextureView>;
+type Vertex = [f32; 8];
+type Triangles = VertexBuffers<Vertex, u32>;
+
+fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
+    let [r, g, b, a] = c.components;
+    [p.x as f32, p.y as f32, uv.x as f32, uv.y as f32, r * a, g * a, b * a, a]
+}
+
+fn fill(
+    out: &mut Triangles,
+    tess: &mut FillTessellator,
+    shape: &Shape,
+    style: Option<&kurbo::Stroke>,
+    rule: Fill,
+    m: Affine,
+    color: Color,
+    scale: f64,
+) {
+    if let Shape::Rect(r) = shape
+        && style.is_none()
+    {
+        let first = out.vertices.len() as u32;
+        for p in [
+            Point::new(r.x0, r.y0),
+            Point::new(r.x1, r.y0),
+            Point::new(r.x0, r.y1),
+            Point::new(r.x1, r.y1),
+        ] {
+            out.vertices.push(vertex(m * p, p, color));
+        }
+        out.indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+        return;
+    }
+    let tol = (0.12 / (scale * stretch(m)).max(0.0001)).clamp(1e-6, 1.);
+    if style.is_none()
+        && let Shape::Path(p) = shape
+    {
+        triangulate(out, tess, p, rule, m, color, tol);
+        return;
+    }
+    let path = match shape {
+        Shape::Circle(s) => s.to_path(tol),
+        Shape::RoundedRect(s) => s.to_path(tol),
+        _ => shape.to_path(),
+    };
+    let path = if let Some(style) = style {
+        kurbo::stroke(path, style, &Default::default(), tol)
+    } else {
+        path
+    };
+    triangulate(out, tess, &path, rule, m, color, tol);
+}
+
+fn triangulate(
+    out: &mut Triangles,
+    tess: &mut FillTessellator,
+    path: &BezPath,
+    rule: Fill,
+    m: Affine,
+    color: Color,
+    tol: f64,
+) {
+    use kurbo::PathEl::*;
+    let mut b = Path::builder();
+    let mut open = false;
+    let pt = |p: Point| point(p.x as f32, p.y as f32);
+    for el in path.iter() {
+        match el {
+            MoveTo(p) => {
+                if open {
+                    b.end(true);
+                }
+                b.begin(pt(p));
+                open = true;
+            }
+            LineTo(p) if open => {
+                b.line_to(pt(p));
+            }
+            QuadTo(q, p) if open => {
+                b.quadratic_bezier_to(pt(q), pt(p));
+            }
+            CurveTo(q, r, p) if open => {
+                b.cubic_bezier_to(pt(q), pt(r), pt(p));
+            }
+            ClosePath if open => {
+                b.end(true);
+                open = false;
+            }
+            _ => {}
+        }
+    }
+    if open {
+        b.end(true);
+    }
+    let options = FillOptions::default()
+        .with_fill_rule(if rule == Fill::NonZero {
+            FillRule::NonZero
+        } else {
+            FillRule::EvenOdd
+        })
+        .with_tolerance(tol as f32);
+    if let Err(e) = tess.tessellate_path(
+        &b.build(),
+        &options,
+        &mut BuffersBuilder::new(out, |v: FillVertex| {
+            let p = Point::new(v.position().x as f64, v.position().y as f64);
+            vertex(m * p, p, color)
+        }),
+    ) {
+        bevy::log::warn!("path tessellation failed {e:?}");
+    }
+}
+
+pub(super) fn stretch(m: Affine) -> f64 {
+    let [a, b, c, d, ..] = m.as_coeffs();
+    (a + d).hypot(b - c) * 0.5 + (a - d).hypot(b + c) * 0.5
+}
+
+struct Mesh {
+    vertices: Buffer,
+    indices: Buffer,
+    count: u32,
+}
+fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
+    if t.indices.is_empty() {
+        return None;
+    }
+    let buffer = |usage, contents| {
+        d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Iron retained triangles"),
+            usage,
+            contents,
+        })
+    };
+    Some(Arc::new(Mesh {
+        vertices: buffer(BufferUsages::VERTEX, bytemuck::cast_slice(&t.vertices)),
+        indices: buffer(BufferUsages::INDEX, bytemuck::cast_slice(&t.indices)),
+        count: t.indices.len() as u32,
+    }))
+}
+
+struct Run {
+    end: usize,
+    mesh: Option<Arc<Mesh>>,
+    paint: Paint,
+}
+struct Entry {
+    owner: Weak<Recorded>,
+    scale: f64,
+    runs: HashMap<usize, Run>,
+}
+#[derive(Default)]
+pub(super) struct Geometry {
+    lists: HashMap<usize, Entry>,
+    tess: FillTessellator,
+}
+
+#[derive(Clone, Default)]
+enum Paint {
+    #[default]
+    Solid,
+    Image(TextureId, Affine, bool),
+    Ramp(TextureView, [f32; 4], [f32; 4]),
+    Layer(TextureView, [f32; 4], [f32; 4]),
+}
+#[derive(Clone, Copy)]
+pub(super) enum Effect {
+    Opacity(f32),
+    Blur(f32),
+    Shadow(f32, [f32; 2], Color),
+    Blend(peniko::BlendMode),
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Over,
+    Enter,
+    Leave,
+    Erase,
+    Mask,
+}
+#[derive(Clone)]
+struct Draw {
+    mesh: Option<Arc<Mesh>>,
+    m: Affine,
+    paint: Paint,
+    mode: Mode,
+}
+enum Op {
+    Draw(Draw),
+    Begin(Effect),
+    End,
+}
+#[derive(Default)]
+pub(super) struct Scene {
+    ops: Vec<Op>,
+    stack: Vec<Option<Draw>>,
+}
+impl Scene {
+    pub fn reset(&mut self) {
+        self.ops.clear();
+        self.stack.clear();
+    }
+    pub fn begin(&mut self, e: Effect) {
+        self.ops.push(Op::Begin(e));
+        self.stack.push(None);
+    }
+    pub fn pop(&mut self) {
+        match self.stack.pop().expect("balanced display list") {
+            Some(mut draw) => {
+                draw.mode = Mode::Leave;
+                self.ops.push(Op::Draw(draw));
+            }
+            None => self.ops.push(Op::End),
+        }
+    }
+    fn clip(&mut self, mesh: Option<Arc<Mesh>>, m: Affine) {
+        // An empty clip still advances the stencil reference.
+        let draw = Draw {
+            mesh,
+            m,
+            paint: Paint::Solid,
+            mode: Mode::Enter,
+        };
+        self.stack.push(Some(draw.clone()));
+        self.ops.push(Op::Draw(draw));
+    }
+    pub fn clip_path(&mut self, d: &Device, p: &BezPath) {
+        let mut t = Triangles::new();
+        triangulate(
+            &mut t,
+            &mut FillTessellator::new(),
+            p,
+            Fill::NonZero,
+            Affine::IDENTITY,
+            Color::WHITE,
+            0.1,
+        );
+        self.clip(upload(d, &t), Affine::IDENTITY);
+    }
+    pub fn image(&mut self, id: TextureId, m: Affine, r: Rect, source: Affine, nearest: bool, erase: bool) {
+        let quad = Affine::translate(r.origin().to_vec2()) * Affine::scale_non_uniform(r.width(), r.height());
+        self.ops.push(Op::Draw(Draw {
+            mesh: None,
+            m: m * quad,
+            paint: if erase {
+                Paint::Solid
+            } else {
+                Paint::Image(id, source * quad, nearest)
+            },
+            mode: if erase { Mode::Erase } else { Mode::Over },
+        }));
+    }
+}
+
+impl Geometry {
+    pub fn collect(&mut self) {
+        self.lists.retain(|_, e| e.owner.strong_count() > 0);
+    }
+    pub fn run(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        scene: &mut Scene,
+        list: &Arc<Recorded>,
+        start: usize,
+        base: Affine,
+    ) -> usize {
+        let key = Arc::as_ptr(list) as usize;
+        let scale = stretch(base).max(1.).log2().ceil().exp2();
+        let entry = self.lists.entry(key).or_insert_with(|| Entry {
+            owner: Arc::downgrade(list),
+            scale,
+            runs: Default::default(),
+        });
+        if scale > entry.scale {
+            entry.scale = scale;
+            entry.runs.clear();
+        }
+        let is_clip = matches!(list.cmds()[start], DrawCmd::PushClip { .. });
+        let run = entry.runs.entry(start).or_insert_with(|| {
+            let mut t = Triangles::new();
+            let mut paint = Paint::Solid;
+            let mut end = start;
+            for cmd in &list.cmds()[start..] {
+                let (shape, transform, style, rule, brush) = match cmd {
+                    DrawCmd::Fill {
+                        shape,
+                        transform,
+                        brush,
+                        fill_rule,
+                    } => (shape, *transform, None, *fill_rule, brush),
+                    DrawCmd::Stroke {
+                        shape,
+                        transform,
+                        brush,
+                        style,
+                    } if end == start || !matches!(shape, Shape::Series(_)) => {
+                        (shape, *transform, Some(style), Fill::NonZero, brush)
+                    }
+                    DrawCmd::PushClip { shape, transform } if end == start => {
+                        (shape, *transform, None, Fill::NonZero, &Brush::Solid(Color::WHITE))
+                    }
+                    DrawCmd::BlurredRect {
+                        rect,
+                        radius,
+                        color,
+                        transform,
+                        ..
+                    } if end == start => {
+                        fill(
+                            &mut t,
+                            &mut self.tess,
+                            &Shape::RoundedRect(rect.to_rounded_rect(*radius)),
+                            None,
+                            Fill::NonZero,
+                            *transform,
+                            *color,
+                            scale,
+                        );
+                        end += 1;
+                        break;
+                    }
+                    _ => break,
+                };
+                let color = match brush {
+                    Brush::Solid(c) => *c,
+                    Brush::Gradient(g) if end == start => {
+                        paint = ramp(d, q, g);
+                        Color::WHITE
+                    }
+                    _ => break,
+                };
+                fill(&mut t, &mut self.tess, shape, style, rule, transform, color, scale);
+                end += 1;
+                if is_clip || !matches!(paint, Paint::Solid) {
+                    break;
+                }
+            }
+            assert!(end > start);
+            Run {
+                mesh: upload(d, &t),
+                end,
+                paint,
+            }
+        });
+        if is_clip {
+            scene.clip(run.mesh.clone(), base);
+        } else if run.mesh.is_some() {
+            scene.ops.push(Op::Draw(Draw {
+                mesh: run.mesh.clone(),
+                m: base,
+                paint: run.paint.clone(),
+                mode: Mode::Over,
+            }));
+        }
+        run.end
+    }
+}
+
+fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient) -> Paint {
+    use peniko::{GradientKind::*, color::Srgb};
+    let mut pixels = [[0u8; 4]; 1024];
+    let rgba = |s: &peniko::ColorStop| s.color.to_alpha_color::<Srgb>().premultiply().components;
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        let x = i as f32 / 1023.;
+        let j = g.stops.partition_point(|s| s.offset <= x);
+        if g.stops.is_empty() {
+            break;
+        }
+        let a = &g.stops[j.saturating_sub(1)];
+        let b = &g.stops[j.min(g.stops.len() - 1)];
+        let f = ((x - a.offset) / (b.offset - a.offset).max(1e-9)).clamp(0., 1.);
+        let (u, v) = (rgba(a), rgba(b));
+        *pixel = std::array::from_fn(|k| ((u[k] + (v[k] - u[k]) * f) * 255.).round() as u8);
+    }
+    let tex = d.create_texture_with_data(
+        q,
+        &TextureDescriptor {
+            label: Some("gradient"),
+            size: Extent3d {
+                width: 1024,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        util::TextureDataOrder::default(),
+        bytemuck::cast_slice(&pixels),
+    );
+    let (kind, p, dr) = match g.kind {
+        Linear(l) => (
+            2.,
+            [l.start.x as f32, l.start.y as f32, l.end.x as f32, l.end.y as f32],
+            [0., 0.],
+        ),
+        Radial(r) => (
+            3.,
+            [
+                r.start_center.x as f32,
+                r.start_center.y as f32,
+                r.end_center.x as f32,
+                r.end_center.y as f32,
+            ],
+            [r.start_radius, r.end_radius],
+        ),
+        Sweep(s) => (
+            4.,
+            [s.center.x as f32, s.center.y as f32, s.start_angle, s.end_angle],
+            [0., 0.],
+        ),
+    };
+    Paint::Ramp(
+        tex.create_view(&Default::default()),
+        [kind, g.extend as u8 as f32, dr[0], dr[1]],
+        p,
+    )
+}
+
+const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
+const STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
+fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> TextureView {
+    let mut usage = TextureUsages::RENDER_ATTACHMENT;
+    if sample_count == 1 {
+        usage |= TextureUsages::TEXTURE_BINDING;
+    }
+    d.create_texture(&TextureDescriptor {
+        label: Some("Iron vector surface"),
+        size,
+        mip_level_count: 1,
+        sample_count,
+        dimension: TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+    .create_view(&Default::default())
+}
+pub(super) struct Renderer {
+    pipelines: [RenderPipeline; 6],
+    unit: Arc<Mesh>,
+    solid: [BindGroup; 6],
+    linear: Sampler,
+    nearest: Sampler,
+    scratch: Vec<(TextureView, TextureView)>,
+}
+fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler) -> BindGroup {
+    d.create_bind_group(&BindGroupDescriptor {
+        label: Some("Iron paint"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(v),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::Sampler(s),
+            },
+        ],
+    })
+}
+
+// Atlas tiles, isolated effects and series coverage already carry edge coverage.
+// Integer-aligned textured quads need neither a multisample resolve nor stencil.
+fn resolved(draw: &Draw) -> bool {
+    let [a, b, c, d, x, y] = draw.m.as_coeffs();
+    draw.mode == Mode::Over && draw.mesh.is_none() && b == 0. && c == 0. && [a, d, x, y].iter().all(|v| v.fract() == 0.)
+}
+impl Renderer {
+    pub fn new(d: &Device) -> Self {
+        let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
+        let make = |(i, mode): (usize, Mode)| {
+            let face = StencilFaceState {
+                compare: CompareFunction::Equal,
+                pass_op: match mode {
+                    Mode::Enter => StencilOperation::IncrementClamp,
+                    Mode::Leave => StencilOperation::DecrementClamp,
+                    _ => StencilOperation::Keep,
+                },
+                ..Default::default()
+            };
+            let blend = if matches!(mode, Mode::Erase | Mode::Mask) {
+                let c = BlendComponent {
+                    src_factor: BlendFactor::Zero,
+                    dst_factor: if mode == Mode::Erase {
+                        BlendFactor::OneMinusSrcAlpha
+                    } else {
+                        BlendFactor::SrcAlpha
+                    },
+                    operation: BlendOperation::Add,
+                };
+                BlendState { color: c, alpha: c }
+            } else {
+                BlendState::PREMULTIPLIED_ALPHA_BLENDING
+            };
+            d.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("Iron retained 2D"),
+                layout: None,
+                vertex: VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[
+                        Some(VertexBufferLayout {
+                            array_stride: 32,
+                            step_mode: VertexStepMode::Vertex,
+                            attributes: &vertex_attr_array![0=>Float32x4,1=>Float32x4],
+                        }),
+                        Some(VertexBufferLayout {
+                            array_stride: 80,
+                            step_mode: VertexStepMode::Instance,
+                            attributes: &vertex_attr_array![2=>Float32x4,3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4],
+                        }),
+                    ],
+                },
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState {
+                        format: COLOR,
+                        blend: Some(blend),
+                        write_mask: if matches!(mode, Mode::Enter | Mode::Leave) {
+                            ColorWrites::empty()
+                        } else {
+                            ColorWrites::ALL
+                        },
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: (i != 5).then_some(DepthStencilState {
+                    format: STENCIL,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(CompareFunction::Always),
+                    stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
+                    bias: Default::default(),
+                }),
+                multisample: MultisampleState { count: if i == 5 { 1 } else { 4 }, ..Default::default() },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipelines = [
+            Mode::Over,
+            Mode::Enter,
+            Mode::Leave,
+            Mode::Erase,
+            Mode::Mask,
+            Mode::Over,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(make)
+        .collect::<Vec<_>>();
+        let pipelines: [RenderPipeline; 6] = pipelines.try_into().unwrap();
+        let nearest = d.create_sampler(&Default::default());
+        let empty = surface(d, Extent3d::default(), COLOR, 1);
+        let solid = std::array::from_fn(|i| bind(d, &pipelines[i], &empty, &nearest));
+        let unit = upload(
+            d,
+            &Triangles {
+                vertices: [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]
+                    .map(|p| vertex(p.into(), p.into(), Color::WHITE))
+                    .to_vec(),
+                indices: vec![0, 1, 2, 2, 1, 3],
+            },
+        )
+        .unwrap();
+        Self {
+            pipelines,
+            unit,
+            solid,
+            linear: d.create_sampler(&SamplerDescriptor {
+                min_filter: FilterMode::Linear,
+                mag_filter: FilterMode::Linear,
+                ..Default::default()
+            }),
+            nearest,
+            scratch: Vec::new(),
+        }
+    }
+    pub fn render(
+        &mut self,
+        scene: &Scene,
+        d: &Device,
+        encoder: &mut CommandEncoder,
+        dst: &TextureView,
+        textures: &TextureBindings,
+    ) {
+        let size = dst.texture().size();
+        let mut layers = vec![];
+        let mut draws = vec![];
+        let full = Affine::scale_non_uniform(size.width as f64, size.height as f64);
+        let layer = |tex: TextureView, mode, a, b| Draw {
+            mesh: None,
+            m: full,
+            paint: Paint::Layer(tex, a, b),
+            mode,
+        };
+        for op in &scene.ops {
+            match op {
+                Op::Draw(draw) => draws.push(draw.clone()),
+                Op::Begin(effect) => layers.push((*effect, draws.len())),
+                Op::End => {
+                    let (effect, n) = layers.pop().unwrap();
+                    let src = surface(d, size, COLOR, 1);
+                    self.pass(d, encoder, &src, &draws[n..], textures);
+                    draws.truncate(n);
+                    let mut mode = Mode::Over;
+                    let mut alpha = 1.;
+                    match effect {
+                        Effect::Opacity(a) => alpha = a,
+                        Effect::Blend(b) => {
+                            mode = match b.compose {
+                                peniko::Compose::DestIn => Mode::Mask,
+                                peniko::Compose::DestOut => Mode::Erase,
+                                _ => Mode::Over,
+                            }
+                        }
+                        Effect::Blur(s) | Effect::Shadow(s, ..) => {
+                            let temp = surface(d, size, COLOR, 1);
+                            self.pass(
+                                d,
+                                encoder,
+                                &temp,
+                                &[layer(src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
+                                textures,
+                            );
+                            if let Effect::Shadow(_, offset, c) = effect {
+                                draws.push(layer(
+                                    temp,
+                                    mode,
+                                    [8., s, offset[0], offset[1]],
+                                    c.premultiply().components,
+                                ));
+                            } else {
+                                draws.push(layer(temp, mode, [7., s, 0., 0.], [0.; 4]));
+                                continue;
+                            }
+                        }
+                    }
+                    draws.push(layer(src, mode, [5., alpha, 0., 0.], [0.; 4]));
+                }
+            }
+        }
+        self.pass(d, encoder, dst, &draws, textures);
+    }
+    fn pass(
+        &mut self,
+        d: &Device,
+        encoder: &mut CommandEncoder,
+        dst: &TextureView,
+        draws: &[Draw],
+        textures: &TextureBindings,
+    ) {
+        let size = dst.texture().size();
+        let direct = draws.iter().all(resolved);
+        let index = |draw: &Draw| if direct { 5 } else { draw.mode as usize };
+        let attachments = if direct {
+            None
+        } else {
+            let slot = self.scratch.iter().position(|(v, _)| v.texture().size() == size);
+            let pair = slot
+                .map(|i| self.scratch.swap_remove(i))
+                .unwrap_or_else(|| (surface(d, size, COLOR, 4), surface(d, size, STENCIL, 4)));
+            self.scratch.push(pair);
+            while self.scratch.len() > 1
+                && self
+                    .scratch
+                    .iter()
+                    .map(|(v, _)| v.texture().width() as u64 * v.texture().height() as u64)
+                    .sum::<u64>()
+                    > 8_388_608
+            {
+                self.scratch.remove(0);
+            }
+            self.scratch.last()
+        };
+        let mut data = Vec::<[f32; 20]>::new();
+        let mut groups = Vec::new();
+        let mut bound = HashMap::new();
+        for draw in draws {
+            let [a, b, c, e, x, y] = draw.m.as_coeffs().map(|v| v as f32);
+            let mut attrs = [
+                a,
+                b,
+                c,
+                e,
+                x,
+                y,
+                2. / size.width as f32,
+                -2. / size.height as f32,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+            ];
+            let mut sampler = &self.linear;
+            let view = match &draw.paint {
+                Paint::Solid => {
+                    groups.push(self.solid[index(draw)].clone());
+                    data.push(attrs);
+                    continue;
+                }
+                Paint::Image(id, uv, nearest) => {
+                    let v = &textures[id];
+                    if *nearest {
+                        sampler = &self.nearest;
+                    }
+                    let [a, b, c, e, x, y] = uv.as_coeffs().map(|f| f as f32);
+                    attrs[8..].copy_from_slice(&[
+                        1.,
+                        0.,
+                        0.,
+                        0.,
+                        a,
+                        b,
+                        c,
+                        e,
+                        x,
+                        y,
+                        1. / v.texture().width() as f32,
+                        1. / v.texture().height() as f32,
+                    ]);
+                    v
+                }
+                Paint::Ramp(v, p, r) | Paint::Layer(v, p, r) => {
+                    attrs[8..12].copy_from_slice(p);
+                    attrs[12..16].copy_from_slice(r);
+                    v
+                }
+            };
+            data.push(attrs);
+            let pipeline = &self.pipelines[index(draw)];
+            groups.push(
+                bound
+                    .entry((index(draw), view, sampler))
+                    .or_insert_with(|| bind(d, pipeline, view, sampler))
+                    .clone(),
+            );
+        }
+        let instances = (!data.is_empty()).then(|| {
+            d.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("Iron placements"),
+                usage: BufferUsages::VERTEX,
+                contents: bytemuck::cast_slice(&data),
+            })
+        });
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Iron retained 2D"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: attachments.map_or(dst, |(v, _)| v),
+                resolve_target: attachments.map(|_| dst),
+                depth_slice: None,
+                ops: Operations {
+                    load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: if direct { StoreOp::Store } else { StoreOp::Discard },
+                },
+            })],
+            depth_stencil_attachment: attachments.map(|(_, stencil)| RenderPassDepthStencilAttachment {
+                view: stencil,
+                depth_ops: None,
+                stencil_ops: Some(Operations {
+                    load: LoadOp::Clear(0),
+                    store: StoreOp::Discard,
+                }),
+            }),
+            ..Default::default()
+        });
+        let mut depth = 0;
+        let mut previous = None;
+        for (i, draw) in draws.iter().enumerate() {
+            if !direct {
+                pass.set_stencil_reference(depth);
+            }
+            if draw.mode == Mode::Enter {
+                depth += 1;
+            } else if draw.mode == Mode::Leave {
+                depth -= 1;
+            }
+            if draw.mesh.is_none() && matches!(draw.mode, Mode::Enter | Mode::Leave) {
+                continue;
+            }
+            let mesh = draw.mesh.as_ref().unwrap_or(&self.unit);
+            if previous != Some((index(draw), &groups[i])) {
+                pass.set_pipeline(&self.pipelines[index(draw)]);
+                pass.set_bind_group(0, &groups[i], &[]);
+                previous = Some((index(draw), &groups[i]));
+            }
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(1, instances.as_ref().unwrap().slice(i as u64 * 80..));
+            pass.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, 0..1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn area(t: &Triangles) -> f32 {
+        t.indices
+            .chunks_exact(3)
+            .map(|tri| {
+                let [a, b, c] = [0, 1, 2].map(|i| t.vertices[tri[i] as usize]);
+                ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
+            })
+            .sum()
+    }
+
+    #[test]
+    fn glyph_contours_keep_their_fill_rule() {
+        let mut path = Rect::new(0., 0., 10., 10.).to_path(0.1);
+        path.extend(Rect::new(1., 1., 9., 9.).path_elements(0.1));
+        for (rule, expected) in [(Fill::NonZero, 100.), (Fill::EvenOdd, 36.)] {
+            let mut t = Triangles::new();
+            triangulate(
+                &mut t,
+                &mut FillTessellator::new(),
+                &path,
+                rule,
+                Affine::IDENTITY,
+                Color::WHITE,
+                0.1,
+            );
+            assert_eq!(area(&t), expected);
+        }
+    }
+
+    #[test]
+    fn consecutive_rectangles_append_indices_and_keep_local_paint_coordinates() {
+        let mut t = Triangles::new();
+        for x in [0., 15.] {
+            fill(
+                &mut t,
+                &mut FillTessellator::new(),
+                &Shape::Rect(Rect::new(0., 0., 5., 2.)),
+                None,
+                Fill::NonZero,
+                Affine::translate((x, 0.)),
+                Color::WHITE,
+                1.,
+            );
+        }
+        assert_eq!(area(&t), 20.);
+        assert_eq!(t.indices[6], 4);
+        assert_eq!(t.vertices[4][..4], [15., 0., 0., 0.]);
+    }
+
+    #[test]
+    fn only_aligned_coverage_can_skip_multisampling() {
+        let mut s = Scene::default();
+        for (offset, erase, ok) in [(2., false, true), (2.5, false, false), (2., true, false)] {
+            s.image(
+                TextureId(5),
+                Affine::translate((offset, 0.)),
+                Rect::new(0., 0., 16., 24.),
+                Affine::IDENTITY,
+                false,
+                erase,
+            );
+            let Some(Op::Draw(d)) = s.ops.last() else { panic!() };
+            assert_eq!(resolved(d), ok);
+        }
+    }
+}

@@ -10,7 +10,7 @@
 //!
 //! Two encodings arrive here, and blending must treat them differently:
 //!
-//! - `MODE_PREMULTIPLIED_RAW`: `vello_hybrid` output, premultiplied and
+//! - `MODE_PREMULTIPLIED_RAW`: retained mesh output, premultiplied and
 //!   sRGB-encoded, in a UNORM texture (see `composite_material` for why the
 //!   shader un-premultiplies before converting).
 //! - `MODE_STRAIGHT_SRGB`: a Bevy camera's output in an sRGB texture, so the

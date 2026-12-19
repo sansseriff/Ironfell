@@ -2,7 +2,7 @@
 //!
 //! This is the seam described in `plans/vision/01_layered-architecture-overview.md`
 //! (Layer 4, "presentation projections"). App code describes *what* to draw; a
-//! backend decides *how*. Nothing here mentions Vello, and nothing here knows
+//! backend decides *how*. This module knows nothing
 //! about Bevy rendering.
 //!
 //! `kurbo` and `peniko` types are used directly rather than being re-wrapped.
@@ -10,16 +10,6 @@
 //! renderer types, so
 //! wrapping would add conversion cost and no isolation.
 //!
-//! # Why shapes stay shapes
-//!
-//! [`Shape`] keeps rectangles, rounded rectangles, circles and lines distinct
-//! instead of flattening everything to a [`BezPath`]. Backends have materially
-//! faster paths for these: Vello Hybrid has `fill_rect` and
-//! `fill_blurred_rounded_rect`, and upstream's "blit rect" work
-//! ([Zulip, Feb 2026](https://xi.zulipchat.com/#narrow/channel/197075-vello))
-//! turns unclipped rects into a quad blit that skips strip generation entirely.
-//! Throwing that information away at the seam cannot be recovered downstream.
-
 use bevy::prelude::*;
 use kurbo;
 use peniko;
@@ -170,9 +160,7 @@ pub enum DrawCmd {
         version: u32,
         kind: TextureKind,
     },
-    /// A rect's drop shadow, drawn analytically: a rounded rect blurred by a
-    /// Gaussian of `std_dev`, with no offscreen pass (Vello's
-    /// `fill_blurred_rounded_rect`, the reason [`Shape`] keeps rects).
+    /// A rounded rectangle with a Gaussian blur.
     BlurredRect {
         transform: Affine,
         color: Color,

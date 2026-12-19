@@ -1,5 +1,5 @@
 import type { UiRequest } from './protocol';
-import { oppositeVectorBackendUrl } from './variant_policy';
+
 import { beginCopy, canvasOwnsCopy, pastedFragment } from './clipboard';
 import { isToolLetter } from './tool_keys';
 import { commandsFor } from './commands.svelte';
@@ -296,15 +296,8 @@ export class InputManager {
         // NOTE: keys are whitelisted twice — here and in `map_key_str_to_bevy_key`
         // in src/engine_api.rs. A new shortcut must be added to both or it silently
         // never reaches Bevy.
-        // f9 cycles the 2D vector backend (classic Vello <-> sparse strips).
-        const valid = ["w", "a", "s", "d", "f", "f9", "shift", "g", "control", "controlleft", " "]; // include space & control variants
+        const valid = ["w", "a", "s", "d", "f", "shift", "g", "control", "controlleft", " "]; // include space & control variants
         if (!valid.includes(key)) return;
-        if (key === 'f9') {
-            // A held key must not schedule multiple reloads. `replace` avoids
-            // filling browser history with backend transitions.
-            if (!event.repeat) location.replace(oppositeVectorBackendUrl(new URL(location.href)));
-            return;
-        }
         // Don't steal keystrokes from HTML form controls layered over the canvas
         if (editing) return;
         event.preventDefault();

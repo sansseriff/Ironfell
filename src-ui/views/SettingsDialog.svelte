@@ -1,13 +1,13 @@
 <script lang="ts">
   // App settings in a modal, independent of the workspace: how this browser runs
-  // Iron — appearance, render scale, 2D renderer, runtime, developer mode — and what build
+  // Iron — appearance, render scale, runtime, developer mode — and what build
   // is running.
   // Stored per browser (runtime/settings.svelte.ts). Render scale applies
-  // live; the renderer and runtime restart the app, carrying the document.
+  // live; the runtime restarts the app, carrying the document.
   import { isNativeHost } from "../runtime/native_host";
   const native = isNativeHost();
   import { controllerManager } from "../controller-manager.svelte";
-  import { pixelRatioFor, saveSettings, settings, type Appearance, type RenderScale, type Renderer } from "../runtime/settings.svelte";
+  import { pixelRatioFor, saveSettings, settings, type Appearance, type RenderScale } from "../runtime/settings.svelte";
   import { setAppearance } from "../runtime/theme.svelte";
   import Switch from "../lib/ui/Switch.svelte";
   import Select from "../lib/ui/Select.svelte";
@@ -62,11 +62,6 @@
     { value: "dark", label: "Dark" },
   ];
 
-  async function apply(next: Partial<typeof settings>) {
-    saveSettings(next);
-    await controllerManager.restart();
-  }
-
   function setScale(renderScale: RenderScale) {
     saveSettings({ renderScale });
     controllerManager.refreshPixelRatio();
@@ -120,19 +115,10 @@
             <h2>Performance</h2>
             <p class="intro">Rendering and processing on this device.</p>
             <div class="setting">
-              <div class="setting-copy"><h3>2D renderer</h3><p>{build && !native ? "Vello Hybrid is available in this build." : "Choose the renderer used for the canvas."}</p></div>
-              <Select label="2D renderer" disabled={busy} value={settings.renderer}
-                items={[
-                  { value: "hybrid", label: "Vello Hybrid" },
-                  { value: "classic", label: "Vello Classic", disabled: true },
-                ] as { value: Renderer; label: string; disabled?: boolean }[]}
-                onChange={(renderer) => apply({ renderer })} />
-            </div>
-            <div class="setting">
               <div class="setting-copy"><h3>Run in a worker</h3><p>{native ? "The native runtime handles processing and rendering." : "Keep canvas processing off the interface thread."}</p></div>
               {#if !native}<Switch disabled={busy} checked={controllerManager.runtimeMode === "worker"} onChange={setMode} label="Run in a worker" />{/if}
             </div>
-            {#if !native}<p class="footnote">Changing the renderer or runtime restarts Iron. Your document is kept; undo history is cleared.</p>{/if}
+            {#if !native}<p class="footnote">Changing the runtime restarts Iron. Your document is kept; undo history is cleared.</p>{/if}
             {#if busy}<p class="footnote" role="status">Restarting…</p>{/if}
           </Tabs.Content>
           <Tabs.Content class="settings-content" value="workspace">

@@ -22,9 +22,7 @@ if [ "$CURRENT_WBG" != "$WBG_VERSION" ]; then
   cargo install -f wasm-bindgen-cli --version "$WBG_VERSION"
 fi
 
-# The benchmark build needs SIMD like the shipped build (build-wasm.sh): without
-# +simd128, vello_common's fearless_simd silently takes a scalar fallback, so CPU
-# encode timings would not describe the renderer that ships.
+# Match the SIMD features of the shipped build (build-wasm.sh).
 if [ "$PROFILE" = "wasm-bench" ]; then
   export RUSTFLAGS="${RUSTFLAGS:-} -Ctarget-feature=+simd128"
 fi

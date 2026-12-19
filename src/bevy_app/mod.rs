@@ -63,11 +63,6 @@ pub const VARIANT_EMPTY: u32 = 1 << 2;
 /// Add the alpha-blending stress fixture (`?bevy=alpha`). Combines with
 /// the other diagnostic variants.
 pub const VARIANT_ALPHA_STRESS: u32 = 1 << 4;
-/// Once selected classic Vello instead of Hybrid. Classic is no longer wired
-/// in (`bevy_vello` lags Bevy releases; see plans/handoff-render.md), so the
-/// flag is accepted and ignored.
-pub const VARIANT_CLASSIC_BACKEND: u32 = 1 << 5;
-
 /// The canvas background in the light and dark themes: behind 2D panels and
 /// in 3D views. Both match the shell's `--bg` (src-ui/app.css), so the
 /// active tab joins the canvas beneath it.
@@ -203,9 +198,7 @@ pub fn init_app(variant_flags: u32, create_window: impl FnOnce(&mut App) -> Enti
 
     app.add_plugins((
         default_plugins,
-        // One renderer: the sparse-strips backend. A second one would be a
-        // sibling of `vector::hybrid` on the same view-texture path.
-        VectorPlugin::hybrid_only(),
+        VectorPlugin,
         FrameTimeDiagnosticsPlugin {
             max_history_length: MAX_HISTORY_LENGTH,
             smoothing_factor: 2.0 / (MAX_HISTORY_LENGTH as f64 + 1.0),

@@ -2,7 +2,7 @@
 //!
 //! # Why this exists rather than a plain `Sprite`
 //!
-//! `vello_hybrid` renders with `BlendState::PREMULTIPLIED_ALPHA_BLENDING` and
+//! The mesh renderer renders with `BlendState::PREMULTIPLIED_ALPHA_BLENDING` and
 //! stores colours premultiplied, so its output texture holds **premultiplied**
 //! RGBA. Bevy's 2D pipeline blends with `BlendState::ALPHA_BLENDING`, which is
 //! *straight* alpha — it multiplies the source by alpha again on the way in:

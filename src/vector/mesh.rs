@@ -135,6 +135,7 @@ pub(super) fn stretch(m: Affine) -> f64 {
 }
 
 struct Mesh {
+    bounds: Rect,
     vertices: Buffer,
     indices: Buffer,
     count: u32,
@@ -150,7 +151,14 @@ fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
             contents,
         })
     };
+    let bounds = t
+        .vertices
+        .iter()
+        .map(|v| Rect::new(v[0] as f64, v[1] as f64, v[0] as f64, v[1] as f64))
+        .reduce(|a, b| a.union(b))
+        .unwrap();
     Some(Arc::new(Mesh {
+        bounds,
         vertices: buffer(BufferUsages::VERTEX, bytemuck::cast_slice(&t.vertices)),
         indices: buffer(BufferUsages::INDEX, bytemuck::cast_slice(&t.indices)),
         count: t.indices.len() as u32,
@@ -177,6 +185,7 @@ pub(super) struct Geometry {
 enum Paint {
     #[default]
     Solid,
+    Composite(TextureView, TextureView, Composite),
     Image(TextureId, Affine, bool),
     Ramp(TextureView, [f32; 4], [f32; 4]),
     Layer(TextureView, [f32; 4], [f32; 4]),
@@ -203,6 +212,43 @@ struct Draw {
     paint: Paint,
     mode: Mode,
 }
+// The two non-default composites in the shipped COLRv1 fonts. Skrifa
+// isolates each backdrop in an outer source-over group, then nests its
+// source as the last child. Only that pair may be combined this way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Composite {
+    SourceIn,
+    SoftLight,
+}
+fn isolated_pair(parent: Effect, source: Effect) -> Option<Composite> {
+    use peniko::{Compose, Mix};
+    let (Effect::Blend(outer), Effect::Blend(inner)) = (parent, source) else {
+        return None;
+    };
+    if outer != peniko::BlendMode::default() {
+        return None;
+    }
+    match (inner.mix, inner.compose) {
+        (Mix::Normal, Compose::SrcIn) => Some(Composite::SourceIn),
+        (Mix::SoftLight, Compose::SrcOver) => Some(Composite::SoftLight),
+        _ => None,
+    }
+}
+
+fn composite_rect(draws: &[Draw], size: Extent3d) -> Rect {
+    let viewport = Rect::new(0., 0., size.width as f64, size.height as f64);
+    draws
+        .iter()
+        .filter(|d| !matches!(d.mode, Mode::Enter | Mode::Leave))
+        .map(|d| {
+            d.m.transform_rect_bbox(d.mesh.as_ref().map_or(Rect::new(0., 0., 1., 1.), |m| m.bounds))
+        })
+        .reduce(|a, b| a.union(b))
+        .unwrap_or_default()
+        .expand()
+        .intersect(viewport)
+}
+
 enum Op {
     Draw(Draw),
     Begin(Effect),
@@ -539,7 +585,7 @@ pub(super) struct Renderer {
     styles: Vec<f32>,
     offsets: Vec<(u64, u64)>,
 }
-fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler) -> BindGroup {
+fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler, backdrop: &TextureView) -> BindGroup {
     d.create_bind_group(&BindGroupDescriptor {
         label: Some("Iron paint"),
         layout: &pipeline.get_bind_group_layout(0),
@@ -547,6 +593,10 @@ fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler) -> 
             BindGroupEntry {
                 binding: 0,
                 resource: BindingResource::TextureView(v),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::TextureView(backdrop),
             },
             BindGroupEntry {
                 binding: 1,
@@ -672,7 +722,7 @@ impl Renderer {
         let pipelines: [RenderPipeline; PIPELINES] = pipelines.try_into().unwrap();
         let nearest = d.create_sampler(&Default::default());
         let empty = surface(d, Extent3d::default(), COLOR, 1);
-        let solid = std::array::from_fn(|i| bind(d, &pipelines[i], &empty, &nearest));
+        let solid = std::array::from_fn(|i| bind(d, &pipelines[i], &empty, &nearest, &empty));
         let unit = upload(
             d,
             &Triangles {
@@ -726,12 +776,49 @@ impl Renderer {
             renderer.pass(d, q, encoder, dst, draws, textures, &mut scene.placements[pass_index]);
             pass_index += 1;
         };
-        for op in &scene.ops {
+        let mut ops = scene.ops.iter().peekable();
+        while let Some(op) = ops.next() {
             match op {
                 Op::Draw(draw) => draws.push(draw.clone()),
                 Op::Begin(effect) => layers.push((*effect, draws.len())),
                 Op::End => {
                     let (effect, n) = layers.pop().unwrap();
+                    if matches!(ops.peek(), Some(Op::End))
+                        && let Some(&(parent, start)) = layers.last()
+                        && let Some(kind) = isolated_pair(parent, effect)
+                    {
+                        layers.pop();
+                        ops.next();
+                        // A flag occupies only its local bounds, even on a 5K
+                        // target. Integer offsets preserve the sample grid.
+                        let r = composite_rect(&draws[start..], size);
+                        if r.is_zero_area() {
+                            draws.truncate(start);
+                            continue;
+                        }
+                        let extent = Extent3d {
+                            width: r.width() as u32,
+                            height: r.height() as u32,
+                            depth_or_array_layers: 1,
+                        };
+                        let local = Affine::translate(-r.origin().to_vec2());
+                        for draw in &mut draws[start..] {
+                            draw.m = local * draw.m;
+                        }
+                        let back = surface(d, extent, COLOR, 1);
+                        let src = surface(d, extent, COLOR, 1);
+                        record(self, &back, &draws[start..n]);
+                        record(self, &src, &draws[n..]);
+                        draws.truncate(start);
+                        draws.push(Draw {
+                            mesh: None,
+                            m: Affine::translate(r.origin().to_vec2())
+                                * Affine::scale_non_uniform(r.width(), r.height()),
+                            paint: Paint::Composite(src, back, kind),
+                            mode: Mode::Over,
+                        });
+                        continue;
+                    }
                     let src = surface(d, size, COLOR, 1);
                     record(self, &src, &draws[n..]);
                     draws.truncate(n);
@@ -835,7 +922,16 @@ impl Renderer {
                 0.,
             ];
             let mut sampler = &self.linear;
+            let mut backdrop = None;
             let view = match &draw.paint {
+                Paint::Composite(src, back, kind) => {
+                    backdrop = Some(back);
+                    attrs[6] = match kind {
+                        Composite::SourceIn => 9.,
+                        Composite::SoftLight => 10.,
+                    };
+                    Some(src)
+                }
                 Paint::Solid => None,
                 Paint::Image(id, uv, nearest) => {
                     let v = &textures[id];
@@ -872,8 +968,8 @@ impl Renderer {
             groups.push(match view {
                 None => self.solid[i].clone(),
                 Some(v) => bound
-                    .entry((i, v, sampler))
-                    .or_insert_with(|| bind(d, &self.pipelines[i], v, sampler))
+                    .entry((i, v, sampler, backdrop))
+                    .or_insert_with(|| bind(d, &self.pipelines[i], v, sampler, backdrop.unwrap_or(v)))
                     .clone(),
             });
         }
@@ -945,6 +1041,40 @@ mod tests {
                 ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
             })
             .sum()
+    }
+
+    #[test]
+    fn color_composites_only_consume_an_isolated_backdrop() {
+        use peniko::{BlendMode, Compose, Mix};
+        let outer = Effect::Blend(BlendMode::default());
+        let mask = Effect::Blend(BlendMode::new(Mix::Normal, Compose::SrcIn));
+        let sheen = Effect::Blend(BlendMode::new(Mix::SoftLight, Compose::SrcOver));
+        assert_eq!(isolated_pair(outer, mask), Some(Composite::SourceIn));
+        assert_eq!(isolated_pair(outer, sheen), Some(Composite::SoftLight));
+        assert_eq!(isolated_pair(mask, sheen), None);
+        assert_eq!(isolated_pair(Effect::Opacity(0.5), mask), None);
+        assert_eq!(isolated_pair(outer, outer), None);
+    }
+
+    #[test]
+    fn composite_bounds_round_out_and_clip_to_target() {
+        let draw = |x| Draw {
+            mesh: None,
+            m: Affine::translate((x, 5.25)) * Affine::scale_non_uniform(8.5, 10.),
+            paint: Paint::Solid,
+            mode: Mode::Over,
+        };
+        let size = Extent3d {
+            width: 32,
+            height: 20,
+            depth_or_array_layers: 1,
+        };
+        assert_eq!(
+            composite_rect(&[draw(1.25), draw(27.)], size),
+            Rect::new(1., 5., 32., 16.)
+        );
+        assert!(composite_rect(&[draw(-20.)], size).is_zero_area());
+        assert!(composite_rect(&[], size).is_zero_area());
     }
 
     #[test]

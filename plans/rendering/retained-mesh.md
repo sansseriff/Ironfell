@@ -262,9 +262,10 @@ retains finer-grained sample updates. Separate geometry from frequently
 changing paint where this shows up in live animations. Avoid a second
 document graph.
 
-The demo set is finite. Non-normal color glyph mixing and Porter-Duff modes
-other than source-over, destination-in and destination-out currently use
-source-over. Gradient ramps approximate interpolation with 1,024 samples.
+The [emoji qualification check](renderer-qualification.md) verifies source-in
+and soft light inside the isolated groups emitted by the bundled Noto font.
+Other than these pairs, source-over, destination-in and destination-out,
+unsupported blend operations still use source-over. Gradient ramps approximate interpolation with 1,024 samples.
 Very large blurs use a wider sampling interval. Intermediate effect textures
 span a target, and 4× color plus Stencil8 requests 20 bytes
 per pixel before resolve. A bounded effect

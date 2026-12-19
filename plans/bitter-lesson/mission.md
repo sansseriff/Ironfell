@@ -352,8 +352,10 @@ records the baseline. The 50% aggregate Chrome CPU goal remains unmet.
 The follow-up retained placement buffers and camera-border geometry.
 A warm 60-step pan wrote 7,200 bytes of placement data with zero placement
 allocations. Requested 5K multisample storage fell to 225–281.25 MiB.
-Next bound filter regions, measure actual memory and verify color glyph
-blending independently.
+[Emoji qualification](../rendering/renderer-qualification.md) verified
+isolated source-in and soft light on both browser APIs. The previous
+renderer failed the new flag check. Next compare cached and fresh gesture
+frames, bound filter regions, measure memory and preserve SVG gradients.
 
 Nested transforms/groups and reusable 3D components → shared geometry,
 instancing and dynamic buffers → UVs and textures → authored materials, lights,

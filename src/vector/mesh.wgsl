@@ -1,5 +1,6 @@
 @group(0) @binding(0) var img: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var backdrop: texture_2d<f32>;
 struct V {
  @builtin(position) pos:vec4f,
  @location(0) rgba:vec4f,
@@ -15,12 +16,28 @@ struct V {
  return V(vec4f(pos*scale+vec2f(-1,1),0,1),color,uv,paint,p);
 }
 fn sample_at(uv:vec2f)->vec4f{return textureSampleLevel(img,smp,uv,0.);}
+// W3C soft-light operates on straight channels. The overlap and
+// non-overlapping portions are then combined in premultiplied space.
+fn soft_light(src: vec4f, dst: vec4f) -> vec4f {
+ let s=src.rgb/max(src.a,1e-6);
+ let b=dst.rgb/max(dst.a,1e-6);
+ let d=select(sqrt(b),((16.*b-12.)*b+4.)*b,b<=vec3f(0.25));
+ let mix_rgb=select(b+(2.*s-1.)*(d-b), b-(1.-2.*s)*b*(1.-b), s<=vec3f(0.5));
+ let overlap=src.a*dst.a;
+ return vec4f(src.rgb*(1.-dst.a)+dst.rgb*(1.-src.a)+overlap*mix_rgb,src.a+dst.a-overlap);
+}
 @fragment fn fs(v:V)->@location(0) vec4f {
  let k=v.paint.x;
  if k==0. {return v.rgba;}
  if k==1. {return sample_at(v.uv);}
  if k==5. {return sample_at(v.uv)*v.paint.y;}
  let p=v.params;
+ if k>=9. {
+   let src=sample_at(v.uv);
+   let dst=textureSampleLevel(backdrop,smp,v.uv,0.);
+   if k==9. {return src*dst.a;}
+   return soft_light(src,dst);
+ }
  if k>=6. {
    let pixel=1./vec2f(textureDimensions(img));
    let uv=v.uv-v.paint.zw*pixel;

@@ -781,8 +781,12 @@ visible. Ask before spending. Start with existing harnesses under
   16,384 and 65,536 samples per trace. At the larger size, total CPU
   fell 68% from Vello and 5% from the previous GPU median, with
   overlapping GPU-mode windows. The small streaming case regressed
-  in total CPU. Next bound GPU work by visible resolution and verify
-  extrema, gaps and picking before changing the standard plot kernel.
+  in total CPU. [Resolution-aware drawing](../../benchmarks/render/resolution/README.md)
+  cut the 65,536-point GPU span from 7.01 to 1.38 ms with half-pixel
+  intervals. No consistent CPU savings. Spikes and picks survived, but
+  rapid reversals differed and continuous zoom rebuilt all three levels.
+  Next test reusable scales with error-based refinement before changing
+  the standard plot kernel.
   For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.

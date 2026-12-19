@@ -139,8 +139,12 @@ to the product from diagnostic code. Respect the repository's line budget.
   16,384 and 65,536 samples per trace. At the larger size, total CPU
   fell 68% from Vello and 5% from the previous GPU median, with
   overlapping GPU-mode windows. The small streaming case regressed
-  in total CPU. Next bound GPU work by visible resolution and verify
-  extrema, gaps and picking before changing the standard plot kernel.
+  in total CPU. [Resolution-aware drawing](../../benchmarks/render/resolution/README.md)
+  cut the 65,536-point GPU span from 7.01 to 1.38 ms with half-pixel
+  intervals. No consistent CPU savings. Spikes and picks survived, but
+  rapid reversals differed and continuous zoom rebuilt all three levels.
+  Next test reusable scales with error-based refinement before changing
+  the standard plot kernel.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

@@ -94,7 +94,9 @@ try{
     await edit(ids.map((_,i)=>set(i,scene!=="cursor"||i===3?signal:fixed(0.15))).join(""));
     await wait(600);
     for(const label of process.env.ORDER.split(",")){
-      await state(label);await wait(800);
+      await state(label);
+      if(process.env.LOD_ZOOM)await output({zoom:result.zoom=Number(process.env.LOD_ZOOM)});
+      await wait(800);
       if(timer){
         await timer.evaluate(()=>{globalThis.passSamples=[]});
         await wait(Number(process.env.MS||2000));
@@ -103,7 +105,16 @@ try{
       }
       const start=await state();await timing();
       const before=await cpu();
-      await wait(Number(process.env.MS||2000));
+      if(process.env.LOD_SWEEP){
+        // Paced producer commands. Count applied changes independently of
+        // the requests, since the worker can coalesce successive updates.
+        const origin=performance.now();
+        for(let i=0;i<90;i++){
+          await output({zoom:2**(2-2*Math.cos(2*Math.PI*i/90))});
+          await wait(Math.max(0,origin+(i+1)*1000/60-performance.now()));
+        }
+        result.zoomCommands=90;
+      }else await wait(Number(process.env.MS||2000));
       const after=await cpu();
       const {phases,schedules,raster,commands}=await timing(),end=await state();
       const n=phases.frame.n,times={};
@@ -117,6 +128,10 @@ try{
         await shot(scene+label+"a");await wait(310);await shot(scene+label+"b");
       }
     }
+  }
+  if(process.env.LOD_CHECK){
+    const {compare}=await import("../../../benchmarks/render/resolution/poses.mjs");
+    await compare({state,output,edit,ids,set,fixed,wait,shot,samples,result});
   }
   if(process.env.CHECK){
     const view=await page.locator('[data-panel-id="viewer"]').boundingBox();

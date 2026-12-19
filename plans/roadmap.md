@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · many animated series](../benchmarks/render/many/README.md) | 2026-12-18 · 100 edited traces with bounded draws cut GPU coverage from 8.78 to 4.65–4.98 ms. Next isolate coverage and sparse updates. |
 | [Trial D · draw fragmentation](../benchmarks/render/fragmentation/README.md) | 2026-12-18 · Both compact layouts held three draws across 128 edits. No consistent time win. Next check many independently edited traces. |
 | [Trial D · retained levels](../benchmarks/render/multiscale/README.md) | 2026-12-18 · Zoom worker elapsed fell from 4.16 to 3.26 ms with zero geometry uploads. One fine level reached 3.27 ms. Next bound draw fragmentation on scattered edits. |
 | [Trial D · resolution-aware drawing](../benchmarks/render/resolution/README.md) | 2026-12-18 · Half-pixel bins cut dense GPU span 80%. Continuous zoom added 0.81 ms worker time. Next reuse levels and refine steep reversals. |

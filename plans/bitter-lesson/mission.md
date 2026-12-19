@@ -792,8 +792,11 @@ visible. Ask before spending. Start with existing harnesses under
   fell from 258 to three plot draws with CPU packing or GPU gathering.
   No consistent CPU or GPU time win on three traces. GPU gathering
   moved 9,096 B of indices and metadata across 128 sequential edits
-  versus 632,804 B for CPU packing. Next measure many independently
-  edited series before selecting a production layout.
+  versus 632,804 B for CPU packing. [Many series](../../benchmarks/render/many/README.md)
+  exposed draw costs at 100 edited traces. Going from 25,600 draws to
+  100 cut the plot GPU pass from 8.78 to 4.65–4.98 ms. Keep bounded
+  draws. Next isolate coverage cost at fixed geometry and pixel density
+  and check sparse edits before choosing a packing strategy.
   For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.

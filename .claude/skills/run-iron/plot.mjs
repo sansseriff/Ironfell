@@ -100,7 +100,7 @@ try{
       const prior=process.env.MULTISCALE?await state():null;
       await state(process.env.FRAGMENTATION?"frag:"+label:label);
       if(process.env.LOD_ZOOM)await output({zoom:result.zoom=Number(process.env.LOD_ZOOM)});
-      await wait(800);
+      await wait(Number(process.env.PLOT_WARMUP||800));
       if(timer){
         await timer.evaluate(()=>{globalThis.passSamples=[]});
         await wait(Number(process.env.MS||2000));
@@ -131,6 +131,23 @@ try{
       console.error(JSON.stringify(row));result.runs.push(row);
       if(process.env.MOTION && result.runs.filter(r=>r.label===label&&r.scene===scene).length===1){
         await shot(scene+label+"a");await wait(310);await shot(scene+label+"b");
+      }
+    }
+  }
+  if(process.env.MANY_CHECK){
+    await edit('<set id="#P" value="false"/>');
+    const move=t=>edit(ids.map((_,i)=>set(i,fixed(t))).join(""));
+    await move(.12);await wait(600);
+    for(const n of [10,50,100])for(const layout of ["cpu","gpu","repair"]){
+      const key=layout+"-"+n;
+      await state("frag:"+key+"-live");
+      await move(.21);await wait(1400);
+      for(const t of [.33,.12]){
+        const a=await state();
+        await move(t);await wait(400);
+        const b=await state();
+        result.checks.push({key,t,counts:b.builds.map((v,i)=>v-a.builds[i])});
+        await shot(key+"-"+t);
       }
     }
   }

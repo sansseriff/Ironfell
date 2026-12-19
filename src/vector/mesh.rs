@@ -179,6 +179,7 @@ struct Entry {
 pub(super) struct Geometry {
     lists: HashMap<usize, Entry>,
     tess: FillTessellator,
+    ramps: Ramps,
 }
 
 #[derive(Clone, Default)]
@@ -187,7 +188,7 @@ enum Paint {
     Solid,
     Composite(TextureView, TextureView, Composite),
     Image(TextureId, Affine, bool),
-    Ramp(TextureView, [f32; 4], [f32; 4]),
+    Ramp(Arc<TextureView>, [f32; 4], [f32; 4]),
     Layer(TextureView, [f32; 4], [f32; 4]),
 }
 #[derive(Clone, Copy)]
@@ -265,37 +266,7 @@ pub(super) struct Scene {
 // Keep the rapidly changing data together. A pan changes the translations
 // at the front, leaving linear transforms, paint coordinates and stops intact.
 // Consecutive draws can share both inputs independently.
-#[derive(Default)]
-struct Placements {
-    buffer: Option<Buffer>,
-    previous: Vec<f32>,
-}
-
-impl Placements {
-    fn sync(&mut self, d: &Device, q: &Queue, data: &mut Vec<f32>) -> Option<&Buffer> {
-        if data.is_empty() {
-            return None;
-        }
-        let bytes = (data.len() * 4) as u64;
-        let range = if self.buffer.as_ref().is_none_or(|b| b.size() < bytes) {
-            self.buffer = Some(d.create_buffer(&BufferDescriptor {
-                label: Some("Iron placements"),
-                size: bytes.next_power_of_two(),
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            0..data.len()
-        } else {
-            super::changed_range(&self.previous, data)
-        };
-        let buffer = self.buffer.as_ref().unwrap();
-        if !range.is_empty() {
-            q.write_buffer(buffer, range.start as u64 * 4, bytemuck::cast_slice(&data[range]));
-            std::mem::swap(&mut self.previous, data);
-        }
-        Some(buffer)
-    }
-}
+type Placements = crate::retained_buffer::Words;
 
 fn append_distinct<const N: usize>(dst: &mut Vec<f32>, row: [f32; N]) -> u64 {
     if !dst.ends_with(&row) {
@@ -367,8 +338,21 @@ impl Scene {
 }
 
 impl Geometry {
+    #[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
+    pub fn gradient_widths(&self) -> Vec<u32> {
+        let mut widths: Vec<_> = self
+            .ramps
+            .values()
+            .filter_map(Weak::upgrade)
+            .map(|v| v.texture().width())
+            .collect();
+        widths.sort_unstable();
+        widths
+    }
+
     pub fn collect(&mut self) {
         self.lists.retain(|_, e| e.owner.strong_count() > 0);
+        self.ramps.retain(|_, v| v.strong_count() > 0);
     }
     pub fn run(
         &mut self,
@@ -423,9 +407,13 @@ impl Geometry {
                     } if end == start || !matches!(shape, Shape::Series(_)) => {
                         (shape, *transform, Some(style), Fill::NonZero, brush)
                     }
-                    DrawCmd::PushClip { shape, transform } if end == start => {
-                        (shape, *transform, None, Fill::NonZero, &Brush::Solid(Color::WHITE))
-                    }
+                    DrawCmd::PushClip { shape, transform } if end == start => (
+                        shape,
+                        *transform,
+                        None,
+                        Fill::NonZero,
+                        &Brush::Solid(Color::WHITE),
+                    ),
                     DrawCmd::BlurredRect {
                         rect,
                         radius,
@@ -451,12 +439,21 @@ impl Geometry {
                 let color = match brush {
                     Brush::Solid(c) => *c,
                     Brush::Gradient(g) if end == start => {
-                        paint = ramp(d, q, g);
+                        paint = ramp(d, q, g, &mut self.ramps);
                         Color::WHITE
                     }
                     _ => break,
                 };
-                fill(&mut t, &mut self.tess, shape, style, rule, transform, color, scale);
+                fill(
+                    &mut t,
+                    &mut self.tess,
+                    shape,
+                    style,
+                    rule,
+                    transform,
+                    color,
+                    scale,
+                );
                 end += 1;
                 if is_clip || !matches!(paint, Paint::Solid) {
                     break;
@@ -483,45 +480,72 @@ impl Geometry {
     }
 }
 
-fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient) -> Paint {
+type Ramps = HashMap<Vec<[u32; 5]>, Weak<TextureView>>;
+
+fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient, ramps: &mut Ramps) -> Paint {
     use peniko::{GradientKind::*, color::Srgb};
-    let mut pixels = [[0u8; 4]; 1024];
     let rgba = |s: &peniko::ColorStop| s.color.to_alpha_color::<Srgb>().premultiply().components;
-    for (i, pixel) in pixels.iter_mut().enumerate() {
-        let x = i as f32 / 1023.;
-        let j = g.stops.partition_point(|s| s.offset <= x);
-        if g.stops.is_empty() {
-            break;
+    // Only the sampled stop sequence affects the ramp. Start/end, spread,
+    // projection and occurrence transforms remain independent uniforms.
+    let key = g
+        .stops
+        .iter()
+        .map(|s| {
+            let [r, g, b, a] = rgba(s);
+            [s.offset, r, g, b, a].map(f32::to_bits)
+        })
+        .collect::<Vec<_>>();
+    let view = ramps.get(&key).and_then(Weak::upgrade).unwrap_or_else(|| {
+        let width = match &g.stops[..] {
+            [_] => 2,
+            [a, b] if a.offset == 0. && b.offset == 1. => 2,
+            _ => 1024,
+        };
+        let mut pixels = vec![[0u8; 4]; width];
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            let x = i as f32 / (width - 1) as f32;
+            let j = g.stops.partition_point(|s| s.offset <= x);
+            if g.stops.is_empty() {
+                break;
+            }
+            let a = &g.stops[j.saturating_sub(1)];
+            let b = &g.stops[j.min(g.stops.len() - 1)];
+            let f = ((x - a.offset) / (b.offset - a.offset).max(1e-9)).clamp(0., 1.);
+            let (u, v) = (rgba(a), rgba(b));
+            *pixel = std::array::from_fn(|k| ((u[k] + (v[k] - u[k]) * f) * 255.).round() as u8);
         }
-        let a = &g.stops[j.saturating_sub(1)];
-        let b = &g.stops[j.min(g.stops.len() - 1)];
-        let f = ((x - a.offset) / (b.offset - a.offset).max(1e-9)).clamp(0., 1.);
-        let (u, v) = (rgba(a), rgba(b));
-        *pixel = std::array::from_fn(|k| ((u[k] + (v[k] - u[k]) * f) * 255.).round() as u8);
-    }
-    let tex = d.create_texture_with_data(
-        q,
-        &TextureDescriptor {
-            label: Some("gradient"),
-            size: Extent3d {
-                width: 1024,
-                height: 1,
-                depth_or_array_layers: 1,
+        let tex = d.create_texture_with_data(
+            q,
+            &TextureDescriptor {
+                label: Some("gradient"),
+                size: Extent3d {
+                    width: width as u32,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        util::TextureDataOrder::default(),
-        bytemuck::cast_slice(&pixels),
-    );
+            util::TextureDataOrder::default(),
+            bytemuck::cast_slice(&pixels),
+        );
+        let view = Arc::new(tex.create_view(&Default::default()));
+        ramps.insert(key, Arc::downgrade(&view));
+        view
+    });
     let (kind, p, dr) = match g.kind {
         Linear(l) => (
             2.,
-            [l.start.x as f32, l.start.y as f32, l.end.x as f32, l.end.y as f32],
+            [
+                l.start.x as f32,
+                l.start.y as f32,
+                l.end.x as f32,
+                l.end.y as f32,
+            ],
             [0., 0.],
         ),
         Radial(r) => (
@@ -536,15 +560,16 @@ fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient) -> Paint {
         ),
         Sweep(s) => (
             4.,
-            [s.center.x as f32, s.center.y as f32, s.start_angle, s.end_angle],
+            [
+                s.center.x as f32,
+                s.center.y as f32,
+                s.start_angle,
+                s.end_angle,
+            ],
             [0., 0.],
         ),
     };
-    Paint::Ramp(
-        tex.create_view(&Default::default()),
-        [kind, g.extend as u8 as f32, dr[0], dr[1]],
-        p,
-    )
+    Paint::Ramp(view, [kind, g.extend as u8 as f32, dr[0], dr[1]], p)
 }
 
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -773,7 +798,15 @@ impl Renderer {
             if pass_index == scene.placements.len() {
                 scene.placements.push(Placements::default());
             }
-            renderer.pass(d, q, encoder, dst, draws, textures, &mut scene.placements[pass_index]);
+            renderer.pass(
+                d,
+                q,
+                encoder,
+                dst,
+                draws,
+                textures,
+                &mut scene.placements[pass_index],
+            );
             pass_index += 1;
         };
         let mut ops = scene.ops.iter().peekable();
@@ -819,7 +852,28 @@ impl Renderer {
                         });
                         continue;
                     }
-                    let src = surface(d, size, COLOR, 1);
+                    // Keep all overlapping children in one group. The integer
+                    // offset preserves the sample grid. Filters require outsets.
+                    let r = if matches!(effect, Effect::Opacity(_)) {
+                        composite_rect(&draws[n..], size)
+                    } else {
+                        Rect::new(0., 0., size.width as f64, size.height as f64)
+                    };
+                    if r.is_zero_area() {
+                        draws.truncate(n);
+                        continue;
+                    }
+                    let extent = Extent3d {
+                        width: r.width() as u32,
+                        height: r.height() as u32,
+                        ..size
+                    };
+                    if r.x0 != 0. || r.y0 != 0. {
+                        for draw in &mut draws[n..] {
+                            draw.m = Affine::translate(-r.origin().to_vec2()) * draw.m;
+                        }
+                    }
+                    let src = surface(d, extent, COLOR, 1);
                     record(self, &src, &draws[n..]);
                     draws.truncate(n);
                     let mut mode = Mode::Over;
@@ -835,7 +889,11 @@ impl Renderer {
                         }
                         Effect::Blur(s) | Effect::Shadow(s, ..) => {
                             let temp = surface(d, size, COLOR, 1);
-                            record(self, &temp, &[layer(src.clone(), mode, [6., s, 0., 0.], [0.; 4])]);
+                            record(
+                                self,
+                                &temp,
+                                &[layer(src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
+                            );
                             if let Effect::Shadow(_, offset, c) = effect {
                                 draws.push(layer(
                                     temp,
@@ -849,7 +907,10 @@ impl Renderer {
                             }
                         }
                     }
-                    draws.push(layer(src, mode, [5., alpha, 0., 0.], [0.; 4]));
+                    let mut result = layer(src, mode, [5., alpha, 0., 0.], [0.; 4]);
+                    result.m = Affine::translate(r.origin().to_vec2())
+                        * Affine::scale_non_uniform(r.width(), r.height());
+                    draws.push(result);
                 }
             }
         }
@@ -873,7 +934,10 @@ impl Renderer {
         let attachments = if direct {
             None
         } else {
-            let slot = self.scratch.iter().position(|(v, _)| v.texture().size() == size);
+            let slot = self
+                .scratch
+                .iter()
+                .position(|(v, _)| v.texture().size() == size);
             let mut pair = slot
                 .map(|i| self.scratch.swap_remove(i))
                 .unwrap_or_else(|| (surface(d, size, COLOR, 4), None));
@@ -893,7 +957,9 @@ impl Renderer {
             }
             self.scratch.last()
         };
-        let stencil = attachments.and_then(|(_, v)| v.as_ref()).filter(|_| common.is_none());
+        let stencil = attachments
+            .and_then(|(_, v)| v.as_ref())
+            .filter(|_| common.is_none());
         self.words.clear();
         self.styles.clear();
         self.offsets.clear();
@@ -955,7 +1021,12 @@ impl Renderer {
                     ]);
                     Some(v)
                 }
-                Paint::Ramp(v, p, r) | Paint::Layer(v, p, r) => {
+                Paint::Ramp(v, p, r) => {
+                    attrs[6..10].copy_from_slice(p);
+                    attrs[10..14].copy_from_slice(r);
+                    Some(v.as_ref())
+                }
+                Paint::Layer(v, p, r) => {
                     attrs[6..10].copy_from_slice(p);
                     attrs[10..14].copy_from_slice(r);
                     Some(v)
@@ -969,13 +1040,19 @@ impl Renderer {
                 None => self.solid[i].clone(),
                 Some(v) => bound
                     .entry((i, v, sampler, backdrop))
-                    .or_insert_with(|| bind(d, &self.pipelines[i], v, sampler, backdrop.unwrap_or(v)))
+                    .or_insert_with(|| {
+                        bind(d, &self.pipelines[i], v, sampler, backdrop.unwrap_or(v))
+                    })
                     .clone(),
             });
         }
         let style_start = self.words.len() as u64 * 4;
         self.words.append(&mut self.styles);
-        let instances = placements.sync(d, q, &mut self.words);
+        let instances = (!self.words.is_empty()).then(|| {
+            placements.allocate(d, BufferUsages::VERTEX, self.words.len(), "Iron placements");
+            placements.write(q, &mut self.words);
+            placements.buffer()
+        });
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Iron retained 2D"),
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -984,7 +1061,11 @@ impl Renderer {
                 depth_slice: None,
                 ops: Operations {
                     load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: if direct { StoreOp::Store } else { StoreOp::Discard },
+                    store: if direct {
+                        StoreOp::Store
+                    } else {
+                        StoreOp::Discard
+                    },
                 },
             })],
             depth_stencil_attachment: stencil.map(|stencil| RenderPassDepthStencilAttachment {

@@ -26,6 +26,8 @@ def field(mode, tick, count=192):
         if mode == "edit" and i == 37 and tick:
             color = [243, 126, 41, 255]
         bend = tick if mode == "rebuild" or (mode == "edit" and i == 100) else 0
+        if mode == "distinct":
+            bend = 3 * sin(i * 0.37 + tick * (0.12 + i / 800))
         p = [["M", -12, 0], ["C", -10, -18, 3 + bend, -15, 12, 0], ["C", 7, 8, -3, 20 - bend, -12, 0], ["Z"]]
         items.append(
             {
@@ -88,6 +90,12 @@ def fixtures(seed=427):
         for t in (0, 1, 2, 0)
     ]
     cases["rebuild"] = [field("rebuild", t) for t in (0, 1, 2, 3, 4, 3, 2, 1)]
+    cases["distinct"] = [field("distinct", t) for t in (0, 1, 2, 3, 0)]
+    cases["independent"] = [
+        [draw(rect(0, 0, 6, 5), [34, 120, 211, 224],
+              2 + i % 48 * 10 + sin(i + t), 2 + i // 48 * 11 + cos(i * 0.3 + t))
+         for i in range(1536)] for t in (0, 1, 2, 0)
+    ]
     cases["lifetime"] = [field("edit", t, n) for t, n in [(0, 192), (1, 32), (0, 0), (3, 192), (0, 192)]]
     return cases
 

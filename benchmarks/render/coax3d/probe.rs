@@ -1,6 +1,7 @@
 // Probe-only adapter. Live capture reads the resolved scene just before extraction.
 // Replay owns plain wgpu handles and immutable CPU data. No document writes.
 mod forward;
+mod workloads;
 pub(crate) mod validity;
 pub(crate) mod retained;
 use self::forward::{Draw, Forward, Frame, Geometry};
@@ -22,6 +23,7 @@ struct Probe {
     mode: String,
     cache: HashMap<AssetId<Mesh>, Rc<Geometry>>,
     frames: Vec<Frame>,
+    synthetic: Option<Vec<Frame>>,
     gpu: Option<Gpu>,
     cursor: usize,
     pinned: bool,
@@ -85,6 +87,18 @@ pub fn command(args: &[Value]) -> String {
                 TIMELINE.set(args[1].as_bool().unwrap());
                 return "true".into();
             }
+            if mode == "workload" {
+                let name = args[1].as_str().unwrap();
+                p.synthetic = (name != "coax").then(|| workloads::sequence(name));
+                p.cursor = 0;
+                p.pinned = false;
+                return "true".into();
+            }
+            if mode == "background" {
+                let f = &mut p.gpu.as_mut().unwrap().forward;
+                f.cache_opaque = args[1].as_bool().unwrap();
+                return "true".into();
+            }
             match (p.mode.as_str(), mode) {
                 ("", "hold") | ("hold", "still") => {}
                 ("" | "still", "live" | "msaa") => {
@@ -112,7 +126,8 @@ pub fn command(args: &[Value]) -> String {
                 }
                 ("bare", "direct") => {}
                 ("hosted" | "bare", "pin") => {
-                    p.cursor = 0;
+                    p.cursor = args.get(1).and_then(Value::as_u64).unwrap_or(0) as usize;
+                    assert!(p.cursor < p.frames.len());
                     p.pinned = true;
                     return "true".into();
                 }
@@ -124,7 +139,7 @@ pub fn command(args: &[Value]) -> String {
             p.draws = 0;
             p.bytes = 0;
         }
-        let counts = p.frames.first().map(|f| {
+        let counts = p.synthetic.as_ref().unwrap_or(&p.frames).first().map(|f| {
             json!({
                 "objects": f.draws.len(), "lines": f.draws.iter().filter(|d| d.geometry.lines).count(),
                 "unlit": f.draws.iter().filter(|d| d.object[38]>0.).count(),
@@ -133,6 +148,9 @@ pub fn command(args: &[Value]) -> String {
             })
         });
         json!({"graph":GRAPH.with_borrow(|g|g.clone()),"answers":ANSWERS.with_borrow(|a|a.clone()), "mode":p.mode,"frames":p.frames.len(),"submitted":p.draws,"bytes":p.bytes,
+            "hits":p.gpu.as_ref().map(|g|g.forward.hits).unwrap_or(0),
+            "builds":p.gpu.as_ref().map(|g|g.forward.builds).unwrap_or(0),
+            "allocation":p.gpu.as_ref().map(|g|g.target.texture().width()*g.target.texture().height()*4),
             "scene":counts,"size":p.gpu.as_ref().map(|g|g.size)})
         .to_string()
     })
@@ -201,6 +219,7 @@ fn capture(
         .to_f32_array()
         .map(f64::from);
     let mut frame = Frame {
+        scalars: vec![],
         camera,
         clear: wgpu::Color { r, g, b, a },
         draws: vec![],
@@ -552,7 +571,7 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
                 .as_f64()
                 .unwrap() as usize
         } else {
-            g.submit(&p.frames[p.cursor], p.cut)
+            g.submit(&p.synthetic.as_ref().unwrap_or(&p.frames)[p.cursor], p.cut)
         };
         if !p.pinned {
             p.cursor = (p.cursor + 1) % p.frames.len();

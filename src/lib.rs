@@ -63,6 +63,7 @@ pub use bevy_app::*; // re-export init_app symbols
 
 
 
+mod retained_buffer;
 // The 2D vector rendering seam: display lists in, backend-rendered pixels out.
 mod vector;
 #[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]

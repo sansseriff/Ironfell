@@ -25,7 +25,7 @@ It retains the device, textures and worker initialized by Iron. It measures
 steady-state drawing only. No separate download, startup or memory estimate
 follows from this. The standalone Metal test below runs without Bevy.
 
-Both direct window modes use the existing retained Vello surround, Iron's
+Both direct window modes use the existing retained 2D surround, Iron's
 conversion shader and the actual view texture. A simple scissored pass
 presents the viewer to the worker canvas. It omits unrelated panels and
 editor overlays and assumes stable size and position. It cannot replace the
@@ -57,6 +57,37 @@ Keep screenshots local. Single-sample matches the original camera. Optional
 `MSAA=1` selects 4× in the prototype and skips the frozen reference check.
 The Metal test verifies reverse depth, 1× and 4×, zero uploads for unchanged
 inputs and isolated camera, transform and colour changes.
+
+## Reactive pass experiment
+
+[Plan and interpretation](../../../plans/rendering/reactive-rendering.md) ·
+[Five independent launches](../results/reactive.jsonl)
+
+Use the same probe build and server above. Run on an otherwise idle machine.
+The output file contains timers and hashes. Keep the source fixture private.
+
+```sh
+out=$(mktemp)
+for i in 1 2 3 4 5; do
+  BASE=http://localhost:5379/Ironfell/ PROBE3D=1 REACTIVE=1 MS=1100 RUNS=1 REVERSE=$((i%2)) \
+    bun .claude/skills/run-iron/coax-cpu.mjs >> "$out" || exit 1
+done
+python3 benchmarks/render/coax3d/check_reactive.py "$out"
+cargo test -p iron-render-bench --release --target aarch64-apple-darwin forward_ -- --ignored
+```
+
+Each launch reverses the order of controls inside a host relative to the
+previous launch. Host order stays fixed for canvas ownership. The checker
+prints host, workload, cache, cut, windows, median/min/max aggregate CPU
+and median worker p95 in ms per tick. Replay worker timing encloses the
+probe callback. Live timings use the frame phase. For direct and hosted
+replay the driver compares PNG bytes at indices 0 and 17 for each scene
+with restoration both on and off. It rejects identical poses across the
+six reference images. Only the coax live modes run the document graph.
+The assembly and field are synthetic resolved frames of 768 shared boxes.
+The assembly folds parent translation into the camera and moves eight
+parts independently. The field changes one continuous scalar per cell.
+On these two workloads cache-on deliberately measures a forced miss.
 
 ## Scope
 

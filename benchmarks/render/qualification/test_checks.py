@@ -9,6 +9,14 @@ from run import checks, metrics
 
 
 class Qualification(unittest.TestCase):
+    def test_independent_workloads(self):
+        cases = fixtures()
+        for k, field in [("distinct", "path"), ("independent", "matrix")]:
+            a, b = cases[k][:2]
+            self.assertEqual(len(set(str(x[field]) for x in a)), len(a))
+            self.assertTrue(all(x[field] != y[field] for x, y in zip(a, b)))
+            self.assertEqual(a, cases[k][-1])
+
     def test_small_missing_mark_is_not_hidden_by_image_average(self):
         ref = skia_frame(fixtures()["basic"][0], 4)
         damaged = ref.copy()

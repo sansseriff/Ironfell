@@ -30,7 +30,7 @@ with `--seed N`. A missing engine, failed process, nondeterministic
 premultiplied output between launches or failed Iron check exits nonzero.
 Other engines' reference differences are failures in summary.json.
 Use `--strict` to also fail the command for those. On the recorded M5,
-strict mode exits 1 because of two ThorVG frames. Inspect frames.json
+strict mode exits 1 because of six ThorVG frames in the expanded suite. Inspect frames.json
 and the amplified error PNGs. Each full run keeps approximately 300 MiB
 including input paths, per-launch samples and RGBA8 readbacks.
 
@@ -72,7 +72,7 @@ during the gesture. They cannot detect every transient presentation error.
 
 ## Measurement contract
 
-- The native fixture contains 57 frames across 12 cases at 512 × 384.
+- The native fixture contains 66 frames across 14 cases at 512 × 384.
   Paths, transforms, clipping, fill rules, straight sRGB paints, ordering
   and round stroke joins and caps are shared. Each item has an independent
   recording in Iron. This stresses draw fragmentation. The app may combine
@@ -102,6 +102,22 @@ during the gesture. They cannot detect every transient presentation error.
   process CPU. Each reported percentile is the median of five per-launch
   percentiles over 120 frames. Setup and first draw are separate. One
   adapter and shader caches can stay warm across cases.
+
+## Independent animation controls
+
+The original dense rectangles share one translation delta. Rebuilt curves in
+each frame share a local shape. Preserve those tests and add independent
+rectangle trajectories and distinct curve deformations with exact return
+frames. The [expanded M5 run](../results/qualification/reactive-m5.json)
+used two launches and 16 timing samples as a correctness check. Its workload
+hash differs from the initial one. All 66 Iron frames passed. The four
+independent rectangle frames also exceeded tolerance on ThorVG CPU.
+Run the separate Metal test for shared ramps, stop counts and overlapping
+children composited at group opacity.
+
+```sh
+cargo test -p iron-render-bench --features qualification --release --target aarch64-apple-darwin --bin qualify -- --ignored
+```
 
 ## Initial Apple M5 findings
 

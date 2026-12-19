@@ -73,6 +73,7 @@ try {
   }
   const modes = graph ? ["bevy"] : probe ? ["bevy", process.env.MSAA ? "msaa" : "live", "hosted", "bare", "direct"] : [null];
   const runs = [];
+  const pins = new Map();
   for (const mode of modes) {
     if (probe && mode !== "bevy") {
       if (mode === "live" && process.env.SHOTS) {
@@ -98,6 +99,11 @@ try {
     if (![...modules].some(url => url.includes("/"+gfx+"/ironfell_bg.wasm")) ||
         [...modules].some(url => !url.includes("/"+gfx+"/ironfell_bg.wasm")))
       throw Error("Requested backend mismatch: "+[...modules]);
+    if (probe && process.env.REACTIVE) {
+      const {matrix}=await import("./reactive-render.mjs");
+      await matrix({page,control,cpu,duration,runs,mode,pins});
+      continue;
+    }
     if (probe && process.env.CUTS) {
       if (mode !== "bare") continue;
       const {measure} = await import("./replay-cpu.mjs");

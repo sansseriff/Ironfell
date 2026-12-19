@@ -269,3 +269,64 @@ fn main() {
     }
     println!("{report}");
 }
+
+#[test]
+#[ignore = "requires a GPU"]
+fn shared_ramps_and_bounded_group_opacity() {
+    use kurbo::Rect;
+    use peniko::Gradient;
+    let g = futures_lite::future::block_on(Gpu::new());
+    let mut replay = Replay::new(&g.device);
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    let blue = Color::from_rgba8(0, 0, 255, 255);
+    let r = Rect::new(0., 0., 100., 20.);
+    let list = Arc::new(Recorded::record(|b| {
+        b.opacity(0.5, r, |b| {
+            b.fill(Affine::IDENTITY, red, r);
+            b.fill(Affine::IDENTITY, blue, Rect::new(50., 0., 100., 20.));
+        });
+        for y in [30., 60.] {
+            b.fill(
+                Affine::translate((0., y)),
+                Gradient::new_linear((0., 0.), (100., 0.)).with_stops([red, blue]),
+                r,
+            );
+        }
+        b.fill(
+            Affine::translate((0., 90.)),
+            Gradient::new_linear((0., 0.), (100., 0.)).with_stops([red, blue, red]),
+            r,
+        );
+    }));
+    for x in [40, 76, 40] {
+        replay.draw(
+            &g.device,
+            &g.queue,
+            &g.view,
+            [(Affine::translate((x as f64, 25.)), &list)].into_iter(),
+        );
+        assert_eq!(replay.gradient_widths(), [2, 1024]);
+        let pixels = g.pixels();
+        let check = |dx: u32, y: u32, expected: [u8; 4]| {
+            let i = (((25 + y) * W + x + dx) * 4) as usize;
+            let actual = &pixels[i..i + 4];
+            assert!(
+                actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(&a, b)| a.abs_diff(b) <= 2),
+                "{dx},{y}: {actual:?}"
+            );
+        };
+        check(20, 10, [128, 0, 0, 128]);
+        check(75, 10, [0, 0, 128, 128]);
+        check(100, 10, [0; 4]);
+        for y in [40, 70] {
+            check(49, y, [129, 0, 126, 255]);
+        }
+        check(49, 100, [3, 0, 252, 255]);
+    }
+    drop(list);
+    replay.draw(&g.device, &g.queue, &g.view, std::iter::empty());
+    assert!(replay.gradient_widths().is_empty());
+}

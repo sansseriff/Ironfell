@@ -139,6 +139,8 @@ that orders them gives them a key.
 
 | Document | Use it for |
 |---|---|
+| [Reactive rendering](rendering/reactive-rendering.md) | Aardvark, Rive and ThorVG findings, shared 2D and 3D resources, live camera experiment and Bevy decision |
+| [Renderer qualification](rendering/renderer-qualification.md) | Reference renderers, pixel tolerances, independent motion and benchmark coverage |
 | [`architecture.md`](rendering/architecture.md) | How 2D rendering works now, what Vello can retain, the decisions, caching contracts and acceptance tests |
 | [`render-benchmark.md`](rendering/render-benchmark.md) | In-app measurements and protocol; raw runs in [`benchmarks/`](rendering/benchmarks/) |
 | [`renderer-sanity-checks.md`](rendering/renderer-sanity-checks.md) | Build/DPR pitfalls, Canvas2D/ThorVG/standalone Vello controls, renderer-family experiments (§10) |

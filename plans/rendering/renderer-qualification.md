@@ -3,8 +3,8 @@
 ## Implementation checkpoint
 
 The [runnable suite](../../benchmarks/render/qualification/README.md) covers
-57 native frames, five renderers, per-step replay against fresh Iron and
-the live browser gesture controls. The two ThorVG fractional rectangle
+66 native frames, five renderers, per-step replay against fresh Iron and
+the live browser gesture controls. The six ThorVG fractional rectangle
 failures remain in the report. CPU references provide pixel checks only.
 Next trace full geometry replacement and independent draws. GPU Skia and
 ThorVG runs, broader effects, fuzz minimization, memory pressure, device

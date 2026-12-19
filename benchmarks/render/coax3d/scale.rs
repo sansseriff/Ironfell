@@ -5,6 +5,8 @@ mod delta;
 #[allow(dead_code)]
 #[path = "../../../src/vector/display_list.rs"]
 mod display_list;
+#[path = "../../../src/retained_buffer.rs"]
+mod retained_buffer;
 mod forward;
 #[allow(dead_code)]
 #[path = "../../../src/perf.rs"]
@@ -138,6 +140,7 @@ impl Test {
                 pass: None,
                 mode: 0,
                 frame: Frame {
+                    scalars: vec![],
                     camera,
                     clear: wgpu::Color::BLACK,
                     draws: vec![],

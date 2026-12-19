@@ -36,15 +36,4 @@ impl Plugin for VectorPlugin {
     }
 }
 
-/// Minimal contiguous upload containing every changed element. A changed
-/// length also changes the packed layout, so rewrite the live prefix.
-fn changed_range<T: PartialEq>(old: &[T], next: &[T]) -> std::ops::Range<usize> {
-    if old.len() != next.len() {
-        return 0..next.len();
-    }
-    let Some(first) = old.iter().zip(next).position(|(a, b)| a != b) else {
-        return 0..0;
-    };
-    let suffix = old[first..].iter().zip(&next[first..]).rev().take_while(|(a, b)| a == b).count();
-    first..next.len() - suffix
-}
+use crate::retained_buffer::changed_range;

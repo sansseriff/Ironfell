@@ -11,6 +11,7 @@ struct Camera {
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage,read> objects: array<Instance>;
+@group(0) @binding(2) var<storage,read> scalars: array<f32>;
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) world: vec3f,
@@ -33,6 +34,10 @@ fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
 @fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let obj = objects[v.id];
     let base = obj.color.rgb * v.tint.rgb;
+    if obj.finish.z > 1.5 {
+        let s = scalars[v.id];
+        return vec4f(s, 1.-abs(2.*s-1.), 1.-s, 1.);
+    }
     if obj.finish.z > 0.5 { return obj.color * v.tint; }
     let n = normalize(select(-v.normal,v.normal,front));
     let eye = normalize(camera.eye.xyz - v.world);

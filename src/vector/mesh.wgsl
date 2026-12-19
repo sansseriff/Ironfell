@@ -70,5 +70,6 @@ fn soft_light(src: vec4f, dst: vec4f) -> vec4f {
  if k==4. {t=(atan2(delta.y,delta.x)-p.z)/(p.w-p.z);}
  if v.paint.y==1. {t=fract(t);}
  if v.paint.y==2. {t=1.-abs(2.*fract(t*0.5)-1.);}
- return sample_at(vec2f((clamp(t,0.,1.)*1023.+0.5)/1024.,0.5));
+ let width=f32(textureDimensions(img).x);
+ return sample_at(vec2f((clamp(t,0.,1.)*(width-1.)+0.5)/width,0.5));
 }

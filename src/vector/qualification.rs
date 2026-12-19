@@ -21,6 +21,10 @@ impl Replay {
         }
     }
 
+    pub fn gradient_widths(&self) -> Vec<u32> {
+        self.geometry.gradient_widths()
+    }
+
     pub fn draw<'a>(
         &mut self,
         device: &Device,
@@ -34,6 +38,10 @@ impl Replay {
             let mut i = 0;
             while i < list.cmds().len() {
                 match list.cmds()[i] {
+                    DrawCmd::PushOpacity { opacity, .. } => {
+                        self.scene.begin(mesh::Effect::Opacity(opacity));
+                        i += 1;
+                    }
                     DrawCmd::PopLayer => {
                         self.scene.pop();
                         i += 1;

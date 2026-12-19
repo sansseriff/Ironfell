@@ -1,6 +1,6 @@
 // Disposable single-view experiment. Replay allows four moving pulses and
 // optional scale updates on the fixed grid. Other edits need full preparation.
-use super::{EmbedCam, HybridRenderer, ScreenRect, ViewImage};
+use super::{EmbedCam, RetainedRenderer, ScreenRect, ViewImage};
 use bevy::{
     app::SubApps,
     camera::visibility::RenderLayers,
@@ -375,7 +375,7 @@ fn draw(w: &mut World) {
     w.run_system_cached(prepare_core_3d_depth_textures).unwrap();
     w.run_system_cached(prepare_core_2d_depth_textures).unwrap();
     for t in w
-        .resource::<HybridRenderer>()
+        .resource::<RetainedRenderer>()
         .0
         .lock()
         .unwrap()

@@ -153,8 +153,11 @@ to the product from diagnostic code. Respect the repository's line budget.
   versus 632,804 B for CPU packing. [Many series](../../benchmarks/render/many/README.md)
   exposed draw costs at 100 edited traces. Going from 25,600 draws to
   100 cut the plot GPU pass from 8.78 to 4.65–4.98 ms. Keep bounded
-  draws. Next isolate coverage cost at fixed geometry and pixel density
-  and check sparse edits before choosing a packing strategy.
+  draws. [Coverage controls](../../benchmarks/render/coverage/README.md)
+  showed substantial segment cost even when clipped. One changed series
+  took 9–12 µs of preparation. No consistent CPU win from dirty gathers.
+  Next compare the fixed 16× level with view-scale levels on 100 traces
+  under the same quality and picking checks.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

@@ -29,7 +29,10 @@ try{
   const state=MODE==="stock"?async()=>null:(...args)=>page.evaluate(a=>window.__iron.rawDocumentCall("coax_probe",["retained",...a]),args);
   if(process.env.PLOT_TIMESTAMPS)await page.route("**/webgpu/ironfell.js*",async route=>{
     const response=await route.fetch();
-    const prefix=readFileSync("benchmarks/render/frame/passes.js","utf8");
+    let prefix=readFileSync("benchmarks/render/frame/passes.js","utf8");
+    if(process.env.COVERAGE_PROBE)prefix=prefix.replace("if(rows.length)rows.at(-1)[1]++;",
+      'if(rows.length)rows.at(-1)[1]+=method==="dispatchWorkgroups"&&rows.at(-1)[0]==="series gather"?args[0]:1;');
+    if(process.env.COVERAGE_CYCLE)prefix+="\n"+readFileSync("benchmarks/render/coverage/cycle.js","utf8");
     await route.fulfill({response,body:prefix+"\n"+await response.text()});
   });
   await page.goto(BASE+"?demo&showcase=0&gfx=webgpu");
@@ -91,6 +94,7 @@ try{
     for(const w of page.workers())if(await w.evaluate(()=>!!globalThis.startPasses))timer=w;
     if(!timer)throw Error("Missing GPU timer");
     await timer.evaluate(()=>globalThis.startPasses());
+    if(process.env.COVERAGE_CYCLE)await timer.evaluate(()=>globalThis.cycleCoverage());
   }
   for(const scene of (process.env.SCENES||"all,cursor").split(",").filter(v=>v!=="skip")){
     snap=scene==="pixel";
@@ -98,6 +102,10 @@ try{
     await wait(600);
     for(const label of process.env.ORDER.split(",")){
       const prior=process.env.MULTISCALE?await state():null;
+      if(process.env.COVERAGE_CYCLE)await timer.evaluate(stack=>{
+        const order=stack?["stack","spread"]:["base","clip1","two","clip2","four","clip4","tight","wide"];
+        globalThis.variants=[...order,...order.reverse()];
+      },label.endsWith("stack"));
       await state(process.env.FRAGMENTATION?"frag:"+label:label);
       if(process.env.LOD_ZOOM)await output({zoom:result.zoom=Number(process.env.LOD_ZOOM)});
       await wait(Number(process.env.PLOT_WARMUP||800));
@@ -131,6 +139,22 @@ try{
       console.error(JSON.stringify(row));result.runs.push(row);
       if(process.env.MOTION && result.runs.filter(r=>r.label===label&&r.scene===scene).length===1){
         await shot(scene+label+"a");await wait(310);await shot(scene+label+"b");
+      }
+    }
+  }
+  if(process.env.COVERAGE_CHECK){
+    await edit('<set id="#P" value="false"/>');
+    const move=t=>edit(ids.map((_,i)=>set(i,fixed(t))).join(""));
+    await move(.12);await wait(600);
+    for(const label of process.env.ORDER.split(",")){
+      await state("frag:"+label);
+      await move(.21);await wait(1400);
+      for(const t of [.33,.12]){
+        const a=await state();
+        await move(t);await wait(330);
+        const b=await state();
+        result.checks.push({label,t,counts:b.builds.map((v,i)=>v-a.builds[i])});
+        await shot(label+"-"+t);
       }
     }
   }

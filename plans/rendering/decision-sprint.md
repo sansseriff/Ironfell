@@ -156,8 +156,10 @@ to the product from diagnostic code. Respect the repository's line budget.
   draws. [Coverage controls](../../benchmarks/render/coverage/README.md)
   showed substantial segment cost even when clipped. One changed series
   took 9–12 µs of preparation. No consistent CPU win from dirty gathers.
-  Next compare the fixed 16× level with view-scale levels on 100 traces
-  under the same quality and picking checks.
+  [Per-view levels](../../benchmarks/render/view_lod/README.md)
+  cut submitted segments by 18% for smooth traces and 70% for pulses at
+  1×. All 600 picks passed. Repairing all five levels cost 1.40 ms versus
+  0.37 ms for 100 edits. Next test a lazy overview with block invalidation.
   For edits, test narrow component outputs and retained geometry.
   [Host control](../../benchmarks/render/host.md) uses a separate canvas.
   It cannot price the ECS work of the real scene.

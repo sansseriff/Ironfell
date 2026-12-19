@@ -32,6 +32,7 @@ try{
     let prefix=readFileSync("benchmarks/render/frame/passes.js","utf8");
     if(process.env.COVERAGE_PROBE)prefix=prefix.replace("if(rows.length)rows.at(-1)[1]++;",
       'if(rows.length)rows.at(-1)[1]+=method==="dispatchWorkgroups"&&rows.at(-1)[0]==="series gather"?args[0]:1;');
+    if(process.env.ALTERNATE_LEVELS)prefix+="\n"+readFileSync("benchmarks/render/view_lod/alternate.js","utf8");
     if(process.env.COVERAGE_CYCLE)prefix+="\n"+readFileSync("benchmarks/render/coverage/cycle.js","utf8");
     await route.fulfill({response,body:prefix+"\n"+await response.text()});
   });
@@ -94,6 +95,7 @@ try{
     for(const w of page.workers())if(await w.evaluate(()=>!!globalThis.startPasses))timer=w;
     if(!timer)throw Error("Missing GPU timer");
     await timer.evaluate(()=>globalThis.startPasses());
+    if(process.env.ALTERNATE_LEVELS)await timer.evaluate(()=>globalThis.alternateLevels());
     if(process.env.COVERAGE_CYCLE)await timer.evaluate(()=>globalThis.cycleCoverage());
   }
   for(const scene of (process.env.SCENES||"all,cursor").split(",").filter(v=>v!=="skip")){
@@ -107,11 +109,14 @@ try{
         globalThis.variants=[...order,...order.reverse()];
       },label.endsWith("stack"));
       await state(process.env.FRAGMENTATION?"frag:"+label:label);
+      if(process.env.VIEW_LEVELS)await output({zoom:Number(label.split("-")[3]||1)});
       if(process.env.LOD_ZOOM)await output({zoom:result.zoom=Number(process.env.LOD_ZOOM)});
       await wait(Number(process.env.PLOT_WARMUP||800));
       if(timer){
+        if(process.env.ALTERNATE_LEVELS)await timer.evaluate(mode=>{globalThis.levelTest=mode},label.startsWith("fixed")?"learn":"alternate");
         await timer.evaluate(()=>{globalThis.passSamples=[]});
         await wait(Number(process.env.MS||2000));
+        if(process.env.ALTERNATE_LEVELS)await timer.evaluate(()=>{globalThis.levelTest=null});
         result.runs.push({scene,label,passes:await timer.evaluate(()=>globalThis.passSamples)});
         continue;
       }
@@ -141,6 +146,10 @@ try{
         await shot(scene+label+"a");await wait(310);await shot(scene+label+"b");
       }
     }
+  }
+  if(process.env.VIEW_CHECK){
+    const {compare}=await import("../../../benchmarks/render/view_lod/poses.mjs");
+    await compare({state,output,edit,ids,set,fixed,wait,shot,result});
   }
   if(process.env.COVERAGE_CHECK){
     await edit('<set id="#P" value="false"/>');

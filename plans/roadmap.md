@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · per-view resolution](../benchmarks/render/view_lod/README.md) | 2026-12-18 · Selecting 1× removed 70% of pulse segments. All 600 picks passed. Next test a lazy overview to avoid repairing unused levels. |
 | [Trial D · coverage and sparse updates](../benchmarks/render/coverage/README.md) | 2026-12-18 · Clipped GPU time scaled with segment count. One dirty gather uploaded 72 B. Next check view-scale levels across 100 traces. |
 | [Trial D · many animated series](../benchmarks/render/many/README.md) | 2026-12-18 · 100 edited traces with bounded draws cut GPU coverage from 8.78 to 4.65–4.98 ms. Next isolate coverage and sparse updates. |
 | [Trial D · draw fragmentation](../benchmarks/render/fragmentation/README.md) | 2026-12-18 · Both compact layouts held three draws across 128 edits. No consistent time win. Next check many independently edited traces. |

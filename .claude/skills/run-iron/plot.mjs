@@ -98,7 +98,7 @@ try{
     await wait(600);
     for(const label of process.env.ORDER.split(",")){
       const prior=process.env.MULTISCALE?await state():null;
-      await state(label);
+      await state(process.env.FRAGMENTATION?"frag:"+label:label);
       if(process.env.LOD_ZOOM)await output({zoom:result.zoom=Number(process.env.LOD_ZOOM)});
       await wait(800);
       if(timer){
@@ -133,6 +133,10 @@ try{
         await shot(scene+label+"a");await wait(310);await shot(scene+label+"b");
       }
     }
+  }
+  if(process.env.FRAG_CHECK){
+    const {compare}=await import("../../../benchmarks/render/fragmentation/poses.mjs");
+    await compare({state,output,edit,ids,set,fixed,wait,shot,samples,result});
   }
   if(process.env.LOD_CHECK){
     const {compare}=await import("../../../benchmarks/render/resolution/poses.mjs");

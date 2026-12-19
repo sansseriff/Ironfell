@@ -788,8 +788,12 @@ visible. Ask before spending. Start with existing harnesses under
   [Retained levels](../../benchmarks/render/multiscale/README.md)
   removed zoom uploads and kept peak errors within eight RGB levels.
   One fine level matched five on zoom worker time. Five cut the steep
-  pulse GPU span by 35%. Next bound draw fragmentation on scattered
-  edits and compare on-demand coarse levels before production use.
+  pulse GPU span by 35%. [Draw fragmentation](../../benchmarks/render/fragmentation/README.md)
+  fell from 258 to three plot draws with CPU packing or GPU gathering.
+  No consistent CPU or GPU time win on three traces. GPU gathering
+  moved 9,096 B of indices and metadata across 128 sequential edits
+  versus 632,804 B for CPU packing. Next measure many independently
+  edited series before selecting a production layout.
   For M2/M4, projecting five
   fields avoided a 3.6 MB answer for frequency. Test named outputs through
   normal chaining and keep geometry resident for length edits next.

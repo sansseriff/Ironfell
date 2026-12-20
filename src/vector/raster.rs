@@ -381,9 +381,31 @@ struct Group {
 }
 
 struct Owner {
+    allocation: u64,
     group: u64,
     tiling: u64,
     tile: (i32, i32),
+}
+
+fn pin_sample(owner: Option<&Owner>, expected: u64, used: &mut f64, now: f64) -> bool {
+    if owner.map(|o| o.allocation) != Some(expected) {
+        return false;
+    }
+    *used = now;
+    true
+}
+
+#[test]
+fn delayed_atlas_reader_rejects_a_recycled_slot_even_for_the_same_tile() {
+    let mut owner = Owner { group: 1, tiling: 2, tile: (0, 0), allocation: 10 };
+    let mut used = 0.;
+    assert!(pin_sample(Some(&owner), 10, &mut used, 1.));
+    assert!(!pin_sample(None, 10, &mut used, 2.));
+    owner.allocation += 1;
+    assert!(!pin_sample(Some(&owner), 10, &mut used, 3.));
+    assert_eq!(used, 1.);
+    assert!(pin_sample(Some(&owner), 11, &mut used, 4.));
+    assert_eq!(used, 4.);
 }
 
 struct Page {
@@ -434,6 +456,8 @@ struct ChunkState {
 
 #[derive(Default)]
 struct ViewState {
+    /// Slots actually sampled, including fallback tiles from another scale.
+    samples: Vec<(Slot, u64)>,
     rastering: bool,
     /// Its live encode's measured cost, µs a command; `None` before a
     /// build drew enough live to tell.
@@ -466,6 +490,7 @@ pub(super) struct Raster {
     ids: HashMap<Vec<u64>, u64>,
     groups: HashMap<u64, Group>,
     next_id: u64,
+    allocation: u64,
     views: HashMap<ViewKey, ViewState>,
     /// Bake time left this frame, and whether anything baked yet.
     bake_left: f32,
@@ -501,6 +526,7 @@ impl Raster {
             ids: HashMap::default(),
             groups: HashMap::default(),
             next_id: 1,
+            allocation: 0,
             views: HashMap::default(),
             bake_left: BAKE_MS,
             baked_frame: 0,
@@ -605,6 +631,17 @@ impl Raster {
         self.views.get(&view).is_some_and(|v| v.pending)
     }
 
+    /// A cached scene can outlive an atlas allocation. Validate after damage
+    /// and budget changes, then protect the slots until this frame is encoded.
+    pub fn reuse_samples(&mut self, key: ViewKey) -> bool {
+        let Some(view) = self.views.get(&key) else { return false };
+        !view.samples.is_empty() && view.samples.iter().all(|&(s, expected)| {
+            let Some(page) = self.pages.get_mut(s.page as usize) else { return false };
+            let i = s.slot as usize;
+            pin_sample(page.owner[i].as_ref(), expected, &mut page.used[i], self.now)
+        })
+    }
+
     /// Forget views that are gone.
     pub fn retain_views(&mut self, live: impl Fn(ViewKey) -> bool) {
         self.views.retain(|k, _| live(*k));
@@ -621,6 +658,7 @@ impl Raster {
         let mut built = Built::default();
         let mut vs = self.views.remove(&key).unwrap_or_default();
         vs.pending = false;
+        vs.samples.clear();
         vs.picture.clear();
         vs.parts.clear();
         vs.prebaked.clear();
@@ -724,6 +762,11 @@ impl Raster {
             vs.rastering = cold_ms >= LIVE_OFF_MS || (animated && cold_ms >= ANIMATED_OFF_MS) || (hot_soon && ready);
         } else {
             vs.rastering = cold_ms > LIVE_OK_MS || (animated && cold_ms > ANIMATED_OK_MS) || (hot_soon && ready);
+        }
+        // Exercise slot lifetime even on hardware where live encoding wins.
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        if super::probe::stream::force_tiles() {
+            vs.rastering = true;
         }
         if !self.enabled {
             vs.rastering = false;
@@ -998,7 +1041,7 @@ impl Raster {
             };
             match tile {
                 Some(tile) => {
-                    drawn += self.quad(tile, to_scene, t, viewport, viewport, scene, pages);
+                    drawn += self.quad(vs, tile, to_scene, t, viewport, viewport, scene, pages);
                     picture.push((device_rect(to_scene, t), SquareKind::Tile));
                 }
                 None => missing.push(t),
@@ -1032,7 +1075,7 @@ impl Raster {
                 let cover: Option<Vec<((i32, i32), Tile)>> = (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).map(|ot| Some((ot, self.tile(id, okey, ot)?))).collect();
                 if let Some(cover) = cover {
                     for (ot, tile) in cover {
-                        drawn += self.quad(tile, o_scene, ot, r, viewport, scene, pages);
+                        drawn += self.quad(vs, tile, o_scene, ot, r, viewport, scene, pages);
                     }
                     self.totals.stretched_squares += 1;
                     picture.push((device_rect(to_scene, t), SquareKind::Stretched));
@@ -1042,7 +1085,7 @@ impl Raster {
             if wanted
                 && let Some(tile) = self.timed_bake(id, at, t, members, device, emit, built)
             {
-                drawn += self.quad(tile, to_scene, t, viewport, viewport, scene, pages);
+                drawn += self.quad(vs, tile, to_scene, t, viewport, viewport, scene, pages);
                 picture.push((device_rect(to_scene, t), SquareKind::Tile));
                 continue;
             }
@@ -1108,13 +1151,15 @@ impl Raster {
     /// Draw one tile as a pixel-snapped rect within `within`, sampled through
     /// its slot. Returns 1 when it drew.
     #[allow(clippy::too_many_arguments)]
-    fn quad(&mut self, tile: Tile, to_scene: Affine, t: (i32, i32), within: Rect, viewport: Rect, scene: &mut Scene, pages: &mut Vec<u16>) -> u32 {
+    fn quad(&mut self, vs: &mut ViewState, tile: Tile, to_scene: Affine, t: (i32, i32), within: Rect, viewport: Rect, scene: &mut Scene, pages: &mut Vec<u16>) -> u32 {
         let Tile::At(s) = tile else { return 0 };
         let r = device_rect(to_scene, t).intersect(within).intersect(viewport);
         if r.is_zero_area() {
             return 0;
         }
         let page = &mut self.pages[s.page as usize];
+        let owner = page.owner[s.slot as usize].as_ref().expect("sampled tile");
+        vs.samples.push((s, owner.allocation));
         page.used[s.slot as usize] = self.now;
         if !pages.contains(&s.page) {
             pages.push(s.page);
@@ -1171,7 +1216,8 @@ impl Raster {
             match slot {
                 Some(s) => {
                     let page = &mut self.pages[s.page as usize];
-                    page.owner[s.slot as usize] = Some(Owner { group: id, tiling: key, tile: t });
+                    self.allocation += 1;
+                    page.owner[s.slot as usize] = Some(Owner { allocation: self.allocation, group: id, tiling: key, tile: t });
                     page.used[s.slot as usize] = self.now;
                     self.bakes.push((scene, s, bindings));
                     tile = Tile::At(s);

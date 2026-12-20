@@ -4,6 +4,28 @@ Run vertically against real documents. Keep one runnable stock control.
 Do not remove Bevy, add a new runtime graph or rewrite the rasterizer in
 this investigation. Each row ends in a decision. [Acceptance](qualification.md)
 
+## First milestone · two views of one live document
+
+Passed 20 December 2026 at proof scope for rows 1 and 1b in the normal
+editor. Next verify simultaneous document and camera invalidation against
+fresh pixels. The full qualification matrix and production producer remain open.
+[Driver and scope](../../../benchmarks/render/coax3d/two-views.md)
+
+* Pan one panel without moving the other. For stable camera bindings require
+  fresh pixels in both, zero surrounding chunk recordings and zero content
+  preparations after warming. Exercise fractional zoom and atlas reuse.
+* Cover one tab for at least 30 updates. Require zero draws there while its
+  sibling advances. The first resumed draw must use the latest revision.
+* Use one JS-generated typed buffer and one upload per accepted revision
+  across both cameras, with 10,000 instances and unchanged document node IDs.
+  Verify marker pixels appear, move and disappear on disable.
+
+After this proof, follow the [reference documents](reference-demos.md) for
+larger acceptance workloads. [Trusted simulation components](simulation-components.md)
+are a separate optional extension. No shared-memory dependency in this gate.
+
+## Work order
+
 | Priority | Change | Ship or stop condition |
 |---|---|---|
 | 0 | Add wake and resource counters at the existing change drain, preparation, submission and presentation. Reproduce delayed atlas reuse and divergent revisions with two views. | Fix a demonstrated stale read before optimizing. Reject a general resource registry if existing keys and lifetimes suffice. |

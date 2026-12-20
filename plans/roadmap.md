@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Two live camera consumers](../benchmarks/render/coax3d/two-views.md) | 2026-12-20 · Retained camera reads and checked atlas slots. Chrome WebGPU probe shared one 10k-instance JS upload across two panels per revision. No steady content preparations. A hidden panel skipped 120 draws and resumed current. Next verify mixed edits and typed model outputs. |
 | [Reactive rendering diagrams](rendering/architecture/explorer.html) | 2026-12-19 · Interactive design walkthrough verified at four browser widths. Live material-only camera wake remains open. |
 | [Renderer source investigation](rendering/research/README.md) | 2026-12-19 · Eight specialist studies, two independent reviews, source ledger and worker transport probe. WebGL2 and WebGPU app builds and native check passed. Next measure gated host work and a typed simulation stream. |
 | [Trial D · interactive retained Coax](../benchmarks/render/coax3d/standalone/README.md) | 2026-12-19 · Removed captured surround and projection seed. Three forward reference crops within one channel step. Guarded draft editing, navigation and return to Iron verified. Three editor pairs saved 36.8% aggregate CPU. Next integrate one live panel and measure with inspector subscriptions active. |

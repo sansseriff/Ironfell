@@ -1,0 +1,492 @@
+{
+  "fixtureSha256": "3a6fa5da36918efdb466db9344773bed0714dcb8f7e5122b68ba80debbb61ce2",
+  "baselineSinglePanel": [
+    {
+      "advance requests": 61,
+      "after published": 61,
+      "after requests": 0,
+      "before published": 0,
+      "before requests": 0,
+      "both passes": 61,
+      "camera bindings": 0,
+      "camera pixels": 61,
+      "camera removals": 0,
+      "document": 61,
+      "early empty": 0,
+      "early nodes": 183,
+      "early passes": 61,
+      "early rebuild": 0,
+      "embed recordings": 61,
+      "instance changes": 0,
+      "late empty": 0,
+      "late nodes": 671,
+      "late passes": 61,
+      "late rebuild": 0,
+      "layers rebuilt": 0,
+      "layers visited": 1830,
+      "new view": 0,
+      "plain recordings": 0,
+      "surround composites": 61,
+      "texture wakes": 61,
+      "textured draws": 0,
+      "timeline early session changes": 0,
+      "timeline early unchanged": 61,
+      "timeline early visible": 61,
+      "timeline late session changes": 0,
+      "timeline late unchanged": 61,
+      "timeline late visible": 61,
+      "timeline reused": 0
+    },
+    {
+      "advance requests": 61,
+      "after published": 61,
+      "after requests": 0,
+      "before published": 0,
+      "before requests": 0,
+      "both passes": 61,
+      "camera bindings": 0,
+      "camera pixels": 61,
+      "camera removals": 0,
+      "document": 61,
+      "early empty": 0,
+      "early nodes": 183,
+      "early passes": 61,
+      "early rebuild": 0,
+      "embed recordings": 61,
+      "instance changes": 0,
+      "late empty": 0,
+      "late nodes": 671,
+      "late passes": 61,
+      "late rebuild": 0,
+      "layers rebuilt": 0,
+      "layers visited": 1830,
+      "new view": 0,
+      "plain recordings": 0,
+      "surround composites": 61,
+      "texture wakes": 61,
+      "textured draws": 0,
+      "timeline early session changes": 0,
+      "timeline early unchanged": 61,
+      "timeline early visible": 61,
+      "timeline late session changes": 0,
+      "timeline late unchanged": 61,
+      "timeline late visible": 61,
+      "timeline reused": 0
+    }
+  ],
+  "normal": {
+    "browser": "158.0.8127.37",
+    "before": [
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 335,
+        "y": 387,
+        "zoom": 1
+      },
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 335,
+        "y": 387,
+        "zoom": 1
+      }
+    ],
+    "after": [
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 335,
+        "y": 387,
+        "zoom": 1
+      },
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 348,
+        "y": 406,
+        "zoom": 1
+      }
+    ],
+    "off": {
+      "n": 0,
+      "hash": 0
+    },
+    "visible": [
+      {
+        "n": 36105,
+        "hash": 2050979524
+      },
+      {
+        "n": 37146,
+        "hash": 960627340
+      }
+    ],
+    "moving": {
+      "n": 31943,
+      "hash": 3823905948
+    },
+    "a": {
+      "count": 10000,
+      "force_tiles": false,
+      "readers": {
+        "linked/#d": {
+          "asleep": false,
+          "draws": 165,
+          "first_after_sleep": null,
+          "last": 165
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 165,
+          "first_after_sleep": null,
+          "last": 165
+        }
+      },
+      "revision": 165,
+      "uploaded": 165,
+      "writes": 165
+    },
+    "b": {
+      "count": 10000,
+      "force_tiles": false,
+      "readers": {
+        "linked/#d": {
+          "asleep": false,
+          "draws": 216,
+          "first_after_sleep": null,
+          "last": 216
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 216,
+          "first_after_sleep": null,
+          "last": 216
+        }
+      },
+      "revision": 216,
+      "uploaded": 216,
+      "writes": 216
+    },
+    "delta": {
+      "advance requests": 51,
+      "after published": 51,
+      "after requests": 0,
+      "before published": 0,
+      "before requests": 0,
+      "both passes": 51,
+      "camera bindings": 0,
+      "camera pixels": 102,
+      "camera removals": 0,
+      "content preparations": 0,
+      "document": 51,
+      "early empty": 0,
+      "early nodes": 153,
+      "early passes": 51,
+      "early rebuild": 0,
+      "embed recordings": 0,
+      "instance changes": 0,
+      "late empty": 0,
+      "late nodes": 561,
+      "late passes": 51,
+      "late rebuild": 0,
+      "layers rebuilt": 0,
+      "layers visited": 2754,
+      "new view": 0,
+      "plain recordings": 0,
+      "surround composites": 102,
+      "texture wakes": 102,
+      "textured draws": 0,
+      "timeline early session changes": 0,
+      "timeline early unchanged": 51,
+      "timeline early visible": 51,
+      "timeline late session changes": 0,
+      "timeline late unchanged": 51,
+      "timeline late visible": 51,
+      "timeline reused": 0
+    },
+    "sleeping": {
+      "count": 10000,
+      "force_tiles": false,
+      "readers": {
+        "linked/#d": {
+          "asleep": true,
+          "draws": 216,
+          "first_after_sleep": null,
+          "last": 216
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 253,
+          "first_after_sleep": null,
+          "last": 253
+        }
+      },
+      "revision": 253,
+      "uploaded": 253,
+      "writes": 253
+    },
+    "later": {
+      "count": 10000,
+      "force_tiles": false,
+      "readers": {
+        "linked/#d": {
+          "asleep": true,
+          "draws": 216,
+          "first_after_sleep": null,
+          "last": 216
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 373,
+          "first_after_sleep": null,
+          "last": 373
+        }
+      },
+      "revision": 373,
+      "uploaded": 373,
+      "writes": 373
+    },
+    "awake": {
+      "count": 10000,
+      "force_tiles": false,
+      "readers": {
+        "linked/#d": {
+          "asleep": false,
+          "draws": 251,
+          "first_after_sleep": [
+            375,
+            375
+          ],
+          "last": 409
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 409,
+          "first_after_sleep": null,
+          "last": 409
+        }
+      },
+      "revision": 409,
+      "uploaded": 409,
+      "writes": 409
+    },
+    "returned": {
+      "n": 36954,
+      "hash": 2726508844
+    },
+    "nodes": 406
+  },
+  "zoom": {
+    "browser": "158.0.8127.37",
+    "before": [
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 335,
+        "y": 387,
+        "zoom": 1
+      },
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 335,
+        "y": 387,
+        "zoom": 1
+      }
+    ],
+    "after": [
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 335,
+        "y": 387,
+        "zoom": 1
+      },
+      {
+        "composition": "#1",
+        "dims": "2d",
+        "ok": true,
+        "x": 348,
+        "y": 406,
+        "zoom": 1.0671590566635132
+      }
+    ],
+    "off": {
+      "n": 0,
+      "hash": 0
+    },
+    "visible": [
+      {
+        "n": 34340,
+        "hash": 2881199728
+      },
+      {
+        "n": 39497,
+        "hash": 3359214444
+      }
+    ],
+    "moving": {
+      "n": 38770,
+      "hash": 1880641508
+    },
+    "a": {
+      "count": 10000,
+      "force_tiles": true,
+      "readers": {
+        "linked/#d": {
+          "asleep": false,
+          "draws": 194,
+          "first_after_sleep": null,
+          "last": 194
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 194,
+          "first_after_sleep": null,
+          "last": 194
+        }
+      },
+      "revision": 194,
+      "uploaded": 194,
+      "writes": 194
+    },
+    "b": {
+      "count": 10000,
+      "force_tiles": true,
+      "readers": {
+        "linked/#d": {
+          "asleep": false,
+          "draws": 254,
+          "first_after_sleep": null,
+          "last": 254
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 254,
+          "first_after_sleep": null,
+          "last": 254
+        }
+      },
+      "revision": 254,
+      "uploaded": 254,
+      "writes": 254
+    },
+    "delta": {
+      "advance requests": 60,
+      "after published": 60,
+      "after requests": 0,
+      "atlas reuse": 60,
+      "before published": 0,
+      "before requests": 0,
+      "both passes": 60,
+      "camera bindings": 0,
+      "camera pixels": 120,
+      "camera removals": 0,
+      "content preparations": 0,
+      "document": 60,
+      "early empty": 0,
+      "early nodes": 180,
+      "early passes": 60,
+      "early rebuild": 0,
+      "embed recordings": 0,
+      "instance changes": 0,
+      "late empty": 0,
+      "late nodes": 660,
+      "late passes": 60,
+      "late rebuild": 0,
+      "layers rebuilt": 0,
+      "layers visited": 3240,
+      "new view": 0,
+      "plain recordings": 0,
+      "surround composites": 60,
+      "texture wakes": 120,
+      "textured draws": 60,
+      "timeline early session changes": 0,
+      "timeline early unchanged": 60,
+      "timeline early visible": 60,
+      "timeline late session changes": 0,
+      "timeline late unchanged": 60,
+      "timeline late visible": 60,
+      "timeline reused": 0
+    },
+    "sleeping": {
+      "count": 10000,
+      "force_tiles": true,
+      "readers": {
+        "linked/#d": {
+          "asleep": true,
+          "draws": 254,
+          "first_after_sleep": null,
+          "last": 254
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 291,
+          "first_after_sleep": null,
+          "last": 291
+        }
+      },
+      "revision": 291,
+      "uploaded": 291,
+      "writes": 291
+    },
+    "later": {
+      "count": 10000,
+      "force_tiles": true,
+      "readers": {
+        "linked/#d": {
+          "asleep": true,
+          "draws": 254,
+          "first_after_sleep": null,
+          "last": 254
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 411,
+          "first_after_sleep": null,
+          "last": 411
+        }
+      },
+      "revision": 411,
+      "uploaded": 411,
+      "writes": 411
+    },
+    "awake": {
+      "count": 10000,
+      "force_tiles": true,
+      "readers": {
+        "linked/#d": {
+          "asleep": false,
+          "draws": 289,
+          "first_after_sleep": [
+            414,
+            414
+          ],
+          "last": 448
+        },
+        "viewer/#d": {
+          "asleep": false,
+          "draws": 448,
+          "first_after_sleep": null,
+          "last": 448
+        }
+      },
+      "revision": 448,
+      "uploaded": 448,
+      "writes": 448
+    },
+    "returned": {
+      "n": 39712,
+      "hash": 3470435972
+    },
+    "nodes": 406
+  }
+}

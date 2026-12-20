@@ -42,6 +42,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| `bun .claude/skills/run-iron/two-views.mjs` (Coax probe, [setup](../../../benchmarks/render/coax3d/two-views.md)) | ~12 s per variant. Expect one JSON record, two live readers, no content preparations, one shared write per revision and no sleeping draws. |
 | ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |
 | ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |
 | ⏱ `demo-shots.ts` with all 27 tabs at both densities in both themes | ~3–4 min per browser backend. Set `SHOT_ROOT` for a separate tree. Compare two trees with `python3 compare-demos.py reference candidate` and Pillow. |

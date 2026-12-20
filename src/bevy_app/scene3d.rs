@@ -726,6 +726,20 @@ pub(crate) fn sync_view_images(
             camera.is_active = active;
         }
     }
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        use crate::vector::probe::count;
+        crate::vector::probe::stream::cameras(&published, &embed_images.0);
+        for (key, image) in &published {
+            match embed_images.0.get(key) {
+                Some(old) if old.image == image.image && old.size == image.size => {
+                    count("camera pixels", usize::from(old.version != image.version));
+                }
+                _ => count("camera bindings", 1),
+            }
+        }
+        count("camera removals", embed_images.0.keys().filter(|k| !published.contains_key(*k)).count());
+    }
     if embed_images.0 != published {
         embed_images.0 = published;
     }

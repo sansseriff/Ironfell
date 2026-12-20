@@ -2,6 +2,24 @@
 
 18 December 2026 · Implementation and decision record
 
+## 20 December · Live two-panel proof
+
+[Driver, observations and limits](../../benchmarks/render/coax3d/two-views.md) ·
+[Demo plan](implementation/reference-demos.md) ·
+[Optional component experiment](implementation/simulation-components.md)
+
+The bridge now retains occurrence-specific camera reads. Extraction wakes
+the pixels and preparation validates sampled tile allocations before reuse.
+Both Chrome WebGPU windows passed with a single 10k-instance JS stream on
+the existing device. The covered camera skipped 120 active draws and encoded
+the current revision on return. 54 layer visits per step remain. The probe
+runs in the engine worker and uses the graph's publication clock. It does
+not expose a general JS component API or establish an end-to-end speedup.
+Native library tests passed 94 with eight ignored. Stock WebGL2 and WebGPU
+each passed six browser smoke assertions with no page errors. Next check a simultaneous
+unrelated edit and camera change against full preparation, then bind a typed
+stream to a named code-model output with reset and stale-result checks.
+
 ## 19 December · Interactive architecture walkthrough
 
 [Three interactive diagrams](architecture/explorer.html) model the proposed frame,

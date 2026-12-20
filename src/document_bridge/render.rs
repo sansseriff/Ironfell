@@ -331,7 +331,7 @@ pub fn render_document_layer(
     // Damage belongs to the independently prepared canonical compositions.
     // It is diagnostic here; per-view damage mapping/partial rasterization is later.
     let damage = spatial.damage.iter().copied().reduce(|a,b| a.union(b));
-    let mut cx = Draw { store: &store.0, embed_images: &embed_images, raster_images: &raster_images, doc, drawables: &drawables, highlights: None, spatial: &spatial, drawn: 0, relative: None };
+    let mut cx = Draw { cameras: Vec::new(), nested_2d: false, store: &store.0, embed_images: &embed_images, raster_images: &raster_images, doc, drawables: &drawables, highlights: None, spatial: &spatial, drawn: 0, relative: None };
     // Where the changed nodes draw, when only the document changed: a
     // panel rebuilds only for changes it shows (render-cache.md §4.3), so a
     // Stats tick does not rebuild a 29k-node drawing beside it. Any other
@@ -362,9 +362,9 @@ pub fn render_document_layer(
         // re-record only the chunks whose nodes changed, and give each panel
         // a layer per chunk under its own pan and zoom.
         let wanted: BTreeSet<nest::Home> = views.0.iter().filter(|v| v.dims == Dims::Two).flat_map(panel_homes).collect();
-        // A spatial or embedded-view change can move what any chunk draws
-        // (an embed's region, a 3D texture) without naming its nodes.
-        let everything = !matches!(reason, "document" | "panel layout" | "new view");
+        // A camera publication affects its readers only. Spatial projection
+        // and raster assets can change arbitrary chunks without naming nodes.
+        let everything = raster_images.is_changed() || reason == "spatial projection";
         // A structure change cuts again only the homes it touched (a
         // repeat re-expanding on a hidden page leaves a shown one alone);
         // one naming nothing, or something homeless, cuts every home.
@@ -437,6 +437,8 @@ pub fn render_document_layer(
                         chunk.frame = kurbo::Affine::translate((e, f));
                     }
                     if record && cx.record_instance(chunk, *home, shared) {
+                        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                        crate::vector::probe::count("instance changes", 1);
                         chunk.recorded_at = now;
                     }
                     continue;
@@ -458,6 +460,8 @@ pub fn render_document_layer(
                     continue;
                 }
                 let into = chunk.frame.inverse();
+                #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                crate::vector::probe::count("plain recordings", 1);
                 let rec = Recorded::record(|b| cx.chunk(b, &chunk.roots, into));
                 if chunk.recorded.as_deref() != Some(&rec) {
                     chunk.recorded = Some(Arc::new(rec));
@@ -471,7 +475,8 @@ pub fn render_document_layer(
         // change.
         let mut want: HashMap<(String, nest::Home, NodeId, u32), (Arc<Recorded>, u32, kurbo::Affine, Entity, Option<u64>)> = HashMap::new();
         let mut per_panel = std::mem::take(&mut chunks.per_panel);
-        let mut kept: HashMap<(String, NodeId), Arc<Recorded>> = HashMap::new();
+        let mut kept = HashMap::new();
+        let mut pixel_wakes = BTreeSet::new();
         let mut tinted = HashMap::new();
         let mut inspected: Vec<(Arc<Recorded>, NodeId, (String, nest::Home, NodeId, u32))> = Vec::new();
         for (entity, mut panel_list, layer) in &mut panel_layers {
@@ -486,7 +491,7 @@ pub fn render_document_layer(
             let mut sub = 1_u32;
             for home in panel_homes(view) {
                 let Some(part) = chunks.homes.get(&home) else { continue };
-                for chunk in &part.chunks {
+                for (i, chunk) in part.chunks.iter().enumerate() {
                     let first = chunk.roots[0];
                     let tint = view.observes.is_some() && inspector.0.get(&view.panel).is_none_or(|o| o.tint);
                     // An instance: a layer per run, a static or keyed one
@@ -512,20 +517,43 @@ pub fn render_document_layer(
                     let cache = (!chunk.embeds).then(|| cache_key(home, first, tint));
                     let rec = if chunk.embeds {
                         let key = (view.panel.clone(), first);
-                        let old = per_panel.remove(&key);
-                        let rec = match old {
-                            Some(old) if !panel_shows && !everything => old,
-                            old => {
-                                let into = chunk.frame.inverse();
-                                let rec = Recorded::record(|b| cx.branches(b, &chunk.roots, into, UNCLIPPED, &view.panel, 0, None));
-                                match old {
-                                    Some(old) if *old == rec => old,
-                                    _ => Arc::new(rec),
-                                }
+                        let mut old = per_panel.remove(&key);
+                        // Check image dependencies even when a simultaneous edit
+                        // belongs to another home. Nested 2D content can depend
+                        // on nodes outside the partition, so keep its broad wake.
+                        let refresh = old.as_mut().and_then(|entry| {
+                            if everything || changed.structure || recut.contains(&home)
+                                || dirty.get(&home).is_some_and(|d| d.contains(&i))
+                                || reframe.get(&home).is_some_and(|d| d.contains(&i))
+                                || (panel_shows && (entry.nested_2d || entry.cameras.is_empty()))
+                            {
+                                return None;
+                            }
+                            entry.refresh(&embed_images)
+                        });
+                        let entry = if let Some(wake) = refresh {
+                            if wake {
+                                pixel_wakes.insert(key.clone());
+                            }
+                            old.unwrap()
+                        } else {
+                            cx.cameras.clear();
+                            cx.nested_2d = false;
+                            let into = chunk.frame.inverse();
+                            #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                            crate::vector::probe::count("embed recordings", 1);
+                            let rec = Recorded::record(|b| cx.branches(b, &chunk.roots, into, UNCLIPPED, &view.panel, 0, None));
+                            let list = match old {
+                                Some(old) if *old.list == rec => old.list,
+                                _ => Arc::new(rec),
+                            };
+                            super::chunks::PanelRecording {
+                                list, cameras: std::mem::take(&mut cx.cameras), nested_2d: cx.nested_2d,
                             }
                         };
-                        kept.insert(key, rec.clone());
-                        rec
+                        let list = entry.list.clone();
+                        kept.insert(key, entry);
+                        list
                     } else {
                         let Some(rec) = chunk.recorded.clone() else { continue };
                         rec
@@ -552,7 +580,9 @@ pub fn render_document_layer(
                 commands.entity(e).despawn();
                 continue;
             };
-            list.set(rec);
+            if !list.set(rec) && !pixel_wakes.is_empty() && layer.run == 0 && pixel_wakes.remove(&(layer.panel.clone(), layer.first)) {
+                list.set_changed();
+            }
             if vl.sub != sub || vl.affine != affine || vl.view != Some(view) || vl.cache != cache {
                 vl.sub = sub;
                 vl.affine = affine;
@@ -615,6 +645,8 @@ pub fn render_document_layer(
 struct Draw<'a> {
     store: &'a iron_document::Store,
     embed_images: &'a super::EmbedImages,
+    cameras: Vec<(String, Option<super::EmbedImage>)>,
+    nested_2d: bool,
     raster_images: &'a super::raster_images::RasterImages,
     doc: Tree<'a>,
     drawables: &'a super::Drawables,
@@ -751,6 +783,7 @@ impl Draw<'_> {
                 }
                 let key = format!("{key}/{id}");
                 if let Some(e) = nest::embed_2d(self.store, self.spatial, id) {
+                    self.nested_2d = true;
                     let inner = base * e.placement;
                     let kids: Vec<NodeId> = self.doc.children(e.source).to_vec();
                     let inner_clip = clip.intersect(inner.transform_rect_bbox(e.region));
@@ -760,7 +793,9 @@ impl Draw<'_> {
                     // in painter order under the embed's whole transform, so
                     // it rotates, scales and clips like the 2D around it.
                     let placement = self.world(id);
-                    if let Some(img) = self.embed_images.0.get(&key) {
+                    let image = self.embed_images.0.get(&key);
+                    self.cameras.push((key, image.cloned()));
+                    if let Some(img) = image {
                         let to_embed = kurbo::Affine::scale_non_uniform(w / img.size.x.max(1) as f64, h / img.size.y.max(1) as f64);
                         b.texture(base * placement * to_embed, img.image.clone(), img.size, img.version, crate::vector::TextureKind::OpaqueCamera);
                     }

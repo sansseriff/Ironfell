@@ -159,13 +159,43 @@ pub enum Place {
     Split(std::ops::Range<usize>),
 }
 
+/// Camera reads are occurrence-specific. A missing image is a dependency too.
+pub struct PanelRecording {
+    pub list: Arc<Recorded>,
+    pub cameras: Vec<(String, Option<super::EmbedImage>)>,
+    pub nested_2d: bool,
+}
+
+impl PanelRecording {
+    /// None requires recording again. Never acknowledge a new version until
+    /// every binding has been checked, including additions and removals.
+    pub fn refresh(&mut self, images: &super::EmbedImages) -> Option<bool> {
+        let mut changed = false;
+        for (key, old) in &self.cameras {
+            match (old, images.0.get(key)) {
+                (Some(a), Some(b)) if a.image == b.image && a.size == b.size => changed |= a.version != b.version,
+                (None, None) => {}
+                _ => return None,
+            }
+        }
+        if changed {
+            for (key, old) in &mut self.cameras {
+                if let Some(a) = old {
+                    a.version = images.0[key].version;
+                }
+            }
+        }
+        Some(changed)
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Chunks {
     pub homes: BTreeMap<Home, Partition>,
     /// Instance runs' shared recordings (instance-cache.md phase C).
     pub shared: Shared,
     /// Embed chunks' recordings, by panel and the chunk's first root.
-    pub per_panel: HashMap<(String, NodeId), Arc<Recorded>>,
+    pub per_panel: HashMap<(String, NodeId), PanelRecording>,
     /// Render inspectors' tinted copies, by the recording they tint (its
     /// address, kept alive alongside).
     tinted: HashMap<usize, (Arc<Recorded>, Arc<Recorded>)>,
@@ -673,4 +703,37 @@ pub struct ChunkLayer {
     pub first: NodeId,
     /// Which of an instance chunk's runs; 0 for any other chunk.
     pub run: u32,
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+    use crate::document_bridge::{EmbedImage, EmbedImages};
+
+    #[test]
+    fn independent_camera_reads_include_misses_and_wrapping_versions() {
+        let image = EmbedImage { image: Handle::default(), size: UVec2::splat(32), version: u32::MAX };
+        let recording = || PanelRecording {
+            list: Arc::default(),
+            cameras: vec![("camera".into(), Some(image.clone())), ("missing".into(), None)],
+            nested_2d: false,
+        };
+        let (mut a, mut b) = (recording(), recording());
+        let mut images = EmbedImages::default();
+        assert_eq!(a.refresh(&images), None);
+        images.0.insert("camera".into(), image.clone());
+        assert_eq!(a.refresh(&images), Some(false));
+        images.0.get_mut("camera").unwrap().version = 0;
+        images.0.insert("missing".into(), image.clone());
+        assert_eq!(a.refresh(&images), None);
+        images.0.remove("missing");
+        assert_eq!(a.refresh(&images), Some(true));
+        assert_eq!(a.refresh(&images), Some(false));
+        assert_eq!(b.refresh(&images), Some(true));
+        images.0.get_mut("camera").unwrap().size.x += 1;
+        assert_eq!(b.refresh(&images), None);
+        images.0.get_mut("camera").unwrap().size = image.size;
+        images.0.get_mut("camera").unwrap().image = Assets::<Image>::default().add(Image::default());
+        assert_eq!(a.refresh(&images), None);
+    }
 }

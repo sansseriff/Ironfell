@@ -500,8 +500,10 @@ fn extract_layers(
         {
             if !moved && !retargeted
                 && let Some(t) = renderer.0.lock().expect("retained renderer lock").targets.get_mut(&layer.view)
-                && t.pages.is_empty() && !t.textures.is_empty()
+                && !t.textures.is_empty()
             {
+                #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                crate::vector::probe::count("texture wakes", 1);
                 t.rendered = false;
                 copied = true;
                 continue;
@@ -523,9 +525,13 @@ fn extract_layers(
             },
         );
         extracted.dirty.insert(layer.view);
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        crate::vector::probe::count("layers rebuilt", 1);
         *stats.layer_rebuilds.entry(entity).or_insert(0) += 1;
         copied = true;
     }
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    crate::vector::probe::count("layers visited", seen);
     if !copied {
         timing.discard();
     }
@@ -731,7 +737,15 @@ fn prepare_scene(
         };
         let fresh = !state.targets.contains_key(&key);
         let raster_work = state.raster.as_ref().is_some_and(|r| r.wants_rebuild(key));
-        let changed = fresh || extracted.dirty.contains(&key);
+        let mut changed = fresh || extracted.dirty.contains(&key);
+        if !changed && !raster_work {
+            let t = &state.targets[&key];
+            if !t.rendered && !t.pages.is_empty() && !t.surround.as_ref().is_some_and(|s| s.ready) {
+                changed = !state.raster.as_mut().unwrap().reuse_samples(key);
+                #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                probe::count(if changed { "atlas repairs" } else { "atlas reuse" }, 1);
+            }
+        }
         if !changed && !raster_work {
             if let Some(e) = key && !overlay && !state.targets[&key].rendered {
                 crate::view_rates::rendered_2d(e);
@@ -748,6 +762,8 @@ fn prepare_scene(
         let RetainedInner { targets, geometry, raster, series, .. } = &mut *state;
         let raster = raster.as_mut().expect("made above");
         let target = targets.entry(key).or_insert_with(|| TargetScene { lines: Default::default(), surround: None, scene: Scene::default(), size: tsize, rendered: false, textures: Vec::new(), pages: Vec::new() });
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        if !overlay { probe::count("content preparations", 1); }
         target.scene.reset();
         target.size = tsize;
         target.rendered = false;
@@ -1043,6 +1059,8 @@ fn render_textured_scenes(
     if window.x == 0 || window.y == 0 {
         return;
     }
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    probe::stream::render(device.wgpu_device(), ctx.command_encoder(), &gpu_images);
     let RetainedInner { inner, targets, convert, converted, raster, .. } = &mut *state;
     let convert = convert.get_or_insert_with(|| Convert::new(device.wgpu_device()));
     converted.retain(|id, _| targets.values().any(|t| t.textures.iter().any(|(_, h, _)| h.id() == *id)));
@@ -1064,6 +1082,8 @@ fn render_textured_scenes(
         if let Some(s) = &t.surround {
             let Some(src) = camera else { continue };
             if s.ready {
+                #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+                crate::vector::probe::count("surround composites", 1);
                 convert.record(device.wgpu_device(), ctx.command_encoder(), &src.texture_view, &gpu_image.texture_view, Some(s));
                 t.rendered = true;
                 continue;
@@ -1088,6 +1108,8 @@ fn render_textured_scenes(
             continue;
         }
         let renderer = inner.get_or_insert_with(|| Renderer::new(device.wgpu_device()));
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        crate::vector::probe::count("textured draws", 1);
         renderer.render(&mut t.scene, device.wgpu_device(), queue.as_ref(), ctx.command_encoder(),
             t.surround.as_ref().map_or(&*gpu_image.texture_view, |s| &s.view), &bindings);
         if let (Some(s), Some(src)) = (&mut t.surround, camera) {

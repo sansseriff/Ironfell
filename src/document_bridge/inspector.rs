@@ -107,7 +107,7 @@ pub(super) fn draw_render_inspectors(
                     for chunk in &part.chunks {
                         let first = chunk.roots[0];
                         let bounds = if chunk.embeds {
-                            chunks.per_panel.get(&(o.panel.clone(), first)).and_then(|r| r.bounds()).map(|b| chunk.frame.transform_rect_bbox(b))
+                            chunks.per_panel.get(&(o.panel.clone(), first)).and_then(|r| r.list.bounds()).map(|b| chunk.frame.transform_rect_bbox(b))
                         } else {
                             chunk.bounds()
                         };

@@ -1,6 +1,7 @@
 // Probe-only adapter. Live capture reads the resolved scene just before extraction.
 // Replay owns plain wgpu handles and immutable CPU data. No document writes.
 mod forward;
+pub(crate) mod stream;
 pub(crate) mod lifecycle;
 mod workloads;
 pub(crate) mod validity;
@@ -80,6 +81,7 @@ pub fn init(canvas: web_sys::OffscreenCanvas) {
 pub fn command(args: &[Value]) -> String {
     STATE.with_borrow_mut(|p| {
         if let Some(mode) = args.first().and_then(Value::as_str) {
+            if mode == "stream" { return stream::control(args.get(1), args.get(2) == Some(&Value::Bool(true))); }
             if mode == "retained" { return retained::control(args.get(1).and_then(Value::as_str)); }
             if mode == "validity" {
                 return validity::control(args.get(1).and_then(Value::as_str));

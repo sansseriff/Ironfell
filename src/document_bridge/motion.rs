@@ -206,6 +206,8 @@ pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Re
         }
     }
     if published {
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        crate::vector::probe::stream::publish();
         store.set_changed();
     }
 }

@@ -325,3 +325,19 @@ the document remaining authoritative throughout and inspector subscriptions
 active. Compare at identical view extents. Prioritize avoiding all-layer
 resubmission during pan and separating presentation, resize and transaction
 costs before broadening the shader implementation.
+
+## 19 December · Cross-engine investigation
+
+[Eight specialist studies and the producer probe](research/README.md)
+led to [shared decisions](architecture/rendering-architecture.md) and an
+[ordered implementation plan](implementation/production-roadmap.md).
+The application built for both browser backends and passed native host
+type checking. The standalone 3D shader currently needs storage buffers.
+The source inventory checks 140 named paths with seven reference trees
+pinned. It leaves unread files explicit.
+
+The packed JS probe measured a 0.213 ms round trip for 100k active rows
+against 7.15 ms through JSON. It excludes the Store, GPU and app transport.
+Next attribute fixed costs in a matched editor and test a camera-only
+wake after the awake tail expires. In parallel test one typed producer
+batch to an instance stream with an aggregate graph output.

@@ -721,3 +721,16 @@ fn missing_repeat_records_use_their_actual_index() {
         assert!(reason.contains(&format!("item key '{key}'")), "{reason}");
     }
 }
+
+#[test]
+fn mixed_inventory_reads_a_binding_without_resolving_its_payload() {
+    let (store, a) = desk();
+    let request: FindQuery = serde_json::from_value(json!({
+        "type": "rect", "leaves": ["size.w", "size.h"], "authoredFields": ["size.h"]
+    })).unwrap();
+    let result = store.agent_find(&request).unwrap();
+    let row = &result.nodes[0].leaves;
+    assert_eq!(row["size.h"].authored, json!({"bind": format!("{}.let.value * 10", a["$k"])}));
+    assert_eq!(row["size.h"].resolved, json!(null));
+    assert_eq!(row["size.w"].resolved, json!(30.0));
+}

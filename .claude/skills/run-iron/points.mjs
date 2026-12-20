@@ -35,21 +35,24 @@ try {
     assert.ok(r.ok, r.error);
     return r.returned;
   };
-  await p.goto(
-    (process.env.BASE ?? "http://localhost:5379/Ironfell/") +
-      "?new=empty&showcase=0&gfx=" +
-      (process.env.GFX ?? "webgpu") +
-      (process.env.MAIN ? "&runtime=main" : ""),
-  );
-  await p.waitForFunction(
-    () =>
-      window.__iron?.code &&
-      window.__documentOpened &&
-      window.__iron.scope().current &&
-      !document.querySelector(".loading"),
-    null,
-    { timeout: 60000 },
-  );
+  const open = async (p) => {
+    await p.goto(
+      (process.env.BASE ?? "http://localhost:5379/Ironfell/") +
+        "?new=empty&showcase=0&gfx=" +
+        (process.env.GFX ?? "webgpu") +
+        (process.env.MAIN ? "&runtime=main" : ""),
+    );
+    await p.waitForFunction(
+      () =>
+        window.__iron?.code &&
+        window.__documentOpened &&
+        window.__iron.scope().current &&
+        !document.querySelector(".loading"),
+      null,
+      { timeout: 60000 },
+    );
+  };
+  await open(p);
   const model = `function run({t},ui) {
     const xy=new Float32Array(t === 0 ? 0 : 20000);
     for(let i=0;i<xy.length/2;i++) {
@@ -138,6 +141,79 @@ try {
   const restored = await sample();
   assert.deepEqual(restored, first);
   assert.deepEqual(await nodes(), ids);
+  // Compare the warmed editor with another engine that has only ever
+  // received the final authored state. Match the camera independently.
+  const camera = (page) =>
+    page.evaluate(() =>
+      window.__iron.rawDocumentCall("view_camera", ["viewer"]),
+    );
+  const panel = (page) => page.locator('[data-panel-id="viewer"]');
+  const gesture = async (page, zoom) => {
+    const box = await panel(page).boundingBox();
+    await page.mouse.move(box.x + 360, box.y + 300);
+    if (zoom) await page.keyboard.down("Control");
+    if (zoom) await page.mouse.wheel(0, -37);
+    else for (let i = 0; i < 16; i++) await page.mouse.wheel(2, 1);
+    if (zoom) {
+      await page.waitForTimeout(150);
+      await page.keyboard.up("Control");
+    }
+  };
+  const shot = async (page) => {
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(550);
+    // The upper right DOM badge marks a locally edited document. Exclude
+    // the rightmost toolbar strip from the document pixel comparison.
+    const box = await panel(page).boundingBox();
+    return page.screenshot({ clip: { ...box, width: box.width - 40 } });
+  };
+  const initial = await camera(p);
+  const poses = [];
+  for (const [step, zoom] of [
+    [2, false],
+    [3, true],
+  ]) {
+    const prior = await shot(p);
+    const edit = async () => {
+      if (!zoom) for (let i = 0; i < 12; i++) await set(i % 2 ? 1 : 2);
+      await set(step);
+    };
+    await Promise.all([gesture(p, zoom), edit()]);
+    const live = await shot(p);
+    const pose = await camera(p);
+    assert.ok(pose.ok);
+    if (zoom) assert.notEqual(pose.zoom, initial.zoom);
+    else assert.notEqual(pose.x, initial.x);
+    assert.ok(!live.equals(prior));
+    poses.push(pose);
+    const doc = await p.evaluate(() => window.__iron.save());
+    const fresh = await browser.newPage({ viewport: p.viewportSize() });
+    fresh.on("pageerror", (e) => errors.push(String(e)));
+    await open(fresh);
+    await fresh.evaluate((doc) => window.__iron.load(doc), doc);
+    await fresh.waitForTimeout(800);
+    const clean = await camera(fresh);
+    assert.deepEqual(clean, initial);
+    await gesture(fresh, false);
+    if (zoom) {
+      await fresh.waitForTimeout(300);
+      await gesture(fresh, true);
+    }
+    const reference = await shot(fresh);
+    assert.deepEqual(await camera(fresh), pose);
+    if (!reference.equals(live)) {
+      await Bun.write("/tmp/points-live.png", live);
+      await Bun.write("/tmp/points-fresh.png", reference);
+      throw Error("Mismatched panel at " + JSON.stringify(pose));
+    }
+    await fresh.close();
+    await p.bringToFront();
+  }
+  const overlaps = process.env.PROBE
+    ? (await probe("stream")).graph["content and camera"]
+    : undefined;
+  if (process.env.PROBE) assert.ok(overlaps > 0, "No same-frame layer updates");
+  console.log({ poses, overlaps });
   assert.deepEqual(errors, []);
   console.log({ first, next, changed, empty, restored, nodes: ids.length });
 } finally {

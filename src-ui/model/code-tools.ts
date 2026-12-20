@@ -1431,7 +1431,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     const out = new Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>();
     const [data, theme] = await Promise.all([
       inventory({ types: ['composition', 'group', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity', 'token'],
-        leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal', 'repeat.each'] }),
+        // Identifying a model's group needs its binding. Resolving repeat.each
+        // would copy all live point coordinates across the bridge on every tx.
+        leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal', 'repeat.each'],
+        authoredFields: ['repeat.each'] }),
       // A host without a theme (a test double) has no tokens to offer `_ui`.
       (rpc({ op: 'tokens' }) as Promise<{ tokens?: { name: string }[] }>).catch(() => ({ tokens: [] })),
     ]);

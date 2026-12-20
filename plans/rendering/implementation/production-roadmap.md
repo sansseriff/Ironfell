@@ -33,8 +33,18 @@ typed 2D points and a named output to a second model. A single interior
 point edit wrote one GPU instance. This covers the transport portion of
 row 4. The piston lifecycle and a general 3D producer remain open.
 
-Next test overlapping content and camera edits against a fresh render.
-Profile full CPU publication cost before choosing a changed-range API.
+## Third milestone · publication cost and concurrent edits
+
+20 December 2026 · [Measurements and differential test](../../../benchmarks/render/coax3d/point-cost.md).
+Two camera checkpoints match independent fresh editors on WebGPU and
+WebGL2. Transaction inventory now reads the authored binding of a scene
+without requesting its geometry. Status and inspection project metadata
+directly. Point validation shares the bounds pass.
+
+Next isolate continuous, model-driven publication from SDK authoring.
+Measure sparse and dense CPU work with a persistent producer and multiple
+readers before exposing range edits. Preserve full-snapshot recovery for
+missed publications and resets. The 3D Coax stream remains experimental.
 
 ## Work order
 

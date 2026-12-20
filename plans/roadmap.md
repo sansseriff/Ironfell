@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Point publication and camera differential](../benchmarks/render/coax3d/point-cost.md) | 2026-12-20 · Removed scene coordinate reads from transaction metadata and status. Pan and fractional zoom with concurrent edits matched fresh renders on WebGPU and WebGL2. Next isolate continuous model updates from SDK authoring costs. |
 | [Sparse camera updates and typed points](../benchmarks/render/coax3d/two-views.md#second-milestone--sparse-camera-updates-and-authored-point-batches) | 2026-12-20 · Coax camera refresh visits eight layers per step with no page or raster reconciliation. Authored `ui.points` drives 10,000 instances and a linked scalar gauge. Next compare simultaneous camera and content edits with fresh pixels and measure CPU publication costs. |
 | [Two live camera consumers](../benchmarks/render/coax3d/two-views.md) | 2026-12-20 · Retained camera reads and checked atlas slots. Chrome WebGPU probe shared one 10k-instance JS upload across two panels per revision. No steady content preparations. A hidden panel skipped 120 draws and resumed current. Next verify mixed edits and typed model outputs. |
 | [Reactive rendering diagrams](rendering/architecture/explorer.html) | 2026-12-19 · Interactive design walkthrough verified at four browser widths. Live material-only camera wake remains open. |

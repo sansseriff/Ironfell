@@ -343,6 +343,7 @@ test('one inventory per index and transaction, with no per-definition reads', as
   expect(reads.every(q => q.all && !q.limit)).toBe(true);
   expect(reads[0].pageChildren).toBe(true);
   expect(reads[1].types).toContain('port_spec');
+  expect(reads[1].authoredFields).toEqual(['repeat.each']);
   expect(e.ops().filter(op => op === 'scene_views')).toHaveLength(1);
   expect(e.ops()).not.toContain('doc_tree');
 });

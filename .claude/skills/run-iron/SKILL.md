@@ -42,7 +42,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
-| `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~8 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. PROBE=1 checks WebGPU uploads on a coax-probe build. |
+| `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-cost.mjs` ([macOS setup](../../../benchmarks/render/coax3d/point-cost.md)) | ~6 s per launch. Expect eight JSON rows covering 0, 10,000 and 100,000 points and one delivered answer per edit. |
+| `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |
 | `bun .claude/skills/run-iron/two-views.mjs` (Coax probe, [setup](../../../benchmarks/render/coax3d/two-views.md)) | ~12 s per variant. Expect one JSON record, two live readers, no content preparations, one shared write per revision and no sleeping draws. |
 | ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |
 | ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |

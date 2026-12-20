@@ -412,6 +412,9 @@ pub struct FindQuery {
     /// An internal inventory reads all matches in one document version.
     pub all: bool,
     pub types: Vec<String>,
+    /// Requested facet.field names whose bindings suffice. Keep a mixed
+    /// inventory at one version without materializing large computed values.
+    pub authored_fields: Vec<String>,
     pub page_children: bool,
     /// Under this node (not itself); anywhere when absent.
     #[serde(rename = "in")]
@@ -501,7 +504,7 @@ fn source_units(store: &StoreCore, source: crate::expr::Leaf, read_leaf: Option<
     (unit, input_unit)
 }
 
-fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, leaves: &Leaves, authored_only: bool) -> Option<NodeDto> {
+fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, leaves: &Leaves, authored_only: bool, authored_fields: &[String]) -> Option<NodeDto> {
     let doc = store.tree();
     let node = doc.live(id)?;
     let kids = doc.children(id);
@@ -611,8 +614,9 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
                     continue;
                 }
                 let Ok(path) = LeafPath::new(kind, field) else { continue };
-                let resolved = if authored_only { serde_json::Value::Null } else { store.resolved(id, path).map_or(serde_json::Value::Null, |v| crate::query::to_plain(&v)) };
-                out.leaves.insert(format!("{}.{field}", kind.name()), LeafDto { authored: slot_json(slot), resolved });
+                let key = format!("{}.{field}", kind.name());
+                let resolved = if authored_only || authored_fields.contains(&key) { serde_json::Value::Null } else { store.resolved(id, path).map_or(serde_json::Value::Null, |v| crate::query::to_plain(&v)) };
+                out.leaves.insert(key, LeafDto { authored: slot_json(slot), resolved });
             }
         }
     }
@@ -723,7 +727,7 @@ impl StoreCore {
             let go_in = q.depth.is_none_or(|d| depth < d);
             total += 1;
             if nodes.len() < limit
-                && let Some(dto) = node_dto(self, id, go_in, q.include_derived, &q.leaves, q.authored_only)
+                && let Some(dto) = node_dto(self, id, go_in, q.include_derived, &q.leaves, q.authored_only, &[])
             {
                 nodes.push(dto);
             }
@@ -797,7 +801,7 @@ impl StoreCore {
             }
             total += 1;
             if limit.is_none_or(|n| nodes.len() < n)
-                && let Some(dto) = node_dto(self, id, false, q.include_derived, &q.leaves, q.authored_only)
+                && let Some(dto) = node_dto(self, id, false, q.include_derived, &q.leaves, q.authored_only, &q.authored_fields)
             {
                 nodes.push(dto);
             }

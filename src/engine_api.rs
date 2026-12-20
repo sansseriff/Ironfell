@@ -2072,10 +2072,13 @@ pub fn scene_views(app: &mut WorkerApp, include_items: bool, model_id: Option<St
         if include_items {
             for &id in doc.children(group).iter().filter(|id| id.is_item_scope()) {
                 if let Some(value) = store.0.resolved(id, path) {
-                    let v = to_plain(&value);
+                    // Scene inspection needs labels and affordances, never the geometry columns.
+                    let text = |key| value.field(key).and_then(iron_document::Value::as_str);
+                    let metadata = |key| value.field(key).map(to_plain);
+                    let drag = metadata("drag").is_some_and(|d| !d.is_null() && d != false);
                     let bounds = scene.and_then(|s| s.bounds(id)).map(|b| b.geometry).map_or(serde_json::Value::Null, |r| json!([r.x0, r.y0, r.x1, r.y1]));
-                    items.push(json!({"id": id, "key": v["key"].as_str().or_else(|| v["id"].as_str()).unwrap_or_default(), "kind": v["kind"].as_str().unwrap_or("item"), "name": v["name"],
-                        "meta": v["meta"], "bounds": bounds, "drag": !v["drag"].is_null() && v["drag"] != false}));
+                    items.push(json!({"id": id, "key": text("key").or_else(|| text("id")).unwrap_or_default(), "kind": text("kind").unwrap_or("item"), "name": metadata("name"),
+                        "meta": metadata("meta"), "bounds": bounds, "drag": drag}));
                 }
             }
         }
@@ -2936,20 +2939,27 @@ pub fn settled(app: &mut WorkerApp, nodes: Vec<String>) -> String {
     if !ids.is_empty() {
         store.0.pull_nodes(&ids);
     }
-    let leaf = |id, path: &str| path.parse::<iron_document::LeafPath>().ok().and_then(|p| store.0.resolved(id, p)).map_or(serde_json::Value::Null, |v| iron_document::query::to_plain(&v));
+    use iron_document::Value;
+    let leaf = |id, path: &str| path.parse::<iron_document::LeafPath>().ok().and_then(|p| store.0.resolved(id, p));
     let mut done = true;
     let models: Vec<serde_json::Value> = ids.iter().map(|id| {
         let n = id.to_string();
-        let status = leaf(*id, "query.status");
+        let status = leaf(*id, "query.status").as_ref().map(iron_document::query::to_plain).unwrap_or_default();
         let value = leaf(*id, "query.value");
-        let error = leaf(*id, "query.error");
+        let error = leaf(*id, "query.error").as_ref().map(iron_document::query::to_plain).unwrap_or_default();
         let st = status.as_str().unwrap_or("");
         let busy = store.0.query_busy(*id) || st == "pending" || st == "idle" || st.is_empty();
         done &= !busy;
-        let data_keys: Vec<String> = value.get("data").and_then(|d| d.as_object()).map(|d| d.keys().cloned().collect()).unwrap_or_default();
-        let mut m = serde_json::json!({"id": n, "status": status, "busy": busy, "published": store.0.query_published(*id), "sceneItems": value.get("scene").and_then(|s| s.as_array()).map_or(0, |s| s.len()), "dataKeys": data_keys});
+        // A status subscription must stay independent of the number of samples.
+        let field = |key| value.as_ref().and_then(|v| v.field(key));
+        let data_keys = match field("data") {
+            Some(Value::Record { shape, .. }) => shape.keys(),
+            _ => &[],
+        };
+        let items = field("scene").and_then(Value::len).unwrap_or(0);
+        let mut m = serde_json::json!({"id": n, "status": status, "busy": busy, "published": store.0.query_published(*id), "sceneItems": items, "dataKeys": data_keys});
         if error.as_str().is_some_and(|e| !e.is_empty()) { m["error"] = error; }
-        if let Some(w) = value.get("warnings").filter(|w| w.as_array().is_some_and(|a| !a.is_empty())) { m["warnings"] = w.clone(); }
+        if let Some(w) = field("warnings").map(iron_document::query::to_plain).filter(|w| w.as_array().is_some_and(|a| !a.is_empty())) { m["warnings"] = w; }
         m
     }).collect();
     serde_json::json!({"done": done, "seq": store.0.query_seq(), "models": models}).to_string()

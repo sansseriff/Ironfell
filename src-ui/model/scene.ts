@@ -262,7 +262,7 @@ function cssColour(c: string): string | null {
 }
 
 /** An item's bounds: its outline's points (control points for curves), or a text's measured box. */
-function bounds(rec: SceneRecord): [number, number, number, number] {
+function bounds(rec: SceneRecord, where: string): [number, number, number, number] {
   const wh = (rec as any)._wh as [number, number] | undefined;
   if (rec.kind === 'text') { delete (rec as any)._wh; return [r(rec.tx), r(rec.ty), r(rec.tx + wh![0]), r(rec.ty + wh![1])]; }
   if (rec.kind === 'mesh3d') return [rec.x, rec.y, rec.x, rec.y];
@@ -272,7 +272,10 @@ function bounds(rec: SceneRecord): [number, number, number, number] {
   const nums = typeof rec.d === 'string' ? (rec.d.match(/-?\d*\.?\d+(?:e-?\d+)?/gi) ?? []).map(Number) : rec.d;
   let [l, t, rr, b] = [Infinity, Infinity, -Infinity, -Infinity];
   for (let i = 0; i + 1 < nums.length; i += 2) {
-    if (!Number.isFinite(nums[i]) || !Number.isFinite(nums[i + 1])) continue;   // a gap in xy
+    if (!Number.isFinite(nums[i]) || !Number.isFinite(nums[i + 1])) {
+      if (rec.kind === 'points') throw new Error(`${where}: finite coordinates required`);
+      continue;   // a gap in path xy
+    }
     l = Math.min(l, nums[i]); rr = Math.max(rr, nums[i]); t = Math.min(t, nums[i + 1]); b = Math.max(b, nums[i + 1]);
   }
   if (!Number.isFinite(l)) return [rec.x, rec.y, rec.x, rec.y];
@@ -454,8 +457,8 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           const { xy, diameter = 3 } = it;
           if (!(xy instanceof Float32Array) || xy.length % 2 || (pointFloats += xy.length) > 200_000)
             throw new Error(`${where}: expected Float32Array XY pairs, at most 100000 points per scene`);
-          if (!Number.isFinite(diameter) || diameter <= 0 || !xy.every(Number.isFinite))
-            throw new Error(`${where}: finite coordinates and a positive finite diameter required`);
+          if (!Number.isFinite(diameter) || diameter <= 0)
+            throw new Error(`${where}: a positive finite diameter is required`);
           rec.x = n(it.x); rec.y = n(it.y);
           rec.d = xy;
           batches.push(rec);
@@ -524,7 +527,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           throw new Error(`${where}: unknown kind (circle, ellipse, rect, line, polyline, points, path, text, group, mesh3d)`);
       }
       rec.x = r(rec.x + ox); rec.y = r(rec.y + oy); rec.tx = r(rec.tx + ox); rec.ty = r(rec.ty + oy);
-      rec.bb = bounds(rec);
+      rec.bb = bounds(rec, where);
       rec.fill = fade(rec.fill, op); rec.stroke = fade(rec.stroke, op); rec.tcolor = fade(rec.tcolor, op);
       if (it.meta !== undefined) rec.meta = it.meta;
       if (it.name) (rec as any).name = it.name;

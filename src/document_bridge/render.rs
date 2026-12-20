@@ -609,6 +609,10 @@ pub fn render_document_layer(
                 entry.entity = e;
             }
             let mut update = list.set(rec);
+            #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+            if update && vl.affine != affine && views.is_changed() {
+                crate::vector::probe::count("content and camera", 1);
+            }
             if !update && !pixel_wakes.is_empty() && layer.run == 0 && pixel_wakes.remove(&(layer.panel.clone(), layer.first)) {
                 list.set_changed();
                 update = true;

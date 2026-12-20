@@ -99,6 +99,11 @@ try {
     if (![...modules].some(url => url.includes("/"+gfx+"/ironfell_bg.wasm")) ||
         [...modules].some(url => !url.includes("/"+gfx+"/ironfell_bg.wasm")))
       throw Error("Requested backend mismatch: "+[...modules]);
+    if (probe && process.env.LIFECYCLE) {
+      const {measure}=await import("./lifecycle.mjs");
+      await measure({page,control,cpu,duration,runs,mode});
+      continue;
+    }
     if (probe && process.env.REACTIVE) {
       const {matrix}=await import("./reactive-render.mjs");
       await matrix({page,control,cpu,duration,runs,mode,pins});

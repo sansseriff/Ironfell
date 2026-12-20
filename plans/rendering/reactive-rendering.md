@@ -264,3 +264,16 @@ probe and mesh scale example both build. The native gradient test verifies
 shared ramp widths, group overlap, transparent margins, translated replay
 and removal. No engine switch. The next unmet product check remains lower
 total browser CPU in the complete editor at matched quality and cadence.
+
+## 19 December · Live lifecycle investigation
+
+[Results and reproduction](../../benchmarks/render/coax3d/lifecycle.md).
+Four Chrome launches, 112 timing windows, separate executor profiles and
+two sets of three identical pinned image pairs. Of the mean 1.970 ms gap
+in worker savings, 1.344 ms comes from cheaper live extraction and render,
+0.572 ms from slower main schedules on direct. A fixed arithmetic control
+varied by host. Physical core placement remains unknown. Four graph-driven
+pulse updates bypassed all eleven mesh representations after bootstrap.
+The bypass failed to save CPU consistently. Keep Bevy. Next check a real
+texture-only change with all panels and PBR, preserving display lists and
+invalidating only the dependent composite. The 50% CPU goal remains open.

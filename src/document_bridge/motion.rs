@@ -212,6 +212,8 @@ pub fn ask_queries(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Re
 
 pub fn advance(mut store: ResMut<DocumentStore>, time: Res<Time>, events: Res<crate::host_events::HostEvents>, mut sources: ResMut<LiveSources>, mut marked: Local<BTreeSet<NodeId>>) {
     #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    if crate::vector::probe::lifecycle::is("frozen") || crate::vector::probe::lifecycle::is("paused") { return; }
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
     let _timer = crate::vector::probe::Timer::new("graph advance");
     // A loaded document is a new store: turn its motion on too.
     if !store.0.motion_enabled() {

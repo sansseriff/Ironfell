@@ -318,6 +318,11 @@ pub fn render_document_layer(
     } else {
         return;
     };
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    {
+        crate::vector::probe::count(reason, 1);
+        if crate::vector::probe::lifecycle::is("frozen") { return; }
+    }
     let planes_only = reason == "selection";
     let _timing = crate::perf::span(crate::perf::Phase::DisplayList);
     let changed = changes.take();

@@ -56,6 +56,14 @@ patch(src/"lib.rs", "pub fn frame(&mut self) {", '''pub fn frame(&mut self) {
         let _root = bevy::ecs::flame::span("Iron frame");''')
 for body, name in [("sub.extract(subs.main.world_mut());","Extract sub-app"),("sub.update();","Update render world")]:
     patch(src/"lib.rs", body, '{let _step=bevy::ecs::flame::span("'+name+'"); '+body+' }')
+if "--lifecycle" in sys.argv:
+    probe = app/"benchmarks/render/coax3d/probe.rs"
+    patch(probe, "let start = bevy::platform::time::Instant::now();\n        let g = p.gpu.as_mut().unwrap();", 'let _root = bevy::ecs::flame::span("Iron frame");\n        let start = bevy::platform::time::Instant::now();\n        let g = p.gpu.as_mut().unwrap();')
+    for body, name in [("sub.extract(subs.main.world_mut());","Extract sub-app"),("sub.update();","Update render world")]:
+        patch(probe, body, '{let _step=bevy::ecs::flame::span("'+name+'"); '+body+' }')
+    for body,name in [("if cut == Cut::Idle {","Forward"),("let mut cams = world","Capture"),("self.q.submit([enc.finish()]);","Submit")]:
+        patch(probe,body,'let _step=bevy::ecs::flame::span("'+name+'"); '+body)
+    sys.exit()
 bridge = src/"document_bridge/mod.rs"
 patch(bridge, 'let timeline_result = if reuse {', '''let _lane=bevy::ecs::flame::span("Timeline sync");
     let timeline_result = if reuse || bevy::ecs::flame::omit("Timeline sync") {''')

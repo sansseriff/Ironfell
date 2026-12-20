@@ -712,6 +712,12 @@ pub(super) fn reconcile(
 
     // Pass 1: draw data for every touched node, and an entity where one is due.
     for &id in affected {
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        if crate::vector::probe::lifecycle::patch(id, || {
+            assert!(!rebuild.contains(&id));
+            let r = Reader { store, id };
+            (r.global_3d().to_matrix(), r.color("fill.color").unwrap())
+        }) { continue; }
         match (doc.live(id), map.entity(id)) {
             (Some(_), None) => {
                 if !drawable(doc, id) {
@@ -757,6 +763,11 @@ pub(super) fn reconcile(
             if affected.contains(&d) {
                 continue;
             }
+            #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+            if crate::vector::probe::lifecycle::patch(d, || {
+                let r = Reader { store, id: d };
+                (r.global_3d().to_matrix(), r.color("fill.color").unwrap())
+            }) { continue; }
             let Some(e) = map.entity(d) else { continue };
             if let Ok(mut ec) = commands.get_entity(e) {
                 ec.insert(Reader { store, id: d }.pose_3d());

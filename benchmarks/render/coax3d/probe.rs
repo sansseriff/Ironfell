@@ -1,6 +1,7 @@
 // Probe-only adapter. Live capture reads the resolved scene just before extraction.
 // Replay owns plain wgpu handles and immutable CPU data. No document writes.
 mod forward;
+pub(crate) mod lifecycle;
 mod workloads;
 pub(crate) mod validity;
 pub(crate) mod retained;
@@ -82,6 +83,11 @@ pub fn command(args: &[Value]) -> String {
             if mode == "retained" { return retained::control(args.get(1).and_then(Value::as_str)); }
             if mode == "validity" {
                 return validity::control(args.get(1).and_then(Value::as_str));
+            }
+            if mode == "experiment" {
+                assert!(matches!(p.mode.as_str(), "live" | "direct" | "bare" | "hosted"));
+                lifecycle::set(args[1].as_str().unwrap());
+                return "true".into();
             }
             if mode == "timeline" {
                 TIMELINE.set(args[1].as_bool().unwrap());
@@ -239,7 +245,8 @@ fn capture(
         .filter(|(_, _, _, _, l, v)| v.get() && l.intersects(&layers))
         .collect();
     items.sort_by_key(|x| x.0);
-    for (_, mesh, material, t, _, _) in items {
+    let mut ids = Vec::new();
+    for (entity, mesh, material, t, _, _) in items {
         let geo = cache
             .entry(mesh.id())
             .or_insert_with(|| Rc::new(geometry(meshes.get(mesh.id()).unwrap())))
@@ -255,6 +262,7 @@ fn capture(
         object[16..32].copy_from_slice(&model.inverse().transpose().to_cols_array());
         object[32..36].copy_from_slice(&m.base_color.to_linear().to_f32_array());
         object[36..].copy_from_slice(&[m.perceptual_roughness, m.metallic, f32::from(m.unlit), m.reflectance]);
+        ids.push((object[35] < 1., entity));
         frame.draws.push(Draw {
             geometry: geo,
             object,
@@ -262,6 +270,10 @@ fn capture(
         });
     }
     cache.retain(|id, _| meshes.contains(*id));
+    if lifecycle::is("bridge") {
+        ids.sort_by_key(|x| x.0);
+        lifecycle::detach(world, ids);
+    }
     frame.draws.sort_by_key(|d| d.object[35] < 1.);
     assert!(!frame.draws.is_empty());
     (frame, image, size)
@@ -528,7 +540,24 @@ pub fn live(subs: &mut SubApps) -> bool {
             p.draws += 1;
             return true;
         }
+        if lifecycle::is("bridge") && lifecycle::draw(p) {
+            return true;
+        }
+        if lifecycle::is("frozen") || lifecycle::is("recorded") || lifecycle::is("paused") || lifecycle::is("no_gpu") {
+            let w = subs.main.world_mut();
+            w.query_filtered::<&mut Camera, With<EmbedCam>>().single_mut(w).unwrap().is_active = false;
+            let g = p.gpu.as_mut().unwrap();
+            let _timer = Timer::new("coax forward");
+            if !lifecycle::is("no_gpu") {
+                p.bytes += g.submit(&p.frames[p.cursor], Cut::Full);
+            }
+            p.cursor = (p.cursor + 1) % p.frames.len();
+            p.draws += 1;
+            return g.window.is_some();
+        }
+        let timer = Timer::new("coax capture");
         let (frame, image, size) = capture(subs.main.world_mut(), &mut p.cache);
+        drop(timer);
         let g = p
             .gpu
             .get_or_insert_with(|| Gpu::new(subs, &image, size, if p.mode == "msaa" { 4 } else { 1 }));
@@ -537,13 +566,16 @@ pub fn live(subs: &mut SubApps) -> bool {
         p.bytes += g.submit(&frame, if p.cut == Cut::LiveFused { Cut::Fused } else { Cut::Full });
         crate::perf::schedule_named("coax forward", start);
         p.draws += 1;
-        if p.frames.len() < 60 {
+        if lifecycle::is("bridge") {
+            lifecycle::seed(frame);
+        } else if p.frames.len() < 60 {
             p.frames.push(frame);
         }
         g.window.is_some()
     })
 }
 pub fn replay(app: &mut crate::WorkerApp) -> bool {
+    lifecycle::calibrate();
     if retained::frozen(app) { return true; }
     STATE.with_borrow_mut(|p| {
         if p.mode == "bare" && matches!(p.cut, Cut::Graph | Cut::Dynamic | Cut::LiveFused) {
@@ -563,6 +595,7 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
         }
         let start = bevy::platform::time::Instant::now();
         let g = p.gpu.as_mut().unwrap();
+        let timer = Timer::new("coax forward");
         p.bytes += if p.cut == Cut::Javascript {
             p.js.as_ref()
                 .unwrap()
@@ -573,11 +606,12 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
         } else {
             g.submit(&p.synthetic.as_ref().unwrap_or(&p.frames)[p.cursor], p.cut)
         };
+        drop(timer);
         if !p.pinned {
             p.cursor = (p.cursor + 1) % p.frames.len();
         }
         p.draws += 1;
-        if g.window.is_none() {
+        if g.window.is_none() && !lifecycle::alternate(start) {
             let subs = app.sub_apps_mut();
             let sub = subs.sub_apps.values_mut().next().unwrap();
             sub.world()
@@ -589,8 +623,12 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
                 .get_mut(&Some(g.view))
                 .unwrap()
                 .rendered = false;
+            let timer = Timer::new("render: extract");
             sub.extract(subs.main.world_mut());
+            drop(timer);
+            let timer = Timer::new("render: update");
             sub.update();
+            drop(timer);
             subs.main.world_mut().clear_trackers();
         }
         crate::perf::schedule_named("coax replay", start);

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Reactive rendering diagrams](rendering/architecture/explorer.html) | 2026-12-19 · Interactive design walkthrough verified at four browser widths. Live material-only camera wake remains open. |
 | [Renderer source investigation](rendering/research/README.md) | 2026-12-19 · Eight specialist studies, two independent reviews, source ledger and worker transport probe. WebGL2 and WebGPU app builds and native check passed. Next measure gated host work and a typed simulation stream. |
 | [Trial D · interactive retained Coax](../benchmarks/render/coax3d/standalone/README.md) | 2026-12-19 · Removed captured surround and projection seed. Three forward reference crops within one channel step. Guarded draft editing, navigation and return to Iron verified. Three editor pairs saved 36.8% aggregate CPU. Next integrate one live panel and measure with inspector subscriptions active. |
 | [Trial D · Bevy-free coax viewer](../benchmarks/render/coax3d/standalone/README.md) | 2026-12-19 · Measured retired instructions and CPU on the editor page after terminating its engine worker, then in a fresh browser. Three exact pinned images, 52 windows and a shifted control. Restore editor services incrementally before claiming full-editor savings. |

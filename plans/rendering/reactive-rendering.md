@@ -2,6 +2,14 @@
 
 18 December 2026 · Implementation and decision record
 
+## 19 December · Interactive architecture walkthrough
+
+[Three interactive diagrams](architecture/explorer.html) model the proposed frame,
+independent views and producer outputs. Chrome checks at 320, 375, 728 and 1100 px
+covered six frame paths, equal-value rebinding, waking a stale view and pausing
+a producer. These are documentation checks. Next verify in the live editor that
+a material-only edit wakes a sleeping camera without a pose write or mesh rebuild.
+
 ## Contract and acceptance
 
 The document owns identity, demand and settled values. Rendering consumes those values.

@@ -4,6 +4,8 @@
 reviews. The benchmark viewer remains experimental. The [roadmap](../implementation/production-roadmap.md)
 defines the proof required to change production.
 
+[Explore the architecture interactively](explorer.html) · Open the HTML in a browser to trace a frame, switch a dependency or change simulation demand.
+
 ## Keep one authority and two ways to represent things
 
 Iron owns identity, dependencies, authored values, undo, preview, time,

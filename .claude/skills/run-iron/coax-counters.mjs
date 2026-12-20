@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 
 // Take both endpoints in the same process order. No joins across a process restart.
 export async function counters(cpu) {
@@ -64,10 +63,12 @@ export async function compare({ page, control, cpu, duration, runs, mode, fixtur
         old.replaceWith(old.cloneNode(false));
       });
       await closed;
-      const seed = JSON.parse(readFileSync(process.env.CHECK + "seed.json"));
-      await start(page, seed, fixture);
+      const viewport = [340, 36, 960, 714];
+      await start(page, viewport, fixture);
     }
-    await page.waitForTimeout(swap ? 8000 : path === "stock" ? 4500 : ["hold2", "hold3"].includes(path) ? 0 : 600);
+    await page.waitForTimeout(
+      swap ? 8000 : path === "stock" ? 4500 : ["hold2", "hold3"].includes(path) ? 0 : 600,
+    );
     const get = () => page.evaluate(() => window.call({ mode: 4 }));
     if (swap) {
       if (page.workers().some((w) => w.url().includes("/src-ui/worker.ts"))) throw Error("Engine restarted");
@@ -125,9 +126,9 @@ export async function compare({ page, control, cpu, duration, runs, mode, fixtur
   }
 }
 
-export async function start(page, seed, doc) {
+export async function start(page, viewport, doc) {
   await page.evaluate(
-    async ({ seed, doc }) => {
+    async ({ viewport, doc }) => {
       const worker = new Worker("benchmarks/render/coax3d/standalone/worker.js", { type: "module" });
       window.call = (data, transfer = []) =>
         new Promise((resolve, reject) => {
@@ -142,8 +143,8 @@ export async function start(page, seed, doc) {
       const canvas = (
         document.querySelector("#bevy-canvas") ?? document.querySelector("canvas")
       ).transferControlToOffscreen();
-      await window.call({ seed, doc, canvas }, [canvas]);
+      await window.call({ viewport, doc, canvas }, [canvas]);
     },
-    { seed, doc },
+    { viewport, doc },
   );
 }

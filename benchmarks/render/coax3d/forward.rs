@@ -104,19 +104,6 @@ impl Forward {
                 },
             ],
         });
-        let attachment = |format| {
-            d.create_texture(&TextureDescriptor {
-                label: None,
-                size: target.size(),
-                mip_level_count: 1,
-                sample_count: samples,
-                dimension: TextureDimension::D2,
-                format,
-                usage: TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            })
-            .create_view(&Default::default())
-        };
         let pipes = (0..8)
             .map(|i| {
                 d.create_render_pipeline(&RenderPipelineDescriptor {
@@ -172,8 +159,8 @@ impl Forward {
             bind,
             camera,
             objects,
-            depth: attachment(TextureFormat::Depth32Float),
-            msaa: (samples > 1).then(|| attachment(target.format())),
+            depth: attachment(d, target, samples, TextureFormat::Depth32Float),
+            msaa: (samples > 1).then(|| attachment(d, target, samples, target.format())),
             slots: vec![],
             last: vec![],
             packed: entry == "vs_tiles",
@@ -188,6 +175,14 @@ impl Forward {
             hits: 0,
             builds: 0,
         }
+    }
+    // Only size-dependent attachments change. Preserve pipeline and mesh residency.
+    pub fn resize(&mut self, d: &Device, target: &Texture) {
+        let samples = self.depth.texture().sample_count();
+        self.depth = attachment(d, target, samples, TextureFormat::Depth32Float);
+        self.msaa = (samples > 1).then(|| attachment(d, target, samples, target.format()));
+        self.background = None;
+        self.opaque_key = None;
     }
     pub fn record(
         &mut self,
@@ -208,11 +203,7 @@ impl Forward {
             bytes += self.field.write(q, &mut self.field_data);
         }
         let opaque = if self.cache_opaque {
-            frame
-                .draws
-                .iter()
-                .take_while(|draw| draw.object[35] >= 1.)
-                .count()
+            frame.draws.iter().take_while(|draw| draw.object[35] >= 1.).count()
         } else {
             0
         };
@@ -221,24 +212,19 @@ impl Forward {
             && self.msaa.is_none()
             && target.texture().usage().contains(TextureUsages::COPY_DST)
             && opaque > 0
-            && frame.draws[opaque..]
-                .iter()
-                .all(|draw| draw.object[35] < 1.);
+            && frame.draws[opaque..].iter().all(|draw| draw.object[35] < 1.);
         let reuse = eligible
             && bytes == 0
-            && self
-                .opaque_key
-                .as_ref()
-                .is_some_and(|(viewport, clear, sides)| {
-                    size == *viewport
-                        && *clear == frame.clear
-                        && sides.len() == opaque
-                        && frame.draws[..opaque].iter().enumerate().all(|(i, draw)| {
-                            draw.double_sided == sides[i]
-                                && self.last[i] == draw.object
-                                && Rc::ptr_eq(&self.slots[i].data, &draw.geometry)
-                        })
-                });
+            && self.opaque_key.as_ref().is_some_and(|(viewport, clear, sides)| {
+                size == *viewport
+                    && *clear == frame.clear
+                    && sides.len() == opaque
+                    && frame.draws[..opaque].iter().enumerate().all(|(i, draw)| {
+                        draw.double_sided == sides[i]
+                            && self.last[i] == draw.object
+                            && Rc::ptr_eq(&self.slots[i].data, &draw.geometry)
+                    })
+            });
         assert!(frame.draws.len() <= 1024);
         // Combine adjacent dirty records without uploading unchanged gaps.
         self.writes = 0;
@@ -257,10 +243,7 @@ impl Forward {
                     self.last[i] = object
                 }
                 i += 1;
-                if !self.coalesce
-                    || i == frame.draws.len()
-                    || self.last.get(i) == Some(&frame.draws[i].object)
-                {
+                if !self.coalesce || i == frame.draws.len() || self.last.get(i) == Some(&frame.draws[i].object) {
                     break;
                 }
             }
@@ -337,10 +320,7 @@ impl Forward {
                 self.opaque_key = Some((
                     size,
                     frame.clear,
-                    frame.draws[..opaque]
-                        .iter()
-                        .map(|x| x.double_sided)
-                        .collect(),
+                    frame.draws[..opaque].iter().map(|x| x.double_sided).collect(),
                 ));
             } else {
                 self.hits += 1;
@@ -353,15 +333,7 @@ impl Forward {
                 target.texture().size(),
             );
             if opaque < frame.draws.len() {
-                self.pass(
-                    enc,
-                    target,
-                    size,
-                    frame,
-                    opaque..frame.draws.len(),
-                    true,
-                    true,
-                );
+                self.pass(enc, target, size, frame, opaque..frame.draws.len(), true, true);
             }
         } else {
             self.background = None;
@@ -398,16 +370,8 @@ impl Forward {
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                 view: &self.depth,
                 depth_ops: Some(Operations {
-                    load: if restore {
-                        LoadOp::Load
-                    } else {
-                        LoadOp::Clear(0.)
-                    },
-                    store: if preserve {
-                        StoreOp::Store
-                    } else {
-                        StoreOp::Discard
-                    },
+                    load: if restore { LoadOp::Load } else { LoadOp::Clear(0.) },
+                    store: if preserve { StoreOp::Store } else { StoreOp::Discard },
                 }),
                 stencil_ops: None,
             }),
@@ -440,4 +404,18 @@ impl Forward {
             i = end;
         }
     }
+}
+
+fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat) -> TextureView {
+    d.create_texture(&TextureDescriptor {
+        label: None,
+        size: target.size(),
+        mip_level_count: 1,
+        sample_count: samples,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+    .create_view(&Default::default())
 }

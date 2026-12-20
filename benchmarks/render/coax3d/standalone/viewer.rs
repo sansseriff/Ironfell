@@ -1,28 +1,24 @@
 #![cfg(target_arch = "wasm32")]
+type ImageRef = u64;
+use glam::UVec2;
+#[allow(dead_code)]
+#[path = "../../../../src/vector/recording.rs"]
+mod display_list;
 #[path = "../forward.rs"]
 mod forward;
+#[allow(dead_code, unexpected_cfgs)]
+#[path = "../../../../src/vector/mesh.rs"]
+mod mesh;
+mod projection;
 #[path = "../../../../src/retained_buffer.rs"]
 mod retained_buffer;
 use forward::{Draw, Forward, Frame, Geometry};
 use iron_document::{Interest, NodeId, Store, query};
-use serde::Deserialize;
+mod live;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
 
-#[derive(Deserialize)]
-struct Seed {
-    camera: [f32; 28],
-    clear: [f64; 4],
-    ids: Vec<NodeId>,
-    size: [u32; 2],
-    rect: [i32; 4],
-    pos: [u32; 2],
-    extent: [u32; 2],
-    output: [u32; 2],
-    target: [u32; 2],
-    convert: String,
-}
 // Resolve indexed meshes directly after the JS queries settle. Coax has
 // immutable topology, material class and finish while time advances.
 fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
@@ -32,24 +28,24 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
         return Some(pulse());
     }
     let value = get("mesh.geometry")?;
-    let field = |name: &str| {
-        value
-            .field(name)
-            .and_then(|v| v.as_series().map(|(s, _)| s.clone()))
-    };
+    let field = |name: &str| value.field(name).and_then(|v| v.as_series().map(|(s, _)| s.clone()));
     let positions = field("positions")?;
     let points: Vec<_> = positions
         .chunks_exact(3)
         .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32))
         .collect();
-    let indices: Vec<u32> = field("indices")?
-        .iter()
-        .map(|&i| {
-            assert!(i >= 0. && i.fract() == 0. && i < points.len() as f64);
-            i as u32
-        })
-        .collect();
-    assert_eq!(indices.len() % 3, 0);
+    let raw = field("indices")?;
+    if positions.len() % 3 != 0
+        || raw.is_empty()
+        || raw.len() % 3 != 0
+        || raw
+            .iter()
+            .any(|&i| !i.is_finite() || i < 0. || i.fract() != 0. || i >= points.len() as f64)
+    {
+        return None;
+    }
+    let indices: Vec<u32> = raw.iter().map(|&i| i as u32).collect();
+
     let normals = if let Some(values) = field("normals") {
         values
             .chunks_exact(3)
@@ -64,12 +60,12 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
                 normals[i] += cross;
             }
         }
-        normals
-            .into_iter()
-            .map(Vec3::normalize_or_zero)
-            .collect::<Vec<_>>()
+        normals.into_iter().map(Vec3::normalize_or_zero).collect::<Vec<_>>()
     };
-    let colors = field("colors");
+    if normals.len() != points.len() {
+        return None;
+    }
+    let colors = field("colors").filter(|c| c.len() == points.len() * 4);
     let vertices = points
         .iter()
         .enumerate()
@@ -94,16 +90,8 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
     };
     let mut object = [0.; 40];
     object[36..].copy_from_slice(&[
-        if unlit {
-            0.5
-        } else {
-            finish("mesh.roughness", 0.7)
-        },
-        if unlit {
-            0.
-        } else {
-            finish("mesh.metallic", 0.)
-        },
+        if unlit { 0.5 } else { finish("mesh.roughness", 0.7) },
+        if unlit { 0. } else { finish("mesh.metallic", 0.) },
         unlit as u8 as f32,
         0.5,
     ]);
@@ -140,6 +128,8 @@ fn send(due: Vec<query::Request>) {
 #[wasm_bindgen]
 pub struct Viewer {
     doc: Store,
+    live: live::Live,
+    config: SurfaceConfiguration,
     ids: Vec<NodeId>,
     frame: Frame,
     renderer: Forward,
@@ -156,7 +146,7 @@ pub struct Viewer {
     size: [u32; 2],
     pos: [u32; 2],
     extent: [u32; 2],
-    stats: [f64; 9],
+    stats: [f64; 11],
 }
 fn pipeline(d: &Device, src: String, entry: &str, format: TextureFormat) -> RenderPipeline {
     let shader = d.create_shader_module(ShaderModuleDescriptor {
@@ -190,36 +180,39 @@ impl Viewer {
     pub async fn init(
         canvas: web_sys::OffscreenCanvas,
         document: &str,
-        seed: &str,
-        pixels: &[u8],
+        font: &[u8],
+        x: u32,
+        y: u32,
         w: u32,
         h: u32,
     ) -> Viewer {
         console_error_panic_hook::set_once();
-        let s: Seed = serde_json::from_str(seed).unwrap();
+        iron_text::engine().register(font.to_vec());
         let mut doc = Store::load(document).unwrap();
         doc.set_observe_all(false);
-        let ids = s.ids;
-        assert_eq!(ids.len(), 11);
+        let page = *doc
+            .tree()
+            .roots()
+            .iter()
+            .find(|&&id| {
+                iron_document::composition::dims(doc.tree(), id) == Some(iron_document::composition::Dims::Two)
+            })
+            .unwrap();
         doc.observe(Interest::Region {
-            composition: "#1".parse().unwrap(),
+            composition: page,
             rect: [-1e6, -1e6, 2e6, 2e6],
             zoom: 1.,
         });
-        doc.observe(Interest::Nodes(ids.clone()));
         doc.set_motion(true);
-        let [r, g, b, a] = s.clear;
         let frame = Frame {
-            camera: s.camera,
-            clear: Color { r, g, b, a },
+            camera: [0.; 28],
+            clear: Color::WHITE,
             draws: vec![],
             scalars: vec![],
         };
         let instance = Instance::default();
         let dims = (canvas.width(), canvas.height());
-        let surface = instance
-            .create_surface(SurfaceTarget::OffscreenCanvas(canvas))
-            .unwrap();
+        let surface = instance.create_surface(SurfaceTarget::OffscreenCanvas(canvas)).unwrap();
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
                 compatible_surface: Some(&surface),
@@ -227,59 +220,29 @@ impl Viewer {
             })
             .await
             .unwrap();
-        let (d, q) = adapter
-            .request_device(&DeviceDescriptor::default())
-            .await
-            .unwrap();
-        let config = surface
-            .get_default_config(&adapter, dims.0, dims.1)
-            .unwrap();
+        let (d, q) = adapter.request_device(&DeviceDescriptor::default()).await.unwrap();
+        let mut config = surface.get_default_config(&adapter, dims.0, dims.1).unwrap();
+        config.alpha_mode = CompositeAlphaMode::PreMultiplied;
         surface.configure(&d, &config);
-        let texture = |[width, height]: [u32; 2], format| {
-            d.create_texture(&TextureDescriptor {
-                label: None,
-                size: Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                dimension: TextureDimension::D2,
-                format,
-                mip_level_count: 1,
-                sample_count: 1,
-                usage: TextureUsages::RENDER_ATTACHMENT
-                    | TextureUsages::TEXTURE_BINDING
-                    | TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-        };
-        let target = texture(s.target, TextureFormat::Rgba8UnormSrgb);
+        let texture = |size, format| texture(&d, size, format);
+        let target = texture([1, 1], TextureFormat::Rgba8UnormSrgb);
         let renderer = Forward::new(&d, &target, 1);
-        let output = texture(s.output, TextureFormat::Rgba8Unorm).create_view(&Default::default());
+        let output = texture([w, h], TextureFormat::Rgba8Unorm).create_view(&Default::default());
         let bg = texture([w, h], TextureFormat::Rgba8Unorm);
-        q.write_texture(
-            bg.as_image_copy(),
-            pixels,
-            TexelCopyBufferLayout {
-                bytes_per_row: Some(w * 4),
-                ..Default::default()
-            },
-            bg.size(),
-        );
         let rect = d.create_buffer_init(&util::BufferInitDescriptor {
             label: None,
-            contents: bytemuck::cast_slice(&s.rect),
-            usage: BufferUsages::UNIFORM,
+            contents: &[0; 16],
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
-        let convert = pipeline(&d, s.convert, "composite", TextureFormat::Rgba8Unorm);
+        let convert = pipeline(
+            &d,
+            include_str!("../../../../src/vector/convert.wgsl").to_owned(),
+            "scaled",
+            TextureFormat::Rgba8Unorm,
+        );
         let present = pipeline(
             &d,
-            format!(
-                "const offset=vec2i({},{});\n{}",
-                s.pos[0],
-                s.pos[1],
-                include_str!("../present.wgsl")
-            ),
+            format!("const offset=vec2i({},{});\n{}", x, y, include_str!("../present.wgsl")),
             "fs",
             config.format,
         );
@@ -293,7 +256,9 @@ impl Viewer {
         });
         Viewer {
             doc,
-            ids,
+            live: live::Live::new(page, &d),
+            ids: vec![],
+            config,
             frame,
             renderer,
             d,
@@ -306,11 +271,32 @@ impl Viewer {
             convert,
             present,
             group,
-            size: s.size,
-            pos: s.pos,
-            extent: s.extent,
-            stats: [0.; 9],
+            size: [1, 1],
+            pos: [x, y],
+            extent: [w, h],
+            stats: [0.; 11],
         }
+    }
+    pub fn resize(&mut self, w: u32, h: u32) {
+        if w == 0 || h == 0 || [w, h] == self.extent {
+            return;
+        }
+        self.extent = [w, h];
+        self.config.width = w + self.pos[0];
+        self.config.height = h + self.pos[1];
+        self.surface.configure(&self.d, &self.config);
+        let view = || texture(&self.d, [w, h], TextureFormat::Rgba8Unorm).create_view(&Default::default());
+        self.output = view();
+        self.surround = view();
+        self.group = self.d.create_bind_group(&BindGroupDescriptor {
+            layout: &self.present.get_bind_group_layout(0),
+            label: None,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&self.output),
+            }],
+        });
+        self.live.dirty = true;
     }
     pub fn take(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.stats).to_vec()
@@ -325,47 +311,69 @@ impl Viewer {
             let out = self.doc.advance(now);
             self.stats[1] += out.queries.len() as f64;
             send(out.queries);
-            let early = self.doc.take_changes().nodes();
+            let change = self.doc.take_changes();
+            let early = change.nodes();
             self.stats[2] += early.len() as f64;
             send(self.doc.ask_queries(now).0);
             if !self.doc.pending_queries().is_empty() {
-                let answers: Vec<(NodeId, u64, bool, Value)> =
-                    serde_json::from_str(&collect()).unwrap();
+                let answers: Vec<(NodeId, u64, bool, Value)> = serde_json::from_str(&collect()).unwrap();
                 for (id, seq, ok, mut value) in answers {
                     assert!(ok, "model failed {id}");
                     if let Some(map) = value.as_object_mut() {
                         map.remove("writes");
                         map.remove("action");
                     }
-                    if self
-                        .doc
-                        .resolve_query(id, seq, Ok(query::from_plain(&value)))
-                    {
+                    if self.doc.resolve_query(id, seq, Ok(query::from_plain(&value))) {
                         self.stats[3] += 1.;
                     }
                 }
                 send(self.doc.ask_queries(now).0);
             }
-            let late = self.doc.take_changes().nodes();
+            let next = self.doc.take_changes();
+            let late = next.nodes();
             self.stats[4] += late.len() as f64;
-            let fresh = self.frame.draws.is_empty();
-            if fresh {
-                let Some(draws) = self
-                    .ids
+            let structural = change.structural() || next.structural();
+            let tree = self.doc.tree();
+            let source = self.live.source;
+            self.live.invalidate(&self.doc, &change);
+            self.live.invalidate(&self.doc, &next);
+            if self.live.refresh {
+                self.live.project(&self.doc);
+                self.stats[9] += 1.;
+            }
+            let fresh = source != self.live.source
+                || structural
+                || change
+                    .values
                     .iter()
-                    .map(|&id| draw_from_doc(&self.doc, id))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    return;
-                };
-                assert_eq!(
-                    draws
-                        .iter()
-                        .map(|d| d.geometry.indices.len())
-                        .sum::<usize>(),
-                    66504
-                );
-                self.frame.draws = draws;
+                    .chain(&next.values)
+                    .chain(&change.slots)
+                    .chain(&next.slots)
+                    .any(|v| v.path.facet == iron_document::facet::FacetKind::Mesh);
+            if fresh {
+                self.ids.clear();
+                self.frame.draws.clear();
+                if let Some(root) = self.live.source {
+                    let mut meshes: Vec<_> = tree
+                        .descendants(root)
+                        .into_iter()
+                        .rev()
+                        .filter(|&id| {
+                            tree.live(id).is_some_and(|n| n.ty.name() == "mesh")
+                                && !tree.parent_of(id).is_some_and(|p| {
+                                    iron_document::expand::is_item_owner(tree, p) && id.item_of(p).is_none()
+                                })
+                        })
+                        .filter_map(|id| draw_from_doc(&self.doc, id).map(|draw| (id, draw)))
+                        .collect();
+                    meshes.sort_by_key(|&(id, _)| {
+                        self.doc
+                            .resolved(id, "fill.color".parse().unwrap())
+                            .and_then(|v| v.as_color())
+                            .is_some_and(|c| c[3] < 1.)
+                    });
+                    (self.ids, self.frame.draws) = meshes.into_iter().unzip();
+                }
             }
             for (&id, draw) in self.ids.iter().zip(&mut self.frame.draws) {
                 if !fresh && !early.contains(&id) && !late.contains(&id) {
@@ -375,7 +383,7 @@ impl Viewer {
                     .doc
                     .resolved(id, "fill.color".parse().unwrap())
                     .and_then(|v| v.as_color())
-                    .unwrap();
+                    .unwrap_or([1.; 4]);
                 let pose = self.doc.world_affine3(id).to_cols().map(|v| v as f32);
                 let model = glam::Mat4::from(glam::Affine3A::from_cols_array(&pose));
                 draw.object[..16].copy_from_slice(&model.to_cols_array());
@@ -397,14 +405,24 @@ impl Viewer {
             return;
         }
         let mut enc = self.d.create_command_encoder(&Default::default());
-        self.stats[7] += self.renderer.record(
-            &self.d,
-            &self.q,
-            &mut enc,
-            &self.target,
-            self.size,
-            &self.frame,
-        ) as f64;
+        if self.live.dirty {
+            let rect = self.live.paint(&self.d, &self.q, &mut enc, &self.surround);
+            self.stats[10] += 1.;
+            self.q.write_buffer(&self.rect, 0, bytemuck::cast_slice(&rect));
+            let dims = [rect[2] - rect[0], rect[3] - rect[1]];
+            let factor = 4096. / dims[0].max(dims[1]).max(4096) as f64;
+            let size = dims.map(|v| (v as f64 * factor).round().max(1.) as u32);
+            if self.size != size {
+                let target = texture(&self.d, size, TextureFormat::Rgba8UnormSrgb);
+                self.renderer.resize(&self.d, &target);
+                self.target = target.create_view(&Default::default());
+                self.size = size;
+            }
+        }
+        self.frame.camera = self.live.camera(&self.doc, self.size[0] as f32 / self.size[1] as f32);
+        self.stats[7] += self
+            .renderer
+            .record(&self.d, &self.q, &mut enc, &self.target, self.size, &self.frame) as f64;
         if mode == 3 {
             self.q.submit([enc.finish()]);
             return;
@@ -491,11 +509,7 @@ fn pulse() -> Draw {
             }
         } else if cap {
             for i in base + 1..base + 23 {
-                indices.extend(if y > 0. {
-                    [base, i + 1, i]
-                } else {
-                    [base, i, i + 1]
-                });
+                indices.extend(if y > 0. { [base, i + 1, i] } else { [base, i, i + 1] });
             }
         }
     }
@@ -510,4 +524,21 @@ fn pulse() -> Draw {
             lines: false,
         }),
     }
+}
+
+fn texture(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Texture {
+    d.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        dimension: TextureDimension::D2,
+        format,
+        mip_level_count: 1,
+        sample_count: 1,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
 }

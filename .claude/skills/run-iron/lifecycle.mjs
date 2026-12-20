@@ -5,21 +5,13 @@ export async function measure({page,control,cpu,duration,runs,mode}) {
   if (process.env.LIFECYCLE === "seed") {
     if(mode!=="direct")return;
     const dir=process.env.CHECK;
-    const seed=await control("seed");
     await page.addStyleTag({content:".ui-layer{visibility:hidden!important}"});
-    for(let i=0;i<50&&!seed.pixels;i++){
-      await page.waitForTimeout(100);
-      seed.pixels=await control("pixels");
-    }
-    if (!seed.pixels) throw Error("No surround readback");
-    await Bun.write(dir+"seed.json",JSON.stringify(seed));
-    console.error(seed.canvas,seed.output,seed.pos,seed.extent,seed.rect,seed.ids);
     await control("experiment","calibrate");
     for(const [i,t] of [0.15,0.73,0.31].entries()){
       await pin(page,t);
       await page.waitForTimeout(800);
       await Bun.write(dir+"doc"+i+".json",await page.evaluate(()=>window.__iron.save()));
-      await page.screenshot({path:dir+"ref"+i+".png",clip:{x:seed.pos[0],y:seed.pos[1],width:seed.extent[0],height:seed.extent[1]}});
+      await page.screenshot({path:dir+"ref"+i+".png",clip:{x:340,y:36,width:960,height:714}});
     }
     return;
   }

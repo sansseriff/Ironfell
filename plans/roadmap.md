@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Trial D · interactive retained Coax](../benchmarks/render/coax3d/standalone/README.md) | 2026-12-19 · Removed captured surround and projection seed. Three forward reference crops within one channel step. Guarded draft editing, navigation and return to Iron verified. Three editor pairs saved 36.8% aggregate CPU. Next integrate one live panel and measure with inspector subscriptions active. |
 | [Trial D · Bevy-free coax viewer](../benchmarks/render/coax3d/standalone/README.md) | 2026-12-19 · Measured retired instructions and CPU on the editor page after terminating its engine worker, then in a fresh browser. Three exact pinned images, 52 windows and a shifted control. Restore editor services incrementally before claiming full-editor savings. |
 | [Trial D · coax lifecycle](../benchmarks/render/coax3d/lifecycle.md) | 2026-12-19 · 112 windows, executor flame graphs and three pinned poses. Explained 1.916 ms of the 1.970 ms replay/live worker gap. Mesh bypass gave no reliable CPU win. Next verify texture-only invalidation in the full editor. |
 | [Trial D · reactive rendering](rendering/reactive-rendering.md) | 2026-12-18 · Shared GPU buffer updates for 2D placements, 3D cameras and scalar fields. Retained gradient sharing and bounded group opacity. Tested opaque color and depth reuse in 95 Chrome windows. Keep production Bevy. The 50% CPU goal remains open. |

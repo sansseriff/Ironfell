@@ -27,7 +27,7 @@ const wasm = readFileSync(".agents/coax-viewer/coax_viewer_bg.wasm");
 if (wasm.includes("bevy_ecs") || wasm.includes("bevy_render")) throw Error("Bevy marker");
 const dir = process.env.CHECK,
   base = process.env.BASE;
-const seed = JSON.parse(readFileSync(dir + "seed.json"));
+const viewport = [340, 36, 960, 714];
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -60,25 +60,46 @@ try {
     await page.route(base + "isolated.html", (route) =>
       route.fulfill({
         contentType: "text/html",
-        headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" },
+        headers: {
+          "Cross-Origin-Opener-Policy": "same-origin",
+          "Cross-Origin-Embedder-Policy": "require-corp",
+        },
         body: '<!doctype html><style>body{margin:0}</style><canvas width="1600" height="1000"></canvas>',
       }),
     );
     await page.goto(base + "isolated.html");
-    await start(page, seed, doc);
+    await start(page, viewport, doc);
     await page.waitForTimeout(pixels ? 2200 : 8000);
-    if (modules.length !== 1 || !modules[0].includes("coax_viewer_bg.wasm")) throw Error(JSON.stringify(modules));
+    if (modules.length !== 1 || !modules[0].includes("coax_viewer_bg.wasm"))
+      throw Error(JSON.stringify(modules));
     const get = (mode) => page.evaluate((mode) => window.call({ mode }), mode);
     if (pixels) {
       const shot = await page.screenshot({
         path: dir + "lean" + index + ".png",
-        clip: { x: seed.pos[0], y: seed.pos[1], width: seed.extent[0], height: seed.extent[1] },
+        clip: { x: viewport[0], y: viewport[1], width: viewport[2], height: viewport[3] },
       });
       poses.add(hash(shot));
-      runs.push({ index, equal: shot.equals(readFileSync(dir + "ref" + index + ".png")) });
+      const maxError = await page.evaluate(
+        async (images) => {
+          const data = await Promise.all(
+            images.map(async (base64) => {
+              const image = await createImageBitmap(
+                await (await fetch("data:image/png;base64," + base64)).blob(),
+              );
+              if (image.width !== 960 || image.height !== 714) throw Error("crop changed");
+              const ctx = new OffscreenCanvas(960, 714).getContext("2d");
+              ctx.drawImage(image, 0, 0);
+              return ctx.getImageData(0, 0, 960, 714).data;
+            }),
+          );
+          return data[0].reduce((m, v, i) => Math.max(m, Math.abs(v - data[1][i])), 0);
+        },
+        [shot, readFileSync(dir + "ref" + index + ".png")].map((b) => b.toString("base64")),
+      );
+      runs.push({ index, maxError });
       console.error(runs.at(-1), (await get(4)).stats);
     } else {
-      const cuts = [4, 1, 3, 0, 2, 4];
+      const cuts = process.env.INTERACTIVE ? [4, 5, 6, 7, 8, 9, 10, 11, 4] : [4, 1, 3, 0, 2, 4];
       if (process.env.REVERSE) cuts.reverse();
       for (const mode of cuts) {
         await get(mode);
@@ -90,8 +111,17 @@ try {
         const elapsed = performance.now() - startTime;
         const b = await counters(cpu);
         const { times, stats } = await get(mode);
-        const [n, queries, early, answers, late, patched, graph, bytes, presents] = stats;
+        const [n, queries, early, answers, late, patched, graph, bytes, presents, projections, paints] =
+          stats;
         if (times.length !== n || n < 20 || a.length !== b.length) throw Error("Unstable window");
+        if (
+          process.env.INTERACTIVE &&
+          (projections !== 0 ||
+            presents !== n ||
+            patched !== 4 * n ||
+            ([5, 7, 8, 10, 11].includes(mode) && paints !== n))
+        )
+          throw Error("Inactive or invalidated control " + JSON.stringify({ mode, stats }));
         times.sort((a, b) => a - b);
         const row = {
           mode,
@@ -105,6 +135,8 @@ try {
           graph: graph / n,
           bytes,
           presents,
+          projections,
+          paints,
           worker: times.reduce((a, b) => a + b, 0) / n,
           p95: times[Math.floor(n * 0.95)],
           ...diff(a, b, n),
@@ -115,7 +147,7 @@ try {
     }
     await page.close();
   }
-  if (pixels && (poses.size !== 3 || !runs.every((r) => r.equal))) throw Error("Pinned mismatch");
+  if (pixels && (poses.size !== 3 || !runs.every((r) => r.maxError <= 1))) throw Error("Pinned mismatch");
   if (errors.length) throw Error(errors.join("\n"));
   console.log(
     JSON.stringify({

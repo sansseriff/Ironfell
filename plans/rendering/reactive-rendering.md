@@ -298,3 +298,30 @@ demonstrated in a working editor. Next replace the fixed camera and
 surround inputs with live view state and 2D composition, then restore
 picking and measure each addition with the same counters. Keep stock
 PBR as the higher-feature comparison until shader parity is measured.
+
+## 19 December · Interactive composition and editor handoff
+
+[Implementation, reproduction and capability limits](../../benchmarks/render/coax3d/standalone/README.md)
+and [measurements](../../benchmarks/render/results/interactive.jsonl).
+The WebGPU worker now derives vector records, camera and 11 meshes from
+the document. Panning and zooming reuse geometry. The animated cutaway
+needs no 2D repaints. Placement changes on unclipped root leaves skip
+projection. Title drag fell from 39.31 M instructions in the pilot to
+12.68 M across two reruns. All 1960 final interactive ticks had one
+model answer, four patched objects and zero full projections.
+
+The opt-in development view pauses the original editor loop. The draft
+uses Store gestures and transactions and returns a guarded op batch.
+Verified picking, drag, undo, redo, orbit, zoom, pan, resize, XML edits,
+host undo, discard and stale-version rejection. Stock WebGPU smoke passed
+six assertions. All three direct-forward crops stayed within one 8-bit
+step. Bevy PBR remains separate. The pinned camera interior differs by
+more than 12 steps on 5.6% of pixels.
+
+Three editor launches had zero host frames during the draft windows.
+Median paired savings were 63.1% of retired instructions and 36.8% of CPU.
+The 50% CPU target remains open. Next run one real embedded panel with
+the document remaining authoritative throughout and inspector subscriptions
+active. Compare at identical view extents. Prioritize avoiding all-layer
+resubmission during pan and separating presentation, resize and transaction
+costs before broadening the shader implementation.

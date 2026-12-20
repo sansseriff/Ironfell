@@ -96,23 +96,3 @@ export function makeRenderer(device, canvas, target, output, surround, rect, con
     return bytes;
   };
 }
-
-// Private one-time snapshot for the standalone viewer. Never used in timed frames.
-let snapshot;
-export function read_pixels() { return JSON.stringify(snapshot ?? null); }
-export async function save_pixels(device, texture) {
-  snapshot = null;
-  const {width, height} = texture;
-  const bytesPerRow = Math.ceil(width/64)*256;
-  const dst = device.createBuffer({size:bytesPerRow*height,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-  const enc = device.createCommandEncoder();
-  enc.copyTextureToBuffer({texture},{buffer:dst,bytesPerRow},[width,height]);
-  device.queue.submit([enc.finish()]);
-  await dst.mapAsync(GPUMapMode.READ);
-  const pixels = new Uint8Array(dst.getMappedRange());
-  const rows = [];
-  for(let i=0;i<height;i++) rows.push(String.fromCharCode(...pixels.subarray(i*bytesPerRow,i*bytesPerRow+4*width)));
-  snapshot = {width,height,data:btoa(rows.join(""))};
-  dst.unmap();
-  dst.destroy();
-}

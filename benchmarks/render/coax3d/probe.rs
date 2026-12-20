@@ -22,7 +22,6 @@ thread_local! {static STATE:RefCell<Probe>=RefCell::default();}
 struct Probe {
     canvas: Option<web_sys::OffscreenCanvas>,
     mode: String,
-    ids: Vec<iron_document::NodeId>,
     cache: HashMap<AssetId<Mesh>, Rc<Geometry>>,
     frames: Vec<Frame>,
     synthetic: Option<Vec<Frame>>,
@@ -84,23 +83,6 @@ pub fn command(args: &[Value]) -> String {
             if mode == "retained" { return retained::control(args.get(1).and_then(Value::as_str)); }
             if mode == "validity" {
                 return validity::control(args.get(1).and_then(Value::as_str));
-            }
-            if mode == "pixels" { return read_pixels(); }
-            if mode == "seed" {
-                let g = p.gpu.as_ref().unwrap();
-                let f = &p.frames[0];
-                let r = g.surround.rect;
-                let t = g.target.texture();
-                let o = g.output.texture();
-                let canvas = p.canvas.as_ref().unwrap();
-                let c = f.clear;
-                assert_eq!(p.ids.len(), f.draws.len());
-                save_pixels(g.d.as_webgpu().unwrap().as_ref(),g.surround.view.texture().as_webgpu().unwrap().as_ref());
-                return json!({"camera":f.camera,"clear":[c.r,c.g,c.b,c.a],"ids":p.ids,
-                    "rect":[r.x0 as i32,r.y0 as i32,r.x1 as i32,r.y1 as i32],
-                    "canvas":[canvas.width(),canvas.height()],"size":g.size,
-                    "target":[t.width(),t.height()],"output":[o.width(),o.height()],
-                    "pos":g.pos.to_array(),"extent":g.extent.to_array(),"convert":super::CONVERT_WGSL}).to_string();
             }
             if mode == "experiment" {
                 assert!(matches!(p.mode.as_str(), "live" | "direct" | "bare" | "hosted"));
@@ -216,7 +198,6 @@ fn geometry(mesh: &Mesh) -> Geometry {
 }
 fn capture(
     world: &mut World,
-    origins: &mut Vec<iron_document::NodeId>,
     cache: &mut HashMap<AssetId<Mesh>, Rc<Geometry>>,
 ) -> (Frame, Handle<Image>, [u32; 2]) {
     let mut cams = world
@@ -289,10 +270,6 @@ fn capture(
         });
     }
     cache.retain(|id, _| meshes.contains(*id));
-    if origins.is_empty() {
-        ids.sort_by_key(|x| x.0);
-        origins.extend(ids.iter().filter_map(|x|world.get::<crate::document_bridge::Provenance>(x.1).map(|p|p.0)));
-    }
     if lifecycle::is("bridge") {
         ids.sort_by_key(|x| x.0);
         lifecycle::detach(world, ids);
@@ -304,8 +281,6 @@ fn capture(
 use wasm_bindgen::prelude::*;
 #[wasm_bindgen(module = "/benchmarks/render/coax3d/webgpu.js")]
 extern "C" {
-    fn save_pixels(device: &JsValue, texture: &JsValue);
-    fn read_pixels() -> String;
     #[wasm_bindgen(js_name = makeRenderer)]
     fn make_renderer(
         device: &JsValue,
@@ -581,7 +556,7 @@ pub fn live(subs: &mut SubApps) -> bool {
             return g.window.is_some();
         }
         let timer = Timer::new("coax capture");
-        let (frame, image, size) = { let p = &mut *p; capture(subs.main.world_mut(), &mut p.ids, &mut p.cache) };
+        let (frame, image, size) = { let p = &mut *p; capture(subs.main.world_mut(), &mut p.cache) };
         drop(timer);
         let g = p
             .gpu
@@ -611,7 +586,7 @@ pub fn replay(app: &mut crate::WorkerApp) -> bool {
         }
         if p.mode == "still" && p.gpu.is_none() {
             let subs = app.sub_apps_mut();
-            let (frame, image, size) = { let p = &mut *p; capture(subs.main.world_mut(), &mut p.ids, &mut p.cache) };
+            let (frame, image, size) = { let p = &mut *p; capture(subs.main.world_mut(), &mut p.cache) };
             p.gpu = Some(Gpu::new(subs, &image, size, 1));
             p.frames.push(frame);
         }

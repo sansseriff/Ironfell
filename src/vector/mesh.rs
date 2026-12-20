@@ -125,7 +125,7 @@ fn triangulate(
             vertex(m * p, p, color)
         }),
     ) {
-        bevy::log::warn!("path tessellation failed {e:?}");
+        log::warn!("path tessellation failed {e:?}");
     }
 }
 

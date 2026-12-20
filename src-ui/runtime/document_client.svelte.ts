@@ -213,6 +213,13 @@ export class DocumentClient {
     this.error = '';
     const view = (q: ViewQuery) => this.request('documentView', { query: { scope: null, depth: null, ...q } });
     (window as any).__iron = {
+      ...(import.meta.env.DEV && {
+        retained: async () => {
+          const url = import.meta.env.BASE_URL + 'benchmarks/render/coax3d/standalone/editor.js';
+          const { open } = await import(/* @vite-ignore */ url);
+          return open((window as any).__iron, (run: boolean) => this.post?.({ ty: run ? 'startRunning' : 'stopRunning' }));
+        },
+      }),
       // Diagnostic access to JSON-returning operations, including contract errors.
       command: (command: DocumentCommand) => this.command(command),
       rawDocumentCall: async (fn: string, args: unknown[]) => JSON.parse(await this.request('documentCall', { fn, args })),

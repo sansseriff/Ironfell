@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 pub struct Series {
     pub x: Arc<[f64]>,
     pub y: Arc<[f64]>,
+    pub dots: bool,
     pub placement: Affine,
     pub bounds: Rect,
     source: Summary,
@@ -48,7 +49,8 @@ impl Summary {
 
 impl PartialEq for Series {
     fn eq(&self, other: &Self) -> bool {
-        self.placement == other.placement
+        self.dots == other.dots
+            && self.placement == other.placement
             && Arc::ptr_eq(&self.x, &other.x)
             && Arc::ptr_eq(&self.y, &other.y)
     }
@@ -59,11 +61,16 @@ impl Series {
         let num = |key| v.field(key)?.as_f64().filter(|n| n.is_finite());
         let x = v.field("xs")?.as_series()?.0.clone();
         let y = v.field("ys")?.as_series()?.0.clone();
-        let (x0, y0) = (num("x0")?, num("y0")?);
-        let (w, h) = (num("w")?.max(1.), num("h")?.max(1.));
-        let sx = w / (num("x1")? - x0);
-        let sy = -h / (num("y1")? - y0);
-        let placement = Affine::new([sx, 0., 0., sy, -sx * x0, h - sy * y0]);
+        let dots = v.field("dots").and_then(Value::as_bool) == Some(true);
+        let placement = if dots {
+            Affine::IDENTITY
+        } else {
+            let (x0, y0) = (num("x0")?, num("y0")?);
+            let (w, h) = (num("w")?.max(1.), num("h")?.max(1.));
+            let sx = w / (num("x1")? - x0);
+            let sy = -h / (num("y1")? - y0);
+            Affine::new([sx, 0., 0., sy, -sx * x0, h - sy * y0])
+        };
         if !placement.is_finite() {
             return None;
         }
@@ -79,6 +86,7 @@ impl Series {
         Some(Self {
             x,
             y,
+            dots,
             placement,
             source,
             bounds,
@@ -107,6 +115,8 @@ impl Series {
         range.filter_map(move |i| {
             if !valid(i) {
                 None
+            } else if self.dots {
+                Some((i, i))
             } else if valid(i + 1) {
                 Some((i, i + 1))
             } else if i == 0 || !valid(i - 1) {
@@ -168,4 +178,18 @@ impl Series {
             Geometry::from_bez(&path)
         })
     }
+}
+
+#[test]
+fn points_have_no_connecting_stroke() {
+    let column = |v: Vec<f64>| Value::series(v, crate::Dim::NONE);
+    let value = Value::record("record", [
+        ("xs", column(vec![0., 10.])),
+        ("ys", column(vec![0., 0.])),
+        ("dots", Value::Bool(true)),
+    ]);
+    let series = Series::resolve(&value, None).unwrap();
+    assert_eq!(series.edges().collect::<Vec<_>>(), [(0, 0), (1, 1)]);
+    assert_eq!(series.pick(Point::new(5., 0.), 1.), None);
+    assert_eq!(series.pick(Point::new(10., 0.), 1.), Some(1));
 }

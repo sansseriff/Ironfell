@@ -161,6 +161,7 @@ pub enum Place {
 
 /// Camera reads are occurrence-specific. A missing image is a dependency too.
 pub struct PanelRecording {
+    pub entity: Entity,
     pub list: Arc<Recorded>,
     pub cameras: Vec<(String, Option<super::EmbedImage>)>,
     pub nested_2d: bool,
@@ -169,7 +170,7 @@ pub struct PanelRecording {
 impl PanelRecording {
     /// None requires recording again. Never acknowledge a new version until
     /// every binding has been checked, including additions and removals.
-    pub fn refresh(&mut self, images: &super::EmbedImages) -> Option<bool> {
+    pub fn pixels_changed(&self, images: &super::EmbedImages) -> Option<bool> {
         let mut changed = false;
         for (key, old) in &self.cameras {
             match (old, images.0.get(key)) {
@@ -178,6 +179,11 @@ impl PanelRecording {
                 _ => return None,
             }
         }
+        Some(changed)
+    }
+
+    pub fn refresh(&mut self, images: &super::EmbedImages) -> Option<bool> {
+        let changed = self.pixels_changed(images)?;
         if changed {
             for (key, old) in &mut self.cameras {
                 if let Some(a) = old {
@@ -191,6 +197,9 @@ impl PanelRecording {
 
 #[derive(Resource, Default)]
 pub struct Chunks {
+    /// Single writer during reconciliation, drained by the read-only Extract
+    /// schedule. Keep deltas across frames when presentation is skipped.
+    pub pending: std::sync::Mutex<BTreeSet<Entity>>,
     pub homes: BTreeMap<Home, Partition>,
     /// Instance runs' shared recordings (instance-cache.md phase C).
     pub shared: Shared,
@@ -696,6 +705,7 @@ pub fn instance_runs(store: &Store, id: NodeId) -> Option<Vec<InstanceRun>> {
 
 /// One panel's layer for one chunk, or for one run of an instance chunk.
 #[derive(Component, Debug)]
+#[component(on_add = chunk_lifecycle, on_remove = chunk_lifecycle)]
 pub struct ChunkLayer {
     pub panel: String,
     pub home: Home,
@@ -711,9 +721,26 @@ mod camera_tests {
     use crate::document_bridge::{EmbedImage, EmbedImages};
 
     #[test]
+    fn chunk_lifecycle_preserves_removals_until_extraction() {
+        let mut world = World::new();
+        world.init_resource::<Chunks>();
+        let spawn = |world: &mut World| world.spawn(ChunkLayer {
+            panel: "view".into(), home: Home::Outside, first: "#1".parse().unwrap(), run: 0,
+        }).id();
+        let drain = |world: &World| std::mem::take(&mut *world.resource::<Chunks>().pending.lock().unwrap());
+        let first = spawn(&mut world);
+        assert_eq!(drain(&world), BTreeSet::from([first]));
+        world.despawn(first);
+        let second = spawn(&mut world);
+        assert_eq!(drain(&world), BTreeSet::from([first, second]));
+        assert!(drain(&world).is_empty());
+    }
+
+    #[test]
     fn independent_camera_reads_include_misses_and_wrapping_versions() {
         let image = EmbedImage { image: Handle::default(), size: UVec2::splat(32), version: u32::MAX };
         let recording = || PanelRecording {
+            entity: Entity::PLACEHOLDER,
             list: Arc::default(),
             cameras: vec![("camera".into(), Some(image.clone())), ("missing".into(), None)],
             nested_2d: false,
@@ -735,5 +762,11 @@ mod camera_tests {
         images.0.get_mut("camera").unwrap().size = image.size;
         images.0.get_mut("camera").unwrap().image = Assets::<Image>::default().add(Image::default());
         assert_eq!(a.refresh(&images), None);
+    }
+}
+
+fn chunk_lifecycle(mut world: bevy::ecs::world::DeferredWorld, ctx: bevy::ecs::lifecycle::HookContext) {
+    if let Some(mut chunks) = world.get_resource_mut::<Chunks>() {
+        chunks.pending.get_mut().unwrap().insert(ctx.entity);
     }
 }

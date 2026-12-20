@@ -4,8 +4,8 @@
  * worker cannot receive messages, but it can `Atomics.wait` on this buffer.
  *
  * Layout: Int32 [0] lock (0 free, 1 held), [1] bytes used, [2] a counter
- * bumped and notified on each write; then the records, each a u32 length
- * and that many bytes of UTF-8 JSON. The code worker appends; the engine
+ * bumped and notified on each write; then the records, each two u32 lengths
+ * followed by UTF-8 JSON and optional packed XY bytes. The code worker appends; the engine
  * worker drains (reads every record and empties the area). An answer that
  * does not fit goes as a normal message instead.
  */
@@ -36,14 +36,23 @@ const decoder = new TextDecoder();
 export function write(buffer: SharedArrayBuffer, answer: Answer): boolean {
   const h = new Int32Array(buffer, 0, 3);
   // Encoded apart: `encodeInto` refuses a shared view in some browsers.
-  const bytes = encoder.encode(JSON.stringify(answer));
+  const payload = answer.result.payload as { pointXY?: Float32Array } | null;
+  const xy = payload?.pointXY;
+  const packed = xy instanceof Float32Array ? xy : null;
+  const bytes = encoder.encode(JSON.stringify(packed
+    ? { batch: answer.batch, result: { ...answer.result, payload: { ...payload, pointXY: undefined } } }
+    : answer));
+  const extra = packed?.byteLength ?? 0;
   lock(h);
   const used = h[USED];
-  const fits = HEADER + used + 4 + bytes.length <= buffer.byteLength;
+  const fits = HEADER + used + 8 + bytes.length + extra <= buffer.byteLength;
   if (fits) {
     new DataView(buffer).setUint32(HEADER + used, bytes.length, true);
-    new Uint8Array(buffer, HEADER + used + 4, bytes.length).set(bytes);
-    h[USED] = used + 4 + bytes.length;
+    new DataView(buffer).setUint32(HEADER + used + 4, extra, true);
+    new Uint8Array(buffer, HEADER + used + 8, bytes.length).set(bytes);
+    if (packed) new Uint8Array(buffer, HEADER + used + 8 + bytes.length, extra)
+      .set(new Uint8Array(packed.buffer, packed.byteOffset, extra));
+    h[USED] = used + 8 + bytes.length + extra;
   }
   unlock(h);
   if (fits) {
@@ -69,8 +78,13 @@ export function drain(buffer: SharedArrayBuffer): Answer[] {
   const view = new DataView(copy.buffer);
   for (let at = 0; at < copy.length;) {
     const n = view.getUint32(at, true);
-    out.push(JSON.parse(decoder.decode(copy.subarray(at + 4, at + 4 + n))));
-    at += 4 + n;
+    const extra = view.getUint32(at + 4, true);
+    at += 8;
+    const answer = JSON.parse(decoder.decode(copy.subarray(at, at + n)));
+    at += n;
+    if (extra) answer.result.payload.pointXY = new Float32Array(copy.slice(at, at + extra).buffer);
+    out.push(answer);
+    at += extra;
   }
   return out;
 }

@@ -110,6 +110,7 @@ try {
   }
   if (process.env.ZOOM) assert.ok(delta["atlas reuse"] > 0);
   assert.ok(delta["camera pixels"] >= 20);
+  assert.ok(delta["layers visited"] < 12 * (b.revision - a.revision));
   assert.equal(delta["texture wakes"], delta["camera pixels"]);
   assert.equal((delta["surround composites"] ?? 0) + (delta["textured draws"] ?? 0), delta["camera pixels"]);
   for (const k of [
@@ -117,6 +118,8 @@ try {
     "plain recordings",
     "embed recordings",
     "layers rebuilt",
+    "raster scan",
+    "chunk reconciliation",
     "camera bindings",
   ])
     assert.equal(delta[k] ?? 0, 0, k);

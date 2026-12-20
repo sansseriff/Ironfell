@@ -8,20 +8,21 @@ use std::{
 };
 use wgpu::*;
 
-type Key = (usize, usize);
+type Key = (usize, usize, bool);
 type Edge = [f32; 4];
 
 struct Mesh {
     // Owning the columns prevents address reuse while the key is live.
     x: Arc<[f64]>,
     y: Arc<[f64]>,
+    dots: bool,
     edges: Vec<Edge>,
     buffer: Buffer,
 }
 
 impl Mesh {
     fn key(&self) -> Key {
-        (self.x.as_ptr() as usize, self.y.as_ptr() as usize)
+        (self.x.as_ptr() as usize, self.y.as_ptr() as usize, self.dots)
     }
 }
 
@@ -101,7 +102,7 @@ impl Cache {
         old: Option<&Layer>,
         encoder: &mut Option<CommandEncoder>,
     ) -> Option<Arc<Mesh>> {
-        let key = (s.x.as_ptr() as usize, s.y.as_ptr() as usize);
+        let key = (s.x.as_ptr() as usize, s.y.as_ptr() as usize, s.dots);
         if let Some((source, mesh)) = self.meshes.get_mut(&key) {
             *source = Arc::downgrade(s);
             return Some(mesh.clone());
@@ -169,6 +170,8 @@ impl Cache {
         } else {
             (allocate(), 0..edges.len())
         };
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        if s.dots { super::probe::count("point upload bytes", range.len() * 16); }
         if !range.is_empty() {
             q.write_buffer(
                 &buffer,
@@ -179,6 +182,7 @@ impl Cache {
         let mesh = Arc::new(Mesh {
             x: s.x.clone(),
             y: s.y.clone(),
+            dots: s.dots,
             edges,
             buffer,
         });

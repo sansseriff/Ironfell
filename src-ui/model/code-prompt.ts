@@ -311,6 +311,7 @@ type SceneItem =
   | { kind: 'rect'; key: string; x: number; y: number; width: number; height: number; rx?: number; borderRadius?: number } & Paint & Interactive
   | { kind: 'line'; key: string; x1: number; y1: number; x2: number; y2: number } & Paint & Interactive
   | { kind: 'polyline'; key: string; points: [number, number][]; closed?: boolean } & Paint & Interactive
+  | { kind: 'points'; key: string; xy: Float32Array; x?: number; y?: number; diameter?: number; color?: string; opacity?: number } & Interactive   // interleaved finite XY in local px, up to 100000 points per scene. One selectable batch with uniform paint and union coverage.
   | { kind: 'path'; key: string; d: string; x?: number; y?: number } & Paint & Interactive   // SVG path data, offset by x, y
   | { kind: 'path'; key: string; xy: number[] | Float32Array; x?: number; y?: number } & Paint & Interactive   // points x0, y0, x1, y1…: a long curve without SVG text (NaN breaks it)
   | { kind: 'text'; key: string; x: number; y: number; content: string; fontSize?: number; fill?: string; fontWeight?: number; fontFamily?: string;   // fill: '@ink'…
@@ -352,6 +353,7 @@ interface Interactive {
 
 declare const ui: {
   size: { width: number; height: number };   // the box the layout gave this model (0: none set)
+  points(p: Omit<Extract<SceneItem, { kind: 'points' }>, 'kind'>): SceneItem;
   circle(p: Omit<Extract<SceneItem, { kind: 'circle' }>, 'kind'>): SceneItem;   // and rect, ellipse, line, polyline, path, text, group, mesh3d
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself

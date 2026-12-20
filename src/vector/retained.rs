@@ -363,6 +363,8 @@ type TargetKey = Option<Entity>;
 /// change detection just saved. Only layers that actually changed are copied.
 #[derive(Resource, Default)]
 struct ExtractedLayers {
+    ordinary: Vec<Entity>,
+    cache_changed: bool,
     layers: HashMap<Entity, ExtractedLayer>,
     /// Targets whose layers changed; cleared as each scene is rebuilt.
     dirty: bevy::platform::collections::HashSet<TargetKey>,
@@ -436,6 +438,8 @@ fn extract_layers(
     mut extracted: ResMut<ExtractedLayers>,
     target: Extract<Option<Res<RetainedTarget>>>,
     layers: Extract<Query<(Entity, Ref<VectorLayer>, Ref<DisplayList>, Ref<GlobalTransform>)>>,
+    ordinary: Extract<Query<Entity, (Without<crate::document_bridge::chunks::ChunkLayer>, With<VectorLayer>, With<DisplayList>, With<GlobalTransform>)>>,
+    chunks: Extract<Option<Res<crate::document_bridge::chunks::Chunks>>>,
     camera: Extract<Option<Res<VectorCamera>>>,
     camera_transforms: Extract<Query<&GlobalTransform, With<Camera>>>,
     mut stats: ResMut<VectorStats>,
@@ -469,9 +473,25 @@ fn extract_layers(
     let view_moved = extracted.view != Some(view);
     extracted.view = Some(view);
 
-    let mut seen = 0_usize;
-    for (entity, layer, list, global) in layers.iter() {
-        seen += 1;
+    // Only the bridge writes screen-space ChunkLayers. Editor overlays and
+    // arbitrary world layers retain Bevy change detection and camera tracking.
+    let pending = chunks.as_ref().map(|c| std::mem::take(&mut *c.pending.lock().unwrap())).unwrap_or_default();
+    let mut previous = std::mem::take(&mut extracted.ordinary);
+    for entity in previous.drain(..).filter(|&e| !ordinary.contains(e))
+        .chain(pending.iter().copied().filter(|&e| !layers.contains(e)))
+    {
+        if let Some(old) = extracted.layers.remove(&entity) {
+            extracted.cache_changed |= old.cache.is_some();
+            extracted.dirty.insert(old.view);
+            stats.layer_rebuilds.remove(&entity);
+        }
+    }
+    previous.extend(ordinary.iter());
+    #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+    let mut seen = 0;
+    for (entity, layer, list, global) in layers.iter_many(previous.iter().copied().chain(pending)).flatten() {
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        { seen += 1; }
         // Three ways a mirrored layer can go stale, and only the first is
         // obvious: its commands changed, the entity moved, or the camera moved
         // under a world layer. Gating on the display list alone would silently
@@ -510,6 +530,12 @@ fn extract_layers(
             }
             recording = old.list.clone();
         }
+        let old = extracted.layers.get(&entity);
+        if old.and_then(|l| l.cache) != layer.cache
+            || (layer.cache.is_some() && old.is_some_and(|l| !Arc::ptr_eq(&l.list, &recording)))
+        {
+            extracted.cache_changed = true;
+        }
         if let Some(old) = extracted.layers.get(&entity) {
             let old_view = old.view;
             extracted.dirty.insert(old_view);
@@ -536,15 +562,7 @@ fn extract_layers(
         timing.discard();
     }
 
-    // Drop layers whose entities are gone. Comparing counts first keeps the
-    // common case to a single integer compare.
-    if seen != extracted.layers.len() {
-        let live: bevy::platform::collections::HashSet<Entity> =
-            layers.iter().map(|(e, ..)| e).collect();
-        let gone: Vec<TargetKey> = extracted.layers.iter().filter(|(e, _)| !live.contains(*e)).map(|(_, l)| l.view).collect();
-        extracted.dirty.extend(gone);
-        extracted.layers.retain(|e, _| live.contains(e));
-    }
+    extracted.ordinary = previous;
 }
 
 /// How the composite camera maps world units onto the scene's pixels.
@@ -720,7 +738,12 @@ fn prepare_scene(
     state.targets.retain(|k, _| k.is_none_or(|e| views.0.contains_key(&e)));
     let raster = state.raster.get_or_insert_with(|| Raster::new(TARGET_FORMAT));
     raster.retain_views(|k| k.is_none_or(|e| views.0.contains_key(&e)));
-    raster.begin_frame(extracted.layers.values().filter_map(|l| Some((l.cache?, &l.list))));
+    raster.begin_frame();
+    if std::mem::take(&mut extracted.cache_changed) {
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        probe::count("raster scan", extracted.layers.len());
+        raster.reconcile(extracted.layers.values().filter_map(|l| Some((l.cache?, &l.list))));
+    }
 
     let mut keys: Vec<TargetKey> = vec![None];
     keys.extend(views.0.keys().map(|&e| Some(e)));

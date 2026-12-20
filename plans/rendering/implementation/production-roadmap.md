@@ -24,6 +24,18 @@ After this proof, follow the [reference documents](reference-demos.md) for
 larger acceptance workloads. [Trusted simulation components](simulation-components.md)
 are a separate optional extension. No shared-memory dependency in this gate.
 
+## Second milestone · sparse delivery and typed model output
+
+20 December 2026 · [Reproduction and evidence](../../../benchmarks/render/coax3d/two-views.md#second-milestone--sparse-camera-updates-and-authored-point-batches).
+The two-view camera control skips full page reconciliation and raster
+scans on stable pixel updates. The ordinary code model API now delivers
+typed 2D points and a named output to a second model. A single interior
+point edit wrote one GPU instance. This covers the transport portion of
+row 4. The piston lifecycle and a general 3D producer remain open.
+
+Next test overlapping content and camera edits against a fresh render.
+Profile full CPU publication cost before choosing a changed-range API.
+
 ## Work order
 
 | Priority | Change | Ship or stop condition |

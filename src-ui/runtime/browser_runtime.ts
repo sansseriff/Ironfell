@@ -9,7 +9,7 @@ import { dispatchEngineMessage } from './engine_messages';
 import { FontLoader } from './font_loader';
 import { ModelLoader } from './model_loader';
 import type { UiEvent, UiRequest } from './protocol';
-import { installWasmEvents } from './wasm_events';
+import { installWasmEvents, PointPackets } from './wasm_events';
 
 type BrowserMode = 'main' | 'worker';
 
@@ -42,15 +42,17 @@ export class BrowserRuntime {
 
   /** When the running tick started (`performance.now()`), for the kernel wait's deadline. */
   private tickStart = -Infinity;
+  private packets = new PointPackets();
   private models = new ModelLoader((node, seq, ok, payload) => {
     if (this.disposed || this.appHandle === 0n) return;
-    const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload });
-    this.engine.document_call(this.appHandle, fn, JSON.stringify(args));
+    const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload: this.packets.stage(node, seq, payload) });
+    try { this.engine.document_call(this.appHandle, fn, JSON.stringify(args)); }
+    finally { this.packets.clear(); }
   });
 
   constructor(private readonly mode: BrowserMode) {
     installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), (requests, reset) => this.models.request(requests, reset),
-      () => this.models.collect(this.tickStart + KERNEL_WAIT_MS));
+      () => this.models.collect(this.tickStart + KERNEL_WAIT_MS), this.packets);
   }
 
   async postMessage(data: UiRequest, _transfer?: Transferable[]): Promise<void> {

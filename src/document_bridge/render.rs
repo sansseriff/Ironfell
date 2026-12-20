@@ -357,7 +357,8 @@ pub fn render_document_layer(
         })
     };
     let mut skipped = 0_usize;
-    if !planes_only {
+    'content: {
+        if planes_only { break 'content; }
         // Panels draw chunks (render-cache.md §4): cut what they show,
         // re-record only the chunks whose nodes changed, and give each panel
         // a layer per chunk under its own pan and zoom.
@@ -422,6 +423,30 @@ pub fn render_document_layer(
             let mut again = BTreeSet::new();
             find_changed(&chunks, &store.0, &drawables, &wanted, &changed.nodes, Some(&recut), &mut dirty, &mut reframe, &mut again);
         }
+        // Check the complete read set before acknowledging any new version.
+        // A changed binding, layout or nested page needs normal reconciliation.
+        if !everything && !changed.structure && recut.is_empty()
+            && dirty.values().all(BTreeSet::is_empty) && reframe.values().all(BTreeSet::is_empty)
+            && !views.is_changed() && !inspector.is_changed() && new_panels.is_empty()
+            && chunks.per_panel.values().all(|r| !r.nested_2d && !r.cameras.is_empty()
+                && chunk_layers.contains(r.entity) && r.pixels_changed(&embed_images).is_some())
+        {
+            for (_, mut list, layer) in &mut panel_layers {
+                if let Some(view) = views.get(&layer.panel) {
+                    list.rebuild(|b| draw_backdrop(b, &store.0, view, clear.0, dpr.0));
+                }
+            }
+            let Chunks { per_panel, pending, .. } = &mut *chunks;
+            for entry in per_panel.values_mut() {
+                if entry.refresh(&embed_images) == Some(true) {
+                    chunk_layers.get_mut(entry.entity).unwrap().2.set_changed();
+                    pending.get_mut().unwrap().insert(entry.entity);
+                }
+            }
+            break 'content;
+        }
+        #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
+        crate::vector::probe::count("chunk reconciliation", chunk_layers.iter().len());
         chunks.homes.retain(|h, _| wanted.contains(h));
         let Chunks { homes: chunk_homes, shared, .. } = &mut *chunks;
         for (home, part) in chunk_homes.iter_mut() {
@@ -548,7 +573,7 @@ pub fn render_document_layer(
                                 _ => Arc::new(rec),
                             };
                             super::chunks::PanelRecording {
-                                list, cameras: std::mem::take(&mut cx.cameras), nested_2d: cx.nested_2d,
+                                entity: Entity::PLACEHOLDER, list, cameras: std::mem::take(&mut cx.cameras), nested_2d: cx.nested_2d,
                             }
                         };
                         let list = entry.list.clone();
@@ -580,14 +605,23 @@ pub fn render_document_layer(
                 commands.entity(e).despawn();
                 continue;
             };
-            if !list.set(rec) && !pixel_wakes.is_empty() && layer.run == 0 && pixel_wakes.remove(&(layer.panel.clone(), layer.first)) {
+            if layer.run == 0 && let Some(entry) = chunks.per_panel.get_mut(&(layer.panel.clone(), layer.first)) {
+                entry.entity = e;
+            }
+            let mut update = list.set(rec);
+            if !update && !pixel_wakes.is_empty() && layer.run == 0 && pixel_wakes.remove(&(layer.panel.clone(), layer.first)) {
                 list.set_changed();
+                update = true;
             }
             if vl.sub != sub || vl.affine != affine || vl.view != Some(view) || vl.cache != cache {
                 vl.sub = sub;
                 vl.affine = affine;
                 vl.view = Some(view);
                 vl.cache = cache;
+                update = true;
+            }
+            if update {
+                chunks.pending.get_mut().unwrap().insert(e);
             }
         }
         for ((panel, home, first, run), (rec, sub, affine, view, cache)) in want {
@@ -595,7 +629,9 @@ pub fn render_document_layer(
             vl.sub = sub;
             vl.affine = affine;
             vl.cache = cache;
-            commands.spawn((DisplayList::from(rec), vl, ChunkLayer { panel, home, first, run }));
+            let entry = chunks.per_panel.get_mut(&(panel.clone(), first));
+            let e = commands.spawn((DisplayList::from(rec), vl, ChunkLayer { panel, home, first, run })).id();
+            if run == 0 && let Some(entry) = entry { entry.entity = e; }
         }
     }
     // A plane's view: its composition's region, at its density, into its

@@ -23,6 +23,9 @@ extern "C" {
     /// `[[node, seq, ok, payload], ...]`. Must not call back into the engine.
     #[wasm_bindgen(js_namespace = rustBridge)]
     pub(crate) fn collect_queries() -> String;
+
+    #[wasm_bindgen(js_namespace = rustBridge)]
+    pub(crate) fn take_points(node: &str, seq: f64) -> Option<js_sys::Float32Array>;
 }
 
 #[wasm_bindgen]

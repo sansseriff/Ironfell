@@ -542,10 +542,7 @@ impl Raster {
         }
     }
 
-    /// Start a frame: note which chunks changed, and drop the tiles their
-    /// changes damaged. `layers` is every cacheable layer in the render
-    /// world.
-    pub fn begin_frame<'a>(&mut self, layers: impl Iterator<Item = (u64, &'a Arc<Recorded>)>) {
+    pub fn begin_frame(&mut self) {
         self.now = self.origin.elapsed().as_secs_f64();
         self.bake_left = BAKE_MS;
         self.baked_frame = 0;
@@ -570,6 +567,10 @@ impl Raster {
                 v.pending = true;
             }
         }
+    }
+
+    /// Refresh chunk ownership and damage only after cacheable layer changes.
+    pub fn reconcile<'a>(&mut self, layers: impl Iterator<Item = (u64, &'a Arc<Recorded>)>) {
         let mut seen: HashSet<u64> = HashSet::default();
         let mut damaged: Vec<(u64, Rect)> = Vec::new();
         for (key, list) in layers {

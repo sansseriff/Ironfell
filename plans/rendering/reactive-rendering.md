@@ -277,3 +277,24 @@ pulse updates bypassed all eleven mesh representations after bootstrap.
 The bypass failed to save CPU consistently. Keep Bevy. Next check a real
 texture-only change with all panels and PBR, preserving display lists and
 invalidating only the dependent composite. The 50% CPU goal remains open.
+
+## 19 December · Remove the engine worker
+
+[Implementation, raw measurements and boundaries](../../benchmarks/render/coax3d/standalone/README.md).
+The previous direct path still dispatched about 204 systems per tick.
+A dedicated Wasm crate with no Bevy dependency now resolves actual coax
+geometry, material and pulse changes from the document. Three pinned
+forward viewer images match exactly. The camera, layout and static
+surround still come from a setup capture. A fresh browser run and a
+replacement worker on the original editor page both remove the engine.
+Four pairs of launches and a shifted control expose a time-dependent
+spike that had inflated the apparent cost of mesh bypass.
+
+The stock-to-replacement paired medians were 66% fewer instructions and
+33% less aggregate CPU. The clean viewer reached 50% lower CPU at the
+median, with two of four pairs below the goal. The evidence supports
+developing a Bevy-free viewer further. The same result has yet to be
+demonstrated in a working editor. Next replace the fixed camera and
+surround inputs with live view state and 2D composition, then restore
+picking and measure each addition with the same counters. Keep stock
+PBR as the higher-feature comparison until shader parity is measured.

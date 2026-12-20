@@ -2,6 +2,27 @@
 export async function measure({page,control,cpu,duration,runs,mode}) {
   const flame = enabled => page.evaluate(on => window.__iron.rawDocumentCall("flame",[on,[]]),enabled);
   const profile = process.env.LIFECYCLE === "flame";
+  if (process.env.LIFECYCLE === "seed") {
+    if(mode!=="direct")return;
+    const dir=process.env.CHECK;
+    const seed=await control("seed");
+    await page.addStyleTag({content:".ui-layer{visibility:hidden!important}"});
+    for(let i=0;i<50&&!seed.pixels;i++){
+      await page.waitForTimeout(100);
+      seed.pixels=await control("pixels");
+    }
+    if (!seed.pixels) throw Error("No surround readback");
+    await Bun.write(dir+"seed.json",JSON.stringify(seed));
+    console.error(seed.canvas,seed.output,seed.pos,seed.extent,seed.rect,seed.ids);
+    await control("experiment","calibrate");
+    for(const [i,t] of [0.15,0.73,0.31].entries()){
+      await pin(page,t);
+      await page.waitForTimeout(800);
+      await Bun.write(dir+"doc"+i+".json",await page.evaluate(()=>window.__iron.save()));
+      await page.screenshot({path:dir+"ref"+i+".png",clip:{x:seed.pos[0],y:seed.pos[1],width:seed.extent[0],height:seed.extent[1]}});
+    }
+    return;
+  }
   if (process.env.LIFECYCLE === "pixels") {
     if(mode==="direct") await pixels(page,control,runs);
     return;
@@ -55,12 +76,7 @@ async function pixels(page,control,runs) {
     await control("experiment",path==="bridge"?"bridge":"calibrate");
     await page.waitForTimeout(250);
     for(const [i,t] of [0.15,0.73,0.31].entries()) {
-      const result=await page.evaluate(async t=>{
-        const d=JSON.parse(await window.__iron.save());
-        const input=d.facets.query["#Q"].input.bind.replace(/^record\(t: [^,]+,/, "record(t: "+t+",");
-        return window.__iron.edit(`<edit><set id="#P" value="false"/><set id="#Q" query.input="{= ${input}}"/></edit>`);
-      },t);
-      if(!result.ok)throw Error(JSON.stringify(result.errors));
+      await pin(page,t);
       await page.waitForTimeout(750);
       const shot=await page.locator('[data-panel-id="viewer"]').screenshot();
       if(process.env.CHECK) await Bun.write(process.env.CHECK+path+i+".png",shot);
@@ -70,4 +86,13 @@ async function pixels(page,control,runs) {
   }
   if(new Set(shots.map(s=>s.toString("base64"))).size!==3) throw Error("Static controls");
   runs.push({equal:3,distinct:3,detached:(await control()).graph.detached});
+}
+
+async function pin(page,t) {
+      const result=await page.evaluate(async t=>{
+        const d=JSON.parse(await window.__iron.save());
+        const input=d.facets.query["#Q"].input.bind.replace(/^record\(t: [^,]+,/, "record(t: "+t+",");
+        return window.__iron.edit(`<edit><set id="#P" value="false"/><set id="#Q" query.input="{= ${input}}"/></edit>`);
+      },t);
+      if(!result.ok)throw Error(JSON.stringify(result.errors));
 }

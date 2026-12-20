@@ -30,6 +30,7 @@ try {
       });
     }
   }
+  if(process.env.REPLACE_WORKER) await (await import("./coax-counters.mjs")).install(page);
   const errors = [];
   const modules = new Set();
   page.on("response", response => {
@@ -99,6 +100,10 @@ try {
     if (![...modules].some(url => url.includes("/"+gfx+"/ironfell_bg.wasm")) ||
         [...modules].some(url => !url.includes("/"+gfx+"/ironfell_bg.wasm")))
       throw Error("Requested backend mismatch: "+[...modules]);
+    if (probe && process.env.REPLACE_WORKER) {
+      await (await import("./coax-counters.mjs")).compare({page,control,cpu,duration,runs,mode,fixture});
+      continue;
+    }
     if (probe && process.env.LIFECYCLE) {
       const {measure}=await import("./lifecycle.mjs");
       await measure({page,control,cpu,duration,runs,mode});

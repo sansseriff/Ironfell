@@ -193,7 +193,7 @@ interface Annotation { id: string; type: 'path' | 'rect' | 'ellipse' | 'text'; b
 
 type NodeRef = Ref | string;   // a Ref from this tx, or an id "#12"
 interface Ref { id?: string; out(name?: string): Out }  // id is set by commit(); out: a placed part's output, a model's data field, a param's value
-interface Out {}               // a live value, used as an input
+interface Out { readonly formula: string }               // a live value, used as an input
 type Padding = number | [number, number] | [number, number, number, number];
 type Align = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'stretch';
 type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-between';
@@ -207,7 +207,9 @@ interface ComponentSpec {
   outputs?: Record<string, string>;
   kernel?: string;                // JS kernel: function run(inputs, ui) { return { data, scene?, size? } }; output ports bind to data[name]
   slots?: string[];               // named slot groups ('default', 'header'…) that receive authored children of each placed instance
-  build?: (c: { in(name: string): Out; size: { width: Out; height: Out }; stack: any; grid: any; slot(parentOrName?: Ref | string, name?: string): Ref;
+  build?: (c: { root: Ref; in(name: string): Out; size: { width: Out; height: Out }; stack: any; grid: any; slot(parentOrName?: Ref | string, name?: string): Ref;
+    // Builds one reactive template. The callback runs once. key is an optional Iron formula such as "t => t.id".
+    repeat(parent: Ref, each: Out, build: (row: Ref, item: Out, index: Out) => void, options?: {name?: string; key?: string}): Ref;
     node(parent: Ref, type: string, props?: Record<string, unknown>): Ref; place(def: string | Ref, parent: Ref, o?: BoxOpts & { inputs?: Record<string, unknown> }): Ref;
     kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref; output(name: string, value: Out): void }) => void;
 }

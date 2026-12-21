@@ -41,7 +41,7 @@ fn describe_writes_typescript_from_the_port_specs() {
     assert!(common.contains("  xs?:") && advanced.contains("  title?:"), "{plot}");
     assert!(plot.contains("interface PlotOutputs"), "{plot}");
     assert!(plot.contains("tx.place('std:plot'"), "an example: {plot}");
-    assert!(plot.contains("// --- source (plot.xml) ---") && plot.contains("// --- kernel (plot.js) ---"), "returns source: {plot}");
+    assert!(plot.contains("// --- source (plot.component.js) ---") && plot.contains("// --- kernel (plot.js) ---"), "returns source: {plot}");
     let button = library::describe(&store, "std:button").unwrap();
     assert!(button.contains("target?: NodeRef | 'auto';") && button.contains("verb?: 'set' | 'toggle' | 'step';"), "{button}");
     assert!(library::describe(&store, "std:nope").is_err());
@@ -382,8 +382,31 @@ fn fork_copies_a_part_and_keeps_ports_overrides_and_undo() {
     // Ports and remapped override survive the fork.
     assert_eq!(store.resolved(entity, "args.value".parse().unwrap()), Some(Value::Number(42.0)));
     let desc = library::describe(&store, "GainCard").unwrap();
-    assert!(desc.contains("GainCardInputs") && desc.contains("// --- source ---"), "{desc}");
+    assert!(desc.contains("GainCardInputs") && !desc.contains("<definition"), "{desc}");
+    let parts: Vec<serde_json::Value> = desc.split_once("// --- authored parts ---\n").unwrap().1.lines()
+        .map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert!(parts.iter().any(|p| p["type"] == "text" && p["props"]["text.content"]["bind"].is_string()));
     // Undo restores the original std:readout definition.
     let _ = store.undo(0).unwrap();
     assert_eq!(expand::linked_definition(store.tree(), entity), Some(orig_def));
+}
+
+#[test]
+fn standard_javascript_definitions_round_trip_as_authored_data() {
+    for entry in standard::ENTRIES {
+        let (store, def) = standard::scratch_definition(entry.key).unwrap();
+        let saved = store.save();
+        let restored = Store::load(&saved).unwrap();
+        assert_eq!(standard::find(restored.tree(), entry.key), Some(def));
+        let description = library::describe(&restored, &format!("std:{}",entry.key)).unwrap();
+        assert!(description.contains(&format!("{}.component.js",entry.key)));
+        assert!(!description.contains("<definition "));
+        for id in restored.tree().descendants(def) {
+            if let Some(q) = restored.tree().get::<facet::Query>(id) {
+                let source = q.source.constant().and_then(|s|s.as_str()).unwrap();
+                assert!(!source.starts_with("kernel:"));
+                assert!(description.contains(source));
+            }
+        }
+    }
 }

@@ -258,3 +258,79 @@ The numeric presentation tween uses the existing frame clock and motion liveness
 it marks the drawn control dirty without publishing interpolated semantic values.
 Undo, external changes, direct dragging and disabling motion bypass stale easing.
 SVG export and saved files contain the target value.
+
+## JavaScript component definitions and reactive rows
+
+The SDK creates a component in one transaction. A builder runs once when
+defining the component. Every placement receives typed inputs and its own
+instance state. Changes to a placement settle inside Iron's graph.
+
+```js
+const tx = await iron.tx();
+const key = tx.defineComponent("ColorKey", {
+  width: 180, height: 90,
+  inputs: { labels: { type: "any", default: "[]" } },
+  build(c) {
+    c.repeat(c.root, c.in("labels"), (row, item, index) => {
+      c.node(row, "text", {
+        content: item,
+        x: 0,
+        y: { bind: index.formula + " * 18" }
+      });
+    }, { name: "Labels", key: "label => label" });
+  }
+});
+tx.place(key, page, { inputs: { labels: ["Apple", "Berry"] } });
+await tx.commit("Place color key");
+```
+
+Here `page` is an existing composition ID. A repeat callback builds one
+row template. The collection input and row item/index are graph bindings.
+Choose unique keys independent of order. A key expression follows Iron
+formula syntax. The standard repeat rules apply, including index fallback
+on duplicate keys. A component can also use separate `c.kernel` calls
+with explicit inputs and `draw: false` for data-only jobs. An algorithm
+belongs in such a job. It need not run once per repeated primitive.
+
+### Library build
+
+The 19 standard definitions live in [src/std](../../core/iron_document/src/std).
+They use the same [intent constructors](../../core/iron_document/src/std/component.ts)
+as the SDK. The standard modules name local bindings explicitly so they
+can refer forward to other parts. SDK builders allocate those aliases.
+See [legend](../../core/iron_document/src/std/legend.component.js) and
+[plot](../../core/iron_document/src/std/plot.component.js).
+
+Cargo invokes Bun on the trusted repository modules at build time.
+[The compiler](../../core/iron_document/compile-components.ts) emits a
+catalogue and data in Cargo's output directory. Rust resolves typed intents,
+aliases and facets when loading a definition. The authored document stores
+the resulting nodes and kernel source. Loading and rendering do not evaluate
+the authoring module again. Kernel execution remains sandboxed.
+Do not feed untrusted document source to the build compiler.
+
+Library inspection returns JS source and kernel text for standard parts.
+Document definitions expose authored properties, binding formulas, stable
+IDs and kernel text. This is inspection data, not a second document format.
+Gallery fixtures, general XML editing and tree views still have other callers.
+There is no standard XML fallback or schema change.
+
+### Qualification
+
+Before deletion, saved each standard::scratch_definition with Store::save
+and compared it with the same operation after conversion. All 19 files were
+byte-identical. The permanent library test covers save/load and kernel
+inspection. The editor test builds a repeated component, verifies a single
+callback, reverses overlapping rows, empties and refills the list and
+compares pixels with a cold projection. The iron_engine wasm-bench binary
+grew from 16,264,519 to 16,354,432 bytes uncompressed. Both source and
+compiled data are included. Next measure the startup and download tradeoff
+of serving inspection source separately before changing packaging.
+
+The iron_engine smoke harness reported readiness in 376 ms before and
+738 ms during parallel native tests after migration. Three isolated reruns
+reported 380, 365 and 363 ms. Treat these as a startup sanity check only.
+All 27 gallery tabs loaded without errors. The four final 5K Fourier
+drag crops matched the incremental collections build exactly, and ten
+playback windows had zero model requests and full projections. The final
+harmonics drag measured 6.28 ms median and 9.32 ms p95 over 60 redraws.

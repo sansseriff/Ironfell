@@ -11,9 +11,8 @@
 //! `port_spec`'s `port.signal`, a `channel`'s `channel.value`. `k.bind="e"`
 //! is `k="{= e}"` (the form a view prints a binding in, beside its value).
 //!
-//! The same language is the model's edits (`edit.rs`, plans/specs/markup.md)
-//! and the standard components (`std/*.xml`), so a component is data the
-//! engine reads, not code: anything one does, an agent's edit can do too.
+//! Typed SDK intents and compiled standard components enter at the same
+//! element builder without parsing XML.
 
 use crate::Tree;
 use crate::expr::Expr;
@@ -75,7 +74,7 @@ pub(crate) fn local_name(el: &El) -> Result<Option<&str>, String> {
 }
 
 /// [`ops`] on parsed elements.
-fn build(els: &[El], parent: Option<NodeId>, order: OrderKey, first: NodeId) -> Result<Built, String> {
+pub(crate) fn build(els: &[El], parent: Option<NodeId>, order: OrderKey, first: NodeId) -> Result<Built, String> {
     let mut names = Names::default();
     let mut ids = Vec::new();
     number(els, &mut first.raw(), &mut names.nodes, &mut ids)?;

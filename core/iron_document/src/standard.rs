@@ -113,32 +113,8 @@ impl Ids {
     }
 }
 
-/// Each standard component's markup (markup.rs): definitions as data, read
-/// at startup like the node types. Nothing here knows what one draws.
-pub(crate) fn source(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "slider" => include_str!("std/slider.xml"),
-        "button" => include_str!("std/button.xml"),
-        "clock" => include_str!("std/clock.xml"),
-        "field" => include_str!("std/field.xml"),
-        "readout" => include_str!("std/readout.xml"),
-        "dimension" => include_str!("std/dimension.xml"),
-        "callout" => include_str!("std/callout.xml"),
-        "legend" => include_str!("std/legend.xml"),
-        "laser" => include_str!("std/laser.xml"),
-        "fiber" => include_str!("std/fiber.xml"),
-        "signal_fiber" => include_str!("std/signal_fiber.xml"),
-        "meter" => include_str!("std/meter.xml"),
-        "energy" => include_str!("std/energy.xml"),
-        "plot" => include_str!("std/plot.xml"),
-        "plot_line" => include_str!("std/plot_line.xml"),
-        "plot_area" => include_str!("std/plot_area.xml"),
-        "plot_grid" => include_str!("std/plot_grid.xml"),
-        "plot_axis" => include_str!("std/plot_axis.xml"),
-        "plot_legend" => include_str!("std/plot_legend.xml"),
-        _ => return None,
-    })
-}
+// Trusted authoring modules and their precompiled create intents.
+include!(concat!(env!("OUT_DIR"), "/components.rs"));
 
 /// A standard kernel's code (plot.js, plot_layer.js): what a `kernel:<name>` source is.
 pub(crate) fn kernel(name: &str) -> Option<&'static str> {
@@ -159,14 +135,16 @@ pub fn find(doc: Tree<'_>, key: &str) -> Option<NodeId> {
 }
 
 /// The ops creating standard definition `key` under `library`, with ids
-/// from `first`: its markup, marked `import.source = std:<key>` so later
+/// from `first`: its definition, marked `import.source = std:<key>` so later
 /// placements reuse the copy. Returns the ops and the definition.
 pub fn definition_ops(key: &str, library: NodeId, order: OrderKey, first: u64) -> Result<(Vec<Op>, NodeId), String> {
-    let src = source(key).filter(|_| ENTRIES.iter().any(|e| e.key == key)).ok_or_else(|| format!("no standard component {key:?}"))?;
-    let mut built = crate::markup::ops(src, Some(library), order, NodeId::from_raw(first)).map_err(|e| format!("std:{key}: {e}"))?;
+    let (_, data, _) = component(key).filter(|_| ENTRIES.iter().any(|e| e.key == key)).ok_or_else(|| format!("no standard component {key:?}"))?;
+    let intent = serde_json::from_str(data).map_err(|e| format!("std:{key}: {e}"))?;
+    let root = crate::edit::intent(&intent, false, 0, &mut Default::default())?;
+    let mut built = crate::markup::build(&[root], Some(library), order, NodeId::from_raw(first)).map_err(|e| format!("std:{key}: {e}"))?;
     let def = match built.roots.as_slice() {
         [d] => *d,
-        _ => return Err(format!("std:{key}: the markup must hold one definition")),
+        _ => return Err(format!("std:{key}: expected one definition")),
     };
     // A kernel (`source="kernel:<name>"`, plans/bitter-lesson/plan-1.md
     // BL-3) is its code: the definition carries it, as any code model does.

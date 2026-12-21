@@ -2,6 +2,10 @@
 
 Technical and scientific communication in age of AI
 
+Building `iron_document` (including native Cargo tests) requires Bun on
+PATH to compile the [standard components](plans/specs/component-authoring.md#javascript-component-definitions-and-reactive-rows).
+The generated definitions load in Rust without a JavaScript host.
+
 ## Which engine am I running?
 
 [engine](engine/README.md) is the active WebGPU editor. Run `bun install`,

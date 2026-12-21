@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [JS component authoring](specs/component-authoring.md#javascript-component-definitions-and-reactive-rows) | iron_engine and shared document library replaced 19 XML component sources with JavaScript and shared SDK intent constructors. Keyed c.repeat passed real placement and reorder checks. |
 | [Incremental collections](../benchmarks/render/frame/fourier.md#incremental-collections) | iron_engine retained 790 rows across 59 N changes, no full projections. Keyed reorder and empty/refill passed at 1× and 2×. |
 | [Slow tick archive](rendering/implementation/qualification.md#iron_engine-frame-inspector) | 2026-12-21 · iron_engine saves >5 ms tick windows with gesture targets, phases and UI events across panel closure. Chrome verified reload, export, clear and eviction. |
 | [Retained Fourier](../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) | 2026-12-21 · iron_engine split axes and paths, moved cursor and marks into synchronous graph work, retained clipped placements and reused mesh slices. Timeline playback averaged 2.40 ms. Harmonic membership still projects the page. |

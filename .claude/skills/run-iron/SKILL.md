@@ -41,7 +41,7 @@ from the root with BASE exported. Run each with Bun under .claude/skills/run-iro
 Allow ~30 s for retained-gallery.mjs per theme (27 views, three motion pairs,
 zero errors), ~100 s for retained-vq.ts with VQ pointing at the private vq-1
 folder (32 rows), ~70 s for retained-passes.mjs with DISPLAY_XY and COUNTERS
-(16 rows, scaled LG only). retained-editor.mjs checks keyed reorder, empty/refill and cold pixels, plus two 1,026-cube
+(16 rows, scaled LG only). retained-editor.mjs checks a JavaScript component with c.repeat, keyed reorder, empty/refill and cold pixels, plus two 1,026-cube
 view lifetimes, color samples and an eight-byte raster upload.
 
 [5K iron_engine check](../../../benchmarks/render/coax3d/retained-5k.md)
@@ -1022,7 +1022,7 @@ and `Engine message failed theme … engine is not attached`.
 Tests that place a `std:plot` run its JS kernel (`std/plot.js`) through `bun`
 (`tests/run-kernels.ts`, called by `tests/kernels.rs` `settle`), so `bun` must be on
 the PATH for the `iron_document` suite. The library card's plot preview is baked from a
-kept kernel answer (`std/plot.preview.json`); after a change to `plot.js` or `plot.xml`,
+kept kernel answer (`std/plot.preview.json`); after a change to `plot.js` or `plot.component.js`,
 `plot::the_library_preview_keeps_the_kernel_s_current_answer` fails until you rerun it
 with `IRON_WRITE_PREVIEW=1`, which rewrites the file.
 

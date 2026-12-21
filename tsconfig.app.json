@@ -22,5 +22,5 @@
     }
   },
   "exclude": ["src-ui/wasm/**"],
-  "include": ["src-ui/**/*.ts", "src-ui/**/*.js", "src-ui/**/*.svelte"]
+  "include": ["core/iron_document/src/std/component.ts", "src-ui/**/*.ts", "src-ui/**/*.js", "src-ui/**/*.svelte"]
 }

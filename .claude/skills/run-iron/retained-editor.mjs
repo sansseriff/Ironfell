@@ -184,17 +184,41 @@ try {
   assert.ok((await counters()).work.projections>warm.work.projections);
   assert.ok(still.equals(await change(`<set id="${$outer}" x="120"/><set id="${$inner}" x="10"/>`)));
   // Keyed items overlap so a reorder with unchanged geometry must change pixels.
-  const keys = await page.evaluate(id => window.__iron.edit(`<edit>
-    <let id="$keys" in="${id}" value="{= list('red','blue')}"/>
-    <group id="$row" in="${id}" x="90" y="90" repeat.each="{= $keys}">
-      <rect w="50" h="44" fill.color="{= $row.repeat.item == 'red' ? @accent : @ink}"/>
-    </group>
-  </edit>`),result.returned);
+  const keys=await page.evaluate(page=>window.__iron.code.run(`
+    const tx=await iron.tx();
+    const rows=tx.createNode('${page}','let',{name:'Keys',value:{bind:"list('red','blue')"}});
+    let calls=0;
+    const part=tx.defineComponent('Swatches',{
+      width:50,height:44,inputs:{colors:{type:'any',default:'NaN'}},
+      build(c) {
+        c.repeat(c.root,c.in('colors'),(row,item,index)=>{
+          calls++;
+          c.node(row,'rect',{width:50,height:44,fill:{bind:item.formula+" == 'red' ? @accent : @ink"}});
+        },{name:'Swatch rows',key:'t => t'});
+      }
+    });
+    tx.place(part,'${page}',{x:90,y:90,inputs:{colors:rows.out()}});
+    const result=await tx.commit('Keyed component');
+    if(!result.ok) throw Error(JSON.stringify(result.errors));
+    return {calls,id:rows.id};
+  `),result.returned);
   assert.ok(keys.ok,JSON.stringify(keys));
+  assert.equal(keys.returned.calls,1);
+  const source=await page.evaluate(()=>window.__iron.code.library.describe("Swatches"));
+  assert.ok(source.includes("repeat.each") && !source.includes("<definition"),source);
   await page.waitForTimeout(300);
   const firstOrder=await clipPixels();
   const orderBefore=await counters();
-  const order=names=>change(`<set id="${keys.aliases.$keys}" value="{= list(${names})}"/>`);
+  const order=async names=>{
+    const result=await page.evaluate(([id,names])=>window.__iron.code.run(`
+      const tx=await iron.tx();
+      tx.set('${id}',{value:{bind:"list(${names})"}});
+      return await tx.commit("Change order");
+    `),[keys.returned.id,names]);
+    assert.ok(result.ok&&result.returned.ok,JSON.stringify(result));
+    await page.waitForTimeout(170);
+    return clipPixels();
+  };
   const reverse=await order("'blue','red'");
   assert.ok(!reverse.equals(firstOrder));
   const empty=await order("");

@@ -11,6 +11,7 @@
  * intents (`tx_apply`) planned by Rust's edit planner, one transaction, one
  * undo step. Nothing here saves the whole document or writes markup.
  */
+import { bind, definition, input as inputPort, output as outputPort, node as componentNode, repeat, kernel } from '../../core/iron_document/src/std/component';
 import type { ModelImage } from './images';
 import type { Picture } from './api';
 import { fromPixel, toPixel, presentationOf, PRESENTATION, PRESENTATION_SIZE, type CaptureFrame, type CaptureOptions } from './capture-frame';
@@ -159,6 +160,8 @@ interface ComponentSpec {
   build?: (c: ComponentBuilder) => void;
 }
 interface ComponentBuilder {
+  root: Ref;
+  repeat(parent: Ref, each: Out, build: (row: Ref, item: Out, index: Out) => void, options?: {name?:string; key?:string}): Ref;
   in(name: string): Out;
   size: { width: Out; height: Out };
   stack(parentOrOpts?: NodeRef | (BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }), opts?: BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
@@ -316,8 +319,6 @@ function formula(v: unknown): string {
   throw new Error(`cannot use ${JSON.stringify(v)} as an input`);
 }
 type Intent = Record<string, unknown>;
-/** A formula, for a prop. */
-const bind = (formula: string) => ({ bind: formula });
 
 const SHAPES = new Set(['path', 'rect', 'ellipse', 'text']);
 const PLOT_LAYERS = new Set(['std:plot_line', 'std:plot_area', 'std:plot_grid', 'std:plot_axis', 'std:plot_legend']);
@@ -1008,17 +1009,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const pr = this.ref('port_spec');
         inAliases.set(k, pr.alias);
         def.inDefaults[k] = p.default;
-        body.push({
-          type: 'port_spec', id: pr.alias, props: {
-            name: k, kind: 'value', dir: 'in', signal: toSlot(p.default),
-            ...(p.type ? { datatype: p.type } : {}), ...(p.group ? { group: p.group } : {}), ...(p.show ? { show: p.show } : {}),
-          },
-        });
+        body.push(inputPort(k, toSlot(p.default), {
+          id: pr.alias, ...(p.type ? { datatype: p.type } : {}), ...(p.group ? { group: p.group } : {}), ...(p.show ? { show: p.show } : {}),
+        }));
       }
       for (const [k, dtype] of Object.entries(spec.outputs ?? {})) {
         const pr = this.ref('port_spec');
         def.outSpecs[k] = pr.alias;
-        const node: Intent = { type: 'port_spec', id: pr.alias, props: { name: k, kind: 'value', dir: 'out', ...(dtype ? { datatype: dtype } : {}), signal: 0 } };
+        const node = outputPort(k, 0, { id: pr.alias, ...(dtype ? { datatype: dtype } : {}) });
         outNodes.set(k, node);
         body.push(node);
       }
@@ -1043,7 +1041,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         // its own picture was given (a stretch, a flexGrow), as std:plot's does; one that only reads ports
         // runs once for the instance, where output ports can read its data.
         const sized = !!def.defaultSize && Object.values(o.inputs ?? {}).some((v) => v instanceof Out && v.formula.includes(`${tmplRef.alias}.size`));
-        (sized ? tmplChildren : body).push({ type: 'code_model', id: m.alias, props: { name: o.name ?? 'kernel', model: 'code:js', debounce: 0, source: o.source, initial: bind('record(data: record(), scene: list())'), input: this.inputs(o.inputs ?? {}, this.uiInput(sized ? tmplRef.alias : undefined)) } });
+        (sized ? tmplChildren : body).push(kernel(m.alias, o.source, {
+          name: o.name ?? 'kernel', initial: bind('record(data: record(), scene: list())'),
+          input: this.inputs(o.inputs ?? {}, this.uiInput(sized ? tmplRef.alias : undefined)),
+        }));
         if (o.draw !== false) {
           const sg = this.ref('group');
           tmplChildren.push({ type: 'group', id: sg.alias, props: { name: `${name} scene`, x: 0, y: 0, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, children: scene2dChildren(sg.alias) });
@@ -1065,6 +1066,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         return r;
       };
       const builder: ComponentBuilder = {
+        root: tmplRef,
+        repeat: (parent, each, build, options = {}) => {
+          const row = this.ref('group');
+          const props = { name: options.name ?? 'rows', ...(options.key ? { 'repeat.key': bind(options.key) } : {}) };
+          addTmpl(parent, repeat(row.alias, each.formula, props, []), row);
+          build(row, new Out(row.alias+'.repeat.item'), new Out(row.alias+'.repeat.index'));
+          return row;
+        },
         in: (p) => { const a = inAliases.get(p); if (!a) throw new Error(`defineComponent ${name}: no input port ${JSON.stringify(p)}`); return new Out(a); },
         size: { width: new Out(`${tmplRef.alias}.size.w`), height: new Out(`${tmplRef.alias}.size.h`) },
         stack: (a, b) => {
@@ -1085,7 +1094,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         },
         node: (parent, type, props = {}) => {
           const nr = this.ref(type);
-          addTmpl(parent, { type, id: nr.alias, props: formulas(cssProps(props, { parentLayout: this.layoutOf(parent) })) }, nr);
+          addTmpl(parent, componentNode(type, { ...formulas(cssProps(props, { parentLayout: this.layoutOf(parent) })), id: nr.alias }), nr);
           return nr;
         },
         place: (childDef, parent, o = {}) => {
@@ -1110,7 +1119,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       };
       if (spec.build) spec.build(builder);
       body.push(tmplIntent);
-      this.create(this.libraryId, 'definition', def, { name }, body);
+      this.push({ op: 'create', in: this.id(this.libraryId), id: def.alias, ...definition(name, body) });
       for (const [from, to] of links) this.push({ op: 'link', from, to, rel: 'figures' });
       this.defs.set(name, { id: def.alias, inDefaults: def.inDefaults, outSpecs: def.outSpecs });
       return def;

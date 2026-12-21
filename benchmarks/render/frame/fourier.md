@@ -108,7 +108,7 @@ before considering any change to scheduling.
 
 ### Computation boundaries
 
-[Plot wiring](../../../core/iron_document/src/std/plot.xml) retains its
+[Plot wiring](../../../core/iron_document/src/std/plot.component.js) retains its
 public ports. The axes job measures tick labels, selects a scale-specific
 step, publishes keyed visible label rows, combined grid and tick paths,
 and a measured coordinate frame. The series job consumes the frame and

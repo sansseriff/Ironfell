@@ -122,22 +122,29 @@ pub fn describe(store: &StoreCore, name: &str) -> Result<String, String> {
     out.push_str(&format!("// {}\n", entry.map_or_else(|| format!("tx.place('{name}', page, {{ x, y, inputs: {{ … }} }});"), |e| e.example.replace('\n', "\n// "))));
     // Include source so the agent can read and extend parts without probing (`BL-21`).
     if let Some(key) = name.strip_prefix("std:")
-        && let Some(xml) = crate::standard::source(key)
+        && let Some((source, _, kernels)) = crate::standard::component(key)
     {
-        out.push_str(&format!("\n// --- source ({key}.xml) ---\n{xml}"));
-        for kname in xml.split("source=\"kernel:").skip(1).filter_map(|s| s.split('"').next()) {
+        out.push_str(&format!("\n// --- source ({key}.component.js) ---\n{source}"));
+        for &kname in kernels {
             if let Some(js) = crate::standard::kernel(kname) {
                 out.push_str(&format!("\n// --- kernel ({kname}.js) ---\n{js}"));
             }
         }
     } else {
-        let q = crate::view::ViewQuery {
-            relation: crate::view::ViewRelation::Tree, scope: Some(def), fidelity: crate::view::Fidelity::Full,
-            depth: None, expand: Vec::new(), omit_defaults: true, connections: Vec::new(),
-        };
-        if let Ok(xml) = crate::view::render_tree(doc, store.reactive(), &crate::view::By::default(), &q) {
-            out.push_str(&format!("\n// --- source ---\n{xml}"));
+        // A document definition has no source module. Report authored
+        // bindings with stable ids, without expanding instances or rows.
+        let tree = store.agent_tree(&crate::agent_api::TreeQuery {
+            scope: Some(def.to_string()), depth: None, include_derived: false,
+            leaves: crate::agent_api::Leaves::Only(vec!["-query.source".into()]),
+            authored_only: true, limit: None,
+        })?;
+        out.push_str("\n// --- authored parts ---\n");
+        for part in tree.nodes {
+            let props: serde_json::Map<_,_> = part.leaves.into_iter().map(|(k,l)| (k,l.authored)).collect();
+            let data = serde_json::json!({"id":part.id,"type":part.ty,"name":part.name,"parent":part.parent,"props":props,"entity":part.entity});
+            out.push_str(&format!("{data}\n"));
         }
+        if tree.truncated { out.push_str("// More parts available via iron.tree\n"); }
         for d in doc.descendants(def) {
             if let Some(q) = doc.get::<crate::facet::Query>(d)
                 && let Some(src) = q.source.constant().and_then(|v| v.as_str())

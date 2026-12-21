@@ -317,7 +317,7 @@ fn existing_names(store: &StoreCore, list: &[serde_json::Value]) -> Vec<VerbErro
 }
 
 /// One intent as the element `<edit>` would hold.
-fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut BTreeMap<(usize, String), Value>) -> Result<El, String> {
+pub(crate) fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut BTreeMap<(usize, String), Value>) -> Result<El, String> {
     use serde_json::Value as J;
     let o = v.as_object().ok_or("an intent is an object")?;
     let text = |k: &str| o.get(k).and_then(J::as_str);

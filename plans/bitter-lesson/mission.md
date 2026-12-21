@@ -283,23 +283,13 @@ oracle; retain both axes of the sleeping scaling test.
 
 #### M2 follow-up · Standard component source before M3
 
-Revisit before the next broad plot decomposition or choosing a package
-source format, whichever comes first. [Plan 1 §5](plan-1.md#5-staged-for-plan-2-explicitly-out-of-scope-for-plan-1)
-left the standard XML fixtures open. [BL-22 E3](plan-2.md) kept JavaScript
-transactions as the agent interface. That experiment did not decide
-whether to replace Rust's bundled component definitions.
-
-1. Inventory internal readers, fixtures, tests and library descriptions.
-   Keep agent examples and edits on tx.defineComponent, tx.place and
-   tx.override. Avoid expanding the XML dialect.
-2. Try one small component then std:plot through the existing typed intents.
-   Check multiple kernels, repeated parts, machines, slots, context,
-   overrides and source inspection. Compare canonical authored data,
-   undo, pixels, warm cursor requests, startup and binary size.
-3. Require standalone Rust loading without a JS runtime and one canonical
-   definition per component. Consider generating data at build time.
-   Delete superseded fixtures and readers only after all callers move.
-   Keep the editable Svelte experiment closed.
+[JavaScript component definitions and reactive rows](../specs/component-authoring.md#javascript-component-definitions-and-reactive-rows)
+replaced all 19 standard XML definitions. The SDK and library share intent
+constructors. Saved documents matched byte for byte. Keep the editable
+Svelte experiment closed. Next compare packaging and startup costs of
+bundled source versus separate inspection assets, and measure lookup
+maintenance during large keyed edits. General XML edit and view callers
+remain separate from the standard component build.
 
 #### M3 · Portable component packages (planned, capability 5.3)
 

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "clipboard.rs"]
+mod clipboard;
 use iron_document::composition::{self, Dims};
 use iron_document::contexts::{self, Field, Focus, Values};
 use kurbo::{Affine, Point};
@@ -118,6 +120,8 @@ impl Work {
             pan_replays,
             prepared_draws,
             batch_bytes,
+            overlay_updates,
+            overlay_pixels,
             compositions,
             cameras,
             rebuilds,
@@ -136,6 +140,12 @@ impl Work {
         )
     }
 }
+struct MoveDrag {
+    handle: iron_document::DragHandle,
+    into_page: Affine,
+    snap: Option<snap::Snap>,
+    duplicate: Option<(iron_document::Version, NodeId)>,
+}
 enum Gesture {
     Draw(tools::Press),
     Grip(tools::Grip),
@@ -143,7 +153,7 @@ enum Gesture {
     Pan,
     Orbit,
     Transform(transform::Grip, Option<NodeId>),
-    Drag(iron_document::DragHandle, Affine, Option<snap::Snap>),
+    Drag(MoveDrag),
 }
 fn emit(event: Value) {
     send_event_from_worker(event.to_string());
@@ -205,7 +215,7 @@ impl Editor {
         Self {
             doc: Store::new(),
             selection: vec![],
-            instance: "initial".into(),
+            instance: js_sys::Math::random().to_string(),
             views: vec![],
             changed: true,
             gpu: None,
@@ -518,8 +528,7 @@ impl Editor {
         let session = self.doc.session_version();
         let authored = version != self.version;
         let reset = self.reset;
-        let structure =
-            reset || delta.structural() || delta.geometry.structure || !delta.relations.is_empty();
+        let structure = reset || panels::scene_structure(&self.doc, &delta);
         if structure {
             self.sync_views();
         }
@@ -634,7 +643,9 @@ impl Editor {
                     overlay.as_ref(),
                     self.hover_panel.as_deref().zip(self.hovered),
                     self.gesture.as_ref().and_then(|(panel, g)| match g {
-                        Gesture::Drag(_, _, Some(s)) => Some((panel.as_str(), s.guides())),
+                        Gesture::Drag(MoveDrag { snap: Some(s), .. }) => {
+                            Some((panel.as_str(), s.guides()))
+                        }
                         _ => None,
                     }),
                     &delta,
@@ -939,6 +950,54 @@ impl Editor {
         self.finish(true);
         self.switch_tool(tool);
     }
+    // Switch the gesture target only at an Alt transition. Rebase at the
+    // original local grab point so the cursor stays attached to the shape.
+    fn retarget_drag(&mut self) -> Result<(), String> {
+        let Some((panel, Gesture::Drag(drag))) = &mut self.gesture else {
+            return Ok(());
+        };
+        let alt = self.modifiers & 4 != 0;
+        if alt == drag.duplicate.is_some() {
+            return Ok(());
+        }
+        let Some(view) = self.views.iter().find(|v| v.id == *panel) else {
+            return Ok(());
+        };
+        let id = drag.handle.node;
+        if view.page.is_session()
+            || id.is_session()
+            || id.is_expanded()
+            || (alt && self.press_origin.distance(self.pointer) <= view.slop())
+        {
+            return Ok(());
+        }
+        self.doc.end_drag(&drag.handle);
+        self.doc.cancel_gesture();
+        let target = if let Some((version, original)) = drag.duplicate.take() {
+            if !self.doc.retract(version, js_sys::Date::now() as u64) {
+                return Err("Another edit followed the duplicate".into());
+            }
+            original
+        } else {
+            let copy = iron_document::copy::duplicate(&self.doc, &[id])?;
+            let target = *copy.roots.first().ok_or("No editable shape to duplicate")?;
+            let version =
+                crate::document::commit_human(&mut self.doc, "Duplicate".into(), copy.ops)?;
+            drag.duplicate = Some((iron_document::Version(version), id));
+            target
+        };
+        drag.snap = (self.snapping
+            && composition::composition_of(self.doc.tree(), target) == Some(view.page))
+        .then(|| snap::Snap::begin(&self.doc, view, target, view.world(self.press_origin)))
+        .flatten();
+        self.doc.begin_gesture(&[target]);
+        if view.policy.is(Field::ANIMATE_KEYS, "off") {
+            self.doc.unkeyed_gesture()
+        }
+        drag.handle = self.doc.begin_drag(target, drag.handle.anchor);
+        self.select_one(Some(target));
+        Ok(())
+    }
     fn motion(&mut self, x: f32, y: f32) {
         let at = Point::new(x as f64 * self.dpr, y as f64 * self.dpr);
         let delta = at - self.pointer;
@@ -952,6 +1011,12 @@ impl Editor {
         }
         if self.drawing.tool == Tool::Pen && self.drawing.destination.is_some() {
             self.changed = true;
+        }
+        if let Err(reason) = self.retarget_drag() {
+            self.gesture = None;
+            self.changed = true;
+            emit(json!({"ty":"commandFailed","id":"duplicate","reason":reason}));
+            return;
         }
         let Some((panel, g)) = &mut self.gesture else {
             return;
@@ -984,7 +1049,12 @@ impl Editor {
             Gesture::Pan => v.transform = Affine::translate(delta) * v.transform,
             Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
             Gesture::Transform(g, ..) => g.update(&mut self.doc, v.world(at), self.modifiers),
-            Gesture::Drag(h, into_page, snap) => {
+            Gesture::Drag(MoveDrag {
+                handle: h,
+                into_page,
+                snap,
+                ..
+            }) => {
                 let point = v.world(at);
                 let p = *into_page
                     * snap
@@ -1155,7 +1225,12 @@ impl Editor {
                 }
                 self.gesture = Some((
                     panel,
-                    Gesture::Drag(self.doc.begin_drag(id, [p.x, p.y]), into_page, snap),
+                    Gesture::Drag(MoveDrag {
+                        handle: self.doc.begin_drag(id, [p.x, p.y]),
+                        into_page,
+                        snap,
+                        duplicate: None,
+                    }),
                 ));
             }
         }
@@ -1315,16 +1390,37 @@ impl Editor {
                     self.select_one(under);
                 }
             }
-            Gesture::Drag(h, _, _) => {
-                self.doc.end_drag(&h);
+            Gesture::Drag(drag) => {
+                self.doc.end_drag(&drag.handle);
+                let ts = js_sys::Date::now() as u64;
+                let mut rollback = cancel;
                 if cancel {
                     self.doc.cancel_gesture();
-                } else if let Some(Err(e)) = self.doc.commit_gesture(
-                    "Move",
-                    iron_document::Actor::Human,
-                    js_sys::Date::now() as u64,
-                ) {
-                    emit(json!({"ty":"commandFailed","id":"move","reason":format!("{e:?}")}));
+                } else if let Some(result) =
+                    self.doc
+                        .commit_gesture("Move", iron_document::Actor::Human, ts)
+                {
+                    match result {
+                        Ok(_) => {
+                            if let Some((version, _)) = drag.duplicate {
+                                self.doc.merge_with_previous(version, "Duplicate and move");
+                            }
+                        }
+                        Err(e) => {
+                            rollback = true;
+                            emit(
+                                json!({"ty":"commandFailed","id":"move","reason":format!("{e:?}")}),
+                            );
+                        }
+                    }
+                }
+                if rollback && let Some((version, id)) = drag.duplicate {
+                    if !self.doc.retract(version, ts) {
+                        emit(
+                            json!({"ty":"commandFailed","id":"duplicate","reason":"Another edit followed the duplicate"}),
+                        );
+                    }
+                    self.select_one(Some(id));
                 }
             }
         }
@@ -1406,7 +1502,14 @@ impl Editor {
                     MiddleBt { down: true } => self.down(true),
                     Modifiers { m } => {
                         self.hover_dirty |= self.modifiers != m;
+                        let toggle = (self.modifiers ^ m) & 4 != 0;
                         self.modifiers = m;
+                        if toggle && matches!(self.gesture, Some((_, Gesture::Drag(_)))) {
+                            self.motion(
+                                (self.pointer.x / self.dpr) as f32,
+                                (self.pointer.y / self.dpr) as f32,
+                            );
+                        }
                     }
                     MouseWheel { dx, dy, mode } => {
                         if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
@@ -1466,6 +1569,8 @@ impl Editor {
                             }
                         }
                     }
+                    Command { id } if id == "copy" => self.copy_shapes(),
+                    Paste { text, x, y } => self.paste_shapes(&text, x.zip(y)),
                     Command { id } if id == "undo" || id == "redo" => {
                         self.finish(true);
                         let _ = self.call(&id, &[]);

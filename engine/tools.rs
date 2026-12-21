@@ -38,6 +38,7 @@ pub struct Drawing {
 pub struct Overlay {
     pub outline: BezPath,
     pub anchors: Vec<Point>,
+    pub radii: Vec<Point>,
 }
 
 pub struct Press {

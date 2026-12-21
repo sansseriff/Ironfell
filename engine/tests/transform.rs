@@ -15,6 +15,7 @@ mod tools {
     pub struct Overlay {
         pub outline: kurbo::BezPath,
         pub anchors: Vec<kurbo::Point>,
+        pub radii: Vec<kurbo::Point>,
     }
 }
 #[path = "../transform.rs"]
@@ -113,4 +114,68 @@ fn rotated_corner_keeps_opposite_fixed_and_stale_grip_cannot_commit() {
     grip.finish(&mut doc, false, 2);
     assert_eq!(doc.active_gesture(), Some(next));
     assert_eq!(doc.local_bounds(id).unwrap().geometry.width(), 100.);
+}
+
+fn radii(doc: &Store, id: NodeId) -> [f64; 4] {
+    ["corners.tl", "corners.tr", "corners.br", "corners.bl"].map(|key| {
+        doc.resolved(id, key.parse().unwrap())
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.)
+    })
+}
+
+#[test]
+fn radius_dots_use_css_pixels_on_each_axis() {
+    let (doc, id, mut v) = scene();
+    v.transform = Affine::scale_non_uniform(4., 1.6);
+    let mut o = tools::Overlay::default();
+    let grip = transform::overlay(&doc, id, &v, Point::new(20.5, 37.5), &mut o).unwrap();
+    assert_eq!(grip.cursor(), "radius");
+    assert_eq!(
+        o.radii,
+        [
+            Point::new(68., 60.),
+            Point::new(412., 60.),
+            Point::new(412., 100.),
+            Point::new(68., 100.),
+        ]
+    );
+    assert!(transform::overlay(&doc, id, &v, Point::new(20.6, 37.5), &mut tools::Overlay::default()).is_none());
+    v.transform = Affine::scale_non_uniform(4., 1.59);
+    let mut small = tools::Overlay::default();
+    transform::overlay(&doc, id, &v, Point::ORIGIN, &mut small);
+    assert!(small.radii.is_empty());
+    assert_eq!(small.anchors.len(), 4);
+}
+
+#[test]
+fn radius_tracks_local_pointer_and_commits_once() {
+    let (mut doc, id, v) = scene();
+    let mut grip = transform::overlay(&doc, id, &v, Point::new(96., 66.), &mut tools::Overlay::default()).unwrap();
+    grip.start(&mut doc);
+    grip.update(&mut doc, Point::new(90., 55.), 1);
+    assert_eq!(radii(&doc, id), [22.5; 4]);
+    let mut o = tools::Overlay::default();
+    transform::overlay(&doc, id, &v, Point::ORIGIN, &mut o);
+    assert_eq!(o.radii[2], Point::new(175., 115.));
+    grip.update(&mut doc, Point::new(30., 30.), 4);
+    assert_eq!(radii(&doc, id), [22.5, 22.5, 30., 22.5]);
+    grip.finish(&mut doc, false, 1);
+    assert_eq!(radii(&doc, id), [22.5, 22.5, 30., 22.5]);
+    doc.undo(2).unwrap().unwrap();
+    assert_eq!(radii(&doc, id), [0.; 4]);
+}
+
+#[test]
+fn alt_radius_changes_only_one_corner_and_cancels() {
+    let (mut doc, id, v) = scene();
+    let mut grip = transform::overlay(&doc, id, &v, Point::new(96., 34.), &mut tools::Overlay::default()).unwrap();
+    grip.start(&mut doc);
+    grip.update(&mut doc, Point::new(84., 34.), 4);
+    assert_eq!(radii(&doc, id), [0., 20., 0., 0.]);
+    grip.update(&mut doc, Point::new(120., 18.), 4);
+    assert_eq!(radii(&doc, id), [0.; 4]);
+    grip.update(&mut doc, Point::new(90., 40.), 4);
+    grip.finish(&mut doc, true, 1);
+    assert_eq!(radii(&doc, id), [0.; 4]);
 }

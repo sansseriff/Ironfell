@@ -78,6 +78,46 @@ try {
   await key("r");await drag(650,250,750,350);
   assert.equal((await selected())[0]?.type,"rect");
   console.log("iron_engine context validation and undo passed");
+  const original=(await selected())[0].node;
+  const rectLine=async id=>(await xml()).split("\n").find(s=>s.includes('id="'+id+'"'));
+  assert.equal(await cursor(664,264),"radius");
+  // The four white dots must actually be painted inside the grey fill.
+  const centers=await page.evaluate(async src=>{
+    const img=new Image();img.src=src;await img.decode();
+    const c=document.createElement("canvas");c.width=img.width;c.height=img.height;
+    const ctx=c.getContext("2d");ctx.drawImage(img,0,0);
+    const at=(x,y)=>ctx.getImageData(x*devicePixelRatio,y*devicePixelRatio,1,1).data[0];
+    return [at(64,114),at(136,114),at(136,186),at(64,186),at(100,150)];
+  },"data:image/png;base64,"+(await shot()).toString("base64"));
+  assert.deepEqual(centers,[255,255,255,255,217]);
+  await drag(664,264,680,280);
+  assert.match(await rectLine(original),/tl="30" tr="30" br="30" bl="30"/);
+  await key("Meta+z");
+  await page.keyboard.down("Alt");
+  await drag(664,264,680,280);
+  await page.keyboard.up("Alt");
+  assert.match(await rectLine(original),/tl="30" tr="0" br="0" bl="0"/);
+  await key("Meta+z");
+  const count=async()=>((await xml()).match(/<rect\b/g)||[]).length;
+  const before=await count();
+  await page.keyboard.down("Alt");
+  await drag(700,300,840,320);
+  await page.keyboard.up("Alt");
+  const copy=(await selected())[0].node;
+  assert.notEqual(copy,original);
+  assert.equal(await count(),before+1);
+  assert.match(await rectLine(copy),/x="790" y="270"/);
+  assert.match(await rectLine(original),/x="650" y="250"/);
+  await key("Meta+z");
+  assert.equal(await count(),before);
+  await move(700,300);await page.mouse.down();await move(840,320);await wait();
+  await page.keyboard.down("Alt");await wait();assert.equal(await count(),before+1);
+  await page.keyboard.up("Alt");await wait();assert.equal(await count(),before);
+  await page.keyboard.down("Alt");await wait();assert.equal(await count(),before+1);
+  await key("Escape");await page.mouse.up();await page.keyboard.up("Alt");await wait();
+  assert.equal(await count(),before);
+  assert.match(await rectLine(original),/x="650" y="250"/);
+  console.log("iron_engine Alt drag, retarget, cancel and undo passed");
   await key("r");await drag(800,390,860,450);
   await drag(830,420,832,282,async()=>{
     assert.ok(await pixels([242,71,33])>25,"missing red alignment guide");

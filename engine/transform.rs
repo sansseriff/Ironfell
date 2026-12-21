@@ -40,11 +40,28 @@ fn bounds(doc: &Store, id: NodeId) -> Option<Rect> {
     }
 }
 
+const RADII: [&str; 4] = ["corners.tl", "corners.tr", "corners.br", "corners.bl"];
+
+fn corner(rect: Rect, i: usize) -> (Point, Vec2) {
+    let c = CORNERS[i];
+    (
+        Point::new(rect.x0 + c.x * rect.width(), rect.y0 + c.y * rect.height()),
+        Vec2::new(1. - 2. * c.x, 1. - 2. * c.y),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Resize(Point),
+    Rotate,
+    Radius(usize),
+}
+
 pub struct Grip {
     id: NodeId,
     gesture: Option<GestureId>,
     cursor: &'static str,
-    resize: Option<Point>,
+    action: Action,
     can: [bool; 2],
     start: Point,
     local: Affine,
@@ -66,7 +83,13 @@ pub fn overlay(doc: &Store, id: NodeId, v: &View, at: Point, o: &mut Overlay) ->
         world = Affine::new(doc.world_affine(embed).0) * world;
         chain.splice(..0, contexts::chain_of(tree, embed));
     }
-    if chain.last() != Some(&id) || !doc.resolver().values(&chain, chain.len() - 1).has(Field::GRIPS, "box") {
+    if chain.last() != Some(&id) {
+        return None;
+    }
+    let policy = doc.resolver().values(&chain, chain.len() - 1);
+    let show_box = policy.has(Field::GRIPS, "box");
+    let show_radius = tree.ty_of(id)?.name() == "rect" && policy.has(Field::GRIPS, "shape");
+    if !show_box && !show_radius {
         return None;
     }
     let rect = bounds(doc, id)?;
@@ -79,12 +102,6 @@ pub fn overlay(doc: &Store, id: NodeId, v: &View, at: Point, o: &mut Overlay) ->
     }
     let p = v.transform * at;
     let corners = CORNERS.map(|c| frame * c);
-    o.outline.move_to(corners[0]);
-    for c in &corners[1..] {
-        o.outline.line_to(*c);
-    }
-    o.outline.close_path();
-
     let free = |key: &str| {
         let path = key.parse().unwrap();
         tree.leaf(id, path).is_some() && !matches!(doc.handle(id, path), Handle::Locked(_))
@@ -95,9 +112,62 @@ pub fn overlay(doc: &Store, id: NodeId, v: &View, at: Point, o: &mut Overlay) ->
         "empty" | "slider" => ["", ""],
         _ => ["transform2d.sx", "transform2d.sy"],
     };
-    let can = axes.map(|key| !key.is_empty() && free(key));
-    if can[0] || can[1] {
-        o.anchors.extend(corners);
+    let can = axes.map(|key| show_box && !key.is_empty() && free(key));
+    if show_box {
+        o.outline.move_to(corners[0]);
+        for c in &corners[1..] {
+            o.outline.line_to(*c);
+        }
+        o.outline.close_path();
+        if can[0] || can[1] {
+            o.anchors.extend(corners);
+        }
+    }
+    let grip = |cursor, action| {
+        Some(Grip {
+            id,
+            gesture: None,
+            cursor,
+            action,
+            can,
+            start: at,
+            local: Affine::new(doc.local_affine(id).0),
+            inverse: world.inverse(),
+            rect,
+            rot: num(doc, id, "transform2d.rot")?,
+            scale: Vec2::new(num(doc, id, "transform2d.sx")?, num(doc, id, "transform2d.sy")?),
+        })
+    };
+    let mut radius_hit = None;
+    if show_radius {
+        let screen = v.transform * world;
+        let [a, b, c, d, _, _] = screen.as_coeffs();
+        let (kx, ky) = (a.hypot(b).max(1e-9), c.hypot(d).max(1e-9));
+        let min = 48. * v.dpr;
+        if rect.width() * kx >= min && rect.height() * ky >= min {
+            let radii = iron_document::shape::clamp_radii(
+                rect.width(),
+                rect.height(),
+                RADII.map(|key| num(doc, id, key).unwrap_or(0.)),
+            );
+            let inset = 14. * v.dpr;
+            for (i, r) in radii.into_iter().enumerate() {
+                let (at, inward) = corner(rect, i);
+                let dx = r.max(inset / kx).min(rect.width() * 0.5);
+                let dy = r.max(inset / ky).min(rect.height() * 0.5);
+                let dot = screen * (at + Vec2::new(inward.x * dx, inward.y * dy));
+                o.radii.push(dot);
+                if radius_hit.is_none() && dot.distance(p) <= 7. * v.dpr {
+                    radius_hit = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(i) = radius_hit {
+        return grip("radius", Action::Radius(i));
+    }
+    if !show_box {
+        return None;
     }
     let nearest = |dist: [f64; 4]| {
         let i = (0..4).min_by(|&i, &j| dist[i].total_cmp(&dist[j])).unwrap();
@@ -138,19 +208,7 @@ pub fn overlay(doc: &Store, id: NodeId, v: &View, at: Point, o: &mut Overlay) ->
     } else {
         ["resize:0", "resize:45", "resize:90", "resize:135"][angle.rem_euclid(4) as usize]
     };
-    Some(Grip {
-        id,
-        gesture: None,
-        cursor,
-        resize: (!rotate).then_some(g),
-        can,
-        start: at,
-        local: Affine::new(doc.local_affine(id).0),
-        inverse: world.inverse(),
-        rect,
-        rot: num(doc, id, "transform2d.rot")?,
-        scale: Vec2::new(num(doc, id, "transform2d.sx")?, num(doc, id, "transform2d.sy")?),
-    })
+    grip(cursor, if rotate { Action::Rotate } else { Action::Resize(g) })
 }
 
 impl Grip {
@@ -175,6 +233,24 @@ impl Grip {
     fn preview(&self, doc: &mut Store, at: Point, mods: u8) -> Result<(), String> {
         let id = self.id;
         let ty = doc.tree().ty_of(id).ok_or("selection removed")?.name();
+        if let Action::Radius(i) = self.action {
+            let rect = bounds(doc, id).ok_or("missing rectangle bounds")?;
+            let (corner, inward) = corner(rect, i);
+            let delta = self.inverse * at - corner;
+            let r = (delta.dot(inward) * 0.5).clamp(0., rect.width().min(rect.height()) * 0.5);
+            for (j, key) in RADII.into_iter().enumerate() {
+                if mods & 4 != 0 && i != j {
+                    continue;
+                }
+                if num(doc, id, key).is_some_and(|old| (old - r).abs() < 1e-9) {
+                    continue;
+                }
+                if let Err(reason) = doc.preview_target(id, key.parse().unwrap(), Value::Number(r)) {
+                    log::debug!("{id}.{key}: {reason}");
+                }
+            }
+            return Ok(());
+        }
         let mut put = |key: &str, value: f64| {
             let path = key.parse().unwrap();
             if !value.is_finite() {
@@ -186,7 +262,7 @@ impl Grip {
             doc.preview_target(id, path, Value::Number(value))
         };
         let r = self.rect;
-        let origin = if let Some(g) = self.resize {
+        let origin = if let Action::Resize(g) = self.action {
             let anchor = if mods & 4 != 0 {
                 r.center()
             } else {
@@ -254,7 +330,11 @@ impl Grip {
         if cancel {
             doc.cancel_gesture();
         } else if let Some(Err(e)) = doc.commit_gesture(
-            if self.resize.is_some() { "resize" } else { "rotate" },
+            match self.action {
+                Action::Resize(_) => "resize",
+                Action::Rotate => "rotate",
+                Action::Radius(_) => "round corners",
+            },
             Actor::Human,
             now,
         ) {

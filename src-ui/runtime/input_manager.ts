@@ -1,9 +1,9 @@
 import type { UiRequest } from './protocol';
 
-import { beginCopy, canvasOwnsCopy, pastedFragment } from './clipboard';
+import { beginCopy, canvasOwnsCopy, lastCopied, pastedFragment } from './clipboard';
 import { isToolLetter } from './tool_keys';
 import { commandsFor } from './commands.svelte';
-import { chordOf } from './chords';
+import { chordOf, MAC } from './chords';
 
 export interface InputPoster {
     post(data: UiRequest): void;
@@ -279,6 +279,13 @@ export class InputManager {
         // command starts the write here, inside the user gesture.
         const chord = editing ? null : chordOf(event);
         const bound = chord ? commandsFor(chord) : [];
+        // The native shortcut reaches the DOM paste listener. The other
+        // modifier (Ctrl+V on macOS) has no browser paste action.
+        if (chord === 'mod+v' && !bound.length && (MAC ? event.ctrlKey : event.metaKey)) {
+            event.preventDefault();
+            if (!event.repeat) void this.pasteShortcut();
+            return;
+        }
         if (chord && bound.length) {
             const onSelection = bound.every((c) => c.selection);
             const copies = bound.some((c) => c.clip === 'write');
@@ -309,6 +316,13 @@ export class InputManager {
                 this.keyFrameScheduled = false;
             });
         }
+    }
+
+    private async pasteShortcut() {
+        let text: string;
+        try { text = await navigator.clipboard.readText(); }
+        catch { text = lastCopied(); }
+        if (text) this.post({ ty: 'paste', text });
     }
 
     private onKeyUp(event: KeyboardEvent) {

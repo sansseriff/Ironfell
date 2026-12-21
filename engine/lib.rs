@@ -7,18 +7,18 @@ mod display_list;
 #[path = "render3d/forward.rs"]
 mod forward;
 mod interaction;
-mod pen;
-mod shapes;
-mod tools;
-mod snap;
-mod transform;
 #[allow(dead_code, unexpected_cfgs)]
 #[path = "../core/render/mesh.rs"]
 mod mesh;
+mod pen;
 mod projection;
 #[path = "../core/render/retained_buffer.rs"]
 mod retained_buffer;
+mod shapes;
+mod snap;
 mod timeline;
+mod tools;
+mod transform;
 use forward::{Draw, Forward, Frame, Geometry};
 use iron_document::{Interest, NodeId, Store, query};
 use serde_json::{Value, json};
@@ -132,7 +132,13 @@ extern "C" {
     #[wasm_bindgen(js_namespace=performance, js_name=now)]
     fn now_ms() -> f64;
 }
-fn pipeline(d: &Device, src: String, entry: &str, format: TextureFormat) -> RenderPipeline {
+fn pipeline(
+    d: &Device,
+    src: String,
+    entry: &str,
+    format: TextureFormat,
+    blend: Option<BlendState>,
+) -> RenderPipeline {
     let shader = d.create_shader_module(ShaderModuleDescriptor {
         label: None,
         source: ShaderSource::Wgsl(src.into()),
@@ -149,7 +155,11 @@ fn pipeline(d: &Device, src: String, entry: &str, format: TextureFormat) -> Rend
         fragment: Some(FragmentState {
             module: &shader,
             entry_point: Some(entry),
-            targets: &[Some(format.into())],
+            targets: &[Some(ColorTargetState {
+                format,
+                blend,
+                write_mask: ColorWrites::ALL,
+            })],
             compilation_options: Default::default(),
         }),
         primitive: Default::default(),
@@ -264,6 +274,8 @@ struct Work {
     pan_replays: u64,
     prepared_draws: u64,
     batch_bytes: u64,
+    overlay_updates: u64,
+    overlay_pixels: u64,
     compositions: u64,
     cameras: u64,
     rebuilds: u64,

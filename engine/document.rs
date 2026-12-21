@@ -38,9 +38,7 @@ fn dims(doc: Tree<'_>, c: NodeId) -> &'static str {
 }
 impl Editor {
     fn renew_instance(&mut self) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static NEXT: AtomicUsize = AtomicUsize::new(1);
-        self.instance = format!("{}-{}", js_sys::Date::now(), NEXT.fetch_add(1, Ordering::Relaxed));
+        self.instance = js_sys::Math::random().to_string();
         self.changed = true;
     }
     // A late query from the old store must never publish to a reused node id.
@@ -1362,7 +1360,7 @@ fn human_edit(store: &mut Store, label: String, ops: Vec<iron_document::Op>) -> 
     commit_human(store, label, ops).map(|version| json!({"ok":true,"version":version}).to_string()).unwrap_or_else(fail)
 }
 
-fn commit_human(store: &mut Store, label: String, ops: Vec<iron_document::Op>) -> Result<u64, String> {
+pub(super) fn commit_human(store: &mut Store, label: String, ops: Vec<iron_document::Op>) -> Result<u64, String> {
     let input = TransactionInput { label, actor: Actor::Human, ts: timestamp(), idempotency_key: None, ops, exact: false };
     store.apply(input).map(|a| a.version.0).map_err(|es| es.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))
 }

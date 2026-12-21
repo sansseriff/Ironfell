@@ -225,9 +225,7 @@ comparisons park the pointer consistently to separate hover from document pixels
 
 The current scope is one 2D selection. Move snapping uses visible stable
 siblings in the same composition. Verify resize and pen guides, nested
-embeds, multi-selection and special shape handles separately. Hover
-changes can still repack a panel. Profile that cost on a large page
-before deciding whether to separate overlay submission. Test each new
+embeds, multi-selection and additional shape handles separately. Test each new
 context mechanism on a JS-authored example as well as the built-in page.
 
 ### Picking and creation parity in iron_engine
@@ -275,3 +273,56 @@ bypass, exact cubic subdivision and closed seam removal. Component-main
 destination search still approximates painted descendants with bounds.
 Next cover clipped mains, conversion with binding cuts, unequal handles
 and tool changes across panels. The frozen host was only a reference.
+
+
+### Independent interaction layers in iron_engine
+
+21 December 2026 · Chrome WebGPU on macOS, normal demo worker, 1× and 2×.
+[Overlay fixture](../../../.claude/skills/run-iron/retained-overlays.mjs)
+uses the same square, linked shadow and embedded assembly as the smoke test.
+On 4a6d3c03 at 1×, moving onto and off the square visited 34 placements,
+composed twice and rendered the embedded camera twice. The new path presents
+twice with zero document placements, batch bytes, projections, compositions,
+world rebuilds or camera draws. The hover crop changes and returns to the
+original pixels. The overlay paints 7,056 physical pixels at 1× and 27,556 at
+2×, with no paint on clear. These count rectangular target area, excluding
+MSAA and final presentation. This establishes skipped work. It does not
+measure input-to-display latency or guarantee lower frame time.
+
+The [reactive execution study](../research/reactive-execution.md) distinguishes
+membership, contents, resource handles and execution. The implementation uses
+one settled Store delta and applies that distinction at three boundaries.
+
+- Selection relations and the session nodes created on first selection are
+  metadata. Keep resolved changes from selection bindings. A selection with
+  no drawing consumers updates the overlay alone.
+- Resolve highlight geometry through occurrence indices and group ranges.
+  Keep the panel image and page batches across hover, selection, previews
+  and guides. Paint a clipped premultiplied layer, reuse its texture and
+  binding at equal extent and release it on clear or panel removal. Trim
+  scratch attachments against live extents. A page edit currently refreshes
+  active chrome conservatively.
+- The 3D world reads composition membership and resolved mesh and pose leaves.
+  A 2D position edit and duplication of the animated square both redraw the
+  document while retaining the embedded camera image. Reuse requires the
+  same world revision token, page, camera uniforms and target extent. Equal
+  dimensions alone cannot establish validity. A world rebuilt in the same
+  slot receives a fresh token. The live Coax and cube controls separately
+  exercise changing views, reorder, empty and refill. The native
+  `forward_pages_rebind_patch_and_retire` GPU test checked revision identity
+  for two cameras before divergence, after catch-up and after replacement.
+
+The [context fixture](../../../.claude/skills/run-iron/retained-contexts.mjs)
+checks the four inset circle centers, cursor, 30-unit all-corner and Alt
+single-corner results, Alt-drag retargeting, Escape and single undo.
+The [clipboard fixture](../../../.claude/skills/run-iron/retained-clipboard.mjs)
+uses real Ctrl and Cmd events and checks fragment identity, geometry,
+one native paste event, fresh IDs and one undo per paste. Run it in a test
+browser with clipboard permissions. Ctrl+V on macOS can request clipboard
+access. The tab's last copy is available if reading is denied.
+
+Next measure hit testing and overlay target allocation during rapid movement
+over large scenes. Picking still searches painted items back to front. A
+large group or widely separated guides can still cover most of a panel.
+Check delayed consumers, device loss and simultaneous independent edits
+before claiming general cache or gesture parity.

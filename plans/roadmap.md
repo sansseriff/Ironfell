@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Independent interaction layers](rendering/implementation/qualification.md#independent-interaction-layers-in-iron_engine) | 2026-12-21 · iron_engine hover and selection skipped document and camera draws. Animated square duplication reused 3D. Chrome 1× and 2× verified radius handles, Alt-drag, Ctrl/Cmd copy and paste, cancellation and undo. Next measure hit testing and allocation at scale. |
 | [View contexts and chrome](rendering/implementation/qualification.md#view-contexts-and-chrome-in-iron_engine) | 2026-12-21 · iron_engine exposes context definitions, inspection and assignment in JS. Nested tools, hover, resize, cursor and move guides passed in Chrome at 1× and 2×. Next profile hover changes and qualify resize guides. |
 | [Selection and drawing](rendering/implementation/qualification.md#picking-and-creation-parity-in-iron_engine) | 2026-12-21 · iron_engine passed nested picking, JS overrides, rectangles, ellipses and pen editing in Chrome at 1× and 2×. Next check state-dependent rules and clipped mains. |
 | Timeline control routing | iron_engine restored non-selectable tracks. Scrub, retime, trim, undo, next and toggle passed. |

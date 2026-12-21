@@ -293,6 +293,13 @@ impl Forward {
     ) -> usize {
         self.record_shared(d, q, enc, target, size, frame, None, None)
     }
+    /// A new world has a fresh token even when it occupies the same camera slot.
+    pub fn has_revision(&self, revision: &Revision) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|seen| Rc::ptr_eq(seen, &revision.current))
+    }
+
     pub fn record_shared(
         &mut self,
         d: &Device,
@@ -744,6 +751,8 @@ fn forward_pages_rebind_patch_and_retire() {
     let mut rev = Revision::default();
     record(&mut p, &frame, Some(&rev));
     record(&mut sibling, &frame, Some(&rev));
+    assert!(p.has_revision(&rev) && sibling.has_revision(&rev));
+    assert!(!p.has_revision(&Revision::default()));
     frame.camera[12] = 0.01;
     assert_eq!(record(&mut p, &frame, Some(&rev)), 4);
     assert_eq!(p.object_rows, 0);
@@ -754,6 +763,7 @@ fn forward_pages_rebind_patch_and_retire() {
     rev.advance(vec![1025, 1023, 1024]);
     assert_eq!(record(&mut p, &frame, Some(&rev)), 4 + 480);
     assert_eq!((p.object_rows, p.writes), (3, 2));
+    assert!(p.has_revision(&rev) && !sibling.has_revision(&rev));
     frame.draws[1025].object[12] = 2.;
     rev.advance(vec![1025]);
     assert_eq!(record(&mut p, &frame, Some(&rev)), 160);
@@ -761,7 +771,9 @@ fn forward_pages_rebind_patch_and_retire() {
     record(&mut sibling, &frame, Some(&rev));
     assert_eq!(sibling.object_rows, 1026);
     assert_eq!(center(), warm);
+    assert!(sibling.has_revision(&rev));
     record(&mut sibling, &frame, Some(&Revision::default()));
+    assert!(!sibling.has_revision(&rev));
     assert_eq!(sibling.object_rows, 1026);
     assert_eq!(center(), warm);
     record(&mut p, &small, None);

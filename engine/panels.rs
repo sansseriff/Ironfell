@@ -10,6 +10,40 @@ use iron_document::{
 use kurbo::{Affine, Rect};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
+// Selection lives in the session tree. Its relations affect chrome, while
+// consumers of selection still report their resolved leaves in the same delta.
+pub(super) fn scene_structure(doc: &Store, delta: &iron_document::Changes) -> bool {
+    if scene_relations(doc, delta)
+        || delta.geometry.everything()
+        || !delta.removed.is_empty()
+        || !delta.moved.is_empty()
+        || !delta.loaded.is_empty()
+        || !delta.unloaded.is_empty()
+    {
+        return true;
+    }
+    let metadata = |id: NodeId| {
+        id.is_session()
+            && doc
+                .tree()
+                .ty_of(id)
+                .is_some_and(|t| matches!(t.name(), "session" | "selection"))
+    };
+    let selection_init = !delta.created.is_empty() && delta.created.iter().copied().all(metadata);
+    (!delta.created.is_empty() && !selection_init)
+        || delta
+            .structure
+            .iter()
+            .chain(&delta.geometry.shaped)
+            .any(|p| p.map_or(!selection_init, |id| !metadata(id)))
+}
+
+fn scene_relations(doc: &Store, delta: &iron_document::Changes) -> bool {
+    delta.relations.iter().any(|&(id, _)| {
+        !id.is_session() || doc.tree().ty_of(id).is_none_or(|t| t.name() != "selection")
+    })
+}
+
 pub struct Panels {
     canvas: web_sys::OffscreenCanvas,
     surface: Surface<'static>,
@@ -17,6 +51,7 @@ pub struct Panels {
     d: Device,
     q: Queue,
     present: RenderPipeline,
+    chrome: RenderPipeline,
     renderer: mesh::Renderer,
     geometry: mesh::Geometry,
     panels: HashMap<String, Panel>,
@@ -32,11 +67,19 @@ struct Panel {
     policy: iron_document::contexts::Values,
     output: Option<TextureView>,
     rect: [u32; 4],
-    stamp: Option<(NodeId, [u32; 2], Affine, f32, f64, Option<NodeId>)>,
+    stamp: Option<(NodeId, [u32; 2], Affine, f32, f64)>,
+    mark: Option<NodeId>,
+    chrome: Option<Chrome>,
     embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
     binding: Option<(TextureView, BindGroup)>,
     scene: mesh::Scene,
     cameras: Vec<Camera>,
+}
+
+struct Chrome {
+    bounds: Rect,
+    image: TextureView,
+    binding: BindGroup,
 }
 
 struct Raster {
@@ -301,9 +344,9 @@ impl Page {
     // A repeat expanding on one page must not project unrelated panels.
     // Parent keys cover insertion into previously empty groups. Unknown
     // structural changes and relationship edits still reset all projections.
-    fn structure_changed(&self, delta: &iron_document::Changes) -> bool {
+    fn structure_changed(&self, doc: &Store, delta: &iron_document::Changes) -> bool {
         delta.geometry.everything()
-            || !delta.relations.is_empty()
+            || scene_relations(doc, delta)
             || delta
                 .structure
                 .iter()
@@ -412,6 +455,7 @@ impl Page {
 }
 
 struct Camera {
+    stamp: (NodeId, [f32; 28]),
     renderer: Forward,
     target: TextureView,
     image: TextureView,
@@ -547,7 +591,14 @@ impl Panels {
         config.alpha_mode = CompositeAlphaMode::PreMultiplied;
         surface.configure(&d, &config);
         Ok(Self {
-            present: pipeline(&d, PRESENT.into(), "fs", config.format),
+            present: pipeline(&d, PRESENT.into(), "fs", config.format, None),
+            chrome: pipeline(
+                &d,
+                PRESENT.into(),
+                "fs",
+                config.format,
+                Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
             renderer: mesh::Renderer::new(&d),
             geometry: Default::default(),
             panels: HashMap::new(),
@@ -596,14 +647,47 @@ impl Panels {
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut outputs = Vec::new();
         let mut previous = std::mem::take(&mut self.panels);
-        let reset = refresh
-            || delta.geometry.structure
-            || delta.structural()
-            || !delta.structure.is_empty()
-            || !delta.relations.is_empty();
+        let reset = refresh || scene_structure(doc, delta);
         let started = now_ms();
+        // World membership comes from hierarchy, poses and mesh leaves.
+        // Selection and animation links can drive those leaves but are not
+        // themselves 3D geometry. Removed subtrees report their former parents.
+        let scoped = reset
+            && !refresh
+            && !delta.geometry.everything()
+            && delta.loaded.is_empty()
+            && delta.unloaded.is_empty()
+            && (!delta.structural() || !delta.structure.is_empty());
+        let changed_pages = (scoped && !self.worlds.is_empty()).then(|| {
+            delta
+                .structure
+                .iter()
+                .chain(&delta.geometry.shaped)
+                .flatten()
+                .copied()
+                .chain(
+                    delta
+                        .removed
+                        .iter()
+                        .chain(&delta.moved)
+                        .filter_map(|(_, parent)| *parent),
+                )
+                .chain(
+                    delta
+                        .created
+                        .iter()
+                        .chain(delta.moved.iter().map(|(id, _)| id))
+                        .copied(),
+                )
+                .filter_map(|id| composition::composition_of(doc.tree(), id))
+                .collect::<std::collections::HashSet<_>>()
+        });
         for (&id, world) in &mut self.worlds {
-            world.update(doc, id, delta, reset, work);
+            let rebuild = reset
+                && changed_pages
+                    .as_ref()
+                    .is_none_or(|pages| pages.contains(&id));
+            world.update(doc, id, delta, rebuild, work);
         }
         work.spatial_ms += now_ms() - started;
         let mut pages = std::mem::take(&mut self.pages);
@@ -619,6 +703,7 @@ impl Panels {
             work,
         };
         let mut collect = false;
+        let mut trim = false;
         for view in views {
             let [x, y, width, height] = view.rect;
             let size = [
@@ -636,7 +721,7 @@ impl Panels {
                 Some(&*self.pages.entry(view.page).or_insert_with(|| {
                     let mut old = pages.remove(&view.page);
                     let structural =
-                        reset && old.as_ref().is_none_or(|p| p.structure_changed(delta));
+                        reset && old.as_ref().is_none_or(|p| p.structure_changed(doc, delta));
                     let spliced = structural
                         && !refresh
                         && old
@@ -687,7 +772,7 @@ impl Panels {
             };
             gpu.work.project_ms += now_ms() - start;
             let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
-            let stamp = (view.page, size, view.transform, view.orbit, view.dpr, mark);
+            let stamp = (view.page, size, view.transform, view.orbit, view.dpr);
             let preview = overlay.filter(|(id, _)| *id == view.id).map(|(_, o)| o);
             let hover = hovered
                 .filter(|(id, node)| {
@@ -702,11 +787,15 @@ impl Panels {
                 .filter(|(id, _)| *id == view.id)
                 .map(|(_, p)| p.clone())
                 .unwrap_or_default();
-            let dirty = page.map_or(reset, |p| p.dirty)
+            let dirty = page.map_or(refresh, |p| p.dirty);
+            let chrome_dirty = dirty
+                || panel.stamp != Some(stamp)
+                || panel.mark != mark
                 || panel.overlay.as_ref() != preview
                 || panel.hover != hover
                 || panel.guides != paths
                 || panel.policy != view.policy;
+            panel.mark = mark;
             panel.hover = hover;
             panel.guides = paths;
             if panel.policy != view.policy {
@@ -715,14 +804,11 @@ impl Panels {
             panel.overlay = preview.cloned();
             let translated = !dirty
                 && page.is_some()
-                && panel
-                    .stamp
-                    .is_some_and(|(id, extent, m, orbit, dpr, selection)| {
-                        (id, extent, orbit, dpr, selection)
-                            == (view.page, size, view.orbit, view.dpr, mark)
-                            && m != view.transform
-                            && m.as_coeffs()[..4] == view.transform.as_coeffs()[..4]
-                    })
+                && panel.stamp.is_some_and(|(id, extent, m, orbit, dpr)| {
+                    (id, extent, orbit, dpr) == (view.page, size, view.orbit, view.dpr)
+                        && m != view.transform
+                        && m.as_coeffs()[..4] == view.transform.as_coeffs()[..4]
+                })
                 && panel.scene.translate(gpu.q, view.transform.translation());
             if translated {
                 gpu.work.pan_replays += 1;
@@ -769,7 +855,7 @@ impl Panels {
                         }
                     )
                 });
-                let image = gpu.paint(&mut panel, view, size, mark, rebuild, page);
+                let image = gpu.paint(&mut panel, view, size, rebuild, page);
                 if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
                     let group = self.d.create_bind_group(&BindGroupDescriptor {
                         label: None,
@@ -782,7 +868,49 @@ impl Panels {
                     panel.binding = Some((image, group));
                 }
             }
-            outputs.push((rect, panel.binding.as_ref().unwrap().1.clone()));
+            outputs.push((
+                rect,
+                panel.binding.as_ref().unwrap().1.clone(),
+                &self.present,
+            ));
+            if chrome_dirty {
+                let old = panel.chrome.take();
+                let had = old.is_some();
+                if let Some(page) = page
+                    && (mark.is_some()
+                        || hover.is_some()
+                        || preview.is_some()
+                        || !panel.guides.elements().is_empty())
+                {
+                    let start = now_ms();
+                    panel.chrome = gpu.chrome(&panel, view, size, page, old, &self.chrome);
+                    gpu.work.compose_ms += now_ms() - start;
+                }
+                if had || panel.chrome.is_some() {
+                    trim = true;
+                    changed = true;
+                    gpu.work.overlay_updates += 1;
+                    gpu.work.note(|| {
+                        format!(
+                            "Interaction overlay {} · {}",
+                            view.id,
+                            if panel.chrome.is_some() {
+                                "paint"
+                            } else {
+                                "clear"
+                            }
+                        )
+                    });
+                }
+            }
+            if let Some(c) = &panel.chrome {
+                let [cw, ch] = extent(&c.image);
+                outputs.push((
+                    [x + c.bounds.x0 as u32, y + c.bounds.y0 as u32, cw, ch],
+                    c.binding.clone(),
+                    &self.chrome,
+                ));
+            }
             self.panels.insert(view.id.clone(), panel);
         }
         collect |= !previous.is_empty() || !pages.is_empty();
@@ -793,11 +921,16 @@ impl Panels {
         if collect {
             self.geometry.collect();
         }
-        if collect || resized {
+        if collect || resized || trim {
             let active: Vec<_> = self
                 .panels
                 .values()
-                .filter_map(|p| p.output.as_ref().map(extent))
+                .flat_map(|p| {
+                    p.output
+                        .iter()
+                        .map(extent)
+                        .chain(p.chrome.iter().map(|c| extent(&c.image)))
+                })
                 .collect();
             self.renderer.trim_scratch(&active);
         }
@@ -836,8 +969,8 @@ impl Panels {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.present);
-            for ([x, y, w, h], group) in &outputs {
+            for ([x, y, w, h], group, pipeline) in &outputs {
+                pass.set_pipeline(pipeline);
                 pass.set_viewport(*x as f32, *y as f32, *w as f32, *h as f32, 0., 1.);
                 pass.set_scissor_rect(*x, *y, *w, *h);
                 pass.set_bind_group(0, group, &[]);
@@ -868,12 +1001,210 @@ fn extent(v: &TextureView) -> [u32; 2] {
 }
 
 impl Painter<'_> {
+    // Chrome has its own lifetime. Resolve only occurrences of the affected
+    // identities and keep its transparent target clipped to the panel.
+    fn chrome(
+        &mut self,
+        panel: &Panel,
+        view: &super::View,
+        size: [u32; 2],
+        page: &Page,
+        old: Option<Chrome>,
+        pipeline: &RenderPipeline,
+    ) -> Option<Chrome> {
+        let doc = self.doc;
+        let selected = panel.mark;
+        use iron_document::contexts::{self, Field};
+        let lighting = |id, selected| {
+            let chain = contexts::chain_of(doc.tree(), id);
+            if chain.is_empty() {
+                return "none".to_owned();
+            }
+            doc.resolver().lighting(&chain, chain.len() - 1, selected)
+        };
+        let mut highlight = None;
+        let mut hover_bounds = None;
+        let mut hover_path = kurbo::BezPath::new();
+        let hover_mode = panel
+            .hover
+            .map(|id| lighting(id, false))
+            .unwrap_or_default();
+
+        for id in [selected, panel.hover].into_iter().flatten() {
+            let direct = page.occurrences.get(&id).into_iter().flatten().copied();
+            let descendants = page
+                .groups
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .cloned()
+                .flatten();
+            for i in direct.chain(descendants) {
+                let (item, list) = &page.items[i];
+                let m = view.transform * item.world;
+                let r = m.transform_rect_bbox(item.bounds);
+                if !item.hidden && selected == Some(id) {
+                    highlight = Some(highlight.map_or(r, |b: Rect| b.union(r)));
+                }
+                if !item.hidden && hover_mode != "none" && panel.hover == Some(id) {
+                    hover_bounds = Some(hover_bounds.map_or(r, |b: Rect| b.union(r)));
+                    if panel.hover == Some(item.id)
+                        && hover_mode == "shape"
+                        && doc
+                            .tree()
+                            .ty_of(item.id)
+                            .is_some_and(|t| matches!(t.name(), "path" | "ellipse" | "rect"))
+                    {
+                        for cmd in list.cmds() {
+                            if let DrawCmd::Stroke {
+                                transform, shape, ..
+                            }
+                            | DrawCmd::Fill {
+                                transform, shape, ..
+                            } = cmd
+                                && !matches!(shape, display_list::Shape::Series(_))
+                            {
+                                hover_path.extend((m * *transform * shape.to_path()).into_iter());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut frame = tools::Overlay::default();
+        if panel.overlay.is_none()
+            && let (Some(id), Some(r)) = (selected, highlight)
+        {
+            if !doc.writes_frozen() {
+                transform::overlay(doc, id, view, kurbo::Point::ORIGIN, &mut frame);
+            }
+            if frame.outline.elements().is_empty() && lighting(id, true) != "none" {
+                use kurbo::Shape;
+                frame.outline = r.to_path(0.1);
+            }
+        }
+        let overlay = panel.overlay.as_ref().unwrap_or(&frame);
+        let k = view.dpr;
+        let hex = view.policy.get(Field::ACCENT).trim_start_matches('#');
+        let byte = |i| {
+            hex.get(i..i + 2)
+                .and_then(|v| u8::from_str_radix(v, 16).ok())
+                .unwrap_or(255)
+        };
+        let blue = peniko::Color::from_rgba8(byte(0), byte(2), byte(4), byte(6));
+        let thin = kurbo::Stroke::new(k);
+        let grip_size = view
+            .policy
+            .get(Field::GRIP)
+            .parse::<f64>()
+            .unwrap_or(8.)
+            .clamp(1., 100.)
+            * k;
+        let outline = Recorded::record(|b| {
+            use kurbo::Shape;
+            if let Some(r) = hover_bounds {
+                let path = if hover_path.elements().is_empty() {
+                    r.to_path(0.1)
+                } else {
+                    hover_path
+                };
+                b.stroke(Affine::IDENTITY, kurbo::Stroke::new(2. * k), blue, path);
+            }
+            if !overlay.outline.elements().is_empty() {
+                b.stroke(
+                    Affine::IDENTITY,
+                    thin.clone(),
+                    blue,
+                    overlay.outline.clone(),
+                );
+            }
+            for &p in &overlay.radii {
+                let shape = kurbo::Circle::new(p, 5. * k).to_path(0.1);
+                b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
+                b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
+            }
+            for &p in &overlay.anchors {
+                let shape = if panel.overlay.is_some() || view.policy.is(Field::GRIP_SHAPE, "round")
+                {
+                    kurbo::Circle::new(p, grip_size / 2.).to_path(0.1)
+                } else {
+                    Rect::from_center_size(p, (grip_size, grip_size)).to_path(0.1)
+                };
+                b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
+                b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
+            }
+            if !panel.guides.elements().is_empty() {
+                b.stroke(
+                    Affine::IDENTITY,
+                    thin,
+                    peniko::Color::new([0.95, 0.28, 0.13, 1.]),
+                    panel.guides.clone(),
+                );
+            }
+        });
+
+        let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
+        let bounds = outline
+            .bounds()?
+            .inflate(1., 1.)
+            .expand()
+            .intersect(viewport);
+        let pixels = [bounds.width() as u32, bounds.height() as u32];
+        if pixels.contains(&0) {
+            return None;
+        }
+        let mut layer = old
+            .filter(|c| extent(&c.image) == pixels)
+            .unwrap_or_else(|| {
+                let image = texture(self.d, pixels, TextureFormat::Rgba8Unorm)
+                    .create_view(&Default::default());
+                let binding = self.d.create_bind_group(&BindGroupDescriptor {
+                    label: Some("Interaction overlay"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &[BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(&image),
+                    }],
+                });
+                Chrome {
+                    bounds,
+                    image,
+                    binding,
+                }
+            });
+        layer.bounds = bounds;
+        let list = Arc::new(outline);
+        let mut scene = mesh::Scene::default();
+        let mut geometry = mesh::Geometry::default();
+        let mut i = 0;
+        while i < list.cmds().len() {
+            i = geometry.run(
+                self.d,
+                self.q,
+                &mut scene,
+                &list,
+                i,
+                Affine::translate(-bounds.origin().to_vec2()),
+            );
+        }
+        scene.pack(self.d, kurbo::Vec2::ZERO);
+        self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
+        self.renderer.render(
+            &mut scene,
+            self.d,
+            self.q,
+            self.enc,
+            &layer.image,
+            &mesh::TextureBindings::default(),
+        );
+        Some(layer)
+    }
+
     fn paint(
         &mut self,
         panel: &mut Panel,
         view: &super::View,
         size: [u32; 2],
-        selected: Option<NodeId>,
         rebuild: bool,
         page: Option<&Page>,
     ) -> TextureView {
@@ -964,21 +1295,6 @@ impl Painter<'_> {
                 }
             };
             let mut complete = true;
-            use iron_document::contexts::{self, Field};
-            let lighting = |id, selected| {
-                let chain = contexts::chain_of(doc.tree(), id);
-                if chain.is_empty() {
-                    return "none".to_owned();
-                }
-                doc.resolver().lighting(&chain, chain.len() - 1, selected)
-            };
-            let mut highlight = None;
-            let mut hover_bounds = None;
-            let mut hover_path = kurbo::BezPath::new();
-            let hover_mode = panel
-                .hover
-                .map(|id| lighting(id, false))
-                .unwrap_or_default();
             let bg = background(doc, view.page);
             let base =
                 Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
@@ -994,39 +1310,6 @@ impl Painter<'_> {
             for (item, list) in &page.items {
                 let m = view.transform * item.world;
                 let r = m.transform_rect_bbox(item.bounds);
-                if !item.hidden
-                    && selected.is_some_and(|id| item.id == id || item.ancestors().contains(&id))
-                {
-                    highlight = Some(highlight.map_or(r, |b: Rect| b.union(r)));
-                }
-                if !item.hidden
-                    && hover_mode != "none"
-                    && panel
-                        .hover
-                        .is_some_and(|id| item.id == id || item.ancestors().contains(&id))
-                {
-                    hover_bounds = Some(hover_bounds.map_or(r, |b: Rect| b.union(r)));
-                    if panel.hover == Some(item.id)
-                        && hover_mode == "shape"
-                        && doc
-                            .tree()
-                            .ty_of(item.id)
-                            .is_some_and(|t| matches!(t.name(), "path" | "ellipse" | "rect"))
-                    {
-                        for cmd in list.cmds() {
-                            if let DrawCmd::Stroke {
-                                transform, shape, ..
-                            }
-                            | DrawCmd::Fill {
-                                transform, shape, ..
-                            } = cmd
-                                && !matches!(shape, display_list::Shape::Series(_))
-                            {
-                                hover_path.extend((m * *transform * shape.to_path()).into_iter());
-                            }
-                        }
-                    }
-                }
                 let mut image = page.rasters.get(&item.id).map(|raster| {
                     let [w, h] = extent(&raster.view);
                     let r = Rect::new(
@@ -1075,87 +1358,6 @@ impl Painter<'_> {
                 }
             }
             cameras.truncate(embeds.len());
-            if panel.overlay.is_some()
-                || highlight.is_some()
-                || hover_bounds.is_some()
-                || !panel.guides.elements().is_empty()
-            {
-                let mut frame = tools::Overlay::default();
-                if panel.overlay.is_none()
-                    && let (Some(id), Some(r)) = (selected, highlight)
-                {
-                    if !doc.writes_frozen() {
-                        transform::overlay(doc, id, view, kurbo::Point::ORIGIN, &mut frame);
-                    }
-                    if frame.outline.elements().is_empty() && lighting(id, true) != "none" {
-                        use kurbo::Shape;
-                        frame.outline = r.to_path(0.1);
-                    }
-                }
-                let overlay = panel.overlay.as_ref().unwrap_or(&frame);
-                let k = view.dpr;
-                let hex = view.policy.get(Field::ACCENT).trim_start_matches('#');
-                let byte = |i| {
-                    hex.get(i..i + 2)
-                        .and_then(|v| u8::from_str_radix(v, 16).ok())
-                        .unwrap_or(255)
-                };
-                let blue = peniko::Color::from_rgba8(byte(0), byte(2), byte(4), byte(6));
-                let thin = kurbo::Stroke::new(k);
-                let size = view
-                    .policy
-                    .get(Field::GRIP)
-                    .parse::<f64>()
-                    .unwrap_or(8.)
-                    .clamp(1., 100.)
-                    * k;
-                let outline = Recorded::record(|b| {
-                    use kurbo::Shape;
-                    if let Some(r) = hover_bounds {
-                        let path = if hover_path.elements().is_empty() {
-                            r.to_path(0.1)
-                        } else {
-                            hover_path
-                        };
-                        b.stroke(Affine::IDENTITY, kurbo::Stroke::new(2. * k), blue, path);
-                    }
-                    if !overlay.outline.elements().is_empty() {
-                        b.stroke(
-                            Affine::IDENTITY,
-                            thin.clone(),
-                            blue,
-                            overlay.outline.clone(),
-                        );
-                    }
-                    for &p in &overlay.anchors {
-                        let shape = if panel.overlay.is_some()
-                            || view.policy.is(Field::GRIP_SHAPE, "round")
-                        {
-                            kurbo::Circle::new(p, size / 2.).to_path(0.1)
-                        } else {
-                            Rect::from_center_size(p, (size, size)).to_path(0.1)
-                        };
-                        b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
-                        b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
-                    }
-                    if !panel.guides.elements().is_empty() {
-                        b.stroke(
-                            Affine::IDENTITY,
-                            thin,
-                            peniko::Color::new([0.95, 0.28, 0.13, 1.]),
-                            panel.guides.clone(),
-                        );
-                    }
-                });
-                replay(
-                    self.geometry,
-                    scene,
-                    &Arc::new(outline),
-                    None,
-                    Affine::IDENTITY,
-                    None,
-                );
-            }
             self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
             self.work.prepared_draws += scene.draw_count() as u64;
             if complete {
@@ -1262,6 +1464,15 @@ impl Painter<'_> {
         frame.camera[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
         frame.camera[20..].copy_from_slice(&[8., 9., 16., 7_000_000., -8., 9., -10., 2_000_000.]);
         self.work.camera_ms += now_ms() - camera_start;
+        let stamp = (page, frame.camera);
+        if let Some(c) = cameras.get(i)
+            && c.renderer.has_revision(revision)
+            && c.stamp == stamp
+            && extent(&c.target) == size
+        {
+            self.work.spatial_ms += now_ms() - started;
+            return c.image.clone();
+        }
         if cameras.get(i).is_none_or(|c| extent(&c.target) != size) {
             // Store linear lighting through an sRGB attachment, then sample
             // the same bytes as display-space RGBA in the vector pipeline.
@@ -1290,6 +1501,7 @@ impl Painter<'_> {
                 camera.image = image;
             } else {
                 cameras.push(Camera {
+                    stamp,
                     renderer: Forward::new(self.d, &tex, 1),
                     target,
                     image,
@@ -1297,6 +1509,7 @@ impl Painter<'_> {
             }
         }
         let camera = &mut cameras[i];
+        camera.stamp = stamp;
         self.work.bytes += camera.renderer.record_shared(
             self.d,
             self.q,

@@ -22,7 +22,7 @@ export function chordOf(e: Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrlKey' | 
   return [e.metaKey || e.ctrlKey ? 'mod' : '', e.altKey ? 'alt' : '', shift ? 'shift' : '', key].filter(Boolean).join('+');
 }
 
-const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+export const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** A chord as a menu shows it: `⌥⌘G` on macOS, `Ctrl+Alt+G` elsewhere. */
 export function chordLabel(chord: string, mac = MAC): string {

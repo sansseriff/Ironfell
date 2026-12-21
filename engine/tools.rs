@@ -52,7 +52,16 @@ impl Drawing {
         let dest = match &self.destination {
             Some((panel, d)) if panel == &v.id && self.pen.path.is_some_and(|id| doc.tree().is_live(id)) => *d,
             _ => {
-                let d = shapes::destination(doc, v.page, page)?;
+                let mut d = shapes::destination(doc, v.page, page)?;
+                let grid = iron_document::contexts::Field::GRID;
+                if v.policy.source(grid).is_some() {
+                    d.grid = v
+                        .policy
+                        .get(grid)
+                        .parse()
+                        .ok()
+                        .filter(|g: &f64| *g > 0. && g.is_finite());
+                }
                 self.destination = Some((v.id.clone(), d));
                 d
             }
@@ -62,7 +71,7 @@ impl Drawing {
             dest,
             start: page,
             screen,
-            radius: 6. * v.dpr / scale.max(1e-6),
+            radius: 6. * v.reach() / scale.max(1e-6),
         })
     }
 
@@ -173,7 +182,7 @@ impl Points {
                 }
                 o.anchors.push(m * p);
                 if let Some(q) = hit
-                    && (m * p).distance(v.transform * q) < 6. * v.dpr
+                    && (m * p).distance(v.transform * q) < 7. * v.reach()
                 {
                     let start = if opposite.is_some() { (p - a.at).to_point() } else { p };
                     grip = Some(Grip {

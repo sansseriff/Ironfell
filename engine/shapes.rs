@@ -12,7 +12,7 @@ use kurbo::{Affine, Point, Rect, Vec2};
 pub struct Destination {
     pub parent: NodeId,
     pub local: Affine,
-    grid: Option<f64>,
+    pub(crate) grid: Option<f64>,
 }
 
 fn grid(doc: &Store, page: NodeId) -> Option<f64> {

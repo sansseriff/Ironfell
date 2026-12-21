@@ -356,9 +356,42 @@ move it and double-clicking does not convert it to a path. Use
 A named context attaches through `context.name`. View policies such as
 `palette.tools` and `keys.tools` come from the view context. The schematic
 maps R to resistor placement and a free 2D page maps it to rectangle.
-The retained host can only execute tools it implements. A separate
-JavaScript builder for defining whole view contexts and full schematic
-tool support remain open.
+The retained host can only execute tools it implements. A palette entry
+for a wire or a part does not yet provide the schematic placement tool.
+
+Use `await iron.contexts()` to discover the current definitions, field names,
+valid states and registered tools. A field's `view` flag tells you which
+kind of rule accepts it. The first option is its default. For example, to
+give a 2D composition a small toolset with larger handles, use the
+composition id as `page` in the following transaction.
+
+```js
+const tx = await iron.tx();
+tx.defineContext("Workshop", {
+  extends: "std:free-2d",
+  rules: [
+    { match: "view", "palette.tools": "select ellipse pen",
+      "keys.tools": "v:select r:ellipse p:pen",
+      "chrome.accent": "#00aa33", "chrome.grip": 10 },
+    { match: "type:rect", "affords.edit": "none" },
+    { match: "type:rect state:selected", "affords.drag": "none" }
+  ]
+});
+tx.setViewContext(page, "Workshop");
+const result = await tx.commit("Set workshop");
+if (!result.ok) throw Error(JSON.stringify(result.errors));
+```
+
+`setViewContext` sets the composition's notation, which also affects
+notation-dependent content. Context names are document-wide. Repeating a
+definition replaces its document rules. A built-in name overrides that
+built-in sparsely. A new name can extend one built-in. Later matching
+declarations win. For containers, attach `"context.name": "Inside"` or
+supply a `for` selector such as `"type:group layout.mode=stack_x"`.
+The container's view rules apply when the selection is inside it. A view
+rule can also match `view state:editing-points`. The catalog describes
+the shared vocabulary, including capabilities still absent in iron_engine.
+The document codec handles serialization internally.
 
 A component builder declares the drag on a container. A painted child can
 start the gesture. The nearest drag listener captures it until release,

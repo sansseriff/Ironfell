@@ -285,7 +285,7 @@ impl Editor {
             "entities" => entities(store),
             "library_list" => json!(library::catalogue(store.tree())).to_string(),
             "library_describe" => library::describe(store, s(0)?).map(|text| json!({"ok":true,"text":text}).to_string()).unwrap_or_else(fail),
-            "contexts" => json!({"ok":true,"markup":contexts::Library::builtin().print()}).to_string(),
+            "contexts" => json!({"ok":true,"markup":contexts::Library::builtin().print(),"catalog":contexts::describe(store.contexts())}).to_string(),
             "workspace_strip" => {
                 let r = contexts::Resolver::new(store.tree(), store.contexts());
                 json!({"ok":true,"strip":r.workspace_values().get(contexts::Field::STRIP).split_whitespace().collect::<Vec<_>>()}).to_string()

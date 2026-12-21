@@ -10,7 +10,8 @@ try {
   await p.evaluate(()=>window.__dock.getPanel("oscillator").api.setActive());
   await p.waitForTimeout(1500);
   const r=await p.locator('[data-panel-id="oscillator"]').boundingBox();
-  const shot = () => p.screenshot({clip:{x:r.x+540,y:r.y+340,width:460,height:320}});
+  // Compare document pixels with identical hover feedback.
+  const shot = async () => {await p.mouse.move(r.x+10,r.y+10);await p.waitForTimeout(100);return p.screenshot({clip:{x:r.x+540,y:r.y+340,width:460,height:320}});};
   const trace = a => p.evaluate(a=>window.__iron.rawDocumentCall("frame_trace",[a,"drag"]),a);
   async function drag(x,y,action) {
     await trace("start");

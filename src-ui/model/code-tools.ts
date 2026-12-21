@@ -44,7 +44,7 @@ export interface CodeHost {
 type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
-type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'library_list' | 'library_describe' | 'tokens' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'library_list' | 'library_describe' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
 /** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
 const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
@@ -835,6 +835,15 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const tokens = names.length ? `list(${names.map((t) => `list('${t}', @${t})`).join(', ')})` : 'list()';
       return `record(tokens: ${tokens}${size ? `, size: list(${size}.size.w, ${size}.size.h)` : ''})`;
     }
+    defineContext(name: string, spec: { extends?: string; for?: string; rules: Record<string, string | number>[] }) {
+      this.begin(`defineContext ${JSON.stringify(name)}`);
+      if (!spec || Object.keys(spec).some(k => !['extends','for','rules'].includes(k))) throw Error('defineContext expects {extends?, for?, rules}');
+      this.push({op:'context', name, ...spec});
+    }
+    setViewContext(page: NodeRef, name: string) {
+      if (this.typeOf(page) !== 'composition') throw Error('setViewContext needs a composition');
+      this.set(page, { 'composition.notation': name });
+    }
     /** Make (or recolour) a theme token: '@name' then reads light or dark as the theme shown. */
     token(name: string, o: { light: string; dark: string }) {
       this.begin(`token ${JSON.stringify(name)}`);
@@ -1508,6 +1517,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     raycast: (comp: string, origin: number[], direction: number[]) => spatial({ in: comp, scene3d: true, ray: { origin, direction } }),
     index, get, query, humanDelta, source,
     library, tree, find, connections, drives, drivenBy, figures, inRect, atPoint, near, bounds,
+    async contexts() {
+      const r = await rpc({ op: 'contexts' }) as { catalog?: unknown };
+      if (!r.catalog) throw Error('This host does not expose the context catalog');
+      return r.catalog;
+    },
     /** Every theme token '@name' reads, with its light and dark colour: the document's, then the
      *  built-ins (id null until a first use adds the theme to the document), and the theme shown. */
     async tokens(): Promise<{ theme: 'light' | 'dark'; tokens: { name: string; light: string; dark: string; id: string | null }[] }> {

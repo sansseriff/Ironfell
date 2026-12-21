@@ -57,6 +57,29 @@ impl Pen {
         self.path = editable(doc, id).then_some(id);
     }
 
+    pub fn cursor(&self, doc: &Store, screen: Affine, at: Point, radius: f64) -> &'static str {
+        let Some(id) = self.path.filter(|&n| editable(doc, n)) else {
+            return "pen";
+        };
+        let m = screen * Affine::new(doc.world_affine(id).0);
+        let contours = contour::contours(doc, id);
+        for c in &contours {
+            for (i, (_, a)) in c.points.iter().enumerate() {
+                if (m * a.at).distance(at) <= radius {
+                    return if i == 0 && !c.closed && c.points.len() >= 2 {
+                        "pen-close"
+                    } else {
+                        "pen-remove"
+                    };
+                }
+            }
+        }
+        if nearest(&contours, m, at, radius).is_some() {
+            "pen-add"
+        } else {
+            "pen"
+        }
+    }
     pub fn anchors(&self, doc: &Store) -> Vec<Point> {
         let Some(id) = self.path.filter(|&id| editable(doc, id)) else {
             return vec![];
@@ -174,15 +197,12 @@ impl Pen {
     }
 }
 
-// Find the nearest segment in parent space, then split in path space.
-// The parameter survives the affine transform, including nonuniform scale.
-fn split(
-    doc: &Store,
+fn nearest(
     contours: &[contour::Contour],
     transform: Affine,
     at: Point,
     radius: f64,
-) -> Result<Option<Vec<Op>>, String> {
+) -> Option<(&contour::Contour, usize, usize, CubicBez, f64)> {
     let mut best = None;
     let mut limit = radius * radius;
     for c in contours {
@@ -199,6 +219,19 @@ fn split(
             }
         }
     }
+    best
+}
+
+// Find the nearest segment in parent space, then split in path space.
+// The parameter survives the affine transform, including nonuniform scale.
+fn split(
+    doc: &Store,
+    contours: &[contour::Contour],
+    transform: Affine,
+    at: Point,
+    radius: f64,
+) -> Result<Option<Vec<Op>>, String> {
+    let best = nearest(contours, transform, at, radius);
     let Some((c, i, j, curve, t)) = best else {
         return Ok(None);
     };

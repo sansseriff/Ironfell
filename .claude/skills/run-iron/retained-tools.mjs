@@ -69,13 +69,21 @@ try {
   assert.equal((await path()).match(/<point /g).length,3);
   await key("Meta+z");await key("Meta+z");
   await key("Enter");await key("v");
-  await click(300,380);await click(300,380);
+  // The cubic midpoint is (287.5,177.5). Allow a few CSS pixels of aim error.
+  await click(287,181);await click(288,180);
+  await move(300,380);await wait();
+  const cursor=()=>page.evaluate(()=>document.querySelector("canvas").dataset.cursor);
+  assert.equal(await cursor(),"point","double-click did not enter the stroke");
+  await click(287,178); // A further segment click must stay in point editing.
   await drag(300,380,330,420);
   assert.match(await path(),/<point [^>]*x="130" y="220"/);
   await key("Meta+z");
   assert.match(await path(),/<point [^>]*x="100" y="180"/);
   await drag(480,260,500,240);
   assert.match(await path(),/ix="-80" iy="-40" ox="80" oy="40"/);
+  await key("Escape");
+  await key("Enter");await move(330,420);await move(300,380);await wait();
+  assert.equal(await page.evaluate(()=>document.querySelector("canvas").dataset.cursor),"point");
   await key("Escape");
   console.log("iron_engine pen and handle editing passed");
   const camera=await page.evaluate(()=>window.__iron.command({op:"view_camera",panel:"controls"}));

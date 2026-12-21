@@ -493,6 +493,48 @@ impl Library {
     }
 }
 
+fn selector(r: &Rule) -> String {
+    let mut m: Vec<String> = Vec::new();
+    match r.position {
+        Position::All => {}
+        Position::Own => m.push("self".into()),
+        Position::Children => m.push("children".into()),
+        Position::View => m.push("view".into()),
+    }
+    if !r.types.is_empty() {
+        m.push(format!("type:{}", r.types.iter().map(|t| t.name()).collect::<Vec<_>>().join("|")));
+    }
+    if let Some(s) = &r.state {
+        m.push(format!("state:{s}"));
+    }
+    if m.is_empty() { "all".to_owned() } else { m.join(" ") }
+}
+
+/// Effective definitions and field vocabulary for JavaScript authors.
+pub fn describe(lib: &Library) -> serde_json::Value {
+    use serde_json::json;
+    let definitions: Vec<_> = lib.contexts.iter().map(|c| {
+        let rules: Vec<_> = c.rules.iter().map(|r| {
+            let mut row = json!({"match":selector(r)});
+            for (f,v) in &r.decls {
+                let text = match v { Val::Choice(i) => f.spec().options[*i as usize], Val::Text(t) => t };
+                row[f.path()] = json!(text);
+            }
+            row
+        }).collect();
+        let mut d = json!({"name":c.id,"rules":rules});
+        if let Some(base) = &c.extends { d["extends"] = json!(base); }
+        if !c.for_types.is_empty() {
+            let mut filter = format!("type:{}", c.for_types.iter().map(|t|t.name()).collect::<Vec<_>>().join("|"));
+            if let Some((leaf, values)) = &c.for_leaf { filter += &format!(" {leaf}={}",values.join("|")); }
+            d["for"] = json!(filter);
+        }
+        d
+    }).collect();
+    let fields: Vec<_> = Field::all().map(|f|json!({"path":f.path(),"view":f.of_view(),"options":f.spec().options,"doc":f.spec().doc})).collect();
+    json!({"definitions":definitions,"fields":fields,"states":STATES,"tools":TOOLS})
+}
+
 pub fn print_context(c: &Context) -> String {
     let mut out = format!("<context name=\"{}\"", c.id);
     if let Some(e) = &c.extends {
@@ -507,20 +549,7 @@ pub fn print_context(c: &Context) -> String {
     }
     out += ">\n";
     for r in &c.rules {
-        let mut m: Vec<String> = Vec::new();
-        match r.position {
-            Position::All => {}
-            Position::Own => m.push("self".into()),
-            Position::Children => m.push("children".into()),
-            Position::View => m.push("view".into()),
-        }
-        if !r.types.is_empty() {
-            m.push(format!("type:{}", r.types.iter().map(|t| t.name()).collect::<Vec<_>>().join("|")));
-        }
-        if let Some(s) = &r.state {
-            m.push(format!("state:{s}"));
-        }
-        let m = if m.is_empty() { "all".to_owned() } else { m.join(" ") };
+        let m = selector(r);
         out += &format!("  <rule match=\"{m}\"");
         for (f, v) in &r.decls {
             let v = match v {

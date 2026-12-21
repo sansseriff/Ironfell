@@ -65,6 +65,7 @@ declare const iron: {
                                               // a string matches literally; context lines 0..5 (1), limit 1..200 (50)
   };
   runIdentity(): Promise<{ instance: string; version: number }>; // document installation and version at script start, before any edits
+  contexts(): Promise<{definitions: (ContextSpec & {name:string})[]; fields: {path:string; view:boolean; options:string[]; doc:string}[]; states:string[]; tools:string[]}>; // effective rules, vocabulary and defaults
   tokens(): Promise<{ theme: 'light' | 'dark'; tokens: { name: string; light: string; dark: string; id: string | null }[] }>; // every '@name', both colours, the theme shown
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
@@ -214,11 +215,19 @@ interface ComponentSpec {
     kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref; output(name: string, value: Out): void }) => void;
 }
 
+interface ContextSpec {
+  extends?: string; // built-in e.g. 'std:free-2d'
+  for?: string; // container selector e.g. 'type:group layout.mode=stack_x'
+  rules: ({match:string} & Record<string,string|number>)[]; // ordered, e.g. {match:'view','palette.tools':'select pen','keys.tools':'v:select p:pen'}
+}
 interface Tx {
   // Creation is write-once: create*, place and createNode with the name a node in the same parent already
   // has (same type; for place, the same part) are refused with that node's id, so re-running an old script
   // can neither stack copies nor undo what the person changed since. To change what exists, read it and
   // patch it: set, setCodeModel, delete. Give each node you make a stable name.
+  /** Replace this document's rules by name. Use context.name on a container or setViewContext for a whole page. */
+  defineContext(name: string, spec: ContextSpec): void;
+  setViewContext(page: NodeRef, name: string): void;
   createComposition(name: string, dims?: '2d' | '3d'): Ref;
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */

@@ -10,6 +10,8 @@ mod interaction;
 mod pen;
 mod shapes;
 mod tools;
+mod snap;
+mod transform;
 #[allow(dead_code, unexpected_cfgs)]
 #[path = "../core/render/mesh.rs"]
 mod mesh;

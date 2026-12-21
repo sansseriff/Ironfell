@@ -207,6 +207,29 @@ interaction and six smoke assertions. Native document tests passed with
 
 [Fourier playback](../../../benchmarks/render/frame/fourier.md) exercised the recorder directly. [Retained follow-up](../../../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) requires zero requests and full projections during warm cursor motion. The editor test moves nested rectangular and elliptical clips, hides and restores a leaf and checks pixels against forced reprojection. [Repeat insertion during motion](../../../benchmarks/render/frame/fourier.md#incremental-collections) checks zero projections, actual row additions, removals and reuse. Next measure presentation independently.
 
+### View contexts and chrome in iron_engine
+
+The [Chrome context fixture](../../../.claude/skills/run-iron/retained-contexts.mjs)
+sets a page notation, enters a group with a different palette, checks a
+selected-state drag override, rejects a malformed rule and undoes the
+change. At 1× and 2× it checks custom accent pixels, resize and rotation
+cursors, resizing, red guide pixels during a sibling move, their removal,
+and hover appearing and clearing. Native tests cover cancellation, undo,
+a rotated resize, grid and modifier bypass. The frozen renderer supplies
+the default colors, grip sizes, cursor assets and guide conventions.
+The [tool fixture](../../../.claude/skills/run-iron/retained-tools.mjs)
+reproduced a missed double-click 3.5 CSS px from a 2 px pen curve.
+Round solid strokes now have a five CSS pixel minimum picking radius at
+default tolerance. Dashes still use their painted outline. Plot image
+comparisons park the pointer consistently to separate hover from document pixels.
+
+The current scope is one 2D selection. Move snapping uses visible stable
+siblings in the same composition. Verify resize and pen guides, nested
+embeds, multi-selection and special shape handles separately. Hover
+changes can still repack a panel. Profile that cost on a large page
+before deciding whether to separate overlay submission. Test each new
+context mechanism on a JS-authored example as well as the built-in page.
+
 ### Picking and creation parity in iron_engine
 
 21 December 2026. The frozen host still contains Iron interaction semantics.

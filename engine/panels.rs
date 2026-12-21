@@ -27,6 +27,9 @@ pub struct Panels {
 #[derive(Default)]
 struct Panel {
     overlay: Option<tools::Overlay>,
+    hover: Option<NodeId>,
+    guides: kurbo::BezPath,
+    policy: iron_document::contexts::Values,
     output: Option<TextureView>,
     rect: [u32; 4],
     stamp: Option<(NodeId, [u32; 2], Affine, f32, f64, Option<NodeId>)>,
@@ -392,7 +395,10 @@ impl Page {
         work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let (old, list) = &mut self.items[i];
-            let bounds = old.world.transform_rect_bbox(old.bounds).union(item.world.transform_rect_bbox(item.bounds));
+            let bounds = old
+                .world
+                .transform_rect_bbox(old.bounds)
+                .union(item.world.transform_rect_bbox(item.bounds));
             self.damage = Some(self.damage.map_or(bounds, |r| r.union(bounds)));
             let cmds = item.take_commands();
             if list.cmds() != cmds {
@@ -426,7 +432,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 
 // A stroked path can enclose unrelated controls (e.g. L-shaped axes).
 // Test the recorded, trimmed geometry only after bounds and clip rejection.
-fn path_hit(commands: &[DrawCmd], point: kurbo::Point) -> bool {
+fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f64) -> bool {
     use display_list::Shape;
     use kurbo::{ParamCurveNearest, Shape as _};
     commands.iter().any(|cmd| match cmd {
@@ -462,9 +468,14 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point) -> bool {
                 {
                     kurbo::stroke(path.iter(), style, &Default::default(), 0.1).contains(p)
                 }
-                Shape::Path(path) => path
-                    .segments()
-                    .any(|seg| seg.nearest(p, 0.1).distance_sq <= radius * radius),
+                Shape::Path(path) => {
+                    // Give fine round strokes a CSS-pixel target even under nonuniform transforms.
+                    let m = screen * *transform;
+                    path.segments().any(|seg| {
+                        seg.nearest(p, 0.1).distance_sq <= radius * radius
+                            || (m * seg).nearest(m * p, 0.1).distance_sq <= reach * reach
+                    })
+                }
                 _ => false,
             }
         }
@@ -473,11 +484,22 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point) -> bool {
 }
 
 impl Panels {
-    pub fn hit_changed(&self, page: NodeId, point: kurbo::Point) -> bool {
-        self.pages.get(&page).is_some_and(|p| p.dirty && p.damage.is_none_or(|r| r.contains(point)))
+    pub fn hit_changed(&self, view: &View, point: kurbo::Point) -> bool {
+        let page = view.page;
+        self.pages.get(&page).is_some_and(|p| {
+            p.dirty
+                && p.damage.is_none_or(|r| {
+                    view.transform
+                        .transform_rect_bbox(r)
+                        .inflate(5. * view.reach(), 5. * view.reach())
+                        .contains(view.transform * point)
+                })
+        })
     }
 
-    pub fn hit(&self, doc: &Store, page: NodeId, point: kurbo::Point) -> Option<&projection::Item> {
+    pub fn hit(&self, doc: &Store, view: &View, point: kurbo::Point) -> Option<&projection::Item> {
+        let page = view.page;
+        let reach = 5. * view.reach();
         self.pages
             .get(&page)?
             .items
@@ -485,7 +507,12 @@ impl Panels {
             .rev()
             .find(|(item, list)| {
                 use kurbo::Shape as _;
-                item.hit(doc, point)
+                let path = doc
+                    .tree()
+                    .ty_of(item.id)
+                    .is_some_and(|t| t.name() == "path");
+                let screen = view.transform * item.world;
+                item.hit(doc, point, if path { Some((screen, reach)) } else { None })
                     && list.cmds().iter().all(|cmd| match cmd {
                         DrawCmd::PushClip { transform, shape } => shape
                             .to_path()
@@ -493,11 +520,7 @@ impl Panels {
                         _ => true,
                     })
                     && interaction::pickable(doc, item.id)
-                    && (doc
-                        .tree()
-                        .ty_of(item.id)
-                        .is_none_or(|ty| ty.name() != "path")
-                        || path_hit(list.cmds(), item.world.inverse() * point))
+                    && (!path || path_hit(list.cmds(), item.world.inverse() * point, screen, reach))
             })
             .map(|(item, _)| item)
     }
@@ -544,6 +567,8 @@ impl Panels {
         views: &[super::View],
         selected: Option<NodeId>,
         overlay: Option<&(&str, tools::Overlay)>,
+        hovered: Option<(&str, NodeId)>,
+        guides: Option<(&str, kurbo::BezPath)>,
         delta: &iron_document::Changes,
         refresh: bool,
         work: &mut Work,
@@ -638,7 +663,9 @@ impl Panels {
                     } else if let Some(p) = &mut old {
                         match p.update(doc, delta, gpu.work) {
                             Ok(()) => {
-                                if spliced { p.damage = None; }
+                                if spliced {
+                                    p.damage = None;
+                                }
                                 p.dirty |= spliced;
                                 return old.unwrap();
                             }
@@ -662,7 +689,29 @@ impl Panels {
             let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
             let stamp = (view.page, size, view.transform, view.orbit, view.dpr, mark);
             let preview = overlay.filter(|(id, _)| *id == view.id).map(|(_, o)| o);
-            let dirty = page.map_or(reset, |p| p.dirty) || panel.overlay.as_ref() != preview;
+            let hover = hovered
+                .filter(|(id, node)| {
+                    *id == view.id
+                        && Some(*node) != mark
+                        && preview.is_none()
+                        && !view.policy.is(iron_document::contexts::Field::HOVER, "off")
+                })
+                .map(|(_, n)| n);
+            let paths = guides
+                .as_ref()
+                .filter(|(id, _)| *id == view.id)
+                .map(|(_, p)| p.clone())
+                .unwrap_or_default();
+            let dirty = page.map_or(reset, |p| p.dirty)
+                || panel.overlay.as_ref() != preview
+                || panel.hover != hover
+                || panel.guides != paths
+                || panel.policy != view.policy;
+            panel.hover = hover;
+            panel.guides = paths;
+            if panel.policy != view.policy {
+                panel.policy = view.policy.clone();
+            }
             panel.overlay = preview.cloned();
             let translated = !dirty
                 && page.is_some()
@@ -915,7 +964,21 @@ impl Painter<'_> {
                 }
             };
             let mut complete = true;
+            use iron_document::contexts::{self, Field};
+            let lighting = |id, selected| {
+                let chain = contexts::chain_of(doc.tree(), id);
+                if chain.is_empty() {
+                    return "none".to_owned();
+                }
+                doc.resolver().lighting(&chain, chain.len() - 1, selected)
+            };
             let mut highlight = None;
+            let mut hover_bounds = None;
+            let mut hover_path = kurbo::BezPath::new();
+            let hover_mode = panel
+                .hover
+                .map(|id| lighting(id, false))
+                .unwrap_or_default();
             let bg = background(doc, view.page);
             let base =
                 Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
@@ -935,6 +998,34 @@ impl Painter<'_> {
                     && selected.is_some_and(|id| item.id == id || item.ancestors().contains(&id))
                 {
                     highlight = Some(highlight.map_or(r, |b: Rect| b.union(r)));
+                }
+                if !item.hidden
+                    && hover_mode != "none"
+                    && panel
+                        .hover
+                        .is_some_and(|id| item.id == id || item.ancestors().contains(&id))
+                {
+                    hover_bounds = Some(hover_bounds.map_or(r, |b: Rect| b.union(r)));
+                    if panel.hover == Some(item.id)
+                        && hover_mode == "shape"
+                        && doc
+                            .tree()
+                            .ty_of(item.id)
+                            .is_some_and(|t| matches!(t.name(), "path" | "ellipse" | "rect"))
+                    {
+                        for cmd in list.cmds() {
+                            if let DrawCmd::Stroke {
+                                transform, shape, ..
+                            }
+                            | DrawCmd::Fill {
+                                transform, shape, ..
+                            } = cmd
+                                && !matches!(shape, display_list::Shape::Series(_))
+                            {
+                                hover_path.extend((m * *transform * shape.to_path()).into_iter());
+                            }
+                        }
+                    }
                 }
                 let mut image = page.rasters.get(&item.id).map(|raster| {
                     let [w, h] = extent(&raster.view);
@@ -984,37 +1075,77 @@ impl Painter<'_> {
                 }
             }
             cameras.truncate(embeds.len());
-            if let Some(overlay) = &panel.overlay {
-                let blue = peniko::Color::from_rgb8(20, 120, 255);
+            if panel.overlay.is_some()
+                || highlight.is_some()
+                || hover_bounds.is_some()
+                || !panel.guides.elements().is_empty()
+            {
+                let mut frame = tools::Overlay::default();
+                if panel.overlay.is_none()
+                    && let (Some(id), Some(r)) = (selected, highlight)
+                {
+                    if !doc.writes_frozen() {
+                        transform::overlay(doc, id, view, kurbo::Point::ORIGIN, &mut frame);
+                    }
+                    if frame.outline.elements().is_empty() && lighting(id, true) != "none" {
+                        use kurbo::Shape;
+                        frame.outline = r.to_path(0.1);
+                    }
+                }
+                let overlay = panel.overlay.as_ref().unwrap_or(&frame);
+                let k = view.dpr;
+                let hex = view.policy.get(Field::ACCENT).trim_start_matches('#');
+                let byte = |i| {
+                    hex.get(i..i + 2)
+                        .and_then(|v| u8::from_str_radix(v, 16).ok())
+                        .unwrap_or(255)
+                };
+                let blue = peniko::Color::from_rgba8(byte(0), byte(2), byte(4), byte(6));
+                let thin = kurbo::Stroke::new(k);
+                let size = view
+                    .policy
+                    .get(Field::GRIP)
+                    .parse::<f64>()
+                    .unwrap_or(8.)
+                    .clamp(1., 100.)
+                    * k;
                 let outline = Recorded::record(|b| {
+                    use kurbo::Shape;
+                    if let Some(r) = hover_bounds {
+                        let path = if hover_path.elements().is_empty() {
+                            r.to_path(0.1)
+                        } else {
+                            hover_path
+                        };
+                        b.stroke(Affine::IDENTITY, kurbo::Stroke::new(2. * k), blue, path);
+                    }
                     if !overlay.outline.elements().is_empty() {
                         b.stroke(
                             Affine::IDENTITY,
-                            kurbo::Stroke::new(1.5 * view.dpr),
+                            thin.clone(),
                             blue,
                             overlay.outline.clone(),
                         );
                     }
                     for &p in &overlay.anchors {
-                        b.fill(Affine::IDENTITY, blue, kurbo::Circle::new(p, 3. * view.dpr));
+                        let shape = if panel.overlay.is_some()
+                            || view.policy.is(Field::GRIP_SHAPE, "round")
+                        {
+                            kurbo::Circle::new(p, size / 2.).to_path(0.1)
+                        } else {
+                            Rect::from_center_size(p, (size, size)).to_path(0.1)
+                        };
+                        b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
+                        b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
                     }
-                });
-                replay(
-                    self.geometry,
-                    scene,
-                    &Arc::new(outline),
-                    None,
-                    Affine::IDENTITY,
-                    None,
-                );
-            } else if let Some(r) = highlight {
-                let outline = Recorded::record(|b| {
-                    b.stroke(
-                        Affine::IDENTITY,
-                        kurbo::Stroke::new(2.),
-                        peniko::Color::from_rgb8(20, 120, 255),
-                        r,
-                    )
+                    if !panel.guides.elements().is_empty() {
+                        b.stroke(
+                            Affine::IDENTITY,
+                            thin,
+                            peniko::Color::new([0.95, 0.28, 0.13, 1.]),
+                            panel.guides.clone(),
+                        );
+                    }
                 });
                 replay(
                     self.geometry,

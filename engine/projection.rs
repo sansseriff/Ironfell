@@ -224,7 +224,7 @@ impl Item {
         })
     }
 
-    pub fn hit(&self, doc: &Store, point: kurbo::Point) -> bool {
+    pub fn hit(&self, doc: &Store, point: kurbo::Point, padding:Option<(Affine,f64)>) -> bool {
         if self.mask
             || self.hidden
             || self
@@ -244,7 +244,7 @@ impl Item {
             let (w, h, t) = paint.slider_geometry();
             return slider::contains(w, h, t, p);
         }
-        self.bounds.contains(p)
+        self.bounds.contains(p) || padding.is_some_and(|(m,r)| m.transform_rect_bbox(self.bounds).inflate(r,r).contains(m*p))
     }
     pub fn ancestors(&self) -> &[NodeId] {
         &self.scope.path

@@ -1,5 +1,6 @@
 use super::*;
 use iron_document::composition::{self, Dims};
+use iron_document::contexts::{self, Field, Focus, Values};
 use kurbo::{Affine, Point};
 use std::{cell::RefCell, collections::BTreeMap};
 use tools::{Drawing, Tool};
@@ -22,6 +23,7 @@ pub struct View {
     pub transform: Affine,
     pub orbit: f32,
     pub dpr: f64,
+    pub policy: Values,
 }
 
 pub struct Editor {
@@ -41,6 +43,11 @@ pub struct Editor {
     drawing: Drawing,
     points: Option<tools::Points>,
     hovered: Option<NodeId>,
+    hover_panel: Option<String>,
+    cursor: String,
+    snapping: bool,
+    press_origin: Point,
+    editing_panel: Option<String>,
     hover_dirty: bool,
     last_press: Option<(Point, f64)>,
     gesture: Option<(String, Gesture)>,
@@ -135,7 +142,8 @@ enum Gesture {
     Control(interaction::Control, Affine, Point),
     Pan,
     Orbit,
-    Drag(iron_document::DragHandle, Affine),
+    Transform(transform::Grip, Option<NodeId>),
+    Drag(iron_document::DragHandle, Affine, Option<snap::Snap>),
 }
 fn emit(event: Value) {
     send_event_from_worker(event.to_string());
@@ -165,6 +173,22 @@ fn queries(requests: Vec<query::Request>, work: &mut Work) {
     emit(json!({"ty":"queries","requests":jobs,"reset":false}));
 }
 impl View {
+    pub(crate) fn reach(&self) -> f64 {
+        self.policy
+            .get(Field::HIT)
+            .parse::<f64>()
+            .unwrap_or(1.)
+            .max(0.)
+            * self.dpr
+    }
+    fn slop(&self) -> f64 {
+        self.policy
+            .get(Field::SLOP)
+            .parse::<f64>()
+            .unwrap_or(3.)
+            .max(0.)
+            * self.dpr
+    }
     fn local(&self, p: Point) -> Point {
         p - kurbo::Vec2::new(self.rect[0] as f64, self.rect[1] as f64)
     }
@@ -195,6 +219,11 @@ impl Editor {
             drawing: Drawing::default(),
             points: None,
             hovered: None,
+            hover_panel: None,
+            cursor: String::new(),
+            snapping: true,
+            press_origin: Point::ORIGIN,
+            editing_panel: None,
             hover_dirty: false,
             last_press: None,
             gesture: None,
@@ -247,6 +276,7 @@ impl Editor {
                     transform: Affine::scale(self.dpr),
                     orbit: 0.,
                     dpr: self.dpr,
+                    policy: Values::default(),
                 }
             };
             v.dpr = self.dpr;
@@ -274,22 +304,46 @@ impl Editor {
         }
     }
     fn publish_focus(&mut self) {
-        self.keymaps.clear();
-        use iron_document::contexts::{Field, Focus, Resolver};
-        let r = Resolver::new(self.doc.tree(), self.doc.contexts());
+        let previous = std::mem::take(&mut self.keymaps);
+        let tree = self.doc.tree();
+        let r = self.doc.resolver();
         let global = r.workspace_values();
-        for v in &self.views {
-            let f = Focus {
+        self.editing_panel = self.points.as_ref().map(|p| p.panel.clone());
+        for v in &mut self.views {
+            let mut scope = self
+                .selection
+                .first()
+                .filter(|&&id| composition::composition_of(tree, id) == Some(v.page))
+                .map(|&id| contexts::chain_of(tree, id))
+                .unwrap_or_default();
+            scope.pop();
+            let mut states = Vec::new();
+            if self.editing_panel.as_ref() == Some(&v.id) {
+                states.push("editing-points");
+            }
+            if tree
+                .children(v.page)
+                .iter()
+                .any(|&c| iron_document::expand::main_definition(tree, c).is_some())
+            {
+                states.push("main");
+            }
+            let policy = r.view_values(&Focus {
                 world: Some(v.page),
-                scope: vec![],
-                states: vec![],
-            };
-            let values = r.view_values(&f);
+                scope,
+                states,
+            });
+            let changed = v.policy != policy;
+            v.policy = policy;
+            let values = &v.policy;
             let commands = iron_document::commands::merge_keymaps(
                 global.get(Field::COMMAND_KEYS),
                 values.get(Field::COMMAND_KEYS),
             );
             self.keymaps.insert(v.id.clone(), commands.clone());
+            if !changed && previous.get(&v.id) == Some(&commands) && !self.reset {
+                continue;
+            }
             emit(
                 json!({"ty":"focus","panel":v.id,"palette":values.get(Field::PALETTE),"keys":values.get(Field::KEYS),"commands":commands}),
             );
@@ -332,6 +386,79 @@ impl Editor {
         Ok("true".into())
     }
 
+    fn update_hover(&mut self) {
+        self.hover_dirty = false;
+        let view = self.views.iter().find(|v| v.contains(self.pointer));
+        let hover = view.and_then(|v| {
+            let hit = self
+                .gpu
+                .as_ref()?
+                .hit(&self.doc, v, v.world(self.pointer))?;
+            interaction::target(
+                &self.doc,
+                hit.id,
+                &self.selection,
+                self.modifiers & 10 != 0,
+                false,
+            )
+        });
+        let panel = view.filter(|_| hover.is_some()).map(|v| v.id.clone());
+        if self.hovered != hover || panel != self.hover_panel || self.reset {
+            self.hovered = hover;
+            self.hover_panel = panel;
+            self.changed = true;
+            emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
+        }
+    }
+    fn update_cursor(&mut self) {
+        let next = (|| -> Option<String> {
+            let v = self.views.iter().find(|v| v.contains(self.pointer))?;
+            let at = v.world(self.pointer);
+            match &self.gesture {
+                Some((_, Gesture::Transform(g, ..))) => return Some(g.cursor().into()),
+                Some((_, Gesture::Pan | Gesture::Drag(..))) => return Some("grabbing".into()),
+                _ => {}
+            }
+            match self.drawing.tool {
+                Tool::Rect | Tool::Ellipse => return Some("crosshair".into()),
+                Tool::Pen => {
+                    return Some(
+                        self.drawing
+                            .pen
+                            .cursor(&self.doc, v.transform, v.transform * at, 6. * v.reach())
+                            .into(),
+                    );
+                }
+                Tool::Select => {}
+            }
+            if let Some(edit) = &self.points {
+                if edit.panel == v.id && edit.overlay(&self.doc, v, Some(at)).1.is_some() {
+                    return Some("point".into());
+                }
+            } else if let Some(&id) = self.selection.first()
+                && !self.doc.writes_frozen()
+                && let Some(grip) =
+                    transform::overlay(&self.doc, id, v, at, &mut tools::Overlay::default())
+            {
+                return Some(grip.cursor().into());
+            }
+            let chain = contexts::chain_of(self.doc.tree(), self.hovered?);
+            let fields = self
+                .doc
+                .resolver()
+                .values(&chain, chain.len().checked_sub(1)?);
+            let cursor = fields.get(Field::CURSOR);
+            if cursor != "auto" {
+                return Some(cursor.into());
+            }
+            matches!(fields.get(Field::DRAG), "track" | "ring").then(|| "grab".into())
+        })()
+        .unwrap_or_else(|| "default".into());
+        if self.cursor != next {
+            self.cursor = next;
+            emit(json!({"ty":"cursor","cursor":self.cursor}));
+        }
+    }
     fn tick(&mut self) {
         let start = now_ms();
         self.ticks += 1;
@@ -398,6 +525,8 @@ impl Editor {
         }
         if structure
             || authored
+            || self.announced != self.selection
+            || self.editing_panel.as_ref() != self.points.as_ref().map(|p| &p.panel)
             || self.views.len() != self.keymaps.len()
             || self.views.iter().any(|v| !self.keymaps.contains_key(&v.id))
         {
@@ -413,6 +542,64 @@ impl Editor {
         }) {
             self.points = None;
             self.changed = true;
+        }
+        let input_changed = self.hover_dirty || self.changed || reset || authored;
+        if self.hover_dirty && self.gesture.is_none() && !reset && !authored && !structure {
+            self.update_hover();
+        }
+        if self.changed || reset || self.announced != self.selection {
+            let mut states = BTreeMap::<NodeId, Vec<&'static str>>::new();
+            if let Some(h) = self.hovered {
+                states.entry(h).or_default().push("hovered");
+            }
+            for &id in &self.selection {
+                let s = states.entry(id).or_default();
+                s.push("selected");
+                if matches!(
+                    self.gesture,
+                    Some((
+                        _,
+                        Gesture::Drag(..) | Gesture::Transform(..) | Gesture::Grip(_)
+                    ))
+                ) {
+                    s.push("pressed");
+                    if self.press_origin.distance(self.pointer) > 3. * self.dpr {
+                        s.push("dragged");
+                    }
+                }
+            }
+            if self.doc.interaction() != &states {
+                let mut values = BTreeMap::new();
+                let old = self.doc.interaction();
+                for &node in old.keys().chain(states.keys()) {
+                    if old.get(&node) == states.get(&node)
+                        || !self
+                            .doc
+                            .tree()
+                            .has(node, iron_document::FacetKind::Interaction)
+                    {
+                        continue;
+                    }
+                    for field in ["hovered", "selected", "pressed", "dragged"] {
+                        let on = states.get(&node).is_some_and(|s| s.contains(&field));
+                        values.insert(
+                            iron_document::Leaf {
+                                node,
+                                path: format!("interaction.{field}").parse().unwrap(),
+                            },
+                            iron_document::Value::Bool(on),
+                        );
+                    }
+                }
+                self.doc.set_interaction(states);
+                if !values.is_empty() {
+                    let producer = self
+                        .doc
+                        .producer("interaction")
+                        .unwrap_or_else(|| self.doc.register_producer("interaction"));
+                    self.doc.publish_delta(producer, values, &[]);
+                }
+            }
         }
         let mut retry = false;
         if self.changed || reset || authored || !delta.is_empty() || out.changed {
@@ -445,6 +632,11 @@ impl Editor {
                     &self.views,
                     self.selection.first().copied(),
                     overlay.as_ref(),
+                    self.hover_panel.as_deref().zip(self.hovered),
+                    self.gesture.as_ref().and_then(|(panel, g)| match g {
+                        Gesture::Drag(_, _, Some(s)) => Some((panel.as_str(), s.guides())),
+                        _ => None,
+                    }),
                     &delta,
                     self.refresh || reset,
                     &mut self.work,
@@ -452,6 +644,9 @@ impl Editor {
                 );
             }
             self.hover_dirty |= self.changed
+                || self.announced != self.selection
+                || self.gesture.is_some()
+                || reset
                 || authored
                 || structure
                 || self.refresh
@@ -462,34 +657,16 @@ impl Editor {
                     .is_some_and(|v| {
                         self.gpu
                             .as_ref()
-                            .is_some_and(|gpu| gpu.hit_changed(v.page, v.world(self.pointer)))
+                            .is_some_and(|gpu| gpu.hit_changed(v, v.world(self.pointer)))
                     });
             self.revision += 1;
             self.changed = retry;
         }
         if self.gesture.is_none() && self.hover_dirty {
-            self.hover_dirty = false;
-            let hover = self
-                .views
-                .iter()
-                .find(|v| v.contains(self.pointer))
-                .and_then(|v| {
-                    let hit = self
-                        .gpu
-                        .as_ref()?
-                        .hit(&self.doc, v.page, v.world(self.pointer))?;
-                    interaction::target(
-                        &self.doc,
-                        hit.id,
-                        &self.selection,
-                        self.modifiers & 10 != 0,
-                        false,
-                    )
-                });
-            if self.hovered != hover || reset {
-                self.hovered = hover;
-                emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
-            }
+            self.update_hover();
+        }
+        if input_changed || self.changed {
+            self.update_cursor();
         }
         let fonts: Vec<_> = iron_text::engine()
             .take_wanted()
@@ -681,8 +858,12 @@ impl Editor {
                     json!({"t":t,"work":self.work,"ticks":self.ticks,"views":self.counts,"canvas":self.size,"build":build,"tick_fps":self.ticks as f64/t.max(0.001)})
                 }
             }
-            "snapping" if args.first() == Some(&Value::Bool(false)) => {
-                json!({"enabled":false,"guides":[]})
+            "snapping" => {
+                self.snapping = args
+                    .first()
+                    .and_then(Value::as_bool)
+                    .ok_or("expected enabled")?;
+                json!({"enabled":self.snapping,"guides":[]})
             }
             _ => {
                 let before = self.instance.clone();
@@ -713,6 +894,7 @@ impl Editor {
         self.changed = true;
     }
     fn switch_tool(&mut self, tool: Tool) {
+        self.last_press = None;
         self.points = None;
         self.drawing = Drawing {
             tool,
@@ -733,17 +915,15 @@ impl Editor {
         self.switch_tool(Tool::Select);
     }
     fn tool_key(&mut self, key: &str) {
-        use iron_document::contexts::{self, Field, Focus, Resolver};
-        let view = self
+        let Some(view) = self
             .views
             .iter()
             .find(|v| v.contains(self.pointer))
-            .or_else(|| self.views.first());
-        let focus = Focus {
-            world: view.map(|v| v.page),
-            ..Default::default()
+            .or_else(|| self.views.first())
+        else {
+            return;
         };
-        let values = Resolver::new(self.doc.tree(), self.doc.contexts()).view_values(&focus);
+        let values = &view.policy;
         let tool = key.strip_prefix("tool:").or_else(|| {
             contexts::keymap(values.get(Field::KEYS))
                 .into_iter()
@@ -764,6 +944,12 @@ impl Editor {
         let delta = at - self.pointer;
         self.pointer = at;
         self.hover_dirty |= delta != kurbo::Vec2::ZERO;
+        if self
+            .last_press
+            .is_some_and(|(p, _)| p.distance(at) > 4. * self.dpr)
+        {
+            self.last_press = None;
+        }
         if self.drawing.tool == Tool::Pen && self.drawing.destination.is_some() {
             self.changed = true;
         }
@@ -779,7 +965,7 @@ impl Editor {
             Gesture::Control(drive, into_page, start) => drive.update(
                 &mut self.doc,
                 *into_page * v.world(at),
-                at.distance(*start) > 3. * self.dpr,
+                at.distance(*start) > v.slop(),
             ),
             Gesture::Pan
                 if self
@@ -797,8 +983,13 @@ impl Editor {
             }
             Gesture::Pan => v.transform = Affine::translate(delta) * v.transform,
             Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
-            Gesture::Drag(h, into_page) => {
-                let p = *into_page * v.world(at);
+            Gesture::Transform(g, ..) => g.update(&mut self.doc, v.world(at), self.modifiers),
+            Gesture::Drag(h, into_page, snap) => {
+                let point = v.world(at);
+                let p = *into_page
+                    * snap
+                        .as_mut()
+                        .map_or(point, |s| s.update(v, point, self.modifiers));
                 self.doc.drag_to(h, [p.x, p.y]);
             }
         }
@@ -812,6 +1003,7 @@ impl Editor {
             return;
         };
         let panel = v.id.clone();
+        self.press_origin = self.pointer;
         if pan {
             self.gesture = Some((panel, Gesture::Pan));
             return;
@@ -822,11 +1014,7 @@ impl Editor {
         }
         let world = v.world(self.pointer);
         if self.drawing.tool != Tool::Select && !v.page.is_session() {
-            use iron_document::contexts::{self, Field, Focus};
-            let values = self.doc.resolver().view_values(&Focus {
-                world: Some(v.page),
-                ..Default::default()
-            });
+            let values = &v.policy;
             if !contexts::palette(values.get(Field::PALETTE))
                 .into_iter()
                 .flatten()
@@ -842,6 +1030,11 @@ impl Editor {
             }
             return;
         }
+        let hit = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.hit(&self.doc, v, world));
+        let was_editing = self.points.is_some();
         if let Some(edit) = self.points.take() {
             self.changed = true;
             if edit.panel == panel
@@ -853,11 +1046,12 @@ impl Editor {
                 self.gesture = Some((panel, Gesture::Grip(grip)));
                 return;
             }
+            // A click on the same stroke stays inside vector editing.
+            if edit.panel == panel && hit.is_some_and(|item| item.id == edit.path) {
+                self.points = Some(edit);
+                return;
+            }
         }
-        let hit = self
-            .gpu
-            .as_ref()
-            .and_then(|gpu| gpu.hit(&self.doc, v.page, world));
         if self.modifiers == 0
             && let Some(l) = hit
         {
@@ -870,10 +1064,11 @@ impl Editor {
             }
         }
         let now = now_ms();
-        let dbl = self
-            .last_press
-            .is_some_and(|(p, t)| now - t < 400. && p.distance(self.pointer) < 4. * self.dpr);
-        self.last_press = (!dbl).then_some((self.pointer, now));
+        let dbl = self.last_press.is_some_and(|(p, t)| {
+            now - t < v.policy.get(Field::DOUBLE_CLICK).parse().unwrap_or(400.)
+                && p.distance(self.pointer) <= v.slop().max(4. * self.dpr)
+        });
+        self.last_press = Some((self.pointer, now));
         let picked = hit.and_then(|l| {
             let id = interaction::target(
                 &self.doc,
@@ -914,78 +1109,114 @@ impl Editor {
         }
         if dbl
             && !session
-            && !self.doc.writes_frozen()
             && let Some((id, into_page, _)) = picked
-            && self.selection.contains(&id)
-            && !id.is_expanded()
-            && interaction::point_editable(&self.doc, id)
+            && self.can_edit(id)
         {
-            let ty = self.doc.tree().ty_of(id).unwrap().name();
-            let ops = match ty {
-                "path" if !iron_document::contour::bound(self.doc.tree(), id) => {
-                    Some(iron_document::contour::expand_points(&self.doc, id))
-                }
-                "rect" | "ellipse" => {
-                    let result = document::convert_path(&mut self.doc, id, false);
-                    if result["ok"] != true {
-                        if let Some(cuts) = result.get("cuts") {
-                            emit(
-                                json!({"ty":"convertQuestion","question":{"node":id,"type":ty,"cuts":cuts}}),
-                            );
-                        } else {
-                            emit(
-                                json!({"ty":"commandFailed","id":"to_path","reason":result["error"]}),
-                            );
-                        }
-                        return;
-                    }
-                    Some(vec![])
-                }
-                _ => None,
-            };
-            if let Some(ops) = ops {
-                if !ops.is_empty()
-                    && self
-                        .doc
-                        .apply(iron_document::TransactionInput {
-                            label: "edit as path".into(),
-                            actor: iron_document::Actor::Human,
-                            ts: js_sys::Date::now() as u64,
-                            idempotency_key: None,
-                            ops,
-                            exact: false,
-                        })
-                        .is_err()
-                {
-                    return;
-                }
-                self.points = Some(tools::Points {
-                    panel,
-                    path: id,
-                    into_page,
-                });
-                self.changed = true;
-                return;
-            }
+            self.enter_points(panel, id, into_page);
+            return;
         }
+        if !was_editing
+            && !session
+            && !self.doc.writes_frozen()
+            && let Some(&id) = self.selection.first()
+            && let Some(mut grip) =
+                transform::overlay(&self.doc, id, v, world, &mut tools::Overlay::default())
+        {
+            grip.start(&mut self.doc);
+            self.gesture = Some((panel, Gesture::Transform(grip, picked.map(|p| p.0))));
+            self.changed = true;
+            return;
+        }
+        let movable = picked.is_some_and(|(id, _, _)| {
+            !self.doc.writes_frozen() && interaction::movable(&self.doc, id)
+        });
+        let snap = picked.and_then(|(id, _, embed)| {
+            (movable
+                && self.snapping
+                && !session
+                && !embed
+                && composition::composition_of(self.doc.tree(), id) == Some(v.page))
+            .then(|| snap::Snap::begin(&self.doc, v, id, world))
+            .flatten()
+        });
+        let unkeyed = v.policy.is(Field::ANIMATE_KEYS, "off");
         self.select_one(picked.map(|p| p.0));
         if let Some((id, into_page, embed)) = picked {
             if embed {
                 self.gesture = Some((panel, Gesture::Orbit));
-            } else if !self.doc.writes_frozen() && interaction::movable(&self.doc, id) {
+            } else if movable {
                 let p = Affine::new(self.doc.world_affine(id).0).inverse() * (into_page * world);
                 if !p.is_finite() {
                     return;
                 }
                 self.doc.begin_gesture(&[id]);
-                if session {
+                if session || unkeyed {
                     self.doc.unkeyed_gesture();
                 }
                 self.gesture = Some((
                     panel,
-                    Gesture::Drag(self.doc.begin_drag(id, [p.x, p.y]), into_page),
+                    Gesture::Drag(self.doc.begin_drag(id, [p.x, p.y]), into_page, snap),
                 ));
             }
+        }
+    }
+    fn can_edit(&self, id: NodeId) -> bool {
+        !self.doc.writes_frozen()
+            && !id.is_expanded()
+            && self.selection.contains(&id)
+            && interaction::point_editable(&self.doc, id)
+            && self
+                .doc
+                .tree()
+                .ty_of(id)
+                .is_some_and(|t| matches!(t.name(), "rect" | "ellipse" | "path"))
+    }
+    fn enter_points(&mut self, panel: String, id: NodeId, into_page: Affine) {
+        let ty = self.doc.tree().ty_of(id).unwrap().name();
+        let ops = match ty {
+            "path" if !iron_document::contour::bound(self.doc.tree(), id) => {
+                Some(iron_document::contour::expand_points(&self.doc, id))
+            }
+            "rect" | "ellipse" => {
+                let result = document::convert_path(&mut self.doc, id, false);
+                if result["ok"] != true {
+                    if let Some(cuts) = result.get("cuts") {
+                        emit(
+                            json!({"ty":"convertQuestion","question":{"node":id,"type":ty,"cuts":cuts}}),
+                        );
+                    } else {
+                        emit(json!({"ty":"commandFailed","id":"to_path","reason":result["error"]}));
+                    }
+                    return;
+                }
+                Some(vec![])
+            }
+            _ => None,
+        };
+        if let Some(ops) = ops {
+            if !ops.is_empty()
+                && self
+                    .doc
+                    .apply(iron_document::TransactionInput {
+                        label: "edit as path".into(),
+                        actor: iron_document::Actor::Human,
+                        ts: js_sys::Date::now() as u64,
+                        idempotency_key: None,
+                        ops,
+                        exact: false,
+                    })
+                    .is_err()
+            {
+                return;
+            }
+            self.points = Some(tools::Points {
+                panel,
+                path: id,
+                into_page,
+            });
+            self.changed = true;
+            self.last_press = None;
+            return;
         }
     }
     fn gesture_label(&self) -> Option<String> {
@@ -995,6 +1226,7 @@ impl Editor {
             Gesture::Draw(_) => (self.drawing.tool.name(), None, None),
             Gesture::Pan => ("pan", None, None),
             Gesture::Orbit => ("orbit", None, None),
+            Gesture::Transform(..) => ("transform", self.selection.first().copied(), None),
             Gesture::Drag(..) => ("drag", self.selection.first().copied(), None),
             Gesture::Control(
                 interaction::Control::Action {
@@ -1042,7 +1274,7 @@ impl Editor {
             Gesture::Grip(g) => g.finish(&mut self.doc, cancel, js_sys::Date::now() as u64),
             Gesture::Draw(press) => {
                 if !cancel && let Some(v) = self.views.iter().find(|v| v.id == panel) {
-                    let clicked = press.screen.distance(self.pointer) < 3. * self.dpr;
+                    let clicked = press.screen.distance(self.pointer) <= v.slop();
                     match self.drawing.release(
                         &mut self.doc,
                         press,
@@ -1067,8 +1299,23 @@ impl Editor {
             Gesture::Control(drive, _, _) => {
                 drive.finish(&mut self.doc, cancel, js_sys::Date::now() as u64)
             }
-            Gesture::Pan | Gesture::Orbit => return,
-            Gesture::Drag(h, _) => {
+            Gesture::Pan | Gesture::Orbit => {
+                self.hover_dirty = true;
+                self.changed = true;
+                return;
+            }
+            Gesture::Transform(g, under) => {
+                let click = self
+                    .views
+                    .iter()
+                    .find(|v| v.id == panel)
+                    .is_some_and(|v| self.press_origin.distance(self.pointer) <= v.slop());
+                g.finish(&mut self.doc, cancel || click, js_sys::Date::now() as u64);
+                if !cancel && click && under.is_some() {
+                    self.select_one(under);
+                }
+            }
+            Gesture::Drag(h, _, _) => {
                 self.doc.end_drag(&h);
                 if cancel {
                     self.doc.cancel_gesture();
@@ -1235,6 +1482,17 @@ impl Editor {
                             self.drawing.pen.path = None;
                             self.drawing.destination = None;
                             self.changed = true;
+                        } else if key == "enter"
+                            && self.drawing.tool == Tool::Select
+                            && let Some(&id) = self.selection.first()
+                            && self.can_edit(id)
+                            && let Some(view) = self.views.iter().find(|v| {
+                                !v.page.is_session()
+                                    && composition::composition_of(self.doc.tree(), id)
+                                        == Some(v.page)
+                            })
+                        {
+                            self.enter_points(view.id.clone(), id, Affine::IDENTITY);
                         } else if key != "enter" {
                             self.switch_tool(Tool::Select);
                             let parent = self.selection.first().and_then(|&id| {

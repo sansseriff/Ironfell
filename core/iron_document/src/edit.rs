@@ -330,8 +330,35 @@ pub(crate) fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut
         "link" => (op.to_owned(), &["from", "to", "rel"]),
         "override" => ("set-override".to_owned(), &["of", "part"]),
         "fork" => ("fork-component".to_owned(), &["of", "name", "id"]),
+        "context" => {
+            // JS supplies ordered declarations. Only the document codec owns markup.
+            let name = text("name").filter(|n| !n.trim().is_empty()).ok_or("context needs name")?;
+            let mut attrs = vec![("name".to_owned(), name.to_owned())];
+            for k in ["for", "extends"] {
+                if let Some(value) = o.get(k) {
+                    let v = value.as_str().ok_or_else(|| format!("{k} must be a string"))?;
+                    if k == "extends" && (crate::contexts::Library::builtin().get(v).is_none() || name == v) {
+                        return Err(format!("extends must name another built-in context, got {v}"));
+                    }
+                    attrs.push((k.to_owned(), v.to_owned()));
+                }
+            }
+            let mut inner = String::new();
+            for rule in o.get("rules").and_then(J::as_array).ok_or("context needs rules")? {
+                let fields = rule.as_object().ok_or("expected a context rule")?;
+                if !fields.get("match").and_then(J::as_str).is_some_and(|s| !s.trim().is_empty()) { return Err("rule needs match".into()); }
+                inner.push_str("<rule");
+                for (k, v) in fields {
+                    if k != "match" && crate::contexts::Field::lookup(k).is_none() { return Err(format!("unknown context field {k}")); }
+                    if !v.is_string() && !v.is_number() { return Err(format!("expected string or number for {k}")); }
+                    inner += &format!(" {k}=\"{}\"", escape(&prop(v)?).replace('"',"&quot;"));
+                }
+                inner.push_str("/>");
+            }
+            return Ok(El { name: op.to_owned(), attrs, inner, ..El::default() });
+        }
         "token" => ("set-token".to_owned(), &["name", "light", "dark"]),
-        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token")),
+        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token, context")),
     };
     let mut attrs = Vec::new();
     for k in keys {

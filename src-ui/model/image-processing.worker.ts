@@ -1,4 +1,5 @@
 /** Image decoding and resizing away from the composer and rendering thread. */
+import { decodeDroppedImage } from '../runtime/image_decode';
 import type { ModelImage } from './images';
 import { MAX_IMAGE_BASE64 } from './images';
 import resvgWasmUrl from '@resvg/resvg-wasm/index_bg.wasm?url';
@@ -63,13 +64,17 @@ async function svgBitmap(file: File): Promise<ImageBitmap> {
   } finally { renderer.free(); }
 }
 
+async function decodeHeic(file: File): Promise<ImageBitmap> {
+  // This entry point decodes HEIF in a worker; our outer worker also keeps
+  // resizing and encoding off the UI thread.
+  const { heicTo } = await import('heic-to/next');
+  return heicTo({ blob: file, type: 'bitmap' });
+}
+
 async function decode(file: File): Promise<ImageBitmap> {
   if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) return svgBitmap(file);
   if (file.type === 'image/heic' || file.type === 'image/heif' || /\.(heic|heif)$/i.test(file.name)) {
-    // This entry point decodes HEIF in a worker; our outer worker also keeps
-    // resizing and encoding off the UI thread.
-    const { heicTo } = await import('heic-to/next');
-    return heicTo({ blob: file, type: 'bitmap' });
+    return decodeHeic(file);
   }
   return createImageBitmap(file);
 }
@@ -106,8 +111,13 @@ async function normalize(file: File): Promise<ModelImage> {
   } finally { bitmap.close(); }
 }
 
-self.onmessage = async (event: MessageEvent<{ id: number; file: File }>) => {
+self.onmessage = async (event: MessageEvent<{ id: number; file: File; drop?: boolean }>) => {
   const { id, file } = event.data;
-  try { self.postMessage({ id, image: await normalize(file) }); }
+  try {
+    if (event.data.drop) {
+      const png = await decodeDroppedImage(file, decodeHeic);
+      self.postMessage({ id, png }, { transfer: [png.buffer] });
+    } else self.postMessage({ id, image: await normalize(file) });
+  }
   catch (error) { self.postMessage({ id, error: error instanceof Error ? error.message : String(error) }); }
 };

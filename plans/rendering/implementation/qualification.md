@@ -326,3 +326,36 @@ over large scenes. Picking still searches painted items back to front. A
 large group or widely separated guides can still cover most of a panel.
 Check delayed consumers, device loss and simultaneous independent edits
 before claiming general cache or gesture parity.
+
+## Image placement and crop in iron_engine
+
+Chrome at 1× and 2×, 21 December 2026. The retained-images test dispatches
+file drops with a DataTransfer, then drives actual pointer and keyboard input.
+A red/blue PNG uploaded 96,000 bytes (200 × 120 × 4). Cropping 60 px from
+the left retained the original split in world coordinates. Cancel restored
+the frame after pan and zoom. One undo restored the original and redo
+restored the crop. Alt duplication and crop together added zero raster upload
+bytes. This counter excludes geometry and compositing. JPEG and HEIC also
+passed pixel checks. A simple SVG dropped as an editable rectangle and undo
+removed its green pixels. The API import reported one node and no cuts.
+
+The saved JSON carried a typed hash. The Document download opened in a
+clean browser context with all three uploads and the expected hash. See
+[scope format](../../specs/scopes.md) for the binary layout. The image_asset
+worker RPC still transiently encodes bytes as base64. The worker holds verified
+compressed PNGs for the document lifetime. Live pages share a texture by hash
+and the bin holds a weak GPU reference. Missing asset arrival invalidates
+waiting pages. No memory-pressure policy has been qualified.
+
+Drop takes the first supported file. Source images are limited to 16 MiB,
+8192 px per side and 16 MP. HEIC dimension validation follows decoding.
+The stored PNG may be downsampled to fit 4096 px, 8 MP and 4 MiB. Crop keeps
+that stored source intact. Double-click or Enter on a selected image in its
+own editable view uses the crop context. Nested occurrences remain unverified.
+
+The shell sends typed UiRequest messages. Drops and clipboard insertion use
+Paste. The command registry now owns mod+v and clipboard reads use command
+metadata. Native paste events still provide trusted browser access. The shell
+still lists tool keys and held camera keys and handles lifecycle cancellation.
+Move those lists to shared command metadata before claiming arbitrary key
+remapping. Next test nested images, low-memory wake and [large SVG replay](../research/svg-residency.md).

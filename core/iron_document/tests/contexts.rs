@@ -165,8 +165,8 @@ fn a_views_palette_and_keys_follow_its_focus() {
     let main = Focus { states: vec!["main"], ..free.clone() };
     assert_eq!(r.view_values(&main).get(Field::PALETTE), "select rect|ellipse|table|port|empty pen text");
     let shown = r.computed_view_markup("slide", &main);
-    assert!(shown.contains("palette.tools=\"select rect|ellipse|table|port|empty pen text\" palette.tools.by=\"std:free-2d rule 10\""), "{shown}");
-    assert!(shown.contains("keys.tools=\"v:select p:pen r:rect o:ellipse t:text\" keys.tools.by=\"std:free-2d rule 9\""), "{shown}");
+    assert!(shown.contains("palette.tools=\"select rect|ellipse|table|port|empty pen text\" palette.tools.by=\"std:free-2d rule 11\""), "{shown}");
+    assert!(shown.contains("keys.tools=\"v:select p:pen r:rect o:ellipse t:text\" keys.tools.by=\"std:free-2d rule 10\""), "{shown}");
 }
 
 #[test]
@@ -619,6 +619,7 @@ fn commands_are_context_data() {
     assert_eq!(bound("mod+alt+g"), Some("create-control"));
     assert_eq!((bound("mod+g"), bound("mod+shift+g")), (Some("group"), Some("ungroup")));
     assert_eq!(bound("mod+z"), Some("undo"));
+    assert_eq!(bound("mod+v"), Some("paste"));
     assert_eq!(bound("]"), Some("front"));
     // Every menu item and bound command is registered.
     for w in v.get(Field::MENU).split_whitespace().filter(|w| *w != commands::DIVIDER) {

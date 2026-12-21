@@ -88,6 +88,7 @@ static TYPES: &[TypeSpec] = &[
             (K::Constraints, false),
             (K::Size, true),
             (K::Raster, true),
+            (K::Frame, false),
             (K::Appearance, false),
             (K::Name, false),
             (K::Host, false),

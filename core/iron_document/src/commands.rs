@@ -67,6 +67,7 @@ pub const COMMANDS: &[Command] = &[
     Command { id: "copy", label: "Copy", icon: "copy", selection: true, clip: Clip::Write, runs: Runs::Engine, doc: "copy the selection as an Iron fragment" },
     Command { id: "cut", label: "Cut", icon: "scissors", selection: true, clip: Clip::Write, runs: Runs::Engine, doc: "copy the selection and delete it; the first paste moves it" },
     Command { id: "copy-svg", label: "Copy as SVG", icon: "file-code", selection: true, clip: Clip::Write, runs: Runs::Engine, doc: "copy the selection as SVG text" },
+    Command { id: "paste", label: "Paste", icon: "clipboard-paste", selection: false, clip: Clip::Read, runs: Runs::Shell, doc: "paste the clipboard into the active view" },
     Command { id: "paste-here", label: "Paste here", icon: "clipboard-paste", selection: false, clip: Clip::Read, runs: Runs::Shell, doc: "paste the clipboard with its top left at the pointer" },
     engine("duplicate", "Duplicate", "copy-plus", true, "copy the selection beside itself"),
     engine("create-control", "Create control", "square-dashed", true, "create a control: click its pivot or use the selection centre"),

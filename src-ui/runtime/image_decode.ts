@@ -3,9 +3,9 @@
  * plane, returned as raw base64 (no `data:` prefix), for the engine's `png`
  * decoder.
  *
- * The plane is the whole source at its own size: never cropped, never resized.
+ * The 3D plane is the whole source at its own size: never cropped, never resized.
  * EXIF orientation is applied, transparency is kept, and an animated image
- * gives its first frame. Untrusted files are checked before the browser
+ * gives its first frame. PNG, JPEG and WebP files are checked before the browser
  * decodes them: the byte size first, then the dimensions read from the file
  * header, so a small file claiming a huge image never reaches a decoder.
  */
@@ -133,16 +133,21 @@ export function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** Draws the bitmap at its own size and encodes the canvas as PNG. */
-async function encodePng(bitmap: ImageBitmap): Promise<Blob> {
-  const { width, height } = bitmap;
+async function encodePng(bitmap: ImageBitmap, width = bitmap.width, height = bitmap.height): Promise<Blob> {
+  function draw(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
+    if (width === bitmap.width && height === bitmap.height) ctx.drawImage(bitmap, 0, 0);
+    else {
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bitmap, 0, 0, width, height);
+    }
+  }
   // sRGB keeps the PNG free of a wide-gamut profile the engine would ignore.
   const contextOptions: CanvasRenderingContext2DSettings = { alpha: true, colorSpace: 'srgb' };
   if (typeof OffscreenCanvas !== 'undefined') {
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d', contextOptions);
     if (!ctx) throw new ImageDecodeError('Could not create a canvas to encode this image.');
-    ctx.drawImage(bitmap, 0, 0);
+    draw(ctx);
     return canvas.convertToBlob({ type: 'image/png' });
   }
   if (typeof document === 'undefined') throw new ImageDecodeError('This environment has no canvas to encode images with.');
@@ -151,7 +156,7 @@ async function encodePng(bitmap: ImageBitmap): Promise<Blob> {
   canvas.height = height;
   const ctx = canvas.getContext('2d', contextOptions);
   if (!ctx) throw new ImageDecodeError('Could not create a canvas to encode this image.');
-  ctx.drawImage(bitmap, 0, 0);
+  draw(ctx);
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(
     blob => blob ? resolve(blob) : reject(new ImageDecodeError('The browser could not encode this image as PNG.')),
     'image/png',
@@ -173,13 +178,7 @@ function checkEncodedPng(png: Uint8Array, width: number, height: number): void {
   }
 }
 
-/**
- * Decodes a PNG, JPEG or WebP file into full-size RGBA PNG bytes. Rejects files
- * over 16 MiB, images over 4096 pixels on a side or 8,000,000 pixels in all,
- * and results whose PNG exceeds 4 MiB, with a message the user can act on.
- * Never resizes.
- */
-export async function decodeImagePlaneBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
+async function readSource(file: File) {
   if (file.size > MAX_IMAGE_FILE_BYTES) {
     throw new ImageDecodeError(`This file is ${mib(file.size)}; images can be at most ${mib(MAX_IMAGE_FILE_BYTES)}.`);
   }
@@ -190,8 +189,12 @@ export async function decodeImagePlaneBytes(file: File): Promise<Uint8Array<Arra
   if (bytes.length > MAX_IMAGE_FILE_BYTES) {
     throw new ImageDecodeError(`This file is ${mib(bytes.length)}; images can be at most ${mib(MAX_IMAGE_FILE_BYTES)}.`);
   }
+  return bytes;
+}
+
+async function decodeRaster(bytes: Uint8Array<ArrayBuffer>, check: typeof checkImageDimensions): Promise<ImageBitmap> {
   const header = readImageHeader(bytes);
-  checkImageDimensions(header.width, header.height);
+  check(header.width, header.height);
 
   if (typeof createImageBitmap !== 'function') throw new ImageDecodeError('This environment cannot decode images.');
   let bitmap: ImageBitmap;
@@ -210,6 +213,23 @@ export async function decodeImagePlaneBytes(file: File): Promise<Uint8Array<Arra
         `This ${LABEL[header.format]} decoded to ${width} × ${height}, but its header says ${header.width} × ${header.height}; the file may be damaged.`,
       );
     }
+    return bitmap;
+  } catch (error) {
+    bitmap.close();
+    throw error;
+  }
+}
+
+/**
+ * Decodes a PNG, JPEG or WebP file into full-size RGBA PNG bytes. Rejects files
+ * over 16 MiB, images over 4096 pixels on a side or 8,000,000 pixels in all,
+ * and results whose PNG exceeds 4 MiB, with a message the user can act on.
+ * Never resizes.
+ */
+export async function decodeImagePlaneBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
+  const bitmap = await decodeRaster(await readSource(file), checkImageDimensions);
+  try {
+    const { width, height } = bitmap;
     checkImageDimensions(width, height);
     const blob = await encodePng(bitmap);
     if (blob.size > MAX_PLANE_PNG_BYTES) {
@@ -220,6 +240,43 @@ export async function decodeImagePlaneBytes(file: File): Promise<Uint8Array<Arra
     const png = new Uint8Array(await blob.arrayBuffer());
     checkEncodedPng(png, width, height);
     return png;
+  } finally {
+    bitmap.close();
+  }
+}
+
+// Allow 4032 × 3024 photos, while bounding the working bitmap separately
+// from the stored asset. libheif reports oriented dimensions only on decode.
+function checkDropSource(width: number, height: number) {
+  if (width < 1 || height < 1 || Math.max(width, height) > 8192 || width * height > 16_000_000) {
+    throw new ImageDecodeError(`This image is ${width} × ${height}. Drop images up to 8192 pixels per side and 16 million pixels total.`);
+  }
+}
+
+/** 2D only. Each attempt draws from the original, preserving alpha and aspect. */
+export async function decodeDroppedImage(file: File, decodeHeic: (file: File) => Promise<ImageBitmap>) {
+  const bytes = await readSource(file);
+  const bitmap = ascii(bytes, 4, 'ftyp')
+    ? await decodeHeic(new File([bytes], file.name, { type: file.type }))
+    : await decodeRaster(bytes, checkDropSource);
+  try {
+    const { width, height } = bitmap;
+    checkDropSource(width, height);
+    let scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(width, height), Math.sqrt(MAX_IMAGE_PIXELS / (width * height)));
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const w = Math.max(1, Math.floor(width * scale));
+      const h = Math.max(1, Math.floor(height * scale));
+      checkImageDimensions(w, h);
+      const blob = await encodePng(bitmap, w, h);
+      if (blob.size <= MAX_PLANE_PNG_BYTES) {
+        const png = new Uint8Array(await blob.arrayBuffer());
+        checkEncodedPng(png, w, h);
+        return png;
+      }
+      // Estimate the next area from the encoded size with room for compression variance.
+      scale *= 0.9 * Math.sqrt(MAX_PLANE_PNG_BYTES / blob.size);
+    }
+    throw new ImageDecodeError(`Could not fit this image within ${mib(MAX_PLANE_PNG_BYTES)} as PNG. Crop or shrink it first.`);
   } finally {
     bitmap.close();
   }

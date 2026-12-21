@@ -44,6 +44,8 @@ pub struct Editor {
     pointer: Point,
     drawing: Drawing,
     points: Option<tools::Points>,
+    crop: Option<(String, crop::Crop)>,
+    photos: photos::Bin,
     hovered: Option<NodeId>,
     hover_panel: Option<String>,
     cursor: String,
@@ -147,6 +149,7 @@ struct MoveDrag {
     duplicate: Option<(iron_document::Version, NodeId)>,
 }
 enum Gesture {
+    Crop,
     Draw(tools::Press),
     Grip(tools::Grip),
     Control(interaction::Control, Affine, Point),
@@ -155,7 +158,7 @@ enum Gesture {
     Transform(transform::Grip, Option<NodeId>),
     Drag(MoveDrag),
 }
-fn emit(event: Value) {
+pub(super) fn emit(event: Value) {
     send_event_from_worker(event.to_string());
 }
 fn queries(requests: Vec<query::Request>, work: &mut Work) {
@@ -202,7 +205,7 @@ impl View {
     fn local(&self, p: Point) -> Point {
         p - kurbo::Vec2::new(self.rect[0] as f64, self.rect[1] as f64)
     }
-    fn world(&self, p: Point) -> Point {
+    pub(crate) fn world(&self, p: Point) -> Point {
         self.transform.inverse() * self.local(p)
     }
     fn contains(&self, p: Point) -> bool {
@@ -228,6 +231,8 @@ impl Editor {
             pointer: Point::ZERO,
             drawing: Drawing::default(),
             points: None,
+            crop: None,
+            photos: Default::default(),
             hovered: None,
             hover_panel: None,
             cursor: String::new(),
@@ -424,6 +429,9 @@ impl Editor {
         let next = (|| -> Option<String> {
             let v = self.views.iter().find(|v| v.contains(self.pointer))?;
             let at = v.world(self.pointer);
+            if self.crop.as_ref().is_some_and(|(id, _)| *id == v.id) {
+                return Some("crosshair".into());
+            }
             match &self.gesture {
                 Some((_, Gesture::Transform(g, ..))) => return Some(g.cursor().into()),
                 Some((_, Gesture::Pan | Gesture::Drag(..))) => return Some("grabbing".into()),
@@ -470,6 +478,15 @@ impl Editor {
         }
     }
     fn tick(&mut self) {
+        if self.crop.as_ref().is_some_and(|(panel, c)| {
+            !self.selection.contains(&c.id())
+                || !self.views.iter().any(|v| {
+                    v.id == *panel
+                        && composition::composition_of(self.doc.tree(), c.id()) == Some(v.page)
+                })
+        }) {
+            self.finish_crop(true);
+        }
         let start = now_ms();
         self.ticks += 1;
         if self.reset {
@@ -613,7 +630,12 @@ impl Editor {
         let mut retry = false;
         if self.changed || reset || authored || !delta.is_empty() || out.changed {
             if let Some(gpu) = &mut self.gpu {
-                let overlay = if let Some(edit) = &self.points {
+                let overlay = if let Some((panel, c)) = &self.crop {
+                    self.views
+                        .iter()
+                        .find(|v| v.id == *panel)
+                        .map(|v| (v.id.as_str(), c.overlay(&self.doc, v)))
+                } else if let Some(edit) = &self.points {
                     self.views
                         .iter()
                         .find(|v| v.id == edit.panel)
@@ -637,6 +659,7 @@ impl Editor {
                     })
                 };
                 retry = !gpu.render(
+                    &mut self.photos,
                     &self.doc,
                     &self.views,
                     self.selection.first().copied(),
@@ -787,6 +810,21 @@ impl Editor {
             }
         }
         let text = match name {
+            "import_svg" | "import_svg_flat" => {
+                let [Value::String(text)] = args else {
+                    return Err("Expected SVG text".into());
+                };
+                self.import_svg(text, name == "import_svg", None)
+                    .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "image_asset" => {
+                let [Value::String(hash), Value::String(png)] = args else {
+                    return Err("Expected hash and PNG".into());
+                };
+                let size = photos::supply(&mut self.photos, hash, png)?;
+                self.changed |= self.gpu.as_mut().is_some_and(|g| g.arrived(hash));
+                json!({"ok":true,"hash":hash,"width":size.x,"height":size.y})
+            }
             "frame_trace" => return self.trace_command(args),
             "clock_read" if args.is_empty() => clock::clock_read(&mut self.doc)?,
             "machine_view" | "clock_set" | "timeline_axis" => {
@@ -904,7 +942,50 @@ impl Editor {
         let _ = self.doc.set_selection(&selected);
         self.changed = true;
     }
+    fn begin_crop(&mut self, id: NodeId) -> bool {
+        if self.doc.writes_frozen() || id.is_expanded() || !self.selection.contains(&id) {
+            return false;
+        }
+        let chain = contexts::chain_of(self.doc.tree(), id);
+        if chain.is_empty()
+            || !self
+                .doc
+                .resolver()
+                .values(&chain, chain.len() - 1)
+                .is(Field::EDIT, "crop")
+        {
+            return false;
+        }
+        let Some(view) = self
+            .views
+            .iter()
+            .filter(|v| {
+                !v.page.is_session()
+                    && composition::composition_of(self.doc.tree(), id) == Some(v.page)
+            })
+            .max_by_key(|v| v.contains(self.pointer))
+        else {
+            return false;
+        };
+        let Some(c) = crop::Crop::begin(&mut self.doc, id) else {
+            return false;
+        };
+        self.crop = Some((view.id.clone(), c));
+        self.points = None;
+        self.last_press = None;
+        self.changed = true;
+        true
+    }
+    fn finish_crop(&mut self, cancel: bool) {
+        if let Some((_, c)) = self.crop.take() {
+            c.finish(&mut self.doc, cancel, js_sys::Date::now() as u64);
+            self.changed = true;
+            self.hover_dirty = true;
+            emit(json!({"ty":"scopeReady"}));
+        }
+    }
     fn switch_tool(&mut self, tool: Tool) {
+        self.finish_crop(false);
         self.last_press = None;
         self.points = None;
         self.drawing = Drawing {
@@ -921,6 +1002,8 @@ impl Editor {
         emit(json!({"ty":"tool","tool":tool.name()}));
     }
     pub(super) fn reset_input(&mut self) {
+        self.crop = None;
+        self.photos.clear();
         self.gesture = None;
         self.last_press = None;
         self.switch_tool(Tool::Select);
@@ -1025,6 +1108,11 @@ impl Editor {
             return;
         };
         match g {
+            Gesture::Crop => {
+                if let Some((_, c)) = &mut self.crop {
+                    c.motion(&mut self.doc, v.world(at));
+                }
+            }
             Gesture::Grip(g) => g.update(&mut self.doc, v.world(at), self.modifiers),
             Gesture::Draw(_) => {}
             Gesture::Control(drive, into_page, start) => drive.update(
@@ -1076,6 +1164,14 @@ impl Editor {
         self.press_origin = self.pointer;
         if pan {
             self.gesture = Some((panel, Gesture::Pan));
+            return;
+        }
+        if let Some((owner, c)) = &mut self.crop {
+            if *owner == panel && c.press(&self.doc, v.world(self.pointer), v) {
+                self.gesture = Some((panel, Gesture::Crop));
+            } else {
+                self.finish_crop(false);
+            }
             return;
         }
         if composition::dims(self.doc.tree(), v.page) == Some(Dims::Three) {
@@ -1176,6 +1272,22 @@ impl Editor {
                 emit(json!({"ty":"open","panel":panel,"node":id,"name":name,"stands_for":subject}));
                 return;
             }
+        }
+        if dbl
+            && !session
+            && let Some((id, _, _)) = picked
+            && self.selection.contains(&id)
+            && composition::composition_of(self.doc.tree(), id) == Some(v.page)
+            && !id.is_expanded()
+            && !self.doc.writes_frozen()
+            && self
+                .doc
+                .tree()
+                .ty_of(id)
+                .is_some_and(|t| t.name() == "raster")
+        {
+            self.begin_crop(id);
+            return;
         }
         if dbl
             && !session
@@ -1297,6 +1409,7 @@ impl Editor {
     fn gesture_label(&self) -> Option<String> {
         let (panel, gesture) = self.gesture.as_ref()?;
         let (kind, id, path) = match gesture {
+            Gesture::Crop => ("crop", self.selection.first().copied(), None),
             Gesture::Grip(_) => ("edit point", self.selection.first().copied(), None),
             Gesture::Draw(_) => (self.drawing.tool.name(), None, None),
             Gesture::Pan => ("pan", None, None),
@@ -1346,6 +1459,15 @@ impl Editor {
             return;
         };
         match gesture {
+            Gesture::Crop => {
+                if cancel {
+                    self.finish_crop(true)
+                } else if let Some((_, c)) = &mut self.crop {
+                    c.release()
+                }
+                self.changed = true;
+                return;
+            }
             Gesture::Grip(g) => g.finish(&mut self.doc, cancel, js_sys::Date::now() as u64),
             Gesture::Draw(press) => {
                 if !cancel && let Some(v) = self.views.iter().find(|v| v.id == panel) {
@@ -1517,7 +1639,11 @@ impl Editor {
                                 .note(|| format!("Wheel {} · dx {dx} dy {dy}", v.id));
                             let unit = if mode == 0 { 1. } else { 16. };
                             let at = v.local(self.pointer).to_vec2();
-                            if self
+                            if let Some((panel, c)) = &mut self.crop
+                                && *panel == v.id
+                            {
+                                c.zoom(&mut self.doc, v.world(self.pointer), dy as f64 * unit);
+                            } else if self
                                 .timeline
                                 .as_ref()
                                 .is_some_and(|(page, _)| *page == v.page)
@@ -1573,6 +1699,7 @@ impl Editor {
                     Paste { text, x, y } => self.paste_shapes(&text, x.zip(y)),
                     Command { id } if id == "undo" || id == "redo" => {
                         self.finish(true);
+                        self.finish_crop(true);
                         let _ = self.call(&id, &[]);
                     }
                     ToolKey { key, .. } | Keydown { key }
@@ -1580,6 +1707,17 @@ impl Editor {
                     {
                         if self.gesture.is_some() {
                             self.finish(true);
+                        } else if self.crop.is_some() {
+                            self.finish_crop(key != "enter");
+                        } else if key == "enter"
+                            && self.drawing.tool == Tool::Select
+                            && self
+                                .selection
+                                .first()
+                                .copied()
+                                .is_some_and(|id| self.begin_crop(id))
+                        {
+                            return Value::Null;
                         } else if self.points.take().is_some() {
                             self.changed = true;
                         } else if self.drawing.tool == Tool::Pen && self.drawing.pen.path.is_some()

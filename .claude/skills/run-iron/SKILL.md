@@ -99,6 +99,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 |---|---|
 | ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
 | ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models and splices keyed rows without page projection. |
+| `bun .claude/skills/run-iron/retained-images.mjs` (BASE and DPR=1 or 2, macOS sips for HEIC) | ~15 s. Expect iron_engine crop and texture reuse, binary archive opened in clean scope, editable SVG import, PNG, JPEG, HEIC and hash-only reload passed. |
 | `bun .claude/skills/run-iron/retained-overlays.mjs` (set BASE and DPR=1 or 2) | ~5 s. Expect iron_engine independent selection and retained 3D image passed. |
 | `bun .claude/skills/run-iron/retained-clipboard.mjs` (set BASE and DPR=1 or 2) | ~5 s. Writes test fragments to the browser clipboard. Expect iron_engine clipboard shortcuts and one-step undo passed. |
 | `bun .claude/skills/run-iron/retained-contexts.mjs` (set BASE and DPR=1 or 2) | ~15 s. Also checks four radius dots, Alt drag, retarget, cancel and undo. Expect iron_engine live SDK keymap, context validation and undo, resize, rotation cursor, guide and hover passed. |

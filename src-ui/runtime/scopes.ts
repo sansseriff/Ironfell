@@ -278,8 +278,8 @@ export class Scopes {
     return this.serial(async () => {
       this.paused = false;
       if ('file' in target) {
-        const file = await unpackScopeFile(await target.file.text());
-        await this.adopt(file.document, target.file.name.replace(/\.json$/i, ''), null, false, file.images);
+        const file = await unpackScopeFile(target.file);
+        await this.adopt(file.document, target.file.name.replace(/\.(json|iron)$/i, ''), null, false, file.images);
         return 'created' as const;
       }
       if ('create' in target) {
@@ -386,7 +386,7 @@ export class Scopes {
     return this.serial(() => this.adopt(text, name, null, false, images));
   }
 
-  async importFile(text: string, name: string) {
+  async importFile(text: string | Blob, name: string) {
     const file = await unpackScopeFile(text);
     return this.importText(file.document, name, file.images);
   }
@@ -394,7 +394,7 @@ export class Scopes {
   exportFile() {
     return this.serial(async () => {
       const { name, text } = await this.capture();
-      return { name, text: await packScopeFile(text, await this.imageHashes(text), hash => this.getAsset(hash)) };
+      return { name, contents: await packScopeFile(text, await this.imageHashes(text), hash => this.getAsset(hash)) };
     });
   }
 

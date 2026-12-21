@@ -1,9 +1,9 @@
 import type { UiRequest } from './protocol';
 
-import { beginCopy, canvasOwnsCopy, lastCopied, pastedFragment } from './clipboard';
+import { beginCopy, canvasOwnsCopy, pastedFragment } from './clipboard';
 import { isToolLetter } from './tool_keys';
-import { commandsFor } from './commands.svelte';
-import { chordOf, MAC } from './chords';
+import { commandsFor, runCommand } from './commands.svelte';
+import { chordOf, nativePaste } from './chords';
 
 export interface InputPoster {
     post(data: UiRequest): void;
@@ -69,7 +69,7 @@ export class InputManager {
         this.attached = false;
     }
 
-    private post(data: any) { this.poster?.post(data); }
+    private post(data: UiRequest) { this.poster?.post(data); }
 
     /** Modifier bits for the select tool: Shift 1, Ctrl 2, Alt 4, Cmd 8. */
     private static mods(e: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }): number {
@@ -108,7 +108,7 @@ export class InputManager {
         this.listen(window, 'resize', () => refreshRect(true), { passive: true });
         this.listen(window, 'scroll', () => refreshRect(true), { passive: true });
 
-        const moveMsg: any = { ty: 'mousemove', x: 0, y: 0 };
+        const moveMsg: Extract<UiRequest, {ty: "mousemove"}> & {t?: number} = { ty: 'mousemove', x: 0, y: 0 };
         const send = (cx: number, cy: number, ev?: PointerEvent) => {
             if (ev) this.sendMods(InputManager.mods(ev));
             refreshRect();
@@ -222,20 +222,24 @@ export class InputManager {
             e.preventDefault();
             this.post({ ty: 'paste', text });
         });
-        // An .svg file dropped on the canvas imports where it was dropped:
-        // the pointer moves there first, then the text arrives as a paste.
+        // Preserve the CSS drop point while the pointer moves during decode.
         this.listen(window, 'dragover', (e: DragEvent) => {
             if (this.dropTarget(e)) e.preventDefault();
         });
         this.listen(window, 'drop', (e: DragEvent) => {
             const at = this.dropTarget(e);
-            const file = at && [...(e.dataTransfer?.files ?? [])].find((f) => f.type === 'image/svg+xml' || f.name.toLowerCase().endsWith('.svg'));
-            if (!at) return;
+            if (!at || e.defaultPrevented) return;
             e.preventDefault();
+            const file = [...(e.dataTransfer?.files ?? [])].find(f =>
+                /^image\/(svg\+xml|png|jpeg|heic|heif)$/i.test(f.type) || /\.(svg|png|jpe?g|heic|heif)$/i.test(f.name));
             if (!file) return;
-            void file.text().then((text) => {
-                this.post({ ty: 'mousemove', x: at.x, y: at.y });
-                this.post({ ty: 'paste', text });
+            const canvas = this.canvas;
+            const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+            const read = svg ? file.text() : import('./image_plane').then(m => m.droppedImageText(file));
+            void read.then(text => {
+                if (canvas === this.canvas) this.post({ ty: 'paste', text, ...at });
+            }).catch(error => {
+                if (canvas === this.canvas) window.alert(`Could not import ${file.name}. ${error instanceof Error ? error.message : error}`);
             });
         });
     }
@@ -279,11 +283,12 @@ export class InputManager {
         // command starts the write here, inside the user gesture.
         const chord = editing ? null : chordOf(event);
         const bound = chord ? commandsFor(chord) : [];
-        // The native shortcut reaches the DOM paste listener. The other
-        // modifier (Ctrl+V on macOS) has no browser paste action.
-        if (chord === 'mod+v' && !bound.length && (MAC ? event.ctrlKey : event.metaKey)) {
+        // A trusted paste event provides clipboard data without a permission
+        // prompt. For other bindings use the same shell command as a menu.
+        if (bound.length === 1 && bound[0].clip === 'read') {
+            if (nativePaste(event)) return;
             event.preventDefault();
-            if (!event.repeat) void this.pasteShortcut();
+            if (!event.repeat) void runCommand(data => this.post(data), bound[0].id);
             return;
         }
         if (chord && bound.length) {
@@ -316,13 +321,6 @@ export class InputManager {
                 this.keyFrameScheduled = false;
             });
         }
-    }
-
-    private async pasteShortcut() {
-        let text: string;
-        try { text = await navigator.clipboard.readText(); }
-        catch { text = lastCopied(); }
-        if (text) this.post({ ty: 'paste', text });
     }
 
     private onKeyUp(event: KeyboardEvent) {

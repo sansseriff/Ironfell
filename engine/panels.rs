@@ -84,10 +84,11 @@ struct Chrome {
 
 struct Raster {
     key: mesh::TextureId,
-    view: TextureView,
+    view: Rc<TextureView>,
     pixels: Vec<u8>,
 }
 struct Page {
+    missing: std::collections::HashSet<String>,
     collections: Vec<projection::Collection>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
@@ -236,6 +237,7 @@ impl Page {
 
     fn project(doc: &Store, id: NodeId, mut old: Option<&mut Page>, gpu: &mut Painter) -> Self {
         let mut rasters = HashMap::new();
+        let mut missing = std::collections::HashSet::new();
         let mut reads = Default::default();
         let mut occurrences = HashMap::<_, Vec<_>>::new();
         let mut groups = HashMap::<_, Vec<std::ops::Range<usize>>>::new();
@@ -255,56 +257,45 @@ impl Page {
                         }
                     )
                 }) && !rasters.contains_key(&item.id)
-                    && let Some((w, h, mut pixels)) = iron_document::raster::rgba(doc, item.id)
                 {
-                    for p in pixels.chunks_exact_mut(4) {
-                        let a = p[3] as u16;
-                        for c in &mut p[..3] {
-                            *c = ((*c as u16 * a + 127) / 255) as u8;
-                        }
-                    }
-                    let mut raster = old
-                        .as_deref_mut()
-                        .and_then(|p| p.rasters.remove(&item.id))
-                        .filter(|r| extent(&r.view) == [w, h])
-                        .unwrap_or_else(|| {
-                            let tex = gpu.d.create_texture(&TextureDescriptor {
-                                label: Some("Iron raster"),
-                                size: Extent3d {
-                                    width: w,
-                                    height: h,
-                                    depth_or_array_layers: 1,
-                                },
-                                mip_level_count: 1,
-                                sample_count: 1,
-                                dimension: TextureDimension::D2,
-                                format: TextureFormat::Rgba8Unorm,
-                                usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
-                                view_formats: &[],
-                            });
-                            Raster {
+                    let raster = if let Some(DocValue::Asset(asset)) =
+                        get(doc, item.id, "raster.values")
+                    {
+                        asset.hash().and_then(|hash| {
+                            let Some(photo) = gpu.photos.get_mut(hash) else {
+                                if missing.insert(hash.to_owned()) {
+                                    super::web_ffi::emit(json!({"ty":"imageNeeded","hash":hash}));
+                                }
+                                return None;
+                            };
+                            let view = if let Some(view) = photo.view.upgrade() {
+                                view
+                            } else {
+                                let size = photo.size;
+                                let pixels = photo.pixels();
+                                let view = gpu.upload(size.x, size.y, pixels, None).view;
+                                gpu.photos.get_mut(hash).unwrap().view = Rc::downgrade(&view);
+                                view
+                            };
+                            Some(Raster {
                                 key: mesh::TextureId(0),
-                                view: tex.create_view(&Default::default()),
-                                pixels: vec![],
-                            }
-                        });
-                    if raster.pixels != pixels {
-                        let tex = raster.view.texture();
-                        gpu.q.write_texture(
-                            tex.as_image_copy(),
-                            &pixels,
-                            TexelCopyBufferLayout {
-                                offset: 0,
-                                bytes_per_row: Some(4 * w),
-                                rows_per_image: None,
-                            },
-                            tex.size(),
-                        );
-                        gpu.work.raster_bytes += pixels.len() as u64;
-                        raster.pixels = pixels;
+                                view,
+                                pixels: Vec::new(),
+                            })
+                        })
+                    } else {
+                        iron_document::raster::rgba(doc, item.id).map(|(w, h, pixels)| {
+                            let prior = old
+                                .as_deref_mut()
+                                .and_then(|p| p.rasters.remove(&item.id))
+                                .filter(|r| !r.pixels.is_empty());
+                            gpu.upload(w, h, pixels, prior)
+                        })
+                    };
+                    if let Some(mut raster) = raster {
+                        raster.key = mesh::TextureId(u64::MAX - i as u64);
+                        rasters.insert(item.id, raster);
                     }
-                    raster.key = mesh::TextureId(u64::MAX - i as u64);
-                    rasters.insert(item.id, raster);
                 }
                 let list = old
                     .as_deref()
@@ -331,6 +322,7 @@ impl Page {
             .collect();
         Self {
             collections,
+            missing,
             rasters,
             reads,
             items,
@@ -377,6 +369,7 @@ impl Page {
             // Metadata drives other graph leaves. The resolved drawing
             // consumers, including newly materialized repeats, report changes.
             match leaf.path.facet {
+                FacetKind::Raster => return Err((leaf.node, "raster source")),
                 FacetKind::Track
                 | FacetKind::Args
                 | FacetKind::Query
@@ -612,8 +605,14 @@ impl Panels {
         })
     }
 
+    pub fn arrived(&mut self, hash: &str) -> bool {
+        let n = self.pages.len();
+        self.pages.retain(|_, p| !p.missing.contains(hash));
+        n != self.pages.len()
+    }
     pub fn render(
         &mut self,
+        photos: &mut photos::Bin,
         doc: &Store,
         views: &[super::View],
         selected: Option<NodeId>,
@@ -693,6 +692,7 @@ impl Panels {
         let mut pages = std::mem::take(&mut self.pages);
         let mut changed = views.is_empty() || refresh || previous.len() != views.len() || resized;
         let mut gpu = Painter {
+            photos,
             d: &self.d,
             q: &self.q,
             enc: &mut enc,
@@ -986,6 +986,7 @@ impl Panels {
 }
 
 struct Painter<'a> {
+    photos: &'a mut photos::Bin,
     d: &'a Device,
     q: &'a Queue,
     enc: &'a mut CommandEncoder,
@@ -1001,6 +1002,54 @@ fn extent(v: &TextureView) -> [u32; 2] {
 }
 
 impl Painter<'_> {
+    fn upload(&mut self, w: u32, h: u32, mut pixels: Vec<u8>, prior: Option<Raster>) -> Raster {
+        for p in pixels.chunks_exact_mut(4) {
+            let a = p[3] as u16;
+            for c in &mut p[..3] {
+                *c = ((*c as u16 * a + 127) / 255) as u8;
+            }
+        }
+        let mut raster = prior
+            .filter(|r| extent(&r.view) == [w, h])
+            .unwrap_or_else(|| {
+                let tex = self.d.create_texture(&TextureDescriptor {
+                    label: Some("Iron raster"),
+                    size: Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba8Unorm,
+                    usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                Raster {
+                    key: mesh::TextureId(0),
+                    view: Rc::new(tex.create_view(&Default::default())),
+                    pixels: vec![],
+                }
+            });
+        if raster.pixels != pixels {
+            let tex = raster.view.texture();
+            self.q.write_texture(
+                tex.as_image_copy(),
+                &pixels,
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: None,
+                },
+                tex.size(),
+            );
+            self.work.raster_bytes += pixels.len() as u64;
+            raster.pixels = pixels;
+        }
+        raster
+    }
+
     // Chrome has its own lifetime. Resolve only occurrences of the affected
     // identities and keep its transparent target clipped to the panel.
     fn chrome(
@@ -1230,7 +1279,7 @@ impl Painter<'_> {
         let page = page.unwrap();
         if rebuild || !scene.has_bundle() {
             for raster in page.rasters.values() {
-                textures.insert(raster.key, raster.view.clone());
+                textures.insert(raster.key, (*raster.view).clone());
             }
         }
         let spatial_start = self.work.spatial_ms;
@@ -1239,61 +1288,55 @@ impl Painter<'_> {
             scene.reset();
             embeds.clear();
             let (device, queue) = (self.d, self.q);
-            let replay = |geometry: &mut mesh::Geometry,
-                          scene: &mut mesh::Scene,
-                          list: &Arc<Recorded>,
-                          owner: Option<NodeId>,
-                          m: Affine,
-                          embed: Option<(mesh::TextureId, Rect, Affine)>| {
-                let mut i = 0;
-                while i < list.cmds().len() {
-                    use mesh::Effect;
-                    match &list.cmds()[i] {
-                        DrawCmd::Texture { kind, .. } => {
-                            if let Some((key, r, src)) = embed {
-                                scene.image(
-                                    key,
-                                    m,
-                                    r,
-                                    src,
-                                    *kind == display_list::TextureKind::Raster,
-                                    false,
-                                );
+            let replay =
+                |geometry: &mut mesh::Geometry,
+                 scene: &mut mesh::Scene,
+                 list: &Arc<Recorded>,
+                 owner: Option<NodeId>,
+                 m: Affine,
+                 embed: Option<(mesh::TextureId, Rect, Affine, bool)>| {
+                    let mut i = 0;
+                    while i < list.cmds().len() {
+                        use mesh::Effect;
+                        match &list.cmds()[i] {
+                            DrawCmd::Texture { .. } => {
+                                if let Some((key, r, src, nearest)) = embed {
+                                    scene.image(key, m, r, src, nearest, false);
+                                }
+                            }
+                            DrawCmd::PopLayer => scene.pop(),
+                            DrawCmd::PushBlend { mode } => scene.begin(Effect::Blend(*mode)),
+                            DrawCmd::PushOpacity { opacity, .. } => {
+                                scene.begin(Effect::Opacity(*opacity))
+                            }
+                            DrawCmd::PushBlur {
+                                transform, std_dev, ..
+                            } => scene.begin(Effect::Blur(
+                                (std_dev * mesh::stretch(m * *transform)) as f32,
+                            )),
+                            DrawCmd::PushShadow {
+                                transform,
+                                offset,
+                                color,
+                                std_dev,
+                                ..
+                            } => {
+                                let t = m * *transform;
+                                let v = t * offset.to_point() - t * kurbo::Point::ORIGIN;
+                                scene.begin(Effect::Shadow(
+                                    (std_dev * mesh::stretch(t)) as f32,
+                                    [v.x as f32, v.y as f32],
+                                    *color,
+                                ));
+                            }
+                            _ => {
+                                i = geometry.run_item(device, queue, scene, list, i, m, owner);
+                                continue;
                             }
                         }
-                        DrawCmd::PopLayer => scene.pop(),
-                        DrawCmd::PushBlend { mode } => scene.begin(Effect::Blend(*mode)),
-                        DrawCmd::PushOpacity { opacity, .. } => {
-                            scene.begin(Effect::Opacity(*opacity))
-                        }
-                        DrawCmd::PushBlur {
-                            transform, std_dev, ..
-                        } => scene.begin(Effect::Blur(
-                            (std_dev * mesh::stretch(m * *transform)) as f32,
-                        )),
-                        DrawCmd::PushShadow {
-                            transform,
-                            offset,
-                            color,
-                            std_dev,
-                            ..
-                        } => {
-                            let t = m * *transform;
-                            let v = t * offset.to_point() - t * kurbo::Point::ORIGIN;
-                            scene.begin(Effect::Shadow(
-                                (std_dev * mesh::stretch(t)) as f32,
-                                [v.x as f32, v.y as f32],
-                                *color,
-                            ));
-                        }
-                        _ => {
-                            i = geometry.run_item(device, queue, scene, list, i, m, owner);
-                            continue;
-                        }
+                        i += 1;
                     }
-                    i += 1;
-                }
-            };
+                };
             let mut complete = true;
             let bg = background(doc, view.page);
             let base =
@@ -1318,10 +1361,27 @@ impl Painter<'_> {
                         number(doc, item.id, "size.w", 100.) as f64,
                         number(doc, item.id, "size.h", 100.) as f64,
                     );
+                    let cell_grid = !raster.pixels.is_empty();
+                    let source = if cell_grid {
+                        Rect::new(0., 0., w as f64, h as f64)
+                    } else {
+                        let n = |key, d| number(doc, item.id, key, d) as f64;
+                        Rect::new(
+                            n("frame.x0", 0.),
+                            n("frame.y0", 0.),
+                            n("frame.x1", w as f32),
+                            n("frame.y1", h as f32),
+                        )
+                    };
                     (
                         raster.key,
                         r,
-                        Affine::scale_non_uniform(w as f64 / r.width(), h as f64 / r.height()),
+                        Affine::translate(source.origin().to_vec2())
+                            * Affine::scale_non_uniform(
+                                source.width() / r.width(),
+                                source.height() / r.height(),
+                            ),
+                        cell_grid,
                     )
                 });
                 if item.embed
@@ -1340,7 +1400,7 @@ impl Painter<'_> {
                     let key = mesh::TextureId(i as u64);
                     embeds.push((page, cam, item.id, pixels));
                     let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
-                    image = Some((key, item.bounds, src));
+                    image = Some((key, item.bounds, src, false));
                 }
                 for clip in item.clips() {
                     self.geometry.run(

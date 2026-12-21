@@ -16,20 +16,76 @@ impl Editor {
     }
 
     pub(super) fn paste_shapes(&mut self, text: &str, at: Option<(f32, f32)>) {
-        if !Fragment::is_fragment_text(text) {
+        if let Some((x, y)) = at
+            && text.starts_with("{\"iron_image\":")
+        {
+            let result = (|| -> Result<NodeId, String> {
+                if self.doc.active_gesture().is_some() {
+                    return Err("Finish editing before placing an image".into());
+                }
+                let data: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+                let hash = data["hash"].as_str().ok_or("Missing hash")?;
+                let size = self.photos.get(hash).ok_or("Image unavailable")?.size;
+                let p = Point::new(x as f64 * self.dpr, y as f64 * self.dpr);
+                let v = self
+                    .views
+                    .iter()
+                    .find(|v| v.contains(p))
+                    .ok_or("Drop on a 2D view")?;
+                photos::place(
+                    &mut self.doc,
+                    v,
+                    p,
+                    hash,
+                    data["name"].as_str().unwrap_or("Image"),
+                    size,
+                )
+            })();
+            match result {
+                Ok(id) => {
+                    self.switch_tool(Tool::Select);
+                    self.select_one(Some(id));
+                    emit(json!({"ty":"scopeReady"}));
+                }
+                Err(reason) => emit(json!({"ty":"commandFailed","id":"paste","reason":reason})),
+            }
             return;
         }
-        if let Err(reason) = self.insert_fragment(text, at) {
+        let result = if iron_svg::is_svg_text(text) {
+            self.import_svg(text, true, at).map(|_| ())
+        } else if Fragment::is_fragment_text(text) {
+            Fragment::from_text(text).and_then(|f| self.insert_fragment(f, at, "Paste"))
+        } else {
+            return;
+        };
+        if let Err(reason) = result {
             emit(json!({"ty":"commandFailed","id":"paste","reason":reason}));
         }
     }
 
-    fn insert_fragment(&mut self, text: &str, at: Option<(f32, f32)>) -> Result<(), String> {
+    pub(super) fn import_svg(
+        &mut self,
+        text: &str,
+        share: bool,
+        at: Option<(f32, f32)>,
+    ) -> Result<Value, String> {
+        let svg = iron_svg::import_with(text, share)?;
+        self.insert_fragment(svg.fragment, at, "Import SVG")?;
+        Ok(
+            json!({"ok":true,"cuts":svg.cuts,"nodes":svg.nodes,"anchors":svg.anchors,"definitions":svg.definitions,"references":svg.references}),
+        )
+    }
+
+    fn insert_fragment(
+        &mut self,
+        fragment: Fragment,
+        at: Option<(f32, f32)>,
+        label: &str,
+    ) -> Result<(), String> {
         if self.doc.writes_frozen() || self.gesture.is_some() || self.doc.active_gesture().is_some()
         {
             return Err("Cannot paste while read-only or dragging".into());
         }
-        let fragment = Fragment::from_text(text)?;
         let pointer = at
             .map(|(x, y)| Point::new(x as f64 * self.dpr, y as f64 * self.dpr))
             .unwrap_or(self.pointer);
@@ -77,7 +133,7 @@ impl Editor {
             ..Default::default()
         };
         let pasted = copy::paste(&self.doc, &fragment, &placement, &self.instance)?;
-        crate::document::commit_human(&mut self.doc, "paste".into(), pasted.ops)?;
+        crate::document::commit_human(&mut self.doc, label.into(), pasted.ops)?;
         self.selection = pasted.roots;
         self.changed = true;
         let selected: Vec<_> = self

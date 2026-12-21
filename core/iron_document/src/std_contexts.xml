@@ -20,6 +20,7 @@
   <rule match="type:group|use|empty|embed" chrome.lit="frame"/>
   <rule match="type:text" affords.edit="text"/>
   <rule match="type:rect|ellipse|path" affords.edit="points"/>
+  <rule match="type:raster" affords.select="target" affords.drag="point" affords.grips="box" affords.edit="crop" snap.target="yes"/>
   <!-- What a view of a free 2D world offers (contexts.md §2.7): Figma's tools
        and keys. The shapes share a slot. -->
   <rule match="view" palette.tools="select rect|ellipse|table|empty pen text" keys.tools="v:select p:pen r:rect o:ellipse t:text" inspector.sections="main port component table position text layout appearance fill stroke effects other add"/>
@@ -117,7 +118,7 @@
 <context name="std:workspace">
   <rule match="view" workspace.strip="layers entities model narratives library"/>
   <!-- Keys every view has (a view's own keys.commands win over these). -->
-  <rule match="view" keys.commands="mod+z:undo mod+shift+z:redo mod+y:redo mod+a:select-all mod+c:copy mod+x:cut mod+d:duplicate shift+1:zoom-fit shift+2:zoom-selection shift+0:zoom-100 =:zoom-in shift+=:zoom-in mod+=:zoom-in mod+shift+=:zoom-in -:zoom-out mod+-:zoom-out"/>
+  <rule match="view" keys.commands="mod+z:undo mod+shift+z:redo mod+y:redo mod+a:select-all mod+c:copy mod+v:paste mod+x:cut mod+d:duplicate shift+1:zoom-fit shift+2:zoom-selection shift+0:zoom-100 =:zoom-in shift+=:zoom-in mod+=:zoom-in mod+shift+=:zoom-in -:zoom-out mod+-:zoom-out"/>
 </context>
 
 <context name="std:timeline-tracks">

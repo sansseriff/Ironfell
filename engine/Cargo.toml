@@ -9,6 +9,9 @@ crate-type = ["cdylib"]
 path = "lib.rs"
 
 [dependencies]
+base64 = "0.22"
+sha2 = "0.10"
+png = "0.18"
 iron_spatial = { path = "../core/iron_spatial" }
 iron_document = { path = "../core/iron_document" }
 serde.workspace = true

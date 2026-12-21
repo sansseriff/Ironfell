@@ -509,10 +509,14 @@ before creating the scope. Staged bytes cannot be downloaded. Creation
 links the evaluated dependencies atomically. Conflicts count as successful
 retries only for byte-identical snapshots.
 
-Library Duplicate and Export open the editor to replay any log. Portable
-JSON files with images contain the opaque snapshot string in `document`
-and a hash-to-base64 map in `images`. Files without images are ordinary
-snapshots. Import verifies hashes before adoption. Undo and redo retain
+Library Duplicate and Export open the editor to replay any log. A portable copy
+with images is a binary `.iron` container. After ASCII `IRON0001` come
+a byte length and the exact UTF-8 JSON snapshot, then an asset count.
+Each entry has 64 lowercase ASCII SHA-256 hex digits, a byte length and
+raw PNG bytes. All counts and lengths are big-endian u32. The graph and
+snapshot contain only typed asset references. Files without images are
+ordinary JSON snapshots. Import verifies the exact manifest and hashes
+before adoption. Undo and redo retain
 access to the source scope's assets until deletion. Copies have fresh
 history and carry only the current image set.
 [Phase 2](../integration-recovery.md) owns reachability and resumable publication.

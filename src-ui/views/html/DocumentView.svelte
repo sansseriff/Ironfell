@@ -71,7 +71,7 @@
       <Button variant="outline" onclick={() => fileInput?.click()} title="Open a saved document or an .svg"><FolderOpen size={14} strokeWidth={1.75} />Load</Button>
       <IconButton icon={Undo2} label="Undo" title="Undo (⌘Z)" onclick={() => doc.undo()} disabled={!doc.canUndo} />
       <IconButton icon={Redo2} label="Redo" title="Redo (⇧⌘Z)" onclick={() => doc.redo()} disabled={!doc.canRedo} />
-      <input type="file" accept=".json,application/json,.svg,image/svg+xml" bind:this={fileInput} hidden onchange={onFile} />
+      <input type="file" accept=".iron,.json,application/json,.svg,image/svg+xml" bind:this={fileInput} hidden onchange={onFile} />
       <label class="small">
         view
         <Select

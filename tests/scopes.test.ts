@@ -516,7 +516,7 @@ test('the library manages storage and the editor duplicates after replay', async
   const imported = id(reopened);
   await library.rename(imported, '  Notes ');
   assert.equal((await library.list()).find(m => m.id === imported)!.name, 'Notes');
-  await assert.rejects(reopened.importFile('not json', 'x'), SyntaxError);
+  await assert.rejects(reopened.importFile('not json', 'x'), /Invalid snapshot JSON/);
 
   await app.close();
   assert.equal(await library.busy(a), false, 'closing gives the lock back');

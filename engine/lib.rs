@@ -1,6 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 type ImageRef = u64;
 use glam::UVec2;
+mod crop;
 #[allow(dead_code)]
 #[path = "../core/render/recording.rs"]
 mod display_list;
@@ -11,6 +12,7 @@ mod interaction;
 #[path = "../core/render/mesh.rs"]
 mod mesh;
 mod pen;
+mod photos;
 mod projection;
 #[path = "../core/render/retained_buffer.rs"]
 mod retained_buffer;

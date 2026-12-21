@@ -8,6 +8,7 @@ including different proposed first steps.
 
 | Question | Source study | Result |
 |---|---|---|
+| How should large SVGs stay editable? | [SVG residency](svg-residency.md) | Follow-up for iron_engine. Measure direct replay, damage and picking before adding raster tiles. |
 | What made an evaluation run? | [Tracing computations](computation-tracing.md) | Follow-up on Salsa, FSharp.Data.Adaptive, Aardvark and React Compiler. An equal result can still be expensive. |
 | Why does a marker drag touch every curve? | [Plot dataflow](plot-dataflow.md) | Follow-up on Vega, Observable, Solid and Svelte. Split reads before the JS call and distinguish fixed bounds from autoscale. |
 | How should a camera catch up? | [Ordered edits and camera revisions](adaptive-updates.md) | Follow-up outside the original inventory. Keep reader identity through reorder, coalesce adjacent writes, reconcile skipped revisions. |

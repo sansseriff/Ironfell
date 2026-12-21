@@ -43,7 +43,13 @@ test('a portable copy transfers only declared images and preserves exact documen
   expect((await dest.read(copy))?.snapshot).toBe(text);
   expect(await dest.getAsset(copy, hash)).toEqual(await read(hash));
   expect(await dest.getAsset(copy, deleted)).toBeNull();
-  await expect(unpackScopeFile(file.replace(hash, deleted))).rejects.toThrow('hash mismatch');
+  if (typeof file === 'string') throw new Error('Expected binary archive');
+  expect(await file.slice(0, 8).text()).toBe('IRON0001');
+  expect(await file.slice(12, 12 + text.length).text()).toBe(text);
+  expect([...new Uint8Array(await file.slice(-2).arrayBuffer())]).toEqual([1, 2]);
+  await expect(unpackScopeFile(new Blob([file.slice(0,-1), 'x']))).rejects.toThrow('hash mismatch');
+  await expect(unpackScopeFile(file.slice(0,-1))).rejects.toThrow('Truncated');
+  await expect(unpackScopeFile(new Blob([file, 'x']))).rejects.toThrow('Unexpected data');
   await expect(packScopeFile(text, [hash], async () => null)).rejects.toThrow('Missing image');
 });
 

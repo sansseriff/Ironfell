@@ -2,7 +2,7 @@
 //! 2A). What must travel with a revision is authored: a walk over typed
 //! [`AssetRef`]s in the live authored document, inactive choices included,
 //! without evaluating anything. What a view needs now is evaluated: the
-//! images live `mesh` nodes resolve to. Tombstones and the session tier own
+//! images live `mesh` and `raster` nodes resolve to. Tombstones and the session tier own
 //! neither.
 
 use crate::{AssetRef, Expr, LeafPath, NodeId, Slot, Store, Value};
@@ -59,17 +59,21 @@ fn value_assets(v: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// What the views need now: each live image `mesh` (authored or derived)
+/// What the views need now: each live image mesh or raster (authored or derived)
 /// and the asset it resolves to. Evaluates; for the renderer, not transfer.
 pub fn images(store: &Store) -> impl Iterator<Item = (NodeId, AssetRef)> + '_ {
     let asset: LeafPath = "mesh.asset".parse().expect("declared leaf");
     let image: LeafPath = "mesh.image".parse().expect("declared leaf");
+    let raster: LeafPath = "raster.values".parse().unwrap();
     store.tree().live_nodes().filter_map(move |node| {
         let id = node.id;
-        if id.is_session() || node.ty.name() != "mesh" || store.resolved(id, asset)?.as_str()? != "image" {
-            return None;
-        }
-        let image = store.resolved(id, image)?.as_asset()?.clone();
+        if id.is_session() { return None; }
+        let source = match node.ty.name() {
+            "raster" => raster,
+            "mesh" if store.resolved(id, asset)?.as_str()? == "image" => image,
+            _ => return None,
+        };
+        let image = store.resolved(id, source)?.as_asset()?.clone();
         image.hash().is_some().then_some((id, image))
     })
 }

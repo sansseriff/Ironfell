@@ -692,9 +692,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     }
     const out: Record<string, unknown> = { id, type: n.type, name: n.name ?? '', parent: n.parent, composition: n.page ?? null, children: n.children ?? [], leaves: n.leaves ?? {} };
     if (n.type === 'code_model') {
-      const [v, [s]] = await Promise.all([leaves([id], 'query.value'), status([id])]);
+      const [v, [s]] = await Promise.all([leaves([id], 'query.value.data'), status([id])]);
       const l = { ...(n.leaves ?? {}) };
-      Object.assign(out, { source: l['query.source']?.resolved, inputs: n.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), data: (v[id] as { data?: unknown } | null)?.data, sceneItems: s?.sceneItems ?? 0, warnings: s?.warnings });
+      Object.assign(out, { source: l['query.source']?.resolved, inputs: n.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), data: v[id], sceneItems: s?.sceneItems ?? 0, warnings: s?.warnings });
       for (const k of Object.keys(l)) if (k.startsWith('query.')) delete l[k];
       out.leaves = l;
     }

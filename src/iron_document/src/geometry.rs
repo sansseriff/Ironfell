@@ -394,6 +394,9 @@ impl fmt::Display for Geometry {
     /// The model surface's summary: `38 contours, 2,140 anchors`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let plural = |n: usize, one: &str| format!("{} {one}{}", thousands(n), if n == 1 { "" } else { "s" });
+        if let Some(series) = self.series() {
+            return f.write_str(&plural(series.x.len().min(series.y.len()), if series.dots { "point" } else { "sample" }));
+        }
         write!(f, "{}, {}", plural(self.contours().len(), "contour"), plural(self.anchor_count(), "anchor"))
     }
 }

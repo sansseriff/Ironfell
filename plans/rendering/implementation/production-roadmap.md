@@ -41,10 +41,21 @@ WebGL2. Transaction inventory now reads the authored binding of a scene
 without requesting its geometry. Status and inspection project metadata
 directly. Point validation shares the bounds pass.
 
-Next isolate continuous, model-driven publication from SDK authoring.
-Measure sparse and dense CPU work with a persistent producer and multiple
-readers before exposing range edits. Preserve full-snapshot recovery for
-missed publications and resets. The 3D Coax stream remains experimental.
+## Fourth milestone · persistent particles in two views
+
+20 December 2026 · [Measurements and data audit](../../../benchmarks/render/coax3d/point-stream.md).
+Two stateful code models separate a clock-driven group from stationary
+geometry. Both panels consume one document. The stationary group had zero
+evaluations during timed windows. WebGPU and WebGL2 passed the pause,
+wake, reset, detached preview, undo and reload checks. Model reads now
+project data before serialization and point summaries avoid contour creation.
+
+Next measure scattered edits within one batch where splitting by update
+frequency would change draw order. Compare full publication against ranges
+with a known base revision, including bounds shrinkage, a skipped delivery
+and recovery from a full snapshot. Measure the remaining renderer-process
+CPU during a held scene with the clock marker alone. The 3D Coax stream
+remains experimental.
 
 ## Work order
 

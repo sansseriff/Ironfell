@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Persistent simulation and dataset audit](../benchmarks/render/coax3d/point-stream.md) | 2026-12-20 · Two views, 100k points, 960 movers. Splitting clock demand saved 63.5% of instructions and 11.2% of Chrome CPU per delivery on M5 WebGPU. Both web backends passed lifecycle and smoke checks. Next measure scattered edits within one ordered batch and isolate remaining renderer CPU. |
 | [Point publication and camera differential](../benchmarks/render/coax3d/point-cost.md) | 2026-12-20 · Removed scene coordinate reads from transaction metadata and status. Pan and fractional zoom with concurrent edits matched fresh renders on WebGPU and WebGL2. Next isolate continuous model updates from SDK authoring costs. |
 | [Sparse camera updates and typed points](../benchmarks/render/coax3d/two-views.md#second-milestone--sparse-camera-updates-and-authored-point-batches) | 2026-12-20 · Coax camera refresh visits eight layers per step with no page or raster reconciliation. Authored `ui.points` drives 10,000 instances and a linked scalar gauge. Next compare simultaneous camera and content edits with fresh pixels and measure CPU publication costs. |
 | [Two live camera consumers](../benchmarks/render/coax3d/two-views.md) | 2026-12-20 · Retained camera reads and checked atlas slots. Chrome WebGPU probe shared one 10k-instance JS upload across two panels per revision. No steady content preparations. A hidden panel skipped 120 draws and resumed current. Next verify mixed edits and typed model outputs. |

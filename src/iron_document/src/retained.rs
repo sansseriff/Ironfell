@@ -139,7 +139,7 @@ impl Series {
         ))
     }
 
-    pub fn pick(&self, point: Point, radius: f64) -> Option<usize> {
+    fn hits(&self, point: Point, radius: f64) -> impl Iterator<Item = (f64, usize)> + '_ {
         use kurbo::ParamCurveNearest;
         let n = self.x.len().min(self.y.len());
         let range = if self.source.ordered {
@@ -153,11 +153,21 @@ impl Series {
             0..n
         };
         self.edges_in(range)
-            .filter_map(|(a, b)| {
+            .filter_map(move |(a, b)| {
                 let hit = self.segment(a, b)?.nearest(point, 0.01);
                 (hit.distance_sq <= radius * radius)
                     .then_some((hit.distance_sq, if hit.t <= 0.5 { a } else { b }))
             })
+    }
+
+    /// A pointer hit needs only the first match. Nearest-sample queries
+    /// still compare every candidate in the relevant window.
+    pub fn contains(&self, point: Point, radius: f64) -> bool {
+        self.hits(point, radius).next().is_some()
+    }
+
+    pub fn pick(&self, point: Point, radius: f64) -> Option<usize> {
+        self.hits(point, radius)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, i)| i)
     }
@@ -192,4 +202,10 @@ fn points_have_no_connecting_stroke() {
     assert_eq!(series.edges().collect::<Vec<_>>(), [(0, 0), (1, 1)]);
     assert_eq!(series.pick(Point::new(5., 0.), 1.), None);
     assert_eq!(series.pick(Point::new(10., 0.), 1.), Some(1));
+    assert!(!series.contains(Point::new(5., 0.), 1.));
+    assert!(series.contains(Point::new(9., 0.), 10.));
+    assert_eq!(series.pick(Point::new(9., 0.), 10.), Some(1));
+    let geometry = Geometry::from_series(series);
+    assert_eq!(geometry.to_string(), "2 points");
+    assert!(geometry.series().unwrap().fallback.get().is_none());
 }

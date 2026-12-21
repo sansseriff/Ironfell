@@ -617,7 +617,10 @@ fn leaf_attrs(doc: Tree<'_>, reactive: &crate::graph::Reactive, by: &By, q: &Vie
                     let b = g.bounds();
                     let n = |v: f64| shown(&crate::value::Value::Number(v));
                     attrs.push(("bounds".into(), format!("{} {} {} {}", n(b.x0), n(b.y0), n(b.x1), n(b.y1))));
-                    let open: Vec<String> = g.contours().iter().filter(|c| !c.draws_closed() && c.anchors.len() > 1).take(4).map(|c| {
+                    // Dots have no endpoints. The tiny segments in their fallback
+                    // path are a rasterization detail, never authored geometry.
+                    let contours = if g.series().is_some_and(|s| s.dots) { &[][..] } else { g.contours() };
+                    let open: Vec<String> = contours.iter().filter(|c| !c.draws_closed() && c.anchors.len() > 1).take(4).map(|c| {
                         let (a, z) = (c.anchors[0].at, c.anchors[c.anchors.len() - 1].at);
                         format!("{},{} {},{}", n(a.x), n(a.y), n(z.x), n(z.y))
                     }).collect();

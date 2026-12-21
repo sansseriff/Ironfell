@@ -3049,6 +3049,19 @@ mod settled_tests {
         assert_eq!(after["done"], json!(true), "{after}");
         assert!(after["models"].as_array().unwrap().iter().all(|m| m["busy"] == json!(false) && m["status"] == json!("ready")));
 
+        let read = |app: &mut WorkerApp, path: &str| -> Json {
+            serde_json::from_str(&super::document_leaf_json(app, derived.clone(), path.into())).unwrap()
+        };
+        let full = read(&mut app, "query.value");
+        let data = read(&mut app, "query.value.data");
+        let field = read(&mut app, "query.value.data.ml");
+        let missing = read(&mut app, "query.value.data.absent");
+        for id in &derived {
+            assert_eq!(data[id], full[id]["data"]);
+            assert_eq!(field[id], json!(40.0));
+            assert!(missing[id].is_null());
+        }
+
         // Editing an input on the placed plot while unobserved immediately marks `settled([])` busy again.
         {
             let mut ds = app.world_mut().resource_mut::<crate::document_bridge::DocumentStore>();
@@ -3434,11 +3447,21 @@ pub fn document_connections(app: &mut WorkerApp, node: String) -> String {
 /// null where a node or leaf is missing): the agent SDK's reads of parameters
 /// and code models (plans/specs/code-model-experiment.md §2.5).
 pub fn document_leaf_json(app: &mut WorkerApp, nodes: Vec<String>, leaf: String) -> String {
-    let Ok(path) = leaf.parse::<iron_document::LeafPath>() else { return "{}".into() };
+    // A record projection (e.g. query.value.data) only crosses the host
+    // boundary with the requested fields. Leave packed scene data in the Store.
+    let (root, projection) = leaf.match_indices('.').nth(1)
+        .map_or((leaf.as_str(), None), |(i, _)| (&leaf[..i], Some(&leaf[i + 1..])));
+    let Ok(path) = root.parse::<iron_document::LeafPath>() else { return "{}".into() };
     let ids: Vec<(String, iron_document::NodeId)> = nodes.into_iter().filter_map(|n| n.parse().ok().map(|id| (n, id))).collect();
     let Some(mut store) = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>() else { return "{}".into() };
     store.0.pull_nodes(&ids.iter().map(|(_, id)| *id).collect::<Vec<_>>());
-    let out: serde_json::Map<String, serde_json::Value> = ids.into_iter().map(|(n, id)| (n, store.0.resolved(id, path).map_or(serde_json::Value::Null, |v| iron_document::query::to_plain(&v)))).collect();
+    let out: serde_json::Map<String, serde_json::Value> = ids.into_iter().map(|(n, id)| {
+        let value = store.0.resolved(id, path);
+        let selected = projection.map_or(value.as_ref(), |fields| {
+            fields.split('.').try_fold(value.as_ref()?, |v, field| v.field(field))
+        });
+        (n, selected.map_or(serde_json::Value::Null, iron_document::query::to_plain))
+    }).collect();
     serde_json::Value::Object(out).to_string()
 }
 

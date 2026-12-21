@@ -188,7 +188,7 @@ impl Shape2d {
                 use kurbo::Shape;
                 super::nest::shape_path(self).winding(kurbo::Point::new(p.x as f64, p.y as f64)) != 0
             }
-            Shape2d::Series(s) => s.pick(kurbo::Point::new(p.x as f64, p.y as f64), PATH_HIT).is_some(),
+            Shape2d::Series(s) => s.contains(kurbo::Point::new(p.x as f64, p.y as f64), PATH_HIT),
             Shape2d::Path { outline, fill, even_odd } => {
                 use kurbo::{ParamCurveNearest, Shape};
                 let q = kurbo::Point::new(p.x as f64, p.y as f64);

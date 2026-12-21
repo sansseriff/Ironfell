@@ -102,7 +102,8 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   const model = compile(job.source);
   const stateful = model.state !== undefined;
   const own = uiOf(job.input);
-  const key = JSON.stringify(inputs) + JSON.stringify((job.input as Record<string, unknown> | null)?._ui ?? null);
+  // Stateful producers cannot hit the memo. Only their reset inputs need a key.
+  const key = stateful && !info ? '' : JSON.stringify(inputs) + JSON.stringify((job.input as Record<string, unknown> | null)?._ui ?? null);
   if (info) {
     info.stateful = stateful; info.inputBytes = key.length; info.inputHash = hash(key);
     // Per input port, so the trace can say which port changed between runs.

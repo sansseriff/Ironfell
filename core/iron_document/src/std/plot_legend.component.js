@@ -6,7 +6,7 @@ export default definition("plot_legend", [
   input("entries", "[]", { id: "$entries", datatype: "list(record(label: text, color: color, style: choice(line|dashed|dot|area) = 'line'))", show: "pin", group: "Legend" }),
   input("position", "top-right", { id: "$position", datatype: "choice(top-right|top-left|bottom-right|bottom-left)", show: "auto", group: "Legend" }),
   node("template", { id: "$T", notation: "free", "size.w": 300, "size.h": 200 }, [
-    kernel("$k", "kernel:plot_layer", { name: "kernel", initial: bind("record(data: record(items: list()))"), input: bind("record(kind: 'legend', frame: $frame, entries: $entries, position: $position, w: $T.size.w, h: $T.size.h)") }),
+    kernel("$k", "kernel:plot_layer", { name: "kernel", initial: bind("record(data: record(items: list()))"), input: bind("record(kind: 'legend', entries: $entries, position: $position, w: $T.size.w, h: $T.size.h)") }),
     node("let", { id: "$d", name: "drawn", value: bind("get($k, 'data', record())") }),
     node("rect", { name: "bg", x: bind("get($d, 'bx', 0)"), y: bind("get($d, 'by', 0)"), w: bind("get($d, 'bw', 0)"), h: bind("get($d, 'bh', 0)"), "corners.tl": 4, "corners.tr": 4, "corners.br": 4, "corners.bl": 4, "fill.color": "@surface", "fill.opacity": 0.9, "stroke.color": "@grid", "stroke.width": bind("get($d, 'bh', 0) > 0 ? 1 : 0") }),
     repeat("$r", "get($d, 'items', list())", { name: "rows" }, [

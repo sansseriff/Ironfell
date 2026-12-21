@@ -564,6 +564,7 @@ fn a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides() {
     let (lx, ly) = (legend.field("x").and_then(Value::as_f64).unwrap(), legend.field("y").and_then(Value::as_f64).unwrap());
     let before = store.history().past().len();
     store.commit_gesture("move legend", Actor::Human, 0).unwrap().unwrap();
+    assert!(store.advance_queries(1e6).is_empty());
     settle(&mut store);
     assert_eq!(store.history().past().len(), before + 1, "one undo step");
     // The kernel draws it there: the label 24 px right of the legend's corner.
@@ -576,13 +577,15 @@ fn a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides() {
     store.begin_gesture(&[ml]);
     store.preview_target(ml, path("transform2d.x"), Value::Number(mx + 12.0)).unwrap();
     store.commit_gesture("move label", Actor::Human, 0).unwrap().unwrap();
+    assert!(store.advance_queries(1e6).is_empty());
     settle(&mut store);
     let rec = store.resolved(ov, path("let.value")).unwrap();
     assert_eq!(rec.field("m0").and_then(|m| m.field("dx")), Some(&Value::Number(20.0)));
     assert!(rec.field("legend").is_some(), "the legend's entry stays");
     assert!((at(&store, copies(&store, u, "mark label")[0], "transform2d.x") - (mx + 12.0)).abs() < 0.2);
     // Restyled through the record: the first series twice as wide.
-    apply(&mut store, "width", vec![Op::Set { id: ov, path: path("let.value"), slot: Slot::Const(Value::record("record", vec![("s0", Value::record("record", vec![("width", Value::Number(4.0))]))])) }]);
+    store.apply(tx("width", vec![Op::Set { id: ov, path: path("let.value"), slot: Slot::Const(Value::record("record", vec![("s0", Value::record("record", vec![("width", Value::Number(4.0))]))])) }])).unwrap();
+    assert!(store.advance_queries(1e6).is_empty());
     assert_eq!(at(&store, series_1(&store, u), "stroke.width"), 4.0);
     // Undo takes back each step.
     store.undo(0).unwrap().unwrap();
@@ -691,10 +694,10 @@ fn retained_line_keeps_gaps_and_isolated_samples() {
 }
 
 #[test]
-fn fixed_domain_series_and_grid_edits_request_only_their_own_kernel() {
+fn fixed_domain_style_requests_paths_and_grid_visibility_is_local() {
     for (field, value, kind) in [
         ("args.style", Value::Enum("smooth".into()), "series"),
-        ("args.grid", Value::Bool(false), "axes"),
+        ("args.grid", Value::Bool(false), ""),
     ] {
         let (mut store, _) = desk();
         let (e, u) = place(&mut store, r#"y_min="-1" y_max="1""#);
@@ -702,7 +705,12 @@ fn fixed_domain_series_and_grid_edits_request_only_their_own_kernel() {
         let due = store.advance_queries(1e6);
         let inside = store.tree().descendants(u);
         let jobs: Vec<_> = due.iter().filter(|r| inside.contains(&r.node)).map(|r| r.input.field("kind").unwrap().as_str().unwrap()).collect();
-        assert_eq!(jobs, [kind]);
+        if kind.is_empty() {
+            assert!(jobs.is_empty(), "{jobs:?}");
+            assert_eq!(anchors(&store, part(&store, u, "grid")), 0);
+        } else {
+            assert_eq!(jobs, [kind]);
+        }
     }
 }
 
@@ -719,4 +727,64 @@ fn plot_overlays_share_units_and_filter_nonpositive_log_marks() {
         assert_eq!(at(&store, mark, field), at(&store, dot, field));
     }
     assert!((at(&store, dot, "transform2d.x") - xs_drawn(&store, u)[1]).abs() < 0.1);
+}
+
+#[test]
+fn open_layers_transfer_only_the_columns_they_draw() {
+    for (key, expected) in [("unused", vec![]), ("b", vec!["area"]), ("a", vec!["area", "line"])] {
+        let (mut store, c) = desk();
+        let plan = edit::plan_intents(&store, &serde_json::json!([
+            {"op":"place","in":c.to_string(),"id":"$p","def":"std:plot","props":{
+                "x_min":0,"x_max":2,"y_min":0,"y_max":10,"xKey":"t","columns":{"bind":"list('a','b')"},
+                "data":{"bind":"record(t: series(0,1,2), a: series(1,2,3), b: series(1,2,3), unused: series(1,2,3))"}
+            }},
+            {"op":"place","in":"$p","def":"std:plot_area","props":{"frame":{"bind":"$p.frame"},"high":"a","low":"b"}},
+            {"op":"place","in":"$p","def":"std:plot_line","props":{"frame":{"bind":"$p.frame"},"dataKey":"a","smooth":true}},
+            {"op":"place","in":"$p","def":"std:plot_grid","props":{"frame":{"bind":"$p.frame"}}},
+            {"op":"place","in":"$p","def":"std:plot_axis","props":{"frame":{"bind":"$p.frame"}}},
+            {"op":"place","in":"$p","def":"std:plot_legend","props":{"frame":{"bind":"$p.frame"}}}
+        ])).unwrap_or_else(|e| panic!("{}", e.message()));
+        apply(&mut store, "layers", plan.ops);
+        let entity = expand::use_entity(store.tree(), plan.aliases["$p"]).unwrap();
+        let column = |k| Value::series(vec![1., if k == key { 5. } else { 2. }, 3.], Dim::NONE);
+        let data = Value::record("record", vec![("t", Value::series(vec![0.,1.,2.], Dim::NONE)),
+            ("a", column("a")), ("b", column("b")), ("unused", column("unused"))]);
+        store.apply(tx("column", vec![Op::Set { id: entity, path: path("args.data"), slot: Slot::Const(data) }])).unwrap();
+        let jobs = store.advance_queries(1e6);
+        let mut kinds = vec![];
+        for job in &jobs {
+            assert!(job.input.field("frame").unwrap().field("data").is_none());
+            kinds.push(job.input.field("kind").unwrap().as_str().unwrap());
+        }
+        kinds.sort();
+        assert_eq!(kinds, expected, "{key}");
+    }
+}
+
+#[test]
+fn fixed_plot_repaints_curves_swatches_and_moves_references_without_jobs() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"xs="0 1" ys="1 0" x_min="0" x_max="1" y_min="0" y_max="1" series="{= list(record(ys: series(0, 1), label: 'up', color: rgb(1, 0, 0)))}" lines="{= list(record(axis: 'x', at: 0.25))}""#);
+    let line = copies(&store, u, "line")[0];
+    let x = at(&store, line, "transform2d.x");
+    assert!(x > 0.);
+    let green = Value::Color([0., 1., 0., 1.]);
+    let set = |field, value| Op::Set { id: e, path: path(field), slot: Slot::Const(value) };
+    store.apply(tx("repaint", vec![
+        set("args.color", green.clone()),
+        set("args.series", Value::list(vec![Value::record("record", [
+            ("ys", Value::series(vec![0., 1.], Dim::NONE)), ("label", Value::Str("up".into())), ("color", green.clone())
+        ])])),
+        set("args.lines", Value::list(vec![Value::record("record", [
+            ("axis", Value::Str("x".into())), ("at", Value::Number(0.75))
+        ])])),
+    ])).unwrap();
+    assert!(errors(&store, e, u).is_empty(), "{:?}", errors(&store, e, u));
+    assert!((at(&store, line, "transform2d.x") - 3. * x).abs() < 0.3);
+    for curve in copies(&store, u, "series") {
+        assert_eq!(store.resolved(curve, path("stroke.color")), Some(green.clone()));
+    }
+    let chip = copies(&store, u, "legend swatch")[0];
+    assert_eq!(store.resolved(chip, path("fill.color")), Some(green));
+    assert!(store.advance_queries(1e6).is_empty());
 }

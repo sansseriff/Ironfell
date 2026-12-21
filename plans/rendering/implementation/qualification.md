@@ -59,11 +59,10 @@ latency and whole-app energy evidence below.
 
 Use [Refraction](../../../core/demo/gallery/refraction.xml) with its fixed
 domains. Preserve the public plot interface and examine the existing
-[plot children](../../../core/iron_document/src/std/plot_line.xml) before
+[plot children](../../../core/iron_document/src/std/plot_line.component.js) before
 adding components. Authoring and computation boundaries need not coincide.
-The [current kernel](../../../core/iron_document/src/std/plot.js) walks
-series before placing marks. Separate dependent computations using Iron's
-graph. A named output alone cannot prevent work inside a shared invocation.
+The [reactive plot](../../specs/plot.md#reactive-plot-components) separates
+overlay motion from the geometry batch. Test the work behind each binding.
 
 * Move the angle. Update rays, readouts and the marker including its label.
   Inside the plot require zero series scans, tick generation, grid rebuilds
@@ -181,7 +180,7 @@ One such tick recorded 59 changed leaves, 12 recordings, 59 placements and
 doesn't establish the cause of periodic long frames on a physical display.
 
 **Next check.** Follow the [plot study](../research/plot-dataflow.md) for
-the fixed-domain marker split. Independently test retained updates of group
+the multi-series and automatic domain checks. Independently test retained updates of group
 transforms against cold output including visibility, clipping and picking.
 Track model execution, series visits and input bytes directly before
 claiming savings. The [tracing study](../research/computation-tracing.md)

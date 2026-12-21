@@ -176,3 +176,30 @@ fn collection_readers_see_settled_order_and_reject_mixed_structure() {
     store.apply(tx("mixed", vec![set(4.), Op::Delete { id: names["other"] }])).unwrap();
     assert!(store.take_changes().collection_orders(store.tree()).is_none());
 }
+
+#[test]
+fn row_drag_requires_both_a_declared_target_and_a_read_of_that_let() {
+    for (target, read, allowed) in [
+        ("$state.node", "$state", true),
+        ("$state.node", "0", false),
+        ("$indirect", "$state", false),
+    ] {
+        let mut store = Store::new();
+        let plan = edit::plan_intents(&store, &serde_json::json!([
+            {"op":"create","type":"composition","id":"$c","props":{"name":"sheet","dims":"2d"}},
+            {"op":"create","type":"let","id":"$state","in":"$c","props":{"value":5}},
+            {"op":"create","type":"let","id":"$indirect","in":"$c","props":{"value":{"bind":"$state.node"}}},
+            {"op":"create","type":"group","id":"$g","in":"$c","props":{
+                "repeat.each":{"bind":format!("list(record(drag: record(target: {target}, fx: 'x', vx: {read})))")}
+            },"children":[{"type":"rect","props":{"x":5,"y":0,"w":10,"h":10}}]}
+        ])).unwrap_or_else(|e| panic!("{}", e.message()));
+        store.apply(tx("rows", plan.ops)).unwrap();
+        let row = items(&store, plan.aliases["$g"])[0];
+        let shape = store.tree().children(row)[0];
+        let handle = store.handle(shape, path("transform2d.x"));
+        assert_eq!(matches!(handle, Handle::Entry(_)), allowed, "{target}, {read}: {handle:?}");
+        if !allowed {
+            assert!(matches!(handle, Handle::Locked(_)));
+        }
+    }
+}

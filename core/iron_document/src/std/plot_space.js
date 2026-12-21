@@ -1,4 +1,4 @@
-// Both plot kernels project SI values through the same scale as plot.xml.
+// Both plot kernels project SI values through the same scale as plot.component.js.
 // The plain endpoints account for prefixed units and offsets.
 function plotSpace(i, ui) {
   const textW = (t, fontSize) => (ui?.measure ? ui.measure(String(t), { fontSize }).width : String(t).length * fontSize * 0.58);

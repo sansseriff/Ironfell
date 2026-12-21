@@ -103,7 +103,7 @@ export default definition("plot", [
   // What a person moved or restyled of what the kernel draws (BL-3
   // follow-up 4), by the part's key: `legend` (x, y in the plot area),
   // `m0`… (a mark's label offset dx, dy), `s0`… (a series' width). A drag
-  // on a part writes here (Handle::Entry); the kernel draws from it.
+  // on a part writes here (Handle::Entry); only the corresponding graph bindings read it.
   node("let", { id: "$ov", name: "overrides", value: "{}" }),
   // The view's ends in the scale's space.
   node("let", { id: "$vx0", name: "view x lo", value: bind("$tx0 + ($tx1 - $tx0) * ($vcx - 0.5 / $vz)") }),
@@ -160,14 +160,8 @@ export default definition("plot", [
     node("let", { id: "$ly0", name: "shown y lo", value: bind("in_unit($y_lo, $y_unit)") }),
     node("let", { id: "$ly1", name: "shown y hi", value: bind("in_unit($y_hi, $y_unit)") }),
     node("let", { id: "$shown", name: "series shown", value: bind("min($reveal, $ch_series)") }),
-    // Only layout reads titles, ticks and grid. Only paths read samples.
-    // The projection excludes labels and lines, so equal geometry rests.
-    kernel("$axes", "kernel:plot_axes", { name: "plot axes", initial: bind("record(data: record())"), input: bind("record(kind: 'axes', lines: iferror($lines, list()), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), w: $w, h: $h, has_title: $title != '', x_title: $x_t, y_title: $y_t, grid: iferror($grid, true))") }),
-    node("let", { id: "$kd", name: "drawn axes", value: bind("kind($axes) == 'record' ? get($axes, 'data', record()) : record()") }),
-    node("let", { id: "$projection", name: "projection", value: bind("get($kd, 'projection', record())") }),
-    node("let", { id: "$measured", name: "measured area", value: bind("get($projection, 'w', 0) > 0") }),
-    kernel("$k", "kernel:plot", { name: "kernel", initial: bind("record(data: record())"), input: bind("record(kind: 'series', projection: $projection, xs: $measured ? $px1 : series(), ys: $measured ? $py1 : series(), series: $measured ? iferror($series, list()) : list(), style: iferror($style, 'line'), color: iferror($color, 0 / 0), overrides: $ov)") }),
-    node("let", { id: "$sd", name: "drawn series", value: bind("kind($k) == 'record' ? get($k, 'data', record()) : record()") }),
+    ...measuredLayout(),
+    ...seriesGeometry(),
     // Margins and plot area sized by the kernel from measured tick labels.
     node("let", { id: "$pad_l", name: "left margin", value: bind("get($kd, 'ml', 0)") }),
     node("let", { id: "$pad_t", name: "top margin", value: bind("get($kd, 'mt', 0)") }),
@@ -199,6 +193,8 @@ export default definition("plot", [
     node("let", { id: "$sgsy", name: "series y scale", value: bind("with(v = ($sdy1 - $sdy0) / ($vy1 - $vy0) * $ah / get($skv, 'h', $ah), isnan(v) || abs(v) > 1e6 ? 1 : v)") }),
     node("let", { id: "$sgty", name: "series y shift", value: bind("with(v = $ah - ($sdy0 - $vy0) / ($vy1 - $vy0) * $ah - get($skv, 'h', $ah) * $sgsy, isnan(v) || abs(v) > 1e6 ? 0 : v)") }),
     node("let", { id: "$c1", name: "colour 1", value: bind("kind($color) == 'color' ? $color : @series-1") }),
+    node("let", { id: "$palette", name: "additional colours", value: bind("map(iferror($series, list()), s => get(s, 'color', 0))") }),
+    node("let", { id: "$paint", name: "series paint", value: bind("s => with(i = get(s, 'index', 0), c = i > 0 && i <= len($palette) ? at($palette, i - 1) : 0, kind(c) == 'color' ? c : (i == 0 ? $c1 : at(list(@series-2, @series-3, @series-4, @series-5), get(s, 'tone', 1) - 1)))") }),
     node("rect", { name: "frame", x: 0, y: 0, w: bind("$w"), h: bind("$h"), "corners.tl": 6, "corners.tr": 6, "corners.br": 6, "corners.bl": 6, "fill.color": "@surface", "stroke.color": "@grid", "stroke.width": 1, "appearance.opacity": bind("$ch_frame") }),
     node("text", { name: "title", x: 14, y: 8, content: bind("$title"), "font.size": 13, "font.weight": 600, "fill.color": "@ink", "appearance.opacity": bind("$ch_frame") }),
     // The plot area, clipped: grid, series, marks, lines, cursor.
@@ -217,61 +213,40 @@ export default definition("plot", [
         node("set", { target: "$vcy", to: bind("$vcy + (0.5 - $zoom.on.y / $ah) * (1 / $vz - 1 / $nz)") }),
       ]),
       node("group", { name: "drawn", x: bind("$gtx"), y: bind("$gty"), sx: bind("$gsx"), sy: bind("$gsy") }, [
-        node("path", { name: "grid", x: 0, y: 0, d: bind("get($kd, 'grid', '')"), "stroke.color": "@grid", "stroke.width": 1, "fill.opacity": 0, "appearance.opacity": bind("$ch_ticks") }),
+        node("path", { name: "grid", x: 0, y: 0, d: bind("iferror($grid, true) ? get($kd, 'grid', '') : ''"), "stroke.color": "@grid", "stroke.width": 1, "fill.opacity": 0, "appearance.opacity": bind("$ch_ticks") }),
       ]),
-      node("group", { name: "drawn series", x: bind("$sgtx"), y: bind("$sgty"), sx: bind("$sgsx"), sy: bind("$sgsy") }, [
-        // One path per series, by its style; drawn on by trim.
-        repeat("$sr", "get($sd, 'paths', list())", { name: "series" }, [
-          // The template itself reads no item: an empty one stands in.
-          node("let", { id: "$si", name: "series item", value: bind("kind($sr.repeat.item) == 'record' ? $sr.repeat.item : record(d: '', tone: 0, color: '', stroke: true, fill: 0, dash: '', width: 2)") }),
-          node("let", { id: "$sc", name: "colour", value: bind("get($si, 'tone', 0) < 0 ? get($si, 'color', '') : (get($si, 'tone', 0) == 0 ? $c1 : at(list(@series-2, @series-3, @series-4, @series-5), get($si, 'tone', 1) - 1))") }),
-          node("path", { name: "series", x: 0, y: 0, d: bind("get($si, 'd', '')"), "stroke.color": bind("get($si, 'stroke', true) ? $sc : rgb(0, 0, 0, 0)"), "stroke.width": bind("get($si, 'width', 2)"), "stroke.dash": bind("get($si, 'dash', '')"), "fill.color": bind("$sc"), "fill.opacity": bind("get($si, 'fill', 0) * $shown"), "trim.end": bind("$shown"), "trim.mode": "individually" }),
-        ]),
-      ]),
-      node("group", { name: "drawn references", x: bind("$gtx"), y: bind("$gty"), sx: bind("$gsx"), sy: bind("$gsy") }, [
-        // Reference lines across the plot, each at an x or a y, labelled at its end.
-        repeat("$rl", "get($kd, 'lines', list())", { name: "reference lines" }, [
-          node("let", { id: "$li", name: "line item", value: bind("kind($rl.repeat.item) == 'record' ? $rl.repeat.item : record(d: '', dash: '', label: '', lx: 0, ly: 0, align: 'left')") }),
-          node("path", { name: "line", x: 0, y: 0, d: bind("get($li, 'd', '')"), "stroke.color": "@muted", "stroke.width": 1, "stroke.dash": bind("get($li, 'dash', '')"), "fill.opacity": 0, "appearance.opacity": bind("$ch_series") }),
-          node("text", { name: "line label", x: bind("get($li, 'lx', 0)"), y: bind("get($li, 'ly', 0)"), "size.w": 120, "size.h": 14, "text.sizing": "fixed", content: bind("get($li, 'label', '')"), "font.size": 10, "font.align": bind("get($li, 'align', 'left')"), "fill.color": "@muted", "appearance.opacity": bind("$ch_series") }),
-        ]),
-      ]),
-      // Live overlays use the same scale space as pan and zoom. A nonfinite
-      // projection (including nonpositive log values) has no visible item.
-      node("let", { id: "$X", name: "live x", value: bind("x => iferror(round(10 * $aw * ($xT(in_unit(x, $xu)) - $vx0) / ($vx1 == $vx0 ? 1 : ($vx1 - $vx0))) / 10, 0 / 0)") }),
-      node("let", { id: "$Y", name: "live y", value: bind("y => iferror(round(10 * $ah * (1 - ($yT(in_unit(y, $yu)) - $vy0) / ($vy1 == $vy0 ? 1 : ($vy1 - $vy0)))) / 10, 0 / 0)") }),
-      node("let", { id: "$finite", name: "finite", value: bind("v => !isnan(v - v)") }),
-      node("let", { id: "$points", name: "visible marks", value: bind("filter(enumerate(iferror($marks, list())), e => with(m = get(e, 'value', record()), $finite($xT(in_unit(get(m, 'x', 0), $xu))) && $finite($yT(in_unit(get(m, 'y', 0), $yu)))))") }),
-      repeat("$mk", "$points", { name: "marks" }, [
-        node("let", { id: "$mi", name: "mark item", value: bind("get(kind($mk.repeat.item) == 'record' ? $mk.repeat.item : record(), 'value', record())") }),
-        node("path", { name: "mark", x: bind("iferror($X(get($mi, 'x')), 0)"), y: bind("iferror($Y(get($mi, 'y')), 0)"), d: "M -5 0 A 5 5 0 1 0 5 0 A 5 5 0 1 0 -5 0 Z", "stroke.color": bind("kind(get($mi, 'color', 0)) == 'color' ? get($mi, 'color', @ink) : @ink"), "stroke.width": 2, "fill.color": "@surface", "appearance.opacity": bind("$ch_series") }),
-      ]),
-      // Keep the original index through filtering. The drag descriptor
-      // links these labels to the same editable input as the legend.
-      node("let", { id: "$drag", name: "mark drag", value: bind("get($sd, 'markDrag', record())") }),
-      node("let", { id: "$labels", name: "labelled marks", value: bind("filter($points, e => get(get(e, 'value', record()), 'label', '') != '')") }),
-      repeat("$ml", "map($labels, e => with(key = 'm' + str(get(e, 'index', 0)), o = kind($ov) == 'record' ? get($ov, key, record()) : record(), record(key: key, mark: get(e, 'value', record()), drag: merge($drag, record(key: key, vx: get(o, 'dx', 8), vy: get(o, 'dy', -19))))))", { name: "mark labels" }, [
-        node("let", { id: "$mli", name: "mark label item", value: bind("get(kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(), 'mark', record())") }),
-        node("let", { id: "$offset", name: "label offset", value: bind("get(kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(), 'drag', record())") }),
-        node("text", { name: "mark label", x: bind("iferror($X(get($mli, 'x')), 0) + get($offset, 'vx', 8)"), y: bind("iferror($Y(get($mli, 'y')), 0) + get($offset, 'vy', -19)"), content: bind("get($mli, 'label', '')"), "font.size": 11, "font.weight": 600, "fill.color": bind("kind(get($mli, 'color', 0)) == 'color' ? get($mli, 'color', @ink) : @ink"), "appearance.opacity": bind("$ch_series") }),
-      ]),
-      node("let", { id: "$cx", name: "cursor x", value: bind("iferror($X($cursor), 0 / 0)") }),
-      node("let", { id: "$cy", name: "cursor y", value: bind("$finite($cx) ? iferror($Y($y_at), 0 / 0) : 0 / 0") }),
-      node("path", { name: "cursor", x: bind("$finite($cx) ? $cx : 0"), y: 0, d: bind("$finite($cx) ? 'M 0 ' + str(-$ah) + ' L 0 ' + str(2 * $ah) : ''"), "stroke.color": "@muted", "stroke.width": 1, "stroke.dash": "4 3", "fill.opacity": 0, "appearance.opacity": bind("$ch_series") }),
-      node("path", { name: "cursor dot", x: bind("$finite($cx) ? $cx : 0"), y: bind("$finite($cy) ? $cy : 0"), d: bind("$finite($cy) ? 'M -4 0 A 4 4 0 1 0 4 0 A 4 4 0 1 0 -4 0 Z' : ''"), "stroke.color": "@surface", "stroke.width": 1.5, "fill.color": bind("$c1"), "appearance.opacity": bind("$ch_series") }),
-      node("text", { name: "cursor value", x: bind("$finite($cy) ? $cx + 6 : 0"), y: bind("$finite($cy) ? $cy - 20 : 0"), content: bind("$finite($cy) ? str(sig(in_unit($y_at, $y_unit), 3)) + ($y_unit == '' ? '' : ' ' + $y_unit) : ''"), "font.size": 11, "font.weight": 600, "fill.color": "@ink", "appearance.opacity": bind("$ch_series") }),
+      ...seriesPaths(),
+      ...liveProjection(),
+      ...referenceLines(),
+      ...marks(),
+      ...cursor(),
       // Open Recharts-style children (`BL-21`: std:plot_area, std:plot_line,
       // std:plot_grid, std:plot_axis, std:plot_legend) project here and fill
       // the exact live plot area (aw × ah) via a 1×1 CSS grid.
       node("group", { name: "layers", x: 0, y: 0, "slot.name": "default", "layout.mode": "grid", "layout.columns": "1fr", "layout.rows": "1fr", "layout.sizing_w": "fixed", "layout.sizing_h": "fixed", "size.w": bind("$aw"), "size.h": bind("$ah"), "affords.style": "select: through" }),
-      // The legend stays put while the view moves.
-      repeat("$lg", "get($sd, 'legend', list())", { name: "legend" }, [
-        node("let", { id: "$gi", name: "legend item", value: bind("kind($lg.repeat.item) == 'record' ? $lg.repeat.item : record(x: 0, y: 0, w: 0, text: '', tone: 0, color: '')") }),
-        node("let", { id: "$gc", name: "legend colour", value: bind("get($gi, 'tone', 0) < 0 ? get($gi, 'color', '') : (get($gi, 'tone', 0) == 0 ? $c1 : at(list(@series-2, @series-3, @series-4, @series-5), get($gi, 'tone', 1) - 1))") }),
-        node("rect", { name: "legend swatch", x: bind("get($gi, 'x', 0) + 6"), y: bind("get($gi, 'y', 0) + 5"), w: 14, h: 3, "fill.color": bind("$gc"), "appearance.opacity": bind("$ch_series") }),
-        node("text", { name: "legend label", x: bind("get($gi, 'x', 0) + 24"), y: bind("get($gi, 'y', 0) - 1"), content: bind("get($gi, 'text', '')"), "font.size": 11, "fill.color": "@ink", "appearance.opacity": bind("$ch_series") }),
-      ]),
+      ...legend(),
     ]),
+    ...axes(),
+  ]),
+]);
+
+// Each line uses the same live projection as the marks. Long endpoints keep
+// the original dash origin and clipping during pan.
+function referenceLines() {
+  return [
+    node("let", { id: "$lineAt", name: "line position", value: bind("l => get(l, 'axis', 'y') == 'x' ? $X(get(l, 'at', 0)) : $Y(get(l, 'at', 0))") }),
+    repeat("$rl", "filter(iferror($lines, list()), l => $finite($lineAt(l)))", { name: "reference lines" }, [
+      node("let", { id: "$li", name: "line item", value: bind("kind($rl.repeat.item) == 'record' ? $rl.repeat.item : record()") }),
+      node("let", { id: "$vertical", name: "vertical", value: bind("get($li, 'axis', 'y') == 'x'") }),
+      node("let", { id: "$pos", name: "position", value: bind("$lineAt($li)") }),
+      node("path", { name: "line", x: bind("$vertical ? $pos : 0"), y: bind("$vertical ? 0 : $pos"), d: bind("$vertical ? 'M 0 ' + str(-$ah) + ' L 0 ' + str(2 * $ah) : 'M ' + str(-$aw) + ' 0 L ' + str(2 * $aw) + ' 0'"), "stroke.color": "@muted", "stroke.width": 1, "stroke.dash": bind("get($li, 'style', '') == 'solid' ? '' : '6 4'"), "fill.opacity": 0, "appearance.opacity": bind("$ch_series") }),
+      node("text", { name: "line label", x: bind("$vertical ? $pos + 4 : $aw - 124"), y: bind("$vertical ? 4 : $pos - 16"), "size.w": 120, "size.h": 14, "text.sizing": "fixed", content: bind("get($li, 'label', '')"), "font.size": 10, "font.align": bind("$vertical ? 'left' : 'right'"), "fill.color": "@muted", "appearance.opacity": bind("$ch_series") }),
+    ]),
+  ];
+}
+
+function axes() {
+  return [
     // Axes, tick marks and labels, unclipped, in the same space.
     node("group", { name: "axes", x: bind("$pad_l"), y: bind("$pad_t") }, [
       node("path", { name: "axis lines", x: 0, y: 0, d: bind("'M 0 0 L 0 ' + str($ah) + ' L ' + str($aw) + ' ' + str($ah)"), "stroke.color": "@axis", "stroke.width": 1, "fill.opacity": 0, "trim.end": bind("$ch_axes") }),
@@ -295,5 +270,87 @@ export default definition("plot", [
     // area (no wider than the frame, so a layout sees the frame).
     node("text", { name: "x title", x: bind("$pad_l"), y: bind("$h - 18"), content: bind("$x_t"), "size.w": bind("$aw"), "size.h": 16.5, "text.sizing": "fixed", "font.size": 11, "font.weight": 500, "font.align": "center", "fill.color": "@muted", "appearance.opacity": bind("$ch_frame") }),
     node("text", { name: "y title", x: 4, y: bind("$pad_t + $ah"), rot: -1.570796327, content: bind("$y_t"), "size.w": bind("$ah"), "size.h": 16.5, "text.sizing": "fixed", "font.size": 11, "font.weight": 500, "font.align": "center", "fill.color": "@muted", "appearance.opacity": bind("$ch_frame") }),
-  ]),
-]);
+  ];
+}
+
+function legend() {
+  return [
+    // The legend stays put while the view moves.
+    repeat("$lg", "map(get($sd, 'legend', list()), e => with(o = kind($ov) == 'record' ? get($ov, 'legend', record()) : record(), x = get(o, 'x', get(e, 'x')), y = get(o, 'y', get(e, 'y')), merge(e, record(x: x, y: y + get(e, 'offset'), drag: record(target: $ov.node, key: 'legend', fx: 'x', fy: 'y', vx: x, vy: y, minx: 0, miny: 0, maxx: get(e, 'maxx'), maxy: get(e, 'maxy'))))))", { name: "legend" }, [
+      node("let", { id: "$gi", name: "legend item", value: bind("kind($lg.repeat.item) == 'record' ? $lg.repeat.item : record(x: 0, y: 0, w: 0, text: '', tone: 0, color: '')") }),
+      node("let", { id: "$gc", name: "legend colour", value: bind("$paint($gi)") }),
+      node("rect", { name: "legend swatch", x: bind("get($gi, 'x', 0) + 6"), y: bind("get($gi, 'y', 0) + 5"), w: 14, h: 3, "fill.color": bind("$gc"), "appearance.opacity": bind("$ch_series") }),
+      node("text", { name: "legend label", x: bind("get($gi, 'x', 0) + 24"), y: bind("get($gi, 'y', 0) - 1"), content: bind("get($gi, 'text', '')"), "font.size": 11, "fill.color": "@ink", "appearance.opacity": bind("$ch_series") }),
+    ]),
+  ];
+}
+
+function cursor() {
+  return [
+    node("let", { id: "$cx", name: "cursor x", value: bind("iferror($X($cursor), 0 / 0)") }),
+    node("let", { id: "$cy", name: "cursor y", value: bind("$finite($cx) ? iferror($Y($y_at), 0 / 0) : 0 / 0") }),
+    node("path", { name: "cursor", x: bind("$finite($cx) ? $cx : 0"), y: 0, d: bind("$finite($cx) ? 'M 0 ' + str(-$ah) + ' L 0 ' + str(2 * $ah) : ''"), "stroke.color": "@muted", "stroke.width": 1, "stroke.dash": "4 3", "fill.opacity": 0, "appearance.opacity": bind("$ch_series") }),
+    node("path", { name: "cursor dot", x: bind("$finite($cx) ? $cx : 0"), y: bind("$finite($cy) ? $cy : 0"), d: bind("$finite($cy) ? 'M -4 0 A 4 4 0 1 0 4 0 A 4 4 0 1 0 -4 0 Z' : ''"), "stroke.color": "@surface", "stroke.width": 1.5, "fill.color": bind("$c1"), "appearance.opacity": bind("$ch_series") }),
+    node("text", { name: "cursor value", x: bind("$finite($cy) ? $cx + 6 : 0"), y: bind("$finite($cy) ? $cy - 20 : 0"), content: bind("$finite($cy) ? str(sig(in_unit($y_at, $y_unit), 3)) + ($y_unit == '' ? '' : ' ' + $y_unit) : ''"), "font.size": 11, "font.weight": 600, "fill.color": "@ink", "appearance.opacity": bind("$ch_series") }),
+  ];
+}
+
+function marks() {
+  return [
+    node("let", { id: "$points", name: "visible marks", value: bind("filter(enumerate(iferror($marks, list())), e => with(m = get(e, 'value', record()), $finite($xT(in_unit(get(m, 'x', 0), $xu))) && $finite($yT(in_unit(get(m, 'y', 0), $yu)))))") }),
+    repeat("$mk", "$points", { name: "marks" }, [
+      node("let", { id: "$mi", name: "mark item", value: bind("get(kind($mk.repeat.item) == 'record' ? $mk.repeat.item : record(), 'value', record())") }),
+      node("path", { name: "mark", x: bind("iferror($X(get($mi, 'x')), 0)"), y: bind("iferror($Y(get($mi, 'y')), 0)"), d: "M -5 0 A 5 5 0 1 0 5 0 A 5 5 0 1 0 -5 0 Z", "stroke.color": bind("kind(get($mi, 'color', 0)) == 'color' ? get($mi, 'color', @ink) : @ink"), "stroke.width": 2, "fill.color": "@surface", "appearance.opacity": bind("$ch_series") }),
+    ]),
+    // Keep the original index through filtering. The drag descriptor
+    // links these labels to the same editable input as the legend.
+    node("let", { id: "$labels", name: "labelled marks", value: bind("filter($points, e => get(get(e, 'value', record()), 'label', '') != '')") }),
+    repeat("$ml", "map($labels, e => with(key = 'm' + str(get(e, 'index', 0)), o = kind($ov) == 'record' ? get($ov, key, record()) : record(), record(key: key, mark: get(e, 'value', record()), drag: record(target: $ov.node, fx: 'dx', fy: 'dy', key: key, vx: get(o, 'dx', 8), vy: get(o, 'dy', -19)))))", { name: "mark labels" }, [
+      node("let", { id: "$mli", name: "mark label item", value: bind("get(kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(), 'mark', record())") }),
+      node("let", { id: "$offset", name: "label offset", value: bind("get(kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(), 'drag', record())") }),
+      node("text", { name: "mark label", x: bind("iferror($X(get($mli, 'x')), 0) + get($offset, 'vx', 8)"), y: bind("iferror($Y(get($mli, 'y')), 0) + get($offset, 'vy', -19)"), content: bind("get($mli, 'label', '')"), "font.size": 11, "font.weight": 600, "fill.color": bind("kind(get($mli, 'color', 0)) == 'color' ? get($mli, 'color', @ink) : @ink"), "appearance.opacity": bind("$ch_series") }),
+    ]),
+  ];
+}
+
+function seriesPaths() {
+  return [
+    node("group", { name: "drawn series", x: bind("$sgtx"), y: bind("$sgty"), sx: bind("$sgsx"), sy: bind("$sgsy") }, [
+      // One path per series, by its style; drawn on by trim.
+      repeat("$sr", "get($sd, 'paths', list())", { name: "series" }, [
+        // The template itself reads no item: an empty one stands in.
+        node("let", { id: "$si", name: "series item", value: bind("kind($sr.repeat.item) == 'record' ? $sr.repeat.item : record(d: '', tone: 0, color: '', stroke: true, fill: 0, dash: '', width: 2)") }),
+        node("let", { id: "$sc", name: "colour", value: bind("$paint($si)") }),
+        node("path", { name: "series", x: 0, y: 0, d: bind("get($si, 'd', '')"), "stroke.color": bind("get($si, 'stroke', true) ? $sc : rgb(0, 0, 0, 0)"), "stroke.width": bind("iferror(get(get($ov, get($si, 'key', ''), record()), 'width', 2), 2)"), "stroke.dash": bind("get($si, 'dash', '')"), "fill.color": bind("$sc"), "fill.opacity": bind("get($si, 'fill', 0) * $shown"), "trim.end": bind("$shown"), "trim.mode": "individually" }),
+      ]),
+    ]),
+  ];
+}
+
+function liveProjection() {
+  return [
+    // Live overlays use the same scale space as pan and zoom. A nonfinite
+    // projection (including nonpositive log values) has no visible item.
+    node("let", { id: "$X", name: "live x", value: bind("x => iferror(round(10 * $aw * ($xT(in_unit(x, $xu)) - $vx0) / ($vx1 == $vx0 ? 1 : ($vx1 - $vx0))) / 10, 0 / 0)") }),
+    node("let", { id: "$Y", name: "live y", value: bind("y => iferror(round(10 * $ah * (1 - ($yT(in_unit(y, $yu)) - $vy0) / ($vy1 == $vy0 ? 1 : ($vy1 - $vy0)))) / 10, 0 / 0)") }),
+    node("let", { id: "$finite", name: "finite", value: bind("v => !isnan(v - v)") }),
+  ];
+}
+
+function measuredLayout() {
+  return [
+    // Layout measures titles and ticks. Only paths read samples.
+    // The projection excludes labels and lines, so equal geometry rests.
+    kernel("$axes", "kernel:plot_axes", { name: "plot axes", initial: bind("record(data: record())"), input: bind("record(kind: 'axes', x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), w: $w, h: $h, has_title: $title != '', x_title: $x_t, y_title: $y_t)") }),
+    node("let", { id: "$kd", name: "drawn axes", value: bind("kind($axes) == 'record' ? get($axes, 'data', record()) : record()") }),
+    node("let", { id: "$projection", name: "projection", value: bind("get($kd, 'projection', record())") }),
+    node("let", { id: "$measured", name: "measured area", value: bind("get($projection, 'w', 0) > 0") }),
+  ];
+}
+
+function seriesGeometry() {
+  return [
+    kernel("$k", "kernel:plot", { name: "kernel", initial: bind("record(data: record())"), input: bind("record(kind: 'series', projection: $projection, xs: $measured ? $px1 : series(), ys: $measured ? $py1 : series(), series: $measured ? map(iferror($series, list()), s => record(ys: get(s, 'ys', series()), style: get(s, 'style', 'auto'), label: get(s, 'label', ''))) : list(), style: iferror($style, 'line'))") }),
+    node("let", { id: "$sd", name: "drawn series", value: bind("kind($k) == 'record' ? get($k, 'data', record()) : record()") }),
+  ];
+}

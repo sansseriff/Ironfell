@@ -178,22 +178,13 @@ function run(i, ui) {
   }
   const xw = Math.max(40, Math.ceil(Math.max(0, ...xTicks.map((t) => textW(t.text, 10))) + 8));
   let grid = '';
-  if (i.grid) {
-    for (const [x] of xAll) if (okX(x)) grid += `M ${xpx(x)} ${-H} L ${xpx(x)} ${2 * H} `;
-    for (const [y] of yAll) if (okY(y)) grid += `M ${-W} ${ypx(y)} L ${2 * W} ${ypx(y)} `;
-  }
+  for (const [x] of xAll) if (okX(x)) grid += `M ${xpx(x)} ${-H} L ${xpx(x)} ${2 * H} `;
+  for (const [y] of yAll) if (okY(y)) grid += `M ${-W} ${ypx(y)} L ${2 * W} ${ypx(y)} `;
   const xMarks = xTicks.map((t) => `M ${t.x} ${H} L ${t.x} ${H + 4}`).join(' ');
   const yMarks = yTicks.map((t) => `M -4 ${t.y} L 0 ${t.y}`).join(' ');
 
-  const lines = (i.lines ?? []).filter((l) => (l.axis === 'x' ? okX : okY)(l.at)).map((l, k) => {
-    const v = l.axis === 'x', p = r1(v ? X(l.at) : Y(l.at));
-    return {
-      key: `l${k}`, d: v ? `M ${p} ${-H} L ${p} ${2 * H}` : `M ${-W} ${p} L ${2 * W} ${p}`, dash: l.style === 'solid' ? '' : '6 4',
-      label: l.label ?? '', lx: v ? p + 4 : W - 124, ly: v ? 4 : p - 16, align: v ? 'left' : 'right',
-    };
-  });
   const projection = { x: i.x, y: i.y, x_view: i.x_view, y_view: i.y_view,
     x_plain: i.x_plain, y_plain: i.y_plain, x_scale: xk, y_scale: yk, w: W, h: H };
   return { data: { projection, view: view(W, H), ml, mt, aw: W, ah: H, yw, xw,
-    grid, xTicks, yTicks, xMarks, yMarks, lines } };
+    grid, xTicks, yTicks, xMarks, yMarks } };
 }

@@ -120,7 +120,25 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> O
     if field.is_empty() {
         return Some(Handle::Locked(format!("{leaf}: this item is dragged along the other axis only")));
     }
-    let Some(input) = drag.field("input").and_then(Value::as_str).and_then(|name| input_leaf(doc, reactive, scene, name)) else {
+    // A graph-authored row can bind a local let directly. Require the row
+    // formula to read that exact leaf. A model reply cannot grant write access
+    // by naming an arbitrary document node. Both routes use handle_in below.
+    let input = match drag.field("target") {
+        Some(Value::Ref(node)) => {
+            let each = Leaf { node: scene, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Repeat, "each").ok()? };
+            let target = Leaf { node: *node, path: crate::facet::LeafPath::new(crate::facet::FacetKind::Let, "value").ok()? };
+            reactive.expr_of(each).or_else(|| doc.leaf(scene, each.path)?.expr())
+                .filter(|expr| {
+                    let mut declared = false;
+                    expr.walk(&mut |e| declared |= matches!(e, Expr::Lit(Value::Ref(n)) if n == node));
+                    declared && expr.deps().contains(&target)
+                })
+                .map(|_| target)
+        }
+        None => drag.field("input").and_then(Value::as_str).and_then(|name| input_leaf(doc, reactive, scene, name)),
+        _ => None,
+    };
+    let Some(input) = input else {
         return Some(Handle::Locked(format!("{leaf}: its drag names no input of its code model")));
     };
     let key = drag.field("key").and_then(Value::as_str).unwrap_or("").to_owned();

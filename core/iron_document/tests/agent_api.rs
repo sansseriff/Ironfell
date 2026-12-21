@@ -541,19 +541,20 @@ fn model_inputs_cover_provenance_slider_units_multiple_figures_and_all_dependenc
         Op::Link { rel: Relation { id: new_rel, from: a["$f2"], to: f1_ent, rel: RelKind::Figures, data: Default::default() } },
         Op::Delete { id: f2_ent },
     ])).unwrap();
-    // Place a std:plot: its series kernel's `overrides` input reads internal `#entity/$ov.let.value`
-    // (instance-owned, 5B-4), while the axes kernel's `w` input resolves to editable `#p.size.w`.
-    let plot_use = apply(&mut store, Actor::Model, json!([
-        { "op": "place", "def": "std:plot", "in": a["$c"].to_string(), "id": "$plot", "props": {
-            "name": "bode", "x": 40, "y": 40, "w": 420, "h": 240,
-            "data": { "bind": "record(x: series(0, 1, 2), y: series(0, 1, 4))" },
-            "xKey": "x", "columns": { "bind": "list('y')" },
-        } },
-    ]))["$plot"];
-    let plot_kernel = store.tree().descendants(plot_use).into_iter()
-        .find(|n| n.is_expanded() && store.tree().get::<facet::Name>(*n)
-            .and_then(|q| q.text.constant()).and_then(Value::as_str) == Some("kernel"))
-        .expect("plot series kernel");
+    // Check instance provenance independently of any standard component's internals.
+    let local = apply(&mut store, Actor::Model, json!([
+        {"op":"create","type":"library","id":"$lib","props":{"name":"test"}},
+        {"op":"create","type":"definition","in":"$lib","id":"$def","props":{"name":"Local"},"children":[
+            {"type":"let","id":"$state","props":{"name":"state","value":2}},
+            {"type":"template","props":{"notation":"free"},"children":[
+                {"type":"code_model","props":{"name":"kernel","model":"code:js","source":"run()","input":{"bind":"record(local: $state)"}}}
+            ]}
+        ]},
+        {"op":"place","def":"$def","in":a["$c"].to_string(),"id":"$placed","props":{"name":"local"}}
+    ]));
+    let placed = local["$placed"];
+    let kernel = store.tree().descendants(placed).into_iter()
+        .find(|n| store.tree().get::<facet::Query>(*n).is_some()).unwrap();
     let m = apply(&mut store, Actor::Model, json!([
         { "op": "create", "type": "code_model", "in": a["$c"].to_string(), "id": "$m", "props": { "name": "consumer", "model": "code:js", "source": "run()", "debounce": 0,
           "input": { "bind": format!(
@@ -605,14 +606,14 @@ fn model_inputs_cover_provenance_slider_units_multiple_figures_and_all_dependenc
     assert_eq!(shared["source"]["uses"], json!(expected_uses));
     assert_eq!(shared["source"]["scale"], json!(10.0));
 
-    // 5B-4: instance-owned leaf (`std:plot`'s internal `$ov` read by its kernel) is distinguished from computed
-    let k_ans = store.agent_tree(&TreeQuery { scope: Some(plot_kernel.to_string()), depth: Some(0), include_derived: true, ..Default::default() }).unwrap();
+    // 5B-4: distinguish instance-owned inputs from computed.
+    let k_ans = store.agent_tree(&TreeQuery { scope: Some(kernel.to_string()), depth: Some(0), include_derived: true, ..Default::default() }).unwrap();
     let k_inputs = serde_json::to_value(&k_ans.nodes[0].inputs).unwrap();
-    let ov = k_inputs.as_array().unwrap().iter().find(|i| i["name"] == "overrides").unwrap();
-    assert_eq!(ov["kind"], "instance", "{ov}");
-    assert!(ov.get("source").is_none());
-    assert_eq!(ov["owner"]["def"], "std:plot", "{ov}");
-    assert_eq!(ov["owner"]["use"], plot_use.to_string(), "{ov}");
+    let state = k_inputs.as_array().unwrap().iter().find(|i| i["name"] == "local").unwrap();
+    assert_eq!(state["kind"], "instance", "{state}");
+    assert!(state.get("source").is_none());
+    assert_eq!(state["owner"]["def"], local["$def"].to_string(), "{state}");
+    assert_eq!(state["owner"]["use"], placed.to_string(), "{state}");
 
     // 5B-9: all dependencies preserved directly and through intermediate lets
     let both = by_name("both");

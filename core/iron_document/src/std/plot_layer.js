@@ -1,6 +1,6 @@
 // Shared kernel for Recharts-style open plot children (BL-21):
 // std:plot_line, std:plot_area, std:plot_grid, std:plot_axis, std:plot_legend.
-// Reads the parent std:plot's live `frame` (data, scales, pan/zoom view) and
+// Reads only the selected samples and compact scale projection and
 // draws into the plot area's exact pixel box (w × h) supplied by the layers slot.
 function run(i, ui) {
   const f = i.frame && typeof i.frame === 'object' ? i.frame : {};
@@ -14,12 +14,11 @@ function run(i, ui) {
   const vy0 = ok(f.vy0) ? f.vy0 : 0, vy1 = ok(f.vy1) && f.vy1 !== vy0 ? f.vy1 : vy0 + 1;
   const px = (x) => ((Tx(x) - vx0) / (vx1 - vx0)) * W;
   const py = (y) => H - ((Ty(y) - vy0) / (vy1 - vy0)) * H;
-  const data = f.data && typeof f.data === 'object' ? f.data : {};
-  const col = (name) => (name && Array.isArray(data[name]) ? data[name] : []);
-  const xs = i.x ? col(i.x) : (Array.isArray(f.xs) ? f.xs : []);
+  const samples = (value) => Array.isArray(value) ? value : [];
+  const xs = samples(i.xs);
 
   if (i.kind === 'line') {
-    const ys = col(i.y);
+    const ys = samples(i.ys);
     const n = Math.min(xs.length, ys.length);
     const segs = [];
     let cur = [];
@@ -43,7 +42,7 @@ function run(i, ui) {
   }
 
   if (i.kind === 'area') {
-    const hi = col(i.high), lo = i.low ? col(i.low) : null;
+    const hi = samples(i.high), lo = i.low ? samples(i.low) : null;
     const n = Math.min(xs.length, hi.length, lo ? lo.length : Infinity);
     const segs = [];
     let cur = [];

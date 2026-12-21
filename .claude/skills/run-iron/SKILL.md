@@ -42,6 +42,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| `MATRIX=all COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([WebGPU controls](../../../benchmarks/render/coax3d/engine-control.md)) | ~25 s per launch. Expect one paused row and eight active windows. Thread, gate and circle variants take ~16–20 s each. |
 | `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([setup](../../../benchmarks/render/coax3d/point-stream.md)) | ~17 s per launch. Six JSON rows with zero fixed evaluations. `CHECK=1` takes ~9 s, needs no counters and checks two panels, preview, undo and reload. Set `GFX=webgl2` for the second correctness run. |
 | `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-cost.mjs` ([macOS setup](../../../benchmarks/render/coax3d/point-cost.md)) | ~6 s per launch. Expect eight JSON rows covering 0, 10,000 and 100,000 points and one delivered answer per edit. |
 | `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |

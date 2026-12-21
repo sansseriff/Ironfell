@@ -50,12 +50,22 @@ evaluations during timed windows. WebGPU and WebGL2 passed the pause,
 wake, reset, detached preview, undo and reload checks. Model reads now
 project data before serialization and point summaries avoid contour creation.
 
-Next measure scattered edits within one batch where splitting by update
-frequency would change draw order. Compare full publication against ranges
-with a known base revision, including bounds shrinkage, a skipped delivery
-and recovery from a full snapshot. Measure the remaining renderer-process
-CPU during a held scene with the clock marker alone. The 3D Coax stream
-remains experimental.
+## Fifth milestone · isolate publication, scheduling and presentation
+
+20 December 2026 · [CPU attribution and backend comparison](../../../benchmarks/render/coax3d/engine-control.md).
+Both Bevy builds already share a GPU series shader. With 960 movers,
+current and Vello measured 8.41 and 8.61 ms CPU. Removing only the live
+redraw trigger in an experimental build eliminated all data-only canvas
+acquisitions. [Indexed publication](../../../benchmarks/render/coax3d/scattered.md)
+saved 91% of isolated CPU for 960 scattered edits and lost at full density.
+These are experiments. Production scheduling and packet formats are unchanged.
+
+Next separate clock demand from visual invalidation with explicit coverage
+for cameras, procedural draws, texture updates and sleep/wake. Then track
+a sparse edit from producer to retained mesh with base revision recovery,
+bounds shrinkage and two real readers. Preserve full snapshots for dense
+updates. Profile foreground thread-pool work and idle main schedules before
+setting an engine replacement budget.
 
 ## Work order
 

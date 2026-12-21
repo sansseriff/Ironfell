@@ -35,14 +35,21 @@ struct Panel {
     cameras: Vec<Camera>,
 }
 
+struct Raster {
+    key: mesh::TextureId,
+    view: TextureView,
+    pixels: Vec<u8>,
+}
 struct Page {
+    rasters: HashMap<NodeId, Raster>,
     dirty: bool,
     occurrences: HashMap<NodeId, Vec<usize>>,
     reads: std::collections::HashSet<NodeId>,
     items: Vec<(projection::Item, Arc<Recorded>)>,
 }
 impl Page {
-    fn project(doc: &Store, id: NodeId, old: Option<&Page>) -> Self {
+    fn project(doc: &Store, id: NodeId, mut old: Option<&mut Page>, gpu: &mut Painter) -> Self {
+        let mut rasters = HashMap::new();
         let mut reads = Default::default();
         let mut occurrences = HashMap::<_, Vec<_>>::new();
         let items = projection::project_tracked(doc, id, &mut reads)
@@ -51,7 +58,68 @@ impl Page {
             .map(|(i, mut item)| {
                 occurrences.entry(item.id).or_default().push(i);
                 let commands = std::mem::take(&mut item.commands);
+                if commands.iter().any(|cmd| {
+                    matches!(
+                        cmd,
+                        DrawCmd::Texture {
+                            kind: display_list::TextureKind::Raster,
+                            ..
+                        }
+                    )
+                }) && !rasters.contains_key(&item.id)
+                    && let Some((w, h, mut pixels)) = iron_document::raster::rgba(doc, item.id)
+                {
+                    for p in pixels.chunks_exact_mut(4) {
+                        let a = p[3] as u16;
+                        for c in &mut p[..3] {
+                            *c = ((*c as u16 * a + 127) / 255) as u8;
+                        }
+                    }
+                    let mut raster = old
+                        .as_deref_mut()
+                        .and_then(|p| p.rasters.remove(&item.id))
+                        .filter(|r| extent(&r.view) == [w, h])
+                        .unwrap_or_else(|| {
+                            let tex = gpu.d.create_texture(&TextureDescriptor {
+                                label: Some("Iron raster"),
+                                size: Extent3d {
+                                    width: w,
+                                    height: h,
+                                    depth_or_array_layers: 1,
+                                },
+                                mip_level_count: 1,
+                                sample_count: 1,
+                                dimension: TextureDimension::D2,
+                                format: TextureFormat::Rgba8Unorm,
+                                usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                                view_formats: &[],
+                            });
+                            Raster {
+                                key: mesh::TextureId(0),
+                                view: tex.create_view(&Default::default()),
+                                pixels: vec![],
+                            }
+                        });
+                    if raster.pixels != pixels {
+                        let tex = raster.view.texture();
+                        gpu.q.write_texture(
+                            tex.as_image_copy(),
+                            &pixels,
+                            TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(4 * w),
+                                rows_per_image: None,
+                            },
+                            tex.size(),
+                        );
+                        gpu.work.raster_bytes += pixels.len() as u64;
+                        raster.pixels = pixels;
+                    }
+                    raster.key = mesh::TextureId(u64::MAX - i as u64);
+                    rasters.insert(item.id, raster);
+                }
                 let list = old
+                    .as_deref()
                     .and_then(|p| p.items.get(i))
                     .filter(|(old, list)| old.id == item.id && list.cmds() == commands)
                     .map(|(_, l)| l.clone())
@@ -60,6 +128,7 @@ impl Page {
             })
             .collect();
         Self {
+            rasters,
             reads,
             items,
             occurrences,
@@ -174,6 +243,15 @@ impl Panels {
         counts: &mut std::collections::BTreeMap<String, u64>,
     ) -> bool {
         let (w, h) = (self.canvas.width(), self.canvas.height());
+        if w == 0 || h == 0 || views.is_empty() {
+            self.panels.clear();
+            self.worlds.clear();
+            self.pages.clear();
+            self.geometry.collect();
+            self.renderer.trim_scratch(&[]);
+            work.live_panels = 0;
+            work.live_worlds = 0;
+        }
         if w == 0 || h == 0 {
             return false;
         }
@@ -197,7 +275,7 @@ impl Panels {
         }
         work.spatial_ms += now_ms() - started;
         let mut pages = std::mem::take(&mut self.pages);
-        let mut changed = refresh || previous.len() != views.len() || resized;
+        let mut changed = views.is_empty() || refresh || previous.len() != views.len() || resized;
         let mut gpu = Painter {
             d: &self.d,
             q: &self.q,
@@ -232,7 +310,7 @@ impl Panels {
                         return old.unwrap();
                     }
                     gpu.work.projections += 1;
-                    Page::project(doc, view.page, old.as_ref())
+                    Page::project(doc, view.page, old.as_mut(), &mut gpu)
                 }))
             };
             gpu.work.project_ms += now_ms() - start;
@@ -302,6 +380,16 @@ impl Panels {
         if collect {
             self.geometry.collect();
         }
+        if collect || resized {
+            let active: Vec<_> = self
+                .panels
+                .values()
+                .filter_map(|p| p.output.as_ref().map(extent))
+                .collect();
+            self.renderer.trim_scratch(&active);
+        }
+        work.live_panels = self.panels.len() as u64;
+        work.live_worlds = self.worlds.len() as u64;
         let stats = self.geometry.point_stats;
         work.point_bytes = stats.uploaded_bytes;
         work.point_writes = stats.writes;
@@ -393,41 +481,75 @@ impl Painter<'_> {
         }
         let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
         let mut textures = mesh::TextureBindings::default();
+        // Stable per-page slots, disjoint from camera indices. Only populate
+        // the bindings for a fresh encode or a non-bundled page.
+        let page = page.unwrap();
+        if rebuild || !scene.has_bundle() {
+            for raster in page.rasters.values() {
+                textures.insert(raster.key, raster.view.clone());
+            }
+        }
         let spatial_start = self.work.spatial_ms;
         let started = now_ms();
         if rebuild {
             scene.reset();
             embeds.clear();
             let (device, queue) = (self.d, self.q);
-            let replay =
-                |geometry: &mut mesh::Geometry,
-                 scene: &mut mesh::Scene,
-                 list: &Arc<Recorded>,
-                 owner: Option<NodeId>,
-                 m: Affine,
-                 embed: Option<(mesh::TextureId, Rect, Affine, f32)>| {
-                    let mut i = 0;
-                    let mut image = embed;
-                    while i < list.cmds().len() {
-                        if !matches!(list.cmds()[i], DrawCmd::PushClip { .. })
-                            && let Some((key, r, src, a)) = image.take()
-                        {
-                            if a < 1. {
-                                scene.begin(mesh::Effect::Opacity(a));
-                            }
-                            scene.image(key, m, r, src, false, false);
-                            if a < 1. {
-                                scene.pop();
+            let replay = |geometry: &mut mesh::Geometry,
+                          scene: &mut mesh::Scene,
+                          list: &Arc<Recorded>,
+                          owner: Option<NodeId>,
+                          m: Affine,
+                          embed: Option<(mesh::TextureId, Rect, Affine)>| {
+                let mut i = 0;
+                while i < list.cmds().len() {
+                    use mesh::Effect;
+                    match &list.cmds()[i] {
+                        DrawCmd::Texture { kind, .. } => {
+                            if let Some((key, r, src)) = embed {
+                                scene.image(
+                                    key,
+                                    m,
+                                    r,
+                                    src,
+                                    *kind == display_list::TextureKind::Raster,
+                                    false,
+                                );
                             }
                         }
-                        if matches!(list.cmds()[i], DrawCmd::PopLayer) {
-                            scene.pop();
-                            i += 1;
-                        } else {
+                        DrawCmd::PopLayer => scene.pop(),
+                        DrawCmd::PushBlend { mode } => scene.begin(Effect::Blend(*mode)),
+                        DrawCmd::PushOpacity { opacity, .. } => {
+                            scene.begin(Effect::Opacity(*opacity))
+                        }
+                        DrawCmd::PushBlur {
+                            transform, std_dev, ..
+                        } => scene.begin(Effect::Blur(
+                            (std_dev * mesh::stretch(m * *transform)) as f32,
+                        )),
+                        DrawCmd::PushShadow {
+                            transform,
+                            offset,
+                            color,
+                            std_dev,
+                            ..
+                        } => {
+                            let t = m * *transform;
+                            let v = t * offset.to_point() - t * kurbo::Point::ORIGIN;
+                            scene.begin(Effect::Shadow(
+                                (std_dev * mesh::stretch(t)) as f32,
+                                [v.x as f32, v.y as f32],
+                                *color,
+                            ));
+                        }
+                        _ => {
                             i = geometry.run_item(device, queue, scene, list, i, m, owner);
+                            continue;
                         }
                     }
-                };
+                    i += 1;
+                }
+            };
             let mut complete = true;
             let mut highlight = None;
             let bg = background(doc, view.page);
@@ -441,19 +563,33 @@ impl Painter<'_> {
                 Affine::IDENTITY,
                 None,
             );
-            self.work.placements += page.unwrap().items.len() as u64;
-            for (item, list) in &page.unwrap().items {
+            self.work.placements += page.items.len() as u64;
+            for (item, list) in &page.items {
                 let m = view.transform * item.world;
                 let r = m.transform_rect_bbox(item.bounds);
                 if selected == Some(item.id) {
                     highlight = Some(r);
                 }
-                let mut image = None;
+                let mut image = page.rasters.get(&item.id).map(|raster| {
+                    let [w, h] = extent(&raster.view);
+                    let r = Rect::new(
+                        0.,
+                        0.,
+                        number(doc, item.id, "size.w", 100.) as f64,
+                        number(doc, item.id, "size.h", 100.) as f64,
+                    );
+                    (
+                        raster.key,
+                        r,
+                        Affine::scale_non_uniform(w as f64 / r.width(), h as f64 / r.height()),
+                    )
+                });
                 if item.embed
                     && let Some((page, cam, w, h)) = composition::embed_3d_extent(doc, item.id)
                 {
                     if r.intersect(viewport).is_zero_area() || !(w > 0. && h > 0.) {
                         complete = false;
+                        replay(self.geometry, scene, list, Some(item.id), m, None);
                         continue;
                     }
                     let [a, b, c, d, _, _] = m.as_coeffs();
@@ -464,7 +600,7 @@ impl Painter<'_> {
                     let key = mesh::TextureId(i as u64);
                     embeds.push((page, cam, item.id, pixels));
                     let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
-                    image = Some((key, item.bounds, src, item.alpha));
+                    image = Some((key, item.bounds, src));
                 }
                 replay(self.geometry, scene, list, Some(item.id), m, image);
             }
@@ -543,10 +679,12 @@ impl Painter<'_> {
                 number(doc, id, "camera.near", 0.1).max(0.0001),
             )
         } else {
-            let (mut lo, mut hi) = world.bounds.iter().fold(
-                (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-                |(a, b), (l, h)| (a.min(*l), b.max(*h)),
-            );
+            let (mut lo, mut hi) = *world.extent.get_or_insert_with(|| {
+                world.bounds.iter().fold(
+                    (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                    |(a, b), (l, h)| (a.min(*l), b.max(*h)),
+                )
+            });
             if !lo.is_finite() {
                 lo = -Vec3::ONE;
                 hi = Vec3::ONE;
@@ -634,6 +772,7 @@ impl Painter<'_> {
             frame,
             Some(buffers),
         ) as u64;
+        self.work.instances_3d += frame.draws.len() as u64;
         self.work.cameras += 1;
         self.work.spatial_ms += now_ms() - started;
         camera.image.clone()
@@ -656,7 +795,11 @@ fn background(doc: &Store, page: NodeId) -> [f32; 4] {
             .and_then(|v| v.as_color())
             .unwrap_or([1.; 4]);
     }
-    [1.; 4]
+    if doc.dark() {
+        [18. / 255., 19. / 255., 20. / 255., 1.]
+    } else {
+        [1.; 4]
+    }
 }
 fn pose(doc: &Store, id: NodeId) -> Mat4 {
     Mat4::from(glam::Affine3A::from_cols_array(
@@ -680,6 +823,7 @@ struct World {
     prototypes: std::collections::HashSet<NodeId>,
     buffers: forward::Buffers,
     bounds: Vec<(Vec3, Vec3)>,
+    extent: Option<(Vec3, Vec3)>,
     dirty: bool,
     used: bool,
 }
@@ -745,6 +889,14 @@ impl World {
             },
         };
 
+        // A primitive has no per-object geometry. Share its allocation
+        // across occurrences and reuse the prior handle across reorders.
+        let mut primitives = HashMap::new();
+        for model in previous.values().filter(|m| m.data.is_none()) {
+            primitives
+                .entry(model.asset.clone())
+                .or_insert_with(|| model.geometry.clone());
+        }
         let mut models = HashMap::new();
         let mut prototypes = std::collections::HashSet::new();
         let mut entries = Vec::new();
@@ -771,7 +923,8 @@ impl World {
                 continue;
             }
 
-            let Some(model) = Model::read(doc, id, ty, previous.remove(&id)) else {
+            let Some(model) = Model::read(doc, id, ty, previous.remove(&id), &mut primitives)
+            else {
                 continue;
             };
             if let Some((lo, hi, draw)) = object(doc, id, &model) {
@@ -782,7 +935,7 @@ impl World {
         entries.sort_by_key(|e| e.3.object[35] < 1.);
         let mut slots = HashMap::new();
         let mut bounds = Vec::new();
-        for (id, lo, hi, draw) in entries.into_iter().take(1024) {
+        for (id, lo, hi, draw) in entries {
             slots.insert(id, frame.draws.len());
             bounds.push((lo, hi));
             frame.draws.push(draw);
@@ -794,6 +947,7 @@ impl World {
             prototypes,
             buffers: Default::default(),
             bounds,
+            extent: None,
             dirty: true,
             used: true,
         }
@@ -861,14 +1015,19 @@ impl World {
                 }
                 if draw.object != old.object || draw.double_sided != old.double_sided {
                     *old = draw;
-                    self.bounds[i] = (lo, hi);
+                    if self.bounds[i] != (lo, hi) {
+                        self.extent = None;
+                        self.bounds[i] = (lo, hi);
+                    }
                     self.dirty = true;
                     work.patches += 1;
                 }
             }
         }
         if rebuild {
+            let buffers = std::mem::take(&mut self.buffers);
             *self = Self::build(doc, page, std::mem::take(&mut self.models));
+            self.buffers = buffers;
             self.used = false;
             work.rebuilds += 1;
         }
@@ -883,7 +1042,13 @@ struct Model {
     half: Vec3,
 }
 impl Model {
-    fn read(doc: &Store, id: NodeId, ty: &str, old: Option<Model>) -> Option<Self> {
+    fn read(
+        doc: &Store,
+        id: NodeId,
+        ty: &str,
+        old: Option<Model>,
+        primitives: &mut HashMap<String, Rc<Geometry>>,
+    ) -> Option<Self> {
         let asset = if ty == "line3" {
             "line3".to_owned()
         } else {
@@ -903,7 +1068,7 @@ impl Model {
             return Some(old);
         }
         let geometry = match asset.as_str() {
-            "indexed" | "cylinder" => draw_from_doc(doc, id)?.geometry,
+            "indexed" => draw_from_doc(doc, id)?.geometry,
             "image" => return None,
             "line3" => {
                 let points = data.as_ref()?.as_series()?.0;
@@ -936,7 +1101,16 @@ impl Model {
                     lines: true,
                 })
             }
-            _ => Rc::new(primitive(&asset)),
+            _ => primitives
+                .entry(asset.clone())
+                .or_insert_with(|| {
+                    if asset == "cylinder" {
+                        pulse().geometry
+                    } else {
+                        Rc::new(primitive(&asset))
+                    }
+                })
+                .clone(),
         };
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = -lo;

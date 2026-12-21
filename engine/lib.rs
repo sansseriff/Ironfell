@@ -229,6 +229,10 @@ mod probe;
 
 #[derive(Default, serde::Serialize)]
 struct Work {
+    raster_bytes: u64,
+    instances_3d: u64,
+    live_panels: u64,
+    live_worlds: u64,
     compose_ms: f64,
     point_bytes: u64,
     point_writes: u64,

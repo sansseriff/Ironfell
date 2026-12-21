@@ -38,6 +38,8 @@ across panels. Eligible pans update a per-view translation and replay
 ordered WebGPU bundles. Adjacent solid draws share upload blocks.
 [Display evidence and limits](../benchmarks/render/coax3d/retained-pan.md). Structure changes can
 still project and draw all visible panels. SDK spatial inspection constructs an index on demand. Picking
-uses local bounds. The forward path has fixed lights and a 1,024-draw limit
-per camera. Image planes, exact picking, full tool and shortcut coverage,
+uses local bounds. [Demo qualification](../benchmarks/render/coax3d/retained-demo.md) covers
+group opacity, raster cells, color text, gradients and camera composition.
+Forward cameras page object storage at device limits and instance adjacent
+compatible geometry. They still use fixed lights. Image planes, exact picking, full tool and shortcut coverage,
 rooms, 3D SDK queries, WebGL2 and native hosting are outside this milestone.

@@ -1,4 +1,4 @@
-// Browser WebGPU probe. No Bevy types or scheduler in the drawing path.
+//! Retained indexed forward pass shared by editor cameras and renderer probes.
 use std::rc::Rc;
 use wgpu::*;
 pub struct Geometry {
@@ -20,6 +20,7 @@ pub struct Frame {
 #[derive(Clone)]
 struct Slot {
     data: Rc<Geometry>,
+    tinted_alpha: bool,
     vertices: Buffer,
     indices: Buffer,
 }
@@ -29,22 +30,24 @@ struct Slot {
 pub struct Buffers(std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>);
 pub struct Forward {
     pipes: Vec<RenderPipeline>,
-    bind: BindGroup,
+    layout: BindGroupLayout,
+    pages: Vec<Page>,
+    page_len: usize,
     camera: crate::retained_buffer::Words,
     camera_data: Vec<f32>,
-    field: crate::retained_buffer::Words,
-    field_data: Vec<f32>,
+
     pub cache_opaque: bool,
     pub hits: usize,
     pub builds: usize,
     // The paired depth lives in self.depth. A full pass destroys its validity.
     background: Option<TextureView>,
     opaque_key: Option<([u32; 2], Color, Vec<bool>)>,
-    objects: Buffer,
+
     depth: TextureView,
     msaa: Option<TextureView>,
     slots: Vec<Rc<Slot>>,
-    last: Vec<[f32; 40]>,
+
+    has_vertex_alpha: bool,
     packed: bool,
     pub coalesce: bool,
     pub writes: usize,
@@ -57,6 +60,78 @@ fn buffer(d: &Device, size: u64, usage: BufferUsages) -> Buffer {
         mapped_at_creation: false,
     })
 }
+// A page is independently bound. Instance IDs are local to it, so a batch
+// can cross a device storage-binding limit without truncating the scene.
+struct Page {
+    objects: Buffer,
+    field: Buffer,
+    bind: BindGroup,
+    last: Vec<[f32; 40]>,
+    scalars: Vec<f32>,
+}
+
+impl Page {
+    fn new(d: &Device, layout: &BindGroupLayout, camera: &Buffer, count: usize) -> Self {
+        let objects = buffer(d, count as u64 * 160, BufferUsages::STORAGE);
+        let field = buffer(d, count as u64 * 4, BufferUsages::STORAGE);
+        let bind = d.create_bind_group(&BindGroupDescriptor {
+            label: Some("forward instances"),
+            layout,
+            entries: &[(0, camera), (1, &objects), (2, &field)].map(|(binding, b)| {
+                BindGroupEntry {
+                    binding,
+                    resource: b.as_entire_binding(),
+                }
+            }),
+        });
+        Self {
+            objects,
+            field,
+            bind,
+            last: vec![],
+            scalars: vec![],
+        }
+    }
+}
+
+// Keep the live prefix only. New allocations start with an empty shadow,
+// and a removed suffix must be written again even if its values recur.
+fn upload<T: bytemuck::Pod + PartialEq>(
+    q: &Queue,
+    buffer: &Buffer,
+    last: &mut Vec<T>,
+    count: usize,
+    at: impl Fn(usize) -> T,
+    coalesce: bool,
+) -> (usize, usize) {
+    last.truncate(count);
+    let (mut bytes, mut writes) = (0, 0);
+    let mut i = 0;
+    while i < count {
+        if last.get(i) == Some(&at(i)) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        loop {
+            if i == last.len() {
+                last.push(at(i));
+            } else {
+                last[i] = at(i);
+            }
+            i += 1;
+            if !coalesce || i == count || last.get(i) == Some(&at(i)) {
+                break;
+            }
+        }
+        let data = bytemuck::cast_slice(&last[start..i]);
+        q.write_buffer(buffer, (start * size_of::<T>()) as u64, data);
+        writes += 1;
+        bytes += data.len();
+    }
+    (bytes, writes)
+}
+
 impl Forward {
     pub fn new(d: &Device, target: &Texture, samples: u32) -> Self {
         Self::with_vertex(d, target, samples, "vs")
@@ -65,9 +140,6 @@ impl Forward {
         let shader = d.create_shader_module(include_wgsl!("forward.wgsl"));
         let mut camera = crate::retained_buffer::Words::default();
         camera.allocate(d, BufferUsages::UNIFORM, 28, "Camera");
-        let mut field = crate::retained_buffer::Words::default();
-        field.allocate(d, BufferUsages::STORAGE, 1024, "Scalar field");
-        let objects = buffer(d, 160 * 1024, BufferUsages::STORAGE);
         let bind_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
             entries: &[0, 1, 2].map(|binding| BindGroupLayoutEntry {
@@ -89,24 +161,6 @@ impl Forward {
             label: None,
             bind_group_layouts: &[Some(&bind_layout)],
             immediate_size: 0,
-        });
-        let bind = d.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &bind_layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: camera.buffer().as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: objects.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: field.buffer().as_entire_binding(),
-                },
-            ],
         });
         let pipes = (0..8)
             .map(|i| {
@@ -160,19 +214,24 @@ impl Forward {
             .collect();
         Self {
             pipes,
-            bind,
+            layout: bind_layout,
+            pages: Vec::new(),
+            page_len: (d
+                .limits()
+                .max_storage_buffer_binding_size
+                .min(d.limits().max_buffer_size)
+                / 160) as usize,
             camera,
-            objects,
             depth: attachment(d, target, samples, TextureFormat::Depth32Float),
             msaa: (samples > 1).then(|| attachment(d, target, samples, target.format())),
             slots: vec![],
-            last: vec![],
+
+            has_vertex_alpha: false,
             packed: entry == "vs_tiles",
-            coalesce: false,
+            coalesce: true,
             writes: 0,
             camera_data: Vec::new(),
-            field,
-            field_data: Vec::new(),
+
             cache_opaque: false,
             background: None,
             opaque_key: None,
@@ -207,19 +266,46 @@ impl Forward {
         target: &TextureView,
         size: [u32; 2],
         frame: &Frame,
-        mut buffers: Option<&mut Buffers>,
+        buffers: Option<&mut Buffers>,
     ) -> usize {
         self.camera_data.clear();
         self.camera_data.extend_from_slice(&frame.camera);
         let mut bytes = self.camera.write(q, &mut self.camera_data);
-        if !frame.scalars.is_empty() {
-            assert_eq!(frame.scalars.len(), frame.draws.len());
-            self.field_data.clear();
-            self.field_data.extend_from_slice(&frame.scalars);
-            bytes += self.field.write(q, &mut self.field_data);
+        let count = frame.draws.len();
+        self.pages.truncate(count.div_ceil(self.page_len));
+        for (i, draws) in frame.draws.chunks(self.page_len).enumerate() {
+            let n = draws.len();
+            let capacity = n.next_power_of_two().min(self.page_len);
+            if i == self.pages.len() {
+                self.pages
+                    .push(Page::new(d, &self.layout, self.camera.buffer(), capacity));
+            } else if self.pages[i].objects.size() < n as u64 * 160
+                || self.pages[i].objects.size() > n as u64 * 160 * 4
+            {
+                self.pages[i] = Page::new(d, &self.layout, self.camera.buffer(), capacity);
+            }
+            let page = &mut self.pages[i];
+            if frame.scalars.is_empty() {
+                page.scalars.clear();
+            } else {
+                assert_eq!(frame.scalars.len(), count);
+                bytes += upload(
+                    q,
+                    &page.field,
+                    &mut page.scalars,
+                    n,
+                    |j| frame.scalars[i * self.page_len + j],
+                    true,
+                )
+                .0;
+            }
         }
         let opaque = if self.cache_opaque {
-            frame.draws.iter().take_while(|draw| draw.object[35] >= 1.).count()
+            frame
+                .draws
+                .iter()
+                .take_while(|draw| draw.object[35] >= 1.)
+                .count()
         } else {
             0
         };
@@ -228,97 +314,90 @@ impl Forward {
             && self.msaa.is_none()
             && target.texture().usage().contains(TextureUsages::COPY_DST)
             && opaque > 0
-            && frame.draws[opaque..].iter().all(|draw| draw.object[35] < 1.);
+            && frame.draws[opaque..]
+                .iter()
+                .all(|draw| draw.object[35] < 1.);
         let reuse = eligible
             && bytes == 0
-            && self.opaque_key.as_ref().is_some_and(|(viewport, clear, sides)| {
-                size == *viewport
-                    && *clear == frame.clear
-                    && sides.len() == opaque
-                    && frame.draws[..opaque].iter().enumerate().all(|(i, draw)| {
-                        draw.double_sided == sides[i]
-                            && self.last[i] == draw.object
-                            && Rc::ptr_eq(&self.slots[i].data, &draw.geometry)
-                    })
-            });
-        assert!(frame.draws.len() <= 1024);
-        // Combine adjacent dirty records without uploading unchanged gaps.
+            && self
+                .opaque_key
+                .as_ref()
+                .is_some_and(|(viewport, clear, sides)| {
+                    size == *viewport
+                        && *clear == frame.clear
+                        && sides.len() == opaque
+                        && frame.draws[..opaque].iter().enumerate().all(|(i, draw)| {
+                            draw.double_sided == sides[i]
+                                && self.pages[i / self.page_len].last.get(i % self.page_len)
+                                    == Some(&draw.object)
+                                && Rc::ptr_eq(&self.slots[i].data, &draw.geometry)
+                        })
+                });
         self.writes = 0;
-        let mut i = 0;
-        while i < frame.draws.len() {
-            if self.last.get(i) == Some(&frame.draws[i].object) {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            loop {
-                let object = frame.draws[i].object;
-                if i == self.last.len() {
-                    self.last.push(object)
-                } else {
-                    self.last[i] = object
-                }
-                i += 1;
-                if !self.coalesce || i == frame.draws.len() || self.last.get(i) == Some(&frame.draws[i].object) {
-                    break;
-                }
-            }
-            q.write_buffer(
-                &self.objects,
-                160 * start as u64,
-                bytemuck::cast_slice(&self.last[start..i]),
+        for (page, draws) in self.pages.iter_mut().zip(frame.draws.chunks(self.page_len)) {
+            let (written, calls) = upload(
+                q,
+                &page.objects,
+                &mut page.last,
+                draws.len(),
+                |i| draws[i].object,
+                self.coalesce,
             );
-            self.writes += 1;
-            bytes += 160 * (i - start);
+            bytes += written;
+            self.writes += calls;
         }
-        for (i, draw) in frame.draws.iter().enumerate() {
-            let geo = &draw.geometry;
-            if i > 0 && self.packed {
-                break;
+
+        // Keep displaced slots alive until the whole reorder is resolved.
+        // Another camera can still hold an older revision of the same mesh.
+        let meshes = &frame.draws[..if self.packed { count.min(1) } else { count }];
+        let first = self
+            .slots
+            .iter()
+            .zip(meshes)
+            .take_while(|(s, draw)| Rc::ptr_eq(&s.data, &draw.geometry))
+            .count();
+        if first < meshes.len() || first < self.slots.len() {
+            let mut local = Buffers::default();
+            let cache = buffers.unwrap_or(&mut local);
+            for slot in &self.slots {
+                cache.0.insert(Rc::as_ptr(&slot.data), Rc::downgrade(slot));
             }
-            if self.slots.get(i).is_some_and(|s| Rc::ptr_eq(&s.data, geo)) {
-                continue;
-            }
-            if i > 0 && Rc::ptr_eq(&self.slots[i - 1].data, geo) {
-                let shared = self.slots[i - 1].clone();
-                if i == self.slots.len() {
-                    self.slots.push(shared);
-                } else {
-                    self.slots[i] = shared;
-                }
-                continue;
-            }
-            let key = Rc::as_ptr(geo);
-            if let Some(slot) = buffers.as_ref().and_then(|b| b.0.get(&key)).and_then(|s| s.upgrade()) {
-                if i == self.slots.len() {
+            let retired = self.slots.split_off(first);
+            for draw in &meshes[first..] {
+                let geo = &draw.geometry;
+                let key = Rc::as_ptr(geo);
+                if let Some(slot) = cache.0.get(&key).and_then(|s| s.upgrade()) {
                     self.slots.push(slot);
-                } else {
-                    self.slots[i] = slot;
+                    continue;
                 }
-                continue;
-            }
-            let v = bytemuck::cast_slice(&geo.vertices);
-            let idx = bytemuck::cast_slice(&geo.indices);
-            // Slots may share immutable buffers. Never overwrite a sibling.
-            let slot = Rc::new(Slot {
-                data: geo.clone(),
-                vertices: buffer(d, v.len() as u64, BufferUsages::VERTEX),
-                indices: buffer(d, idx.len() as u64, BufferUsages::INDEX),
-            });
-            if let Some(b) = buffers.as_mut() {
-                b.0.insert(key, Rc::downgrade(&slot));
-            }
-            if i == self.slots.len() {
+                let v = bytemuck::cast_slice(&geo.vertices);
+                let idx = bytemuck::cast_slice(&geo.indices);
+                let slot = Rc::new(Slot {
+                    data: geo.clone(),
+                    tinted_alpha: geo.vertices.iter().any(|v| v[9] < 1.),
+                    vertices: buffer(d, v.len() as u64, BufferUsages::VERTEX),
+                    indices: buffer(d, idx.len() as u64, BufferUsages::INDEX),
+                });
+                q.write_buffer(&slot.vertices, 0, v);
+                q.write_buffer(&slot.indices, 0, idx);
+                bytes += v.len() + idx.len();
+                cache.0.insert(key, Rc::downgrade(&slot));
                 self.slots.push(slot);
-            } else {
-                self.slots[i] = slot;
             }
-            let slot = &self.slots[i];
-            q.write_buffer(&slot.vertices, 0, v);
-            q.write_buffer(&slot.indices, 0, idx);
-            bytes += v.len() + idx.len();
+            self.has_vertex_alpha = self.slots.iter().any(|slot| slot.tinted_alpha);
+            drop(retired);
+            cache.0.retain(|_, slot| slot.strong_count() > 0);
+            if cache.0.capacity() > 4 * cache.0.len().max(16) {
+                cache.0.shrink_to_fit();
+            }
+            if self.slots.capacity() > 4 * self.slots.len().max(16) {
+                self.slots.shrink_to_fit();
+            }
         }
-        self.slots.truncate(frame.draws.len());
+        let eligible = eligible
+            && self.slots[..opaque.min(self.slots.len())]
+                .iter()
+                .all(|s| !s.tinted_alpha);
         if eligible {
             if !reuse {
                 self.builds += 1;
@@ -348,7 +427,10 @@ impl Forward {
                 self.opaque_key = Some((
                     size,
                     frame.clear,
-                    frame.draws[..opaque].iter().map(|x| x.double_sided).collect(),
+                    frame.draws[..opaque]
+                        .iter()
+                        .map(|x| x.double_sided)
+                        .collect(),
                 ));
             } else {
                 self.hits += 1;
@@ -361,7 +443,15 @@ impl Forward {
                 target.texture().size(),
             );
             if opaque < frame.draws.len() {
-                self.pass(enc, target, size, frame, opaque..frame.draws.len(), true, true);
+                self.pass(
+                    enc,
+                    target,
+                    size,
+                    frame,
+                    opaque..frame.draws.len(),
+                    true,
+                    true,
+                );
             }
         } else {
             self.background = None;
@@ -398,38 +488,68 @@ impl Forward {
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                 view: &self.depth,
                 depth_ops: Some(Operations {
-                    load: if restore { LoadOp::Load } else { LoadOp::Clear(0.) },
-                    store: if preserve { StoreOp::Store } else { StoreOp::Discard },
+                    load: if restore {
+                        LoadOp::Load
+                    } else {
+                        LoadOp::Clear(0.)
+                    },
+                    store: if preserve {
+                        StoreOp::Store
+                    } else {
+                        StoreOp::Discard
+                    },
                 }),
                 stencil_ops: None,
             }),
             ..Default::default()
         });
         pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.);
-        pass.set_bind_group(0, &self.bind, &[]);
-        let mut i = range.start;
-        while i < range.end {
-            let (slot, draw) = (&self.slots[i], &frame.draws[i]);
-            let k = usize::from(slot.data.lines)
-                + 2 * usize::from(draw.double_sided)
-                + 4 * usize::from(draw.object[35] < 1.);
-            pass.set_pipeline(&self.pipes[k]);
-            pass.set_vertex_buffer(0, slot.vertices.slice(..));
-            pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
-            let mut end = i + 1;
-            while !self.packed
-                && end < range.end
-                && Rc::ptr_eq(&draw.geometry, &frame.draws[end].geometry)
-                && draw.double_sided == frame.draws[end].double_sided
-                && (draw.object[35] < 1.) == (frame.draws[end].object[35] < 1.)
-            {
-                end += 1;
+        // Vertex tint can move an otherwise opaque instance into the blend
+        // phase. Finish all depth writers before blending in document order.
+        let mut bound = None;
+        for phase in 0..=u8::from(self.has_vertex_alpha) {
+            let mut i = range.start;
+            while i < range.end {
+                let (slot, draw) = (&self.slots[i], &frame.draws[i]);
+                let blend = draw.object[35] < 1. || slot.tinted_alpha;
+                if self.has_vertex_alpha && u8::from(blend) != phase {
+                    if self.packed {
+                        break;
+                    }
+                    i += 1;
+                    continue;
+                }
+                let page = i / self.page_len;
+                if bound != Some(page) {
+                    pass.set_bind_group(0, &self.pages[page].bind, &[]);
+                    bound = Some(page);
+                }
+                let k = usize::from(slot.data.lines)
+                    + 2 * usize::from(draw.double_sided)
+                    + 4 * usize::from(blend);
+                pass.set_pipeline(&self.pipes[k]);
+                pass.set_vertex_buffer(0, slot.vertices.slice(..));
+                pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+                let mut end = i + 1;
+                while !self.packed
+                    && end < range.end
+                    && end / self.page_len == page
+                    && Rc::ptr_eq(&draw.geometry, &frame.draws[end].geometry)
+                    && draw.double_sided == frame.draws[end].double_sided
+                    && blend == (slot.tinted_alpha || frame.draws[end].object[35] < 1.)
+                {
+                    end += 1;
+                }
+                pass.draw_indexed(
+                    0..slot.data.indices.len() as u32,
+                    0,
+                    (i % self.page_len) as u32..(end - page * self.page_len) as u32,
+                );
+                if self.packed {
+                    break;
+                }
+                i = end;
             }
-            pass.draw_indexed(0..slot.data.indices.len() as u32, 0, i as u32..end as u32);
-            if self.packed {
-                break;
-            }
-            i = end;
         }
     }
 }
@@ -446,4 +566,112 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
         view_formats: &[],
     })
     .create_view(&Default::default())
+}
+
+// The native renderer harness includes this module directly.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "requires a GPU"]
+fn forward_pages_rebind_patch_and_retire() {
+    use crate::{Gpu, H, W};
+    let g = futures_lite::future::block_on(Gpu::new());
+    let mut p = Forward::new(&g.device, g.view.texture(), 1);
+    // Exercise the device limit without allocating hundreds of megabytes.
+    p.page_len = 1025;
+    let mut buffers = Buffers::default();
+    let mut run = |p: &mut Forward, frame: &Frame| {
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        let bytes = p.record_shared(
+            &g.device,
+            &g.queue,
+            &mut enc,
+            &g.view,
+            [W, H],
+            frame,
+            Some(&mut buffers),
+        );
+        g.queue.submit([enc.finish()]);
+        bytes
+    };
+    let triangle = |alpha| {
+        Rc::new(Geometry {
+            vertices: vec![
+                [-0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
+                [0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
+                [0., 0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
+            ],
+            indices: vec![0, 1, 2],
+            lines: false,
+        })
+    };
+    let geo = triangle(1.);
+    let mut frame = Frame {
+        camera: [0.; 28],
+        clear: Color::BLACK,
+        scalars: vec![0.],
+        draws: vec![],
+    };
+    let mut object = [0.; 40];
+    for i in [0, 5, 10, 15] {
+        frame.camera[i] = 1.;
+        object[i] = 1.;
+    }
+    object[12] = 2.;
+    object[35] = 1.;
+    object[38] = 2.;
+    let make = || Draw {
+        geometry: geo.clone(),
+        object,
+        double_sided: false,
+    };
+    frame.draws.push(make());
+    assert_eq!(run(&mut p, &frame), 112 + 164 + 132);
+    frame.draws.extend((1..1026).map(|_| make()));
+    frame.scalars.resize(1026, 0.);
+    frame.draws[1025].object[12] = 0.;
+    frame.scalars[1025] = 1.;
+    assert_eq!(run(&mut p, &frame), 1026 * 164);
+    let center = || {
+        let i = ((H / 2 * W + W / 2) * 4) as usize;
+        g.pixels()[i..i + 3].to_vec()
+    };
+    assert_eq!(center(), [255, 0, 0]);
+    assert_eq!(run(&mut p, &frame), 0);
+    frame.scalars[0] = 1.;
+    frame.scalars[1024] = 1.;
+    assert_eq!(run(&mut p, &frame), 8);
+    frame.draws[1].geometry = triangle(0.5);
+    frame.draws[1].object[12] = 0.;
+    frame.draws[1].object[14] = 0.5;
+    assert_eq!(run(&mut p, &frame), 132 + 160);
+    let pixel = center();
+    assert!(pixel[0].abs_diff(128) <= 1 && pixel[2].abs_diff(128) <= 1);
+    frame.draws.swap(1, 2);
+    assert_eq!(run(&mut p, &frame), 320);
+    assert_eq!(center(), pixel);
+    // A second camera shares both meshes, but owns its uploads. Keep its
+    // revision alive while the first camera removes the translucent mesh.
+    let mut sibling = Forward::new(&g.device, g.view.texture(), 1);
+    assert_eq!(run(&mut sibling, &frame), 112 + 1026 * 164);
+    assert_eq!(center(), pixel);
+    let old = Rc::downgrade(&sibling.slots[2]);
+    let small = Frame {
+        draws: vec![make()],
+        scalars: vec![1.],
+        camera: frame.camera,
+        clear: frame.clear,
+    };
+    assert_eq!(run(&mut p, &small), 164);
+    assert_eq!(p.pages.len(), 1);
+    assert_eq!(old.strong_count(), 1);
+    sibling.resize(&g.device, g.view.texture());
+    assert_eq!(run(&mut sibling, &frame), 0);
+    assert_eq!(center(), pixel);
+    drop(sibling);
+    assert_eq!(old.strong_count(), 0);
+
+    frame.draws.clear();
+    frame.scalars.clear();
+    assert_eq!(run(&mut p, &frame), 0);
+    assert!(p.pages.is_empty() && p.slots.is_empty() && buffers.0.is_empty());
 }

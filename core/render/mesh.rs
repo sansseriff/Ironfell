@@ -409,6 +409,9 @@ struct Batch {
 }
 
 impl Scene {
+    pub fn has_bundle(&self) -> bool {
+        self.pan.as_ref().is_some_and(|p| p.bundle.is_some())
+    }
     pub fn pack(&mut self, d: &Device, translation: kurbo::Vec2) -> usize {
         // A document edit following a pan must not relocate every block.
         let camera = Affine::translate(translation);
@@ -1185,6 +1188,12 @@ impl Renderer {
             offsets: Vec::new(),
         }
     }
+    /// Release transient attachments when their last matching view goes away.
+    /// Submitted commands retain their own references through WebGPU.
+    pub fn trim_scratch(&mut self, active: &[[u32;2]]) {
+        self.scratch.retain(|(v,_)|active.contains(&[v.texture().width(),v.texture().height()]));
+    }
+
     pub fn render(
         &mut self,
         scene: &mut Scene,
@@ -1195,7 +1204,7 @@ impl Renderer {
         textures: &TextureBindings,
     ) {
         let size = dst.texture().size();
-        if scene.pan.as_ref().is_some_and(|p| p.bundle.is_some()) {
+        if scene.has_bundle() {
             self.pass(
                 d,
                 q,

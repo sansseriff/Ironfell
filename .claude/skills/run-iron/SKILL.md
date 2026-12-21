@@ -34,6 +34,14 @@ for all five scenes with TRACE=1. Expect a stable display signature,
 one replay and no placement walk per pan. Without DISPLAY_XY this uses a
 synthetic clock, which does not establish physical display cadence.
 
+[Demo qualification](../../../benchmarks/render/coax3d/retained-demo.md)
+from the root with BASE exported. Run each with Bun under .claude/skills/run-iron.
+Allow ~30 s for retained-gallery.mjs per theme (27 views, three motion pairs,
+zero errors), ~100 s for retained-vq.ts with VQ pointing at the private vq-1
+folder (32 rows), ~70 s for retained-passes.mjs with DISPLAY_XY and COUNTERS
+(16 rows, scaled LG only). retained-editor.mjs also checks two 1,026-cube
+view lifetimes, color samples and an eight-byte raster upload.
+
 [5K iron_engine check](../../../benchmarks/render/coax3d/retained-5k.md)
 uses the same driver. Allow ~40 s for three scenes per scale with TRACE=1
 and QUEUE_PROBE=1. Use WINDOW_SIZE for the outer Chrome window, SCALE for

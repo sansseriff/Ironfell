@@ -31,16 +31,21 @@ fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
     let world = obj.model * vec4f(p,1);
     return Vertex(camera.clip * world, world.xyz, (obj.normal * vec4f(n,0)).xyz, tint, id);
 }
+// Degenerate faces, a coincident light, or opposite view/light vectors
+// must not inject NaNs into the accumulated colour.
+fn direction(v: vec3f) -> vec3f {
+    return v * inverseSqrt(max(dot(v, v), 1e-20));
+}
 @fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let obj = objects[v.id];
     let base = obj.color.rgb * v.tint.rgb;
     if obj.finish.z > 1.5 {
         let s = scalars[v.id];
-        return vec4f(s, 1.-abs(2.*s-1.), 1.-s, 1.);
+        return vec4f(s, 1.-abs(2.*s-1.), 1.-s, obj.color.a * v.tint.a);
     }
     if obj.finish.z > 0.5 { return obj.color * v.tint; }
-    let n = normalize(select(-v.normal,v.normal,front));
-    let eye = normalize(camera.eye.xyz - v.world);
+    let n = direction(select(-v.normal,v.normal,front));
+    let eye = direction(camera.eye.xyz - v.world);
     let metal = obj.finish.y;
     let rough = max(0.09,obj.finish.x);
     let a2 = rough * rough * rough * rough;
@@ -49,8 +54,8 @@ fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
     for(var i=0u; i<2u; i++) {
         let delta = camera.lights[i].xyz - v.world;
         let d2 = max(dot(delta,delta),0.01);
-        let l = normalize(delta);
-        let h = normalize(l+eye);
+        let l = direction(delta);
+        let h = direction(l+eye);
         let nl = max(dot(n,l),0.);
         let nv = max(dot(n,eye),0.001);
         let nh = max(dot(n,h),0.);

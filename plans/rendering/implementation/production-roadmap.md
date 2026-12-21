@@ -162,8 +162,28 @@ the scaled LG and ~144 with downscaled output on the ARZOPA. With Coax
 panning, Chrome GPU process instructions more than doubled from 1440p to
 5K while renderer instructions stayed nearly flat on the LG.
 
-**Next unmet check.** Isolate MSAA resolve, panel composition and browser
-presentation at 5K. Verify physical high-refresh 5K when available. Profile
+**First demo qualification, 21 December.** [Controls and results](../../../benchmarks/render/coax3d/retained-demo.md)
+cover iron_engine WebGPU. The JS construction API and single Store serve
+the original documents. The [resource study](../research/resource-management.md)
+informs sharing primitive handles within a world, caching automatic bounds
+until geometry or poses change, and tracking camera-local uploads. New
+material values preserve meshes. Device-sized storage pages replace the
+draw cap. A hidden view releases its private attachments on the next render.
+Other consumers keep shared meshes alive. The last reader releases the
+world and matching unused scratch targets without a timer. WebGPU owns
+in-flight references. This favors low idle memory over warm tab retention.
+The counters measure live owners, not driver reclamation time.
+
+The [compositing study](../research/compositing.md) informs subtree isolation
+and painter order. Overlapping children share an opacity pass, glyph layers
+use retained clip and blend commands, and heatmaps share a page texture
+across sibling cameras. Same-size raster revisions reuse the allocation.
+Reprojection may still recolor and compare all cells. Filter layers may use
+full panel bounds. 3D upload ranges are sparse but submission still scans
+objects. No automatic switch to single-sample rendering.
+
+**Next unmet check.** Test local crops against independent references, device
+loss and waking under memory pressure. Verify physical high-refresh 5K when available. Profile
 many stencil transitions, isolated effects, offscreen embeds, zoom and edit memory. Separately
 force a fresh render at each mutation and compare pixels across clips, scale
 changes, divergent views and resource retirement before widening reuse.

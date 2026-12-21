@@ -70,7 +70,10 @@ try {
   await page.waitForTimeout(1200);
   if (pair) assert.equal(loaded.size, 2);
   const atlas = process.env.ATLAS === "1";
-  await page.evaluate((enabled) => window.__iron.raster(enabled), atlas);
+  if (await page.evaluate(() => window.__iron.engine === "retained")) {
+    assert.ok(!atlas && !process.env.GESTURE, "Atlas checks belong to the frozen engine");
+    console.log("iron_engine WebGPU");
+  } else await page.evaluate((enabled) => window.__iron.raster(enabled), atlas);
   const rows = [
     ["😀", "🚀", "🎉", "🔥", "🦋", "🌍"],
     ["🥰", "👋🏽", "👩🏾‍🚀", "🏳️‍🌈", "🇧🇷", "🇯🇵"],

@@ -162,6 +162,68 @@ try {
   await page.waitForTimeout(180);
   assert.ok(still.equals(await clipPixels()));
   assert.equal((await counters()).work.pan_replays-prior.work.pan_replays,2);
+  // Independent pixel checks for isolated opacity, gradients and a packed raster.
+  const sample = await page.evaluate(id => window.__iron.edit(`<edit>
+    <group in="${id}" id="$group" x="45" y="230" appearance.opacity="0.5"/>
+    <rect in="$group" x="0" y="0" w="70" h="60" color="#ff0000"/>
+    <rect in="$group" x="30" y="0" w="70" h="60" color="#ff0000"/>
+    <rect in="${id}" x="180" y="230" w="100" h="60" gradient.start="#ff0000" gradient.end="#0000ff" gradient.x1="1" gradient.y1="0"/>
+  </edit>`),result.returned);
+  assert.ok(sample.ok,JSON.stringify(sample));
+  const heat = await page.evaluate(() => window.__iron.code.run(`
+    const page=(await iron.index()).compositions.find(c=>c.dims==="2d").id;
+    const tx=await iron.tx();
+    tx.createCodeModel(page,{name:"Cells",inputs:{},source:"function run(_,ui){return {scene:[ui.raster({key:'cells',x:310,y:230,width:100,height:60,cols:2,rows:1,values:[0,1],palette:['#00ff00','#ff00ff']})]}}"});
+    const r=await tx.commit("Heat map"); if(!r.ok)throw Error(JSON.stringify(r.errors));
+  `));
+  assert.ok(heat.ok,JSON.stringify(heat));
+  await page.waitForTimeout(1000);
+  const viewer=await page.locator('[data-panel-id="viewer"]').boundingBox();
+  const png=await page.screenshot({clip:viewer});
+  const colors=await page.evaluate(async data=>{
+    const img=await createImageBitmap(await(await fetch("data:image/png;base64,"+data)).blob());
+    const ctx=new OffscreenCanvas(img.width,img.height).getContext("2d");
+    ctx.drawImage(img,0,0);
+    return [55,95,130,190,270,330,385].map(x=>Array.from(ctx.getImageData(x*devicePixelRatio,250*devicePixelRatio,1,1).data).slice(0,3));
+  },png.toString("base64"));
+  console.log("iron_engine sampled colors",JSON.stringify(colors));
+  for(const c of colors.slice(0,3))assert.ok(c[0]===255 && Math.abs(c[1]-128)<=2 && Math.abs(c[2]-128)<=2);
+  assert.ok(colors[3][0]>colors[3][2] && colors[4][0]<colors[4][2]);
+  assert.deepEqual(colors.slice(5),[[0,255,0],[255,0,255]]);
+  assert.equal((await counters()).work.raster_bytes,8);
+  const spatial=await page.evaluate(()=>window.__iron.code.run(`
+    const tx=await iron.tx(),page=tx.createComposition('Instances','3d');
+    tx.createCodeModel(page,{name:'Cubes',inputs:{},source:"function run(_,ui){const scene=[];for(let i=0;i<1026;i++)scene.push(ui.mesh3d({key:'c'+i,shape:'box',pos:[i%38,0,Math.floor(i/38)],scale:[.8,.8,.8],color:i===1025?'#ff00ff':'#0088ff',unlit:true}));return {scene}}"});
+    const r=await tx.commit("Cubes");if(!r.ok)throw Error(JSON.stringify(r.errors));return page.id;
+  `));
+  assert.ok(spatial.ok,JSON.stringify(spatial));
+  const show=()=>page.evaluate(id=>window.__dock.addPanel({id:"cubes",component:"view",title:"Cubes",
+    params:{spec:{source:id,notation:"composition"}},position:{referencePanel:"viewer",direction:"within"}}).api.setActive(),spatial.returned);
+  for(let i=0;i<2;i++){
+    const prior=await counters();
+    assert.equal(prior.work.live_worlds,0);
+    await show();
+    await page.waitForFunction(async start=>(await window.__iron.command({op:"frame_stats"})).work.instances_3d-start>=1026,prior.work.instances_3d,{timeout:12000});
+    await page.waitForTimeout(500);
+    const active=await counters();
+    assert.equal(active.work.live_worlds,1);
+    const image=await page.screenshot({clip:await page.locator('[data-panel-id="cubes"]').boundingBox()});
+    const visible=await page.evaluate(async data=>{
+      const img=await createImageBitmap(await(await fetch("data:image/png;base64,"+data)).blob());
+      const ctx=new OffscreenCanvas(img.width,img.height).getContext("2d");
+      ctx.drawImage(img,0,0);
+      const pixels=ctx.getImageData(0,0,img.width,img.height).data;
+      let hits=0;
+      for(let k=0;k<pixels.length;k+=4)if(pixels[k]>240&&pixels[k+1]<10&&pixels[k+2]>240)hits++;
+      return hits;
+    },image.toString("base64"));
+    assert.ok(visible>10,"missing final cube");
+    assert.equal((active.work.instances_3d-prior.work.instances_3d)%1026,0);
+    assert.ok(active.work.bytes-prior.work.bytes < 2*1026*160,"duplicated cube mesh uploads");
+    await page.evaluate(()=>window.__dock.getPanel("cubes").api.close());
+    await page.waitForTimeout(500);
+    assert.equal((await counters()).work.live_worlds,0);
+  }
   assert.deepEqual(errors, []);
   console.log("PASS", wasm[0], "inspector, binding, history, pan, orbit, resize, close");
 } finally {

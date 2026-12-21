@@ -8,13 +8,14 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
-Rendering checkpoint, 20 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
+Rendering checkpoint, 21 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
 Use engine/ for web work. The normal editor now sleeps and patches four
 objects per warm Coax draw. [Core residency and effective cycle rates](../../benchmarks/render/coax3d/retained-rates.md)
 explain why CPU time varied despite lower work. [High-refresh checks](../../benchmarks/render/coax3d/retained-pan.md)
 passed on the 144 Hz ARZOPA with iron_engine. [5K canvas measurements](../../benchmarks/render/coax3d/retained-5k.md)
-verified ~144 redraws/s with downscaled output. Next isolate resolve and
-compositing costs and verify clip-heavy scaling. The ordinary whole-CPU goal stays open.
+verified ~144 redraws/s with downscaled output. [Pass controls and demo tests](../../benchmarks/render/coax3d/retained-demo.md)
+verified the 32 vq-1 reference views, including the original narrow crop.
+Next verify localized fidelity, device loss and clip-heavy scaling. The ordinary whole-CPU goal stays open.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 

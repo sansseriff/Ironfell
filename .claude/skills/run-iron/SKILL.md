@@ -34,6 +34,13 @@ for all five scenes with TRACE=1. Expect a stable display signature,
 one replay and no placement walk per pan. Without DISPLAY_XY this uses a
 synthetic clock, which does not establish physical display cadence.
 
+[5K iron_engine check](../../../benchmarks/render/coax3d/retained-5k.md)
+uses the same driver. Allow ~40 s for three scenes per scale with TRACE=1
+and QUEUE_PROBE=1. Use WINDOW_SIZE for the outer Chrome window, SCALE for
+the editor render scale and CANVAS for the required WebGPU texture size.
+Check screen coordinates before each session. Use FIT_5K=1 only for the
+separate downscaled throughput check on a smaller high-refresh screen.
+
 From the root with BASE exported, run `bun .claude/skills/run-iron/retained-stream.mjs`
 (~6 s). Expect one 80,000-byte upload, an eight-byte edit, no idle ticks,
 at least 30 draws while the sibling sleeps and matching pixels after wake.

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [5K canvas tests](../benchmarks/render/coax3d/retained-5k.md) | 2026-12-20 · iron_engine WebGPU sustained ~60 Hz on the scaled LG and ~144 Hz with 5K textures downscaled to the ARZOPA. Next isolate resolve and composition costs. |
 | [High refresh and camera translation](../benchmarks/render/coax3d/retained-pan.md) | 2026-12-20 · iron_engine WebGPU on 144 Hz ARZOPA, verified compositor cadence, Coax and 32–2,048 leaves without placement walks. Next test clip-heavy, high-DPR scenes and memory cost. |
 | [CPU scheduling audit](../benchmarks/render/coax3d/retained-rates.md) | 2026-12-20 · iron_engine WebGPU Coax, 24 windows. Lower IPC and effective cycle rates explain the discrepancy. Similar performance-core conditions reveal a 56% Chrome CPU reduction. Ordinary scheduling remains variable. Next verify real high-refresh deadlines. |
 | [Reactive web editor C](rendering/implementation/production-roadmap.md) | 2026-12-20 · Demand scheduling, shared pages and 3D buffers, leaf and mesh patches, two-view typed stream. Six Coax windows per build show 75% fewer retired instructions and no reliable total CPU gain. Next isolate Chrome GPU process CPU. |

@@ -156,8 +156,15 @@ walking placements or repacking. The 2,048-leaf grid fell from 42.88 to
 assertions, 1×/2× editor and nested clips, linked point stream, site build,
 seven mesh tests and reference WebGPU/WebGL2 compile checks passed.
 
-**Next unmet check.** Profile many stencil transitions, isolated effects,
-offscreen embeds, zoom, edit memory and high-DPR fill cost. Separately
+**5K editor.** [24 measured windows](../../../benchmarks/render/coax3d/retained-5k.md)
+on iron_engine WebGPU verified 5120 × 2880 textures at ~60 redraws/s on
+the scaled LG and ~144 with downscaled output on the ARZOPA. With Coax
+panning, Chrome GPU process instructions more than doubled from 1440p to
+5K while renderer instructions stayed nearly flat on the LG.
+
+**Next unmet check.** Isolate MSAA resolve, panel composition and browser
+presentation at 5K. Verify physical high-refresh 5K when available. Profile
+many stencil transitions, isolated effects, offscreen embeds, zoom and edit memory. Separately
 force a fresh render at each mutation and compare pixels across clips, scale
 changes, divergent views and resource retirement before widening reuse.
 The automatic 3D camera still scans bounds, forward submission scans the

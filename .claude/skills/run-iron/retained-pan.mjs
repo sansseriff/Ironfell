@@ -5,6 +5,9 @@ import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const screen = process.env.DISPLAY_XY;
+const [width, height] = (process.env.WINDOW_SIZE || "1680,980")
+  .split(",")
+  .map(Number);
 const browser = await chromium.launch({
   headless: !screen,
   executablePath:
@@ -12,7 +15,7 @@ const browser = await chromium.launch({
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   args: [
     ...(screen
-      ? ["--window-position=" + screen, "--window-size=1680,980"]
+      ? ["--window-position=" + screen, `--window-size=${width},${height}`]
       : []),
     "--use-angle=metal",
     "--enable-gpu",
@@ -34,7 +37,47 @@ try {
       const [left, top] = screen.split(",").map(Number);
       await cdp.send("Browser.setWindowBounds", {
         windowId,
-        bounds: { left, top, width: 1680, height: 980 },
+        bounds: { left, top, width, height },
+      });
+    }
+    if (process.env.SCALE)
+      await page.addInitScript((renderScale) => {
+        localStorage.setItem(
+          "iron.settings.v1",
+          JSON.stringify({ renderScale }),
+        );
+      }, process.env.SCALE);
+    // Fit the same CSS layout into a smaller high-refresh window.
+    // Preserve the monitor's reported screen dimensions and DPR.
+    let fit;
+    if (process.env.FIT_5K) {
+      assert.ok(screen && process.env.SCALE);
+      const session = await page.context().newCDPSession(page);
+      const metrics = await page.evaluate(() => ({
+        width: innerWidth,
+        height: innerHeight,
+        screen: [
+          screenX,
+          screenY,
+          screen.width,
+          screen.height,
+          devicePixelRatio,
+        ],
+      }));
+      assert.equal(
+        metrics.screen.join(","),
+        screen + "," + process.env.SCREEN_SIZE,
+      );
+      fit = {
+        ...metrics,
+        scale: Math.min(metrics.width / 2560, metrics.height / 1440),
+      };
+      await session.send("Emulation.setDeviceMetricsOverride", {
+        width: 2560,
+        height: 1440,
+        deviceScaleFactor: 0,
+        mobile: false,
+        scale: fit.scale,
       });
     }
     const errors = [];
@@ -160,6 +203,9 @@ try {
       await page.evaluate(() => window.__probe());
       const txt = (await msg).text();
       const cadence = JSON.parse(txt.slice(txt.indexOf("{")));
+      assert.deepEqual(start.canvas, end.canvas);
+      if (process.env.CANVAS)
+        assert.equal(end.canvas.join(","), process.env.CANVAS);
       const n = end.views.viewer - start.views.viewer;
       assert.ok(n > 10, JSON.stringify({ start, end, errors }));
       const work = Object.fromEntries(
@@ -172,6 +218,7 @@ try {
         assert.ok(!work.placements && !work.projections && !work.batch_bytes);
       }
       return {
+        canvas: end.canvas,
         cost: before ? diff(before, after, n) : undefined,
         n,
         hz: +(n / (end.t - start.t)).toFixed(1),
@@ -212,7 +259,7 @@ try {
         const audit = (window.panAudit = {
           screens: new Set(),
           frames: 0,
-          slow: 0,
+          over10ms: 0,
         });
         let last;
         const sample = (t) => {
@@ -228,7 +275,7 @@ try {
             ].join(","),
           );
           audit.frames++;
-          if (last && t - last > 10) audit.slow++;
+          if (last && t - last > 10) audit.over10ms++;
           last = t;
           requestAnimationFrame(sample);
         };
@@ -279,6 +326,52 @@ try {
           ).length,
         };
       }
+      // Separate from timing and tracing. Include the browser round trip
+      // and queued work. Never block the next frame on this promise.
+      if (process.env.QUEUE_PROBE) {
+        result.queue = await worker.evaluate(async () => {
+          const submit = GPUQueue.prototype.submit;
+          const acquire = GPUCanvasContext.prototype.getCurrentTexture;
+          const sizes = new Set(),
+            times = [];
+          let pending = 0,
+            peak = 0,
+            submissions = 0;
+          GPUCanvasContext.prototype.getCurrentTexture = function () {
+            const texture = acquire.call(this);
+            sizes.add([texture.width, texture.height].join(","));
+            return texture;
+          };
+          GPUQueue.prototype.submit = function (commands) {
+            const t = performance.now();
+            submit.call(this, commands);
+            submissions++;
+            peak = Math.max(peak, ++pending);
+            this.onSubmittedWorkDone().then(() => {
+              times.push(performance.now() - t);
+              pending--;
+            });
+          };
+          await new Promise((resolve) => setTimeout(resolve, 1600));
+          GPUQueue.prototype.submit = submit;
+          GPUCanvasContext.prototype.getCurrentTexture = acquire;
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          times.sort((a, b) => a - b);
+          const quantile = (p) => times[Math.floor(times.length * p)];
+          return {
+            sizes: [...sizes],
+            submissions,
+            pending,
+            peak,
+            p50: quantile(0.5),
+            p95: quantile(0.95),
+            max: times.at(-1),
+          };
+        });
+        assert.deepEqual(result.queue.sizes, [result.canvas.join(",")]);
+        assert.ok(result.queue.submissions > 10 && !result.queue.pending);
+      }
+      assert.deepEqual(errors, []);
       result.audit = await page.evaluate(() => ({
         ...window.panAudit,
         screens: [...window.panAudit.screens],
@@ -303,7 +396,14 @@ try {
           );
       }
       console.log(
-        JSON.stringify({ count, clock: "display", display, ...result }),
+        JSON.stringify({
+          engine: "iron_engine",
+          count,
+          clock: "display",
+          fit,
+          display,
+          ...result,
+        }),
       );
       await page.close();
       continue;

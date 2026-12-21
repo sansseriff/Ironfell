@@ -33,7 +33,10 @@ For process measurements on macOS compile
 With COAX_FIXTURE exported, run
 `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/retained-cost.mjs`
 (~17 s) without other builds. Expect one idle row in per-second units and
-three active rows in per-redraw units. See the rendering roadmap for scope.
+three active rows in per-redraw units. Recompile counters.c for macOS V6.
+RATES=01 or RATES=10 selects the [scheduling control](../../../benchmarks/render/coax3d/retained-rates.md)
+(~19 s per launch, ~2 min for six). Expect four active rows, two with
+a single external CPU load and two without. Leave RATES unset for ordinary runs.
 
 Verified on macOS (Apple Silicon) on 2026-09-18 and on a Linux cloud container
 (4 cores, SwiftShader only) on 2026-10-17. Platform-specific pieces:

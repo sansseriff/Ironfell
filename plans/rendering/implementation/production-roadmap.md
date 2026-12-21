@@ -143,10 +143,13 @@ intervals, not additive to process CPU. Collection includes reply decoding
 and waiting, not independent JS execution time. The bytes counter covers
 forward writes, not 2D placements, textures or browser presentation.
 
-**Next unmet check.** Alternate identical runs while tracing Chrome GPU
-process CPU, queue writes and presentation. Isolate the embedded target,
-composite and submit one at a time, retaining a full-output control. Check
-whether hardware clocks explain the instruction/time divergence. Separately
+**Follow-up · iron_engine WebGPU.** The [scheduling audit](../../../benchmarks/render/coax3d/retained-rates.md)
+reconciles the original discrepancy. Chrome executed fewer cycles at a
+lower effective rate. Under similar performance-core conditions, Chrome
+CPU fell 56%. Ordinary scheduling still misses the 50% objective.
+
+**Next unmet check.** Verify real high-refresh deadlines under ordinary
+load and sample remaining renderer and GPU process stalls. Separately
 force a fresh render at each mutation and compare pixels across clips, scale
 changes, divergent views and resource retirement before widening reuse.
 The automatic 3D camera still scans bounds, forward submission scans the

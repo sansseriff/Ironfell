@@ -10,8 +10,9 @@ This document decides what remains, in what order, and what counts as success.
 
 Rendering checkpoint, 20 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
 Use engine/ for web work. The normal editor now sleeps and patches four
-objects per warm Coax draw. Total CPU remains near baseline despite reduced
-instructions. Next isolate GPU process CPU and presentation under matched load.
+objects per warm Coax draw. [Core residency and effective cycle rates](../../benchmarks/render/coax3d/retained-rates.md)
+explain why CPU time varied despite lower work. Next verify ordinary
+high-refresh deadlines and profile remaining stalls in iron_engine.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [CPU scheduling audit](../benchmarks/render/coax3d/retained-rates.md) | 2026-12-20 · iron_engine WebGPU Coax, 24 windows. Lower IPC and effective cycle rates explain the discrepancy. Similar performance-core conditions reveal a 56% Chrome CPU reduction. Ordinary scheduling remains variable. Next verify real high-refresh deadlines. |
 | [Reactive web editor C](rendering/implementation/production-roadmap.md) | 2026-12-20 · Demand scheduling, shared pages and 3D buffers, leaf and mesh patches, two-view typed stream. Six Coax windows per build show 75% fewer retired instructions and no reliable total CPU gain. Next isolate Chrome GPU process CPU. |
 | [Retained web editor A and B](rendering/implementation/production-roadmap.md) | 2026-12-20 · Active WebGPU engine separated from frozen Bevy. Six smoke assertions on both, split views and SDK at 1×/2×, live Coax and three isolated pixel comparisons. |
 | [Simulation rendering controls](../benchmarks/render/coax3d/engine-control.md) | 2026-12-20 · Matched Bevy host with retained and historical Vello backends. Isolated unnecessary data-only presentation and tested revisioned scattered updates. Next separate visual invalidation from clock demand and verify all live producers. |

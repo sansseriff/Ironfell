@@ -97,6 +97,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~35 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
 | `bun run test:engine` with live Coax and interactions, M5 | ~20 s |
 | `MATRIX=all COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([WebGPU controls](../../../benchmarks/render/coax3d/engine-control.md)) | ~25 s per launch. Expect one paused row and eight active windows. Thread, gate and circle variants take ~16–20 s each. |

@@ -7,17 +7,17 @@ use iron_document::facet::Name;
 use iron_document::*;
 
 const PAGES: [(&str, &str); 11] = [
-    ("oscillator", include_str!("../../document_bridge/gallery/oscillator.xml")),
-    ("refraction", include_str!("../../document_bridge/gallery/refraction.xml")),
-    ("interference", include_str!("../../document_bridge/gallery/interference.xml")),
-    ("wave packet", include_str!("../../document_bridge/gallery/wavepacket.xml")),
-    ("fourier", include_str!("../../document_bridge/gallery/fourier.xml")),
-    ("kepler", include_str!("../../document_bridge/gallery/kepler.xml")),
-    ("lorenz", include_str!("../../document_bridge/gallery/lorenz.xml")),
-    ("blackbody", include_str!("../../document_bridge/gallery/blackbody.xml")),
-    ("enzyme", include_str!("../../document_bridge/gallery/enzyme.xml")),
-    ("RC charging", include_str!("../../document_bridge/gallery/rc.xml")),
-    ("pulses", include_str!("../../document_bridge/gallery/pulses.xml")),
+    ("oscillator", include_str!("../../demo/gallery/oscillator.xml")),
+    ("refraction", include_str!("../../demo/gallery/refraction.xml")),
+    ("interference", include_str!("../../demo/gallery/interference.xml")),
+    ("wave packet", include_str!("../../demo/gallery/wavepacket.xml")),
+    ("fourier", include_str!("../../demo/gallery/fourier.xml")),
+    ("kepler", include_str!("../../demo/gallery/kepler.xml")),
+    ("lorenz", include_str!("../../demo/gallery/lorenz.xml")),
+    ("blackbody", include_str!("../../demo/gallery/blackbody.xml")),
+    ("enzyme", include_str!("../../demo/gallery/enzyme.xml")),
+    ("RC charging", include_str!("../../demo/gallery/rc.xml")),
+    ("pulses", include_str!("../../demo/gallery/pulses.xml")),
 ];
 
 fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {

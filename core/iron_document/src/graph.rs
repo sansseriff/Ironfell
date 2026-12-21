@@ -612,8 +612,11 @@ impl<'a> IntoIterator for &'a Errors {
     }
 }
 
+pub(crate) mod frame_trace;
+
 #[derive(Clone, Debug, Default)]
 pub struct Reactive {
+    pub(crate) frame_trace: Option<frame_trace::FrameTrace>,
     nodes: Counted<BTreeMap<Leaf, BoundNode>, GRAPH_NODES>,
     /// Any leaf -> the cells that read it.
     dependents: Counted<BTreeMap<Leaf, SmallSet<CellId>>, GRAPH_DEPENDENTS>,
@@ -2518,6 +2521,7 @@ impl Reactive {
                 self.evaluations += 1;
                 let node = &self.nodes[&leaf];
                 let tracks = node.tracks;
+                let tracing = self.tracing();
                 let reads: std::cell::RefCell<BTreeSet<Leaf>> = Default::default();
                 // Unneeded cells a tracked read reached: needed from now on.
                 let reached: std::cell::RefCell<BTreeSet<CellId>> = Default::default();
@@ -2533,7 +2537,7 @@ impl Reactive {
                     // The first failed input this binding read, if any.
                     let upstream: std::cell::Cell<Option<Leaf>> = std::cell::Cell::new(None);
                     let read = |l| {
-                        if tracks {
+                        if tracks || tracing {
                             reads.borrow_mut().insert(l);
                         }
                         if let Some(c) = self.cell_of(l)
@@ -2583,6 +2587,9 @@ impl Reactive {
                         (Ok(v), _) => Ok(v),
                     }
                 };
+                if tracing {
+                    self.trace_run(doc, cell, reads.borrow().iter(), node.verified_at);
+                }
                 self.missing.extend(missing.into_inner());
                 // A tracked read reached a cell nothing needed: it and what it
                 // reads are needed now. The stale ones among them are evaluated
@@ -2718,6 +2725,9 @@ impl Reactive {
                     // on …, which failed: <why>").
                     Err(e) => self.errors.insert(leaf, e.clone()).as_ref() != Some(&e),
                 };
+                if tracing {
+                    self.trace_result(if changed { "changed" } else { "equal" }, self.errors.contains_key(&leaf));
+                }
                 self.mark_verified(cell, pass_epoch);
                 if changed {
                     self.stamp_leaf(leaf, pass_epoch);
@@ -2800,6 +2810,10 @@ impl Reactive {
             let result = rule.compute(&mut cx);
             (result, cx.reads.into_inner(), cx.base.into_inner(), cx.reached.into_inner(), cx.inputs.into_inner(), cx.marks.into_inner(), cx.extra.into_inner(), cx.keys.into_inner())
         };
+        let tracing = self.tracing();
+        if tracing {
+            self.trace_run(doc, cell, reads.iter().chain(&base), self.natives[&k].verified_at);
+        }
         // What it read that nothing needed is needed now: evaluated first,
         // this after it.
         if !reached.is_empty() {
@@ -2981,6 +2995,10 @@ impl Reactive {
                 self.blocked.remove(&cell);
                 self.native_problems.insert(k, e);
             }
+        }
+        if tracing {
+            let outcome = if !changed.is_empty() { "outputs changed" } else if outputs.is_empty() { "no outputs" } else { "outputs equal" };
+            self.trace_result(outcome, self.natives[&k].errored || self.native_problems.contains_key(&k));
         }
         self.mark_verified(cell, pass.pass_epoch);
         changed.sort();

@@ -3614,6 +3614,17 @@ impl StoreCore {
         out
     }
 
+    fn visit_queries(&mut self, now: f64) -> (BTreeMap<Leaf, Value>, Vec<query::Request>) {
+        let mut trace = self.reactive.frame_trace.take();
+        let reactive = &self.reactive;
+        let doc = Tree::of(&self.docs);
+        let read = |l: Leaf| reactive.read(doc, l);
+        let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
+        let result = self.queries.advance(doc, &read, &wanted, now, trace.as_mut());
+        self.reactive.frame_trace = trace;
+        result
+    }
+
     fn queries_step(&mut self, now: f64) -> (Vec<query::Request>, bool) {
         // Which queries are live is maintained incrementally by `sync_owners` / `sync_gate`.
         self.sync_gate(now);
@@ -3625,13 +3636,7 @@ impl StoreCore {
         if self.reactive.need(Tree::of(&self.docs), &inputs) {
             self.settle(SettleMode::Live { clusters: true });
         }
-        let (values, mut due) = {
-            let reactive = &self.reactive;
-            let doc = Tree::of(&self.docs);
-            let read = |l: Leaf| reactive.read(doc, l);
-            let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
-            self.queries.advance(doc, &read, &wanted, now)
-        };
+        let (values, mut due) = self.visit_queries(now);
         let published = !values.is_empty();
         if published {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &[]);
@@ -3641,13 +3646,7 @@ impl StoreCore {
             let woken2 = self.take_woken(FacetKind::Query);
             if !woken2.is_empty() {
                 self.queries.touch(woken2);
-                let (v2, d2) = {
-                    let reactive = &self.reactive;
-                    let doc = Tree::of(&self.docs);
-                    let read = |l: Leaf| reactive.read(doc, l);
-                    let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
-                    self.queries.advance(doc, &read, &wanted, now)
-                };
+                let (v2, d2) = self.visit_queries(now);
                 if !v2.is_empty() {
                     self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, v2, &[]);
                     self.settle(SettleMode::Live { clusters: true });
@@ -3655,7 +3654,14 @@ impl StoreCore {
                 due.extend(d2);
             }
         }
-        (self.chain_code_models(due), published)
+        let due = self.chain_code_models(due);
+        if let Some(trace) = &mut self.reactive.frame_trace {
+            let doc = Tree::of(&self.docs);
+            for r in &due {
+                trace.model(doc, r.node, "query", r.seq, if query::is_code(&r.model) { "code" } else { "request" });
+            }
+        }
+        (due, published)
     }
 
     /// A batch of code model requests with the chains they start

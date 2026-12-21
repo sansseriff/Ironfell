@@ -110,3 +110,72 @@ whole-app power at equal useful output, including worker, page, GPU and
 browser overhead. Report uncertainty, equivalent-duration energy and thermal
 conditions. CPU time, spin duration and worker-only ratios are insufficient.
 If attribution or latency remains uncertain, retain the default.
+
+### iron_engine frame inspector
+
+In developer mode enable **Show FPS** on a composition and click its chart.
+The readout counts that panel's redraws. The six-second inspector covers
+the whole web engine. Click a column or **Slowest** to freeze, then step
+between ticks. **Resume** clears the window. **Export** saves the displayed
+window, including node names when recorded. Inspect exports before sharing.
+**Trace reads** restarts with additional graph instrumentation. **Catch bursts**
+restarts and freezes on two long ticks or two long page intervals within
+100 ms. Long means over one median page interval for ticks and 1.5 intervals
+for rAF, with at least 12 page intervals available. This heuristic can fire
+on unrelated page work. The highlighted tick is the nearest in time.
+
+* Capture is opt-in. Rust keeps 256 ticks and reports overruns. The inspector
+  drains every 250 ms and retains up to 2,048 entries per stream. Pause
+  freezes the last drain. It discards any subsequent pending batch. Closing
+  stops capture. A stale reader cannot stop another panel's recording.
+* Tick time spans JS entry through sampling near the end of the Rust tick.
+  It includes stalls, worker motion handling and diagnostic work. Main-thread
+  mouse dispatch and other work outside the tick are excluded. Graph rows
+  include work since the last drain of the Store at a tick boundary, which
+  can include edits before this tick. A newer read is evidence of a changed
+  input, never proof of the only cause. Up to 48 rows prioritize queries.
+  Only the first 24 changed leaves and 32 renderer events are shown.
+* Model collection includes waiting and parsing within graph time. It
+  doesn't measure JS execution. Match request and reply by node and sequence
+  across ticks. Submit includes surface acquisition, canvas composition,
+  queue submission and the present request. 2D packed bytes are distinct
+  from the tracked raster, 3D and point writes. Those counters cover a
+  subset of GPU transfers. No GPU completion or scanout is observed.
+* Window and worker clocks use timeOrigin plus local timestamps. Motion
+  sequence counts worker receipts. Page intervals use rAF timestamps.
+  Scheduler estimates are optional. The live scheduler inset can include
+  waits for release after computation. The Chromium policy is unchanged.
+
+**Evidence.** Chrome WebGPU, Refraction, iron_engine. In a 2× trace the
+angle edit changed the marks. Series and reference-line repeat evaluations
+both ran and returned equal. The JavaScript query ran. Page projection
+fell back at the incident arrow group (#A7, non-leaf or hidden occurrence).
+One such tick recorded 59 changed leaves, 12 recordings, 59 placements and
+424,856 packed bytes. That documents two separate sources of work. It
+doesn't establish the cause of periodic long frames on a physical display.
+
+**Next check.** Follow the [plot study](../research/plot-dataflow.md) for
+the fixed-domain marker split. Independently test retained updates of group
+transforms against cold output including visibility, clipping and picking.
+Track model execution, series visits and input bytes directly before
+claiming savings. The [tracing study](../research/computation-tracing.md)
+describes the remaining gaps in causal attribution.
+
+**Recorder cost check.** Run `OVERHEAD=1 bun .claude/skills/run-iron/retained-trace.mjs`
+with BASE set to the editor. Chrome headless, Metal, 1800×1120 at 2×,
+automatic worker hold, iron_engine wasm-bench. Three interleaved passes per
+condition, each with 73 adapter ticks and 72 full projections. Excluded
+the initial pointer pass which closed the settings menu and had no edits.
+Median of the three run medians measured by the independent adapter timer
+was 2.88 ms closed, 2.95 ms recording, 2.94 ms with the light inspector
+visible and 3.06 ms recording detailed reads without the UI. These short
+runs cannot resolve small differences reliably or measure main-thread
+observer cost, energy or input-to-display latency.
+
+The ordinary script passed in Chrome at 2× automatic, 1× hold disabled,
+1× main and 1× without isolation. Idle engine tick counts stayed flat.
+A separate 26 ms artificial worker delay triggered a freeze with 16.67 ms
+maximum page interval. No claim about Safari, Firefox or the source of
+unsimulated bursts. Editor tests passed at both densities, plus the stream,
+interaction and six smoke assertions. Native document tests passed with
+692 successes and nine ignored after repairing stale gallery fixture paths.

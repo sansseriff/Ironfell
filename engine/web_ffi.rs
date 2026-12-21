@@ -10,6 +10,8 @@ extern "C" {
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn collect_queries() -> String;
     #[wasm_bindgen(js_namespace=rustBridge)]
+    fn trace_input() -> Vec<f64>;
+    #[wasm_bindgen(js_namespace=rustBridge)]
     pub(crate) fn take_points(node: &str, seq: f64) -> Option<js_sys::Float32Array>;
 }
 pub struct View {
@@ -51,9 +53,70 @@ pub struct Editor {
     layout: bool,
     refresh: bool,
     work: Work,
+    trace: Option<Trace>,
 
     timeline: Option<(NodeId, iron_document::timeline_view::Plan)>,
     keymaps: BTreeMap<String, String>,
+}
+// Serialize only on a diagnostic read. No frame wake or shared memory required.
+#[derive(serde::Serialize)]
+struct Sample {
+    tick: u64,
+    at: f64,
+    ms: f64,
+    input: Vec<f64>,
+    work: Work,
+    render: Vec<String>,
+    graph: Vec<String>,
+    changes: Vec<String>,
+    changed: usize,
+}
+struct Trace {
+    token: String,
+    detailed: bool,
+    previous: Work,
+    frames: std::collections::VecDeque<Sample>,
+    dropped: u64,
+}
+impl Work {
+    fn since(&self, old: &Self) -> Self {
+        macro_rules! diff {
+            ($($key:ident),*)=>{Self{$($key:self.$key-old.$key,)*live_panels:self.live_panels,live_worlds:self.live_worlds,trace:None}}
+        }
+        diff!(
+            layout_ms,
+            graph_ms,
+            model_collect_ms,
+            project_ms,
+            compose_ms,
+            spatial_ms,
+            camera_ms,
+            submit_ms,
+            asks,
+            projections,
+            placements,
+            recordings,
+            leaf_patches,
+            pan_replays,
+            prepared_draws,
+            batch_bytes,
+            compositions,
+            cameras,
+            rebuilds,
+            patches,
+            object_rows,
+            bytes,
+            presents,
+            raster_bytes,
+            instances_3d,
+            point_bytes,
+            point_writes,
+            point_allocations,
+            point_revisions,
+            point_draws,
+            point_instances
+        )
+    }
 }
 enum Gesture {
     Control(interaction::Control, Affine, Point),
@@ -64,7 +127,19 @@ enum Gesture {
 fn emit(event: Value) {
     send_event_from_worker(event.to_string());
 }
-fn queries(requests: Vec<query::Request>) {
+fn queries(requests: Vec<query::Request>, work: &mut Work) {
+    if work.trace.is_some() {
+        for r in requests.iter().take(8) {
+            work.note(|| {
+                format!(
+                    "Request {} / {} · {}",
+                    r.node,
+                    r.seq,
+                    r.model.chars().take(48).collect::<String>()
+                )
+            });
+        }
+    }
     if requests.is_empty() {
         return;
     }
@@ -120,6 +195,7 @@ impl Editor {
             layout: true,
             refresh: true,
             work: Work::default(),
+            trace: None,
             timeline: None,
             keymaps: BTreeMap::new(),
         }
@@ -201,10 +277,49 @@ impl Editor {
             );
         }
     }
+    fn trace_command(&mut self, args: &[Value]) -> Result<String, String> {
+        let [Value::String(action), Value::String(token)] = args else {
+            return Err("Expected trace action and owner".into());
+        };
+        match action.as_str() {
+            "start" | "detail" => {
+                let detailed = action == "detail";
+                self.doc.set_frame_trace(false);
+                self.doc.set_frame_trace(detailed);
+                self.work.trace = Some(Vec::new());
+                self.trace = Some(Trace {
+                    token: token.clone(),
+                    detailed,
+                    previous: self.work.clone(),
+                    frames: Default::default(),
+                    dropped: 0,
+                });
+            }
+            "read" | "stop" => {
+                let Some(t) = self.trace.as_mut().filter(|t| t.token == *token) else {
+                    return Ok("null".into());
+                };
+                let frames = std::mem::take(&mut t.frames);
+                let dropped = std::mem::take(&mut t.dropped);
+                if action == "stop" {
+                    self.doc.set_frame_trace(false);
+                    self.work.trace = None;
+                    self.trace = None;
+                }
+                return serde_json::to_string(&(frames, dropped)).map_err(|e| e.to_string());
+            }
+            _ => return Err("Unknown trace action".into()),
+        }
+        Ok("true".into())
+    }
+
     fn tick(&mut self) {
         let start = now_ms();
         self.ticks += 1;
         if self.reset {
+            if let Some(t) = &self.trace {
+                self.doc.set_frame_trace(t.detailed);
+            }
             self.doc.set_theme(self.dark);
             self.doc.set_motion(true);
             self.doc.set_observe_all(false);
@@ -232,21 +347,24 @@ impl Editor {
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
         self.work.asks += out.queries.len() as u64;
-        queries(out.queries);
+        queries(out.queries, &mut self.work);
         let requests = self.doc.ask_queries(now).0;
         self.work.asks += requests.len() as u64;
-        queries(requests);
+        queries(requests, &mut self.work);
         if !self.doc.pending_queries().is_empty() {
             let collect = now_ms();
             let answers: Vec<(NodeId, u64, bool, Value)> =
                 serde_json::from_str(&collect_queries()).unwrap_or_default();
             self.work.model_collect_ms += now_ms() - collect;
             for (id, seq, ok, payload) in answers {
-                self.changed |= answers::take_answer(&mut self.doc, id, seq, ok, payload);
+                let accepted = answers::take_answer(&mut self.doc, id, seq, ok, payload);
+                self.work
+                    .note(|| format!("Reply {id} / {seq} · accepted {accepted} · success {ok}"));
+                self.changed |= accepted;
             }
             let requests = self.doc.ask_queries(now).0;
             self.work.asks += requests.len() as u64;
-            queries(requests);
+            queries(requests, &mut self.work);
         }
         let delta = self.doc.take_changes();
         self.work.graph_ms += now_ms() - settled;
@@ -310,6 +428,54 @@ impl Editor {
             "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
             );
         }
+        if let Some(trace) = &mut self.trace {
+            let input = trace_input();
+            let mut render = std::mem::take(self.work.trace.as_mut().unwrap());
+            let mut changes = Vec::new();
+            if trace.detailed {
+                for l in delta.values.iter().take(24) {
+                    let name = self
+                        .doc
+                        .tree()
+                        .get::<iron_document::facet::Name>(l.node)
+                        .and_then(|n| n.text.constant())
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    changes.push(format!(
+                        "{} {} · {}",
+                        l.node,
+                        name.chars().take(48).collect::<String>(),
+                        l.path
+                    ));
+                }
+            }
+            let graph = if trace.detailed {
+                self.doc.take_frame_trace()
+            } else {
+                Vec::new()
+            };
+            if trace.frames.len() == 256 {
+                trace.frames.pop_front();
+                trace.dropped += 1;
+            }
+            if render.len() == 32 {
+                render.push("Further renderer events may be omitted".into());
+            }
+            // Worker and window use different performance.timeOrigin values.
+            let started = input[1];
+            trace.frames.push_back(Sample {
+                tick: self.ticks,
+                at: input[0] + started,
+                ms: now_ms() - started,
+                input,
+                work: self.work.since(&trace.previous),
+                render,
+                graph,
+                changes,
+                changed: delta.values.len(),
+            });
+            trace.previous.clone_from(&self.work);
+        }
         self.version = version;
         self.session = session;
         self.refresh = retry;
@@ -320,6 +486,7 @@ impl Editor {
     }
     fn dispatch(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
         let text = match name {
+            "frame_trace" => return self.trace_command(args),
             "clock_read" if args.is_empty() => clock::clock_read(&mut self.doc)?,
             "machine_view" | "clock_set" | "timeline_axis" => {
                 let [Value::String(arg)] = args else {
@@ -373,6 +540,9 @@ impl Editor {
                     serde_json::from_value::<(NodeId, u64, bool, Value)>(json!(args))
                         .map_err(|e| e.to_string())?;
                 let taken = answers::take_answer(&mut self.doc, node, seq, ok, payload);
+                self.work.note(|| {
+                    format!("Async reply {node} / {seq} · accepted {taken} · success {ok}")
+                });
                 self.changed |= taken;
                 json!({"taken":taken})
             }

@@ -178,7 +178,7 @@ impl Queries {
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due, visiting the dirty and the waiting
     /// queries only. `wanted` says whether anything reads a query.
-    pub fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
+    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
         if self.last_now != Some(now) {
             self.last_now = Some(now);
             self.frame += 1;
@@ -242,6 +242,10 @@ impl Queries {
             // have a value of the answer's shape.
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
                 put(leaf(n, "value"), v);
+            }
+            if st.published_seq != st.answered_seq && let Some(t) = trace.as_deref_mut() {
+                let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" };
+                t.model(doc, n, "answer", st.answered_seq, outcome);
             }
             st.published_seq = st.answered_seq;
             if st.lag_open && st.pending.is_none() && st.value.is_some() && st.answers == st.seen {

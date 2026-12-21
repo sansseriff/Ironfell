@@ -757,6 +757,10 @@ export class DocumentClient {
     this.imageAssets.reset();
   }
 
+  async frameTrace(action: "start" | "detail" | "read" | "stop", owner: string) {
+    return JSON.parse(await this.request("documentCall", {fn: "frame_trace", args: [action, owner]}));
+  }
+
   private request<T extends ClientRequest['ty']>(ty: T, payload: RequestPayload<T>): Promise<any> {
     if (!this.post) return Promise.reject(new Error('no session'));
     return this.pending.request((requestId, sessionId) => this.post!({ ty, requestId, sessionId, ...payload } as UiRequest), 15000);

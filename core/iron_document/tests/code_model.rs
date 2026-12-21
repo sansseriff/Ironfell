@@ -492,3 +492,47 @@ fn a_placed_slider_commit_reaches_both_external_models() {
     assert!(targets.contains(&named(&store, "first")), "{targets:?}");
     assert!(targets.contains(&named(&store, "second")), "{targets:?}");
 }
+
+#[test]
+fn frame_trace_reports_observed_reads_and_query_publication() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    assert!(store.take_frame_trace().is_empty());
+    let p = named(&store, "pitch");
+    store.set_frame_trace(true);
+    for (i, expected) in ["changed", "equal"].into_iter().enumerate() {
+        let now = i as f64;
+        let request = store.advance_queries(now).pop().unwrap();
+        let answer = query::from_plain(&serde_json::json!({"scene": [], "data": {"x": 1}}));
+        assert!(store.resolve_query(request.node, request.seq, Ok(answer)));
+        store.advance_queries(now + 0.1);
+        store.set_frame_trace(true);
+        let rows = store.take_frame_trace();
+        assert!(rows.iter().any(|r| r.starts_with("query solver ")), "{rows:?}");
+        assert!(rows.iter().any(|r| r.starts_with("answer solver ") && r.ends_with(expected)), "{rows:?}");
+        assert!(store.take_frame_trace().is_empty());
+        edit(&mut store, &format!(r#"<edit><set id="{p}" value="{}"/></edit>"#, i + 2)).unwrap();
+        let rows = store.take_frame_trace();
+        assert!(rows.iter().any(|r| r.contains("query.input") && r.contains("read pitch") && r.ends_with("changed")), "{rows:?}");
+    }
+    store.advance_queries(3.0);
+    store.set_frame_trace(false);
+    assert!(store.take_frame_trace().is_empty());
+}
+
+#[test]
+fn frame_trace_limits_rows_and_keeps_late_model_requests() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let p = named(&store, "pitch");
+    let c = named(&store, "C");
+    let bindings: String = (0..60).map(|i| format!(r#"<rect in="{c}" name="v{i}" x="{{= {p}.let.value * 0}}"/>"#)).collect();
+    edit(&mut store, &format!("<edit>{bindings}</edit>")).unwrap();
+    store.set_frame_trace(true);
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="2"/></edit>"#)).unwrap();
+    store.advance_queries(0.0);
+    let rows = store.take_frame_trace();
+    assert_eq!(rows.len(), 48, "{rows:?}");
+    assert!(rows.iter().any(|r| r.contains("read pitch") && r.ends_with("equal")), "{rows:?}");
+    assert!(rows.last().unwrap().starts_with("query solver "), "{rows:?}");
+}

@@ -23,8 +23,9 @@ export class PointPackets {
 
 /** One outbound path for both browser hosts. Native uses the same serialized
  * Rust events on its channel; font byte acquisition remains host-specific. */
-export function installWasmEvents(scope: object, emit: (event: UiEvent) => void, fonts: (requests: FontRequest[]) => void, queries: (requests: QueryRequest[], reset: boolean) => void, collect: () => [string, number, boolean, unknown][], packets: PointPackets) {
+export function installWasmEvents(scope: object, emit: (event: UiEvent) => void, fonts: (requests: FontRequest[]) => void, queries: (requests: QueryRequest[], reset: boolean) => void, collect: () => [string, number, boolean, unknown][], packets: PointPackets, traceInput: () => Float64Array) {
   Object.assign(scope, { rustBridge: {
+    trace_input: traceInput,
     /** Mid-frame (bitter-lesson BL-11 step 3): the code models' answers, for the engine to resolve. */
     collect_queries(): string {
       packets.clear();

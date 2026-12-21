@@ -86,6 +86,14 @@ fn atomicity_on() -> bool {
 }
 
 impl Store {
+    pub fn set_frame_trace(&mut self, enabled: bool) {
+        self.subject.set_frame_trace(enabled);
+    }
+
+    pub fn take_frame_trace(&mut self) -> Vec<String> {
+        self.subject.take_frame_trace()
+    }
+
     /// Two stores over the same start (reactive-engine handoff §4.4, stage
     /// 5: phase 2b's engine is the reference for 2c's).
     fn pair(subject: StoreCore, reference: StoreCore, method: &str) -> Store {

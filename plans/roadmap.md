@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Frame inspector](rendering/implementation/qualification.md#iron_engine-frame-inspector) | 2026-12-21 · iron_engine traced Refraction angle edits in the worker with and without SAB and on main. Separate graph execution, publication and renderer fallback. Next isolate group transforms and marker work. |
 | [Component and latency qualification](rendering/implementation/qualification.md#component-recomputation-and-interactive-latency--21-december-2026) | 2026-12-21 · Defined iron_engine Refraction and scheduling decision criteria. Next trace an angle edit end to end. Chromium default unchanged. |
 | [Engine maturation](rendering/implementation/production-roadmap.md#engine-maturation) | 2026-12-21 · iron_engine WebGPU added semantic pointer controls, timeline edits, scoped mask updates and per-camera revisions. 1× and 2× interaction checks passed. Pulses batch cost remains open. |
 | [Retained demo qualification](../benchmarks/render/coax3d/retained-demo.md) | 2026-12-21 · iron_engine WebGPU passed 32 vq-1 comparisons, 27 tabs at 1×/2× and a live 1,026-instance close/reopen. Next check localized errors and device loss. |

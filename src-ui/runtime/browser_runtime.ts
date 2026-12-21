@@ -46,6 +46,9 @@ export class BrowserRuntime {
 
   /** When the running tick started (`performance.now()`), for the kernel wait's deadline. */
   private tickStart = -Infinity;
+  private motionSeq = 0;
+  private sampled: typeof this.pointer = null;
+  private trigger = 0;
   private packets = new PointPackets();
   private models = new ModelLoader((node, seq, ok, payload) => {
     if (this.disposed || this.appHandle === 0n) return;
@@ -57,7 +60,11 @@ export class BrowserRuntime {
 
   constructor(private readonly mode: BrowserMode) {
     installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), (requests, reset) => this.models.request(requests, reset),
-      () => this.models.collect(this.tickStart + KERNEL_WAIT_MS), this.packets);
+      () => this.models.collect(this.tickStart + KERNEL_WAIT_MS), this.packets, () => {
+        const pointer = this.sampled;
+        return new Float64Array([performance.timeOrigin, this.tickStart, this.trigger,
+          pointer ? this.motionSeq : 0, pointer?.sent ?? 0, pointer?.arrived ?? 0]);
+      });
   }
 
   async postMessage(data: UiRequest, _transfer?: Transferable[]): Promise<void> {
@@ -106,6 +113,7 @@ export class BrowserRuntime {
         // and allow the next motion to tick immediately.
         if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
         if (this.mode === 'worker') {
+          this.motionSeq++;
           this.pointer = { x: data.x, y: data.y, sent: (data as { t?: number }).t, arrived: performance.timeOrigin + performance.now() };
           // See `tickOnInput`: the frame for this motion starts now, once per frame.
           if (this.tickOnInput && !this.late() && !this.tickedSinceRaf && this.prepared && this.running && this.appHandle !== 0n) {
@@ -335,6 +343,8 @@ export class BrowserRuntime {
     try {
       const start = performance.now();
       this.tickStart = start;
+      this.sampled = this.pointer;
+      this.trigger = input ? 1 : this.ahead ? 2 : 0;
       this.hold?.begin();
       if (this.tickBusy > 0) while (performance.now() < start + this.tickBusy) { /* a heavier tick */ }
       if (this.mode === 'worker') {

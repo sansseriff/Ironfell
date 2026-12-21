@@ -229,8 +229,10 @@ mod clock;
 #[path = "../benchmarks/render/coax3d/standalone/viewer.rs"]
 mod probe;
 
-#[derive(Default, serde::Serialize)]
+#[derive(Default, serde::Serialize, Clone)]
 struct Work {
+    #[serde(skip)]
+    trace: Option<Vec<String>>,
     raster_bytes: u64,
     instances_3d: u64,
     live_panels: u64,
@@ -264,4 +266,14 @@ struct Work {
     leaf_patches: u64,
     bytes: u64,
     presents: u64,
+}
+
+impl Work {
+    fn note(&mut self, describe: impl FnOnce() -> String) {
+        if let Some(rows) = &mut self.trace
+            && rows.len() < 32
+        {
+            rows.push(describe());
+        }
+    }
 }

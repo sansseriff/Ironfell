@@ -150,10 +150,15 @@ impl Page {
         }
     }
 
-    fn update(&mut self, doc: &Store, delta: &iron_document::Changes, work: &mut Work) -> bool {
+    fn update(
+        &mut self,
+        doc: &Store,
+        delta: &iron_document::Changes,
+        work: &mut Work,
+    ) -> Result<(), (NodeId, &'static str)> {
         self.dirty = delta.intersects(&self.reads);
         if !self.dirty {
-            return true;
+            return Ok(());
         }
         let ids: std::collections::BTreeSet<_> = delta
             .values
@@ -173,10 +178,10 @@ impl Page {
                 continue;
             }
             let Some(node) = tree.live(*id) else {
-                return false;
+                return Err((*id, "removed node"));
             };
             if tree.has(*id, iron_document::FacetKind::Mask) {
-                return false;
+                return Err((*id, "mask membership"));
             }
             let children = tree.children(*id);
             match node.ty.name() {
@@ -192,23 +197,23 @@ impl Page {
                 {
                     for child in children.iter() {
                         let Some(indices) = self.occurrences.get(child) else {
-                            return false;
+                            return Err((*id, "missing child occurrence"));
                         };
                         for &i in indices {
                             if !self.items[i].0.follows_parent() {
-                                return false;
+                                return Err((*id, "inherited group state"));
                             }
                             affected.insert(i);
                         }
                     }
                 }
-                _ => return false,
+                _ => return Err((*id, "non-leaf or hidden occurrence")),
             }
         }
         let mut edits = Vec::with_capacity(affected.len());
         for i in affected {
             let Some(item) = self.items[i].0.refresh(doc) else {
-                return false;
+                return Err((self.items[i].0.id, "clip, visibility or layer boundary"));
             };
             edits.push((i, item));
         }
@@ -223,7 +228,7 @@ impl Page {
             }
             *old = item;
         }
-        true
+        Ok(())
     }
 }
 
@@ -373,11 +378,38 @@ impl Panels {
             } else {
                 Some(&*self.pages.entry(view.page).or_insert_with(|| {
                     let mut old = pages.remove(&view.page);
-                    if !reset
-                        && let Some(p) = &mut old
-                        && p.update(doc, delta, gpu.work)
-                    {
-                        return old.unwrap();
+                    if reset {
+                        gpu.work.note(|| {
+                            format!(
+                                "Project {} · {}",
+                                view.page,
+                                if refresh {
+                                    "refresh"
+                                } else if delta.structural() {
+                                    "document structure"
+                                } else if delta.geometry.structure {
+                                    "geometry structure"
+                                } else if !delta.relations.is_empty() {
+                                    "relations"
+                                } else {
+                                    "structure keys"
+                                }
+                            )
+                        });
+                    } else if let Some(p) = &mut old {
+                        match p.update(doc, delta, gpu.work) {
+                            Ok(()) => return old.unwrap(),
+                            Err((id, reason)) => gpu.work.note(|| {
+                                format!(
+                                    "Project {} · {reason} at {id} ({})",
+                                    view.page,
+                                    doc.tree().live(id).map_or("removed", |n| n.ty.name())
+                                )
+                            }),
+                        }
+                    } else {
+                        gpu.work
+                            .note(|| format!("Project {} · first observation", view.page));
                     }
                     gpu.work.projections += 1;
                     Page::project(doc, view.page, old.as_mut(), &mut gpu)
@@ -426,6 +458,23 @@ impl Panels {
                 *counts.entry(view.id.clone()).or_default() += 1;
                 collect |= rebuild;
                 panel.stamp = Some(stamp);
+                gpu.work.note(|| {
+                    format!(
+                        "Redraw {} · {}",
+                        view.id,
+                        if page.is_none() {
+                            "3D"
+                        } else if translated {
+                            "pan replay"
+                        } else if dirty {
+                            "page change"
+                        } else if rebuild {
+                            "view placement"
+                        } else {
+                            "embedded camera"
+                        }
+                    )
+                });
                 let image = gpu.paint(&mut panel, view, size, mark, rebuild, page);
                 if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
                     let group = self.d.create_bind_group(&BindGroupDescriptor {

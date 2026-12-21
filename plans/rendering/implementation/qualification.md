@@ -179,3 +179,5 @@ maximum page interval. No claim about Safari, Firefox or the source of
 unsimulated bursts. Editor tests passed at both densities, plus the stream,
 interaction and six smoke assertions. Native document tests passed with
 692 successes and nine ignored after repairing stale gallery fixture paths.
+
+[Fourier playback](../../../benchmarks/render/frame/fourier.md) exercised the recorder directly. Next verify independent cursor updates and retained clipped leaves under the same two-second clip.

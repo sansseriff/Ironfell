@@ -13,6 +13,20 @@ fn timestamp() -> u64 {
 fn fail(e: impl ToString) -> String {
     json!({"ok":false, "error":e.to_string()}).to_string()
 }
+pub(super) fn convert_path(store: &mut Store, id: NodeId, force: bool) -> Json {
+    if store.writes_frozen() { return json!({"ok":false,"error":"read-only document"}); }
+    let c = match store.current(|s| iron_document::shape::to_path(s, id)) {
+        Ok(c) => c,
+        Err(error) => return json!({"ok":false,"error":error}),
+    };
+    if !force && !c.cuts.is_empty() { return json!({"ok":false,"cuts":c.cuts}); }
+    let tx = TransactionInput {label:"convert to path".into(), actor:Actor::Human, ts:timestamp(), idempotency_key:None, exact:false, ops:c.ops};
+    match store.apply(tx) {
+        Ok(_) => json!({"ok":true,"cuts":c.cuts}),
+        Err(e) => json!({"ok":false,"error":format!("{e:?}")}),
+    }
+}
+
 fn node_name(doc: Tree<'_>, id: NodeId) -> Option<String> {
     doc.get::<iron_document::facet::Name>(id)?.text.constant()?.as_str().map(str::to_owned)
 }
@@ -32,6 +46,7 @@ impl Editor {
     // A late query from the old store must never publish to a reused node id.
     fn install_document(&mut self, mut next: Store) {
         next.continue_query_seq(self.doc.query_seq());
+        self.reset_input();
         self.doc = next;
         self.selection.clear();
         self.renew_instance();
@@ -45,7 +60,7 @@ impl Editor {
             | "connections" | "library_describe" | "settled" | "doc_tree" | "doc_find" | "doc_changes" | "colors" | "image_assets" | "image_demand"
             | "composition_info" | "counterparts" | "spatial_query" => 1,
             "scope_freeze" | "edit_plan_math" | "tx_apply" | "tx_plan" | "layers" | "select" | "inspect_patch" | "leaf_json" | "set_run_mode"
-            | "scene_views" => 2,
+            | "scene_views" | "to_path" => 2,
             "apply" | "inspect_set" | "inspect_bind" | "component" | "inspect_list" => 3,
             "scope_open" => 4,
             "inspect_scrub" => 6,
@@ -230,6 +245,10 @@ impl Editor {
                         .collect::<Vec<_>>()
                 )
                 .to_string()
+            }
+            "to_path" => {
+                let id = s(0)?.parse().map_err(|_| "invalid node")?;
+                convert_path(store, id, arg(args, 1)?).to_string()
             }
             "inspect" => inspect(store, s(0)?),
             "inspect_scrub" => {

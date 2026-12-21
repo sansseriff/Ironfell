@@ -260,6 +260,9 @@ interface Tx {
   // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,
   // gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
   // Text without a fill is '@ink', so it reads in both themes.
+  // createNode and component builder node props accept 'affords.style'. Use 'select: inert' for
+  // click-through decoration, 'select: through' for a container whose children are targets,
+  // 'drag: none; edit: none' for selectable fixed artwork. 'select: none' still allows control input.
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
   set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)

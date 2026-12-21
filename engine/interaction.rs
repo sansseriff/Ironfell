@@ -1,7 +1,7 @@
 //! Numeric pointer controls in the hit composition's coordinates.
 use iron_document::{
     Actor, GestureId, Handle, Leaf, NodeId, Store, Value, composition,
-    contexts::{self, Field, Focus, Resolver},
+    contexts::{self, Field, Focus},
     slider,
 };
 use kurbo::{Affine, Point, Vec2};
@@ -10,7 +10,7 @@ use kurbo::{Affine, Point, Vec2};
 pub fn pickable(doc: &Store, hit: NodeId) -> bool {
     let tree = doc.tree();
     let chain = contexts::chain_of(tree, hit);
-    let resolver = Resolver::new(tree, doc.contexts());
+    let resolver = doc.resolver();
     // Selection and input are independent. A non-selectable track
     // still owns drags on its ticks. Inert artwork always passes through.
     let mut selectable = true;
@@ -95,7 +95,7 @@ impl Control {
         }
         let tree = doc.tree();
         let chain = contexts::chain_of(tree, hit);
-        let resolver = Resolver::new(tree, doc.contexts());
+        let resolver = doc.resolver();
         // A tick, label or other painted descendant can belong to a track.
         for (i, &node) in chain.iter().enumerate().rev() {
             let fields = resolver.values(&chain, i);
@@ -221,9 +221,10 @@ impl Control {
         // disappear or be replaced while the gesture changes the viewport.
         let listener = doc.listens_for(hit, "drag")?;
         // Explicit row handles (e.g. legend offsets) own their own drags.
-        if ["transform2d.x", "transform2d.y"].iter().any(|field| {
-            matches!(doc.handle(hit, field.parse().unwrap()), Handle::Entry(_))
-        }) {
+        if ["transform2d.x", "transform2d.y"]
+            .iter()
+            .any(|field| matches!(doc.handle(hit, field.parse().unwrap()), Handle::Entry(_)))
+        {
             return None;
         }
         let focus = Focus {
@@ -245,16 +246,23 @@ impl Control {
 
     pub fn update(&mut self, doc: &mut Store, point: Point, moved: bool) {
         match self {
-            Self::Action { listener, gesture, last, label }
-                if point != *last && doc.active_gesture() == Some(*gesture) =>
-            {
+            Self::Action {
+                listener,
+                gesture,
+                last,
+                label,
+            } if point != *last && doc.active_gesture() == Some(*gesture) => {
                 let local = Affine::new(doc.world_affine(*listener).0).inverse() * point;
                 let delta = point - *last;
                 if !local.is_finite() || !delta.is_finite() {
                     return;
                 }
                 *last = point;
-                match doc.pointer_action(*listener, "drag", [delta.x, delta.y, local.x, local.y, 0.]) {
+                match doc.pointer_action(
+                    *listener,
+                    "drag",
+                    [delta.x, delta.y, local.x, local.y, 0.],
+                ) {
                     Ok(Some(name)) => *label = name,
                     Ok(None) => doc.cancel_gesture(),
                     Err(why) => {
@@ -537,4 +545,68 @@ mod tests {
         step().finish(&mut doc, false, 3);
         assert!((num(&doc, pivot, "transform2d.rot") - initial - 0.25).abs() < 1e-7);
     }
+}
+
+pub fn point_editable(doc: &Store, id: NodeId) -> bool {
+    let chain = contexts::chain_of(doc.tree(), id);
+    !chain.is_empty()
+        && doc
+            .resolver()
+            .values(&chain, chain.len() - 1)
+            .is(Field::EDIT, "points")
+}
+
+pub fn movable(doc: &Store, id: NodeId) -> bool {
+    let chain = contexts::chain_of(doc.tree(), id);
+    if chain.is_empty() {
+        return false;
+    }
+    let fields = doc.resolver().values(&chain, chain.len() - 1);
+    fields.source(Field::DRAG).is_none() || !fields.is(Field::DRAG, "none")
+}
+
+/// Use the document's context rules for both hover and press. An explicit
+/// repeated-item handle must stay reachable inside its component.
+pub fn target(
+    doc: &Store,
+    hit: NodeId,
+    selected: &[NodeId],
+    deep: bool,
+    enter: bool,
+) -> Option<NodeId> {
+    let tree = doc.tree();
+    let chain = contexts::chain_of(tree, hit);
+    if chain.is_empty() {
+        return None;
+    }
+    let r = doc.resolver();
+    if ["transform2d.x", "transform2d.y"]
+        .iter()
+        .any(|k| matches!(doc.handle(hit, k.parse().unwrap()), Handle::Entry(_)))
+    {
+        return Some(hit);
+    }
+    let open = |i: usize| {
+        selected.iter().any(|&id| {
+            let ancestry = contexts::chain_of(tree, id);
+            ancestry.len() > i + 1 && ancestry.starts_with(&chain[..=i])
+        })
+    };
+    let mut i = iron_document::interaction::target(&r, &chain, &open, false);
+    let normal = r.values(&chain, i);
+    if deep && !normal.is(Field::SELECTION, "modifier") && !normal.is(Field::SELECT, "closed") {
+        i = chain.len() - 1;
+    } else if enter
+        && selected.contains(&chain[i])
+        && i + 1 < chain.len()
+        && !normal.is(Field::SELECT, "closed")
+        && !normal.is(Field::ENTER, "open")
+    {
+        let inner = iron_document::interaction::enter(&r, &chain, i);
+        if r.values(&chain, inner).selectable() {
+            i = inner;
+        }
+    }
+    let fields = r.values(&chain, i);
+    (fields.selectable() || fields.source(Field::SELECT).is_none()).then_some(chain[i])
 }

@@ -337,6 +337,29 @@ harmonics drag measured 6.28 ms median and 9.32 ms p95 over 60 redraws.
 
 ### Picking and dragging in iron_engine
 
+Keep contextual behavior in document data. The host supplies primitives
+such as hit testing, moving a point and opening a projected subject. It must
+not branch on page names or component names to choose between them.
+The same properties work on `tx.createNode` and `c.node` in a builder.
+
+```js
+const wrapper = c.node(c.root, "group", { "affords.style": "select: through" });
+c.node(wrapper, "rect", {
+  width: 100, height: 80, fill: "#0066ff",
+  "affords.style": "drag: none; edit: none"
+});
+```
+
+The rectangle can be selected through the wrapper. Dragging it does not
+move it and double-clicking does not convert it to a path. Use
+`affords.scope: "children"` to apply an inline rule to children instead.
+A named context attaches through `context.name`. View policies such as
+`palette.tools` and `keys.tools` come from the view context. The schematic
+maps R to resistor placement and a free 2D page maps it to rectangle.
+The retained host can only execute tools it implements. A separate
+JavaScript builder for defining whole view contexts and full schematic
+tool support remain open.
+
 A component builder declares the drag on a container. A painted child can
 start the gesture. The nearest drag listener captures it until release,
 even if the child disappears. Explicit row handles can still edit a

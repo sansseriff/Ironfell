@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Selection and drawing](rendering/implementation/qualification.md#picking-and-creation-parity-in-iron_engine) | 2026-12-21 · iron_engine passed nested picking, JS overrides, rectangles, ellipses and pen editing in Chrome at 1× and 2×. Next check state-dependent rules and clipped mains. |
 | Timeline control routing | iron_engine restored non-selectable tracks. Scrub, retime, trim, undo, next and toggle passed. |
 | [Component drag routing](specs/component-authoring.md#picking-and-dragging-in-iron_engine) | 2026-12-21 · iron_engine routes painted hits to document drag listeners, skips inert overlays and checks path geometry. Oscillator and public SDK pad verified in Chrome. |
 | [Reactive plot components](specs/plot.md#reactive-plot-components) | 2026-12-21 · iron_engine kept paint, grid visibility, reference motion and label drags local at fixed bounds. Open layers send selected columns only. Four 5K Fourier drag endpoints matched Phase 2. |

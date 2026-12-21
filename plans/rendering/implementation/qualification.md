@@ -221,11 +221,13 @@ edits in iron_document and transient input and overlays in the active host.
    [Chrome checks](../../../.claude/skills/run-iron/retained-plot.mjs) passed
    at 1× and 2× for curves, negative space, fills, trims and dashes over a
    rectangle, four plot pan origins, undo and a JS-authored inert overlay.
-   Next test nested targets and [stationary hover](../../../.claude/skills/run-iron/picking.txt)
-   after movement, undo, same-version replacement and idle. Share candidate
-   resolution between hover, press and pen segment picking. Keep the segment
-   parameter for insertion. Recompute only for a changed pointer, camera or
-   relevant hit geometry. The current press search scans reverse paint order.
+   [Drawing and selection](../../../.claude/skills/run-iron/retained-tools.mjs)
+   passed at 1× and 2× in Chrome. Hover and press share a context target.
+   Tests cover nested selection, modifier selection, Escape, movement under
+   a stationary pointer, undo and JS-authored through, drag and edit rules.
+   Sparse patches use the union of old and new bounds to invalidate hover.
+   Full searches still scan reverse paint order. Next test same-version
+   replacement and state-dependent policies, including interaction bindings.
 2. **Rectangle and ellipse.** Follow [shape_tool.rs](../../../engine-bevy/src/bevy_app/shape_tool.rs).
    Route toolbar and keymap commands into one active tool. Resolve the
    destination and transform at press, including artboards and component
@@ -241,3 +243,12 @@ edits in iron_document and transient input and overlays in the active host.
    closing edge, removal, snapping and handle editing. Retain editable
    path, contour and point identity. Test resulting document data as well
    as pixels and selection.
+
+The same iron_engine Chrome runs verified shape previews, reverse drags,
+centered circles, cancellation, click sizing, ellipse conversion and undo,
+pen closure, insertion, removal, direct anchor and mirrored handle editing.
+Eight native controls tests passed, including artboard placement, grid
+bypass, exact cubic subdivision and closed seam removal. Component-main
+destination search still approximates painted descendants with bounds.
+Next cover clipped mains, conversion with binding cuts, unequal handles
+and tool changes across panels. The frozen host was only a reference.

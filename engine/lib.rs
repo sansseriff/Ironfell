@@ -7,6 +7,9 @@ mod display_list;
 #[path = "render3d/forward.rs"]
 mod forward;
 mod interaction;
+mod pen;
+mod shapes;
+mod tools;
 #[allow(dead_code, unexpected_cfgs)]
 #[path = "../core/render/mesh.rs"]
 mod mesh;

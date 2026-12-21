@@ -26,6 +26,7 @@ pub struct Panels {
 
 #[derive(Default)]
 struct Panel {
+    overlay: Option<tools::Overlay>,
     output: Option<TextureView>,
     rect: [u32; 4],
     stamp: Option<(NodeId, [u32; 2], Affine, f32, f64, Option<NodeId>)>,
@@ -44,6 +45,7 @@ struct Page {
     collections: Vec<projection::Collection>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
+    damage: Option<Rect>,
     occurrences: HashMap<NodeId, Vec<usize>>,
     // A group may appear through multiple instances. Store compact painting
     // ranges rather than duplicating an ancestor index per descendant.
@@ -289,6 +291,7 @@ impl Page {
             occurrences,
             groups,
             dirty: true,
+            damage: None,
         }
     }
 
@@ -314,6 +317,7 @@ impl Page {
         delta: &iron_document::Changes,
         work: &mut Work,
     ) -> Result<(), (NodeId, &'static str)> {
+        self.damage = None;
         self.dirty = delta.intersects(&self.reads);
         if !self.dirty {
             return Ok(());
@@ -388,6 +392,8 @@ impl Page {
         work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let (old, list) = &mut self.items[i];
+            let bounds = old.world.transform_rect_bbox(old.bounds).union(item.world.transform_rect_bbox(item.bounds));
+            self.damage = Some(self.damage.map_or(bounds, |r| r.union(bounds)));
             let cmds = item.take_commands();
             if list.cmds() != cmds {
                 work.recordings += 1;
@@ -424,14 +430,24 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point) -> bool {
     use display_list::Shape;
     use kurbo::{ParamCurveNearest, Shape as _};
     commands.iter().any(|cmd| match cmd {
-        DrawCmd::Fill { transform, shape: Shape::Path(path), fill_rule, .. } => {
+        DrawCmd::Fill {
+            transform,
+            shape: Shape::Path(path),
+            fill_rule,
+            ..
+        } => {
             let winding = path.winding(transform.inverse() * point);
             match fill_rule {
                 peniko::Fill::NonZero => winding != 0,
                 peniko::Fill::EvenOdd => winding % 2 != 0,
             }
         }
-        DrawCmd::Stroke { transform, shape, style, .. } => {
+        DrawCmd::Stroke {
+            transform,
+            shape,
+            style,
+            ..
+        } => {
             let p = transform.inverse() * point;
             let radius = style.width * 0.5;
             match shape {
@@ -446,7 +462,9 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point) -> bool {
                 {
                     kurbo::stroke(path.iter(), style, &Default::default(), 0.1).contains(p)
                 }
-                Shape::Path(path) => path.segments().any(|seg| seg.nearest(p, 0.1).distance_sq <= radius * radius),
+                Shape::Path(path) => path
+                    .segments()
+                    .any(|seg| seg.nearest(p, 0.1).distance_sq <= radius * radius),
                 _ => false,
             }
         }
@@ -455,6 +473,10 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point) -> bool {
 }
 
 impl Panels {
+    pub fn hit_changed(&self, page: NodeId, point: kurbo::Point) -> bool {
+        self.pages.get(&page).is_some_and(|p| p.dirty && p.damage.is_none_or(|r| r.contains(point)))
+    }
+
     pub fn hit(&self, doc: &Store, page: NodeId, point: kurbo::Point) -> Option<&projection::Item> {
         self.pages
             .get(&page)?
@@ -471,7 +493,10 @@ impl Panels {
                         _ => true,
                     })
                     && interaction::pickable(doc, item.id)
-                    && (doc.tree().ty_of(item.id).is_none_or(|ty| ty.name() != "path")
+                    && (doc
+                        .tree()
+                        .ty_of(item.id)
+                        .is_none_or(|ty| ty.name() != "path")
                         || path_hit(list.cmds(), item.world.inverse() * point))
             })
             .map(|(item, _)| item)
@@ -518,6 +543,7 @@ impl Panels {
         doc: &Store,
         views: &[super::View],
         selected: Option<NodeId>,
+        overlay: Option<&(&str, tools::Overlay)>,
         delta: &iron_document::Changes,
         refresh: bool,
         work: &mut Work,
@@ -612,6 +638,7 @@ impl Panels {
                     } else if let Some(p) = &mut old {
                         match p.update(doc, delta, gpu.work) {
                             Ok(()) => {
+                                if spliced { p.damage = None; }
                                 p.dirty |= spliced;
                                 return old.unwrap();
                             }
@@ -634,7 +661,9 @@ impl Panels {
             gpu.work.project_ms += now_ms() - start;
             let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
             let stamp = (view.page, size, view.transform, view.orbit, view.dpr, mark);
-            let dirty = page.map_or(reset, |p| p.dirty);
+            let preview = overlay.filter(|(id, _)| *id == view.id).map(|(_, o)| o);
+            let dirty = page.map_or(reset, |p| p.dirty) || panel.overlay.as_ref() != preview;
+            panel.overlay = preview.cloned();
             let translated = !dirty
                 && page.is_some()
                 && panel
@@ -902,8 +931,10 @@ impl Painter<'_> {
             for (item, list) in &page.items {
                 let m = view.transform * item.world;
                 let r = m.transform_rect_bbox(item.bounds);
-                if !item.hidden && selected == Some(item.id) {
-                    highlight = Some(r);
+                if !item.hidden
+                    && selected.is_some_and(|id| item.id == id || item.ancestors().contains(&id))
+                {
+                    highlight = Some(highlight.map_or(r, |b: Rect| b.union(r)));
                 }
                 let mut image = page.rasters.get(&item.id).map(|raster| {
                     let [w, h] = extent(&raster.view);
@@ -953,7 +984,30 @@ impl Painter<'_> {
                 }
             }
             cameras.truncate(embeds.len());
-            if let Some(r) = highlight {
+            if let Some(overlay) = &panel.overlay {
+                let blue = peniko::Color::from_rgb8(20, 120, 255);
+                let outline = Recorded::record(|b| {
+                    if !overlay.outline.elements().is_empty() {
+                        b.stroke(
+                            Affine::IDENTITY,
+                            kurbo::Stroke::new(1.5 * view.dpr),
+                            blue,
+                            overlay.outline.clone(),
+                        );
+                    }
+                    for &p in &overlay.anchors {
+                        b.fill(Affine::IDENTITY, blue, kurbo::Circle::new(p, 3. * view.dpr));
+                    }
+                });
+                replay(
+                    self.geometry,
+                    scene,
+                    &Arc::new(outline),
+                    None,
+                    Affine::IDENTITY,
+                    None,
+                );
+            } else if let Some(r) = highlight {
                 let outline = Recorded::record(|b| {
                     b.stroke(
                         Affine::IDENTITY,

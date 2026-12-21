@@ -34,7 +34,9 @@ for measured costs and remaining qualification checks.
 
 This is a working integration. The worker sleeps between explicit wakes.
 Each visible page consumes the settled changes once and shares recordings
-across panels. Camera-only updates reuse projection. Structure changes can
+across panels. Eligible pans update a per-view translation and replay
+ordered WebGPU bundles. Adjacent solid draws share upload blocks.
+[Display evidence and limits](../benchmarks/render/coax3d/retained-pan.md). Structure changes can
 still project and draw all visible panels. SDK spatial inspection constructs an index on demand. Picking
 uses local bounds. The forward path has fixed lights and a 1,024-draw limit
 per camera. Image planes, exact picking, full tool and shortcut coverage,

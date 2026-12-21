@@ -267,6 +267,7 @@ impl PointStream {
 }
 
 struct Run {
+    local: Option<Arc<Triangles>>,
     end: usize,
     mesh: Option<Arc<Mesh>>,
     paint: Paint,
@@ -363,6 +364,7 @@ fn composite_rect(draws: &[Draw], size: Extent3d) -> Rect {
 }
 
 enum Op {
+    Local(Arc<Triangles>, Affine),
     Draw(Draw),
     Begin(Effect),
     End,
@@ -370,6 +372,9 @@ enum Op {
 #[derive(Default)]
 pub(super) struct Scene {
     ops: Vec<Op>,
+    pan: Option<Pan>,
+    batches: Vec<Batch>,
+
     stack: Vec<Option<Draw>>,
     // One independent allocation per pass. Queue writes precede the
     // submission, so neither a sibling view nor a filter can alias it.
@@ -387,8 +392,140 @@ fn append_distinct<const N: usize>(dst: &mut Vec<f32>, row: [f32; N]) -> u64 {
     ((dst.len() - N) * 4) as u64
 }
 
+// A bundle references one scene's placements and immutable mesh buffers.
+// First 8 bytes stay zero for the viewport background, last 8 move the page.
+struct Pan {
+    camera: Buffer,
+    stencil: bool,
+    bundle: Option<Vec<(u32, RenderBundle)>>,
+    anchor: kurbo::Vec2,
+}
+// Keep local tessellation independent of view placement. Bound the amount
+// re-packed for a placement edit to one upload block per affected occurrence.
+// Changes to topology may repartition later blocks.
+struct Batch {
+    sources: Vec<(Arc<Triangles>, Affine)>,
+    mesh: Arc<Mesh>,
+}
+
 impl Scene {
+    pub fn pack(&mut self, d: &Device, translation: kurbo::Vec2) -> usize {
+        // A document edit following a pan must not relocate every block.
+        let camera = Affine::translate(translation);
+        let local = Affine::translate(-translation);
+        let mut old = std::mem::take(&mut self.batches).into_iter();
+        // Independent leaves repeat their enclosing clips. Adjacent identical
+        // stencil leave/enter pairs cancel, including nested rectangles.
+        let mut ordered = Vec::with_capacity(self.ops.len());
+        for op in self.ops.drain(..) {
+            if let (Some(Op::Draw(a)), Op::Draw(b)) = (ordered.last(), &op)
+                && a.mode == Mode::Leave
+                && b.mode == Mode::Enter
+                && a.m == b.m
+                && a.mesh.is_none()
+                && b.mesh.is_none()
+            {
+                ordered.pop();
+            } else {
+                ordered.push(op);
+            }
+        }
+        let mut ops = ordered.into_iter().peekable();
+        let mut uploads = 0;
+        while let Some(op) = ops.next() {
+            let Op::Local(t, m) = op else {
+                self.ops.push(op);
+                continue;
+            };
+            let bytes =
+                |t: &Triangles| t.vertices.len() * size_of::<Vertex>() + t.indices.len() * 4;
+            let mut size = bytes(&t);
+            let mut sources = vec![(t, local * m)];
+            while let Some(Op::Local(next, _)) = ops.peek() {
+                if size + bytes(next) > BATCH_BYTES {
+                    break;
+                }
+                size += bytes(next);
+                let Some(Op::Local(t, m)) = ops.next() else {
+                    unreachable!()
+                };
+                sources.push((t, local * m));
+            }
+            let mesh = if let Some(hit) = old.next().filter(|b| {
+                b.sources.len() == sources.len()
+                    && b.sources
+                        .iter()
+                        .zip(&sources)
+                        .all(|((a, m), (b, n))| Arc::ptr_eq(a, b) && m == n)
+            }) {
+                hit.mesh
+            } else {
+                let mut combined = Triangles::new();
+                for (t, m) in &sources {
+                    let base = combined.vertices.len() as u32;
+                    combined.vertices.extend(t.vertices.iter().map(|v| {
+                        let mut v = *v;
+                        let p = *m * Point::new(v[0] as f64, v[1] as f64);
+                        v[0] = p.x as f32;
+                        v[1] = p.y as f32;
+                        v
+                    }));
+                    combined.indices.extend(t.indices.iter().map(|i| base + i));
+                }
+                uploads += size;
+                upload(d, &combined).unwrap()
+            };
+            self.ops.push(Op::Draw(Draw {
+                mesh: Some(mesh.clone()),
+                m: camera,
+                paint: Paint::Solid,
+                mode: Mode::Over,
+            }));
+            self.batches.push(Batch { sources, mesh });
+        }
+        uploads
+    }
+    pub fn draw_count(&self) -> usize {
+        self.ops
+            .iter()
+            .filter(|op| matches!(op, Op::Draw(_)))
+            .count()
+    }
+
+    pub fn retain_pan(&mut self, d: &Device, anchor: kurbo::Vec2) {
+        // Isolated layer extents depend on the viewport. Stencil references
+        // are pass state, so split at depth boundaries during recording.
+        if self.ops.len() > 1 && self.ops.iter().all(|op| matches!(op, Op::Draw(_))) {
+            self.pan = Some(Pan {
+                anchor,
+                stencil: self
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op,Op::Draw(draw) if draw.mode!=Mode::Over)),
+                bundle: None,
+                camera: d.create_buffer(&BufferDescriptor {
+                    label: Some("Iron page translation"),
+                    size: 16,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+            });
+        }
+    }
+    pub fn translate(&self, q: &Queue, offset: kurbo::Vec2) -> bool {
+        let Some(pan) = &self.pan else {
+            return false;
+        };
+        let v = offset - pan.anchor;
+        q.write_buffer(
+            &pan.camera,
+            8,
+            bytemuck::cast_slice(&[v.x as f32, v.y as f32]),
+        );
+        true
+    }
     pub fn reset(&mut self) {
+        self.pan = None;
         self.ops.clear();
         self.stack.clear();
     }
@@ -562,7 +699,7 @@ impl Geometry {
                 return start + 1;
             }
         }
-        self.run(d, q, scene, list, start, base)
+        self.record_run(d, q, scene, list, start, base, owner.is_some())
     }
 
     pub fn run(
@@ -573,6 +710,19 @@ impl Geometry {
         list: &Arc<Recorded>,
         start: usize,
         base: Affine,
+    ) -> usize {
+        self.record_run(d, q, scene, list, start, base, false)
+    }
+
+    fn record_run(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        scene: &mut Scene,
+        list: &Arc<Recorded>,
+        start: usize,
+        base: Affine,
+        batch: bool,
     ) -> usize {
         if let DrawCmd::PushClip {
             transform,
@@ -671,13 +821,21 @@ impl Geometry {
                 }
             }
             assert!(end > start);
+            let pack = batch
+                && !is_clip
+                && matches!(paint, Paint::Solid)
+                && !t.indices.is_empty()
+                && t.vertices.len() * size_of::<Vertex>() + t.indices.len() * 4 <= BATCH_BYTES;
             Run {
-                mesh: upload(d, &t),
+                mesh: if pack { None } else { upload(d, &t) },
+                local: pack.then(|| Arc::new(t)),
                 end,
                 paint,
             }
         });
-        if is_clip {
+        if let Some(t) = &run.local {
+            scene.ops.push(Op::Local(t.clone(), base));
+        } else if is_clip {
             scene.clip(run.mesh.clone(), base);
         } else if run.mesh.is_some() {
             scene.ops.push(Op::Draw(Draw {
@@ -783,6 +941,7 @@ fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient, ramps: &mut Ramps) -> Paint
     Paint::Ramp(view, [kind, g.extend as u8 as f32, dr[0], dr[1]], p)
 }
 
+const BATCH_BYTES: usize = 64 * 1024;
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 // No 2D operation reads depth. Backends may internally widen Stencil8.
 const STENCIL: TextureFormat = TextureFormat::Stencil8;
@@ -811,7 +970,8 @@ fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32)
     .create_view(&Default::default())
 }
 pub(super) struct Renderer {
-    point_pipelines: [Option<(RenderPipeline, BindGroup)>; 2],
+    point_pipelines: [Option<(RenderPipeline, BindGroup)>; 4],
+    pan_pipeline: [Option<(RenderPipeline, BindGroup)>; PIPELINES],
     pipelines: [RenderPipeline; PIPELINES],
     unit: Arc<Mesh>,
     solid: [BindGroup; PIPELINES],
@@ -881,6 +1041,7 @@ impl Renderer {
         i: usize,
         mode: Mode,
         points: bool,
+        pan: bool,
     ) -> RenderPipeline {
         let face = StencilFaceState {
             compare: CompareFunction::Equal,
@@ -910,7 +1071,12 @@ impl Renderer {
             layout: None,
             vertex: VertexState {
                 module,
-                entry_point: Some(if points { "vs_points" } else { "vs" }),
+                entry_point: Some(match (points, pan) {
+                    (false, false) => "vs",
+                    (true, false) => "vs_points",
+                    (false, true) => "vs_pan",
+                    (true, true) => "vs_points_pan",
+                }),
                 compilation_options: Default::default(),
                 buffers: &[
                     Some(VertexBufferLayout {
@@ -928,6 +1094,11 @@ impl Renderer {
                         array_stride: 8,
                         step_mode: VertexStepMode::Instance,
                         attributes: &vertex_attr_array![7=>Float32x2],
+                    }),
+                    pan.then_some(VertexBufferLayout {
+                        array_stride: 0,
+                        step_mode: VertexStepMode::Instance,
+                        attributes: &vertex_attr_array![8=>Float32x2],
                     }),
                 ],
             },
@@ -980,7 +1151,7 @@ impl Renderer {
         ]
         .into_iter()
         .enumerate()
-        .map(|(i, mode)| Self::pipeline(d, &module, i, mode, false))
+        .map(|(i, mode)| Self::pipeline(d, &module, i, mode, false, false))
         .collect::<Vec<_>>();
         let pipelines: [RenderPipeline; PIPELINES] = pipelines.try_into().unwrap();
         let nearest = d.create_sampler(&Default::default());
@@ -997,7 +1168,8 @@ impl Renderer {
         )
         .unwrap();
         Self {
-            point_pipelines: [None, None],
+            point_pipelines: [None, None, None, None],
+            pan_pipeline: std::array::from_fn(|_| None),
             pipelines,
             unit,
             solid,
@@ -1023,6 +1195,19 @@ impl Renderer {
         textures: &TextureBindings,
     ) {
         let size = dst.texture().size();
+        if scene.pan.as_ref().is_some_and(|p| p.bundle.is_some()) {
+            self.pass(
+                d,
+                q,
+                encoder,
+                dst,
+                &[],
+                textures,
+                &mut scene.placements[0],
+                scene.pan.as_mut(),
+            );
+            return;
+        }
         let mut layers = vec![];
         let mut draws = vec![];
         let full = Affine::scale_non_uniform(size.width as f64, size.height as f64);
@@ -1045,12 +1230,14 @@ impl Renderer {
                 draws,
                 textures,
                 &mut scene.placements[pass_index],
+                scene.pan.as_mut(),
             );
             pass_index += 1;
         };
         let mut ops = scene.ops.iter().peekable();
         while let Some(op) = ops.next() {
             match op {
+                Op::Local(..) => unreachable!("pack page before rendering"),
                 Op::Draw(draw) => draws.push(draw.clone()),
                 Op::Begin(effect) => layers.push((*effect, draws.len())),
                 Op::End => {
@@ -1165,9 +1352,15 @@ impl Renderer {
         draws: &[Draw],
         textures: &TextureBindings,
         placements: &mut Placements,
+        pan: Option<&mut Pan>,
     ) {
         let size = dst.texture().size();
-        let common = common_pipeline(draws);
+        let moving = pan.is_some();
+        let common = if let Some(plan) = &pan {
+            (!plan.stencil).then_some(COLOR_ONLY)
+        } else {
+            common_pipeline(draws)
+        };
         let direct = common == Some(DIRECT);
         let index = |draw: &Draw| common.unwrap_or(draw.mode as usize);
         let attachments = if direct {
@@ -1204,6 +1397,7 @@ impl Renderer {
         self.offsets.clear();
         let mut groups = Vec::new();
         let mut bound = HashMap::new();
+        let point_slot = usize::from(moving) * 2 + usize::from(stencil.is_some());
         for draw in draws {
             let [a, b, c, e, x, y] = draw.m.as_coeffs().map(|v| v as f32);
             let mut attrs = [
@@ -1281,10 +1475,10 @@ impl Renderer {
             self.offsets.push((pos, style));
             let i = index(draw);
             if matches!(draw.paint, Paint::Points(..)) {
-                let slot = usize::from(stencil.is_some());
+                let slot = point_slot;
                 let (_, group) = self.point_pipelines[slot].get_or_insert_with(|| {
                     let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
-                    let pipeline = Self::pipeline(d, &module, i, Mode::Over, true);
+                    let pipeline = Self::pipeline(d, &module, i, Mode::Over, true, moving);
                     let empty = surface(d, Extent3d::default(), COLOR, 1);
                     let group = bind(d, &pipeline, &empty, &self.nearest, &empty);
                     (pipeline, group)
@@ -1292,12 +1486,30 @@ impl Renderer {
                 groups.push(group.clone());
                 continue;
             }
+            if moving && self.pan_pipeline[i].is_none() {
+                let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
+                let pipeline = Self::pipeline(d, &module, i, draw.mode, false, true);
+                let empty = surface(d, Extent3d::default(), COLOR, 1);
+                let group = bind(d, &pipeline, &empty, &self.nearest, &empty);
+                self.pan_pipeline[i] = Some((pipeline, group));
+            }
             groups.push(match view {
+                None if moving => self.pan_pipeline[i].as_ref().unwrap().1.clone(),
                 None => self.solid[i].clone(),
                 Some(v) => bound
                     .entry((i, v, sampler, backdrop))
                     .or_insert_with(|| {
-                        bind(d, &self.pipelines[i], v, sampler, backdrop.unwrap_or(v))
+                        bind(
+                            d,
+                            if moving {
+                                &self.pan_pipeline[i].as_ref().unwrap().0
+                            } else {
+                                &self.pipelines[i]
+                            },
+                            v,
+                            sampler,
+                            backdrop.unwrap_or(v),
+                        )
                     })
                     .clone(),
             });
@@ -1334,50 +1546,111 @@ impl Renderer {
             }),
             ..Default::default()
         });
-        let mut depth = 0;
-        let mut previous = None;
-        let mut last = (u64::MAX, u64::MAX);
-        for (i, draw) in draws.iter().enumerate() {
-            if stencil.is_some() {
-                pass.set_stencil_reference(depth);
-            }
-            if draw.mode == Mode::Enter {
-                depth += 1;
-            } else if draw.mode == Mode::Leave {
-                depth -= 1;
-            }
-            let mesh = draw.mesh.as_ref().unwrap_or(&self.unit);
-            if previous != Some((index(draw), &groups[i])) {
-                let pipeline = if matches!(draw.paint, Paint::Points(..)) {
-                    &self.point_pipelines[usize::from(stencil.is_some())]
-                        .as_ref()
-                        .unwrap()
-                        .0
-                } else {
-                    &self.pipelines[index(draw)]
-                };
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &groups[i], &[]);
-                previous = Some((index(draw), &groups[i]));
-            }
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            let offsets = self.offsets[i];
-            if last.1 != offsets.1 {
-                pass.set_vertex_buffer(1, instances.unwrap().slice(style_start + offsets.1..));
-            }
-            let count = if let Paint::Points(buffer, count, ..) = &draw.paint {
-                pass.set_vertex_buffer(2, buffer.slice(..));
-                last = (u64::MAX, offsets.1);
-                *count
-            } else {
-                if last.0 != offsets.0 {
-                    pass.set_vertex_buffer(2, instances.unwrap().slice(offsets.0..));
+        // Both encoders use the same paint order, offsets and point instances.
+        macro_rules! encode {
+            ($out:ident, $before:ident,$range:expr) => {{
+                let mut previous = None;
+                let mut last = (u64::MAX, u64::MAX);
+                for i in $range {
+                    let draw = &draws[i];
+                    $before!(i, draw);
+                    let mesh = draw.mesh.as_ref().unwrap_or(&self.unit);
+                    if previous != Some((index(draw), &groups[i])) {
+                        let pipeline = if matches!(draw.paint, Paint::Points(..)) {
+                            &self.point_pipelines[point_slot].as_ref().unwrap().0
+                        } else if moving {
+                            &self.pan_pipeline[index(draw)].as_ref().unwrap().0
+                        } else {
+                            &self.pipelines[index(draw)]
+                        };
+                        $out.set_pipeline(pipeline);
+                        $out.set_bind_group(0, &groups[i], &[]);
+                        previous = Some((index(draw), &groups[i]));
+                    }
+                    $out.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    let offsets = self.offsets[i];
+                    if last.1 != offsets.1 {
+                        $out.set_vertex_buffer(
+                            1,
+                            instances.unwrap().slice(style_start + offsets.1..),
+                        );
+                    }
+                    let count = if let Paint::Points(buffer, count, ..) = &draw.paint {
+                        $out.set_vertex_buffer(2, buffer.slice(..));
+                        last = (u64::MAX, offsets.1);
+                        *count
+                    } else {
+                        if last.0 != offsets.0 {
+                            $out.set_vertex_buffer(2, instances.unwrap().slice(offsets.0..));
+                        }
+                        last = offsets;
+                        1
+                    };
+                    $out.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
+                    $out.draw_indexed(0..mesh.count, 0, 0..count);
                 }
-                last = offsets;
-                1
-            };
-            pass.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.count, 0, 0..count);
+            }};
+        }
+        if let Some(pan) = pan {
+            let bundles = pan.bundle.get_or_insert_with(|| {
+                let mut groups_by_depth = Vec::new();
+                let mut depth = 0u32;
+                let mut first = 0;
+                for (i, draw) in draws.iter().enumerate() {
+                    let next = match draw.mode {
+                        Mode::Enter => depth + 1,
+                        Mode::Leave => depth - 1,
+                        _ if i + 1 == draws.len() => depth,
+                        _ => continue,
+                    };
+                    let mut bundle =
+                        d.create_render_bundle_encoder(&RenderBundleEncoderDescriptor {
+                            label: Some("Iron retained page"),
+                            color_formats: &[Some(COLOR)],
+                            depth_stencil: stencil.map(|_| RenderBundleDepthStencil {
+                                format: STENCIL,
+                                depth_read_only: true,
+                                stencil_read_only: false,
+                            }),
+                            sample_count: 4,
+                            multiview: None,
+                        });
+                    macro_rules! camera {
+                        ($i:ident,$draw:ident) => {
+                            if $i == first || $i == 1 {
+                                let offset = if $i == 0 { 0 } else { 8 };
+                                bundle.set_vertex_buffer(3, pan.camera.slice(offset..));
+                            }
+                        };
+                    }
+                    encode!(bundle, camera, first..=i);
+                    groups_by_depth.push((depth, bundle.finish(&Default::default())));
+                    depth = next;
+                    first = i + 1;
+                }
+                groups_by_depth
+            });
+            for (reference, bundle) in bundles.iter() {
+                if pan.stencil {
+                    pass.set_stencil_reference(*reference);
+                }
+                pass.execute_bundles(std::iter::once(bundle));
+            }
+        } else {
+            let mut depth = 0;
+            macro_rules! clip {
+                ($i:ident,$draw:ident) => {{
+                    if stencil.is_some() {
+                        pass.set_stencil_reference(depth);
+                    }
+                    if $draw.mode == Mode::Enter {
+                        depth += 1;
+                    } else if $draw.mode == Mode::Leave {
+                        depth -= 1;
+                    }
+                }};
+            }
+            encode!(pass, clip, 0..draws.len());
         }
     }
 }

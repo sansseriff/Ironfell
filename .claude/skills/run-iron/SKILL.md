@@ -23,7 +23,16 @@ zoom, orbit, resize, close and a new SDK document. DPR=2 repeats at 2×.
 COAX_FIXTURE adds document replacement, changing cutaway pixels and four
 mesh patches per warm draw with no projection or rebuild. Readiness waits
 for a first presentation because the retained worker can immediately sleep.
-The editor check also compares undo and inverse pan crops at 1× and 2×.
+The editor check also compares undo and inverse pan crops and checks
+nested rectangular and elliptical clip coverage at 1× and 2×. The linked
+stream check pans just one view and verifies unchanged GPU point bytes.
+
+[High-refresh pan check](../../../benchmarks/render/coax3d/retained-pan.md)
+from root with BASE, COAX_FIXTURE, DISPLAY_XY and MIN_HZ=120 set runs
+`bun .claude/skills/run-iron/retained-pan.mjs`. Allow ~55 s per build
+for all five scenes with TRACE=1. Expect a stable display signature,
+one replay and no placement walk per pan. Without DISPLAY_XY this uses a
+synthetic clock, which does not establish physical display cadence.
 
 From the root with BASE exported, run `bun .claude/skills/run-iron/retained-stream.mjs`
 (~6 s). Expect one 80,000-byte upload, an eight-byte edit, no idle ticks,

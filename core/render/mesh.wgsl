@@ -8,22 +8,32 @@ struct V {
  @location(2) @interpolate(flat) paint:vec4f,
  @location(3) @interpolate(flat) params:vec4f,
 }
-@vertex fn vs(@location(0) point:vec4f,@location(1) color:vec4f,
- @location(2) axes:vec4f,@location(3) scale:vec2f,@location(4) paint:vec4f,
- @location(5) p:vec4f,@location(6) tex:vec4f, @location(7) origin:vec2f)->V {
- let pos=axes.xy*point.x+axes.zw*point.y+origin;
- let uv=select(point.zw,(p.xy*point.z+p.zw*point.w+tex.xy)*tex.zw,paint.x==1.);
- return V(vec4f(pos*scale+vec2f(-1,1),0,1),color,uv,paint,p);
+struct Vertex {
+ @location(0) point:vec4f, @location(1) color:vec4f,
+ @location(2) axes:vec4f, @location(3) scale:vec2f, @location(4) paint:vec4f,
+ @location(5) p:vec4f, @location(6) tex:vec4f, @location(7) origin:vec2f,
 }
-// Slot 2 supplies local XY per instance. Translation and colour are constant
-// across the batch, so camera and paint changes never rewrite positions.
-@vertex fn vs_points(@location(0) point:vec4f, @location(2) axes:vec4f,
+fn place(v:Vertex, pan:vec2f)->V {
+ let pos=v.axes.xy*v.point.x+v.axes.zw*v.point.y+(v.origin+pan);
+ let uv=select(v.point.zw,(v.p.xy*v.point.z+v.p.zw*v.point.w+v.tex.xy)*v.tex.zw,v.paint.x==1.);
+ return V(vec4f(pos*v.scale+vec2f(-1,1),0,1),v.color,uv,v.paint,v.p);
+}
+@vertex fn vs(v:Vertex)->V {return place(v,vec2f(0));}
+@vertex fn vs_pan(v:Vertex,@location(8) pan:vec2f)->V {return place(v,pan);}
+
+// Slot 2 supplies local XY per instance. Slot 3 is one camera translation.
+struct Marker {
+ @location(0) point:vec4f, @location(2) axes:vec4f,
  @location(3) scale:vec2f, @location(5) rgba:vec4f, @location(6) origin:vec4f,
- @location(7) center:vec2f)->V {
- let local=point.xy+center;
- let pos=axes.xy*local.x+axes.zw*local.y+origin.xy;
- return V(vec4f(pos*scale+vec2f(-1,1),0,1),rgba,vec2f(0),vec4f(0),vec4f(0));
+ @location(7) center:vec2f,
 }
+fn marker(v:Marker, pan:vec2f)->V {
+ let local=v.point.xy+v.center;
+ let pos=v.axes.xy*local.x+v.axes.zw*local.y+(v.origin.xy+pan);
+ return V(vec4f(pos*v.scale+vec2f(-1,1),0,1),v.rgba,vec2f(0),vec4f(0),vec4f(0));
+}
+@vertex fn vs_points(v:Marker)->V {return marker(v,vec2f(0));}
+@vertex fn vs_points_pan(v:Marker,@location(8) pan:vec2f)->V {return marker(v,pan);}
 fn sample_at(uv:vec2f)->vec4f{return textureSampleLevel(img,smp,uv,0.);}
 // W3C soft-light operates on straight channels. The overlap and
 // non-overlapping portions are then combined in premultiplied space.

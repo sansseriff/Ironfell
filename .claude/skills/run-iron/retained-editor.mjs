@@ -125,6 +125,43 @@ try {
   `));
   assert.ok(result.ok, JSON.stringify(result));
   assert.match(await xml(), /RetainedCheck/);
+  // The same rectangular clip on adjacent siblings, then a nested ellipse.
+  // The red and blue rectangles extend beyond both clipping boundaries.
+  const clipped = await page.evaluate(id => window.__iron.edit(`<edit>
+    <group in="${id}" id="$outer" x="120" y="100"/>
+    <add id="$outer" group_clip.enabled="true" group_clip.shape="rect" group_clip.w="100" group_clip.h="80"/>
+    <rect in="$outer" x="-30" y="-20" w="160" h="60" color="#ff0000"/>
+    <rect in="$outer" x="-30" y="40" w="160" h="60" color="#ff0000"/>
+    <group in="$outer" id="$inner" x="10" y="0"/>
+    <add id="$inner" group_clip.enabled="true" group_clip.shape="ellipse" group_clip.w="80" group_clip.h="80"/>
+    <rect in="$inner" x="-20" y="-20" w="120" h="120" color="#0000ff"/>
+  </edit>`),result.returned);
+  assert.ok(clipped.ok, JSON.stringify(clipped));
+  await page.waitForTimeout(500);
+  const clipPixels = () => page.screenshot({clip:{x:390,y:90,width:260,height:190}});
+  const still = await clipPixels();
+  const area = await page.evaluate(async data=>{
+    const image = await createImageBitmap(await (await fetch("data:image/png;base64,"+data)).blob());
+    const c = new OffscreenCanvas(image.width,image.height).getContext("2d");
+    c.drawImage(image,0,0);
+    const p=c.getImageData(0,0,image.width,image.height).data;
+    let red=0, blue=0;
+    for(let i=0;i<p.length;i+=4){
+      if(p[i]>245 && p[i+1]<10 && p[i+2]<10) red++;
+      if(p[i]<10 && p[i+1]<10 && p[i+2]>245) blue++;
+    }
+    return [red,blue].map(n=>n/devicePixelRatio**2);
+  },still.toString("base64"));
+  assert.ok(Math.abs(area[0]+area[1]-8000)<250 && Math.abs(area[1]-Math.PI*1600)<200,JSON.stringify(area));
+  await page.mouse.move(520,220);
+  const prior = await counters();
+  await page.mouse.wheel(12, 4);
+  await page.waitForTimeout(180);
+  assert.ok(!still.equals(await clipPixels()));
+  await page.mouse.wheel(-12, -4);
+  await page.waitForTimeout(180);
+  assert.ok(still.equals(await clipPixels()));
+  assert.equal((await counters()).work.pan_replays-prior.work.pan_replays,2);
   assert.deepEqual(errors, []);
   console.log("PASS", wasm[0], "inspector, binding, history, pan, orbit, resize, close");
 } finally {

@@ -11,8 +11,9 @@ This document decides what remains, in what order, and what counts as success.
 Rendering checkpoint, 20 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
 Use engine/ for web work. The normal editor now sleeps and patches four
 objects per warm Coax draw. [Core residency and effective cycle rates](../../benchmarks/render/coax3d/retained-rates.md)
-explain why CPU time varied despite lower work. Next verify ordinary
-high-refresh deadlines and profile remaining stalls in iron_engine.
+explain why CPU time varied despite lower work. [High-refresh checks](../../benchmarks/render/coax3d/retained-pan.md)
+passed on the 144 Hz ARZOPA with iron_engine. Next verify clip-heavy
+scaling and high-DPR fill cost. The ordinary whole-CPU goal stays open.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 

@@ -82,6 +82,20 @@ try {
   const pixels = async () => masks(await shot());
   const initial=await pixels();
   assert.ok(initial.every(v=>v.dots>10000),JSON.stringify(initial));
+  // Both views share XY data, but translation belongs to just one camera.
+  await page.mouse.move(550, 300);
+  await page.mouse.wheel(12, 5);
+  await wait(200);
+  const shifted = await pixels();
+  assert.notEqual(shifted[0].hash, initial[0].hash);
+  assert.equal(shifted[1].hash, initial[1].hash);
+  await page.mouse.wheel(-12, -5);
+  await wait(200);
+  assert.deepEqual(await pixels(), initial);
+  const returned = await stats();
+  assert.equal(returned.work.pan_replays - baseline.work.pan_replays, 2);
+  assert.equal(returned.work.placements, baseline.work.placements);
+  assert.equal(returned.work.point_bytes, baseline.work.point_bytes);
   await set("offset",-25); await wait();
   const edit=await stats();
   assert.equal(edit.work.point_bytes-baseline.work.point_bytes,8);

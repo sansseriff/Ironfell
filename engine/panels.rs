@@ -238,8 +238,23 @@ impl Panels {
             gpu.work.project_ms += now_ms() - start;
             let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
             let stamp = (view.page, size, view.transform, view.orbit, view.dpr, mark);
-            let rebuild = reset || panel.stamp != Some(stamp) || page.is_some_and(|p| p.dirty);
-            let mut redraw = rebuild;
+            let dirty = reset || page.is_some_and(|p| p.dirty);
+            let translated = !dirty
+                && page.is_some()
+                && panel
+                    .stamp
+                    .is_some_and(|(id, extent, m, orbit, dpr, selection)| {
+                        (id, extent, orbit, dpr, selection)
+                            == (view.page, size, view.orbit, view.dpr, mark)
+                            && m != view.transform
+                            && m.as_coeffs()[..4] == view.transform.as_coeffs()[..4]
+                    })
+                && panel.scene.translate(gpu.q, view.transform.translation());
+            if translated {
+                gpu.work.pan_replays += 1;
+            }
+            let rebuild = dirty || (!translated && panel.stamp != Some(stamp));
+            let mut redraw = rebuild || translated;
             if page.is_none() {
                 redraw |= gpu.worlds.get(&view.page).is_none_or(|w| w.dirty);
                 if let Some(w) = gpu.worlds.get_mut(&view.page) {
@@ -370,7 +385,7 @@ impl Painter<'_> {
             ..
         } = panel;
         if page.is_none() {
-            scene.reset();
+            *scene = Default::default();
             embeds.clear();
             *output = None;
             cameras.truncate(1);
@@ -413,6 +428,7 @@ impl Painter<'_> {
                         }
                     }
                 };
+            let mut complete = true;
             let mut highlight = None;
             let bg = background(doc, view.page);
             let base =
@@ -425,6 +441,7 @@ impl Painter<'_> {
                 Affine::IDENTITY,
                 None,
             );
+            self.work.placements += page.unwrap().items.len() as u64;
             for (item, list) in &page.unwrap().items {
                 let m = view.transform * item.world;
                 let r = m.transform_rect_bbox(item.bounds);
@@ -436,6 +453,7 @@ impl Painter<'_> {
                     && let Some((page, cam, w, h)) = composition::embed_3d_extent(doc, item.id)
                 {
                     if r.intersect(viewport).is_zero_area() || !(w > 0. && h > 0.) {
+                        complete = false;
                         continue;
                     }
                     let [a, b, c, d, _, _] = m.as_coeffs();
@@ -468,6 +486,11 @@ impl Painter<'_> {
                     Affine::IDENTITY,
                     None,
                 );
+            }
+            self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
+            self.work.prepared_draws += scene.draw_count() as u64;
+            if complete {
+                scene.retain_pan(self.d, view.transform.translation());
             }
         }
         for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {

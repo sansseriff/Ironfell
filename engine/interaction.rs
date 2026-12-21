@@ -11,11 +11,20 @@ pub fn pickable(doc: &Store, hit: NodeId) -> bool {
     let tree = doc.tree();
     let chain = contexts::chain_of(tree, hit);
     let resolver = Resolver::new(tree, doc.contexts());
-    (0..chain.len()).rev().all(|i| {
+    // Selection and input are independent. A non-selectable track
+    // still owns drags on its ticks. Inert artwork always passes through.
+    let mut selectable = true;
+    let mut control = false;
+    for i in (0..chain.len()).rev() {
         let fields = resolver.values(&chain, i);
-        fields.source(Field::SELECT).is_none()
-            || !matches!(fields.get(Field::SELECT), "inert" | "none")
-    })
+        if fields.is(Field::SELECT, "inert") {
+            return false;
+        }
+        selectable &= fields.source(Field::SELECT).is_none() || !fields.is(Field::SELECT, "none");
+        control |= matches!(fields.get(Field::DRAG), "track" | "ring")
+            || matches!(fields.get(Field::ACTIVATE), "step" | "toggle" | "cycle");
+    }
+    selectable || control || doc.listens_for(hit, "drag").is_some()
 }
 
 pub enum Control {
@@ -450,6 +459,8 @@ mod tests {
         timeline_view::sync(&mut doc, &mut last).unwrap();
         let pieces = timeline_view::pieces(&doc, last.unwrap().0);
         let ruler = pieces["ruler"];
+        assert!(pickable(&doc, pieces["ruler bar"]));
+        assert!(pickable(&doc, pieces["playhead grip"]));
         let origin = num(&doc, ruler, "track.origin");
         let scale = num(&doc, ruler, "track.scale");
         let at = |t| Point::new((t - origin) / scale, 10.);

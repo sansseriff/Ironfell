@@ -343,7 +343,10 @@ even if the child disappears. Explicit row handles can still edit a
 legend or label inside that container. To paint a decoration above another
 control without intercepting its input, set its `affords.style` to
 `select: inert`. The web picker skips such a subtree and continues looking
-underneath. The same exclusion applies to explicit `select: none`.
+underneath. A non-selectable control (`select: none`) can still receive input. The
+timeline ruler uses this distinction to scrub from a child tick or grip.
+The iron_engine browser check reproduced a stationary clock before the fix
+and reached 2.6 seconds afterwards, with retime, trim and undo passing.
 Path bounds are an initial filter. Fills use their winding rule and round solid strokes
 use distance to the recorded centerline. Other vector strokes use the
 rendering stroker to account for dash gaps, joins and caps.

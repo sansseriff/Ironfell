@@ -8,9 +8,10 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
-Rendering checkpoint, 20 December 2026. [A and B passed at web integration scope](../rendering/implementation/production-roadmap.md).
-Use `engine/` for web work. Review the original research before C. The
-isolated Coax measurements do not establish whole-editor performance.
+Rendering checkpoint, 20 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
+Use engine/ for web work. The normal editor now sleeps and patches four
+objects per warm Coax draw. Total CPU remains near baseline despite reduced
+instructions. Next isolate GPU process CPU and presentation under matched load.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 

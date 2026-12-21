@@ -1,6 +1,7 @@
 //! Immutable display-list runs become device-local triangle buffers. Placement,
 //! clipping and sampled images are per occurrence, including atlas bakes.
 use super::display_list::{Brush, DrawCmd, Recorded, Shape};
+use iron_document::{NodeId, retained::Series};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers,
@@ -21,7 +22,16 @@ type Triangles = VertexBuffers<Vertex, u32>;
 
 fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
     let [r, g, b, a] = c.components;
-    [p.x as f32, p.y as f32, uv.x as f32, uv.y as f32, r * a, g * a, b * a, a]
+    [
+        p.x as f32,
+        p.y as f32,
+        uv.x as f32,
+        uv.y as f32,
+        r * a,
+        g * a,
+        b * a,
+        a,
+    ]
 }
 
 fn fill(
@@ -165,6 +175,97 @@ fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
     }))
 }
 
+/// Cumulative queue traffic. A second view of the same revision only adds a draw.
+#[derive(Default, Clone, Copy)]
+pub(super) struct PointStats {
+    pub uploaded_bytes: u64,
+    pub writes: u64,
+    pub allocations: u64,
+    pub revisions: u64,
+    pub draws: u64,
+    pub instances: u64,
+}
+
+#[derive(Default)]
+struct PointStream {
+    owner: Weak<Recorded>,
+    source: Option<Arc<Series>>,
+    used: bool,
+    positions: Vec<[f32; 2]>,
+    buffer: Option<Buffer>,
+    marker: Option<(kurbo::Stroke, f64, Arc<Mesh>)>,
+}
+
+// Changes are relative to this allocation's last contents, even after skipped
+// publications. A shorter live prefix needs no write for the discarded tail.
+// Bound queue overhead on fragmented edits by switching to a contiguous write.
+fn point_ranges(old: &[[f32; 2]], next: &[[f32; 2]]) -> Vec<std::ops::Range<usize>> {
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for (i, row) in next.iter().enumerate() {
+        if old.get(i) == Some(row) {
+            continue;
+        }
+        if let Some(last) = ranges.last_mut()
+            && last.end == i
+        {
+            last.end += 1;
+        } else if ranges.len() == 256 {
+            return vec![ranges[0].start..next.len()];
+        } else {
+            ranges.push(i..i + 1);
+        }
+    }
+    ranges
+}
+
+impl PointStream {
+    fn publish(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        s: &Arc<Series>,
+        stats: &mut PointStats,
+        scratch: &mut Vec<[f32; 2]>,
+    ) -> bool {
+        if self.source.as_ref() == Some(s) {
+            self.used = true;
+            return true;
+        }
+        scratch.clear();
+        scratch.extend(
+            s.x.iter()
+                .zip(s.y.iter())
+                .map(|(&x, &y)| [x as f32, y as f32]),
+        );
+        if scratch.iter().flatten().any(|v| !v.is_finite()) {
+            return false;
+        }
+        let bytes = scratch.len() as u64 * 8;
+        if self.buffer.as_ref().is_none_or(|b| b.size() < bytes) {
+            self.buffer = Some(d.create_buffer(&BufferDescriptor {
+                label: Some("Iron point positions"),
+                size: bytes.next_power_of_two(),
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.positions.clear();
+            stats.allocations += 1;
+        }
+        let buffer = self.buffer.as_ref().unwrap();
+        for range in point_ranges(&self.positions, scratch) {
+            let data = bytemuck::cast_slice(&scratch[range.clone()]);
+            q.write_buffer(buffer, range.start as u64 * 8, data);
+            stats.writes += 1;
+            stats.uploaded_bytes += data.len() as u64;
+        }
+        std::mem::swap(&mut self.positions, scratch);
+        self.source = Some(s.clone());
+        self.used = true;
+        stats.revisions += 1;
+        true
+    }
+}
+
 struct Run {
     end: usize,
     mesh: Option<Arc<Mesh>>,
@@ -177,6 +278,9 @@ struct Entry {
 }
 #[derive(Default)]
 pub(super) struct Geometry {
+    points: HashMap<NodeId, Vec<PointStream>>,
+    point_scratch: Vec<[f32; 2]>,
+    pub point_stats: PointStats,
     lists: HashMap<usize, Entry>,
     tess: FillTessellator,
     ramps: Ramps,
@@ -186,6 +290,7 @@ pub(super) struct Geometry {
 enum Paint {
     #[default]
     Solid,
+    Points(Buffer, u32, Color, Rect),
     Composite(TextureView, TextureView, Composite),
     Image(TextureId, Affine, bool),
     Ramp(Arc<TextureView>, [f32; 4], [f32; 4]),
@@ -242,7 +347,14 @@ fn composite_rect(draws: &[Draw], size: Extent3d) -> Rect {
         .iter()
         .filter(|d| !matches!(d.mode, Mode::Enter | Mode::Leave))
         .map(|d| {
-            d.m.transform_rect_bbox(d.mesh.as_ref().map_or(Rect::new(0., 0., 1., 1.), |m| m.bounds))
+            let bounds = match &d.paint {
+                Paint::Points(_, _, _, bounds) => *bounds,
+                _ => d
+                    .mesh
+                    .as_ref()
+                    .map_or(Rect::new(0., 0., 1., 1.), |m| m.bounds),
+            };
+            d.m.transform_rect_bbox(bounds)
         })
         .reduce(|a, b| a.union(b))
         .unwrap_or_default()
@@ -322,8 +434,17 @@ impl Scene {
         );
         self.clip(upload(d, &t), Affine::IDENTITY);
     }
-    pub fn image(&mut self, id: TextureId, m: Affine, r: Rect, source: Affine, nearest: bool, erase: bool) {
-        let quad = Affine::translate(r.origin().to_vec2()) * Affine::scale_non_uniform(r.width(), r.height());
+    pub fn image(
+        &mut self,
+        id: TextureId,
+        m: Affine,
+        r: Rect,
+        source: Affine,
+        nearest: bool,
+        erase: bool,
+    ) {
+        let quad = Affine::translate(r.origin().to_vec2())
+            * Affine::scale_non_uniform(r.width(), r.height());
         self.ops.push(Op::Draw(Draw {
             mesh: None,
             m: m * quad,
@@ -351,9 +472,99 @@ impl Geometry {
     }
 
     pub fn collect(&mut self) {
+        // Called once after encoding all views, before their common submission.
+        self.points.retain(|_, streams| {
+            streams.retain_mut(|s| {
+                s.used = false;
+                s.owner.strong_count() > 0
+            });
+            !streams.is_empty()
+        });
         self.lists.retain(|_, e| e.owner.strong_count() > 0);
         self.ramps.retain(|_, v| v.strong_count() > 0);
     }
+    pub fn run_item(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        scene: &mut Scene,
+        list: &Arc<Recorded>,
+        start: usize,
+        base: Affine,
+        owner: Option<NodeId>,
+    ) -> usize {
+        if let Some(id) = owner
+            && let DrawCmd::Stroke {
+                shape: Shape::Series(s),
+                transform,
+                style,
+                brush: Brush::Solid(color),
+            } = &list.cmds()[start]
+            && s.dots
+            && !s.x.is_empty()
+            && s.x.len() == s.y.len()
+            && s.x.len() <= 100_000
+            && style.dash_pattern.is_empty()
+        {
+            // Never overwrite a buffer already referenced by a sibling view.
+            // The same revision can be drawn repeatedly under different clips.
+            let streams = self.points.entry(id).or_default();
+            let slot = streams
+                .iter()
+                .position(|v| v.source.as_ref() == Some(s))
+                .or_else(|| streams.iter().position(|v| !v.used))
+                .unwrap_or_else(|| {
+                    streams.push(PointStream::default());
+                    streams.len() - 1
+                });
+            let stream = &mut streams[slot];
+            if stream.publish(d, q, s, &mut self.point_stats, &mut self.point_scratch) {
+                stream.owner = Arc::downgrade(list);
+                let m = base * *transform;
+                let scale = stretch(m).max(1.).log2().ceil().exp2();
+                if stream
+                    .marker
+                    .as_ref()
+                    .is_none_or(|(old, quality, _)| old != style || *quality < scale)
+                {
+                    // Series::segment uses the same short stroke for an isolated sample.
+                    let mut t = Triangles::new();
+                    let line = kurbo::Line::new((0., 0.), (0.01, 0.));
+                    fill(
+                        &mut t,
+                        &mut self.tess,
+                        &Shape::Line(line),
+                        Some(style),
+                        Fill::NonZero,
+                        Affine::IDENTITY,
+                        Color::WHITE,
+                        scale,
+                    );
+                    stream.marker = upload(d, &t).map(|mesh| (style.clone(), scale, mesh));
+                }
+                if let Some((_, _, mesh)) = &stream.marker {
+                    let count = stream.positions.len();
+                    let buffer = stream.buffer.as_ref().unwrap().clone();
+                    scene.ops.push(Op::Draw(Draw {
+                        mesh: Some(mesh.clone()),
+                        paint: Paint::Points(
+                            buffer,
+                            count as u32,
+                            *color,
+                            s.bounds.inflate(style.width, style.width),
+                        ),
+                        m,
+                        mode: Mode::Over,
+                    }));
+                    self.point_stats.draws += 1;
+                    self.point_stats.instances += count as u64;
+                }
+                return start + 1;
+            }
+        }
+        self.run(d, q, scene, list, start, base)
+    }
+
     pub fn run(
         &mut self,
         d: &Device,
@@ -600,6 +811,7 @@ fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32)
     .create_view(&Default::default())
 }
 pub(super) struct Renderer {
+    point_pipelines: [Option<(RenderPipeline, BindGroup)>; 2],
     pipelines: [RenderPipeline; PIPELINES],
     unit: Arc<Mesh>,
     solid: [BindGroup; PIPELINES],
@@ -610,7 +822,13 @@ pub(super) struct Renderer {
     styles: Vec<f32>,
     offsets: Vec<(u64, u64)>,
 }
-fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler, backdrop: &TextureView) -> BindGroup {
+fn bind(
+    d: &Device,
+    pipeline: &RenderPipeline,
+    v: &TextureView,
+    s: &Sampler,
+    backdrop: &TextureView,
+) -> BindGroup {
     d.create_bind_group(&BindGroupDescriptor {
         label: Some("Iron paint"),
         layout: &pipeline.get_bind_group_layout(0),
@@ -635,7 +853,11 @@ fn bind(d: &Device, pipeline: &RenderPipeline, v: &TextureView, s: &Sampler, bac
 // Integer-aligned textured quads need neither a multisample resolve nor stencil.
 fn resolved(draw: &Draw) -> bool {
     let [a, b, c, d, x, y] = draw.m.as_coeffs();
-    draw.mode == Mode::Over && draw.mesh.is_none() && b == 0. && c == 0. && [a, d, x, y].iter().all(|v| v.fract() == 0.)
+    draw.mode == Mode::Over
+        && draw.mesh.is_none()
+        && b == 0.
+        && c == 0.
+        && [a, d, x, y].iter().all(|v| v.fract() == 0.)
 }
 // Plain source-over draws need no stencil. Other passes use the full
 // pipeline set so clips and destination operations keep painter order.
@@ -653,84 +875,100 @@ fn common_pipeline(draws: &[Draw]) -> Option<usize> {
 }
 
 impl Renderer {
+    fn pipeline(
+        d: &Device,
+        module: &ShaderModule,
+        i: usize,
+        mode: Mode,
+        points: bool,
+    ) -> RenderPipeline {
+        let face = StencilFaceState {
+            compare: CompareFunction::Equal,
+            pass_op: match mode {
+                Mode::Enter => StencilOperation::IncrementClamp,
+                Mode::Leave => StencilOperation::DecrementClamp,
+                _ => StencilOperation::Keep,
+            },
+            ..Default::default()
+        };
+        let blend = if matches!(mode, Mode::Erase | Mode::Mask) {
+            let c = BlendComponent {
+                src_factor: BlendFactor::Zero,
+                dst_factor: if mode == Mode::Erase {
+                    BlendFactor::OneMinusSrcAlpha
+                } else {
+                    BlendFactor::SrcAlpha
+                },
+                operation: BlendOperation::Add,
+            };
+            BlendState { color: c, alpha: c }
+        } else {
+            BlendState::PREMULTIPLIED_ALPHA_BLENDING
+        };
+        d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Iron retained 2D"),
+            layout: None,
+            vertex: VertexState {
+                module,
+                entry_point: Some(if points { "vs_points" } else { "vs" }),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(VertexBufferLayout {
+                        array_stride: 32,
+                        step_mode: VertexStepMode::Vertex,
+                        attributes: &vertex_attr_array![0=>Float32x4,1=>Float32x4],
+                    }),
+                    Some(VertexBufferLayout {
+                        // A single style row for every instance in a point batch.
+                        array_stride: if points { 0 } else { 72 },
+                        step_mode: VertexStepMode::Instance,
+                        attributes: &vertex_attr_array![2=>Float32x4,3=>Float32x2,4=>Float32x4,5=>Float32x4,6=>Float32x4],
+                    }),
+                    Some(VertexBufferLayout {
+                        array_stride: 8,
+                        step_mode: VertexStepMode::Instance,
+                        attributes: &vertex_attr_array![7=>Float32x2],
+                    }),
+                ],
+            },
+            fragment: Some(FragmentState {
+                module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(ColorTargetState {
+                    format: COLOR,
+                    blend: Some(blend),
+                    write_mask: if matches!(mode, Mode::Enter | Mode::Leave) {
+                        ColorWrites::empty()
+                    } else {
+                        ColorWrites::ALL
+                    },
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: (i < DIRECT).then_some(DepthStencilState {
+                format: STENCIL,
+                depth_write_enabled: None,
+                depth_compare: None,
+                stencil: StencilState {
+                    front: face,
+                    back: face,
+                    read_mask: 255,
+                    write_mask: 255,
+                },
+                bias: Default::default(),
+            }),
+            multisample: MultisampleState {
+                count: if i == DIRECT { 1 } else { 4 },
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
     pub fn new(d: &Device) -> Self {
         let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
-        let make = |(i, mode): (usize, Mode)| {
-            let face = StencilFaceState {
-                compare: CompareFunction::Equal,
-                pass_op: match mode {
-                    Mode::Enter => StencilOperation::IncrementClamp,
-                    Mode::Leave => StencilOperation::DecrementClamp,
-                    _ => StencilOperation::Keep,
-                },
-                ..Default::default()
-            };
-            let blend = if matches!(mode, Mode::Erase | Mode::Mask) {
-                let c = BlendComponent {
-                    src_factor: BlendFactor::Zero,
-                    dst_factor: if mode == Mode::Erase {
-                        BlendFactor::OneMinusSrcAlpha
-                    } else {
-                        BlendFactor::SrcAlpha
-                    },
-                    operation: BlendOperation::Add,
-                };
-                BlendState { color: c, alpha: c }
-            } else {
-                BlendState::PREMULTIPLIED_ALPHA_BLENDING
-            };
-            d.create_render_pipeline(&RenderPipelineDescriptor {
-                label: Some("Iron retained 2D"),
-                layout: None,
-                vertex: VertexState {
-                    module: &module,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[
-                        Some(VertexBufferLayout {
-                            array_stride: 32,
-                            step_mode: VertexStepMode::Vertex,
-                            attributes: &vertex_attr_array![0=>Float32x4,1=>Float32x4],
-                        }),
-                        Some(VertexBufferLayout {
-                            array_stride: 72,
-                            step_mode: VertexStepMode::Instance,
-                            attributes: &vertex_attr_array![2=>Float32x4,3=>Float32x2,4=>Float32x4,5=>Float32x4,6=>Float32x4],
-                        }),
-                        Some(VertexBufferLayout {
-                            array_stride:8,
-                            step_mode:VertexStepMode::Instance,
-                            attributes:&vertex_attr_array![7=>Float32x2],
-                        }),
-                    ],
-                },
-                fragment: Some(FragmentState {
-                    module: &module,
-                    entry_point: Some("fs"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(ColorTargetState {
-                        format: COLOR,
-                        blend: Some(blend),
-                        write_mask: if matches!(mode, Mode::Enter | Mode::Leave) {
-                            ColorWrites::empty()
-                        } else {
-                            ColorWrites::ALL
-                        },
-                    })],
-                }),
-                primitive: Default::default(),
-                depth_stencil: (i < DIRECT).then_some(DepthStencilState {
-                    format: STENCIL,
-                    depth_write_enabled: None,
-                    depth_compare: None,
-                    stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
-                    bias: Default::default(),
-                }),
-                multisample: MultisampleState { count: if i == DIRECT { 1 } else { 4 }, ..Default::default() },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
         let pipelines = [
             Mode::Over,
             Mode::Enter,
@@ -742,7 +980,7 @@ impl Renderer {
         ]
         .into_iter()
         .enumerate()
-        .map(make)
+        .map(|(i, mode)| Self::pipeline(d, &module, i, mode, false))
         .collect::<Vec<_>>();
         let pipelines: [RenderPipeline; PIPELINES] = pipelines.try_into().unwrap();
         let nearest = d.create_sampler(&Default::default());
@@ -759,6 +997,7 @@ impl Renderer {
         )
         .unwrap();
         Self {
+            point_pipelines: [None, None],
             pipelines,
             unit,
             solid,
@@ -998,6 +1237,11 @@ impl Renderer {
                     };
                     Some(src)
                 }
+                Paint::Points(_, _, color, _) => {
+                    attrs[10..14].copy_from_slice(&color.premultiply().components);
+                    attrs[14..16].copy_from_slice(&[x, y]);
+                    None
+                }
                 Paint::Solid => None,
                 Paint::Image(id, uv, nearest) => {
                     let v = &textures[id];
@@ -1036,6 +1280,18 @@ impl Renderer {
             let style = append_distinct(&mut self.styles, attrs);
             self.offsets.push((pos, style));
             let i = index(draw);
+            if matches!(draw.paint, Paint::Points(..)) {
+                let slot = usize::from(stencil.is_some());
+                let (_, group) = self.point_pipelines[slot].get_or_insert_with(|| {
+                    let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
+                    let pipeline = Self::pipeline(d, &module, i, Mode::Over, true);
+                    let empty = surface(d, Extent3d::default(), COLOR, 1);
+                    let group = bind(d, &pipeline, &empty, &self.nearest, &empty);
+                    (pipeline, group)
+                });
+                groups.push(group.clone());
+                continue;
+            }
             groups.push(match view {
                 None => self.solid[i].clone(),
                 Some(v) => bound
@@ -1092,7 +1348,15 @@ impl Renderer {
             }
             let mesh = draw.mesh.as_ref().unwrap_or(&self.unit);
             if previous != Some((index(draw), &groups[i])) {
-                pass.set_pipeline(&self.pipelines[index(draw)]);
+                let pipeline = if matches!(draw.paint, Paint::Points(..)) {
+                    &self.point_pipelines[usize::from(stencil.is_some())]
+                        .as_ref()
+                        .unwrap()
+                        .0
+                } else {
+                    &self.pipelines[index(draw)]
+                };
+                pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &groups[i], &[]);
                 previous = Some((index(draw), &groups[i]));
             }
@@ -1101,12 +1365,19 @@ impl Renderer {
             if last.1 != offsets.1 {
                 pass.set_vertex_buffer(1, instances.unwrap().slice(style_start + offsets.1..));
             }
-            if last.0 != offsets.0 {
-                pass.set_vertex_buffer(2, instances.unwrap().slice(offsets.0..));
-            }
-            last = offsets;
+            let count = if let Paint::Points(buffer, count, ..) = &draw.paint {
+                pass.set_vertex_buffer(2, buffer.slice(..));
+                last = (u64::MAX, offsets.1);
+                *count
+            } else {
+                if last.0 != offsets.0 {
+                    pass.set_vertex_buffer(2, instances.unwrap().slice(offsets.0..));
+                }
+                last = offsets;
+                1
+            };
             pass.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.count, 0, 0..1);
+            pass.draw_indexed(0..mesh.count, 0, 0..count);
         }
     }
 }
@@ -1122,6 +1393,26 @@ mod tests {
                 ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
             })
             .sum()
+    }
+
+    #[test]
+    fn point_uploads_follow_the_last_live_prefix() {
+        let old = vec![[0., 0.]; 100_000];
+        assert!(point_ranges(&old, &old[..20]).is_empty());
+        assert_eq!(point_ranges(&old[..20], &old), vec![20..100_000]);
+        let mut next = old.clone();
+        for i in (0..next.len()).step_by(625) {
+            next[i][1] = 1.;
+        }
+        let changes = point_ranges(&old, &next);
+        assert_eq!(changes.len(), 160);
+        assert_eq!(changes.iter().map(|r| r.len()).sum::<usize>(), 160);
+        next.fill([2., 3.]);
+        assert_eq!(point_ranges(&old, &next), vec![0..100_000]);
+        for i in (0..next.len()).step_by(2) {
+            next[i] = old[i];
+        }
+        assert_eq!(point_ranges(&old, &next), vec![1..100_000]);
     }
 
     #[test]
@@ -1224,7 +1515,9 @@ mod tests {
                 false,
                 erase,
             );
-            let Some(Op::Draw(d)) = s.ops.last() else { panic!() };
+            let Some(Op::Draw(d)) = s.ops.last() else {
+                panic!()
+            };
             assert_eq!(resolved(d), ok);
             let expected = if erase {
                 None

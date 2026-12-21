@@ -481,6 +481,9 @@ pub struct ObserverId(pub u64);
 /// What `advance` asks of the host (reactive-engine.md §10.2).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wake {
+    /// Time itself is an input. Hosts with completion callbacks can sleep
+    /// through an in-flight query, but must still revisit a debounced ask.
+    pub continuous: bool,
     /// Call `advance` again by this host time: `now` while anything moves
     /// continuously; `None` when nothing is due.
     pub next: Option<f64>,
@@ -3713,6 +3716,11 @@ impl StoreCore {
         self.queries.fail(node, why);
     }
 
+    /// Does a callback-driven host need another tick before a reply arrives?
+    pub fn query_tick_due(&self) -> bool {
+        self.queries.tick_due()
+    }
+
     /// The queries with a request unanswered or still to send.
     pub fn pending_queries(&self) -> Vec<NodeId> {
         self.queries.pending().collect()
@@ -4991,11 +4999,12 @@ impl StoreCore {
         // composition (a trace at the root driving a shape in one; the
         // playhead with nothing animated). Unneeded cells stay at rest until
         // observed or pulled, tracked via epoch version stamps (`EN-8a`).
-        let active = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !waiting.is_empty() || !entering.is_empty() || playing;
+        let continuous = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty() || playing;
+        let active = continuous || !waiting.is_empty();
         let changed = active || read || !was_live.is_empty() || waiting != was_waiting;
         let next = active.then_some(now);
         self.advanced = (live.clone(), waiting);
-        Advanced { wake: Wake { next, live }, queries, changed }
+        Advanced { wake: Wake { next, live, continuous }, queries, changed }
     }
 
     /// The playhead players (timeline.md §4.1, `EN-20`): while a page's

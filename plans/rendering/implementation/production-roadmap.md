@@ -49,20 +49,120 @@ can rebuild projections for all visible panels. SDK inspection currently
 builds a spatial index per request. The whole-app goal of at least 50% less
 CPU per frame on animated Coax remains unverified.
 
-## C · Stop here until the research review
+## C · Reactive retained editor, WebGPU
 
-Before implementing C, reread the research discussion in the original thread,
-the [source studies](../research/README.md) and [architecture](../architecture/rendering-architecture.md).
-Recover the decisions and rejected approaches for Aardvark reader progress
-and resource lifetime, Rive draw ordering and coverage, and ThorVG geometry,
-invalidation and compositing. Map each proposed optimization to a specific
-current call site, a correctness test and a counter. Review with the user.
+The original architectural decisions still fit the editor. The exception is
+the earlier proposal to develop both hosts. Bevy is frozen. The measurements
+below exercise the normal Svelte worker and iron_engine, with one live Store.
+No second reactive graph, benchmark worker or captured page is involved.
 
-The first unmet check is a matched cost breakdown in the **regular retained
-editor**. Separate camera, model, layout, 2D preparation, 3D preparation and
-presentation work. Count retired instructions and active CPU. Prove idle,
-pan, a one-object edit and sleep/wake against fresh pixels before carrying
-the earlier simulation and sparse-update experiments into this engine.
+### What the source review changed
+
+* **Aardvark.** FSharp.Data.Adaptive Traceable/History.fs (Read, GetChanges)
+  keeps reader progress separate from the producer. PreparedRenderObject.fs
+  ties resource ownership to prepared users. Iron already settles dependencies
+  and produces Changes. Editor::tick takes one batch. Each Page checks its
+  recorded node set without draining anyone else's changes. World maps
+  generated identities to draw slots and excludes repeat prototypes. Panels
+  independently retain camera, selection, target and prepared commands.
+  A hidden view loses its observer and local targets. Reopening reads current
+  state once. A remaining consumer keeps shared geometry alive. The last
+  close releases those caches immediately. No grace timer or history queue.
+  This covers synchronous readers and snapshot catch-up. Independent delayed
+  readers needing intermediate events would require a different contract.
+* **Rive.** The mutation IDs and cached triangulation in rive_render_path.cpp
+  inform the distinction between local commands, placement and GPU contents.
+  Page::update patches all occurrences of eligible leaves. Equal commands
+  keep their recordings. New pixels in a camera target leave the texture
+  binding and surrounding drawing order intact. A replacement target gets
+  a new binding. Preserve painter order across transparent draws. The
+  [coverage study](../research/antialiasing.md) still applies. Retention
+  alone says nothing about winding, subpixel edges or overlapping opacity.
+* **ThorVG.** tvgPaint.cpp propagates inherited flags and restricts fast
+  paths for masks and clips. Iron records visited ancestors even when they
+  suppress drawing. Only unclipped leaves with stable membership reuse
+  inherited transform and alpha. Ancestor, visibility and clip changes
+  can reproject the page. Structure and relation changes currently invalidate
+  all live pages. A 3D material crossing the opaque boundary rebuilds the
+  ordered list. No speculative reordering or flattening of isolated groups.
+* **Packed simulation.** One code-model state owns a typed array. The existing
+  query sequence and typed packet deliver a snapshot. Geometry::run_item
+  instances one marker over a persistent XY vertex buffer. Compare against
+  the last actual upload, coalesce neighboring changes and bound fragmented
+  writes. A new revision still takes a linear CPU scan and copies. A producer
+  range protocol would need revision-gap recovery before trusting its hints.
+  Per-particle document identity, physics, shared-memory plugins and replay
+  are outside this proof.
+
+### Verification in the real editor
+
+| Exercise | Evidence and counter |
+|---|---|
+| Static document | No extra ticks over the stream test's quiet interval. The worker requests time for animation or unsent queries. Input, replies, resize and fonts can wake it. Chrome itself still uses CPU. |
+| Inspector and undo | retained-editor.mjs changes one square and its bound shadow. Two leaf_patches, zero projections, changed pixels, exact original crop after undo. Passed at 1× and 2×. |
+| Pan, zoom and orbit | Unchanged sibling draw count, no new projections or world rebuilds on pan/zoom. Reverse pan restores the fresh crop. Camera changes still replay cached placements in the affected 2D view. This does not establish constant-time panning. |
+| Animated Coax | One camera, one composite, four object patches and 640 bytes per warm viewer draw. Zero 2D projections and 3D rebuilds. Cutaway pixels change. |
+| Linked JS stream | retained-stream.mjs exercises 10,000 points in two views, one allocation, 80,000 initial bytes and eight bytes for one edit. A covered view skipped 54 draws and resumed with matching relative marker pixels without uploading again. |
+| Regression | Six ordinary smoke assertions, dependency guard, site build, frontend check (11 warnings), 104 document and 28 spatial tests, one ignored benchmark, sparse prefix test and frozen WebGPU and WebGL2 compile checks. |
+
+### Measured cost and next check
+
+[Raw windows](../../../benchmarks/render/coax3d/retained-editor-c.jsonl) ·
+[driver](../../../.claude/skills/run-iron/retained-cost.mjs). M5 Mac, Chrome
+Metal WebGPU, 1680 × 1000 at 1×, wasm-bench, regular editor. Compare A/B
+39fb63b7 against C, both without Bevy or Vello. Restore the matching worker
+and WASM together. Launch order A/B, C, C, A/B. Each fresh browser samples
+the static demo once, then warms the private Coax document for 4.5 s and
+samples three 1.8 s windows of 108–109 viewer draws. Each row sums CPU time
+from CDP and retired instructions from the macOS process counters across
+the same Chrome processes at both endpoints. Idle units are per second.
+Active units are per viewer redraw, not per confirmed display scanout.
+The final conservative geometry invalidation guard was added after timing.
+Rechecked warm work counts in the editor test.
+
+| Median of six active windows | A/B | C |
+|---|---:|---:|
+| All Chrome CPU ms | 6.43 | 6.37 |
+| Renderer process CPU ms | 4.76 | 3.49 |
+| GPU process CPU ms | 1.61 | 2.78 |
+| All Chrome retired instructions, millions | 55.06 | 13.51 |
+
+Process medians need not add. Total CPU ranges overlap (5.45–7.05 and
+5.32–7.00 ms). The first pair favored C and the second favored A/B.
+The instruction savings reproduce. The 50% CPU objective is **unmet**.
+GPU process CPU is host work, not device execution time. These counters
+cannot tell whether frequency, driver waits or command processing explains
+the discrepancy. Idle Chrome CPU was 61–78 vs 45–46 ms/s, two observations
+each. Sleeping the engine leaves the browser and shell running.
+
+C median elapsed ms per viewer draw from frame_stats.work, including waits,
+are 0.001 layout, 1.405 graph (including 0.390 model collection), 0.011
+projection checks, 0.146 spatial (including 0.009 camera setup), 0.309
+2D assembly and encoding, 0.088 surface and submission. These are worker
+intervals, not additive to process CPU. Collection includes reply decoding
+and waiting, not independent JS execution time. The bytes counter covers
+forward writes, not 2D placements, textures or browser presentation.
+
+**Next unmet check.** Alternate identical runs while tracing Chrome GPU
+process CPU, queue writes and presentation. Isolate the embedded target,
+composite and submit one at a time, retaining a full-output control. Check
+whether hardware clocks explain the instruction/time divergence. Separately
+force a fresh render at each mutation and compare pixels across clips, scale
+changes, divergent views and resource retirement before widening reuse.
+The automatic 3D camera still scans bounds, forward submission scans the
+draw list, and structural updates remain broad. No native or WebGL2 claim.
+
+### Further source study
+
+Do focused reviews when a failing fixture identifies a decision. For pan,
+follow Aardvark's command compilation and binding lifetimes through a view
+change. For transparent groups and masks, trace ThorVG's intermediate
+allocation and Rive's overlap and coverage rules with a pixel oracle.
+For 3D, check Filament visibility and material preparation before widening
+the forward path. The earlier 140-file inventory is a starting point.
+Reading thousands more lines without a specific failure would not explain
+the Chrome process measurements. The [qualification gates](qualification.md)
+remain open for production quality.
 
 ## Historical Bevy experiments
 

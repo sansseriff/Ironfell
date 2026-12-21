@@ -36,7 +36,11 @@ export class BrowserRuntime {
   private pointer: { x: number; y: number; sent?: number; arrived: number } | null = null;
   private probe = new CadenceProbe();
   private fonts = new FontLoader(
-    bytes => this.engine.register_font(bytes),
+    bytes => {
+      const names = this.engine.register_font(bytes);
+      if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
+      return names;
+    },
     (families, pending) => this.emit({ ty: 'fontsLoaded', families, pending }),
   );
 
@@ -48,6 +52,7 @@ export class BrowserRuntime {
     const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload: this.packets.stage(node, seq, payload) });
     try { this.engine.document_call(this.appHandle, fn, JSON.stringify(args)); }
     finally { this.packets.clear(); }
+    if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
   });
 
   constructor(private readonly mode: BrowserMode) {
@@ -83,6 +88,7 @@ export class BrowserRuntime {
           this.canvas.width = data.width;
           this.canvas.height = data.height;
           this.engine.resize(this.appHandle, data.width, data.height);
+          if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
         }
         return;
       case 'startRunning':
@@ -96,6 +102,9 @@ export class BrowserRuntime {
         this.releaseApp();
         return;
       case 'mousemove':
+        // An early worker tick still needs a rAF to release the frame hold
+        // and allow the next motion to tick immediately.
+        if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
         if (this.mode === 'worker') {
           this.pointer = { x: data.x, y: data.y, sent: (data as { t?: number }).t, arrived: performance.timeOrigin + performance.now() };
           // See `tickOnInput`: the frame for this motion starts now, once per frame.
@@ -120,6 +129,8 @@ export class BrowserRuntime {
           this.pointer = null;
         }
         await dispatchEngineMessage(this.glue, handle, data, this.emit);
+        // Read-only calls (including periodic frame stats) can leave us asleep.
+        if (__IRON_ENGINE__ === 'retained') this.scheduleIfNeeded();
       }
     }
   }
@@ -158,6 +169,11 @@ export class BrowserRuntime {
       this.prepared = true;
       this.emit({ ty: 'enginePrepared' });
     }
+  }
+
+  private scheduleIfNeeded(): void {
+    if (!this.running || !this.appHandle || this.rafId !== null) return;
+    if (this.pointer || this.engine.needs_frame(this.appHandle)) this.scheduleFrame();
   }
 
   private scheduleFrame(): void {
@@ -205,6 +221,7 @@ export class BrowserRuntime {
       // No page waits on this tick; leave no stale "ticking" for early mode.
       this.releasePending = false;
       this.hold?.idle();
+      if (__IRON_ENGINE__ === 'retained') this.scheduleIfNeeded();
     };
     return channel;
   })();
@@ -276,7 +293,11 @@ export class BrowserRuntime {
           this.tickedSinceRaf = false;
           // Half rate: every second vsync, by the vsync's number so a late
           // callback does not shift the beat.
-          if (!this.halfRate || (Math.round(timestamp / this.interval()) & 1) === 0) this.lateTick.port2.postMessage(timestamp);
+          if (!this.halfRate || (Math.round(timestamp / this.interval()) & 1) === 0) {
+            this.lateTick.port2.postMessage(timestamp);
+            // The task decides whether to continue after consuming this wake.
+            if (__IRON_ENGINE__ === 'retained') return;
+          }
         } else {
           if (this.ahead) { this.engine.set_frame_time(this.appHandle, NaN); this.ahead = false; }
           // Skip this tick when motion already ran one for this frame. Motion
@@ -290,6 +311,12 @@ export class BrowserRuntime {
           if (this.releasePending) {
             this.releasePending = false;
             this.release.port2.postMessage(0);
+          }
+          if (__IRON_ENGINE__ === 'retained') {
+            // A command or another motion can arrive between an early tick
+            // and this callback. Check demand even when the tick was covered.
+            this.scheduleIfNeeded();
+            return;
           }
         }
       } else {

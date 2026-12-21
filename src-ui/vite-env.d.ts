@@ -26,6 +26,7 @@ declare module 'iron-wasm/*/ironfell.js' {
     export const init_retained_app_with_canvas: Init | undefined;
     export const init_bevy_app_with_canvas: Init | undefined;
     export function is_preparation_completed(handle: bigint): number;
+    export function needs_frame(handle: bigint): boolean;
     export function set_scale_factor(handle: bigint, dpr: number): void;
     export function resize(handle: bigint, width: number, height: number): void;
     export function mouse_move(handle: bigint, x: number, y: number): void;

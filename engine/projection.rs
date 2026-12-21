@@ -15,10 +15,20 @@ pub struct Item {
     pub embed: bool,
     pub alpha: f32,
     pub commands: Vec<DrawCmd>,
+    inherited: Option<(Affine, f32)>,
 }
 
 pub fn project(doc: &Store, page: NodeId) -> Vec<Item> {
+    project_tracked(doc, page, &mut Default::default())
+}
+
+pub fn project_tracked(
+    doc: &Store,
+    page: NodeId,
+    reads: &mut std::collections::HashSet<NodeId>,
+) -> Vec<Item> {
     let mut scene = Scene {
+        reads,
         doc,
         items: Vec::new(),
         clips: Vec::new(),
@@ -27,8 +37,26 @@ pub fn project(doc: &Store, page: NodeId) -> Vec<Item> {
     scene.items
 }
 
+impl Item {
+    // Only fixed-membership leaves can reuse the inherited state. Parents,
+    // clipped occurrences and changes in visibility require a fresh traversal.
+    pub fn refresh(&self, doc: &Store) -> Option<Self> {
+        let (base, alpha) = self.inherited?;
+        let mut scene = Scene {
+            doc,
+            reads: &mut Default::default(),
+            items: Vec::new(),
+            clips: Vec::new(),
+        };
+        scene.visit(self.id, base, alpha, 0);
+        let item = scene.items.pop()?;
+        (item.id == self.id && item.inherited.is_some() && scene.items.is_empty()).then_some(item)
+    }
+}
+
 struct Scene<'a> {
     doc: &'a Store,
+    reads: &'a mut std::collections::HashSet<NodeId>,
     items: Vec<Item>,
     clips: Vec<(Affine, Shape)>,
 }
@@ -37,74 +65,90 @@ impl Scene<'_> {
     fn children(&mut self, parent: NodeId, base: Affine, alpha: f32, depth: usize) {
         let doc = self.doc;
         let tree = doc.tree();
+        self.reads.insert(parent);
         let repeated = expand::is_item_owner(tree, parent);
         for &id in tree.children(parent).iter() {
             // Only the generated items draw, never their prototypes.
             if repeated && id.item_of(parent).is_none() {
                 continue;
             }
-            let Some(node) = tree.live(id) else { continue };
-            let ty = node.ty.name();
-            let world = base * Affine::new(doc.local_affine(id).0);
-            if !world.is_finite() || world.determinant() == 0.0 {
-                continue;
-            }
-            let mut paint = Paint { doc, id, alpha };
-            paint.alpha *= paint.num("appearance.opacity", 1.0).clamp(0.0, 1.0) as f32;
-            if paint.alpha == 0.0 {
-                continue;
-            }
-            let outer = self.clips.len();
-            if let Some(f) = ClipFrame::read(doc, id) {
-                let r = Rect::new(0.0, 0.0, f.w, f.h);
-                let clip: Shape = if f.ellipse {
-                    Ellipse::from_rect(r).to_path(0.1).into()
-                } else if f.radius > 0.0 {
-                    r.to_rounded_rect(f.radius).into()
-                } else {
-                    r.into()
-                };
-                self.clips.push((world, clip));
-            }
-            if ty == "embed" {
-                if let Some((_, _, w, h)) = composition::embed_3d_extent(doc, id) {
-                    let bounds = Rect::new(0., 0., w, h);
-                    let border = Recorded::record(|b| {
-                        b.stroke(
-                            Affine::IDENTITY,
-                            Stroke::new(1.),
-                            Color::new([0.55, 0.57, 0.62, paint.alpha]),
-                            bounds,
-                        );
-                    });
-                    self.push(id, world, bounds, border, Some(paint.alpha));
-                } else if depth < 32
-                    && let Some(source) = composition::embedded(tree, id)
-                {
-                    if let Some(frame) = tree.get::<Frame>(id) {
-                        let n = |v: &iron_document::Slot| {
-                            v.constant().and_then(Value::as_f64).unwrap_or(0.)
-                        };
-                        let r = Rect::new(n(&frame.x0), n(&frame.y0), n(&frame.x1), n(&frame.y1));
-                        self.clips.push((world, r.into()));
-                    }
-                    self.children(source, world, paint.alpha, depth + 1);
-                }
-            } else if let Some(template) = expand::reference_template(tree, id) {
-                if depth < 32 {
-                    self.children(template, world, paint.alpha, depth + 1);
-                }
-            } else {
-                if matches!(ty, "rect" | "ellipse" | "path" | "text" | "slider") {
-                    let list = Recorded::record(|b| paint.draw(b, ty));
-                    if let Some(bounds) = list.bounds() {
-                        self.push(id, world, bounds, list, None);
-                    }
-                }
-                self.children(id, world, paint.alpha, depth);
-            }
-            self.clips.truncate(outer);
+            self.visit(id, base, alpha, depth);
         }
+    }
+
+    fn visit(&mut self, id: NodeId, base: Affine, alpha: f32, depth: usize) {
+        let doc = self.doc;
+        let tree = doc.tree();
+        let Some(node) = tree.live(id) else { return };
+        let ty = node.ty.name();
+        self.reads.insert(id);
+        let world = base * Affine::new(doc.local_affine(id).0);
+        if !world.is_finite() || world.determinant() == 0.0 {
+            return;
+        }
+        let mut paint = Paint { doc, id, alpha };
+        paint.alpha *= paint.num("appearance.opacity", 1.0).clamp(0.0, 1.0) as f32;
+        if paint.alpha == 0.0 {
+            return;
+        }
+        let outer = self.clips.len();
+        if let Some(f) = ClipFrame::read(doc, id) {
+            let r = Rect::new(0.0, 0.0, f.w, f.h);
+            let clip: Shape = if f.ellipse {
+                Ellipse::from_rect(r).to_path(0.1).into()
+            } else if f.radius > 0.0 {
+                r.to_rounded_rect(f.radius).into()
+            } else {
+                r.into()
+            };
+            self.clips.push((world, clip));
+        }
+        if ty == "embed" {
+            if let Some((_, _, w, h)) = composition::embed_3d_extent(doc, id) {
+                let bounds = Rect::new(0., 0., w, h);
+                let border = Recorded::record(|b| {
+                    b.stroke(
+                        Affine::IDENTITY,
+                        Stroke::new(1.),
+                        Color::new([0.55, 0.57, 0.62, paint.alpha]),
+                        bounds,
+                    );
+                });
+                self.push(id, world, bounds, border, Some(paint.alpha), None);
+            } else if depth < 32
+                && let Some(source) = composition::embedded(tree, id)
+            {
+                if let Some(frame) = tree.get::<Frame>(id) {
+                    let n = |v: &iron_document::Slot| {
+                        v.constant().and_then(Value::as_f64).unwrap_or(0.)
+                    };
+                    let r = Rect::new(n(&frame.x0), n(&frame.y0), n(&frame.x1), n(&frame.y1));
+                    self.clips.push((world, r.into()));
+                }
+                self.children(source, world, paint.alpha, depth + 1);
+            }
+        } else if let Some(template) = expand::reference_template(tree, id) {
+            if depth < 32 {
+                self.children(template, world, paint.alpha, depth + 1);
+            }
+        } else {
+            if matches!(ty, "rect" | "ellipse" | "path" | "text" | "slider") {
+                let list = Recorded::record(|b| paint.draw(b, ty));
+                if let Some(bounds) = list.bounds() {
+                    self.push(
+                        id,
+                        world,
+                        bounds,
+                        list,
+                        None,
+                        (self.clips.is_empty() && tree.children(id).is_empty())
+                            .then_some((base, alpha)),
+                    );
+                }
+            }
+            self.children(id, world, paint.alpha, depth);
+        }
+        self.clips.truncate(outer);
     }
 
     // Each retained leaf must be independently replayable under its ancestors' clips.
@@ -115,6 +159,7 @@ impl Scene<'_> {
         bounds: Rect,
         list: Recorded,
         embed: Option<f32>,
+        inherited: Option<(Affine, f32)>,
     ) {
         let mut visible = bounds;
         let mut commands = Vec::with_capacity(list.cmds().len() + 2 * self.clips.len());
@@ -139,6 +184,7 @@ impl Scene<'_> {
             embed: embed.is_some(),
             alpha: embed.unwrap_or(1.),
             commands,
+            inherited,
         });
     }
 }

@@ -20,7 +20,20 @@ Expect six assertions, the square and shadow at [[620,340],[720,340]]
 for the standard drag, and no page errors. The integration test checks the
 loaded binary, inspector edits, undo/redo, split 2D and 3D panels, pan,
 zoom, orbit, resize, close and a new SDK document. DPR=2 repeats at 2×.
-COAX_FIXTURE adds document replacement and a changing cutaway pixel check.
+COAX_FIXTURE adds document replacement, changing cutaway pixels and four
+mesh patches per warm draw with no projection or rebuild. Readiness waits
+for a first presentation because the retained worker can immediately sleep.
+The editor check also compares undo and inverse pan crops at 1× and 2×.
+
+From the root with BASE exported, run `bun .claude/skills/run-iron/retained-stream.mjs`
+(~6 s). Expect one 80,000-byte upload, an eight-byte edit, no idle ticks,
+at least 30 draws while the sibling sleeps and matching pixels after wake.
+For process measurements on macOS compile
+`cc -O2 benchmarks/render/coax3d/standalone/counters.c -o /tmp/coax-counter`.
+With COAX_FIXTURE exported, run
+`COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/retained-cost.mjs`
+(~17 s) without other builds. Expect one idle row in per-second units and
+three active rows in per-redraw units. See the rendering roadmap for scope.
 
 Verified on macOS (Apple Silicon) on 2026-09-18 and on a Linux cloud container
 (4 cores, SwiftShader only) on 2026-10-17. Platform-specific pieces:

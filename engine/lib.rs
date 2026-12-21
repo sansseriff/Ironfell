@@ -226,3 +226,30 @@ mod clock;
 #[cfg(feature = "coax-probe")]
 #[path = "../benchmarks/render/coax3d/standalone/viewer.rs"]
 mod probe;
+
+#[derive(Default, serde::Serialize)]
+struct Work {
+    compose_ms: f64,
+    point_bytes: u64,
+    point_writes: u64,
+    point_allocations: u64,
+    point_revisions: u64,
+    point_draws: u64,
+    point_instances: u64,
+    model_collect_ms: f64,
+    camera_ms: f64,
+    layout_ms: f64,
+    graph_ms: f64,
+    project_ms: f64,
+    spatial_ms: f64,
+    submit_ms: f64,
+    asks: u64,
+    projections: u64,
+    compositions: u64,
+    cameras: u64,
+    rebuilds: u64,
+    patches: u64,
+    leaf_patches: u64,
+    bytes: u64,
+    presents: u64,
+}

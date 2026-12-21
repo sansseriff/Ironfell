@@ -20,15 +20,91 @@ pub struct Panels {
     renderer: mesh::Renderer,
     geometry: mesh::Geometry,
     panels: HashMap<String, Panel>,
-    meshes: HashMap<NodeId, Model>,
+    worlds: HashMap<NodeId, World>,
+    pages: HashMap<NodeId, Page>,
 }
 
 #[derive(Default)]
 struct Panel {
     output: Option<TextureView>,
-    lists: Vec<Arc<Recorded>>,
+    rect: [u32; 4],
+    stamp: Option<(NodeId, [u32; 2], Affine, f32, f64, Option<NodeId>)>,
+    embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
+    binding: Option<(TextureView, BindGroup)>,
     scene: mesh::Scene,
     cameras: Vec<Camera>,
+}
+
+struct Page {
+    dirty: bool,
+    occurrences: HashMap<NodeId, Vec<usize>>,
+    reads: std::collections::HashSet<NodeId>,
+    items: Vec<(projection::Item, Arc<Recorded>)>,
+}
+impl Page {
+    fn project(doc: &Store, id: NodeId, old: Option<&Page>) -> Self {
+        let mut reads = Default::default();
+        let mut occurrences = HashMap::<_, Vec<_>>::new();
+        let items = projection::project_tracked(doc, id, &mut reads)
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut item)| {
+                occurrences.entry(item.id).or_default().push(i);
+                let commands = std::mem::take(&mut item.commands);
+                let list = old
+                    .and_then(|p| p.items.get(i))
+                    .filter(|(old, list)| old.id == item.id && list.cmds() == commands)
+                    .map(|(_, l)| l.clone())
+                    .unwrap_or_else(|| Arc::new(Recorded::of(commands)));
+                (item, list)
+            })
+            .collect();
+        Self {
+            reads,
+            items,
+            occurrences,
+            dirty: true,
+        }
+    }
+
+    fn update(&mut self, doc: &Store, delta: &iron_document::Changes, work: &mut Work) -> bool {
+        self.dirty = delta.intersects(&self.reads);
+        if !self.dirty {
+            return true;
+        }
+        let ids: std::collections::BTreeSet<_> = delta
+            .values
+            .iter()
+            .chain(&delta.marks)
+            .chain(&delta.slots)
+            .map(|l| &l.node)
+            .chain(&delta.geometry.local)
+            .chain(&delta.geometry.placement)
+            .filter(|id| self.reads.contains(id))
+            .collect();
+        let mut edits = Vec::new();
+        for id in ids {
+            let Some(indices) = self.occurrences.get(id) else {
+                return false;
+            };
+            for &i in indices {
+                let Some(item) = self.items[i].0.refresh(doc) else {
+                    return false;
+                };
+                edits.push((i, item));
+            }
+        }
+        work.leaf_patches += edits.len() as u64;
+        for (i, mut item) in edits {
+            let (old, list) = &mut self.items[i];
+            let cmds = std::mem::take(&mut item.commands);
+            if list.cmds() != cmds {
+                *list = Arc::new(Recorded::of(cmds));
+            }
+            *old = item;
+        }
+        true
+    }
 }
 
 struct Camera {
@@ -77,7 +153,8 @@ impl Panels {
             renderer: mesh::Renderer::new(&d),
             geometry: Default::default(),
             panels: HashMap::new(),
-            meshes: HashMap::new(),
+            worlds: HashMap::new(),
+            pages: HashMap::new(),
             canvas,
             surface,
             config,
@@ -86,28 +163,41 @@ impl Panels {
         })
     }
 
-    pub fn render(&mut self, doc: &Store, views: &[super::View], selected: Option<NodeId>) {
+    pub fn render(
+        &mut self,
+        doc: &Store,
+        views: &[super::View],
+        selected: Option<NodeId>,
+        delta: &iron_document::Changes,
+        refresh: bool,
+        work: &mut Work,
+        counts: &mut std::collections::BTreeMap<String, u64>,
+    ) -> bool {
         let (w, h) = (self.canvas.width(), self.canvas.height());
         if w == 0 || h == 0 {
-            return;
+            return false;
         }
-        if (w, h) != (self.config.width, self.config.height) {
+        let resized = (w, h) != (self.config.width, self.config.height);
+        if resized {
             self.config.width = w;
             self.config.height = h;
             self.surface.configure(&self.d, &self.config);
         }
-        let frame = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
-            _ => {
-                self.surface.configure(&self.d, &self.config);
-                return;
-            }
-        };
-        let dst = frame.texture.create_view(&Default::default());
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut outputs = Vec::new();
         let mut previous = std::mem::take(&mut self.panels);
-        let mut models = std::mem::take(&mut self.meshes);
+        let reset = refresh
+            || delta.geometry.structure
+            || delta.structural()
+            || !delta.structure.is_empty()
+            || !delta.relations.is_empty();
+        let started = now_ms();
+        for (&id, world) in &mut self.worlds {
+            world.update(doc, id, delta, reset, work);
+        }
+        work.spatial_ms += now_ms() - started;
+        let mut pages = std::mem::take(&mut self.pages);
+        let mut changed = refresh || previous.len() != views.len() || resized;
         let mut gpu = Painter {
             d: &self.d,
             q: &self.q,
@@ -115,9 +205,10 @@ impl Panels {
             renderer: &mut self.renderer,
             geometry: &mut self.geometry,
             doc,
-            old: &mut models,
-            meshes: &mut self.meshes,
+            worlds: &mut self.worlds,
+            work,
         };
+        let mut collect = false;
         for view in views {
             let [x, y, width, height] = view.rect;
             let size = [
@@ -128,20 +219,94 @@ impl Panels {
                 continue;
             }
             let mut panel = previous.remove(&view.id).unwrap_or_default();
-            let image = gpu.paint(&mut panel, view, size, selected);
-            let group = self.d.create_bind_group(&BindGroupDescriptor {
-                label: None,
-                layout: &self.present.get_bind_group_layout(0),
-                entries: &[BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(&image),
-                }],
-            });
-            outputs.push(([x, y, size[0], size[1]], group));
+            let start = now_ms();
+            let page = if composition::dims(doc.tree(), view.page) == Some(Dims::Three) {
+                None
+            } else {
+                Some(&*self.pages.entry(view.page).or_insert_with(|| {
+                    let mut old = pages.remove(&view.page);
+                    if !reset
+                        && let Some(p) = &mut old
+                        && p.update(doc, delta, gpu.work)
+                    {
+                        return old.unwrap();
+                    }
+                    gpu.work.projections += 1;
+                    Page::project(doc, view.page, old.as_ref())
+                }))
+            };
+            gpu.work.project_ms += now_ms() - start;
+            let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
+            let stamp = (view.page, size, view.transform, view.orbit, view.dpr, mark);
+            let rebuild = reset || panel.stamp != Some(stamp) || page.is_some_and(|p| p.dirty);
+            let mut redraw = rebuild;
+            if page.is_none() {
+                redraw |= gpu.worlds.get(&view.page).is_none_or(|w| w.dirty);
+                if let Some(w) = gpu.worlds.get_mut(&view.page) {
+                    w.used = true;
+                }
+            } else if !rebuild {
+                for (id, _, _, _) in &panel.embeds {
+                    if let Some(w) = gpu.worlds.get_mut(id) {
+                        w.used = true;
+                        redraw |= w.dirty;
+                    } else {
+                        redraw = true;
+                    }
+                }
+            }
+            let rect = [x, y, size[0], size[1]];
+            changed |= panel.rect != rect;
+            panel.rect = rect;
+            if redraw {
+                changed = true;
+                *counts.entry(view.id.clone()).or_default() += 1;
+                collect |= rebuild;
+                panel.stamp = Some(stamp);
+                let image = gpu.paint(&mut panel, view, size, mark, rebuild, page);
+                if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
+                    let group = self.d.create_bind_group(&BindGroupDescriptor {
+                        label: None,
+                        layout: &self.present.get_bind_group_layout(0),
+                        entries: &[BindGroupEntry {
+                            binding: 0,
+                            resource: BindingResource::TextureView(&image),
+                        }],
+                    });
+                    panel.binding = Some((image, group));
+                }
+            }
+            outputs.push((rect, panel.binding.as_ref().unwrap().1.clone()));
             self.panels.insert(view.id.clone(), panel);
         }
+        collect |= !previous.is_empty() || !pages.is_empty();
+        changed |= !previous.is_empty();
         drop(previous);
-        self.geometry.collect();
+        self.worlds.retain(|_, world| world.used);
+        drop(pages);
+        if collect {
+            self.geometry.collect();
+        }
+        let stats = self.geometry.point_stats;
+        work.point_bytes = stats.uploaded_bytes;
+        work.point_writes = stats.writes;
+        work.point_allocations = stats.allocations;
+        work.point_revisions = stats.revisions;
+        work.point_draws = stats.draws;
+        work.point_instances = stats.instances;
+        let started = now_ms();
+        if !changed {
+            return true;
+        }
+        let frame = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => {
+                self.surface.configure(&self.d, &self.config);
+                return false;
+            }
+        };
+        let dst = frame.texture.create_view(&Default::default());
+
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -165,6 +330,9 @@ impl Panels {
         }
         self.q.submit([enc.finish()]);
         self.q.present(frame);
+        work.submit_ms += now_ms() - started;
+        work.presents += 1;
+        true
     }
 }
 
@@ -175,8 +343,8 @@ struct Painter<'a> {
     renderer: &'a mut mesh::Renderer,
     geometry: &'a mut mesh::Geometry,
     doc: &'a Store,
-    old: &'a mut HashMap<NodeId, Model>,
-    meshes: &'a mut HashMap<NodeId, Model>,
+    worlds: &'a mut HashMap<NodeId, World>,
+    work: &'a mut Work,
 }
 
 fn extent(v: &TextureView) -> [u32; 2] {
@@ -190,111 +358,125 @@ impl Painter<'_> {
         view: &super::View,
         size: [u32; 2],
         selected: Option<NodeId>,
+        rebuild: bool,
+        page: Option<&Page>,
     ) -> TextureView {
         let doc = self.doc;
         let Panel {
             scene,
-            lists,
+            embeds,
             cameras,
             output,
+            ..
         } = panel;
-        scene.reset();
-        if composition::dims(doc.tree(), view.page) == Some(Dims::Three) {
-            lists.clear();
+        if page.is_none() {
+            scene.reset();
+            embeds.clear();
             *output = None;
             cameras.truncate(1);
             return self.spatial(cameras, 0, size, view.page, None, None, view);
         }
         let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
         let mut textures = mesh::TextureBindings::default();
-        let mut previous = std::mem::take(lists).into_iter();
-        let (device, queue) = (self.d, self.q);
-        let mut replay =
-            |geometry: &mut mesh::Geometry,
-             scene: &mut mesh::Scene,
-             commands: Vec<DrawCmd>,
-             m: Affine,
-             embed: Option<(mesh::TextureId, Rect, Affine, f32)>| {
-                let list = previous
-                    .next()
-                    .filter(|l| l.cmds() == commands)
-                    .unwrap_or_else(|| Arc::new(Recorded::of(commands)));
-                let mut i = 0;
-                let mut image = embed;
-                while i < list.cmds().len() {
-                    if !matches!(list.cmds()[i], DrawCmd::PushClip { .. })
-                        && let Some((key, r, src, a)) = image.take()
-                    {
-                        if a < 1. {
-                            scene.begin(mesh::Effect::Opacity(a));
+        let spatial_start = self.work.spatial_ms;
+        let started = now_ms();
+        if rebuild {
+            scene.reset();
+            embeds.clear();
+            let (device, queue) = (self.d, self.q);
+            let replay =
+                |geometry: &mut mesh::Geometry,
+                 scene: &mut mesh::Scene,
+                 list: &Arc<Recorded>,
+                 owner: Option<NodeId>,
+                 m: Affine,
+                 embed: Option<(mesh::TextureId, Rect, Affine, f32)>| {
+                    let mut i = 0;
+                    let mut image = embed;
+                    while i < list.cmds().len() {
+                        if !matches!(list.cmds()[i], DrawCmd::PushClip { .. })
+                            && let Some((key, r, src, a)) = image.take()
+                        {
+                            if a < 1. {
+                                scene.begin(mesh::Effect::Opacity(a));
+                            }
+                            scene.image(key, m, r, src, false, false);
+                            if a < 1. {
+                                scene.pop();
+                            }
                         }
-                        scene.image(key, m, r, src, false, false);
-                        if a < 1. {
+                        if matches!(list.cmds()[i], DrawCmd::PopLayer) {
                             scene.pop();
+                            i += 1;
+                        } else {
+                            i = geometry.run_item(device, queue, scene, list, i, m, owner);
                         }
                     }
-                    if matches!(list.cmds()[i], DrawCmd::PopLayer) {
-                        scene.pop();
-                        i += 1;
-                    } else {
-                        i = geometry.run(device, queue, scene, &list, i, m);
-                    }
-                }
-                lists.push(list);
-            };
-        let mut highlight = None;
-        let bg = background(doc, view.page);
-        let base = Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
-        replay(
-            self.geometry,
-            scene,
-            base.cmds().to_vec(),
-            Affine::IDENTITY,
-            None,
-        );
-        for item in projection::project(doc, view.page) {
-            let m = view.transform * item.world;
-            let r = m.transform_rect_bbox(item.bounds);
-            if selected == Some(item.id) {
-                highlight = Some(r);
-            }
-            let mut image = None;
-            if item.embed
-                && let Some((page, cam, w, h)) = composition::embed_3d_extent(doc, item.id)
-            {
-                if r.intersect(viewport).is_zero_area() || !(w > 0. && h > 0.) {
-                    continue;
-                }
-                let [a, b, c, d, _, _] = m.as_coeffs();
-                let dims = [a.hypot(b) * w, c.hypot(d) * h];
-                let scale = 4096. / dims[0].max(dims[1]).max(4096.);
-                let pixels = dims.map(|s| (s * scale).round().max(1.) as u32);
-                let i = textures.len();
-                let key = mesh::TextureId(i as u64);
-                let tex = self.spatial(cameras, i, pixels, page, cam, Some(item.id), view);
-                textures.insert(key, tex);
-                let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
-                image = Some((key, item.bounds, src, item.alpha));
-            }
-            replay(self.geometry, scene, item.commands, m, image);
-        }
-        cameras.truncate(textures.len());
-        if let Some(r) = highlight {
-            let outline = Recorded::record(|b| {
-                b.stroke(
-                    Affine::IDENTITY,
-                    kurbo::Stroke::new(2.),
-                    peniko::Color::from_rgb8(20, 120, 255),
-                    r,
-                )
-            });
+                };
+            let mut highlight = None;
+            let bg = background(doc, view.page);
+            let base =
+                Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
             replay(
                 self.geometry,
                 scene,
-                outline.cmds().to_vec(),
+                &Arc::new(base),
+                None,
                 Affine::IDENTITY,
                 None,
             );
+            for (item, list) in &page.unwrap().items {
+                let m = view.transform * item.world;
+                let r = m.transform_rect_bbox(item.bounds);
+                if selected == Some(item.id) {
+                    highlight = Some(r);
+                }
+                let mut image = None;
+                if item.embed
+                    && let Some((page, cam, w, h)) = composition::embed_3d_extent(doc, item.id)
+                {
+                    if r.intersect(viewport).is_zero_area() || !(w > 0. && h > 0.) {
+                        continue;
+                    }
+                    let [a, b, c, d, _, _] = m.as_coeffs();
+                    let dims = [a.hypot(b) * w, c.hypot(d) * h];
+                    let scale = 4096. / dims[0].max(dims[1]).max(4096.);
+                    let pixels = dims.map(|s| (s * scale).round().max(1.) as u32);
+                    let i = embeds.len();
+                    let key = mesh::TextureId(i as u64);
+                    embeds.push((page, cam, item.id, pixels));
+                    let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
+                    image = Some((key, item.bounds, src, item.alpha));
+                }
+                replay(self.geometry, scene, list, Some(item.id), m, image);
+            }
+            cameras.truncate(embeds.len());
+            if let Some(r) = highlight {
+                let outline = Recorded::record(|b| {
+                    b.stroke(
+                        Affine::IDENTITY,
+                        kurbo::Stroke::new(2.),
+                        peniko::Color::from_rgb8(20, 120, 255),
+                        r,
+                    )
+                });
+                replay(
+                    self.geometry,
+                    scene,
+                    &Arc::new(outline),
+                    None,
+                    Affine::IDENTITY,
+                    None,
+                );
+            }
+        }
+        for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
+            let tex = if rebuild || self.worlds.get(&page).is_none_or(|w| w.dirty) {
+                self.spatial(cameras, i, pixels, page, cam, Some(id), view)
+            } else {
+                cameras[i].image.clone()
+            };
+            textures.insert(mesh::TextureId(i as u64), tex);
         }
         if output.as_ref().is_none_or(|v| extent(v) != size) {
             *output = Some(
@@ -304,6 +486,8 @@ impl Painter<'_> {
         let dst = output.as_ref().unwrap();
         self.renderer
             .render(scene, self.d, self.q, self.enc, dst, &textures);
+        self.work.compositions += 1;
+        self.work.compose_ms += now_ms() - started - (self.work.spatial_ms - spatial_start);
         dst.clone()
     }
 
@@ -319,96 +503,15 @@ impl Painter<'_> {
     ) -> TextureView {
         let orbit = view.orbit;
         let doc = self.doc;
-        let tree = doc.tree();
-        let [r, g, b, _] = background(doc, page);
-        let mut frame = Frame {
-            camera: [0.; 28],
-            scalars: vec![],
-            draws: vec![],
-            clear: Color {
-                r: linear(r) as f64,
-                g: linear(g) as f64,
-                b: linear(b) as f64,
-                a: 1.,
-            },
-        };
-        let mut lo = Vec3::splat(f32::INFINITY);
-        let mut hi = -lo;
-        for id in tree.descendants(page).into_iter().rev() {
-            let Some(node) = tree.live(id) else { continue };
-            let ty = node.ty.name();
-            if !matches!(ty, "mesh" | "line3") {
-                continue;
-            }
-            let mut child = id;
-            let mut prototype = false;
-            while let Some(p) = tree.parent_of(child) {
-                if p == page {
-                    break;
-                }
-                if iron_document::expand::is_item_owner(tree, p) && child.item_of(p).is_none() {
-                    prototype = true;
-                    break;
-                }
-                child = p;
-            }
-            if prototype {
-                continue;
-            }
-            if !self.meshes.contains_key(&id) {
-                let Some(model) = Model::read(doc, id, ty, self.old.remove(&id)) else {
-                    continue;
-                };
-                self.meshes.insert(id, model);
-            }
-            let model = &self.meshes[&id];
-            let world = pose(doc, id);
-            let normal = world.inverse().transpose();
-            if !normal.is_finite() {
-                continue;
-            }
-            let center = world.transform_point3(model.center);
-            let half = world.x_axis.truncate().abs() * model.half.x
-                + world.y_axis.truncate().abs() * model.half.y
-                + world.z_axis.truncate().abs() * model.half.z;
-            lo = lo.min(center - half);
-            hi = hi.max(center + half);
-            let mut object = [0.; 40];
-            object[..16].copy_from_slice(&world.to_cols_array());
-            object[16..32].copy_from_slice(&normal.to_cols_array());
-            let [r, g, b, a] = get(doc, id, "fill.color")
-                .and_then(|v| v.as_color())
-                .unwrap_or(if ty == "line3" {
-                    [0.2, 0.2, 0.2, 1.]
-                } else {
-                    [1.; 4]
-                });
-            let look = get(doc, id, "mesh.look");
-            let look = look.as_ref().and_then(DocValue::as_str);
-            let glass = look == Some("glass");
-            let a = if glass && a >= 1. { 0.28 } else { a };
-            object[32..36].copy_from_slice(&[
-                linear(r),
-                linear(g),
-                linear(b),
-                a * number(doc, id, "fill.opacity", 1.).clamp(0., 1.),
-            ]);
-            object[36] =
-                number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.7 }).clamp(0., 1.);
-            object[37] = number(doc, id, "mesh.metallic", 0.).clamp(0., 1.);
-            object[38] = (ty == "line3" || look == Some("unlit")) as u8 as f32;
-            object[39] = if glass { 0.9 } else { 0.5 };
-            frame.draws.push(Draw {
-                geometry: model.geometry.clone(),
-                object,
-                double_sided: glass,
-            });
-        }
-        frame.draws.sort_by_key(|d| d.object[35] < 1.);
-        if frame.draws.len() > 1024 {
-            log::warn!("3D composition {page} exceeds the forward renderer limit of 1024 draws");
-            frame.draws.truncate(1024);
-        }
+        let started = now_ms();
+        let world = self.worlds.entry(page).or_insert_with(|| {
+            self.work.rebuilds += 1;
+            World::build(doc, page, HashMap::new())
+        });
+        world.used = true;
+        let buffers = &mut world.buffers;
+        let frame = &mut world.frame;
+        let camera_start = now_ms();
         let aspect = size[0] as f32 / size[1] as f32;
         let (world, fov, near) = if let Some(id) = cam {
             (
@@ -417,6 +520,10 @@ impl Painter<'_> {
                 number(doc, id, "camera.near", 0.1).max(0.0001),
             )
         } else {
+            let (mut lo, mut hi) = world.bounds.iter().fold(
+                (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                |(a, b), (l, h)| (a.min(*l), b.max(*h)),
+            );
             if !lo.is_finite() {
                 lo = -Vec3::ONE;
                 hi = Vec3::ONE;
@@ -459,6 +566,7 @@ impl Painter<'_> {
         frame.camera[..16].copy_from_slice(&(projection * world.inverse()).to_cols_array());
         frame.camera[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
         frame.camera[20..].copy_from_slice(&[8., 9., 16., 7_000_000., -8., 9., -10., 2_000_000.]);
+        self.work.camera_ms += now_ms() - camera_start;
         if cameras.get(i).is_none_or(|c| extent(&c.target) != size) {
             // Store linear lighting through an sRGB attachment, then sample
             // the same bytes as display-space RGBA in the vector pipeline.
@@ -494,9 +602,17 @@ impl Painter<'_> {
             }
         }
         let camera = &mut cameras[i];
-        camera
-            .renderer
-            .record(self.d, self.q, self.enc, &camera.target, size, &frame);
+        self.work.bytes += camera.renderer.record_shared(
+            self.d,
+            self.q,
+            self.enc,
+            &camera.target,
+            size,
+            frame,
+            Some(buffers),
+        ) as u64;
+        self.work.cameras += 1;
+        self.work.spatial_ms += now_ms() - started;
         camera.image.clone()
     }
 }
@@ -529,6 +645,210 @@ fn linear(v: f32) -> f32 {
         v / 12.92
     } else {
         ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+// The order and mesh handles belong to the page. Each camera only owns its
+// output and its own last uploaded uniforms. Apply the Store delta once.
+struct World {
+    frame: Frame,
+    models: HashMap<NodeId, Model>,
+    slots: HashMap<NodeId, usize>,
+    prototypes: std::collections::HashSet<NodeId>,
+    buffers: forward::Buffers,
+    bounds: Vec<(Vec3, Vec3)>,
+    dirty: bool,
+    used: bool,
+}
+fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> {
+    let ty = doc.tree().live(id)?.ty.name();
+    let world = pose(doc, id);
+    let normal = world.inverse().transpose();
+    if !normal.is_finite() {
+        return None;
+    }
+    let center = world.transform_point3(model.center);
+    let half = world.x_axis.truncate().abs() * model.half.x
+        + world.y_axis.truncate().abs() * model.half.y
+        + world.z_axis.truncate().abs() * model.half.z;
+
+    let mut object = [0.; 40];
+    object[..16].copy_from_slice(&world.to_cols_array());
+    object[16..32].copy_from_slice(&normal.to_cols_array());
+    let [r, g, b, a] = get(doc, id, "fill.color")
+        .and_then(|v| v.as_color())
+        .unwrap_or(if ty == "line3" {
+            [0.2, 0.2, 0.2, 1.]
+        } else {
+            [1.; 4]
+        });
+    let look = get(doc, id, "mesh.look");
+    let look = look.as_ref().and_then(DocValue::as_str);
+    let glass = look == Some("glass");
+    let a = if glass && a >= 1. { 0.28 } else { a };
+    object[32..36].copy_from_slice(&[
+        linear(r),
+        linear(g),
+        linear(b),
+        a * number(doc, id, "fill.opacity", 1.).clamp(0., 1.),
+    ]);
+    object[36] = number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.7 }).clamp(0., 1.);
+    object[37] = number(doc, id, "mesh.metallic", 0.).clamp(0., 1.);
+    object[38] = (ty == "line3" || look == Some("unlit")) as u8 as f32;
+    object[39] = if glass { 0.9 } else { 0.5 };
+    Some((
+        center - half,
+        center + half,
+        Draw {
+            geometry: model.geometry.clone(),
+            object,
+            double_sided: glass,
+        },
+    ))
+}
+impl World {
+    fn build(doc: &Store, page: NodeId, mut previous: HashMap<NodeId, Model>) -> Self {
+        let tree = doc.tree();
+        let [r, g, b, _] = background(doc, page);
+        let mut frame = Frame {
+            camera: [0.; 28],
+            scalars: vec![],
+            draws: vec![],
+            clear: Color {
+                r: linear(r) as f64,
+                g: linear(g) as f64,
+                b: linear(b) as f64,
+                a: 1.,
+            },
+        };
+
+        let mut models = HashMap::new();
+        let mut prototypes = std::collections::HashSet::new();
+        let mut entries = Vec::new();
+        for id in tree.descendants(page).into_iter().rev() {
+            let Some(node) = tree.live(id) else { continue };
+            let ty = node.ty.name();
+            if !matches!(ty, "mesh" | "line3") {
+                continue;
+            }
+            let mut child = id;
+            let mut prototype = false;
+            while let Some(p) = tree.parent_of(child) {
+                if p == page {
+                    break;
+                }
+                if iron_document::expand::is_item_owner(tree, p) && child.item_of(p).is_none() {
+                    prototype = true;
+                    break;
+                }
+                child = p;
+            }
+            if prototype {
+                prototypes.insert(id);
+                continue;
+            }
+
+            let Some(model) = Model::read(doc, id, ty, previous.remove(&id)) else {
+                continue;
+            };
+            if let Some((lo, hi, draw)) = object(doc, id, &model) {
+                entries.push((id, lo, hi, draw));
+            }
+            models.insert(id, model);
+        }
+        entries.sort_by_key(|e| e.3.object[35] < 1.);
+        let mut slots = HashMap::new();
+        let mut bounds = Vec::new();
+        for (id, lo, hi, draw) in entries.into_iter().take(1024) {
+            slots.insert(id, frame.draws.len());
+            bounds.push((lo, hi));
+            frame.draws.push(draw);
+        }
+        Self {
+            frame,
+            models,
+            slots,
+            prototypes,
+            buffers: Default::default(),
+            bounds,
+            dirty: true,
+            used: true,
+        }
+    }
+
+    fn update(
+        &mut self,
+        doc: &Store,
+        page: NodeId,
+        delta: &iron_document::Changes,
+        reset: bool,
+        work: &mut Work,
+    ) {
+        use iron_document::FacetKind as F;
+        self.used = false;
+        self.dirty = false;
+        let mut rebuild = reset;
+        let mut changed = std::collections::BTreeSet::new();
+        for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
+            if !matches!(
+                l.path.facet,
+                F::Transform3d | F::Mesh | F::Line3 | F::Fill | F::Camera | F::Composition
+            ) {
+                continue;
+            }
+            // Repeat prototypes also receive changed values. Only their
+            // generated occurrences belong to this page's draw collection.
+            if self.prototypes.contains(&l.node) {
+                continue;
+            }
+            if let Some(&i) = self.slots.get(&l.node) {
+                if matches!(l.path.facet, F::Mesh | F::Line3)
+                    || (l.path.facet == F::Transform3d && !doc.tree().children(l.node).is_empty())
+                {
+                    rebuild = true;
+                    break;
+                }
+                changed.insert((l.node, i));
+            } else if composition::composition_of(doc.tree(), l.node) == Some(page)
+                || l.node == page
+            {
+                // A parent pose, a formerly singular transform, or new membership.
+                if doc
+                    .tree()
+                    .live(l.node)
+                    .is_some_and(|n| n.ty.name() == "camera")
+                {
+                    self.dirty = true;
+                } else {
+                    rebuild = true;
+                    break;
+                }
+            }
+        }
+        if !rebuild {
+            for (id, i) in changed {
+                let Some((lo, hi, draw)) = object(doc, id, &self.models[&id]) else {
+                    rebuild = true;
+                    break;
+                };
+                let old = &mut self.frame.draws[i];
+                if (draw.object[35] < 1.) != (old.object[35] < 1.) {
+                    rebuild = true;
+                    break;
+                }
+                if draw.object != old.object || draw.double_sided != old.double_sided {
+                    *old = draw;
+                    self.bounds[i] = (lo, hi);
+                    self.dirty = true;
+                    work.patches += 1;
+                }
+            }
+        }
+        if rebuild {
+            *self = Self::build(doc, page, std::mem::take(&mut self.models));
+            self.used = false;
+            work.rebuilds += 1;
+        }
     }
 }
 

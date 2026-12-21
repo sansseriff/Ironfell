@@ -47,6 +47,11 @@ pub struct Editor {
     all: bool,
     counts: BTreeMap<String, u64>,
     ticks: u64,
+    continuous: bool,
+    layout: bool,
+    refresh: bool,
+    work: Work,
+
     timeline: Option<(NodeId, iron_document::timeline_view::Plan)>,
     keymaps: BTreeMap<String, String>,
 }
@@ -110,6 +115,10 @@ impl Editor {
             all: false,
             counts: BTreeMap::new(),
             ticks: 0,
+            continuous: false,
+            layout: true,
+            refresh: true,
+            work: Work::default(),
             timeline: None,
             keymaps: BTreeMap::new(),
         }
@@ -192,6 +201,7 @@ impl Editor {
         }
     }
     fn tick(&mut self) {
+        let start = now_ms();
         self.ticks += 1;
         if self.reset {
             self.doc.set_theme(self.dark);
@@ -199,11 +209,12 @@ impl Editor {
             self.doc.set_observe_all(false);
         }
         let version = self.doc.authored().version().0;
-        if self.changed || self.reset || version != self.version {
+        if self.layout || self.reset || version != self.version {
             self.sync_views();
         }
         if self.reset
-            || self.changed
+            || self.layout
+            || self.refresh
             || version != self.version
             || self.doc.session_version() != self.session
         {
@@ -213,24 +224,36 @@ impl Editor {
                 !self.dark,
             );
         }
+        self.layout = false;
+        let settled = now_ms();
+        self.work.layout_ms += settled - start;
         let now = (now_ms() - self.start + self.ahead) / 1000.;
         let out = self.doc.advance(now);
+        self.continuous = out.wake.continuous;
+        self.work.asks += out.queries.len() as u64;
         queries(out.queries);
-        queries(self.doc.ask_queries(now).0);
+        let requests = self.doc.ask_queries(now).0;
+        self.work.asks += requests.len() as u64;
+        queries(requests);
         if !self.doc.pending_queries().is_empty() {
+            let collect = now_ms();
             let answers: Vec<(NodeId, u64, bool, Value)> =
                 serde_json::from_str(&collect_queries()).unwrap_or_default();
+            self.work.model_collect_ms += now_ms() - collect;
             for (id, seq, ok, payload) in answers {
                 self.changed |= answers::take_answer(&mut self.doc, id, seq, ok, payload);
             }
-            queries(self.doc.ask_queries(now).0);
+            let requests = self.doc.ask_queries(now).0;
+            self.work.asks += requests.len() as u64;
+            queries(requests);
         }
         let delta = self.doc.take_changes();
+        self.work.graph_ms += now_ms() - settled;
         let version = self.doc.authored().version().0;
         let session = self.doc.session_version();
         let authored = version != self.version;
         let reset = self.reset;
-        let structure = reset || delta.structural();
+        let structure = reset || delta.structural() || delta.geometry.structure || !delta.relations.is_empty();
         if structure {
             self.sync_views();
         }
@@ -241,15 +264,21 @@ impl Editor {
         {
             self.publish_focus();
         }
+        let mut retry = false;
         if self.changed || reset || authored || !delta.is_empty() || out.changed {
             if let Some(gpu) = &mut self.gpu {
-                gpu.render(&self.doc, &self.views, self.selection.first().copied());
-                for v in &self.views {
-                    *self.counts.entry(v.id.clone()).or_default() += 1;
-                }
+                retry = !gpu.render(
+                    &self.doc,
+                    &self.views,
+                    self.selection.first().copied(),
+                    &delta,
+                    self.refresh || reset,
+                    &mut self.work,
+                    &mut self.counts,
+                );
             }
             self.revision += 1;
-            self.changed = false;
+            self.changed = retry;
         }
         let fonts: Vec<_> = iron_text::engine()
             .take_wanted()
@@ -281,6 +310,7 @@ impl Editor {
         }
         self.version = version;
         self.session = session;
+        self.refresh = retry;
         self.reset = false;
         if reset {
             emit(json!({"ty":"scopeReady"}));
@@ -326,7 +356,7 @@ impl Editor {
                 if name == "build_info" {
                     build
                 } else {
-                    json!({"t":t,"views":self.counts,"canvas":self.size,"build":build,"tick_fps":self.ticks as f64/t.max(0.001)})
+                    json!({"t":t,"work":self.work,"ticks":self.ticks,"views":self.counts,"canvas":self.size,"build":build,"tick_fps":self.ticks as f64/t.max(0.001)})
                 }
             }
             "snapping" if args.first() == Some(&Value::Bool(false)) => {
@@ -458,6 +488,7 @@ impl Editor {
                         w,
                         h,
                     } => {
+                        self.layout = true;
                         if kind == "composition" && w > 0. && h > 0. {
                             self.specs.insert(
                                 id,
@@ -469,6 +500,7 @@ impl Editor {
                         self.changed = true;
                     }
                     DespawnPanel { id } => {
+                        self.layout = true;
                         if self.gesture.as_ref().is_some_and(|g| g.0 == id) {
                             self.finish(true);
                         }
@@ -480,6 +512,7 @@ impl Editor {
                         self.interests = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
                     }
                     Theme { dark } => {
+                        self.refresh = true;
                         self.dark = dark;
                         self.doc.set_theme(dark);
                         self.changed = true;
@@ -629,6 +662,7 @@ pub fn set_scale_factor(id: u64, dpr: f64) {
         for v in &mut e.views {
             v.transform = Affine::scale(dpr / e.dpr) * v.transform;
         }
+        e.layout = true;
         e.dpr = dpr;
         e.changed = true;
     })
@@ -642,6 +676,7 @@ pub fn register_font(bytes: Vec<u8>) -> String {
     let names = iron_text::engine().register(bytes);
     APPS.with_borrow_mut(|apps| {
         for e in apps.values_mut() {
+            e.refresh = true;
             e.changed = true;
         }
     });
@@ -656,4 +691,17 @@ pub fn engine_message(id: u64, message: &str) -> Result<String, JsValue> {
 pub fn document_call(id: u64, name: &str, args_json: &str) -> Result<String, JsValue> {
     let args: Vec<Value> = serde_json::from_str(args_json).map_err(|e| e.to_string())?;
     Ok(with(id, |e| e.dispatch(name, &args))?)
+}
+
+#[wasm_bindgen]
+pub fn needs_frame(id: u64) -> bool {
+    with(id, |e| {
+        e.reset
+            || e.changed
+            || e.continuous
+            || e.doc.changes_pending()
+            || e.doc.query_tick_due()
+            || e.doc.authored().version().0 != e.version
+            || e.doc.session_version() != e.session
+    })
 }

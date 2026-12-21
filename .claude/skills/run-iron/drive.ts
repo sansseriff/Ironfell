@@ -169,6 +169,13 @@ async function run(line: string) {
       // The overlay leaves before the document is fully in: the showcase
       // (a few seconds in a dev build) follows the demo.
       await page.waitForFunction(() => (globalThis as any).__documentOpened !== undefined, undefined, { timeout: 60_000 }).catch(() => {});
+      // The retained editor can sleep immediately after presenting.
+      if (await page.evaluate(() => (window as any).__iron?.engine === "retained")) {
+        await page.waitForFunction(async () =>
+          (await (window as any).__iron.command({op: "frame_stats"})).work.presents > 0);
+        await readPanel();
+        return out(`ready in ${Date.now() - t0} ms (retained); viewer panel ${JSON.stringify(panel)}`);
+      }
       let last = -1;
       let frames = 0;
       for (let i = 0; i < 120; i++) {

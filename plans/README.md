@@ -18,7 +18,7 @@ the product handoff, numbered Bitter Lesson plans and integration recovery queue
      [`specs/engine.md`](specs/engine.md), the grounded discrete-variation & inspectability
      plan in [`specs/patches.md`](specs/patches.md), and the post-mortem of the reverted
      universal patch algebra in [`notes/postmortem-universal-patch-algebra.md`](notes/postmortem-universal-patch-algebra.md).
-   - **Active renderer** · [A/B evidence and C boundary](rendering/implementation/production-roadmap.md). Web development belongs in `engine/`. `engine-bevy/` is frozen.
+   - **Active renderer** · [A–C evidence and remaining checks](rendering/implementation/production-roadmap.md). Web development belongs in `engine/`. `engine-bevy/` is frozen.
    - **Historical rendering performance** (stage H) uses [the rendering handoff](handoff-render.md) §4. See the
   [retained mesh renderer](rendering/retained-mesh.md) for the current implementation and the
   [Trial D investigation report](rendering/investigation-report.md) for earlier measurements.

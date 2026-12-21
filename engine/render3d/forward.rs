@@ -23,6 +23,10 @@ struct Slot {
     vertices: Buffer,
     indices: Buffer,
 }
+// A world owns the lookup. Cameras hold strong references to exactly
+// the slots they draw. Weak entries cannot keep deleted meshes resident.
+#[derive(Default)]
+pub struct Buffers(std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>);
 pub struct Forward {
     pipes: Vec<RenderPipeline>,
     bind: BindGroup,
@@ -39,7 +43,7 @@ pub struct Forward {
     objects: Buffer,
     depth: TextureView,
     msaa: Option<TextureView>,
-    slots: Vec<Slot>,
+    slots: Vec<Rc<Slot>>,
     last: Vec<[f32; 40]>,
     packed: bool,
     pub coalesce: bool,
@@ -193,6 +197,18 @@ impl Forward {
         size: [u32; 2],
         frame: &Frame,
     ) -> usize {
+        self.record_shared(d, q, enc, target, size, frame, None)
+    }
+    pub fn record_shared(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        enc: &mut CommandEncoder,
+        target: &TextureView,
+        size: [u32; 2],
+        frame: &Frame,
+        mut buffers: Option<&mut Buffers>,
+    ) -> usize {
         self.camera_data.clear();
         self.camera_data.extend_from_slice(&frame.camera);
         let mut bytes = self.camera.write(q, &mut self.camera_data);
@@ -272,14 +288,26 @@ impl Forward {
                 }
                 continue;
             }
+            let key = Rc::as_ptr(geo);
+            if let Some(slot) = buffers.as_ref().and_then(|b| b.0.get(&key)).and_then(|s| s.upgrade()) {
+                if i == self.slots.len() {
+                    self.slots.push(slot);
+                } else {
+                    self.slots[i] = slot;
+                }
+                continue;
+            }
             let v = bytemuck::cast_slice(&geo.vertices);
             let idx = bytemuck::cast_slice(&geo.indices);
             // Slots may share immutable buffers. Never overwrite a sibling.
-            let slot = Slot {
+            let slot = Rc::new(Slot {
                 data: geo.clone(),
                 vertices: buffer(d, v.len() as u64, BufferUsages::VERTEX),
                 indices: buffer(d, idx.len() as u64, BufferUsages::INDEX),
-            };
+            });
+            if let Some(b) = buffers.as_mut() {
+                b.0.insert(key, Rc::downgrade(&slot));
+            }
             if i == self.slots.len() {
                 self.slots.push(slot);
             } else {

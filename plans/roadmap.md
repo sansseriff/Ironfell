@@ -106,7 +106,8 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
-| [Retained web editor A and B](rendering/implementation/production-roadmap.md) | 2026-12-20 · Active WebGPU engine separated from frozen Bevy. Six smoke assertions on both, split views and SDK at 1×/2×, live Coax and three isolated pixel comparisons. Stop before C for the reference research review. |
+| [Reactive web editor C](rendering/implementation/production-roadmap.md) | 2026-12-20 · Demand scheduling, shared pages and 3D buffers, leaf and mesh patches, two-view typed stream. Six Coax windows per build show 75% fewer retired instructions and no reliable total CPU gain. Next isolate Chrome GPU process CPU. |
+| [Retained web editor A and B](rendering/implementation/production-roadmap.md) | 2026-12-20 · Active WebGPU engine separated from frozen Bevy. Six smoke assertions on both, split views and SDK at 1×/2×, live Coax and three isolated pixel comparisons. |
 | [Simulation rendering controls](../benchmarks/render/coax3d/engine-control.md) | 2026-12-20 · Matched Bevy host with retained and historical Vello backends. Isolated unnecessary data-only presentation and tested revisioned scattered updates. Next separate visual invalidation from clock demand and verify all live producers. |
 | [Persistent simulation and dataset audit](../benchmarks/render/coax3d/point-stream.md) | 2026-12-20 · Two views, 100k points, 960 movers. Splitting clock demand saved 63.5% of instructions and 11.2% of Chrome CPU per delivery on M5 WebGPU. Both web backends passed lifecycle and smoke checks. Next measure scattered edits within one ordered batch and isolate remaining renderer CPU. |
 | [Point publication and camera differential](../benchmarks/render/coax3d/point-cost.md) | 2026-12-20 · Removed scene coordinate reads from transaction metadata and status. Pan and fractional zoom with concurrent edits matched fresh renders on WebGPU and WebGL2. Next isolate continuous model updates from SDK authoring costs. |

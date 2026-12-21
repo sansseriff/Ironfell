@@ -30,10 +30,12 @@ the server running, install Bun dependencies once in
 `.claude/skills/run-iron`, then run `bun run test:engine` from the root.
 Set BASE for another port, DPR=2 for Retina and COAX_FIXTURE for a private
 animated document. See the [roadmap](../plans/rendering/implementation/production-roadmap.md)
-for the acceptance record and the required stop before C.
+for measured costs and remaining qualification checks.
 
-This is a working integration. A dirty frame can still project and draw all
-visible panels. SDK spatial inspection constructs an index on demand. Picking
+This is a working integration. The worker sleeps between explicit wakes.
+Each visible page consumes the settled changes once and shares recordings
+across panels. Camera-only updates reuse projection. Structure changes can
+still project and draw all visible panels. SDK spatial inspection constructs an index on demand. Picking
 uses local bounds. The forward path has fixed lights and a 1,024-draw limit
 per camera. Image planes, exact picking, full tool and shortcut coverage,
 rooms, 3D SDK queries, WebGL2 and native hosting are outside this milestone.

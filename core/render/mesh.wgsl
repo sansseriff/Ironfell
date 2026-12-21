@@ -15,6 +15,15 @@ struct V {
  let uv=select(point.zw,(p.xy*point.z+p.zw*point.w+tex.xy)*tex.zw,paint.x==1.);
  return V(vec4f(pos*scale+vec2f(-1,1),0,1),color,uv,paint,p);
 }
+// Slot 2 supplies local XY per instance. Translation and colour are constant
+// across the batch, so camera and paint changes never rewrite positions.
+@vertex fn vs_points(@location(0) point:vec4f, @location(2) axes:vec4f,
+ @location(3) scale:vec2f, @location(5) rgba:vec4f, @location(6) origin:vec4f,
+ @location(7) center:vec2f)->V {
+ let local=point.xy+center;
+ let pos=axes.xy*local.x+axes.zw*local.y+origin.xy;
+ return V(vec4f(pos*scale+vec2f(-1,1),0,1),rgba,vec2f(0),vec4f(0),vec4f(0));
+}
 fn sample_at(uv:vec2f)->vec4f{return textureSampleLevel(img,smp,uv,0.);}
 // W3C soft-light operates on straight channels. The overlap and
 // non-overlapping portions are then combined in premultiplied space.

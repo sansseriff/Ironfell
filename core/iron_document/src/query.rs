@@ -378,6 +378,11 @@ impl Queries {
         self.states.get(&n).map(|s| s.published_seq)
     }
 
+    /// Debounced or unsent work still needs time, an in-flight request can wake the host on completion.
+    pub(crate) fn tick_due(&self) -> bool {
+        !self.dirty.is_empty() || self.waiting.iter().any(|n| self.states.get(n).is_some_and(|s| s.pending.is_none() || s.asked != s.seen))
+    }
+
     /// Whether any request is unanswered: the host keeps frames coming.
     pub fn pending(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.waiting.iter().copied()

@@ -418,6 +418,42 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 }
 "#;
 
+// A stroked path can enclose unrelated controls (e.g. L-shaped axes).
+// Test the recorded, trimmed geometry only after bounds and clip rejection.
+fn path_hit(commands: &[DrawCmd], point: kurbo::Point) -> bool {
+    use display_list::Shape;
+    use kurbo::{ParamCurveNearest, Shape as _};
+    commands.iter().any(|cmd| match cmd {
+        DrawCmd::Fill { transform, shape: Shape::Path(path), fill_rule, .. } => {
+            let winding = path.winding(transform.inverse() * point);
+            match fill_rule {
+                peniko::Fill::NonZero => winding != 0,
+                peniko::Fill::EvenOdd => winding % 2 != 0,
+            }
+        }
+        DrawCmd::Stroke { transform, shape, style, .. } => {
+            let p = transform.inverse() * point;
+            let radius = style.width * 0.5;
+            match shape {
+                Shape::Series(series) => series.contains(p, radius),
+                // Only a round solid stroke is a constant-radius envelope.
+                // For dashes, caps and corners use the renderer's stroker.
+                Shape::Path(path)
+                    if !style.dash_pattern.is_empty()
+                        || style.start_cap != kurbo::Cap::Round
+                        || style.end_cap != kurbo::Cap::Round
+                        || style.join != kurbo::Join::Round =>
+                {
+                    kurbo::stroke(path.iter(), style, &Default::default(), 0.1).contains(p)
+                }
+                Shape::Path(path) => path.segments().any(|seg| seg.nearest(p, 0.1).distance_sq <= radius * radius),
+                _ => false,
+            }
+        }
+        _ => false,
+    })
+}
+
 impl Panels {
     pub fn hit(&self, doc: &Store, page: NodeId, point: kurbo::Point) -> Option<&projection::Item> {
         self.pages
@@ -434,6 +470,9 @@ impl Panels {
                             .contains((*transform).inverse() * (item.world.inverse() * point)),
                         _ => true,
                     })
+                    && interaction::pickable(doc, item.id)
+                    && (doc.tree().ty_of(item.id).is_none_or(|ty| ty.name() != "path")
+                        || path_hit(list.cmds(), item.world.inverse() * point))
             })
             .map(|(item, _)| item)
     }

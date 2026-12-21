@@ -716,6 +716,9 @@ impl Editor {
             Gesture::Pan => ("pan", None, None),
             Gesture::Orbit => ("orbit", None, None),
             Gesture::Drag(..) => ("drag", self.selection.first().copied(), None),
+            Gesture::Control(interaction::Control::Action { listener, label, .. }, ..) => {
+                (label.as_str(), Some(*listener), None)
+            }
             Gesture::Control(c, ..) => {
                 let (kind, leaf) = c.trace_target();
                 (kind, leaf.map(|l| l.node), leaf.map(|l| l.path))

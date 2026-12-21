@@ -334,3 +334,44 @@ All 27 gallery tabs loaded without errors. The four final 5K Fourier
 drag crops matched the incremental collections build exactly, and ten
 playback windows had zero model requests and full projections. The final
 harmonics drag measured 6.28 ms median and 9.32 ms p95 over 60 redraws.
+
+### Picking and dragging in iron_engine
+
+A component builder declares the drag on a container. A painted child can
+start the gesture. The nearest drag listener captures it until release,
+even if the child disappears. Explicit row handles can still edit a
+legend or label inside that container. To paint a decoration above another
+control without intercepting its input, set its `affords.style` to
+`select: inert`. The web picker skips such a subtree and continues looking
+underneath. The same exclusion applies to explicit `select: none`.
+Path bounds are an initial filter. Fills use their winding rule and round solid strokes
+use distance to the recorded centerline. Other vector strokes use the
+rendering stroker to account for dash gaps, joins and caps.
+
+Inside `tx.defineComponent` the public builder supports the following pattern.
+
+```js
+build(c) {
+  const offset = c.node(c.root, "let", { name: "offset", value: 0 });
+  const pad = c.node(c.root, "group", { name: "pad" });
+  c.node(pad, "rect", { width: 120, height: 80, fill: "#dddddd" });
+  const drag = c.node(pad, "on", { event: "drag", name: "slide pad" });
+  c.node(drag, "set", {
+    target: String(offset),
+    to: { bind: offset + " + " + drag + ".on.dx" }
+  });
+  c.node(pad, "rect", { x: { bind: String(offset) }, width: 10, height: 80, fill: "#0000ff" });
+  c.node(c.root, "rect", {
+    width: 120, height: 80, fill: "#ff0000", opacity: 0.3,
+    "affords.style": "select: inert"
+  });
+}
+```
+
+The builder runs once. The document evaluates the set expression during
+the gesture. Each move supplies incremental document-space dx and dy plus
+listener-local x and y. Release commits one undo step. This test covers
+ordinary unmodified drags. Modified selection, wheel routing and full
+container selection semantics require separate checks.
+
+See [the browser regression test](../../.claude/skills/run-iron/retained-plot.mjs).

@@ -6,8 +6,26 @@ use iron_document::{
 };
 use kurbo::{Affine, Point, Vec2};
 
+/// A decoration must let the hit search continue to the next painted item.
+pub fn pickable(doc: &Store, hit: NodeId) -> bool {
+    let tree = doc.tree();
+    let chain = contexts::chain_of(tree, hit);
+    let resolver = Resolver::new(tree, doc.contexts());
+    (0..chain.len()).rev().all(|i| {
+        let fields = resolver.values(&chain, i);
+        fields.source(Field::SELECT).is_none()
+            || !matches!(fields.get(Field::SELECT), "inert" | "none")
+    })
+}
+
 pub enum Control {
     Blocked,
+    Action {
+        listener: NodeId,
+        gesture: GestureId,
+        last: Point,
+        label: String,
+    },
     Drive(Drive),
     Activate(Leaf, String, f64),
 }
@@ -47,6 +65,7 @@ enum Mapping {
 impl Control {
     pub fn trace_target(&self) -> (&'static str, Option<Leaf>) {
         match self {
+            Self::Action { .. } => ("drag action", None),
             Self::Blocked => ("blocked", None),
             Self::Activate(leaf, ..) => ("activate", Some(*leaf)),
             Self::Drive(d) => (
@@ -189,11 +208,52 @@ impl Control {
             }
             return Some(Self::Drive(drive));
         }
-        None
+        // Capture the listener, not the painted child. A repeat row may
+        // disappear or be replaced while the gesture changes the viewport.
+        let listener = doc.listens_for(hit, "drag")?;
+        // Explicit row handles (e.g. legend offsets) own their own drags.
+        if ["transform2d.x", "transform2d.y"].iter().any(|field| {
+            matches!(doc.handle(hit, field.parse().unwrap()), Handle::Entry(_))
+        }) {
+            return None;
+        }
+        let focus = Focus {
+            world: composition::composition_of(tree, listener),
+            ..Default::default()
+        };
+        let unkeyed = resolver.view_values(&focus).is(Field::ANIMATE_KEYS, "off");
+        let gesture = doc.begin_gesture(&[listener]);
+        if unkeyed {
+            doc.unkeyed_gesture();
+        }
+        Some(Self::Action {
+            listener,
+            gesture,
+            last: point,
+            label: "drag".into(),
+        })
     }
 
     pub fn update(&mut self, doc: &mut Store, point: Point, moved: bool) {
         match self {
+            Self::Action { listener, gesture, last, label }
+                if point != *last && doc.active_gesture() == Some(*gesture) =>
+            {
+                let local = Affine::new(doc.world_affine(*listener).0).inverse() * point;
+                let delta = point - *last;
+                if !local.is_finite() || !delta.is_finite() {
+                    return;
+                }
+                *last = point;
+                match doc.pointer_action(*listener, "drag", [delta.x, delta.y, local.x, local.y, 0.]) {
+                    Ok(Some(name)) => *label = name,
+                    Ok(None) => doc.cancel_gesture(),
+                    Err(why) => {
+                        doc.cancel_gesture();
+                        log::warn!("Cannot preview drag: {why}");
+                    }
+                }
+            }
             Self::Drive(drive) => drive.update(doc, point),
             Self::Activate(..) if moved => *self = Self::Blocked,
             _ => {}
@@ -201,6 +261,13 @@ impl Control {
     }
     pub fn finish(self, doc: &mut Store, cancel: bool, now: u64) {
         match self {
+            Self::Action { gesture, label, .. } if doc.active_gesture() == Some(gesture) => {
+                if cancel {
+                    doc.cancel_gesture();
+                } else if let Some(Err(errors)) = doc.commit_gesture(label, Actor::Human, now) {
+                    log::warn!("Cannot commit drag: {errors:?}");
+                }
+            }
             Self::Drive(drive) => drive.finish(doc, cancel, now),
             Self::Activate(Leaf { node, path }, kind, step) if !cancel => {
                 let value = match (kind.as_str(), doc.resolved(node, path)) {

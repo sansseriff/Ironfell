@@ -206,3 +206,38 @@ interaction and six smoke assertions. Native document tests passed with
 692 successes and nine ignored after repairing stale gallery fixture paths.
 
 [Fourier playback](../../../benchmarks/render/frame/fourier.md) exercised the recorder directly. [Retained follow-up](../../../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) requires zero requests and full projections during warm cursor motion. The editor test moves nested rectangular and elliptical clips, hides and restores a leaf and checks pixels against forced reprojection. [Repeat insertion during motion](../../../benchmarks/render/frame/fourier.md#incremental-collections) checks zero projections, actual row additions, removals and reuse. Next measure presentation independently.
+
+### Picking and creation parity in iron_engine
+
+21 December 2026. The frozen host still contains Iron interaction semantics.
+Use those sources and their gesture fixtures as references. Keep durable
+edits in iron_document and transient input and overlays in the active host.
+
+1. **Picking.** [Candidate traversal](../../../engine-bevy/src/bevy_app/picking.rs#L636)
+   uses spatial bounds, ancestor clips, paint order and local transforms.
+   [Local tests](../../../engine-bevy/src/document_bridge/materialize.rs#L178)
+   use fill winding and distance to the path with a fixed five-unit tolerance.
+   iron_engine now uses its recorded paths, actual stroke widths and fills.
+   [Chrome checks](../../../.claude/skills/run-iron/retained-plot.mjs) passed
+   at 1× and 2× for curves, negative space, fills, trims and dashes over a
+   rectangle, four plot pan origins, undo and a JS-authored inert overlay.
+   Next test nested targets and [stationary hover](../../../.claude/skills/run-iron/picking.txt)
+   after movement, undo, same-version replacement and idle. Share candidate
+   resolution between hover, press and pen segment picking. Keep the segment
+   parameter for insertion. Recompute only for a changed pointer, camera or
+   relevant hit geometry. The current press search scans reverse paint order.
+2. **Rectangle and ellipse.** Follow [shape_tool.rs](../../../engine-bevy/src/bevy_app/shape_tool.rs).
+   Route toolbar and keymap commands into one active tool. Resolve the
+   destination and transform at press, including artboards and component
+   mains. Preview the box without document edits. Check reverse drag,
+   Shift aspect lock, Alt center, both together, grid and bypass, a 100×100
+   click, Escape, release, selection, return to select and single undo.
+3. **Pen.** Follow [pen.rs](../../../engine-bevy/src/bevy_app/pen.rs)
+   and the [gesture fixtures](../../../.claude/skills/run-iron/gestures.txt#L73).
+   Build on the same destination, coordinate conversion and overlay.
+   Click places a corner, drag mirrors handles, first anchor closes,
+   Enter or Escape finishes open. Verify one undo per point and no saved
+   rubber band. Then test shape-preserving cubic splits including the
+   closing edge, removal, snapping and handle editing. Retain editable
+   path, contour and point identity. Test resulting document data as well
+   as pixels and selection.

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Component drag routing](specs/component-authoring.md#picking-and-dragging-in-iron_engine) | 2026-12-21 · iron_engine routes painted hits to document drag listeners, skips inert overlays and checks path geometry. Oscillator and public SDK pad verified in Chrome. |
 | [Reactive plot components](specs/plot.md#reactive-plot-components) | 2026-12-21 · iron_engine kept paint, grid visibility, reference motion and label drags local at fixed bounds. Open layers send selected columns only. Four 5K Fourier drag endpoints matched Phase 2. |
 | [JS component authoring](specs/component-authoring.md#javascript-component-definitions-and-reactive-rows) | iron_engine and shared document library replaced 19 XML component sources with JavaScript and shared SDK intent constructors. Keyed c.repeat passed real placement and reorder checks. |
 | [Incremental collections](../benchmarks/render/frame/fourier.md#incremental-collections) | iron_engine retained 790 rows across 59 N changes, no full projections. Keyed reorder and empty/refill passed at 1× and 2×. |

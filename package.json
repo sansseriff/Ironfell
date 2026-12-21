@@ -14,7 +14,7 @@
     "wasm:bevy": ".claude/skills/run-iron/build.sh",
     "build": "bun run wasm && vite build",
     "build:bevy": "IRON_ENGINE=bevy vite build",
-    "test:engine": "bun .claude/skills/run-iron/retained-editor.mjs",
+    "test:engine": "bun .claude/skills/run-iron/retained-editor.mjs && bun .claude/skills/run-iron/retained-interactions.mjs",
     "preview": "vite preview",
     "check": "python3 scripts/generate-ui-protocol.py --check && bun scripts/generate-sdk-discovery.ts --check && tsc -p tsconfig.protocol.json && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json && tsc -p src-agent/tsconfig.json",
     "protocol": "python3 scripts/generate-ui-protocol.py && bun scripts/generate-sdk-discovery.ts",

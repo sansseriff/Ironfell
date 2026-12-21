@@ -28,7 +28,40 @@ struct Slot {
 // the slots they draw. Weak entries cannot keep deleted meshes resident.
 #[derive(Default)]
 pub struct Buffers(std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>);
+// Only the latest delta is needed. A reader that slept through two changes
+// reconciles directly with the current frame. New worlds start with a fresh token.
+#[derive(Default)]
+pub struct Revision {
+    current: Rc<()>,
+    previous: Option<Rc<()>>,
+    slots: Vec<usize>,
+}
+impl Revision {
+    pub fn advance(&mut self, mut slots: Vec<usize>) {
+        if slots.is_empty() {
+            return;
+        }
+        slots.sort_unstable();
+        self.previous = Some(std::mem::take(&mut self.current));
+        self.slots = slots;
+    }
+    fn since(&self, seen: &Rc<()>) -> Option<&[usize]> {
+        if Rc::ptr_eq(&self.current, seen) {
+            Some(&[])
+        } else if self
+            .previous
+            .as_ref()
+            .is_some_and(|old| Rc::ptr_eq(old, seen))
+        {
+            Some(&self.slots)
+        } else {
+            None
+        }
+    }
+}
 pub struct Forward {
+    seen: Option<Rc<()>>,
+    pub object_rows: usize,
     pipes: Vec<RenderPipeline>,
     layout: BindGroupLayout,
     pages: Vec<Page>,
@@ -230,6 +263,8 @@ impl Forward {
             packed: entry == "vs_tiles",
             coalesce: true,
             writes: 0,
+            seen: None,
+            object_rows: 0,
             camera_data: Vec::new(),
 
             cache_opaque: false,
@@ -256,7 +291,7 @@ impl Forward {
         size: [u32; 2],
         frame: &Frame,
     ) -> usize {
-        self.record_shared(d, q, enc, target, size, frame, None)
+        self.record_shared(d, q, enc, target, size, frame, None, None)
     }
     pub fn record_shared(
         &mut self,
@@ -267,6 +302,7 @@ impl Forward {
         size: [u32; 2],
         frame: &Frame,
         buffers: Option<&mut Buffers>,
+        revision: Option<&Revision>,
     ) -> usize {
         self.camera_data.clear();
         self.camera_data.extend_from_slice(&frame.camera);
@@ -334,28 +370,62 @@ impl Forward {
                         })
                 });
         self.writes = 0;
-        for (page, draws) in self.pages.iter_mut().zip(frame.draws.chunks(self.page_len)) {
-            let (written, calls) = upload(
-                q,
-                &page.objects,
-                &mut page.last,
-                draws.len(),
-                |i| draws[i].object,
-                self.coalesce,
-            );
-            bytes += written;
-            self.writes += calls;
+        // A matching token also guarantees stable order, geometry and page lengths.
+        let changed = revision.and_then(|rev| rev.since(self.seen.as_ref()?));
+        self.seen = revision.map(|rev| rev.current.clone());
+        self.object_rows = changed.map_or(count, <[usize]>::len);
+        if let Some(mut slots) = changed {
+            while let Some((&start, rest)) = slots.split_first() {
+                let page = &mut self.pages[start / self.page_len];
+                let offset = start % self.page_len;
+                slots = rest;
+                let mut n = 1;
+                while self.coalesce
+                    && offset + n < page.last.len()
+                    && slots.first() == Some(&(start + n))
+                {
+                    n += 1;
+                    slots = &slots[1..];
+                }
+                let rows = &mut page.last[offset..offset + n];
+                for (row, draw) in rows.iter_mut().zip(&frame.draws[start..]) {
+                    *row = draw.object;
+                }
+                let data = bytemuck::cast_slice(rows);
+                q.write_buffer(
+                    &page.objects,
+                    (offset * size_of::<[f32; 40]>()) as u64,
+                    data,
+                );
+                bytes += data.len();
+                self.writes += 1;
+            }
+        } else {
+            for (page, draws) in self.pages.iter_mut().zip(frame.draws.chunks(self.page_len)) {
+                let (written, calls) = upload(
+                    q,
+                    &page.objects,
+                    &mut page.last,
+                    draws.len(),
+                    |i| draws[i].object,
+                    self.coalesce,
+                );
+                bytes += written;
+                self.writes += calls;
+            }
         }
-
         // Keep displaced slots alive until the whole reorder is resolved.
         // Another camera can still hold an older revision of the same mesh.
         let meshes = &frame.draws[..if self.packed { count.min(1) } else { count }];
-        let first = self
-            .slots
-            .iter()
-            .zip(meshes)
-            .take_while(|(s, draw)| Rc::ptr_eq(&s.data, &draw.geometry))
-            .count();
+        let first = if changed.is_some() {
+            meshes.len()
+        } else {
+            self.slots
+                .iter()
+                .zip(meshes)
+                .take_while(|(s, draw)| Rc::ptr_eq(&s.data, &draw.geometry))
+                .count()
+        };
         if first < meshes.len() || first < self.slots.len() {
             let mut local = Buffers::default();
             let cache = buffers.unwrap_or(&mut local);
@@ -579,7 +649,7 @@ fn forward_pages_rebind_patch_and_retire() {
     // Exercise the device limit without allocating hundreds of megabytes.
     p.page_len = 1025;
     let mut buffers = Buffers::default();
-    let mut run = |p: &mut Forward, frame: &Frame| {
+    let mut record = |p: &mut Forward, frame: &Frame, revision: Option<&Revision>| {
         let mut enc = g.device.create_command_encoder(&Default::default());
         let bytes = p.record_shared(
             &g.device,
@@ -589,10 +659,12 @@ fn forward_pages_rebind_patch_and_retire() {
             [W, H],
             frame,
             Some(&mut buffers),
+            revision,
         );
         g.queue.submit([enc.finish()]);
         bytes
     };
+    let mut run = |p: &mut Forward, frame: &Frame| record(p, frame, None);
     let triangle = |alpha| {
         Rc::new(Geometry {
             vertices: vec![
@@ -667,11 +739,37 @@ fn forward_pages_rebind_patch_and_retire() {
     sibling.resize(&g.device, g.view.texture());
     assert_eq!(run(&mut sibling, &frame), 0);
     assert_eq!(center(), pixel);
+    // Two independent readers. Both see the initial state, only one consumes
+    // the next two changes. Cross the storage page boundary in one delta.
+    let mut rev = Revision::default();
+    record(&mut p, &frame, Some(&rev));
+    record(&mut sibling, &frame, Some(&rev));
+    frame.camera[12] = 0.01;
+    assert_eq!(record(&mut p, &frame, Some(&rev)), 4);
+    assert_eq!(p.object_rows, 0);
+    frame.camera[12] = 0.;
+    for i in 1023..1026 {
+        frame.draws[i].object[32] = 0.3;
+    }
+    rev.advance(vec![1025, 1023, 1024]);
+    assert_eq!(record(&mut p, &frame, Some(&rev)), 4 + 480);
+    assert_eq!((p.object_rows, p.writes), (3, 2));
+    frame.draws[1025].object[12] = 2.;
+    rev.advance(vec![1025]);
+    assert_eq!(record(&mut p, &frame, Some(&rev)), 160);
+    let warm = center();
+    record(&mut sibling, &frame, Some(&rev));
+    assert_eq!(sibling.object_rows, 1026);
+    assert_eq!(center(), warm);
+    record(&mut sibling, &frame, Some(&Revision::default()));
+    assert_eq!(sibling.object_rows, 1026);
+    assert_eq!(center(), warm);
+    record(&mut p, &small, None);
     drop(sibling);
     assert_eq!(old.strong_count(), 0);
 
     frame.draws.clear();
     frame.scalars.clear();
-    assert_eq!(run(&mut p, &frame), 0);
+    assert_eq!(record(&mut p, &frame, None), 0);
     assert!(p.pages.is_empty() && p.slots.is_empty() && buffers.0.is_empty());
 }

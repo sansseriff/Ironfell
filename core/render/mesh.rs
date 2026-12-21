@@ -319,9 +319,8 @@ struct Draw {
     paint: Paint,
     mode: Mode,
 }
-// The two non-default composites in the shipped COLRv1 fonts. Skrifa
-// isolates each backdrop in an outer source-over group, then nests its
-// source as the last child. Only that pair may be combined this way.
+// Sibling masks and COLRv1 isolate the backdrop in an outer source-over
+// group, then nest the source as its last child. Only fuse this pair.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Composite {
     SourceIn,
@@ -359,6 +358,33 @@ fn composite_rect(draws: &[Draw], size: Extent3d) -> Rect {
         })
         .reduce(|a, b| a.union(b))
         .unwrap_or_default()
+        .expand()
+        .intersect(viewport)
+}
+
+fn effect_rect(effect: Effect, draws: &[Draw], size: Extent3d) -> Rect {
+    let viewport = Rect::new(0., 0., size.width as f64, size.height as f64);
+    // Destination operators may also affect pixels outside the source.
+    if matches!(effect, Effect::Blend(_)) {
+        return viewport;
+    }
+    let r = composite_rect(draws, size);
+    if r.is_zero_area() {
+        return r;
+    }
+    let (sigma, [x, y]) = match effect {
+        Effect::Blur(s) => (s, [0., 0.]),
+        Effect::Shadow(s, offset, _) => (s, offset),
+        _ => return r,
+    };
+    // Match mesh.wgsl's last tap, with one guard pixel for linear filtering.
+    // Keep the unshifted horizontal pass as well as the shifted vertical one.
+    let sigma = sigma.max(0.01);
+    let step = (sigma * 0.25).max(1.);
+    let pad = ((3. * sigma / step).ceil() * step) as f64 + 1.;
+    let padded = r.inflate(pad, pad);
+    padded
+        .union(padded + kurbo::Vec2::new(x as f64, y as f64))
         .expand()
         .intersect(viewport)
 }
@@ -1190,8 +1216,9 @@ impl Renderer {
     }
     /// Release transient attachments when their last matching view goes away.
     /// Submitted commands retain their own references through WebGPU.
-    pub fn trim_scratch(&mut self, active: &[[u32;2]]) {
-        self.scratch.retain(|(v,_)|active.contains(&[v.texture().width(),v.texture().height()]));
+    pub fn trim_scratch(&mut self, active: &[[u32; 2]]) {
+        self.scratch
+            .retain(|(v, _)| active.contains(&[v.texture().width(), v.texture().height()]));
     }
 
     pub fn render(
@@ -1219,13 +1246,6 @@ impl Renderer {
         }
         let mut layers = vec![];
         let mut draws = vec![];
-        let full = Affine::scale_non_uniform(size.width as f64, size.height as f64);
-        let layer = |tex: TextureView, mode, a, b| Draw {
-            mesh: None,
-            m: full,
-            paint: Paint::Layer(tex, a, b),
-            mode,
-        };
         let mut pass_index = 0;
         let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw]| {
             if pass_index == scene.placements.len() {
@@ -1289,11 +1309,7 @@ impl Renderer {
                     }
                     // Keep all overlapping children in one group. The integer
                     // offset preserves the sample grid. Filters require outsets.
-                    let r = if matches!(effect, Effect::Opacity(_)) {
-                        composite_rect(&draws[n..], size)
-                    } else {
-                        Rect::new(0., 0., size.width as f64, size.height as f64)
-                    };
+                    let r = effect_rect(effect, &draws[n..], size);
                     if r.is_zero_area() {
                         draws.truncate(n);
                         continue;
@@ -1311,6 +1327,14 @@ impl Renderer {
                     let src = surface(d, extent, COLOR, 1);
                     record(self, &src, &draws[n..]);
                     draws.truncate(n);
+                    let scale = Affine::scale_non_uniform(r.width(), r.height());
+                    let placed = Affine::translate(r.origin().to_vec2()) * scale;
+                    let layer = |m, tex, mode, a, b| Draw {
+                        mesh: None,
+                        m,
+                        paint: Paint::Layer(tex, a, b),
+                        mode,
+                    };
                     let mut mode = Mode::Over;
                     let mut alpha = 1.;
                     match effect {
@@ -1323,29 +1347,27 @@ impl Renderer {
                             }
                         }
                         Effect::Blur(s) | Effect::Shadow(s, ..) => {
-                            let temp = surface(d, size, COLOR, 1);
+                            let temp = surface(d, extent, COLOR, 1);
                             record(
                                 self,
                                 &temp,
-                                &[layer(src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
+                                &[layer(scale, src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
                             );
                             if let Effect::Shadow(_, offset, c) = effect {
                                 draws.push(layer(
+                                    placed,
                                     temp,
                                     mode,
                                     [8., s, offset[0], offset[1]],
                                     c.premultiply().components,
                                 ));
                             } else {
-                                draws.push(layer(temp, mode, [7., s, 0., 0.], [0.; 4]));
+                                draws.push(layer(placed, temp, mode, [7., s, 0., 0.], [0.; 4]));
                                 continue;
                             }
                         }
                     }
-                    let mut result = layer(src, mode, [5., alpha, 0., 0.], [0.; 4]);
-                    result.m = Affine::translate(r.origin().to_vec2())
-                        * Affine::scale_non_uniform(r.width(), r.height());
-                    draws.push(result);
+                    draws.push(layer(placed, src, mode, [5., alpha, 0., 0.], [0.; 4]));
                 }
             }
         }

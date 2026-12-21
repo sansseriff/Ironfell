@@ -6,12 +6,14 @@ use glam::UVec2;
 mod display_list;
 #[path = "render3d/forward.rs"]
 mod forward;
+mod interaction;
 #[allow(dead_code, unexpected_cfgs)]
 #[path = "../core/render/mesh.rs"]
 mod mesh;
 mod projection;
 #[path = "../core/render/retained_buffer.rs"]
 mod retained_buffer;
+mod timeline;
 use forward::{Draw, Forward, Frame, Geometry};
 use iron_document::{Interest, NodeId, Store, query};
 use serde_json::{Value, json};
@@ -248,6 +250,8 @@ struct Work {
     spatial_ms: f64,
     submit_ms: f64,
     asks: u64,
+    recordings: u64,
+    object_rows: u64,
     projections: u64,
     placements: u64,
     pan_replays: u64,

@@ -8,6 +8,7 @@ including different proposed first steps.
 
 | Question | Source study | Result |
 |---|---|---|
+| How should a camera catch up? | [Ordered edits and camera revisions](adaptive-updates.md) | Follow-up outside the original inventory. Keep reader identity through reorder, coalesce adjacent writes, reconcile skipped revisions. |
 | What does Aardvark add? | [Reactive execution](reactive-execution.md) | Separate observer progress, membership, content and handle changes in existing consumers. |
 | When can we overwrite a resource? | [Resources](resource-management.md) | Test divergent revisions and delayed atlas users before changing ownership. |
 | When is a curve reusable? | [Geometry](geometry.md) | Keep local geometry while source, semantics and device error permit it. |

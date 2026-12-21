@@ -120,10 +120,24 @@ impl Page {
                 }
                 let list = old
                     .as_deref()
-                    .and_then(|p| p.items.get(i))
-                    .filter(|(old, list)| old.id == item.id && list.cmds() == commands)
+                    .and_then(|p| {
+                        // Retain the immutable recording even when an earlier sibling was inserted.
+                        let same = |(old, list): &(projection::Item, Arc<Recorded>)| {
+                            old.id == item.id && list.cmds() == commands
+                        };
+                        p.items.get(i).filter(|pair| same(pair)).or_else(|| {
+                            p.occurrences
+                                .get(&item.id)?
+                                .iter()
+                                .map(|&j| &p.items[j])
+                                .find(|pair| same(pair))
+                        })
+                    })
                     .map(|(_, l)| l.clone())
-                    .unwrap_or_else(|| Arc::new(Recorded::of(commands)));
+                    .unwrap_or_else(|| {
+                        gpu.work.recordings += 1;
+                        Arc::new(Recorded::of(commands))
+                    });
                 (item, list)
             })
             .collect();
@@ -151,23 +165,60 @@ impl Page {
             .chain(&delta.geometry.placement)
             .filter(|id| self.reads.contains(id))
             .collect();
-        let mut edits = Vec::new();
+        let mut affected = std::collections::BTreeSet::new();
+        let tree = doc.tree();
         for id in ids {
-            let Some(indices) = self.occurrences.get(id) else {
+            if let Some(indices) = self.occurrences.get(id) {
+                affected.extend(indices.iter().copied());
+                continue;
+            }
+            let Some(node) = tree.live(*id) else {
                 return false;
             };
-            for &i in indices {
-                let Some(item) = self.items[i].0.refresh(doc) else {
-                    return false;
-                };
-                edits.push((i, item));
+            if tree.has(*id, iron_document::FacetKind::Mask) {
+                return false;
+            }
+            let children = tree.children(*id);
+            match node.ty.name() {
+                "let" | "port" | "trace" if children.is_empty() => continue,
+                "empty"
+                    if delta
+                        .values
+                        .iter()
+                        .chain(&delta.marks)
+                        .chain(&delta.slots)
+                        .filter(|l| l.node == *id)
+                        .all(|l| l.path.facet == iron_document::FacetKind::Transform2d) =>
+                {
+                    for child in children.iter() {
+                        let Some(indices) = self.occurrences.get(child) else {
+                            return false;
+                        };
+                        for &i in indices {
+                            if !self.items[i].0.follows_parent() {
+                                return false;
+                            }
+                            affected.insert(i);
+                        }
+                    }
+                }
+                _ => return false,
             }
         }
+        let mut edits = Vec::with_capacity(affected.len());
+        for i in affected {
+            let Some(item) = self.items[i].0.refresh(doc) else {
+                return false;
+            };
+            edits.push((i, item));
+        }
+        self.dirty = !edits.is_empty();
         work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let (old, list) = &mut self.items[i];
             let cmds = std::mem::take(&mut item.commands);
             if list.cmds() != cmds {
+                work.recordings += 1;
                 *list = Arc::new(Recorded::of(cmds));
             }
             *old = item;
@@ -196,6 +247,25 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 "#;
 
 impl Panels {
+    pub fn hit(&self, doc: &Store, page: NodeId, point: kurbo::Point) -> Option<&projection::Item> {
+        self.pages
+            .get(&page)?
+            .items
+            .iter()
+            .rev()
+            .find(|(item, list)| {
+                use kurbo::Shape as _;
+                item.hit(doc, point)
+                    && list.cmds().iter().all(|cmd| match cmd {
+                        DrawCmd::PushClip { transform, shape } => shape
+                            .to_path()
+                            .contains((*transform).inverse() * (item.world.inverse() * point)),
+                        _ => true,
+                    })
+            })
+            .map(|(item, _)| item)
+    }
+
     pub async fn new(canvas: web_sys::OffscreenCanvas) -> Result<Self, JsValue> {
         let instance = Instance::default();
         let surface = instance
@@ -668,6 +738,7 @@ impl Painter<'_> {
             World::build(doc, page, HashMap::new())
         });
         world.used = true;
+        let revision = &world.revision;
         let buffers = &mut world.buffers;
         let frame = &mut world.frame;
         let camera_start = now_ms();
@@ -771,7 +842,9 @@ impl Painter<'_> {
             size,
             frame,
             Some(buffers),
+            Some(revision),
         ) as u64;
+        self.work.object_rows += camera.renderer.object_rows as u64;
         self.work.instances_3d += frame.draws.len() as u64;
         self.work.cameras += 1;
         self.work.spatial_ms += now_ms() - started;
@@ -822,6 +895,7 @@ struct World {
     slots: HashMap<NodeId, usize>,
     prototypes: std::collections::HashSet<NodeId>,
     buffers: forward::Buffers,
+    revision: forward::Revision,
     bounds: Vec<(Vec3, Vec3)>,
     extent: Option<(Vec3, Vec3)>,
     dirty: bool,
@@ -946,6 +1020,7 @@ impl World {
             slots,
             prototypes,
             buffers: Default::default(),
+            revision: Default::default(),
             bounds,
             extent: None,
             dirty: true,
@@ -1002,6 +1077,7 @@ impl World {
                 }
             }
         }
+        let mut slots = Vec::new();
         if !rebuild {
             for (id, i) in changed {
                 let Some((lo, hi, draw)) = object(doc, id, &self.models[&id]) else {
@@ -1020,6 +1096,7 @@ impl World {
                         self.bounds[i] = (lo, hi);
                     }
                     self.dirty = true;
+                    slots.push(i);
                     work.patches += 1;
                 }
             }
@@ -1030,6 +1107,8 @@ impl World {
             self.buffers = buffers;
             self.used = false;
             work.rebuilds += 1;
+        } else {
+            self.revision.advance(slots);
         }
     }
 }

@@ -23,7 +23,9 @@ zoom, orbit, resize, close and a new SDK document. DPR=2 repeats at 2×.
 COAX_FIXTURE adds document replacement, changing cutaway pixels and four
 mesh patches per warm draw with no projection or rebuild. Readiness waits
 for a first presentation because the retained worker can immediately sleep.
-The editor check also compares undo and inverse pan crops and checks
+The interaction check expects scrub, retime, trim, undo, next and toggle,
+then slider, linked pixels, undo, cancel, sleep and Pulses. Use a fresh browser
+context for the full gallery after the minimal layout. The editor check also compares undo and inverse pan crops and checks
 nested rectangular and elliptical clip coverage at 1× and 2×. The linked
 stream check pans just one view and verifies unchanged GPU point bytes.
 
@@ -96,7 +98,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | step | typical time |
 |---|---|
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
-| `bun run test:engine` with live Coax, M5 | ~10 s |
+| `bun run test:engine` with live Coax and interactions, M5 | ~20 s |
 | `MATRIX=all COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([WebGPU controls](../../../benchmarks/render/coax3d/engine-control.md)) | ~25 s per launch. Expect one paused row and eight active windows. Thread, gate and circle variants take ~16–20 s each. |
 | `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([setup](../../../benchmarks/render/coax3d/point-stream.md)) | ~17 s per launch. Six JSON rows with zero fixed evaluations. `CHECK=1` takes ~9 s, needs no counters and checks two panels, preview, undo and reload. Set `GFX=webgl2` for the second correctness run. |
 | `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-cost.mjs` ([macOS setup](../../../benchmarks/render/coax3d/point-cost.md)) | ~6 s per launch. Expect eight JSON rows covering 0, 10,000 and 100,000 points and one delivered answer per edit. |

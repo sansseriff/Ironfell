@@ -15,6 +15,9 @@ explain why CPU time varied despite lower work. [High-refresh checks](../../benc
 passed on the 144 Hz ARZOPA with iron_engine. [5K canvas measurements](../../benchmarks/render/coax3d/retained-5k.md)
 verified ~144 redraws/s with downscaled output. [Pass controls and demo tests](../../benchmarks/render/coax3d/retained-demo.md)
 verified the 32 vq-1 reference views, including the original narrow crop.
+[Engine maturation](../rendering/implementation/production-roadmap.md#engine-maturation)
+added real input checks, bounded mask and filter work, and sparse 3D camera updates.
+Next isolate why Pulses still repacks about 601 KB per draw after sparse projection.
 Next verify localized fidelity, device loss and clip-heavy scaling. The ordinary whole-CPU goal stays open.
 
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)

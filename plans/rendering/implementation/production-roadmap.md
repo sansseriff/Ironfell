@@ -202,6 +202,65 @@ Reading thousands more lines without a specific failure would not explain
 the Chrome process measurements. The [qualification gates](qualification.md)
 remain open for production quality.
 
+## Engine maturation
+
+21 December 2026, first implementation pass. Active editor iron_engine WebGPU,
+M5 Chrome with Metal, normal `?demo` and `?demo&showcase=0` entry points.
+The old engine is a frozen reference. See the [additional source review](../research/adaptive-updates.md).
+
+1. **Reactive scene.** Preserve recordings by node and equal commands across
+   sibling insertion. Recompute occurrence placement and order. Stage all edits
+   before publication. Non-drawing leaf inputs can rely on their downstream
+   changes. Pure transforms of plain empty parents can refresh their immediate
+   leaves. Visibility, changed mask membership, nested or clipped dependencies
+   that cannot be reconstructed locally still trigger traversal.
+2. **Interaction.** Pick a retained occurrence and map into its composition.
+   Resolve the context chain before selecting or moving a shape. Numeric
+   tracks, sliders and rings drive Store handles. Step, cycle and toggle act on
+   release. The timeline DOM and canvas use the same plan. Axis navigation
+   changes session fields. Retiming and trimming use reversible bindings.
+   The historical timeline script aimed at y=137 while the live row was at
+   y=93. Its subsequent undo deleted the demo. Derive test positions from
+   the current rows. Never count a printed diagnostic as a passing assertion.
+3. **2D.** Following the [compositing study](../research/compositing.md),
+   isolate a mask and the following sibling group and use source-in. Preserve
+   enclosing layer boundaries when refreshing a leaf. Bound blur and shadow
+   passes by integer extents including shader taps and offsets. At 1× and 2×,
+   check outside, interior and opposite edge, move the mask without full
+   projection and require byte-identical undo. The Pulses crest now fades
+   without painting the mask black.
+4. **3D.** A world retains one sorted change set. Each forward camera owns its
+   last revision token. A current camera skips object and mesh comparison.
+   An immediate successor writes adjacent changed slots together within a page.
+   On missed revisions or world replacement reconcile the latest frame. No
+   missed-frame queue. An orbit on the live assembly processed zero upload
+   rows. Coax processed four per warm draw. The native Metal forward harness
+   verified a four-byte camera change, three rows in two writes across a page
+   boundary, a second camera missing two edits, equal center pixels and release.
+
+**Evidence.** Run `bun run test:engine` at DPR=1 and DPR=2 with BASE and
+COAX_FIXTURE. The [interaction test](../../../.claude/skills/run-iron/retained-interactions.mjs)
+checks 633 → 505 nm, unchanged placement, linked pixels, undo, Escape, idle
+sleep, 2.60 s scrub, clip and key drags and column buttons. Three native
+controls tests passed, including a meter needle driving its bound pivot.
+Run `cargo test --target aarch64-apple-darwin -p iron_engine --test controls`
+and `cargo test --target aarch64-apple-darwin -p iron-render-bench --bin iron-render-bench forward_pages_rebind_patch_and_retire -- --ignored`.
+The renderer passed 27 gallery tabs in both themes at light 1× and dark 2×,
+32 vq-1 comparisons (worst RGB MAE 0.695/255), emoji, stream and six smoke
+assertions. The gallery and vq checks preceded the final control-only extension.
+Brotli q11 WASM was 2,639,949 bytes.
+
+**Next unmet checks.** Pulses at 3600 × 2240, 126 redraws in 2.10 s,
+averaged 0.03 full projections per redraw (previously one), 15.47 leaf patches,
+0.75 ms projection, 2.15 ms composition and 601,071 packed bytes. Composition
+and bytes barely changed. Separate dynamic band tessellation from copying
+unchanged neighbors and count actual GPU transfers before choosing a new
+batch layout. Test a pinned frame against a cold traversal and measure at
+physical high refresh. Verify exact shape picking, hover, resize, actions,
+timeline keyboard behavior, toggle and cycle in the browser. Check hidden
+resource pressure and device loss. 3D still visits draws during submission.
+No production parity or overall CPU reduction claim.
+
 ## Historical Bevy experiments
 
 The numbered milestones and work order below describe the earlier host.

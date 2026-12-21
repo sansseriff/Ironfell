@@ -56,6 +56,7 @@ pub struct Editor {
     keymaps: BTreeMap<String, String>,
 }
 enum Gesture {
+    Control(interaction::Control, Affine, Point),
     Pan,
     Orbit,
     Drag(iron_document::DragHandle, Affine),
@@ -253,7 +254,8 @@ impl Editor {
         let session = self.doc.session_version();
         let authored = version != self.version;
         let reset = self.reset;
-        let structure = reset || delta.structural() || delta.geometry.structure || !delta.relations.is_empty();
+        let structure =
+            reset || delta.structural() || delta.geometry.structure || !delta.relations.is_empty();
         if structure {
             self.sync_views();
         }
@@ -329,6 +331,43 @@ impl Editor {
                     _ => clock::timeline_axis(&mut self.doc, arg)?,
                 }
             }
+            "state_key" => {
+                let [Value::String(key)] = args else {
+                    return Err("expected key id".into());
+                };
+                timeline::state_key(&self.doc, key)
+                    .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "timeline_rows" => {
+                let Some((comp, plan)) = self.timeline.as_ref().filter(|(_, p)| !p.is_stale())
+                else {
+                    return Ok(json!({"ok":false}).to_string());
+                };
+                let zoom = self
+                    .views
+                    .iter()
+                    .find(|v| Some(v.id.as_str()) == args.first().and_then(Value::as_str))
+                    .map_or(1., |v| v.transform.as_coeffs()[0] / self.dpr);
+                timeline::rows(&self.doc, *comp, plan, zoom)
+            }
+            "timeline_key" | "inspect_animate" => {
+                let result = match (name, args) {
+                    ("timeline_key", [Value::String(action), Value::String(clip)]) => {
+                        timeline::key(&mut self.doc, action, clip)
+                    }
+                    (
+                        "inspect_animate",
+                        [
+                            Value::String(node),
+                            Value::String(leaf),
+                            Value::String(action),
+                        ],
+                    ) => timeline::animate(&mut self.doc, node, leaf, action),
+                    _ => Err(format!("invalid arguments to {name}")),
+                }?;
+                self.changed = true;
+                result
+            }
             "query_result" => {
                 let (node, seq, ok, payload) =
                     serde_json::from_value::<(NodeId, u64, bool, Value)>(json!(args))
@@ -384,13 +423,32 @@ impl Editor {
         let at = Point::new(x as f64 * self.dpr, y as f64 * self.dpr);
         let delta = at - self.pointer;
         self.pointer = at;
-        let Some((panel, g)) = &self.gesture else {
+        let Some((panel, g)) = &mut self.gesture else {
             return;
         };
         let Some(v) = self.views.iter_mut().find(|v| v.id == *panel) else {
             return;
         };
         match g {
+            Gesture::Control(drive, into_page, start) => drive.update(
+                &mut self.doc,
+                *into_page * v.world(at),
+                at.distance(*start) > 3. * self.dpr,
+            ),
+            Gesture::Pan
+                if self
+                    .timeline
+                    .as_ref()
+                    .is_some_and(|(page, _)| *page == v.page) =>
+            {
+                timeline::navigate(
+                    &mut self.doc,
+                    -delta.x / self.dpr,
+                    -delta.y / self.dpr,
+                    0.,
+                    0.,
+                );
+            }
             Gesture::Pan => v.transform = Affine::translate(delta) * v.transform,
             Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
             Gesture::Drag(h, into_page) => {
@@ -417,10 +475,21 @@ impl Editor {
             return;
         }
         let world = v.world(self.pointer);
-        let hit = projection::project(&self.doc, v.page)
-            .into_iter()
-            .rev()
-            .find(|l| l.bounds.contains(l.world.inverse() * world));
+        let hit = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.hit(&self.doc, v.page, world));
+        if self.modifiers == 0
+            && let Some(l) = hit
+        {
+            let into_page = Affine::new(self.doc.world_affine(l.id).0) * l.world.inverse();
+            if let Some(drive) = interaction::Control::begin(&mut self.doc, l.id, into_page * world)
+            {
+                self.gesture = Some((panel, Gesture::Control(drive, into_page, self.pointer)));
+                self.changed = true;
+                return;
+            }
+        }
         let selected: Vec<_> = hit.iter().map(|l| (l.id, Default::default())).collect();
         let _ = self.doc.set_selection(&selected);
         self.selection = hit.iter().map(|l| l.id).collect();
@@ -433,6 +502,9 @@ impl Editor {
                 let into_page = Affine::new(self.doc.world_affine(l.id).0) * l.world.inverse();
                 let p = l.world.inverse() * world;
                 self.doc.begin_gesture(&[l.id]);
+                if v.page.is_session() {
+                    self.doc.unkeyed_gesture();
+                }
                 self.gesture = Some((
                     panel,
                     Gesture::Drag(self.doc.begin_drag(l.id, [p.x, p.y]), into_page),
@@ -441,20 +513,29 @@ impl Editor {
         }
     }
     fn finish(&mut self, cancel: bool) {
-        if let Some((_, Gesture::Drag(h, _))) = self.gesture.take() {
-            self.doc.end_drag(&h);
-            if cancel {
-                self.doc.cancel_gesture();
-            } else if let Some(Err(e)) = self.doc.commit_gesture(
-                "Move",
-                iron_document::Actor::Human,
-                js_sys::Date::now() as u64,
-            ) {
-                emit(json!({"ty":"commandFailed","id":"move","reason":format!("{e:?}")}));
+        let Some((_, gesture)) = self.gesture.take() else {
+            return;
+        };
+        match gesture {
+            Gesture::Control(drive, _, _) => {
+                drive.finish(&mut self.doc, cancel, js_sys::Date::now() as u64)
             }
-            self.changed = true;
-            emit(json!({"ty":"scopeReady"}));
+            Gesture::Pan | Gesture::Orbit => return,
+            Gesture::Drag(h, _) => {
+                self.doc.end_drag(&h);
+                if cancel {
+                    self.doc.cancel_gesture();
+                } else if let Some(Err(e)) = self.doc.commit_gesture(
+                    "Move",
+                    iron_document::Actor::Human,
+                    js_sys::Date::now() as u64,
+                ) {
+                    emit(json!({"ty":"commandFailed","id":"move","reason":format!("{e:?}")}));
+                }
+            }
         }
+        self.changed = true;
+        emit(json!({"ty":"scopeReady"}));
     }
     fn message(&mut self, r: request::Request) -> Value {
         use request::Request::*;
@@ -495,6 +576,9 @@ impl Editor {
                                 (composition, [x as u32, y as u32, w as u32, h as u32]),
                             );
                         } else {
+                            if self.gesture.as_ref().is_some_and(|g| g.0 == id) {
+                                self.finish(true);
+                            }
                             self.specs.remove(&id);
                         }
                         self.changed = true;
@@ -531,7 +615,26 @@ impl Editor {
                         if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
                             let unit = if mode == 0 { 1. } else { 16. };
                             let at = v.local(self.pointer).to_vec2();
-                            if self.modifiers & 14 != 0 {
+                            if self
+                                .timeline
+                                .as_ref()
+                                .is_some_and(|(page, _)| *page == v.page)
+                            {
+                                let (x, y) = (dx as f64 * unit, dy as f64 * unit);
+                                if self.modifiers & 14 != 0 {
+                                    timeline::navigate(
+                                        &mut self.doc,
+                                        0.,
+                                        0.,
+                                        y * 0.003,
+                                        at.x / self.dpr,
+                                    );
+                                } else if self.modifiers & 1 != 0 && x == 0. {
+                                    timeline::navigate(&mut self.doc, y, 0., 0., 0.);
+                                } else {
+                                    timeline::navigate(&mut self.doc, x, y, 0., 0.);
+                                }
+                            } else if self.modifiers & 14 != 0 {
                                 let z = v.transform.as_coeffs()[0] / self.dpr;
                                 v.transform = Affine::translate(at)
                                     * Affine::scale(

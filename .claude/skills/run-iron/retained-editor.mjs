@@ -86,6 +86,7 @@ try {
   await page.waitForTimeout(150);
   assert.notEqual((await camera("spatial")).orbit, right.orbit);
   assert.deepEqual(await camera("viewer"), moved);
+  assert.equal((await counters()).work.object_rows, zoomed.work.object_rows, "orbit scanned object rows");
   assert.equal((await counters()).views.viewer,zoomed.views.viewer);
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.waitForTimeout(400);
@@ -108,6 +109,7 @@ try {
     assert.equal(active.work.projections,warm.work.projections);
     assert.equal(active.work.rebuilds,warm.work.rebuilds);
     assert.equal(active.work.patches-warm.work.patches,4*(active.views.viewer-baseline));
+    assert.equal(active.work.object_rows-warm.work.object_rows,active.work.patches-warm.work.patches);
     assert.ok(active.views.viewer > baseline + 2, "Coax stopped updating");
     assert.ok(!before.equals(await crop()), "Coax pixels stayed frozen");
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + ".coax.png" });
@@ -164,6 +166,9 @@ try {
   assert.equal((await counters()).work.pan_replays-prior.work.pan_replays,2);
   // Independent pixel checks for isolated opacity, gradients and a packed raster.
   const sample = await page.evaluate(id => window.__iron.edit(`<edit>
+    <group in="${id}" id="$masked" x="450" y="230"/>
+    <rect in="$masked" name="test mask" x="20" y="0" w="60" h="60" color="#000000" mask.enabled="true" blur.radius="3"/>
+    <rect in="$masked" x="0" y="0" w="100" h="60" color="#00ff00"/>
     <group in="${id}" id="$group" x="45" y="230" appearance.opacity="0.5"/>
     <rect in="$group" x="0" y="0" w="70" h="60" color="#ff0000"/>
     <rect in="$group" x="30" y="0" w="70" h="60" color="#ff0000"/>
@@ -184,13 +189,24 @@ try {
     const img=await createImageBitmap(await(await fetch("data:image/png;base64,"+data)).blob());
     const ctx=new OffscreenCanvas(img.width,img.height).getContext("2d");
     ctx.drawImage(img,0,0);
-    return [55,95,130,190,270,330,385].map(x=>Array.from(ctx.getImageData(x*devicePixelRatio,250*devicePixelRatio,1,1).data).slice(0,3));
+    return [55,95,130,190,270,330,385,455,500,545].map(x=>Array.from(ctx.getImageData(x*devicePixelRatio,250*devicePixelRatio,1,1).data).slice(0,3));
   },png.toString("base64"));
   console.log("iron_engine sampled colors",JSON.stringify(colors));
   for(const c of colors.slice(0,3))assert.ok(c[0]===255 && Math.abs(c[1]-128)<=2 && Math.abs(c[2]-128)<=2);
   assert.ok(colors[3][0]>colors[3][2] && colors[4][0]<colors[4][2]);
-  assert.deepEqual(colors.slice(5),[[0,255,0],[255,0,255]]);
+  assert.deepEqual(colors.slice(5),[[0,255,0],[255,0,255],[255,255,255],[0,255,0],[255,255,255]]);
   assert.equal((await counters()).work.raster_bytes,8);
+  const mask=(await xml()).match(/<rect id="([^"]+)" name="test mask"/)[1];
+  const maskCrop=()=>page.screenshot({clip:{x:viewer.x+440,y:viewer.y+220,width:125,height:80}});
+  const originalMask=await maskCrop();
+  const priorMask=await counters();
+  assert.ok((await cmd({op:"inspect_set",node:mask,leaf:"transform2d.x",text:"45"})).ok);
+  await page.waitForTimeout(200);
+  assert.ok(!originalMask.equals(await maskCrop()),"moving alpha mask left pixels unchanged");
+  assert.equal((await counters()).work.projections,priorMask.work.projections);
+  await page.keyboard.press("Meta+z");
+  await page.waitForTimeout(220);
+  assert.ok(originalMask.equals(await maskCrop()),"undo did not restore mask");
   const spatial=await page.evaluate(()=>window.__iron.code.run(`
     const tx=await iron.tx(),page=tx.createComposition('Instances','3d');
     tx.createCodeModel(page,{name:'Cubes',inputs:{},source:"function run(_,ui){const scene=[];for(let i=0;i<1026;i++)scene.push(ui.mesh3d({key:'c'+i,shape:'box',pos:[i%38,0,Math.floor(i/38)],scale:[.8,.8,.8],color:i===1025?'#ff00ff':'#0088ff',unlit:true}));return {scene}}"});

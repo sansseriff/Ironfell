@@ -14,6 +14,8 @@ There is no Bevy or Vello fallback.
 2. [document.rs](document.rs) runs document commands and transactions against
    that editor's Store. The inspector, JS SDK, drag previews, clock and history
    see the same document. Model answers return through [the shared decoder](../core/answers.rs).
+   [Control routing](interaction.rs) resolves the pressed occurrence through
+   document contexts. [Timeline queries](timeline.rs) read the canvas plan.
 3. The worker tracks panel rectangles and observes visible compositions and
    their embeds. It advances the Store, collects changes and publishes shell
    events. Closing a view removes its demand unless another view still needs it.

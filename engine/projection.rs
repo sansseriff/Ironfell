@@ -6,7 +6,7 @@ use iron_document::{
     geometry, shape, slider, text,
 };
 use kurbo::{Affine, Cap, Ellipse, Join, ParamCurveArclen, Rect, Shape as _, Stroke};
-use peniko::{Color, Fill};
+use peniko::{BlendMode, Color, Compose, Fill, Mix};
 
 pub struct Item {
     pub id: NodeId,
@@ -15,10 +15,51 @@ pub struct Item {
     pub embed: bool,
     pub commands: Vec<DrawCmd>,
     inherited: Option<Affine>,
+    parent_base: Option<Affine>,
+    mask: bool,
+    boundary: Option<Box<Boundary>>,
 }
 
-pub fn project(doc: &Store, page: NodeId) -> Vec<Item> {
-    project_tracked(doc, page, &mut Default::default())
+// Only records at the edge of an enclosing scope need this information.
+// Keep ancestor blur bases in world space so a moving first leaf can rebase.
+#[derive(Clone, Default)]
+struct Boundary {
+    opens: Vec<Layer>,
+    closes: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Layer {
+    Blur(Affine, f64),
+    Opacity(f32),
+    Blend(BlendMode),
+}
+
+impl Layer {
+    fn command(self, world: Affine) -> DrawCmd {
+        match self {
+            Self::Blur(basis, std_dev) => DrawCmd::PushBlur {
+                transform: world.inverse() * basis,
+                std_dev,
+                bounds: Rect::ZERO,
+            },
+            Self::Opacity(opacity) => DrawCmd::PushOpacity {
+                opacity,
+                bounds: Rect::ZERO,
+            },
+            Self::Blend(mode) => DrawCmd::PushBlend { mode },
+        }
+    }
+}
+
+fn is_mask(doc: &Store, id: NodeId) -> bool {
+    doc.tree()
+        .facet(id, iron_document::FacetKind::Mask)
+        .is_some()
+        && (Paint { doc, id })
+            .get("mask.enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
 }
 
 pub fn project_tracked(
@@ -37,10 +78,34 @@ pub fn project_tracked(
 }
 
 impl Item {
+    pub fn hit(&self, doc: &Store, point: kurbo::Point) -> bool {
+        if self.mask {
+            return false;
+        }
+        let p = self.world.inverse() * point;
+        if doc
+            .tree()
+            .live(self.id)
+            .is_some_and(|node| node.ty.name() == "slider")
+        {
+            let paint = Paint { doc, id: self.id };
+            let (w, h, t) = paint.slider_geometry();
+            return slider::contains(w, h, t, p);
+        }
+        self.bounds.contains(p)
+    }
+    pub fn follows_parent(&self) -> bool {
+        self.parent_base.is_some()
+    }
+
     // Only fixed-membership leaves can reuse the inherited state. Parents,
     // clipped occurrences and changes in visibility require a fresh traversal.
     pub fn refresh(&self, doc: &Store) -> Option<Self> {
-        let base = self.inherited?;
+        let mut base = self.inherited?;
+        if let Some(outer) = self.parent_base {
+            let parent = doc.tree().parent_of(self.id)?;
+            base = outer * Affine::new(doc.local_affine(parent).0);
+        }
         let mut scene = Scene {
             doc,
             reads: &mut Default::default(),
@@ -48,8 +113,25 @@ impl Item {
             clips: Vec::new(),
         };
         scene.visit(self.id, base, 0);
-        let item = scene.items.pop()?;
-        (item.id == self.id && item.inherited.is_some() && scene.items.is_empty()).then_some(item)
+        let mut item = scene.items.pop()?;
+        if item.id != self.id
+            || item.inherited.is_none()
+            || !scene.items.is_empty()
+            || is_mask(doc, self.id) != self.mask
+        {
+            return None;
+        }
+        if let Some(boundary) = &self.boundary {
+            for layer in &boundary.opens {
+                item.commands.insert(0, layer.command(item.world));
+            }
+            item.commands
+                .extend((0..boundary.closes).map(|_| DrawCmd::PopLayer));
+            item.boundary = Some(boundary.clone());
+        }
+        item.parent_base = self.parent_base;
+        item.mask = self.mask;
+        Some(item)
     }
 }
 
@@ -66,12 +148,51 @@ impl Scene<'_> {
         let tree = doc.tree();
         self.reads.insert(parent);
         let repeated = expand::is_item_owner(tree, parent);
+        let mut masks = Vec::new();
         for &id in tree.children(parent).iter() {
             // Only the generated items draw, never their prototypes.
             if repeated && id.item_of(parent).is_none() {
                 continue;
             }
+            let first = self.items.len();
             self.visit(id, base, depth);
+            if is_mask(doc, id) {
+                if let Some(item) = self.items.get_mut(first).filter(|item| item.id == id) {
+                    item.mask = true;
+                }
+                masks.push((first, self.items.len()));
+            }
+        }
+        // The mask is the isolated backdrop. Composite all following siblings
+        // as one source against its alpha. A later mask nests inside that source.
+        for (first, source) in masks.into_iter().rev() {
+            if first == source || source == self.items.len() {
+                self.items.truncate(first);
+                continue;
+            }
+            self.wrap(
+                source,
+                Layer::Blend(BlendMode::new(Mix::Normal, Compose::SrcIn)),
+                true,
+            );
+            self.wrap(first, Layer::Blend(BlendMode::default()), true);
+        }
+    }
+
+    fn wrap(&mut self, first: usize, layer: Layer, inherited: bool) {
+        let begin = &mut self.items[first];
+        begin.commands.insert(0, layer.command(begin.world));
+        if inherited && begin.inherited.is_some() {
+            begin
+                .boundary
+                .get_or_insert_with(Default::default)
+                .opens
+                .push(layer);
+        }
+        let end = self.items.last_mut().unwrap();
+        end.commands.push(DrawCmd::PopLayer);
+        if inherited && end.inherited.is_some() {
+            end.boundary.get_or_insert_with(Default::default).closes += 1;
         }
     }
 
@@ -195,35 +316,28 @@ impl Scene<'_> {
             }
             self.children(id, world, depth);
         }
+        if ty == "empty"
+            && !is_mask(doc, id)
+            && blur == 0.
+            && opacity == 1.
+            && self.clips.is_empty()
+        {
+            for item in &mut self.items[first..] {
+                if tree.parent_of(item.id) == Some(id) {
+                    item.parent_base = Some(base);
+                }
+            }
+        }
         self.clips.truncate(outer);
-        // Keep layer boundaries in painter order even when they span multiple
-        // retained records. Boundary edits must re-establish the scope.
-        if first < self.items.len() && (opacity < 1. || blur > 0.) {
-            let begin = &mut self.items[first];
-            begin.inherited = None;
+        // Leaf effects regenerate on refresh. Only enclosing effects must
+        // survive independently of the leaf that carries the boundary.
+        if first < self.items.len() {
+            let inherited = self.items[first].inherited.is_none() || self.items[first].id != id;
             if blur > 0. {
-                begin.commands.insert(
-                    0,
-                    DrawCmd::PushBlur {
-                        transform: begin.world.inverse() * world,
-                        std_dev: blur,
-                        bounds: Rect::ZERO,
-                    },
-                );
+                self.wrap(first, Layer::Blur(world, blur), inherited);
             }
             if opacity < 1. {
-                begin.commands.insert(
-                    0,
-                    DrawCmd::PushOpacity {
-                        opacity,
-                        bounds: Rect::ZERO,
-                    },
-                );
-            }
-            let end = self.items.last_mut().unwrap();
-            end.inherited = None;
-            for _ in 0..(usize::from(opacity < 1.) + usize::from(blur > 0.)) {
-                end.commands.push(DrawCmd::PopLayer);
+                self.wrap(first, Layer::Opacity(opacity), inherited);
             }
         }
     }
@@ -261,6 +375,9 @@ impl Scene<'_> {
             embed,
             commands,
             inherited,
+            parent_base: None,
+            mask: false,
+            boundary: None,
         });
     }
 }
@@ -497,7 +614,7 @@ impl Paint<'_> {
         style.with_dashes(offset, dash)
     }
 
-    fn slider(&self, b: &mut DisplayListBuilder<'_>) {
+    fn slider_geometry(&self) -> (f64, f64, f64) {
         let (w, h) = (self.num("size.w", 200.), self.num("size.h", 24.));
         let (min, max) = (self.num("slider.min", 0.), self.num("slider.max", 1.));
         let value = self
@@ -512,6 +629,10 @@ impl Paint<'_> {
         } else {
             0.
         };
+        (w, h, t)
+    }
+    fn slider(&self, b: &mut DisplayListBuilder<'_>) {
+        let (w, h, t) = self.slider_geometry();
         let at = Affine::IDENTITY;
         let thumb = slider::thumb(w, h, t);
         let track = self.color("slider.track_color");

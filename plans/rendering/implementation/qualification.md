@@ -48,3 +48,65 @@ before optimizing the scan. Count scans of sleeping cameras, texture
 commands and converted targets, including lazy pipeline creation in
 src/vector/retained.rs. Include a matched-exposure stock PBR image diff
 before any 3D coverage claim. The forward self-comparison cannot replace it.
+
+## Component recomputation and interactive latency · 21 December 2026
+
+Proposed checks for iron_engine WebGPU. Keep the current Chromium automatic
+frame hold enabled where supported. Changes to that default require both
+latency and whole-app energy evidence below.
+
+### Refraction as the first component test
+
+Use [Refraction](../../../core/demo/gallery/refraction.xml) with its fixed
+domains. Preserve the public plot interface and examine the existing
+[plot children](../../../core/iron_document/src/std/plot_line.xml) before
+adding components. Authoring and computation boundaries need not coincide.
+The [current kernel](../../../core/iron_document/src/std/plot.js) walks
+series before placing marks. Separate dependent computations using Iron's
+graph. A named output alone cannot prevent work inside a shared invocation.
+
+* Move the angle. Update rays, readouts and the marker including its label.
+  Inside the plot require zero series scans, tick generation, grid rebuilds
+  and unchanged series uploads after warmup. Hide and restore the marker
+  across total internal reflection without projecting the entire page.
+* Change an index. Verify changed curve samples, critical line and marker
+  against a cold evaluation. Preserve unrelated axes for fixed limits.
+  Separately test autoscale where a mark can legitimately change the domain.
+* Change dimensions or scales and verify dependent geometry updates. Test
+  two placements at different sizes and a sleeping consumer that wakes
+  directly at the latest state. Include the existing two-meter test from
+  [instance cache](../../specs/instance-cache.md) and the [3D jacket
+  checks](../../bitter-lesson/mission.md#first-3d-check--fine-grained-reactivity-on-the-coax-cutaway).
+
+### Recorder independent of frame hold
+
+Correlate input sequence, worker tick, model request and answer, graph
+change, view redraw and submission. Keep a bounded history and freeze it on
+bursts. Distinguish measured times from inferred deadlines. A MessageChannel
+release is neither GPU completion nor display presentation. A sleeping view
+is not a dropped frame. For a selected frame expose the triggering read,
+executed computation, output change, projection fallback reason, recordings,
+packed bytes and actual writes separately. Check overhead with recording
+off, recording alone and the visible overlay. Include browsers without SAB.
+
+### Decision rule for Chromium
+
+Keep location of rendering, input coalescing and isolation fixed. Compare
+automatic scheduling, the same worker policy with the wait disabled, current
+frameHold=off, worker rAF and fixed late. Disabling the controller changes
+playback timing too. Use repeated interleaved runs on verified 60, 120 and
+144 Hz displays, including high DPR, cheap pans, expensive slider edits,
+bursts of uploads, busy DOM and playback. Include runs long enough to see
+repeated bursts. Use an independent visual input marker and presentation
+trace or high-speed capture. Compare absolute input-to-visible latency,
+tails, consecutive misses and relative DOM/canvas timing. A synchronized
+pair of late frames is still late.
+
+Only retire or disable the default if a replacement matches or beats the
+best latency across representative loads and the incremental cost of
+holding exceeds 30% of whole-app power. Estimate that share as
+(P_hold − P_matched_without_wait) / P_hold using baseline-subtracted
+whole-app power at equal useful output, including worker, page, GPU and
+browser overhead. Report uncertainty, equivalent-duration energy and thermal
+conditions. CPU time, spin duration and worker-only ratios are insufficient.
+If attribution or latency remains uncertain, retain the default.

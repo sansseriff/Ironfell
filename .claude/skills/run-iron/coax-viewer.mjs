@@ -12,7 +12,8 @@ const tree = execFileSync(
     "--locked",
     "--offline",
     "-p",
-    "coax_viewer",
+    "iron_engine",
+    "--features", "coax-probe",
     "--target",
     "wasm32-unknown-unknown",
     "-e",
@@ -22,8 +23,8 @@ const tree = execFileSync(
   ],
   { encoding: "utf8" },
 );
-if (/^bevy(?:_| )/m.test(tree)) throw Error("Bevy dependency");
-const wasm = readFileSync(".agents/coax-viewer/coax_viewer_bg.wasm");
+if (/^(?:bevy|vello)(?:_| )/m.test(tree)) throw Error("Bevy or Vello dependency");
+const wasm = readFileSync(".agents/coax-viewer/iron_engine_bg.wasm");
 if (wasm.includes("bevy_ecs") || wasm.includes("bevy_render")) throw Error("Bevy marker");
 const dir = process.env.CHECK,
   base = process.env.BASE;
@@ -70,7 +71,7 @@ try {
     await page.goto(base + "isolated.html");
     await start(page, viewport, doc);
     await page.waitForTimeout(pixels ? 2200 : 8000);
-    if (modules.length !== 1 || !modules[0].includes("coax_viewer_bg.wasm"))
+    if (modules.length !== 1 || !modules[0].includes("iron_engine_bg.wasm"))
       throw Error(JSON.stringify(modules));
     const get = (mode) => page.evaluate((mode) => window.call({ mode }), mode);
     if (pixels) {

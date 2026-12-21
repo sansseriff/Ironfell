@@ -13,7 +13,7 @@ function urlRuntime(): RuntimeMode | null {
  */
 class ControllerManagerClass {
   isInitialized = $state(false);
-  showBackendWarning = $state(false);
+  showBackendWarning = $state<PanelManager['showBackendWarning']>(null);
   loadingInProgress = $state(false);
   backendSupported = $state(true);
   // `?runtime=worker|main` overrides the stored setting for this page only
@@ -124,7 +124,7 @@ class ControllerManagerClass {
   }
 
   dismissBackendWarning(): void {
-    this.showBackendWarning = false;
+    this.showBackendWarning = null;
   }
 
   dispose(): void {

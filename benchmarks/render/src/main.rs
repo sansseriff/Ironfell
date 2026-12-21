@@ -180,10 +180,10 @@ fn incremental_matches_fresh() {
 
 // Run the same indexed forward renderer without an app, ECS, or Bevy dependency.
 #[cfg(test)]
-#[path = "../../../src/retained_buffer.rs"]
+#[path = "../../../core/render/retained_buffer.rs"]
 mod retained_buffer;
 #[cfg(test)]
-#[path = "../coax3d/forward.rs"]
+#[path = "../../../engine/render3d/forward.rs"]
 mod forward;
 #[cfg(test)]
 #[path = "../coax3d/metal_test.rs"]

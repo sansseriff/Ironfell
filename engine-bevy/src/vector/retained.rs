@@ -700,7 +700,7 @@ fn camera_rect(items: &[Item<'_>], viewport: Rect) -> Option<Rect> {
 }
 
 #[cfg(all(feature = "coax-probe", target_arch = "wasm32"))]
-#[path = "../../benchmarks/render/coax3d/probe.rs"]
+#[path = "../../../benchmarks/render/coax3d/probe.rs"]
 pub(crate) mod probe;
 
 struct Surround {
@@ -985,7 +985,7 @@ struct Convert {
     pipeline: wgpu::RenderPipeline,
 }
 
-const CONVERT_WGSL: &str = include_str!("convert.wgsl");
+const CONVERT_WGSL: &str = include_str!("../../../core/render/convert.wgsl");
 
 impl Convert {
     fn new(device: &wgpu::Device) -> Self {

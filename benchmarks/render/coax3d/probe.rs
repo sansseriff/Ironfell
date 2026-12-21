@@ -1,5 +1,6 @@
 // Probe-only adapter. Live capture reads the resolved scene just before extraction.
 // Replay owns plain wgpu handles and immutable CPU data. No document writes.
+#[path = "../../../engine/render3d/forward.rs"]
 mod forward;
 pub(crate) mod stream;
 pub(crate) mod lifecycle;
@@ -281,7 +282,7 @@ fn capture(
     (frame, image, size)
 }
 use wasm_bindgen::prelude::*;
-#[wasm_bindgen(module = "/benchmarks/render/coax3d/webgpu.js")]
+#[wasm_bindgen(module = "/../benchmarks/render/coax3d/webgpu.js")]
 extern "C" {
     #[wasm_bindgen(js_name = makeRenderer)]
     fn make_renderer(
@@ -329,8 +330,8 @@ fn javascript(g: &Gpu, canvas: &web_sys::OffscreenCanvas, frames: &[Frame]) -> j
     let c = first.clear;
     let config = json!({"camera":first.camera,"frames":objects,"meshes":meshes,"size":g.size,
         "viewport":[g.pos.x,g.pos.y,g.extent.x,g.extent.y],"clear":[c.r,c.g,c.b,c.a],
-        "forward":include_str!("forward.wgsl"), "convert":super::CONVERT_WGSL,
-        "present":format!("const offset=vec2i({},{});\n{}",g.pos.x,g.pos.y,include_str!("present.wgsl"))});
+        "forward":include_str!("../../../engine/render3d/forward.wgsl"), "convert":super::CONVERT_WGSL,
+        "present":format!("const offset=vec2i({},{});\n{}",g.pos.x,g.pos.y,include_str!("../../../engine/render3d/present.wgsl"))});
     make_renderer(
         g.d.as_webgpu().unwrap().as_ref(),
         canvas,
@@ -361,7 +362,7 @@ impl WindowPass {
             "const offset=vec2i({},{});\n{}",
             g.pos.x,
             g.pos.y,
-            include_str!("present.wgsl")
+            include_str!("../../../engine/render3d/present.wgsl")
         );
         let pipeline = |code: String, entry| {
             let shader = g.d.create_shader_module(ShaderModuleDescriptor {

@@ -50,6 +50,7 @@
   const detail = $derived.by(() => {
     const b = frameStats.build;
     const lines = [
+      `Engine ${__IRON_ENGINE__}`,
       modeDetail,
       "Frames this view rendered per second. A view renders only when what it shows changes.",
       frameStats.tick != null ? `App frame rate ${frameStats.tick.toFixed(1)}` : "",
@@ -71,6 +72,7 @@
         <div {...props} class="fps canvas-ui" class:idle data-fps={panel}>
           <span class="value">{fps === undefined ? "–" : fps.toFixed(0)}</span>
           <span class="unit">fps</span>
+          {#if settings.developer}<span class="mode" data-engine={__IRON_ENGINE__}>{__IRON_ENGINE__}</span>{/if}
           {#if modeLabel}<span class="mode" class:warn={modeLabel === "late" || modeLabel === "half"} class:off={modeLabel === "off"} data-frame-mode={modeLabel}>{modeLabel}</span>{/if}
           {#if settings.developer && frameMode.mode !== "off"}
             <button type="button" class="graph-toggle" class:on={graphOpen} aria-label={graphOpen ? "Hide the frame timeline" : "Show the frame timeline"} aria-pressed={graphOpen} data-frame-graph-toggle onclick={toggleGraph}>

@@ -63,6 +63,7 @@ pub use bevy_app::*; // re-export init_app symbols
 
 
 
+#[path = "../../core/render/retained_buffer.rs"]
 mod retained_buffer;
 // The 2D vector rendering seam: display lists in, backend-rendered pixels out.
 mod vector;

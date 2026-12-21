@@ -1,0 +1,659 @@
+use super::*;
+use iron_document::composition::{self, Dims};
+use kurbo::{Affine, Point};
+use std::{cell::RefCell, collections::BTreeMap};
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    fn send_event_from_worker(event: String);
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    fn collect_queries() -> String;
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    pub(crate) fn take_points(node: &str, seq: f64) -> Option<js_sys::Float32Array>;
+}
+pub struct View {
+    pub id: String,
+    pub page: NodeId,
+    pub rect: [u32; 4],
+    pub transform: Affine,
+    pub orbit: f32,
+    pub dpr: f64,
+}
+
+pub struct Editor {
+    pub doc: Store,
+    pub selection: Vec<NodeId>,
+    pub instance: String,
+    pub views: Vec<View>,
+    pub changed: bool,
+    gpu: Option<panels::Panels>,
+    size: [u32; 2],
+    dpr: f64,
+    ahead: f64,
+    start: f64,
+    specs: BTreeMap<String, (String, [u32; 4])>,
+    observed: BTreeMap<NodeId, iron_document::ObserverId>,
+    pointer: Point,
+    gesture: Option<(String, Gesture)>,
+    modifiers: u8,
+    version: u64,
+    session: u64,
+    revision: u64,
+    pub(super) reset: bool,
+    dark: bool,
+    announced: Vec<NodeId>,
+    interests: Vec<NodeId>,
+    all: bool,
+    counts: BTreeMap<String, u64>,
+    ticks: u64,
+    timeline: Option<(NodeId, iron_document::timeline_view::Plan)>,
+    keymaps: BTreeMap<String, String>,
+}
+enum Gesture {
+    Pan,
+    Orbit,
+    Drag(iron_document::DragHandle, Affine),
+}
+fn emit(event: Value) {
+    send_event_from_worker(event.to_string());
+}
+fn queries(requests: Vec<query::Request>) {
+    if requests.is_empty() {
+        return;
+    }
+    let jobs:Vec<_>=requests.into_iter().map(|r|{
+        let links:Vec<_>=r.links.iter().map(|l|json!({"field":l.field,"node":l.node,"path":l.path})).collect();
+        let mut job=json!({"node":r.node,"seq":r.seq,"model":r.model,"source":r.source,"input":query::to_plain(&r.input),"links":links});
+        if let Some(a)=r.action {job["action"]=json!({"name":a.name,"args":a.args,"preview":a.preview});}
+        job
+    }).collect();
+    emit(json!({"ty":"queries","requests":jobs,"reset":false}));
+}
+impl View {
+    fn local(&self, p: Point) -> Point {
+        p - kurbo::Vec2::new(self.rect[0] as f64, self.rect[1] as f64)
+    }
+    fn world(&self, p: Point) -> Point {
+        self.transform.inverse() * self.local(p)
+    }
+    fn contains(&self, p: Point) -> bool {
+        let p = self.local(p);
+        p.x >= 0. && p.y >= 0. && p.x < self.rect[2] as f64 && p.y < self.rect[3] as f64
+    }
+}
+impl Editor {
+    fn new(size: [u32; 2], dpr: f64) -> Self {
+        Self {
+            doc: Store::new(),
+            selection: vec![],
+            instance: "initial".into(),
+            views: vec![],
+            changed: true,
+            gpu: None,
+            size,
+            dpr,
+            ahead: 0.,
+            start: now_ms(),
+            specs: BTreeMap::new(),
+            observed: BTreeMap::new(),
+            pointer: Point::ZERO,
+            gesture: None,
+            modifiers: 0,
+            version: 0,
+            session: 0,
+            revision: 0,
+            reset: true,
+            dark: false,
+            announced: vec![],
+            interests: vec![],
+            all: false,
+            counts: BTreeMap::new(),
+            ticks: 0,
+            timeline: None,
+            keymaps: BTreeMap::new(),
+        }
+    }
+    fn sync_views(&mut self) {
+        let tree = self.doc.tree();
+        let pages = composition::compositions(tree);
+        let mut old = std::mem::take(&mut self.views);
+        for (id, (spec, rect)) in &self.specs {
+            let page = if spec.is_empty() {
+                pages
+                    .iter()
+                    .copied()
+                    .find(|&c| composition::dims(tree, c) == Some(Dims::Two))
+                    .or_else(|| pages.first().copied())
+            } else if spec.starts_with('#') {
+                spec.parse().ok().filter(|p| pages.contains(p))
+            } else {
+                tree.roots_named(spec)
+                    .into_iter()
+                    .find(|c| pages.contains(c))
+            };
+            let Some(page) = page else { continue };
+            let mut v = if let Some(i) = old.iter().position(|v| v.id == *id && v.page == page) {
+                old.swap_remove(i)
+            } else {
+                View {
+                    id: id.clone(),
+                    page,
+                    rect: *rect,
+                    transform: Affine::scale(self.dpr),
+                    orbit: 0.,
+                    dpr: self.dpr,
+                }
+            };
+            v.dpr = self.dpr;
+            v.rect = *rect;
+            self.views.push(v);
+        }
+        let visible =
+            composition::shown(tree, &self.views.iter().map(|v| v.page).collect::<Vec<_>>());
+        self.observed.retain(|p, o| {
+            if visible.contains(p) {
+                true
+            } else {
+                self.doc.unobserve(*o);
+                false
+            }
+        });
+        for page in visible {
+            self.observed.entry(page).or_insert_with(|| {
+                self.doc.observe(Interest::Region {
+                    composition: page,
+                    rect: [-1e9, -1e9, 2e9, 2e9],
+                    zoom: 1.,
+                })
+            });
+        }
+    }
+    fn publish_focus(&mut self) {
+        self.keymaps.clear();
+        use iron_document::contexts::{Field, Focus, Resolver};
+        let r = Resolver::new(self.doc.tree(), self.doc.contexts());
+        let global = r.workspace_values();
+        for v in &self.views {
+            let f = Focus {
+                world: Some(v.page),
+                scope: vec![],
+                states: vec![],
+            };
+            let values = r.view_values(&f);
+            let commands = iron_document::commands::merge_keymaps(
+                global.get(Field::COMMAND_KEYS),
+                values.get(Field::COMMAND_KEYS),
+            );
+            self.keymaps.insert(v.id.clone(), commands.clone());
+            emit(
+                json!({"ty":"focus","panel":v.id,"palette":values.get(Field::PALETTE),"keys":values.get(Field::KEYS),"commands":commands}),
+            );
+        }
+    }
+    fn tick(&mut self) {
+        self.ticks += 1;
+        if self.reset {
+            self.doc.set_theme(self.dark);
+            self.doc.set_motion(true);
+            self.doc.set_observe_all(false);
+        }
+        let version = self.doc.authored().version().0;
+        if self.changed || self.reset || version != self.version {
+            self.sync_views();
+        }
+        if self.reset
+            || self.changed
+            || version != self.version
+            || self.doc.session_version() != self.session
+        {
+            let _ = iron_document::timeline_view::sync_themed(
+                &mut self.doc,
+                &mut self.timeline,
+                !self.dark,
+            );
+        }
+        let now = (now_ms() - self.start + self.ahead) / 1000.;
+        let out = self.doc.advance(now);
+        queries(out.queries);
+        queries(self.doc.ask_queries(now).0);
+        if !self.doc.pending_queries().is_empty() {
+            let answers: Vec<(NodeId, u64, bool, Value)> =
+                serde_json::from_str(&collect_queries()).unwrap_or_default();
+            for (id, seq, ok, payload) in answers {
+                self.changed |= answers::take_answer(&mut self.doc, id, seq, ok, payload);
+            }
+            queries(self.doc.ask_queries(now).0);
+        }
+        let delta = self.doc.take_changes();
+        let version = self.doc.authored().version().0;
+        let session = self.doc.session_version();
+        let authored = version != self.version;
+        let reset = self.reset;
+        let structure = reset || delta.structural();
+        if structure {
+            self.sync_views();
+        }
+        if structure
+            || authored
+            || self.views.len() != self.keymaps.len()
+            || self.views.iter().any(|v| !self.keymaps.contains_key(&v.id))
+        {
+            self.publish_focus();
+        }
+        if self.changed || reset || authored || !delta.is_empty() || out.changed {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.render(&self.doc, &self.views, self.selection.first().copied());
+                for v in &self.views {
+                    *self.counts.entry(v.id.clone()).or_default() += 1;
+                }
+            }
+            self.revision += 1;
+            self.changed = false;
+        }
+        let fonts: Vec<_> = iron_text::engine()
+            .take_wanted()
+            .into_iter()
+            .map(|f| json!({"family":f.name,"file":f.file}))
+            .collect();
+        if !fonts.is_empty() {
+            emit(json!({"ty":"fonts","fonts":fonts}));
+        }
+        if authored && !reset {
+            emit(json!({"ty":"documentChanged","version":version}));
+        }
+        if reset || self.announced != self.selection {
+            self.announced = self.selection.clone();
+            emit(json!({"ty":"selection","list":self.selection}));
+        }
+        let nodes = delta.nodes();
+        if authored
+            || reset
+            || structure
+            || session != self.session
+            || nodes.iter().any(|n| self.all || self.interests.contains(n))
+        {
+            emit(
+                json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,
+            "authored":authored,"structure":structure,"compositions":structure||authored,"reset":reset,
+            "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
+            );
+        }
+        self.version = version;
+        self.session = session;
+        self.reset = false;
+        if reset {
+            emit(json!({"ty":"scopeReady"}));
+        }
+    }
+    fn dispatch(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
+        let text = match name {
+            "clock_read" if args.is_empty() => clock::clock_read(&mut self.doc)?,
+            "machine_view" | "clock_set" | "timeline_axis" => {
+                let [Value::String(arg)] = args else {
+                    return Err("expected one string".into());
+                };
+                match name {
+                    "machine_view" => clock::machine_view(&self.doc, arg)?,
+                    "clock_set" => clock::clock_set(&mut self.doc, arg)?,
+                    _ => clock::timeline_axis(&mut self.doc, arg)?,
+                }
+            }
+            "query_result" => {
+                let (node, seq, ok, payload) =
+                    serde_json::from_value::<(NodeId, u64, bool, Value)>(json!(args))
+                        .map_err(|e| e.to_string())?;
+                let taken = answers::take_answer(&mut self.doc, node, seq, ok, payload);
+                self.changed |= taken;
+                json!({"taken":taken})
+            }
+            "view_camera" => {
+                let Some(v) = self
+                    .views
+                    .iter()
+                    .find(|v| args.first().and_then(Value::as_str) == Some(&v.id))
+                else {
+                    return Ok(json!({"ok":false}).to_string());
+                };
+                let p = v.transform.inverse()
+                    * Point::new(v.rect[2] as f64 / 2., v.rect[3] as f64 / 2.);
+                json!({"ok":true,"composition":v.page,"orbit":v.orbit,"x":p.x,"y":p.y,"zoom":v.transform.as_coeffs()[0]/self.dpr,
+            "dims":if composition::dims(self.doc.tree(),v.page)==Some(Dims::Three){"3d"}else{"2d"}})
+            }
+            "build_info" | "frame_stats" => {
+                let t = (now_ms() - self.start) / 1000.;
+                let build = json!({"profile":"retained","opt":env!("IRON_OPT_LEVEL"),"simd":cfg!(target_feature="simd128"),"fast":env!("IRON_OPT_LEVEL")=="3","gfx":"webgpu"});
+                if name == "build_info" {
+                    build
+                } else {
+                    json!({"t":t,"views":self.counts,"canvas":self.size,"build":build,"tick_fps":self.ticks as f64/t.max(0.001)})
+                }
+            }
+            "snapping" if args.first() == Some(&Value::Bool(false)) => {
+                json!({"enabled":false,"guides":[]})
+            }
+            _ => {
+                let before = self.instance.clone();
+                let reply = self.call(name, args)?;
+                if self.instance != before {
+                    self.reset = true;
+                    if matches!(name, "load" | "scope_open") {
+                        self.timeline = None;
+                        self.observed.clear();
+                        self.views.clear();
+                        self.gesture = None;
+                        emit(json!({"ty":"queries","requests":[],"reset":true}));
+                    }
+                }
+                return Ok(reply);
+            }
+        };
+        Ok(text.to_string())
+    }
+    fn motion(&mut self, x: f32, y: f32) {
+        let at = Point::new(x as f64 * self.dpr, y as f64 * self.dpr);
+        let delta = at - self.pointer;
+        self.pointer = at;
+        let Some((panel, g)) = &self.gesture else {
+            return;
+        };
+        let Some(v) = self.views.iter_mut().find(|v| v.id == *panel) else {
+            return;
+        };
+        match g {
+            Gesture::Pan => v.transform = Affine::translate(delta) * v.transform,
+            Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
+            Gesture::Drag(h, into_page) => {
+                let p = *into_page * v.world(at);
+                self.doc.drag_to(h, [p.x, p.y]);
+            }
+        }
+        self.changed = true;
+    }
+    fn down(&mut self, pan: bool) {
+        if self.gesture.is_some() {
+            return;
+        }
+        let Some(v) = self.views.iter().find(|v| v.contains(self.pointer)) else {
+            return;
+        };
+        let panel = v.id.clone();
+        if pan {
+            self.gesture = Some((panel, Gesture::Pan));
+            return;
+        }
+        if composition::dims(self.doc.tree(), v.page) == Some(Dims::Three) {
+            self.gesture = Some((panel, Gesture::Orbit));
+            return;
+        }
+        let world = v.world(self.pointer);
+        let hit = projection::project(&self.doc, v.page)
+            .into_iter()
+            .rev()
+            .find(|l| l.bounds.contains(l.world.inverse() * world));
+        let selected: Vec<_> = hit.iter().map(|l| (l.id, Default::default())).collect();
+        let _ = self.doc.set_selection(&selected);
+        self.selection = hit.iter().map(|l| l.id).collect();
+        self.changed = true;
+        if let Some(l) = hit {
+            if l.embed {
+                self.gesture = Some((panel, Gesture::Orbit));
+            } else if !self.doc.writes_frozen() {
+                // Map through the picked occurrence of a nested composition.
+                let into_page = Affine::new(self.doc.world_affine(l.id).0) * l.world.inverse();
+                let p = l.world.inverse() * world;
+                self.doc.begin_gesture(&[l.id]);
+                self.gesture = Some((
+                    panel,
+                    Gesture::Drag(self.doc.begin_drag(l.id, [p.x, p.y]), into_page),
+                ));
+            }
+        }
+    }
+    fn finish(&mut self, cancel: bool) {
+        if let Some((_, Gesture::Drag(h, _))) = self.gesture.take() {
+            self.doc.end_drag(&h);
+            if cancel {
+                self.doc.cancel_gesture();
+            } else if let Some(Err(e)) = self.doc.commit_gesture(
+                "Move",
+                iron_document::Actor::Human,
+                js_sys::Date::now() as u64,
+            ) {
+                emit(json!({"ty":"commandFailed","id":"move","reason":format!("{e:?}")}));
+            }
+            self.changed = true;
+            emit(json!({"ty":"scopeReady"}));
+        }
+    }
+    fn message(&mut self, r: request::Request) -> Value {
+        use request::Request::*;
+        let (ty, id, result) = match r {
+            DocumentCall {
+                request_id,
+                r#fn,
+                args,
+            } => ("documentCall", request_id, self.dispatch(&r#fn, &args)),
+            DocumentSave { request_id } => {
+                ("documentSaved", request_id, self.dispatch("save", &[]))
+            }
+            DocumentLoad { request_id, text } => (
+                "documentLoaded",
+                request_id,
+                self.dispatch("load", &[json!(text)]),
+            ),
+            DocumentView { request_id, query } => (
+                "documentView",
+                request_id,
+                self.dispatch("view", &[json!(query.to_string())]),
+            ),
+            _ => {
+                match r {
+                    SetPanelViewport {
+                        id,
+                        kind,
+                        composition,
+                        x,
+                        y,
+                        w,
+                        h,
+                    } => {
+                        if kind == "composition" && w > 0. && h > 0. {
+                            self.specs.insert(
+                                id,
+                                (composition, [x as u32, y as u32, w as u32, h as u32]),
+                            );
+                        } else {
+                            self.specs.remove(&id);
+                        }
+                        self.changed = true;
+                    }
+                    DespawnPanel { id } => {
+                        if self.gesture.as_ref().is_some_and(|g| g.0 == id) {
+                            self.finish(true);
+                        }
+                        self.specs.remove(&id);
+                        self.changed = true;
+                    }
+                    SetUiInterest { all, nodes, .. } => {
+                        self.all = all;
+                        self.interests = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
+                    }
+                    Theme { dark } => {
+                        self.dark = dark;
+                        self.doc.set_theme(dark);
+                        self.changed = true;
+                    }
+                    Mousemove { x, y } => self.motion(x, y),
+                    LeftBtDown { x, y } => {
+                        if let Some((x, y)) = x.zip(y) {
+                            self.motion(x, y);
+                        }
+                        self.down(false);
+                    }
+                    LeftBtUp | MiddleBt { down: false } => self.finish(false),
+                    MiddleBt { down: true } => self.down(true),
+                    Modifiers { m } => self.modifiers = m,
+                    MouseWheel { dx, dy, mode } => {
+                        if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
+                            let unit = if mode == 0 { 1. } else { 16. };
+                            let at = v.local(self.pointer).to_vec2();
+                            if self.modifiers & 14 != 0 {
+                                let z = v.transform.as_coeffs()[0] / self.dpr;
+                                v.transform = Affine::translate(at)
+                                    * Affine::scale(
+                                        (z * (-dy as f64 * unit * 0.003).exp()).clamp(0.05, 64.)
+                                            / z,
+                                    )
+                                    * Affine::translate(-at)
+                                    * v.transform;
+                            } else {
+                                v.transform = Affine::translate((
+                                    -dx as f64 * self.dpr * unit,
+                                    -dy as f64 * self.dpr * unit,
+                                )) * v.transform;
+                            }
+                            self.changed = true;
+                        }
+                    }
+                    ToolKey { key, .. } if key.starts_with("chord:") => {
+                        let view = self
+                            .views
+                            .iter()
+                            .find(|v| v.contains(self.pointer))
+                            .or(self.views.first());
+                        if let Some(map) = view.and_then(|v| self.keymaps.get(&v.id)) {
+                            if let Some((_, id)) = iron_document::commands::keymap(map)
+                                .into_iter()
+                                .find(|(c, _)| c == &key[6..])
+                            {
+                                return self.message(Command { id: id.into() });
+                            }
+                        }
+                    }
+                    Command { id } if id == "undo" || id == "redo" => {
+                        self.finish(true);
+                        let _ = self.call(&id, &[]);
+                    }
+                    ToolKey { key, .. } | Keydown { key } if key == "Escape" || key == "escape" => {
+                        self.finish(true);
+                        let _ = self.doc.set_selection(&[]);
+                        self.selection.clear();
+                        self.changed = true;
+                    }
+                    _ => {}
+                }
+                return Value::Null;
+            }
+        };
+        let mut out = match result {
+            Ok(text) => json!({"ty":ty,"requestId":id,"ok":true,"text":text}),
+            Err(error) => json!({"ty":ty,"requestId":id,"ok":false,"error":error}),
+        };
+        out["version"] = json!(self.doc.authored().version().0);
+        out["sessionVersion"] = json!(self.doc.session_version());
+        out["ack"] = json!("completed");
+        out
+    }
+}
+thread_local! {
+ static APPS:RefCell<BTreeMap<u64,Editor>>=const{RefCell::new(BTreeMap::new())};
+ static NEXT:std::cell::Cell<u64>=const{std::cell::Cell::new(1)};
+}
+fn with<T>(id: u64, f: impl FnOnce(&mut Editor) -> T) -> T {
+    APPS.with_borrow_mut(|apps| f(apps.get_mut(&id).expect("released editor")))
+}
+#[wasm_bindgen]
+pub fn init_retained_app_with_canvas(
+    canvas: web_sys::OffscreenCanvas,
+    dpr: f32,
+    _worker: bool,
+    _flags: u32,
+) -> u64 {
+    console_error_panic_hook::set_once();
+    let id = NEXT.with(|n| n.replace(n.get() + 1));
+    APPS.with_borrow_mut(|apps| {
+        apps.insert(
+            id,
+            Editor::new([canvas.width(), canvas.height()], dpr as f64),
+        )
+    });
+    wasm_bindgen_futures::spawn_local(async move {
+        match panels::Panels::new(canvas).await {
+            Ok(gpu) => APPS.with_borrow_mut(|apps| {
+                if let Some(app) = apps.get_mut(&id) {
+                    app.gpu = Some(gpu);
+                    app.changed = true;
+                }
+            }),
+            Err(e) => emit(json!({"ty":"renderLost","kind":"webgpu","error":format!("{e:?}")})),
+        }
+    });
+    id
+}
+#[wasm_bindgen]
+pub fn is_preparation_completed(id: u64) -> u32 {
+    with(id, |e| e.gpu.is_some() as u32)
+}
+#[wasm_bindgen]
+pub fn release_app(id: u64) {
+    APPS.with_borrow_mut(|apps| apps.remove(&id));
+}
+#[wasm_bindgen]
+pub fn enter_frame(id: u64) {
+    with(id, Editor::tick)
+}
+#[wasm_bindgen]
+pub fn enter_frame_with_mouse(id: u64, x: f32, y: f32, moved: bool) {
+    with(id, |e| {
+        if moved {
+            e.motion(x, y);
+        }
+        e.tick()
+    })
+}
+#[wasm_bindgen]
+pub fn mouse_move(id: u64, x: f32, y: f32) {
+    with(id, |e| e.motion(x, y))
+}
+#[wasm_bindgen]
+pub fn resize(id: u64, w: u32, h: u32) {
+    with(id, |e| {
+        e.size = [w, h];
+        e.changed = true;
+    })
+}
+#[wasm_bindgen]
+pub fn set_scale_factor(id: u64, dpr: f64) {
+    with(id, |e| {
+        for v in &mut e.views {
+            v.transform = Affine::scale(dpr / e.dpr) * v.transform;
+        }
+        e.dpr = dpr;
+        e.changed = true;
+    })
+}
+#[wasm_bindgen]
+pub fn set_frame_time(id: u64, ahead: f64) {
+    with(id, |e| e.ahead = if ahead.is_finite() { ahead } else { 0. })
+}
+#[wasm_bindgen]
+pub fn register_font(bytes: Vec<u8>) -> String {
+    let names = iron_text::engine().register(bytes);
+    APPS.with_borrow_mut(|apps| {
+        for e in apps.values_mut() {
+            e.changed = true;
+        }
+    });
+    names.join(", ")
+}
+#[wasm_bindgen]
+pub fn engine_message(id: u64, message: &str) -> Result<String, JsValue> {
+    let request = serde_json::from_str(message).map_err(|e| e.to_string())?;
+    Ok(with(id, |e| e.message(request)).to_string())
+}
+#[wasm_bindgen]
+pub fn document_call(id: u64, name: &str, args_json: &str) -> Result<String, JsValue> {
+    let args: Vec<Value> = serde_json::from_str(args_json).map_err(|e| e.to_string())?;
+    Ok(with(id, |e| e.dispatch(name, &args))?)
+}

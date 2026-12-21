@@ -123,7 +123,7 @@ jobs:
           sh ./build-wasm.sh webgpu classic
           sh ./build-wasm.sh webgl2
           bun install
-          bun run build
+          bun run build:bevy
 
       - name: Build legacy classic under /legacy-classic/
         if: ${{ inputs.include_legacy_classic }}

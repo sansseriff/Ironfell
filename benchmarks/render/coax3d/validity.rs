@@ -18,7 +18,7 @@ use std::{
 };
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen(module = "/benchmarks/render/coax3d/validity.js")]
+#[wasm_bindgen(module = "/../benchmarks/render/coax3d/validity.js")]
 extern "C" {
     fn startAudit();
     fn endFrame();

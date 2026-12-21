@@ -1,13 +1,26 @@
 ---
 name: run-iron
-description: Build, run, drive, screenshot, and test the Iron app (Bevy + Iron retained meshes in wasm, Svelte shell). Use when asked to start Iron, build the wasm, take a screenshot of the running app, drag something in the viewer, check the console for applied transactions, or run the document store tests.
+description: Build, run, drive, screenshot, and test the Iron app (retained WebGPU in wasm, Svelte shell). Use when asked to start Iron, build the wasm, take a screenshot of the running app, drag something in the viewer, check the console for applied transactions, or run the document store tests.
 ---
 
-Iron is a Bevy app compiled to wasm, running in a web worker behind a Svelte
-shell served by Vite. Drive it with `.claude/skills/run-iron/drive.ts`: a
-stdin-scripted Playwright driver that launches the installed Google Chrome
-headless (SwiftShader, WebGL2), waits for the engine, and takes screenshots,
-drags, and console dumps. All paths below are relative to the repo root.
+The default browser editor is `engine/` (WebGPU, no Bevy or Vello).
+`engine-bevy/` is frozen for comparisons and native. Most dated procedures
+below describe the Bevy reference. Identify the build with `__iron.engine`.
+In a worktree, use an unused port, never the main checkout's server.
+Run the following from the repository root in separate terminals.
+
+```sh
+bun run dev --port 5185 --strictPort
+export BASE=http://localhost:5185/Ironfell/
+(cd .claude/skills/run-iron && GPU=1 URL="${BASE}?demo&showcase=0" SIZE=1680x1000@1 bun run drive.ts < smoke.txt)
+bun run test:engine
+```
+
+Expect six assertions, the square and shadow at [[620,340],[720,340]]
+for the standard drag, and no page errors. The integration test checks the
+loaded binary, inspector edits, undo/redo, split 2D and 3D panels, pan,
+zoom, orbit, resize, close and a new SDK document. DPR=2 repeats at 2×.
+COAX_FIXTURE adds document replacement and a changing cutaway pixel check.
 
 Verified on macOS (Apple Silicon) on 2026-09-18 and on a Linux cloud container
 (4 cores, SwiftShader only) on 2026-10-17. Platform-specific pieces:
@@ -42,6 +55,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
+| `bun run test:engine` with live Coax, M5 | ~10 s |
 | `MATRIX=all COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([WebGPU controls](../../../benchmarks/render/coax3d/engine-control.md)) | ~25 s per launch. Expect one paused row and eight active windows. Thread, gate and circle variants take ~16–20 s each. |
 | `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([setup](../../../benchmarks/render/coax3d/point-stream.md)) | ~17 s per launch. Six JSON rows with zero fixed evaluations. `CHECK=1` takes ~9 s, needs no counters and checks two panels, preview, undo and reload. Set `GFX=webgl2` for the second correctness run. |
 | `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-cost.mjs` ([macOS setup](../../../benchmarks/render/coax3d/point-cost.md)) | ~6 s per launch. Expect eight JSON rows covering 0, 10,000 and 100,000 points and one delivered answer per edit. |
@@ -223,7 +238,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | a short ad-hoc driver script (a few commands) | 20–40 s |
 | `perf-square.txt` (headless or `HEADED=1` on a monitor) | ~50 s (2026-12-03) |
 | `perf-square-demo.txt` | ~45 s (2026-12-03) |
-| ⏱ `PROFILE=wasm-bench build.sh` (`bun run wasm:fast`), cold in a fresh T3 worktree | ~5.5 min (5m 35s, 2026-12-03: the main checkout's cache is dev-opt, so every crate compiles) |
+| ⏱ `PROFILE=wasm-bench build.sh` (`PROFILE=wasm-bench bun run wasm:bevy`), cold in a fresh T3 worktree | ~5.5 min (5m 35s, 2026-12-03: the main checkout's cache is dev-opt, so every crate compiles) |
 | ⏱ `cargo test -p iron_document`, after a dependency change | a few minutes (not yet timed) |
 
 ## The composition grid, text edits under a pan, tokens (2026-11-11)
@@ -360,7 +375,7 @@ render sub-app's extract and update, and the render schedule's system sets, from
 traces; `frame-trace.py` reads one per thread (busy ms/s, task and rAF distributions,
 rAF intervals over 1.5 × the median, when each worker tick ends after its rAF).
 `perf-square-demo.txt` puts the same square in a new tab of the full demo with the
-other tabs closed. Build with `bun run wasm:fast` first. Headless Chrome is always
+other tabs closed. Build with `PROFILE=wasm-bench bun run wasm:bevy` first. Headless Chrome is always
 60 Hz, and at 60 Hz the worker runs slow between frames, so judge a high refresh rate
 on its display: `HEADED=1 CHROME_POS=x,y CHROME_WINDOW=w,h` opens a real window there
 (global top-left points; the ARZOPA 144 Hz monitor sat at `-1920,0`).
@@ -899,15 +914,13 @@ cd .claude/skills/run-iron && bun install && cd -
 
 ## Build
 
-`bun run wasm` and `bun run wasm:fast` (repo root) run this script for dev-opt
-and wasm-bench; `bun run wasm:smallfast` runs `build-wasm.sh` (the shipped
-build) for both backends. Settings (and the tooltip on a view's FPS readout) names
-the running build (`Build dev-opt (opt 1, no SIMD) - SLOW` or `Build
-wasm-bench (opt 3, SIMD)`).
+`bun run wasm` builds the active engine with SIMD and opt level 3.
+`bun run build` includes that build and its dependency guard.
 
-```bash
-.claude/skills/run-iron/build.sh
-```
+### Frozen Bevy reference only
+
+Use `bun run wasm:bevy` then `bun run dev:bevy` on a separate port.
+The reference build script is `.claude/skills/run-iron/build.sh`.
 
 Builds the `dev-opt` profile twice, with the `webgpu` and the `webgl2`
 feature, and binds each into `src-ui/wasm/<backend>/`; the loader picks one per
@@ -991,7 +1004,7 @@ INFO lines (startup, copy/paste/import results) are unaffected.
 
 ```bash
 .claude/skills/run-iron/serve.sh start
-cd .claude/skills/run-iron && SIZE=1680x1000@1 bun run drive.ts < smoke.txt; cd -
+cd .claude/skills/run-iron && GPU=1 SIZE=1680x1000@1 bun run drive.ts < smoke.txt; cd -
 .claude/skills/run-iron/serve.sh stop
 ```
 
@@ -1001,8 +1014,8 @@ point the driver at it; start Vite with `--force` after a wasm rebuild, or it ca
 serving the old binary (2026-11-12: a worktree's engine ran yesterday's contexts):
 
 ```bash
-bunx vite --port 5185 --strictPort --force &
-export URL="http://localhost:5185/Ironfell/?gfx=webgl2&showcase=0&demo&bevy=debuglog"
+bun run dev --port 5185 --strictPort --force &
+export GPU=1 URL="http://localhost:5185/Ironfell/?showcase=0&demo"
 ```
 
 The shell is a dock of views (`src-ui/views/`, plans/specs/panels-and-session.md):
@@ -1131,7 +1144,7 @@ the duplicate and its move, which history holds as one entry, though the log
 shows both), and the 3D gizmo (the torus selected in the Assembly tab, its
 green Y arrow dragged up: y only, one "move mesh", undone), and SVG
 (plans/specs/svg-import-export.md: the Controls composition exported, with its
-cuts; Figma's "Copy as SVG" fixture `src/iron_svg/tests/fixtures/figma.svg`
+cuts; Figma's "Copy as SVG" fixture `core/iron_svg/tests/fixtures/figma.svg`
 imported into the Controls tab by `__iron.importSvg` as one "import SVG": two rects
 (one rounded) and an ellipse recognised, the line a packed path of two anchors; Alt+Shift+C putting the
 selection's SVG on the clipboard; undo; the same SVG imported by a paste event and
@@ -2270,14 +2283,14 @@ static preview at `GPU=1 SIZE=1680x1000@1`; log:
 The 2026-10-16 native work ran the complete `smoke.txt` at
 `GPU=1 SIZE=1680x1000@1` against a frozen Vite preview on port 5175. When testing
 preview instead of the dev server, first copy
-`src/iron_svg/tests/fixtures/figma.svg` to the same path under `dist/`: smoke's
+`core/iron_svg/tests/fixtures/figma.svg` to the same path under `dist/`: smoke's
 relative fixture fetch otherwise receives the SPA HTML fallback. Expected web
 behavior/output is unchanged; the successful log has no command failures or page
 errors (`.agents/web-smoke-pass.log`). Both web backends also compile.
 
 Baseline caveat observed before this port: the existing solver integration test
 `three_link_chain_reaches_a_target` fails its iteration assertion at
-`src/iron_solve/tests/phase1.rs:49` ("50 iterations"). Store, spatial and SVG tests
+`core/iron_solve/tests/phase1.rs:49` ("50 iterations"). Store, spatial and SVG tests
 pass; this native attempt has not changed that solver test or its implementation.
 
 ## Text (2026-10-17)
@@ -3803,8 +3816,8 @@ The native filming suite also passes 14/14 with the direct Bevy sprite enabled.
 
 ### Standalone Bevy/winit control — 2026-10-27
 
-`src/iron_latency_probe/run.sh` runs the isolated Cargo project in
-`src/iron_latency_probe`. It enables native winit in its own workspace, not the
+`core/iron_latency_probe/run.sh` runs the isolated Cargo project in
+`core/iron_latency_probe`. It enables native winit in its own workspace, not the
 shared Iron workspace, and reuses the worktree target cache with the same dev-opt
 profile. Its dependency graph has no Tauri, Vello or Iron engine. Use the ordinary
 pipelined/FIFO default first; `IRON_BEVY_RENDER_MODE=sync` is an optional comparison.

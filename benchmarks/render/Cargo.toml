@@ -18,7 +18,7 @@ serde_json = "1"
 qualification = ["dep:ironfell", "dep:vello"]
 
 [dependencies.ironfell]
-path = "../.."
+path = "../../engine-bevy"
 optional = true
 features = ["webgpu", "mesh-bench"]
 

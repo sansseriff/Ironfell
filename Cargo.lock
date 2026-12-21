@@ -2270,27 +2270,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
-name = "coax_viewer"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "console_error_panic_hook",
- "glam 0.32.1",
- "iron_document",
- "iron_text",
- "kurbo",
- "log",
- "lyon_tessellation",
- "peniko",
- "serde",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "wgpu 30.0.1",
-]
-
-[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4264,6 +4243,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "iron_engine"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "console_error_panic_hook",
+ "glam 0.32.1",
+ "iron_document",
+ "iron_spatial",
+ "iron_svg",
+ "iron_text",
+ "js-sys",
+ "kurbo",
+ "log",
+ "lyon_tessellation",
+ "peniko",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu 30.0.1",
+]
+
+[[package]]
 name = "iron_engine_kernel"
 version = "0.1.0"
 
@@ -4302,6 +4305,7 @@ dependencies = [
  "iron_document",
  "iron_svg",
  "kurbo",
+ "serde_json",
  "understory_index",
 ]
 

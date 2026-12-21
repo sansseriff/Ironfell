@@ -75,7 +75,7 @@ fi
 # replaces RUSTFLAGS wholesale and cargo does not merge the two.
 # Baseline SIMD has been available in every current browser for years; verify with
 # `rustc --print cfg --target wasm32-unknown-unknown -Ctarget-feature=+simd128`.
-RUSTFLAGS="$TARGET_RUSTFLAGS -Ctarget-feature=+simd128" cargo build \
+RUSTFLAGS="$TARGET_RUSTFLAGS -Ctarget-feature=+simd128" cargo build -p ironfell \
   -Z build-std=core,alloc,panic_abort,std \
   -Z build-std-features=optimize_for_size \
   --no-default-features --features "$FEATURES" --profile wasm-release \

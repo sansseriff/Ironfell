@@ -3,17 +3,18 @@
 mod cuts;
 mod delta;
 #[allow(dead_code)]
-#[path = "../../../src/vector/display_list.rs"]
+#[path = "../../../engine-bevy/src/vector/display_list.rs"]
 mod display_list;
-#[path = "../../../src/retained_buffer.rs"]
+#[path = "../../../core/render/retained_buffer.rs"]
 mod retained_buffer;
+#[path = "../../../engine/render3d/forward.rs"]
 mod forward;
 #[allow(dead_code)]
-#[path = "../../../src/perf.rs"]
+#[path = "../../../engine-bevy/src/perf.rs"]
 mod perf;
 mod phase;
 mod stack;
-#[path = "../../../src/surface.rs"]
+#[path = "../../../engine-bevy/src/surface.rs"]
 mod surface;
 mod tiles;
 use bevy::camera::CameraProjection;

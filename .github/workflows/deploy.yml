@@ -50,25 +50,7 @@ jobs:
         with:
           version: ${{ steps.wasm_bindgen_version.outputs.version }}
 
-      - name: Install wasm-opt
-        run: |
-          curl -L https://github.com/WebAssembly/binaryen/releases/download/version_116/binaryen-version_116-x86_64-linux.tar.gz | tar xz
-          sudo cp binaryen-version_116/bin/wasm-opt /usr/local/bin/
-
-      - name: Create directories
-        run: |
-          mkdir -p opt
-          mkdir -p src-ui/wasm
-
-      # Both graphics targets, because the frontend imports both artifacts
-      # statically and picks one at runtime (see runtime/backend_policy.ts).
-      # Building only one fails the vite build on an unresolved import rather
-      # than silently shipping a half-working site.
-      - name: Build WASM (both graphics targets)
-        run: |
-          sh ./build-wasm.sh webgpu
-          sh ./build-wasm.sh webgl2
-
+      # bun run build checks the retained dependency tree and builds WebGPU.
       - name: Setup Bun
         uses: oven-sh/setup-bun@v1
 

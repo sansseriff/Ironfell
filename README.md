@@ -2,6 +2,15 @@
 
 Technical and scientific communication in age of AI
 
+## Which engine am I running?
+
+[engine](engine/README.md) is the active WebGPU editor. Run `bun install`,
+then `bun run dev`. Check `__iron.engine` in the browser console.
+The expected value is `retained`. [engine-bevy](engine-bevy/README.md)
+is the frozen reference and still hosts native. [core](core) contains
+the shared Rust libraries. The [milestone record](plans/rendering/implementation/production-roadmap.md)
+lists the tested subset and known gaps. Older walkthroughs below may require the reference.
+
 ## Run it
 
 ### The commands (`bun run …`)
@@ -15,7 +24,8 @@ Technical and scientific communication in age of AI
 | `native:build` | the packaged native `.app` |
 | `native:dmg` | the optimised native `.app` and `.dmg` (`native-release`, fat LTO; slow) |
 | `native:ui` | the native app's frontend only (the other `native:` commands run it) |
-| `wasm`, `wasm:fast`, `wasm:smallfast` | the engine for the web: dev, optimized, shipped |
+| `wasm`, `test:engine` | build retained WebGPU, or test the running editor |
+| `wasm:bevy`, `dev:bevy`, `build:bevy` | build the frozen binaries, serve them, or bundle them |
 | `build`, `preview` | the web app's static build, and serving it |
 | `check` | type checks, including that the generated protocol is current |
 | `protocol` | regenerates `src-ui/runtime/protocol.generated.ts` after an engine call changes |
@@ -79,15 +89,11 @@ for the managed app/agent lifecycle.
 
 ```sh
 bun install
-bun run wasm:fast   # optimized build (opt 3, SIMD): use this to judge performance
-bun run wasm        # dev build (opt 1, debug info): faster to compile, ~3x slower to run
-bun run wasm:smallfast  # the shipped build (LTO, wasm-opt -Oz, SIMD), both backends: judge size with this
-bun run dev         # serves http://localhost:5173/Ironfell/
+bun run dev         # builds retained WASM and serves http://localhost:5173/Ironfell/
 ```
 
-`bun run dev` serves whichever wasm build ran last. Settings names it, as does the
-tooltip on a view's FPS readout (composition settings → **Show FPS**).
-After switching builds, hard-reload the page.
+Run `bun run wasm` after editing Rust, then reload. Vite selects the engine
+when starting. A URL parameter cannot load a different engine.
 
 **Settings:** the gear beside **+** in any tab bar. Render scale (canvas pixels per
 CSS pixel; "Match a 4K panel" for a 4K display in a scaled macOS mode) applies at
@@ -100,7 +106,7 @@ The app follows the system's light/dark appearance unless Settings forces one.
 imported per icon (`@lucide/svelte/icons/<name>`). Colours are the tokens in
 `src-ui/app.css`; shared component styles are in `src-ui/ui.css`.
 
-**Stress test:** click **+** in any tab bar and pick a size under *Stress test*
+**Stress test (Bevy reference only)** click **+** in any tab bar and pick a size under *Stress test*
 (1,000–20,000 shapes). It opens a Stress tab there; the slider at its top rotates
 the whole field. Picking another size replaces the scene. `?stress=N` in the URL,
 or `await __iron.stress(N)` in the console, does the same.

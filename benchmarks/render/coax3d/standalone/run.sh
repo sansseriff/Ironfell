@@ -8,8 +8,8 @@ export CHECK="$private/" PROBE3D=1 MS=1800 COUNTERS="$private/counters"
 driver=.claude/skills/run-iron
 crate=benchmarks/render/coax3d/standalone
 cc -O2 "$crate/counters.c" -o "$COUNTERS"
-RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --locked --profile wasm-bench -p coax_viewer --target wasm32-unknown-unknown
-wasm-bindgen --out-dir .agents/coax-viewer --web target/wasm32-unknown-unknown/wasm-bench/coax_viewer.wasm
+RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --locked --profile wasm-bench -p iron_engine --features coax-probe --target wasm32-unknown-unknown
+wasm-bindgen --out-dir .agents/coax-viewer --web target/wasm32-unknown-unknown/wasm-bench/iron_engine.wasm
 trap 'PROFILE=wasm-bench BACKENDS=webgpu "$driver/build.sh"' EXIT
 PROFILE=wasm-bench BACKENDS=webgpu EXTRA_FEATURES=coax-probe "$driver/build.sh"
 LIFECYCLE=seed bun "$driver/coax-cpu.mjs" > "$private/setup.json"

@@ -42,10 +42,10 @@ const slice = (rel: string, [a, b]: [number, number]) => text(rel).split("\n").s
 const PROMPT = "src-ui/model/code-prompt.ts";
 const TOOLS = "src-ui/model/code-tools.ts";
 const SCENE = "src-ui/model/scene.ts";
-const STANDARD = "src/iron_document/src/standard.rs";
-const PALETTE = "src/iron_document/src/palette.rs";
-const STD = "src/iron_document/src/std";
-const LAYOUT = "src/iron_document/src/layout.rs";
+const STANDARD = "core/iron_document/src/standard.rs";
+const PALETTE = "core/iron_document/src/palette.rs";
+const STD = "core/iron_document/src/std";
+const LAYOUT = "core/iron_document/src/layout.rs";
 const PROTOCOL = "src-ui/runtime/protocol.generated.ts";
 
 export function builtInTokens(): { name: string; light: string; dark: string; line: number }[] {
@@ -92,7 +92,7 @@ export function survey(): ApiFinding[] {
     summary: accent
       ? `std:slider draws its level in @${defaultToken} unless color is given: light ${accent.light} (${hueName(toRgb(accent.light)!)}), dark ${accent.dark} (${hueName(toRgb(accent.dark)!)})${defaultToken === "accent" ? ", the theme's accent, as a primary button is" : ""}. The hover highlight uses the same slider.color.`
       : `std:slider's default level colour ${defaultExpr} names no built-in token`,
-    evidence: { at: [...grep(`${STD}/slider.xml`, /slider\.color=/), ...(accent ? [{ file: PALETTE, line: accent.line, text: `("${accent.name}", "${accent.light}", "${accent.dark}")` }] : []), ...grep("src/iron_document/src/facet.rs", /color: Color = Slot::bound\(crate::expr::Expr::parse\("@/), ...grep("src/bevy_app/select.rs", /leaf\("slider\.color"\)/)], default: defaultExpr },
+    evidence: { at: [...grep(`${STD}/slider.xml`, /slider\.color=/), ...(accent ? [{ file: PALETTE, line: accent.line, text: `("${accent.name}", "${accent.light}", "${accent.dark}")` }] : []), ...grep("core/iron_document/src/facet.rs", /color: Color = Slot::bound\(crate::expr::Expr::parse\("@/), ...grep("engine-bevy/src/bevy_app/select.rs", /leaf\("slider\.color"\)/)], default: defaultExpr },
   });
   const sliderExamples = [...examples, idiomText].filter((e) => /std:slider/.test(e));
   const showsColour = sliderExamples.some((e) => /std:slider[^;]*\bcolor\s*:/.test(e));
@@ -109,7 +109,7 @@ export function survey(): ApiFinding[] {
   add({
     id: "slider-track-thumb-ports", concern: "slider-colour", verdict: v(trackPort, "ok", "gap-api"),
     summary: trackPort ? `std:slider takes ${slider?.colourPorts.join(", ")}: level, track and thumb colours as inputs (a colour or @token), so a design restyles it without tx.override.` : "std:slider exposes only the level colour; track (@slider-track) and thumb (@slider-thumb) are template leaves, reachable only by tx.override(slider, 'slider', { 'slider.track_color': ... }) or by editing the document's tokens. The smoke measures whether that override renders.",
-    evidence: { at: [...grep("src/iron_document/src/facet.rs", /track_color: Color|thumb_color: Color/, 2)], ports: slider?.colourPorts },
+    evidence: { at: [...grep("core/iron_document/src/facet.rs", /track_color: Color|thumb_color: Color/, 2)], ports: slider?.colourPorts },
   });
   const inputs = std.filter((s) => s.input && s.key !== "slider");
   const noColour = inputs.filter((s) => s.colourPorts.length === 0);
@@ -132,7 +132,7 @@ export function survey(): ApiFinding[] {
   add({
     id: "token-syntax-documented", concern: "theme-tokens", verdict: v(dtsToken, "ok", "gap-docs"),
     summary: dtsToken ? `iron.d.ts documents '@name' colours and names the built-ins (${tokens.filter((t) => dtsText.includes(`'@${t.name}'`)).length} of ${tokens.length} by name, the series as a range).` : `iron.d.ts never shows the '@name' colour syntax or lists token names; only CODE_RULE says "${/a colour to a token/.test(ruleText) ? "a colour to a token" : "…"}". The planner does accept '@accent' in createNode/set props and place inputs.`,
-    evidence: { at: [...grep(PROMPT, /a colour to a token/, 1), ...grep(PROMPT, /^\/\/ COLOURS:/, 1, dts), ...grep("src/iron_document/src/markup.rs", /starts_with\('@'\)/, 1), ...grep("src/iron_document/src/compose.rs", /starts_with\('@'\)/, 1)] },
+    evidence: { at: [...grep(PROMPT, /a colour to a token/, 1), ...grep(PROMPT, /^\/\/ COLOURS:/, 1, dts), ...grep("core/iron_document/src/markup.rs", /starts_with\('@'\)/, 1), ...grep("core/iron_document/src/compose.rs", /starts_with\('@'\)/, 1)] },
   });
   const ironStart = dtsText.indexOf("declare const iron"), ironText = dtsText.slice(ironStart, dtsText.indexOf("\n};\n", ironStart));
   const listApi = /^\s+\w*(token|theme|palette)\w*\s*[(:]/im.test(ironText);

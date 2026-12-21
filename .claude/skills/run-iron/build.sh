@@ -33,7 +33,7 @@ fi
 for backend in $BACKENDS; do
   echo "building $backend ($PROFILE)"
   # EXTRA_FEATURES adds app features to the build.
-  cargo build --profile "$PROFILE" --no-default-features --features "$backend${EXTRA_FEATURES:+,$EXTRA_FEATURES}" --target wasm32-unknown-unknown
+  cargo build -p ironfell --profile "$PROFILE" --no-default-features --features "$backend${EXTRA_FEATURES:+,$EXTRA_FEATURES}" --target wasm32-unknown-unknown
   mkdir -p "src-ui/wasm/$backend"
   rm -f "src-ui/wasm/$backend/.stub"   # left by older versions of this script
   wasm-bindgen --out-dir "src-ui/wasm/$backend" --web "target/wasm32-unknown-unknown/$PROFILE/ironfell.wasm"

@@ -114,6 +114,11 @@ export class BrowserRuntime {
         return;
       default: {
         const handle = this.appHandle;
+        if (__IRON_ENGINE__ === 'retained' && handle && this.pointer &&
+            (data.ty === 'leftBtUp' || data.ty === 'middleBt')) {
+          this.engine.mouse_move(handle, this.pointer.x, this.pointer.y);
+          this.pointer = null;
+        }
         await dispatchEngineMessage(this.glue, handle, data, this.emit);
       }
     }
@@ -138,11 +143,11 @@ export class BrowserRuntime {
 
   private attachCanvas(canvas: Canvas, dpr: number): void {
     this.canvas = canvas;
-    // HTMLCanvasElement and OffscreenCanvas provide the same surface operations
-    // here; wasm-bindgen declares only the worker's OffscreenCanvas shape.
-    this.appHandle = this.engine.init_bevy_app_with_canvas(
-      canvas as OffscreenCanvas, dpr, this.mode === 'worker', this.variantFlags,
-    );
+    const init = __IRON_ENGINE__ === 'bevy'
+      ? this.engine.init_bevy_app_with_canvas
+      : this.engine.init_retained_app_with_canvas;
+    if (!init) throw new Error(`Missing ${__IRON_ENGINE__} canvas initializer`);
+    this.appHandle = init(canvas, dpr, this.mode === 'worker', this.variantFlags);
     this.checkPrepared();
     this.scheduleFrame();
   }

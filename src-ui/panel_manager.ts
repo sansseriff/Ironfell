@@ -4,7 +4,7 @@ import { pixelRatio, watchPixelRatio } from './runtime/settings.svelte';
 import { onThemeChange, theme } from './runtime/theme.svelte';
 import { SessionAdapter, type RuntimeMode, type PanelRectMsg } from './runtime/session_adapter';
 import { InputManager } from './runtime/input_manager';
-import { chooseBackend, type Backend } from './runtime/backend_policy';
+import { canUseWebGpu, chooseBackend, type Backend } from './runtime/backend_policy';
 import { DocumentClient } from './runtime/document_client.svelte';
 import { copied, setSelectionCount } from './runtime/clipboard';
 import { applyCursor } from './cursors';
@@ -80,7 +80,7 @@ export class PanelManager {
   isInitialized = false;
   loadingInProgress = false;
   backendSupported = true;
-  showBackendWarning = false;
+  showBackendWarning: 'WebGPU' | 'WebGL2' | null = null;
   /** Which graphics build is loaded. Resolved during `boot`. */
   backend: Backend = 'webgl2';
 
@@ -91,16 +91,13 @@ export class PanelManager {
     this.mode = isNativeHost() ? 'native' : mode;
     this.canvas = canvas;
 
-    if (!isNativeHost() && !hasWebGL2()) {
+    this.backend = isNativeHost() ? 'webgl2' : await chooseBackend();
+    console.log(`[gfx] engine: ${__IRON_ENGINE__}, backend: ${this.backend}`);
+    if (!isNativeHost() && (this.backend === 'webgpu' ? !await canUseWebGpu() : !hasWebGL2())) {
       this.backendSupported = false;
-      this.showBackendWarning = true;
+      this.showBackendWarning = this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2';
       return;
     }
-
-    // Decided once, here, and carried through to the worker: the wasm and its
-    // glue must come from the same build (see runtime/backend_policy.ts).
-    this.backend = isNativeHost() ? 'webgl2' : await chooseBackend();
-    console.log(`[gfx] backend: ${this.backend}`);
 
     this.loadingInProgress = true;
     this.sizeCanvasBackingStore();

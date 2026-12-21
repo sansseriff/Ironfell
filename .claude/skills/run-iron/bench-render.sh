@@ -9,7 +9,7 @@
 # Needs a build (build.sh) and Vite running (serve.sh start). Runs headless
 # Chrome on the GPU with vsync and the frame-rate limit off, so frames per
 # second is throughput. Each shape count gets a fresh page with `?stress=N`
-# (src/document_bridge/stress.rs), then these scenarios in the Stress tab:
+# (engine-bevy/src/document_bridge/stress.rs), then these scenarios in the Stress tab:
 #
 #   idle         nothing changes, pointer on empty canvas: the floor
 #   hover-group  pointer resting over the field: the hover outline of a
@@ -37,7 +37,7 @@ set -eu -o pipefail
 cd "$(dirname "$0")"
 COUNTS=("${@:-1000 5000 10000 20000}")
 SIZES=${SIZES:-1600x1000@1}
-# Raster tiles (src/vector/raster.rs) are on unless RASTER=0.
+# Raster tiles (engine-bevy/src/vector/raster.rs) are on unless RASTER=0.
 PRELUDE=""
 if [ "${RASTER:-1}" = "0" ]; then PRELUDE="eval __iron.raster(false)"; fi
 SCRIPT=$(mktemp -t iron-bench-render)

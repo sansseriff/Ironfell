@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use kurbo::Rect;
 use std::sync::Arc;
 type ImageRef = Handle<Image>;
-#[path = "recording.rs"]
+#[path = "../../../core/render/recording.rs"]
 mod recording;
 pub use recording::*;
 

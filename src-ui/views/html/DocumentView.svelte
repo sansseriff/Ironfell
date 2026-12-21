@@ -62,7 +62,7 @@
 
 <section class="html-view">
   {#if controllerManager.showBackendWarning}
-    <p class="warning"><strong>WebGL2 not available.</strong> This build needs a WebGL2 context.</p>
+    <p class="warning"><strong>{controllerManager.showBackendWarning} not available.</strong> Check browser graphics settings.</p>
   {:else if !controllerManager.isInitialized}
     <p>{controllerManager.loadingInProgress ? "Loading..." : "Starting up..."}</p>
   {:else}

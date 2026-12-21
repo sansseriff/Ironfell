@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap};
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen(module = "/benchmarks/render/coax3d/stream.js")]
+#[wasm_bindgen(module = "/../benchmarks/render/coax3d/stream.js")]
 extern "C" {
     #[wasm_bindgen(js_name = makeStream)]
     fn make_stream(device: &JsValue, buffer: &JsValue, count: u32) -> js_sys::Function;

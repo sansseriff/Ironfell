@@ -30,7 +30,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 use wasm_bindgen::prelude::*;
-#[wasm_bindgen(module = "/benchmarks/render/coax3d/retained.js")]
+#[wasm_bindgen(module = "/../benchmarks/render/coax3d/retained.js")]
 extern "C" {
     pub fn cpu_builder() -> bool;
     fn timer(cmd: &str) -> String;

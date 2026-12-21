@@ -1,0 +1,104 @@
+// Run against the ordinary retained dev server. No benchmark worker or fixture.
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
+});
+try {
+  const page = await browser.newPage({ viewport: { width: 1680, height: 1000 }, deviceScaleFactor: Number(process.env.DPR || 1) });
+  const errors = [], wasm = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  page.on("console", m => { if (/panicked at|GPUValidationError|uncaptured error/i.test(m.text())) errors.push(m.text()); });
+  page.on("response", r => {
+    const path = new URL(r.url()).pathname;
+    if (path.endsWith("/ironfell_bg.wasm") && r.headers()["content-type"]?.includes("application/wasm")) wasm.push(path);
+  });
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?demo&showcase=0");
+  await page.waitForFunction(() => window.__iron?.protocolState().version > 0 && window.__dock);
+  const cmd = c => page.evaluate(c => window.__iron.command(c), c);
+  const camera = panel => cmd({ op: "view_camera", panel });
+  const waitView = (panel, visible) => page.waitForFunction(async ([panel, visible]) =>
+    (await window.__iron.command({ op: "view_camera", panel })).ok === visible, [panel, visible]);
+  await waitView("viewer", true);
+  assert.equal(await page.evaluate(() => window.__iron.engine), "retained");
+  assert.equal(wasm.length, 1);
+  assert.match(wasm[0], /\/retained\//);
+  const xml = () => page.evaluate(() => window.__iron.view({ fidelity: "full" }));
+  const node = (await xml()).match(/<rect id="([^"]+)" name="square"/)[1];
+  assert.ok((await cmd({ op: "select", items_json: JSON.stringify([{ node }]), mode: "replace" })).ok);
+  const set = await cmd({ op: "inspect_set", node, leaf: "transform2d.x", text: "551" });
+  assert.ok(set.ok, JSON.stringify(set));
+  assert.match(await xml(), /name="shadow" x="651"/);
+  await page.keyboard.press("Meta+z");
+  assert.match(await xml(), /name="square" x="500"/);
+  await page.keyboard.press("Meta+Shift+z");
+  assert.match(await xml(), /name="square" x="551"/);
+  await page.evaluate(() => window.__dock.addPanel({
+    id: "spatial", component: "view", title: "Spatial",
+    params: { spec: { source: "assembly", notation: "composition" } },
+    position: { referencePanel: "viewer", direction: "right" },
+  }).api.setActive());
+  await waitView("spatial", true);
+  await page.waitForTimeout(400);
+  const left = await camera("viewer"), right = await camera("spatial");
+  assert.equal(left.dims, "2d");
+  assert.equal(right.dims, "3d");
+  await page.mouse.move(500, 280);
+  await page.mouse.wheel(30, 40);
+  await page.waitForTimeout(200);
+  assert.notEqual(left.x, (await camera("viewer")).x);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -50);
+  await page.keyboard.up("Control");
+  await page.waitForTimeout(200);
+  const moved = await camera("viewer");
+  assert.ok(moved.zoom > left.zoom);
+  assert.deepEqual(await camera("spatial"), right);
+  await page.mouse.move(1050, 300);
+  await page.mouse.down();
+  await page.mouse.move(1150, 300, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  assert.notEqual((await camera("spatial")).orbit, right.orbit);
+  assert.deepEqual(await camera("viewer"), moved);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.waitForTimeout(400);
+  assert.notEqual((await camera("viewer")).x, moved.x);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.evaluate(() => window.__dock.getPanel("spatial").api.close());
+  await waitView("spatial", false);
+  assert.match(await xml(), /name="shadow" x="651"/);
+  if (process.env.COAX_FIXTURE) {
+    await page.evaluate(doc => window.__iron.load(doc), readFileSync(process.env.COAX_FIXTURE, "utf8"));
+    await page.waitForFunction(async () =>
+      (await window.__iron.command({ op: "view_camera", panel: "viewer" })).composition === "#1");
+    await page.waitForTimeout(1800);
+    const stats = async () => (await cmd({ op: "frame_stats" })).views.viewer;
+    const crop = () => page.screenshot({ clip: { x: 410, y: 190, width: 650, height: 250 } });
+    const before = await crop();
+    const baseline = await stats();
+    await page.waitForTimeout(500);
+    assert.ok((await stats()) > baseline + 2, "Coax stopped updating");
+    assert.ok(!before.equals(await crop()), "Coax pixels stayed frozen");
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + ".coax.png" });
+    console.log("PASS live Coax document replacement and continued draws");
+  }
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty&showcase=0");
+  await page.waitForFunction(() => window.__iron?.code && window.__documentOpened && window.__iron.scope().current);
+  const result = await page.evaluate(() => window.__iron.code.run(`
+    const page = (await iron.index()).compositions.find(c => c.dims === '2d').id;
+    const tx = await iron.tx();
+    tx.createParam(page, "RetainedCheck", 123);
+    const r = await tx.commit("Retained SDK check");
+    if (!r.ok) throw Error(JSON.stringify(r.errors));
+    return page;
+  `));
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.match(await xml(), /RetainedCheck/);
+  assert.deepEqual(errors, []);
+  console.log("PASS", wasm[0], "inspector, binding, history, pan, orbit, resize, close");
+} finally {
+  await browser.close();
+}

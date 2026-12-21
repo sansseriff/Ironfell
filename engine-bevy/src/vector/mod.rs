@@ -5,6 +5,7 @@ mod composite;
 mod composite_material;
 mod display_list;
 mod retained;
+#[path = "../../../core/render/mesh.rs"]
 mod mesh;
 #[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
 pub mod qualification;

@@ -1,26 +1,7 @@
-/**
- * Loads the wasm-bindgen glue matching the selected graphics backend.
- *
- * The glue is per-target, not just the wasm. wasm-bindgen emits a JS shim for
- * every browser API the compiled Rust actually calls, so the WebGL2 build —
- * whose GL backend drives WebGL2 from Rust — carries a large set of shims the
- * WebGPU build does not (measured 2026-09: 148,645 vs 89,092 bytes). The two
- * modules export the same functions but are not interchangeable, and pairing a
- * glue with the wrong `.wasm` fails at instantiation.
- *
- * Both specifiers below are string literals in a ternary so the bundler can see
- * them statically: it emits one chunk each and the browser fetches only the one
- * that runs.
- */
-
+/** Vite maps the backend to the selected engine's generated module. */
 import type { Backend } from './backend_policy';
 
-// Types come from the WebGPU glue arbitrarily. Both are generated from the same
-// Rust exports, so the shape is identical; only the internal shims differ. If
-// they ever diverge, that is a bug worth failing on rather than papering over.
-import type * as IronfellGlue from '../wasm/webgpu/ironfell.js';
-
-export type Glue = typeof IronfellGlue;
+export type Glue = typeof import('iron-wasm/webgpu/ironfell.js');
 
 let loaded: { backend: Backend; glue: Glue } | null = null;
 
@@ -38,9 +19,9 @@ export async function loadGlue(backend: Backend): Promise<Glue> {
         }
         return loaded.glue;
     }
-    const glue = (await (backend === 'webgpu'
-        ? import('../wasm/webgpu/ironfell.js')
-        : import('../wasm/webgl2/ironfell.js'))) as unknown as Glue;
+    const glue = await (backend === 'webgpu'
+        ? import('iron-wasm/webgpu/ironfell.js')
+        : import('iron-wasm/webgl2/ironfell.js'));
     loaded = { backend, glue };
     return glue;
 }

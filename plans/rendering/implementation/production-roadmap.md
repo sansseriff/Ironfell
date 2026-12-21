@@ -1,8 +1,73 @@
-# Production work order
+# Retained renderer implementation
 
-Run vertically against real documents. Keep one runnable stock control.
-Do not remove Bevy, add a new runtime graph or rewrite the rasterizer in
-this investigation. Each row ends in a decision. [Acceptance](qualification.md)
+20 December 2026. Work in [engine](../../../engine/README.md). Keep
+[engine-bevy](../../../engine-bevy/README.md) frozen as a comparison and
+native host. Shared logic lives in core. Every performance result must name
+the executable, entry point, document, backend, and capabilities exercised.
+
+## A · Independent build and isolated reference — complete
+
+The workspace defaults to iron_engine. The [build](../../../engine/build.sh)
+checks the normal and build dependency closure for Bevy and Vello. The
+benchmark viewer requires the explicit coax-probe feature. Its worker and
+specialized update rules stay under benchmarks. The default editor excludes them.
+
+* On M5 Chrome WebGPU the [isolated driver](../../../.claude/skills/run-iron/coax-viewer.mjs)
+  matched three distinct 960 × 714 pinned Coax crops with maximum absolute
+  channel errors 1, 1, 1 on the 0–255 scale. The live control also ran six
+  one-second windows. Both full windows accepted a JS answer and patched
+  four objects per tick. Those timings belong to the isolated probe.
+* The release-site build emitted one Iron WASM. The frozen WebGPU smoke
+  passed six assertions. The WebGL2 reference, Bevy probe and native host
+  type-checked. Native and WebGL2 still use the reference implementation.
+
+## B · Normal web editor — complete at integration scope
+
+The Svelte shell uses one live Store and a shared canvas with independent
+panel cameras. The previous whole-window takeover and document copy are
+gone. An edit through the inspector, drag or SDK reaches the same Store.
+Scope installation stays pending through the reset event so the first SDK
+transaction cannot race a late document replacement. Picking a shape inside
+a 2D embed maps the pointer back through that occurrence before dragging.
+
+* [Smoke](../../../.claude/skills/run-iron/smoke.txt) passed all six assertions
+  on retained WebGPU. It moved the square from (500,420) to (620,340) and
+  its bound shadow to (720,340), undid and redid the move, rejected an
+  invalid transaction atomically and reloaded the saved document.
+* [Editor check](../../../.claude/skills/run-iron/retained-editor.mjs) passed
+  at 1× and 2×. It checks the actual WASM response, inspector edit, binding,
+  history, split 2D/3D panels, isolated pan, zoom and orbit, resize, close
+  and a new document with a JS SDK commit. With the private animated Coax
+  fixture at 1×, replacing the demo kept drawing and changed cutaway pixels.
+  This is a liveness check. The pinned comparison above covers only A.
+* 104 document unit tests and 28 spatial tests passed, with one spatial
+  benchmark ignored. Frontend checks passed with 11 warnings.
+
+This milestone establishes a usable subset. Fixed lights, bounds-based picks,
+missing image planes and partial tools still limit parity. A changed frame
+can rebuild projections for all visible panels. SDK inspection currently
+builds a spatial index per request. The whole-app goal of at least 50% less
+CPU per frame on animated Coax remains unverified.
+
+## C · Stop here until the research review
+
+Before implementing C, reread the research discussion in the original thread,
+the [source studies](../research/README.md) and [architecture](../architecture/rendering-architecture.md).
+Recover the decisions and rejected approaches for Aardvark reader progress
+and resource lifetime, Rive draw ordering and coverage, and ThorVG geometry,
+invalidation and compositing. Map each proposed optimization to a specific
+current call site, a correctness test and a counter. Review with the user.
+
+The first unmet check is a matched cost breakdown in the **regular retained
+editor**. Separate camera, model, layout, 2D preparation, 3D preparation and
+presentation work. Count retired instructions and active CPU. Prove idle,
+pan, a one-object edit and sleep/wake against fresh pixels before carrying
+the earlier simulation and sparse-update experiments into this engine.
+
+## Historical Bevy experiments
+
+The numbered milestones and work order below describe the earlier host.
+They supply controls and acceptance cases only. A–C above govern current work.
 
 ## First milestone · two views of one live document
 
@@ -67,7 +132,7 @@ bounds shrinkage and two real readers. Preserve full snapshots for dense
 updates. Profile foreground thread-pool work and idle main schedules before
 setting an engine replacement budget.
 
-## Work order
+## Historical work order
 
 | Priority | Change | Ship or stop condition |
 |---|---|---|

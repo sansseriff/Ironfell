@@ -9,41 +9,23 @@ The implementation is intentionally specific to the animated cutaway.
 The worker now starts with an Iron document, Inter and a viewport. No pixels,
 camera matrix, shader source or mesh IDs come from the editor. The old GPU
 readback and its setup API have been removed. The shared recording, geometry
-cache, coverage shader and GPU mesh renderer live in src/vector. Bevy owns
+cache, coverage shader and GPU mesh renderer live in core/render. Bevy owns
 the ECS adapter in display_list.rs. The isolated crate still rejects any
 Bevy dependency in its build tree. It uses the document camera aspect
 (1000 × 330 for Coax), pose, FOV and near plane. The fitted target caps
 its longer side at 4096 texels. The two lights are fixed.
 
-### Try it in the development editor
+### Current entry points
 
-Build the viewer from the repository root before opening the normal WebGPU editor.
+The full-screen takeover was removed. Use [the ordinary editor](../../../../engine/README.md)
+for live editing. The isolated measurement harness below is compiled separately.
 
 ```sh
-RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --locked --profile wasm-bench -p coax_viewer --target wasm32-unknown-unknown
-wasm-bindgen --web --out-dir .agents/coax-viewer target/wasm32-unknown-unknown/wasm-bench/coax_viewer.wasm
+RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --locked --profile wasm-bench -p iron_engine --features coax-probe --target wasm32-unknown-unknown
+wasm-bindgen --web --out-dir .agents/coax-viewer target/wasm32-unknown-unknown/wasm-bench/iron_engine.wasm
 ```
 
-With the Coax document open, run `window.view = await __iron.retained()`
-in the browser console. The canvas takes over the window and the host's
-frame loop stops. Drag a title to move it, drag the cutaway to orbit,
-shift-drag to pan and wheel to zoom at the cursor. Cmd/Ctrl-Z undoes,
-Shift adds redo. Escape cancels a drag or leaves the session without
-applying changes. Cmd/Ctrl-Enter returns edits as one undoable Iron
-transaction guarded by the original instance and version. The console
-also exposes `view.inspect()`, `view.edit(xml)`, `view.save()`,
-`view.apply()` and `view.close()`.
-
-This is a development editing session on a snapshot. The paused Iron
-worker and Svelte shell remain resident. Inspector and panel subscriptions
-do not follow the draft. The standalone measurements use an isolated page
-with no Iron app loaded. Bounds picking, direct 2D movement, a single
-axis-aligned 3D embed, Inter outlines, vector plots and simple nested 2D
-embeds cover this fixture. Missing features include precise path picking,
-3D object picking, rotated or multiple camera embeds, raster assets,
-color glyphs and isolated group opacity. The forward path supports indexed
-meshes and cylinders with a 1024 draw limit. Use only trusted Coax-style
-documents with synchronous code models. This is not a default editor mode.
+The following numbers describe the December 19 experiment only.
 
 ### Measurements
 
@@ -114,7 +96,7 @@ driver=.claude/skills/run-iron
 PIXELS=1 bun "$driver/coax-viewer.mjs"
 INTERACTIVE=1 bun "$driver/coax-viewer.mjs"
 REVERSE=1 INTERACTIVE=1 bun "$driver/coax-viewer.mjs"
-bun "$driver/coax-edit.mjs"
+bun run test:engine  # use the retained dev server for this command
 ```
 
 ## Historical frozen-surround results · 19 December 2026
@@ -239,7 +221,7 @@ For a local audit of the archived data without the fixture run
 ```sh
 python3 benchmarks/render/coax3d/standalone/audit.py
 python3 benchmarks/render/coax3d/standalone/check.py benchmarks/render/results/standalone.jsonl
-cargo tree --locked -p coax_viewer -e normal,build --target wasm32-unknown-unknown
+cargo tree --locked -p iron_engine --features coax-probe -e normal,build --target wasm32-unknown-unknown
 ```
 
 The earlier [instrumented trace](../../results/lifecycle-flame.json)

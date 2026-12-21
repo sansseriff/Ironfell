@@ -2,7 +2,8 @@
 //! before settling so layout and the glyph outlines use the same metrics.
 use crate::display_list::{DisplayListBuilder, DrawCmd, Recorded, Shape};
 use iron_document::{
-    Leaf, NodeId, Store, Value, appearance::ClipFrame, composition, contour, expand, facet::Frame, geometry, shape, slider, text,
+    Leaf, NodeId, Store, Value, appearance::ClipFrame, composition, contour, expand, facet::Frame,
+    geometry, shape, slider, text,
 };
 use kurbo::{Affine, Cap, Ellipse, Join, ParamCurveArclen, Rect, Shape as _, Stroke};
 use peniko::{Color, Fill};
@@ -12,11 +13,16 @@ pub struct Item {
     pub world: Affine,
     pub bounds: Rect,
     pub embed: bool,
+    pub alpha: f32,
     pub commands: Vec<DrawCmd>,
 }
 
 pub fn project(doc: &Store, page: NodeId) -> Vec<Item> {
-    let mut scene = Scene { doc, items: Vec::new(), clips: Vec::new() };
+    let mut scene = Scene {
+        doc,
+        items: Vec::new(),
+        clips: Vec::new(),
+    };
     scene.children(page, Affine::IDENTITY, 1.0, 0);
     scene.items
 }
@@ -62,12 +68,23 @@ impl Scene<'_> {
             }
             if ty == "embed" {
                 if let Some((_, _, w, h)) = composition::embed_3d_extent(doc, id) {
-                    self.items.push(Item { id, world, bounds: Rect::new(0., 0., w, h), embed: true, commands: vec![DrawCmd::Stroke{transform:Affine::IDENTITY,style:Stroke::new(1.),brush:Color::new([0.55,0.57,0.62,1.]).into(),shape:Rect::new(0.,0.,w,h).into()}] });
+                    let bounds = Rect::new(0., 0., w, h);
+                    let border = Recorded::record(|b| {
+                        b.stroke(
+                            Affine::IDENTITY,
+                            Stroke::new(1.),
+                            Color::new([0.55, 0.57, 0.62, paint.alpha]),
+                            bounds,
+                        );
+                    });
+                    self.push(id, world, bounds, border, Some(paint.alpha));
                 } else if depth < 32
                     && let Some(source) = composition::embedded(tree, id)
                 {
                     if let Some(frame) = tree.get::<Frame>(id) {
-                        let n = |v: &iron_document::Slot| v.constant().and_then(Value::as_f64).unwrap_or(0.);
+                        let n = |v: &iron_document::Slot| {
+                            v.constant().and_then(Value::as_f64).unwrap_or(0.)
+                        };
                         let r = Rect::new(n(&frame.x0), n(&frame.y0), n(&frame.x1), n(&frame.y1));
                         self.clips.push((world, r.into()));
                     }
@@ -81,7 +98,7 @@ impl Scene<'_> {
                 if matches!(ty, "rect" | "ellipse" | "path" | "text" | "slider") {
                     let list = Recorded::record(|b| paint.draw(b, ty));
                     if let Some(bounds) = list.bounds() {
-                        self.push(id, world, bounds, list);
+                        self.push(id, world, bounds, list, None);
                     }
                 }
                 self.children(id, world, paint.alpha, depth);
@@ -91,20 +108,38 @@ impl Scene<'_> {
     }
 
     // Each retained leaf must be independently replayable under its ancestors' clips.
-    fn push(&mut self, id: NodeId, world: Affine, mut bounds: Rect, list: Recorded) {
+    fn push(
+        &mut self,
+        id: NodeId,
+        world: Affine,
+        bounds: Rect,
+        list: Recorded,
+        embed: Option<f32>,
+    ) {
+        let mut visible = bounds;
         let mut commands = Vec::with_capacity(list.cmds().len() + 2 * self.clips.len());
         for (basis, shape) in &self.clips {
             let transform = world.inverse() * *basis;
             let rect = transform.transform_rect_bbox(shape.bounding_box());
-            bounds = bounds.intersect(rect);
-            if bounds.is_zero_area() {
+            visible = visible.intersect(rect);
+            if visible.is_zero_area() {
                 return;
             }
-            commands.push(DrawCmd::PushClip { transform, shape: shape.clone() });
+            commands.push(DrawCmd::PushClip {
+                transform,
+                shape: shape.clone(),
+            });
         }
         commands.extend_from_slice(list.cmds());
         commands.extend(self.clips.iter().map(|_| DrawCmd::PopLayer));
-        self.items.push(Item { id, world, bounds, embed: false, commands });
+        self.items.push(Item {
+            id,
+            world,
+            bounds: if embed.is_some() { bounds } else { visible },
+            embed: embed.is_some(),
+            alpha: embed.unwrap_or(1.),
+            commands,
+        });
     }
 }
 
@@ -116,15 +151,21 @@ struct Paint<'a> {
 
 impl Paint<'_> {
     fn get(&self, path: &str) -> Option<Value> {
-        self.doc.resolved(self.id, path.parse().expect("declared leaf"))
+        self.doc
+            .resolved(self.id, path.parse().expect("declared leaf"))
     }
 
     fn num(&self, path: &str, default: f64) -> f64 {
-        self.get(path).and_then(|v| v.as_f64()).filter(|n| n.is_finite()).unwrap_or(default)
+        self.get(path)
+            .and_then(|v| v.as_f64())
+            .filter(|n| n.is_finite())
+            .unwrap_or(default)
     }
 
     fn word(&self, path: &str) -> String {
-        self.get(path).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
+        self.get(path)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
     }
 
     fn ink(&self, mut rgba: [f32; 4]) -> Option<Color> {
@@ -140,11 +181,16 @@ impl Paint<'_> {
         if ty == "slider" {
             return self.slider(b);
         }
-        let fill = self.get("fill.color").and_then(|v| v.as_color()).and_then(|mut c| {
-            c[3] *= self.num("fill.opacity", 1.).clamp(0., 1.) as f32;
-            self.ink(c)
-        });
-        let stroke = self.color("stroke.color").filter(|_| self.num("stroke.width", 1.) > 0.);
+        let fill = self
+            .get("fill.color")
+            .and_then(|v| v.as_color())
+            .and_then(|mut c| {
+                c[3] *= self.num("fill.opacity", 1.).clamp(0., 1.) as f32;
+                self.ink(c)
+            });
+        let stroke = self
+            .color("stroke.color")
+            .filter(|_| self.num("stroke.width", 1.) > 0.);
         let at = Affine::IDENTITY;
         if ty == "text" {
             if text::content(self.doc, self.id).is_empty() {
@@ -194,11 +240,18 @@ impl Paint<'_> {
             let shape: Shape = if ty == "rect" {
                 let (w, h) = (self.num("size.w", 100.), self.num("size.h", 100.));
                 let rect = Rect::new(0., 0., w, h);
-                let radii = ["corners.tl", "corners.tr", "corners.br", "corners.bl"].map(|p| self.num(p, 0.));
+                let radii = ["corners.tl", "corners.tr", "corners.br", "corners.bl"]
+                    .map(|p| self.num(p, 0.));
                 let [tl, tr, br, bl] = shape::clamp_radii(w, h, radii);
-                if radii == [0.; 4] { rect.into() } else { rect.to_rounded_rect((tl, tr, br, bl)).into() }
+                if radii == [0.; 4] {
+                    rect.into()
+                } else {
+                    rect.to_rounded_rect((tl, tr, br, bl)).into()
+                }
             } else {
-                let Some(contours) = shape::outline(self.doc, self.id) else { return };
+                let Some(contours) = shape::outline(self.doc, self.id) else {
+                    return;
+                };
                 shape::to_bez(&contours).into()
             };
             if let Some(c) = fill {
@@ -212,7 +265,13 @@ impl Paint<'_> {
             let end = self.num("trim.end", 1.);
             if start > 0. || end < 1. {
                 let mode = geometry::TrimMode::named(&self.word("trim.mode"));
-                let path = geometry::trim(&outline.to_path(), start, end, self.num("trim.offset", 0.), mode);
+                let path = geometry::trim(
+                    &outline.to_path(),
+                    start,
+                    end,
+                    self.num("trim.offset", 0.),
+                    mode,
+                );
                 if !path.elements().is_empty() {
                     b.stroke(at, style, c, path);
                 }
@@ -237,8 +296,11 @@ impl Paint<'_> {
             .with_join(join)
             .with_caps(cap)
             .with_miter_limit(self.num("stroke.miter", 4.));
-        let mut dash: Vec<f64> =
-            self.word("stroke.dash").split(|c: char| c == ',' || c.is_whitespace()).filter_map(|v| v.parse().ok()).collect();
+        let mut dash: Vec<f64> = self
+            .word("stroke.dash")
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter_map(|v| v.parse().ok())
+            .collect();
         if dash.iter().all(|d| *d == 0.) || dash.iter().any(|d| *d < 0. || !d.is_finite()) {
             return style;
         }
@@ -259,8 +321,18 @@ impl Paint<'_> {
     fn slider(&self, b: &mut DisplayListBuilder<'_>) {
         let (w, h) = (self.num("size.w", 200.), self.num("size.h", 24.));
         let (min, max) = (self.num("slider.min", 0.), self.num("slider.max", 1.));
-        let value = self.doc.presented_number(Leaf { node: self.id, path: "slider.value".parse().unwrap() }).unwrap_or(0.);
-        let t = if max > min { ((value - min) / (max - min)).clamp(0., 1.) } else { 0. };
+        let value = self
+            .doc
+            .presented_number(Leaf {
+                node: self.id,
+                path: "slider.value".parse().unwrap(),
+            })
+            .unwrap_or(0.);
+        let t = if max > min {
+            ((value - min) / (max - min)).clamp(0., 1.)
+        } else {
+            0.
+        };
         let at = Affine::IDENTITY;
         let thumb = slider::thumb(w, h, t);
         let track = self.color("slider.track_color");

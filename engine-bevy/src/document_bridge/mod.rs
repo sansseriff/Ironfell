@@ -21,8 +21,12 @@
 
 pub mod capture;
 pub mod chunks;
+#[path = "../../../core/clock.rs"]
 pub mod clock;
+#[path = "../../../core/demo/demo.rs"]
 mod demo;
+#[cfg(test)]
+mod demo_tests;
 #[cfg(test)]
 mod scaling;
 pub use demo::{demo_scene, showcase, template_snapshot};

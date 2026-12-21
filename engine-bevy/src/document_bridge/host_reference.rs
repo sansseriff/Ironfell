@@ -183,7 +183,7 @@ pub(super) fn answer_code_models(store: &mut Store, due: &[iron_document::query:
     let answers: Vec<(NodeId, u64, bool, serde_json::Value)> = std::thread::scope(|s| {
         s.spawn(move || {
             let batch = serde_json::Value::Array(jobs.iter().map(|(_, _, source, input)| serde_json::json!({ "source": source, "input": query::to_plain(input) })).collect());
-            let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run-kernels.ts");
+            let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/run-kernels.ts");
             let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernels");
             child.stdin.take().expect("kernel stdin").write_all(batch.to_string().as_bytes()).expect("kernel requests written");
             let out = child.wait_with_output().expect("kernels ran");

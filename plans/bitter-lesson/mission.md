@@ -8,6 +8,10 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
+Rendering checkpoint, 20 December 2026. [A and B passed at web integration scope](../rendering/implementation/production-roadmap.md).
+Use `engine/` for web work. Review the original research before C. The
+isolated Coax measurements do not establish whole-editor performance.
+
 🟢 **Completed** at the stated scope · 🟡 **In progress** or partly verified · 🔴 **Outstanding** (including deferred work)
 
 **Next action · M2.** Trace the exact physics result read by the coax cutaway

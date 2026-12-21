@@ -1,8 +1,8 @@
 // Both URLs are resolved at build time; only the selected one is fetched. `?url`
 // yields a URL rather than inlining the bytes, so the unused artifact costs a
 // build output, not a download.
-import webgpuWasmUrl from '../wasm/webgpu/ironfell_bg.wasm?url';
-import webgl2WasmUrl from '../wasm/webgl2/ironfell_bg.wasm?url';
+import webgpuWasmUrl from 'iron-wasm/webgpu/ironfell_bg.wasm?url';
+import webgl2WasmUrl from 'iron-wasm/webgl2/ironfell_bg.wasm?url';
 import type { AdapterBridge } from './adapter_bridge';
 import type { Backend } from './backend_policy';
 import { variantFlagsFromUrl } from './variant_policy';
@@ -82,7 +82,7 @@ export class WasmLoader {
 
     async sendToAdapter(bridge: AdapterBridge, backend: Backend) {
         const wasmData = await this.startFetch(backend);
-        const variantFlags = variantFlagsFromUrl();
+        const variantFlags = __IRON_ENGINE__ === 'bevy' ? variantFlagsFromUrl() : 0;
         if (variantFlags !== 0) {
             console.log(`[perf-grid] bevy variant flags = ${variantFlags} (from ?bevy=...)`);
         }

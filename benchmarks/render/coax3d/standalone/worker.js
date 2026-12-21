@@ -36,7 +36,7 @@ onmessage = async ({ data }) => {
       if (!crossOriginIsolated) throw Error("Shared answer buffer unavailable");
       canvas = data.canvas;
       // Vite does not invalidate cached transforms under the ignored .agents directory.
-      const url = import.meta.env.BASE_URL + ".agents/coax-viewer/coax_viewer.js?build=" + Date.now();
+      const url = import.meta.env.BASE_URL + ".agents/coax-viewer/iron_engine.js?build=" + Date.now();
       const { default: init, Viewer } = await import(/* @vite-ignore */ url);
       await init();
       const font = await fetch(import.meta.env.BASE_URL + "fonts/Inter.ttf");

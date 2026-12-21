@@ -125,10 +125,10 @@ pub fn describe(store: &StoreCore, name: &str) -> Result<String, String> {
         && let Some(xml) = crate::standard::source(key)
     {
         out.push_str(&format!("\n// --- source ({key}.xml) ---\n{xml}"));
-        if let Some(kname) = xml.split("source=\"kernel:").nth(1).and_then(|s| s.split('"').next())
-            && let Some(js) = crate::standard::kernel(kname)
-        {
-            out.push_str(&format!("\n// --- kernel ({kname}.js) ---\n{js}"));
+        for kname in xml.split("source=\"kernel:").skip(1).filter_map(|s| s.split('"').next()) {
+            if let Some(js) = crate::standard::kernel(kname) {
+                out.push_str(&format!("\n// --- kernel ({kname}.js) ---\n{js}"));
+            }
         }
     } else {
         let q = crate::view::ViewQuery {

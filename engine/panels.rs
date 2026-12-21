@@ -44,6 +44,9 @@ struct Page {
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
     occurrences: HashMap<NodeId, Vec<usize>>,
+    // A group may appear through multiple instances. Store compact painting
+    // ranges rather than duplicating an ancestor index per descendant.
+    groups: HashMap<NodeId, Vec<std::ops::Range<usize>>>,
     reads: std::collections::HashSet<NodeId>,
     items: Vec<(projection::Item, Arc<Recorded>)>,
 }
@@ -52,12 +55,21 @@ impl Page {
         let mut rasters = HashMap::new();
         let mut reads = Default::default();
         let mut occurrences = HashMap::<_, Vec<_>>::new();
+        let mut groups = HashMap::<_, Vec<std::ops::Range<usize>>>::new();
         let items = projection::project_tracked(doc, id, &mut reads)
             .into_iter()
             .enumerate()
             .map(|(i, mut item)| {
+                for &id in item.ancestors() {
+                    let ranges = groups.entry(id).or_default();
+                    if let Some(r) = ranges.last_mut().filter(|r| r.end == i) {
+                        r.end += 1;
+                    } else {
+                        ranges.push(i..i + 1);
+                    }
+                }
                 occurrences.entry(item.id).or_default().push(i);
-                let commands = std::mem::take(&mut item.commands);
+                let commands = item.take_commands();
                 if commands.iter().any(|cmd| {
                     matches!(
                         cmd,
@@ -146,8 +158,25 @@ impl Page {
             reads,
             items,
             occurrences,
+            groups,
             dirty: true,
         }
+    }
+
+    // A repeat expanding on one page must not project unrelated panels.
+    // Parent keys cover insertion into previously empty groups. Unknown
+    // structural changes and relationship edits still reset all projections.
+    fn structure_changed(&self, delta: &iron_document::Changes) -> bool {
+        delta.geometry.everything()
+            || !delta.relations.is_empty()
+            || delta
+                .structure
+                .iter()
+                .chain(&delta.geometry.shaped)
+                .any(|parent| parent.is_none_or(|p| self.reads.contains(&p)))
+            || delta.removed.iter().any(|(id, _)| self.reads.contains(id))
+            || delta.moved.iter().any(|(id, _)| self.reads.contains(id))
+            || (delta.structural() && delta.structure.is_empty())
     }
 
     fn update(
@@ -160,19 +189,38 @@ impl Page {
         if !self.dirty {
             return Ok(());
         }
-        let ids: std::collections::BTreeSet<_> = delta
-            .values
-            .iter()
-            .chain(&delta.marks)
-            .chain(&delta.slots)
-            .map(|l| &l.node)
-            .chain(&delta.geometry.local)
-            .chain(&delta.geometry.placement)
-            .filter(|id| self.reads.contains(id))
-            .collect();
+        use iron_document::FacetKind;
+        let mut ids = std::collections::BTreeMap::new();
+        for leaf in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
+            if !self.reads.contains(&leaf.node) {
+                continue;
+            }
+            // Metadata drives other graph leaves. The resolved drawing
+            // consumers, including newly materialized repeats, report changes.
+            match leaf.path.facet {
+                FacetKind::Track
+                | FacetKind::Args
+                | FacetKind::Query
+                | FacetKind::Repeat
+                | FacetKind::Item
+                | FacetKind::Port => continue,
+                facet => {
+                    let state = ids.entry(&leaf.node).or_insert((true, false));
+                    state.0 &= matches!(facet, FacetKind::Transform2d | FacetKind::Appearance);
+                    state.1 |= facet == FacetKind::Appearance;
+                }
+            }
+        }
+        for id in delta.geometry.local.iter().chain(&delta.geometry.placement) {
+            if self.reads.contains(id) {
+                ids.entry(id)
+                    .or_insert((delta.geometry.placement.contains(id), false));
+            }
+        }
         let mut affected = std::collections::BTreeSet::new();
+        let mut moved = std::collections::BTreeSet::new();
         let tree = doc.tree();
-        for id in ids {
+        for (id, (pose, opacity)) in ids {
             if let Some(indices) = self.occurrences.get(id) {
                 affected.extend(indices.iter().copied());
                 continue;
@@ -183,36 +231,26 @@ impl Page {
             if tree.has(*id, iron_document::FacetKind::Mask) {
                 return Err((*id, "mask membership"));
             }
-            let children = tree.children(*id);
             match node.ty.name() {
-                "let" | "port" | "trace" if children.is_empty() => continue,
-                "empty"
-                    if delta
-                        .values
-                        .iter()
-                        .chain(&delta.marks)
-                        .chain(&delta.slots)
-                        .filter(|l| l.node == *id)
-                        .all(|l| l.path.facet == iron_document::FacetKind::Transform2d) =>
-                {
-                    for child in children.iter() {
-                        let Some(indices) = self.occurrences.get(child) else {
-                            return Err((*id, "missing child occurrence"));
-                        };
-                        for &i in indices {
-                            if !self.items[i].0.follows_parent() {
-                                return Err((*id, "inherited group state"));
-                            }
-                            affected.insert(i);
+                "let" | "port" | "trace" if tree.children(*id).is_empty() => continue,
+                "group" | "empty" | "use" if pose => {
+                    let Some(ranges) = self.groups.get(id) else {
+                        return Err((*id, "unprojected group"));
+                    };
+                    for range in ranges {
+                        if opacity && !self.items[range.start].0.opens_opacity(*id) {
+                            return Err((*id, "new group opacity layer"));
                         }
+                        moved.extend(range.clone());
                     }
                 }
                 _ => return Err((*id, "non-leaf or hidden occurrence")),
             }
         }
+        affected.extend(moved.iter().copied());
         let mut edits = Vec::with_capacity(affected.len());
         for i in affected {
-            let Some(item) = self.items[i].0.refresh(doc) else {
+            let Some(item) = self.items[i].0.refresh(doc, moved.contains(&i)) else {
                 return Err((self.items[i].0.id, "clip, visibility or layer boundary"));
             };
             edits.push((i, item));
@@ -221,7 +259,7 @@ impl Page {
         work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let (old, list) = &mut self.items[i];
-            let cmds = std::mem::take(&mut item.commands);
+            let cmds = item.take_commands();
             if list.cmds() != cmds {
                 work.recordings += 1;
                 *list = Arc::new(Recorded::of(cmds));
@@ -378,7 +416,8 @@ impl Panels {
             } else {
                 Some(&*self.pages.entry(view.page).or_insert_with(|| {
                     let mut old = pages.remove(&view.page);
-                    if reset {
+                    if refresh || (reset && old.as_ref().is_none_or(|p| p.structure_changed(delta)))
+                    {
                         gpu.work.note(|| {
                             format!(
                                 "Project {} · {}",
@@ -418,7 +457,7 @@ impl Panels {
             gpu.work.project_ms += now_ms() - start;
             let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
             let stamp = (view.page, size, view.transform, view.orbit, view.dpr, mark);
-            let dirty = reset || page.is_some_and(|p| p.dirty);
+            let dirty = page.map_or(reset, |p| p.dirty);
             let translated = !dirty
                 && page.is_some()
                 && panel
@@ -686,7 +725,7 @@ impl Painter<'_> {
             for (item, list) in &page.items {
                 let m = view.transform * item.world;
                 let r = m.transform_rect_bbox(item.bounds);
-                if selected == Some(item.id) {
+                if !item.hidden && selected == Some(item.id) {
                     highlight = Some(r);
                 }
                 let mut image = page.rasters.get(&item.id).map(|raster| {
@@ -721,7 +760,20 @@ impl Painter<'_> {
                     let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
                     image = Some((key, item.bounds, src));
                 }
+                for clip in item.clips() {
+                    self.geometry.run(
+                        device,
+                        queue,
+                        scene,
+                        &clip.recording,
+                        0,
+                        view.transform * clip.world,
+                    );
+                }
                 replay(self.geometry, scene, list, Some(item.id), m, image);
+                for _ in item.clips() {
+                    scene.pop();
+                }
             }
             cameras.truncate(embeds.len());
             if let Some(r) = highlight {

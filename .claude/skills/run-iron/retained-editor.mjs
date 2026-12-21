@@ -136,7 +136,7 @@ try {
     <rect in="$outer" x="-30" y="40" w="160" h="60" color="#ff0000"/>
     <group in="$outer" id="$inner" x="10" y="0"/>
     <add id="$inner" group_clip.enabled="true" group_clip.shape="ellipse" group_clip.w="80" group_clip.h="80"/>
-    <rect in="$inner" x="-20" y="-20" w="120" h="120" color="#0000ff"/>
+    <rect id="$blue" appearance.opacity="1" in="$inner" x="-20" y="-20" w="120" h="120" color="#0000ff"/>
   </edit>`),result.returned);
   assert.ok(clipped.ok, JSON.stringify(clipped));
   await page.waitForTimeout(500);
@@ -164,6 +164,25 @@ try {
   await page.waitForTimeout(180);
   assert.ok(still.equals(await clipPixels()));
   assert.equal((await counters()).work.pan_replays-prior.work.pan_replays,2);
+  // Move two clip scopes together, including a visibility transition.
+  // A structural edit outside the crop forces a cold projection for comparison.
+  const { $outer, $inner, $blue } = clipped.aliases;
+  const change = async ops => {
+    const res = await page.evaluate(ops=>window.__iron.edit("<edit>"+ops+"</edit>"),ops);
+    assert.ok(res.ok,JSON.stringify(res));
+    await page.waitForTimeout(170);
+    return clipPixels();
+  };
+  const warm = await counters();
+  const movedClip = await change(`<set id="${$outer}" x="150"/><set id="${$inner}" x="30"/>`);
+  assert.ok(!movedClip.equals(still));
+  const hidden = await change(`<set id="${$blue}" appearance.opacity="0"/>`);
+  assert.ok(!hidden.equals(movedClip));
+  assert.ok(movedClip.equals(await change(`<set id="${$blue}" appearance.opacity="1"/>`)));
+  assert.equal((await counters()).work.projections,warm.work.projections);
+  assert.ok(movedClip.equals(await change(`<group in="${result.returned}" name="cold projection"/>`)));
+  assert.ok((await counters()).work.projections>warm.work.projections);
+  assert.ok(still.equals(await change(`<set id="${$outer}" x="120"/><set id="${$inner}" x="10"/>`)));
   // Independent pixel checks for isolated opacity, gradients and a packed raster.
   const sample = await page.evaluate(id => window.__iron.edit(`<edit>
     <group in="${id}" id="$masked" x="450" y="230"/>

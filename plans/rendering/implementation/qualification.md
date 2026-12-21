@@ -180,4 +180,4 @@ unsimulated bursts. Editor tests passed at both densities, plus the stream,
 interaction and six smoke assertions. Native document tests passed with
 692 successes and nine ignored after repairing stale gallery fixture paths.
 
-[Fourier playback](../../../benchmarks/render/frame/fourier.md) exercised the recorder directly. Next verify independent cursor updates and retained clipped leaves under the same two-second clip.
+[Fourier playback](../../../benchmarks/render/frame/fourier.md) exercised the recorder directly. [Retained follow-up](../../../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) requires zero requests and full projections during warm cursor motion. The editor test moves nested rectangular and elliptical clips, hides and restores a leaf and checks pixels against forced reprojection. Next cover repeat insertion during motion and measure presentation independently.

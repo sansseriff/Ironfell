@@ -19,7 +19,7 @@ try {
     const errors = [];
     p.on("pageerror", e=>errors.push(String(e)));
     await p.goto(new URL("?demo&runtime=worker",process.env.BASE || "http://localhost:5379/Ironfell/").href);
-    await p.waitForFunction(()=>window.__dock?.getPanel("fourier") && window.__iron?.engine==="retained");
+    await p.waitForFunction(()=>window.__documentOpened && window.__iron?.protocolState().version>0 && window.__dock?.getPanel("fourier") && window.__iron?.engine==="retained");
     await p.evaluate(show=>{
       window.__dock.getPanel("fourier").api.setActive();
       if (!show) window.__dock.getPanel("timeline").api.close();
@@ -84,8 +84,10 @@ try {
         const timelineFrames = (after.views.timeline||0)-(before.views.timeline||0);
         assert.ok(frames>30 && (timeline ? timelineFrames>30 : !timelineFrames),JSON.stringify({frames,timelineFrames}));
         const asks = after.work.asks-before.work.asks;
-        assert.ok(moving ? asks>frames*.8 : asks===0,JSON.stringify({label,asks,frames}));
-        const row = {engine:"iron_engine",label,dpr,frames,timelineFrames,asks,probe:probe.tickMs};
+        assert.equal(asks,0,label);
+        const projections=after.work.projections-before.work.projections;
+        assert.equal(projections,0,JSON.stringify({label,projections,reasons:ticks.flatMap(t=>t.render.filter(r=>r.startsWith("Project "))).slice(0,4)}));
+        const row = {engine:"iron_engine",label,dpr,frames,timelineFrames,asks,projections,probe:probe.tickMs};
         summary.push(row);
         console.log(JSON.stringify(row));
         writeFileSync(root+"/"+label+".json.gz",gzipSync(JSON.stringify({...row,browser:browser.version(),before,after,times,ticks,probe})));

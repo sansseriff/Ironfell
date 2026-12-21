@@ -18,7 +18,7 @@ try {
     });
     await p.goto((process.env.BASE||"http://localhost:5173/Ironfell/")+"?demo&runtime="+runtime+"&frameHold="+(hold==="busy"?"off&workerTickBusy=26":hold));
     assert.equal(await p.evaluate(()=>crossOriginIsolated),hold!=="unisolated");
-    await p.waitForFunction(()=>window.__dock?.getPanel("refraction")&&window.__iron?.engine==="retained");
+    await p.waitForFunction(()=>window.__documentOpened && window.__iron?.protocolState().version>0 && window.__dock?.getPanel("refraction")&&window.__iron?.engine==="retained");
     await p.evaluate(()=>window.__dock.getPanel("refraction").api.setActive());
     await p.waitForTimeout(1200);
     const panel=p.locator('[data-panel-id="refraction"]');
@@ -59,7 +59,7 @@ try {
     const download=p.waitForEvent("download");
     await action("Export");
     const data=await Bun.file(await (await download).path()).json();
-    const edits=data.ticks.filter(t=>t.work.asks&&t.work.projections);
+    const edits=data.ticks.filter(t=>t.changed && t.render.some(r=>r.startsWith("Redraw refraction")));
     assert.equal(data.runtime,runtime);
     assert.ok(data.pages.length);
     assert.equal(!!data.holds.length,hold==="auto");
@@ -67,7 +67,7 @@ try {
     assert.ok(edits.every(t=>t.ms>=0&&t.ms<500&&t.at<=data.end));
     if(runtime==="worker") assert.ok(edits.some(t=>t.input[3]));
     assert.ok(data.ticks.every(t=>t.graph.length<=48 && t.changes.length<=24));
-    assert.ok(edits.some(t=>t.render.some(r=>r.startsWith("Project "))));
+    assert.ok(edits.every(t=>!t.work.asks && !t.work.projections && t.work.leaf_patches),JSON.stringify(edits.find(t=>t.work.asks || t.work.projections || !t.work.leaf_patches)?.render));
     console.log("iron_engine",edits.length,"edits",edits[0].render,edits[0].graph.slice(-3));
     await action("Resume");
     await toggle.click();
@@ -91,8 +91,8 @@ async function compare(p,panel,toggle) {
     await p.mouse.move(r.x+708,y);
     await p.mouse.down();
     await p.waitForTimeout(80);
-    const projections=()=>p.evaluate(async()=> (await window.__iron.command({op:"frame_stats"})).work.projections);
-    const before=await projections();
+    const redraws=()=>p.evaluate(async()=> (await window.__iron.command({op:"frame_stats"})).views.refraction);
+    const before=await redraws();
     await p.evaluate(()=>{window.__lastProbeStats=null;window.__probeReset()});
     for(const dx of [800,620,708]) await p.mouse.move(r.x+dx,y,{steps:24});
     await p.mouse.up();
@@ -100,7 +100,7 @@ async function compare(p,panel,toggle) {
     await p.evaluate(()=>window.__probe());
     await p.waitForFunction(()=>window.__lastProbeStats);
     const stats=await p.evaluate(()=>window.__lastProbeStats);
-    const count=await projections()-before;
+    const count=await redraws()-before;
     if(mode!=="warm") assert.ok(count>55,"drag missed slider");
     console.log("iron_engine",mode,count,stats.frames,JSON.stringify(stats.tickMs));
     if(recording) await trace("stop");

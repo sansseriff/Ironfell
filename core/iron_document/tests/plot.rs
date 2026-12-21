@@ -424,20 +424,26 @@ fn open_plot_children_draw_area_band_lines_axis_grid_and_legend() {
 #[test]
 fn the_library_preview_keeps_the_kernel_s_current_answer() {
     use std::io::Write;
-    let (store, u, due) = standard::preview_store("plot").expect("the plot places");
+    let (mut store, u, mut due) = standard::preview_store("plot").expect("the plot places");
     let inside = store.tree().descendants(u);
-    let mine: Vec<&query::Request> = due.iter().filter(|r| inside.contains(&r.node)).collect();
-    assert_eq!(mine.len(), 1, "the placed plot's kernel: {due:?}");
-    let jobs = serde_json::json!([{ "source": mine[0].source, "input": query::to_plain(&mine[0].input) }]);
-    let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
-    let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernel");
-    child.stdin.take().unwrap().write_all(jobs.to_string().as_bytes()).unwrap();
-    let out: Vec<serde_json::Value> = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
-    let mut answer = out[0]["payload"].clone();
-    // What varies from run to run is not part of the answer.
-    if let Some(o) = answer.as_object_mut() {
-        o.remove("ms");
+    let mut answer = serde_json::json!({});
+    for round in 1..=2 {
+        let mine: Vec<_> = due.iter().filter(|r| inside.contains(&r.node)).collect();
+        let jobs: Vec<_> = mine.iter().map(|r| serde_json::json!({ "source": r.source, "input": query::to_plain(&r.input) })).collect();
+        let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
+        let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernel");
+        child.stdin.take().unwrap().write_all(&serde_json::to_vec(&jobs).unwrap()).unwrap();
+        let out: Vec<serde_json::Value> = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+        for (r, result) in mine.into_iter().zip(out) {
+            assert_eq!(result["ok"], true, "{result}");
+            let kind = r.input.field("kind").unwrap().as_str().unwrap();
+            answer[kind] = result["payload"].clone();
+            store.resolve_query(r.node, r.seq, Ok(query::from_plain(&answer[kind])));
+        }
+        due = store.advance_queries(round as f64);
     }
+    assert!(answer["series"]["data"]["paths"].is_array());
+    assert!(answer["axes"]["data"]["xTicks"].is_array());
     let kept: serde_json::Value = serde_json::from_str(standard::kernel_preview("plot").unwrap()).unwrap();
     if std::env::var_os("IRON_WRITE_PREVIEW").is_some() {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/std/plot.preview.json");
@@ -682,4 +688,35 @@ fn retained_line_keeps_gaps_and_isolated_samples() {
     assert_eq!(s.pick((200., 0.).into(), 5.), None);
     assert_eq!(s.pick((300., 0.).into(), 5.), Some(3));
     assert_eq!(g.contours().len(), 3);
+}
+
+#[test]
+fn fixed_domain_series_and_grid_edits_request_only_their_own_kernel() {
+    for (field, value, kind) in [
+        ("args.style", Value::Enum("smooth".into()), "series"),
+        ("args.grid", Value::Bool(false), "axes"),
+    ] {
+        let (mut store, _) = desk();
+        let (e, u) = place(&mut store, r#"y_min="-1" y_max="1""#);
+        store.apply(tx(field, vec![Op::Set { id: e, path: path(field), slot: Slot::Const(value) }])).unwrap();
+        let due = store.advance_queries(1e6);
+        let inside = store.tree().descendants(u);
+        let jobs: Vec<_> = due.iter().filter(|r| inside.contains(&r.node)).map(|r| r.input.field("kind").unwrap().as_str().unwrap()).collect();
+        assert_eq!(jobs, [kind]);
+    }
+}
+
+#[test]
+fn plot_overlays_share_units_and_filter_nonpositive_log_marks() {
+    let (mut store, _) = desk();
+    let (e, u) = place(&mut store, r#"xs="{= series(1 ms, 10 ms, 100 ms)}" ys="{= series(1 mW, 2 mW, 3 mW)}" x_scale="log" cursor="{= 10 ms}" marks="{= list(record(x: 0 ms, y: 1 mW, label: 'hidden'), record(x: 10 ms, y: 2 mW, label: 'middle'))}""#);
+    assert!(errors(&store, e, u).is_empty(), "{:?}", errors(&store, e, u));
+    assert_eq!(labels(&store, u, "mark label"), ["middle"]);
+    assert_eq!(text(&store, part(&store, u, "cursor value")), "2 mW");
+    let dot = part(&store, u, "cursor dot");
+    let mark = copies(&store, u, "mark")[0];
+    for field in ["transform2d.x", "transform2d.y"] {
+        assert_eq!(at(&store, mark, field), at(&store, dot, field));
+    }
+    assert!((at(&store, dot, "transform2d.x") - xs_drawn(&store, u)[1]).abs() < 0.1);
 }

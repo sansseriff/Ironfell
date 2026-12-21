@@ -97,7 +97,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
-| ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Moving cursor requests a model each redraw, fixed requests zero. |
+| ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
+| ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models. |
 | `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~35 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
 | `bun run test:engine` with live Coax and interactions, M5 | ~20 s |

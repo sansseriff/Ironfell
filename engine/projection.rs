@@ -8,6 +8,40 @@ use iron_document::{
 use kurbo::{Affine, Cap, Ellipse, Join, ParamCurveArclen, Rect, Shape as _, Stroke};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 
+use std::{rc::Rc, sync::Arc};
+
+#[derive(Clone)]
+pub struct Clip {
+    pub world: Affine,
+    pub recording: Arc<Recorded>,
+}
+
+impl Clip {
+    fn new(world: Affine, shape: Shape) -> Self {
+        Self {
+            world,
+            recording: Arc::new(Recorded::of(vec![DrawCmd::PushClip {
+                transform: Affine::IDENTITY,
+                shape,
+            }])),
+        }
+    }
+    fn shape(&self) -> &Shape {
+        let DrawCmd::PushClip { shape, .. } = &self.recording.cmds()[0] else {
+            unreachable!()
+        };
+        shape
+    }
+}
+
+// Shared by siblings. This is the actual projection path, including instances
+// and embeds whose document parents differ from their drawing parents.
+#[derive(Default)]
+struct Scope {
+    path: Vec<NodeId>,
+    clips: Vec<Clip>,
+}
+
 pub struct Item {
     pub id: NodeId,
     pub world: Affine,
@@ -15,7 +49,9 @@ pub struct Item {
     pub embed: bool,
     pub commands: Vec<DrawCmd>,
     inherited: Option<Affine>,
-    parent_base: Option<Affine>,
+    scope: Rc<Scope>,
+    pub hidden: bool,
+    shared_clips: bool,
     mask: bool,
     boundary: Option<Box<Boundary>>,
 }
@@ -31,7 +67,7 @@ struct Boundary {
 #[derive(Clone, Copy)]
 enum Layer {
     Blur(Affine, f64),
-    Opacity(f32),
+    Opacity(NodeId, f32),
     Blend(BlendMode),
 }
 
@@ -43,7 +79,7 @@ impl Layer {
                 std_dev,
                 bounds: Rect::ZERO,
             },
-            Self::Opacity(opacity) => DrawCmd::PushOpacity {
+            Self::Opacity(_, opacity) => DrawCmd::PushOpacity {
                 opacity,
                 bounds: Rect::ZERO,
             },
@@ -72,14 +108,55 @@ pub fn project_tracked(
         doc,
         items: Vec::new(),
         clips: Vec::new(),
+        scope: Default::default(),
     };
     scene.children(page, Affine::IDENTITY, 0);
     scene.items
 }
 
 impl Item {
+    // When clips are outermost, keep their meshes in ancestor space.
+    // Filters or masks can straddle leaves, so leave their order untouched.
+    pub fn take_commands(&mut self) -> Vec<DrawCmd> {
+        let mut commands = std::mem::take(&mut self.commands);
+        let n = self.scope.clips.len();
+        if n > 0
+            && self.inherited.is_some()
+            && self.boundary.is_none()
+            && commands.len() >= n * 2
+            && commands[..n]
+                .iter()
+                .all(|c| matches!(c, DrawCmd::PushClip { .. }))
+        {
+            commands.truncate(commands.len() - n);
+            commands.drain(..n);
+            self.shared_clips = true;
+        }
+        commands
+    }
+    pub fn clips(&self) -> &[Clip] {
+        if self.shared_clips {
+            &self.scope.clips
+        } else {
+            &[]
+        }
+    }
+    pub fn opens_opacity(&self, id: NodeId) -> bool {
+        self.boundary.as_ref().is_some_and(|b| {
+            b.opens
+                .iter()
+                .any(|l| matches!(l,Layer::Opacity(n,_) if *n==id))
+        })
+    }
+
     pub fn hit(&self, doc: &Store, point: kurbo::Point) -> bool {
-        if self.mask {
+        if self.mask
+            || self.hidden
+            || self
+                .clips()
+                .iter()
+                .any(|c| !c.shape().to_path().contains(c.world.inverse() * point))
+        {
             return false;
         }
         let p = self.world.inverse() * point;
@@ -94,24 +171,43 @@ impl Item {
         }
         self.bounds.contains(p)
     }
-    pub fn follows_parent(&self) -> bool {
-        self.parent_base.is_some()
+    pub fn ancestors(&self) -> &[NodeId] {
+        &self.scope.path
     }
 
-    // Only fixed-membership leaves can reuse the inherited state. Parents,
-    // clipped occurrences and changes in visibility require a fresh traversal.
-    pub fn refresh(&self, doc: &Store) -> Option<Self> {
+    // Retain inherited clips in world coordinates. A moved leaf only needs
+    // to re-express them in its own local space. A group move invalidates
+    // the bases on this occurrence's path, including descendant clips.
+    pub fn refresh(&self, doc: &Store, moved_group: bool) -> Option<Self> {
         let mut base = self.inherited?;
-        if let Some(outer) = self.parent_base {
-            let parent = doc.tree().parent_of(self.id)?;
-            base = outer * Affine::new(doc.local_affine(parent).0);
-        }
         let mut scene = Scene {
             doc,
             reads: &mut Default::default(),
             items: Vec::new(),
-            clips: Vec::new(),
+            clips: self.scope.clips.clone(),
+            scope: self.scope.clone(),
         };
+        if moved_group {
+            base = Affine::IDENTITY;
+            scene.clips.clear();
+            for &id in &self.scope.path {
+                // Embed frames and inherited filter bases require full traversal.
+                if doc.tree().live(id)?.ty.name() == "embed"
+                    || (Paint { doc, id }).num("blur.radius", 0.) > 0.
+                {
+                    return None;
+                }
+                base *= Affine::new(doc.local_affine(id).0);
+                if !base.is_finite() || base.determinant() == 0. {
+                    return None;
+                }
+                scene.clip(id, base);
+            }
+            scene.scope = Rc::new(Scope {
+                path: self.scope.path.clone(),
+                clips: scene.clips.clone(),
+            });
+        }
         scene.visit(self.id, base, 0);
         let mut item = scene.items.pop()?;
         if item.id != self.id
@@ -123,13 +219,23 @@ impl Item {
         }
         if let Some(boundary) = &self.boundary {
             for layer in &boundary.opens {
-                item.commands.insert(0, layer.command(item.world));
+                let current = match *layer {
+                    Layer::Opacity(id, _) => {
+                        let alpha = (Paint { doc, id }).num("appearance.opacity", 1.);
+                        if !(0. < alpha && alpha < 1.) {
+                            return None;
+                        }
+                        Layer::Opacity(id, alpha as f32)
+                    }
+                    other => other,
+                };
+                item.commands.insert(0, current.command(item.world));
             }
             item.commands
                 .extend((0..boundary.closes).map(|_| DrawCmd::PopLayer));
             item.boundary = Some(boundary.clone());
         }
-        item.parent_base = self.parent_base;
+
         item.mask = self.mask;
         Some(item)
     }
@@ -139,7 +245,8 @@ struct Scene<'a> {
     doc: &'a Store,
     reads: &'a mut std::collections::HashSet<NodeId>,
     items: Vec<Item>,
-    clips: Vec<(Affine, Shape)>,
+    scope: Rc<Scope>,
+    clips: Vec<Clip>,
 }
 
 impl Scene<'_> {
@@ -196,6 +303,53 @@ impl Scene<'_> {
         }
     }
 
+    fn clip(&mut self, id: NodeId, world: Affine) {
+        if let Some(f) = ClipFrame::read(self.doc, id) {
+            let r = Rect::new(0.0, 0.0, f.w, f.h);
+            let clip: Shape = if f.ellipse {
+                Ellipse::from_rect(r).to_path(0.1).into()
+            } else if f.radius > 0.0 {
+                r.to_rounded_rect(f.radius).into()
+            } else {
+                r.into()
+            };
+            self.clips.push(Clip::new(world, clip));
+        }
+    }
+
+    fn descend(&mut self, id: NodeId, source: NodeId, world: Affine, depth: usize) {
+        if self.doc.tree().children(source).is_empty() {
+            return;
+        }
+        let parent = self.scope.clone();
+        let mut path = parent.path.clone();
+        path.push(id);
+        self.scope = Rc::new(Scope {
+            path,
+            clips: self.clips.clone(),
+        });
+        self.children(source, world, depth);
+        self.scope = parent;
+    }
+
+    // Keep a painter-order slot even for a temporarily empty, clipped-out
+    // or transparent leaf. Never introduce placeholders for mask roots.
+    fn dormant(&mut self, id: NodeId, base: Affine, world: Affine) {
+        self.items.push(Item {
+            id,
+            world,
+            bounds: Rect::ZERO,
+            embed: false,
+            commands: vec![],
+            inherited: Some(base),
+            scope: self.scope.clone(),
+            hidden: true,
+            shared_clips: false,
+            mask: false,
+            boundary: None,
+        });
+    }
+
     fn visit(&mut self, id: NodeId, base: Affine, depth: usize) {
         let doc = self.doc;
         let tree = doc.tree();
@@ -209,23 +363,20 @@ impl Scene<'_> {
         let first = self.items.len();
         let paint = Paint { doc, id };
         let opacity = paint.num("appearance.opacity", 1.0).clamp(0.0, 1.0) as f32;
+        let leaf = matches!(
+            ty,
+            "rect" | "ellipse" | "path" | "text" | "slider" | "table"
+        ) && tree.children(id).is_empty();
         if opacity == 0.0 {
+            if leaf && !is_mask(doc, id) {
+                self.dormant(id, base, world);
+            }
             return;
         }
         // Composite the subtree once. Per-leaf alpha double paints overlaps.
         let blur = paint.num("blur.radius", 0.).max(0.);
         let outer = self.clips.len();
-        if let Some(f) = ClipFrame::read(doc, id) {
-            let r = Rect::new(0.0, 0.0, f.w, f.h);
-            let clip: Shape = if f.ellipse {
-                Ellipse::from_rect(r).to_path(0.1).into()
-            } else if f.radius > 0.0 {
-                r.to_rounded_rect(f.radius).into()
-            } else {
-                r.into()
-            };
-            self.clips.push((world, clip));
-        }
+        self.clip(id, world);
         if ty == "embed" {
             if let Some((_, _, w, h)) = composition::embed_3d_extent(doc, id) {
                 let bounds = Rect::new(0., 0., w, h);
@@ -253,9 +404,9 @@ impl Scene<'_> {
                         v.constant().and_then(Value::as_f64).unwrap_or(0.)
                     };
                     let r = Rect::new(n(&frame.x0), n(&frame.y0), n(&frame.x1), n(&frame.y1));
-                    self.clips.push((world, r.into()));
+                    self.clips.push(Clip::new(world, r.into()));
                 }
-                self.children(source, world, depth + 1);
+                self.descend(id, source, world, depth + 1);
             }
         } else if ty == "raster" {
             let w = paint.num("size.w", 100.);
@@ -274,7 +425,7 @@ impl Scene<'_> {
             }
         } else if let Some(template) = expand::reference_template(tree, id) {
             if depth < 32 {
-                self.children(template, world, depth + 1);
+                self.descend(id, template, world, depth + 1);
             }
         } else {
             if matches!(
@@ -304,29 +455,13 @@ impl Scene<'_> {
                     }
                 });
                 if let Some(bounds) = list.bounds() {
-                    self.push(
-                        id,
-                        world,
-                        bounds,
-                        list,
-                        false,
-                        (self.clips.is_empty() && tree.children(id).is_empty()).then_some(base),
-                    );
+                    self.push(id, world, bounds, list, false, leaf.then_some(base));
                 }
             }
-            self.children(id, world, depth);
+            self.descend(id, id, world, depth);
         }
-        if ty == "empty"
-            && !is_mask(doc, id)
-            && blur == 0.
-            && opacity == 1.
-            && self.clips.is_empty()
-        {
-            for item in &mut self.items[first..] {
-                if tree.parent_of(item.id) == Some(id) {
-                    item.parent_base = Some(base);
-                }
-            }
+        if leaf && first == self.items.len() && !is_mask(doc, id) {
+            self.dormant(id, base, world);
         }
         self.clips.truncate(outer);
         // Leaf effects regenerate on refresh. Only enclosing effects must
@@ -337,7 +472,7 @@ impl Scene<'_> {
                 self.wrap(first, Layer::Blur(world, blur), inherited);
             }
             if opacity < 1. {
-                self.wrap(first, Layer::Opacity(opacity), inherited);
+                self.wrap(first, Layer::Opacity(id, opacity), inherited);
             }
         }
     }
@@ -354,8 +489,9 @@ impl Scene<'_> {
     ) {
         let mut visible = bounds;
         let mut commands = Vec::with_capacity(list.cmds().len() + 2 * self.clips.len());
-        for (basis, shape) in &self.clips {
-            let transform = world.inverse() * *basis;
+        for clip in &self.clips {
+            let shape = clip.shape();
+            let transform = world.inverse() * clip.world;
             let rect = transform.transform_rect_bbox(shape.bounding_box());
             visible = visible.intersect(rect);
             if visible.is_zero_area() {
@@ -375,7 +511,9 @@ impl Scene<'_> {
             embed,
             commands,
             inherited,
-            parent_base: None,
+            scope: self.scope.clone(),
+            hidden: false,
+            shared_clips: false,
             mask: false,
             boundary: None,
         });

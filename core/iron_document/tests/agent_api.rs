@@ -295,11 +295,11 @@ fn live_code_models_tracks_runtime_kernels_not_definition_blueprints_or_find_lim
     let blueprints: Vec<NodeId> = doc.descendants(library).into_iter()
         .filter(|&id| doc.ty_of(id).is_some_and(|t| t.name() == "code_model"))
         .collect();
-    assert!(blueprints.len() >= 2, "std:plot and std:plot_line definitions carry blueprint code models: {blueprints:?}");
+    assert!(blueprints.len() >= 3, "std:plot and std:plot_line definitions carry blueprint code models: {blueprints:?}");
     let derived: Vec<NodeId> = doc.descendants(placed["$p"]).into_iter()
         .filter(|&id| id.is_expanded() && doc.ty_of(id).is_some_and(|t| t.name() == "code_model"))
         .collect();
-    assert_eq!(derived.len(), 2, "placed plot and plot_line each derive a kernel: {derived:?}");
+    assert_eq!(derived.len(), 3, "plot axes, series and placed plot_line derive separate kernels: {derived:?}");
     // Default `agent_find` only saw the authored blueprints and missed derived kernels.
     let found = loaded.agent_find(&FindQuery { ty: Some("code_model".into()), ..Default::default() }).unwrap();
     assert!(found.nodes.iter().all(|n| !n.id.contains('/')), "default doc_find excludes derived kernels");
@@ -541,8 +541,8 @@ fn model_inputs_cover_provenance_slider_units_multiple_figures_and_all_dependenc
         Op::Link { rel: Relation { id: new_rel, from: a["$f2"], to: f1_ent, rel: RelKind::Figures, data: Default::default() } },
         Op::Delete { id: f2_ent },
     ])).unwrap();
-    // Place a std:plot: its own kernel's `overrides` input reads internal `#entity/$ov.let.value`
-    // (instance-owned, 5B-4), while its `w` input resolves to editable `#p.size.w`.
+    // Place a std:plot: its series kernel's `overrides` input reads internal `#entity/$ov.let.value`
+    // (instance-owned, 5B-4), while the axes kernel's `w` input resolves to editable `#p.size.w`.
     let plot_use = apply(&mut store, Actor::Model, json!([
         { "op": "place", "def": "std:plot", "in": a["$c"].to_string(), "id": "$plot", "props": {
             "name": "bode", "x": 40, "y": 40, "w": 420, "h": 240,
@@ -551,8 +551,9 @@ fn model_inputs_cover_provenance_slider_units_multiple_figures_and_all_dependenc
         } },
     ]))["$plot"];
     let plot_kernel = store.tree().descendants(plot_use).into_iter()
-        .find(|n| n.is_expanded() && store.tree().ty_of(*n).is_some_and(|t| t.name() == "code_model"))
-        .expect("plot kernel");
+        .find(|n| n.is_expanded() && store.tree().get::<facet::Name>(*n)
+            .and_then(|q| q.text.constant()).and_then(Value::as_str) == Some("kernel"))
+        .expect("plot series kernel");
     let m = apply(&mut store, Actor::Model, json!([
         { "op": "create", "type": "code_model", "in": a["$c"].to_string(), "id": "$m", "props": { "name": "consumer", "model": "code:js", "source": "run()", "debounce": 0,
           "input": { "bind": format!(

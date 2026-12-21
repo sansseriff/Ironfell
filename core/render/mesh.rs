@@ -148,7 +148,13 @@ struct Mesh {
     bounds: Rect,
     vertices: Buffer,
     indices: Buffer,
-    count: u32,
+    range: std::ops::Range<u32>,
+}
+fn vertex_bounds(vertices: impl Iterator<Item = Vertex>) -> Rect {
+    vertices
+        .map(|v| Rect::new(v[0] as f64, v[1] as f64, v[0] as f64, v[1] as f64))
+        .reduce(|a, b| a.union(b))
+        .unwrap()
 }
 fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
     if t.indices.is_empty() {
@@ -161,17 +167,12 @@ fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
             contents,
         })
     };
-    let bounds = t
-        .vertices
-        .iter()
-        .map(|v| Rect::new(v[0] as f64, v[1] as f64, v[0] as f64, v[1] as f64))
-        .reduce(|a, b| a.union(b))
-        .unwrap();
+    let bounds = vertex_bounds(t.vertices.iter().copied());
     Some(Arc::new(Mesh {
         bounds,
         vertices: buffer(BufferUsages::VERTEX, bytemuck::cast_slice(&t.vertices)),
         indices: buffer(BufferUsages::INDEX, bytemuck::cast_slice(&t.indices)),
-        count: t.indices.len() as u32,
+        range: 0..t.indices.len() as u32,
     }))
 }
 
@@ -426,12 +427,134 @@ struct Pan {
     bundle: Option<Vec<(u32, RenderBundle)>>,
     anchor: kurbo::Vec2,
 }
-// Keep local tessellation independent of view placement. Bound the amount
-// re-packed for a placement edit to one upload block per affected occurrence.
-// Changes to topology may repartition later blocks.
+// Each scene owns only its last visible sources. Slices share the original
+// buffers (at most BATCH_BYTES each), never a chain of earlier batches.
+type Source = (Arc<Triangles>, Affine);
 struct Batch {
-    sources: Vec<(Arc<Triangles>, Affine)>,
+    sources: Vec<Source>,
     mesh: Arc<Mesh>,
+}
+
+fn source_bytes(t: &Triangles) -> usize {
+    t.vertices.len() * size_of::<Vertex>() + t.indices.len() * 4
+}
+
+// The old batches hold strong references for the lifetime of this lookup.
+// Equal occurrences are interchangeable, even under different stencil state.
+type SourceKey = (*const Triangles, [u64; 6]);
+fn source_key((t, m): &Source) -> SourceKey {
+    (
+        Arc::as_ptr(t),
+        m.as_coeffs().map(|x| if x == 0. { 0 } else { x.to_bits() }),
+    )
+}
+
+// Link duplicate occurrences in paint order so an unchanged repeated run
+// stays a single draw. No per-key allocation for the common unique case.
+#[derive(Default)]
+struct Locations {
+    head: HashMap<SourceKey, usize>,
+    entries: Vec<((usize, u32), Option<usize>)>,
+}
+impl Locations {
+    fn prepend(&mut self, batch: usize, mut end: u32, sources: &[Source]) {
+        for source in sources.iter().rev() {
+            end -= source.0.indices.len() as u32;
+            let next = self.head.insert(source_key(source), self.entries.len());
+            self.entries.push(((batch, end), next));
+        }
+    }
+    fn take(&mut self, source: &Source) -> Option<(usize, u32)> {
+        let head = self.head.get_mut(&source_key(source))?;
+        let (location, next) = self.entries[*head];
+        if let Some(next) = next {
+            *head = next;
+        }
+        Some(location)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Piece {
+    len: usize,
+    bytes: usize,
+    // Old batch and absolute first index, or fresh geometry.
+    reuse: Option<(usize, u32)>,
+}
+
+fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
+    let mut out = Vec::<Piece>::new();
+    let mut total = 0;
+    let mut next = None;
+    for source in sources {
+        let bytes = source_bytes(&source.0);
+        let hit = old.take(source);
+        if let Some(last) = out.last_mut()
+            && hit == next
+            && last.bytes + bytes <= BATCH_BYTES
+        {
+            last.len += 1;
+            last.bytes += bytes;
+        } else {
+            out.push(Piece {
+                len: 1,
+                bytes,
+                reuse: hit,
+            });
+        }
+        total += bytes;
+        next = hit.map(|(batch, first)| (batch, first + source.0.indices.len() as u32));
+    }
+    // Repeated insertions or interleaved animation can fragment a solid run.
+    // Compact that run in paint order, allowing a few splits for sparse edits.
+    // Greedy packing uses at most twice the byte lower bound.
+    if out.len() > 3 * total.div_ceil(BATCH_BYTES) + 8 {
+        // Leave intact pieces alone when they cannot absorb a neighbor.
+        let mut compact = Vec::<Piece>::new();
+        for piece in out {
+            if let Some(last) = compact.last_mut()
+                && last.bytes + piece.bytes <= BATCH_BYTES
+            {
+                last.len += piece.len;
+                last.bytes += piece.bytes;
+                last.reuse = None;
+            } else {
+                compact.push(piece);
+            }
+        }
+        return compact;
+    }
+    out
+}
+
+fn placed_vertices((t, m): &Source) -> impl Iterator<Item = Vertex> + '_ {
+    t.vertices.iter().map(|v| {
+        let mut v = *v;
+        let p = *m * Point::new(v[0] as f64, v[1] as f64);
+        v[0] = p.x as f32;
+        v[1] = p.y as f32;
+        v
+    })
+}
+
+impl Batch {
+    fn slice(&self, first: u32, sources: &[Source]) -> Arc<Mesh> {
+        if sources.len() == self.sources.len() {
+            return self.mesh.clone();
+        }
+        let count = sources
+            .iter()
+            .map(|s| s.0.indices.len() as u32)
+            .sum::<u32>();
+        // Isolated filters need tight bounds even after hiding an occurrence.
+        let bounds = vertex_bounds(sources.iter().flat_map(placed_vertices));
+        Arc::new(Mesh {
+            vertices: self.mesh.vertices.clone(),
+            indices: self.mesh.indices.clone(),
+            range: first..first + count,
+            bounds,
+        })
+    }
 }
 
 impl Scene {
@@ -442,7 +565,11 @@ impl Scene {
         // A document edit following a pan must not relocate every block.
         let camera = Affine::translate(translation);
         let local = Affine::translate(-translation);
-        let mut old = std::mem::take(&mut self.batches).into_iter();
+        let old = std::mem::take(&mut self.batches);
+        let mut lookup = Locations::default();
+        for (i, batch) in old.iter().enumerate().rev() {
+            lookup.prepend(i, batch.mesh.range.end, &batch.sources);
+        }
         // Independent leaves repeat their enclosing clips. Adjacent identical
         // stencil leave/enter pairs cancel, including nested rectangles.
         let mut ordered = Vec::with_capacity(self.ops.len());
@@ -451,8 +578,11 @@ impl Scene {
                 && a.mode == Mode::Leave
                 && b.mode == Mode::Enter
                 && a.m == b.m
-                && a.mesh.is_none()
-                && b.mesh.is_none()
+                && match (&a.mesh, &b.mesh) {
+                    (None, None) => true,
+                    (Some(x), Some(y)) => Arc::ptr_eq(x, y),
+                    _ => false,
+                }
             {
                 ordered.pop();
             } else {
@@ -466,51 +596,36 @@ impl Scene {
                 self.ops.push(op);
                 continue;
             };
-            let bytes =
-                |t: &Triangles| t.vertices.len() * size_of::<Vertex>() + t.indices.len() * 4;
-            let mut size = bytes(&t);
-            let mut sources = vec![(t, local * m)];
-            while let Some(Op::Local(next, _)) = ops.peek() {
-                if size + bytes(next) > BATCH_BYTES {
-                    break;
-                }
-                size += bytes(next);
-                let Some(Op::Local(t, m)) = ops.next() else {
-                    unreachable!()
-                };
-                sources.push((t, local * m));
+            let mut run = vec![(t, local * m)];
+            while let Some(Op::Local(t, m)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
+                run.push((t, local * m));
             }
-            let mesh = if let Some(hit) = old.next().filter(|b| {
-                b.sources.len() == sources.len()
-                    && b.sources
-                        .iter()
-                        .zip(&sources)
-                        .all(|((a, m), (b, n))| Arc::ptr_eq(a, b) && m == n)
-            }) {
-                hit.mesh
-            } else {
-                let mut combined = Triangles::new();
-                for (t, m) in &sources {
-                    let base = combined.vertices.len() as u32;
-                    combined.vertices.extend(t.vertices.iter().map(|v| {
-                        let mut v = *v;
-                        let p = *m * Point::new(v[0] as f64, v[1] as f64);
-                        v[0] = p.x as f32;
-                        v[1] = p.y as f32;
-                        v
-                    }));
-                    combined.indices.extend(t.indices.iter().map(|i| base + i));
-                }
-                uploads += size;
-                upload(d, &combined).unwrap()
-            };
-            self.ops.push(Op::Draw(Draw {
-                mesh: Some(mesh.clone()),
-                m: camera,
-                paint: Paint::Solid,
-                mode: Mode::Over,
-            }));
-            self.batches.push(Batch { sources, mesh });
+            let plan = pieces(&run, &mut lookup);
+            let mut run = run.into_iter();
+            for piece in plan {
+                let sources: Vec<_> = run.by_ref().take(piece.len).collect();
+                let mesh = if let Some((i, first)) = piece.reuse {
+                    old[i].slice(first, &sources)
+                } else {
+                    let mut combined = Triangles::new();
+                    for source in &sources {
+                        let base = combined.vertices.len() as u32;
+                        combined.vertices.extend(placed_vertices(source));
+                        combined
+                            .indices
+                            .extend(source.0.indices.iter().map(|i| base + i));
+                    }
+                    uploads += piece.bytes;
+                    upload(d, &combined).unwrap()
+                };
+                self.ops.push(Op::Draw(Draw {
+                    mesh: Some(mesh.clone()),
+                    m: camera,
+                    paint: Paint::Solid,
+                    mode: Mode::Over,
+                }));
+                self.batches.push(Batch { sources, mesh });
+            }
         }
         uploads
     }
@@ -854,7 +969,7 @@ impl Geometry {
                 && !is_clip
                 && matches!(paint, Paint::Solid)
                 && !t.indices.is_empty()
-                && t.vertices.len() * size_of::<Vertex>() + t.indices.len() * 4 <= BATCH_BYTES;
+                && source_bytes(&t) <= BATCH_BYTES;
             Run {
                 mesh: if pack { None } else { upload(d, &t) },
                 local: pack.then(|| Arc::new(t)),
@@ -1618,7 +1733,7 @@ impl Renderer {
                         1
                     };
                     $out.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
-                    $out.draw_indexed(0..mesh.count, 0, 0..count);
+                    $out.draw_indexed(mesh.range.clone(), 0, 0..count);
                 }
             }};
         }
@@ -1697,6 +1812,91 @@ mod tests {
                 ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
             })
             .sum()
+    }
+
+    fn batch_sources(n: usize) -> Vec<Source> {
+        let mut t = Triangles::new();
+        t.vertices = vec![[0.; 8]; 3];
+        t.indices = vec![0, 1, 2];
+        let t = Arc::new(t);
+        (0..n)
+            .map(|i| (t.clone(), Affine::translate((i as f64, 0.))))
+            .collect()
+    }
+
+    #[test]
+    fn batch_edit_and_visibility_keep_absolute_index_ranges() {
+        let old = batch_sources(8);
+        let mut locations = Locations::default();
+        locations.prepend(1, 12, &old[4..]);
+        locations.prepend(0, 18, &old[..4]); // Already a slice starting at 6.
+        let mut visible = old[1..].to_vec();
+        visible[1].1 = Affine::translate((99., 0.));
+        let plan = pieces(&visible, &mut locations);
+        assert_eq!(
+            plan.iter().map(|p| (p.len, p.reuse)).collect::<Vec<_>>(),
+            [
+                (1, Some((0, 9))),
+                (1, None),
+                (1, Some((0, 15))),
+                (4, Some((1, 0)))
+            ]
+        );
+        assert_eq!(
+            vertex_bounds(visible[3..].iter().flat_map(placed_vertices)),
+            Rect::new(4., 0., 7., 0.)
+        );
+    }
+
+    #[test]
+    fn batch_duplicates_stay_contiguous_and_reorders_compact() {
+        let mut old = batch_sources(100);
+        old.extend_from_within(..);
+        let mut locations = Locations::default();
+        locations.prepend(0, 600, &old);
+        assert_eq!(
+            pieces(&old, &mut locations),
+            [Piece {
+                len: 200,
+                bytes: 200 * source_bytes(&old[0].0),
+                reuse: Some((0, 0))
+            }]
+        );
+        old.reverse();
+        assert_eq!(
+            pieces(&old, &mut locations),
+            [Piece {
+                len: 200,
+                bytes: 200 * source_bytes(&old[0].0),
+                reuse: None
+            }]
+        );
+    }
+
+    #[test]
+    fn batch_sliding_window_bounds_draws_and_uploads() {
+        let sources = batch_sources(1300);
+        let mut locations = Locations::default();
+        let mut uploaded = 0;
+        let bytes = source_bytes(&sources[0].0);
+        for (step, visible) in sources.windows(1200).enumerate() {
+            let plan = pieces(visible, &mut locations);
+            assert!(plan.len() <= 3 * (1200 * bytes).div_ceil(BATCH_BYTES) + 8);
+            assert_eq!(plan.iter().map(|p| p.len).sum::<usize>(), visible.len());
+            locations = Locations::default();
+            let mut end = visible.len();
+            for (i, p) in plan.iter().enumerate().rev() {
+                assert!(p.bytes <= BATCH_BYTES);
+                let first = p.reuse.map_or(0, |(_, first)| first);
+                locations.prepend(i, first + 3 * p.len as u32, &visible[end - p.len..end]);
+                end -= p.len;
+                if step > 0 && p.reuse.is_none() {
+                    uploaded += p.bytes;
+                }
+            }
+        }
+        // Allow periodic compaction, but never a rolling full-window upload.
+        assert!(uploaded < 10 * 1200 * bytes);
     }
 
     #[test]

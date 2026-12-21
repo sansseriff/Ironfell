@@ -1,10 +1,7 @@
 <!-- std:plot (plans/specs/plot.md §4): series against x, or a
      function sampled at the plot's width, in a box of its own that reflows
-     when resized. A shell and a kernel (plans/bitter-lesson/plan-1.md,
-     BL-3): this shell owns the ports, the ranges, the view with its pan and
-     zoom, the frame, the titles and the animation; the kernel (plot.js, a
-     code model) draws the ticks, grid, series, marks, lines, cursor and
-     legend. Ranges and the cursor default to NaN: auto, and none. -->
+     when resized. The shell owns the view, animation and live overlays.
+     Axes and series use separate code models with shared scale math. -->
 <definition name="plot">
   <!-- Inputs: each declares its type, whether it is a pin, and its group
        (plans/specs/types-and-units.md §6). -->
@@ -78,9 +75,10 @@
   <let id="$xone" name="one x unit" value="{= with(q = abs($bx1) &gt; abs($bx0) ? $bx1 : $bx0, q / in_unit(q, $xu))}"/>
   <let id="$tx0" name="scaled x lo" value="{= $xT(in_unit($bx0, $xu))}"/>
   <let id="$tx1" name="scaled x hi" value="{= $xT(in_unit($bx1, $xu))}"/>
-  <!-- Every y the range should hold: the series, open child columns, marks, lines. -->
+  <!-- Fixed linear bounds supply their own unit without reading any samples
+       or marks. Nonlinear axes use the data's unit to define scale space. -->
   <let id="$ys_own" name="primary ys" value="{= $has_data ? series() : $ys}"/>
-  <let id="$ys_raw" name="all ys" value="{= concat($is_fn ? ($xk == 'linear' ? sample($f, $bx0, $bx1, 200) : map(range($tx0, $tx1, 200), t => $f($xTi(t) * $xone))) : $ys_own, flat_map($columns, c => get($data, c, series())), flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)))}"/>
+  <let id="$ys_raw" name="all ys" value="{= $yk == 'linear' &amp;&amp; !isnan($y_min) &amp;&amp; !isnan($y_max) ? list($y_min, $y_max) : concat($is_fn ? ($xk == 'linear' ? sample($f, $bx0, $bx1, 200) : map(range($tx0, $tx1, 200), t => $f($xTi(t) * $xone))) : $ys_own, flat_map($columns, c => get($data, c, series())), flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)))}"/>
   <let id="$ys_all" name="ranged ys" value="{= $yk == 'log' ? filter($ys_raw, y => y &gt; y * 0) : $ys_raw}"/>
   <let id="$ylo" name="least y" value="{= len($ys_all) == 0 ? ($yk == 'log' ? 1 : 0) : min($ys_all)}"/>
   <let id="$yhi" name="most y" value="{= len($ys_all) == 0 ? ($yk == 'log' ? 10 : 1) : max($ys_all)}"/>
@@ -167,12 +165,16 @@
     <let id="$ly1" name="shown y hi" value="{= in_unit($y_hi, $y_unit)}"/>
     <let id="$shown" name="series shown" value="{= min($reveal, $ch_series)}"/>
 
-    <!-- The kernel: everything drawn inside the axes, as code. An extra that
-         fails (a cursor in another unit than xs, a bad mark) reaches it as
-         none, so it draws the rest; the failure shows on that port. -->
+    <!-- Only layout reads titles, ticks and grid. Only paths read samples.
+         The projection excludes labels and lines, so equal geometry rests. -->
+    <code_model id="$axes" name="plot axes" model="code:js" source="kernel:plot_axes" debounce="0" initial="{= record(data: record())}"
+      input="{= record(kind: 'axes', lines: iferror($lines, list()), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), w: $w, h: $h, has_title: $title != '', x_title: $x_t, y_title: $y_t, grid: iferror($grid, true))}"/>
+    <let id="$kd" name="drawn axes" value="{= kind($axes) == 'record' ? get($axes, 'data', record()) : record()}"/>
+    <let id="$projection" name="projection" value="{= get($kd, 'projection', record())}"/>
+    <let id="$measured" name="measured area" value="{= get($projection, 'w', 0) &gt; 0}"/>
     <code_model id="$k" name="kernel" model="code:js" source="kernel:plot" debounce="0" initial="{= record(data: record())}"
-      input="{= record(xs: $px1, ys: $py1, series: iferror($series, list()), marks: iferror($marks, list()), lines: iferror($lines, list()), style: iferror($style, 'line'), color: iferror($color, 0 / 0), x: list($x_lo, $x_hi), y: list($y_lo, $y_hi), x_view: list($vx0, $vx1), y_view: list($vy0, $vy1), x_plain: list(in_unit($x_lo, $xu), in_unit($x_hi, $xu)), y_plain: list(in_unit($y_lo, $yu), in_unit($y_hi, $yu)), x_scale: $xk, y_scale: $yk, categories: iferror($categories, list()), x_shown: list($lx0, $lx1), y_shown: list($ly0, $ly1), y_unit: $y_unit, w: $w, h: $h, has_title: $title != '', x_title: $x_t, y_title: $y_t, grid: iferror($grid, true), cursor: iferror($cursor, 0 / 0), y_at: iferror($y_at, 0 / 0), overrides: $ov)}"/>
-    <let id="$kd" name="drawn" value="{= kind($k) == 'record' ? get($k, 'data', record()) : record()}"/>
+      input="{= record(kind: 'series', projection: $projection, xs: $measured ? $px1 : series(), ys: $measured ? $py1 : series(), series: $measured ? iferror($series, list()) : list(), style: iferror($style, 'line'), color: iferror($color, 0 / 0), overrides: $ov)}"/>
+    <let id="$sd" name="drawn series" value="{= kind($k) == 'record' ? get($k, 'data', record()) : record()}"/>
     <!-- Margins and plot area sized by the kernel from measured tick labels. -->
     <let id="$pad_l" name="left margin" value="{= get($kd, 'ml', 0)}"/>
     <let id="$pad_t" name="top margin" value="{= get($kd, 'mt', 0)}"/>
@@ -193,6 +195,16 @@
     <let id="$gtx" name="drawn x shift" value="{= with(v = ($dx0 - $vx0) / ($vx1 - $vx0) * $aw, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
     <let id="$gsy" name="drawn y scale" value="{= with(v = ($dy1 - $dy0) / ($vy1 - $vy0) * $ah / get($kv, 'h', $ah), isnan(v) || abs(v) &gt; 1e6 ? 1 : v)}"/>
     <let id="$gty" name="drawn y shift" value="{= with(v = $ah - ($dy0 - $vy0) / ($vy1 - $vy0) * $ah - get($kv, 'h', $ah) * $gsy, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
+    <let id="$skv" name="series view" value="{= get($sd, 'view', record())}"/>
+    <let id="$sdx0" name="series x lo" value="{= get($skv, 'x0', $vx0)}"/>
+    <let id="$sdx1" name="series x hi" value="{= get($skv, 'x1', $vx1)}"/>
+    <let id="$sdy0" name="series y lo" value="{= get($skv, 'y0', $vy0)}"/>
+    <let id="$sdy1" name="series y hi" value="{= get($skv, 'y1', $vy1)}"/>
+    <!-- A range of no width (one sample) has nothing to carry: no transform. -->
+    <let id="$sgsx" name="series x scale" value="{= with(v = ($sdx1 - $sdx0) / ($vx1 - $vx0) * $aw / get($skv, 'w', $aw), isnan(v) || abs(v) &gt; 1e6 ? 1 : v)}"/>
+    <let id="$sgtx" name="series x shift" value="{= with(v = ($sdx0 - $vx0) / ($vx1 - $vx0) * $aw, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
+    <let id="$sgsy" name="series y scale" value="{= with(v = ($sdy1 - $sdy0) / ($vy1 - $vy0) * $ah / get($skv, 'h', $ah), isnan(v) || abs(v) &gt; 1e6 ? 1 : v)}"/>
+    <let id="$sgty" name="series y shift" value="{= with(v = $ah - ($sdy0 - $vy0) / ($vy1 - $vy0) * $ah - get($skv, 'h', $ah) * $sgsy, isnan(v) || abs(v) &gt; 1e6 ? 0 : v)}"/>
     <let id="$c1" name="colour 1" value="{= kind($color) == 'color' ? $color : @series-1}"/>
 
     <rect name="frame" x="0" y="0" w="{= $w}" h="{= $h}" corners.tl="6" corners.tr="6" corners.br="6" corners.bl="6"
@@ -216,8 +228,10 @@
       </on>
       <group name="drawn" x="{= $gtx}" y="{= $gty}" sx="{= $gsx}" sy="{= $gsy}">
         <path name="grid" x="0" y="0" d="{= get($kd, 'grid', '')}" stroke.color="@grid" stroke.width="1" fill.opacity="0" appearance.opacity="{= $ch_ticks}"/>
+      </group>
+      <group name="drawn series" x="{= $sgtx}" y="{= $sgty}" sx="{= $sgsx}" sy="{= $sgsy}">
         <!-- One path per series, by its style; drawn on by trim. -->
-        <group id="$sr" name="series" repeat.each="{= get($kd, 'paths', list())}">
+        <group id="$sr" name="series" repeat.each="{= get($sd, 'paths', list())}">
           <!-- The template itself reads no item: an empty one stands in. -->
           <let id="$si" name="series item" value="{= kind($sr.repeat.item) == 'record' ? $sr.repeat.item : record(d: '', tone: 0, color: '', stroke: true, fill: 0, dash: '', width: 2)}"/>
           <let id="$sc" name="colour" value="{= get($si, 'tone', 0) &lt; 0 ? get($si, 'color', '') : (get($si, 'tone', 0) == 0 ? $c1 : at(list(@series-2, @series-3, @series-4, @series-5), get($si, 'tone', 1) - 1))}"/>
@@ -225,6 +239,8 @@
             stroke.color="{= get($si, 'stroke', true) ? $sc : rgb(0, 0, 0, 0)}" stroke.width="{= get($si, 'width', 2)}" stroke.dash="{= get($si, 'dash', '')}"
             fill.color="{= $sc}" fill.opacity="{= get($si, 'fill', 0) * $shown}" trim.end="{= $shown}" trim.mode="individually"/>
         </group>
+      </group>
+      <group name="drawn references" x="{= $gtx}" y="{= $gty}" sx="{= $gsx}" sy="{= $gsy}">
         <!-- Reference lines across the plot, each at an x or a y, labelled at its end. -->
         <group id="$rl" name="reference lines" repeat.each="{= get($kd, 'lines', list())}">
           <let id="$li" name="line item" value="{= kind($rl.repeat.item) == 'record' ? $rl.repeat.item : record(d: '', dash: '', label: '', lx: 0, ly: 0, align: 'left')}"/>
@@ -232,30 +248,40 @@
           <text name="line label" x="{= get($li, 'lx', 0)}" y="{= get($li, 'ly', 0)}" size.w="120" size.h="14" text.sizing="fixed"
             content="{= get($li, 'label', '')}" font.size="10" font.align="{= get($li, 'align', 'left')}" fill.color="@muted" appearance.opacity="{= $ch_series}"/>
         </group>
-        <!-- Marked points: a ring each, and its label apart (a person drags
-             the label; the kernel keeps its offset in the overrides). -->
-        <group id="$mk" name="marks" repeat.each="{= get($kd, 'marks', list())}">
-          <let id="$mi" name="mark item" value="{= kind($mk.repeat.item) == 'record' ? $mk.repeat.item : record(x: 0, y: 0, d: '', color: '')}"/>
-          <path name="mark" x="{= get($mi, 'x', 0)}" y="{= get($mi, 'y', 0)}" d="{= get($mi, 'd', '')}"
-            stroke.color="{= get($mi, 'color', '') == '' ? @ink : get($mi, 'color', '')}" stroke.width="2" fill.color="@surface" appearance.opacity="{= $ch_series}"/>
-        </group>
-        <group id="$ml" name="mark labels" repeat.each="{= get($kd, 'markLabels', list())}">
-          <let id="$mli" name="mark label item" value="{= kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(x: 0, y: 0, text: '', color: '')}"/>
-          <text name="mark label" x="{= get($mli, 'x', 0)}" y="{= get($mli, 'y', 0)}" content="{= get($mli, 'text', '')}"
-            font.size="11" font.weight="600" fill.color="{= get($mli, 'color', '') == '' ? @ink : get($mli, 'color', '')}" appearance.opacity="{= $ch_series}"/>
-        </group>
-        <let id="$cu" name="cursor" value="{= get($kd, 'cursor', record())}"/>
-        <path name="cursor" x="0" y="0" d="{= get($cu, 'd', '')}" stroke.color="@muted" stroke.width="1" stroke.dash="4 3" fill.opacity="0" appearance.opacity="{= $ch_series}"/>
-        <path name="cursor dot" x="0" y="0" d="{= get($cu, 'dot', '')}" stroke.color="@surface" stroke.width="1.5" fill.color="{= $c1}" appearance.opacity="{= $ch_series}"/>
-        <text name="cursor value" x="{= get($cu, 'tx', 0)}" y="{= get($cu, 'ty', 0)}" content="{= get($cu, 'text', '')}" font.size="11" font.weight="600" fill.color="@ink" appearance.opacity="{= $ch_series}"/>
       </group>
+      <!-- Live overlays use the same scale space as pan and zoom. A nonfinite
+           projection (including nonpositive log values) has no visible item. -->
+      <let id="$X" name="live x" value="{= x => iferror(round(10 * $aw * ($xT(in_unit(x, $xu)) - $vx0) / ($vx1 == $vx0 ? 1 : ($vx1 - $vx0))) / 10, 0 / 0)}"/>
+      <let id="$Y" name="live y" value="{= y => iferror(round(10 * $ah * (1 - ($yT(in_unit(y, $yu)) - $vy0) / ($vy1 == $vy0 ? 1 : ($vy1 - $vy0)))) / 10, 0 / 0)}"/>
+      <let id="$finite" name="finite" value="{= v => !isnan(v - v)}"/>
+      <let id="$points" name="visible marks" value="{= filter(enumerate(iferror($marks, list())), e => with(m = get(e, 'value', record()), $finite($xT(in_unit(get(m, 'x', 0), $xu))) &amp;&amp; $finite($yT(in_unit(get(m, 'y', 0), $yu)))))}"/>
+      <group id="$mk" name="marks" repeat.each="{= $points}">
+        <let id="$mi" name="mark item" value="{= get(kind($mk.repeat.item) == 'record' ? $mk.repeat.item : record(), 'value', record())}"/>
+        <path name="mark" x="{= iferror($X(get($mi, 'x')), 0)}" y="{= iferror($Y(get($mi, 'y')), 0)}" d="M -5 0 A 5 5 0 1 0 5 0 A 5 5 0 1 0 -5 0 Z"
+          stroke.color="{= kind(get($mi, 'color', 0)) == 'color' ? get($mi, 'color', @ink) : @ink}" stroke.width="2" fill.color="@surface" appearance.opacity="{= $ch_series}"/>
+      </group>
+      <!-- Keep the original index through filtering. The drag descriptor
+           links these labels to the same editable input as the legend. -->
+      <let id="$drag" name="mark drag" value="{= get($sd, 'markDrag', record())}"/>
+      <let id="$labels" name="labelled marks" value="{= filter($points, e => get(get(e, 'value', record()), 'label', '') != '')}"/>
+      <group id="$ml" name="mark labels" repeat.each="{= map($labels, e => with(key = 'm' + str(get(e, 'index', 0)), o = kind($ov) == 'record' ? get($ov, key, record()) : record(), record(key: key, mark: get(e, 'value', record()), drag: merge($drag, record(key: key, vx: get(o, 'dx', 8), vy: get(o, 'dy', -19))))))}">
+        <let id="$mli" name="mark label item" value="{= get(kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(), 'mark', record())}"/>
+        <let id="$offset" name="label offset" value="{= get(kind($ml.repeat.item) == 'record' ? $ml.repeat.item : record(), 'drag', record())}"/>
+        <text name="mark label" x="{= iferror($X(get($mli, 'x')), 0) + get($offset, 'vx', 8)}" y="{= iferror($Y(get($mli, 'y')), 0) + get($offset, 'vy', -19)}" content="{= get($mli, 'label', '')}"
+          font.size="11" font.weight="600" fill.color="{= kind(get($mli, 'color', 0)) == 'color' ? get($mli, 'color', @ink) : @ink}" appearance.opacity="{= $ch_series}"/>
+      </group>
+      <let id="$cx" name="cursor x" value="{= iferror($X($cursor), 0 / 0)}"/>
+      <let id="$cy" name="cursor y" value="{= $finite($cx) ? iferror($Y($y_at), 0 / 0) : 0 / 0}"/>
+      <path name="cursor" x="{= $finite($cx) ? $cx : 0}" y="0" d="{= $finite($cx) ? 'M 0 ' + str(-$ah) + ' L 0 ' + str(2 * $ah) : ''}" stroke.color="@muted" stroke.width="1" stroke.dash="4 3" fill.opacity="0" appearance.opacity="{= $ch_series}"/>
+      <path name="cursor dot" x="{= $finite($cx) ? $cx : 0}" y="{= $finite($cy) ? $cy : 0}" d="{= $finite($cy) ? 'M -4 0 A 4 4 0 1 0 4 0 A 4 4 0 1 0 -4 0 Z' : ''}" stroke.color="@surface" stroke.width="1.5" fill.color="{= $c1}" appearance.opacity="{= $ch_series}"/>
+      <text name="cursor value" x="{= $finite($cy) ? $cx + 6 : 0}" y="{= $finite($cy) ? $cy - 20 : 0}" content="{= $finite($cy) ? str(sig(in_unit($y_at, $y_unit), 3)) + ($y_unit == '' ? '' : ' ' + $y_unit) : ''}" font.size="11" font.weight="600" fill.color="@ink" appearance.opacity="{= $ch_series}"/>
       <!-- Open Recharts-style children (`BL-21`: std:plot_area, std:plot_line,
            std:plot_grid, std:plot_axis, std:plot_legend) project here and fill
            the exact live plot area (aw × ah) via a 1×1 CSS grid. -->
       <group name="layers" x="0" y="0" slot.name="default" layout.mode="grid" layout.columns="1fr" layout.rows="1fr"
         layout.sizing_w="fixed" layout.sizing_h="fixed" size.w="{= $aw}" size.h="{= $ah}" affords.style="select: through"/>
       <!-- The legend stays put while the view moves. -->
-      <group id="$lg" name="legend" repeat.each="{= get($kd, 'legend', list())}">
+      <group id="$lg" name="legend" repeat.each="{= get($sd, 'legend', list())}">
         <let id="$gi" name="legend item" value="{= kind($lg.repeat.item) == 'record' ? $lg.repeat.item : record(x: 0, y: 0, w: 0, text: '', tone: 0, color: '')}"/>
         <let id="$gc" name="legend colour" value="{= get($gi, 'tone', 0) &lt; 0 ? get($gi, 'color', '') : (get($gi, 'tone', 0) == 0 ? $c1 : at(list(@series-2, @series-3, @series-4, @series-5), get($gi, 'tone', 1) - 1))}"/>
         <rect name="legend swatch" x="{= get($gi, 'x', 0) + 6}" y="{= get($gi, 'y', 0) + 5}" w="14" h="3" fill.color="{= $gc}" appearance.opacity="{= $ch_series}"/>

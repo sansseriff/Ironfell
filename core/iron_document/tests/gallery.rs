@@ -357,3 +357,43 @@ fn a_propagated_failure_is_one_cause_with_its_readers() {
     assert!(store.problem_causes().is_empty(), "{:?}", store.problem_causes());
 }
 
+
+#[test]
+fn plot_overlays_move_without_requesting_javascript() {
+    for (name, slider, overlay, next) in [
+        ("fourier", "t slider", "cursor dot", 0.715),
+        ("refraction", "theta1", "mark", 28.0),
+    ] {
+        let mut store = desk();
+        page(&mut store, name, PAGES.iter().find(|p| p.0 == name).unwrap().1);
+        crate::kernels::settle(&mut store);
+        let control = find(&store, slider);
+        let x = |s: &Store| {
+            let doc = s.tree();
+            doc.expanded_ids()
+                .filter(|id| overlay != "mark" || id.to_string().contains("/~"))
+                .find(|&id| doc.get::<Name>(id).and_then(|n| n.text.constant()).and_then(Value::as_str) == Some(overlay))
+                .and_then(|id| s.resolved(id, "transform2d.x".parse().unwrap()))
+                .and_then(|v| v.as_f64())
+                .unwrap_or_else(|| panic!("missing {overlay} on {name}"))
+        };
+        if name == "fourier" {
+            let doc = store.tree();
+            let copy = |name| doc.expanded_ids().find(|&id| {
+                id.to_string().contains("/~0/") && doc.get::<Name>(id).and_then(|n| n.text.constant()).and_then(Value::as_str) == Some(name)
+            }).unwrap_or_else(|| panic!("missing {name}"));
+            let (label, mark) = (copy("mark label"), copy("mark"));
+            assert_eq!(store.resolved(label, "text.content".parse().unwrap()).unwrap().as_str(), Some("Gibbs +9.0 %"));
+            for (field, offset) in [("transform2d.x", 8.0), ("transform2d.y", -19.0)] {
+                let coord = |id| store.resolved(id, field.parse().unwrap()).unwrap().as_f64().unwrap();
+                assert!((coord(label) - coord(mark) - offset).abs() < 0.1, "{field}");
+            }
+        }
+        let before = x(&store);
+        store.apply(tx("move", vec![Op::Set { id: control, path: "slider.value".parse().unwrap(), slot: Slot::Const(Value::Number(next)) }])).unwrap();
+        assert!((before - x(&store)).abs() > 1.0, "{name} must move synchronously");
+        for now in [1e6, 2e6] {
+            assert!(!store.advance_queries(now).iter().any(|r| query::is_code(&r.model)), "{name} requested JS");
+        }
+    }
+}

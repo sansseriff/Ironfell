@@ -143,7 +143,8 @@ pub(crate) fn source(key: &str) -> Option<&'static str> {
 /// A standard kernel's code (plot.js, plot_layer.js): what a `kernel:<name>` source is.
 pub(crate) fn kernel(name: &str) -> Option<&'static str> {
     Some(match name {
-        "plot" => include_str!("std/plot.js"),
+        "plot" => concat!(include_str!("std/plot_space.js"), include_str!("std/plot.js")),
+        "plot_axes" => concat!(include_str!("std/plot_space.js"), include_str!("std/plot_axes.js")),
         "plot_layer" => include_str!("std/plot_layer.js"),
         _ => return None,
     })
@@ -561,10 +562,16 @@ fn bake(key: &str) -> Baked {
     let empty = Baked { nodes: Vec::new(), bounds: None };
     let Some((mut store, u, due)) = preview_store(key) else { return empty };
     if let Some(answer) = kernel_preview(key).and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok()) {
-        for r in due {
-            store.resolve_query(r.node, r.seq, Ok(crate::query::from_plain(&answer)));
+        // Layout publishes the projection used by the series request.
+        let mut pending = due;
+        for round in 1..=2 {
+            for r in pending {
+                if let Some(payload) = r.input.field("kind").and_then(Value::as_str).and_then(|k| answer.get(k)) {
+                    store.resolve_query(r.node, r.seq, Ok(crate::query::from_plain(payload)));
+                }
+            }
+            pending = store.advance_queries(round as f64);
         }
-        store.advance_queries(1.0);
     }
     // Accumulators hold a value once stepped: their initial one, for what
     // reads them (the energy meter's reading).

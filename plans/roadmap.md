@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Retained Fourier](../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) | 2026-12-21 · iron_engine split axes and paths, moved cursor and marks into synchronous graph work, retained clipped placements and reused mesh slices. Timeline playback averaged 2.40 ms. Harmonic membership still projects the page. |
 | [Fourier traces](../benchmarks/render/frame/fourier.md) | 2026-12-21 · iron_engine measured 5.16 ms mean elapsed per animated tick at 2×. Next isolate plot cursor work and prevent repeated projection of both views. |
 | [Frame inspector](rendering/implementation/qualification.md#iron_engine-frame-inspector) | 2026-12-21 · iron_engine traced Refraction angle edits in the worker with and without SAB and on main. Separate graph execution, publication and renderer fallback. Next isolate group transforms and marker work. |
 | [Component and latency qualification](rendering/implementation/qualification.md#component-recomputation-and-interactive-latency--21-december-2026) | 2026-12-21 · Defined iron_engine Refraction and scheduling decision criteria. Next trace an angle edit end to end. Chromium default unchanged. |

@@ -60,3 +60,69 @@ or physical presentation measurement.
    window. These ticks averaged 4.87 ms versus 5.02 ms otherwise. Check
    [positional batch reuse](../../../core/render/mesh.rs#L484) around
    visibility changes, but these spikes alone didn't predict slow ticks.
+
+## Retained follow-up, 21 December 2026
+
+Both sides use iron_engine. Baseline for drags is 1320e9bb. For playback
+use the original windows above and [new adapter summary](../results/fourier/retained.json).
+Same Chrome worker setup and default scheduler. In the two timeline-open,
+moving-cursor windows, 737 light ticks averaged **2.40 ms** elapsed
+(previously 5.16). Graph 0.753, projection 0.389, composition 1.103,
+submit 0.045 ms. All ten windows produced zero code model requests and
+zero whole-page projections. The two moving windows still averaged 323
+placements and about 126 KB of batch work per tick. Composition is now
+the largest measured stage. This is elapsed worker time, excluding browser
+presentation, and says nothing directly about total energy or CPU time.
+
+### Real pointer input
+
+Run `BASE=http://localhost:5379/Ironfell/ bun .claude/skills/run-iron/fourier-input.mjs`
+against the Vite editor. The script writes PNGs and gzip traces under
+.agents/fourier-input. Chrome headless, 2560 × 1440 CSS pixels at 2×,
+5120 × 2880 backing canvas. Three sweeps each. One run per build.
+Each pair below is original → retained. Times are for ticks redrawing Fourier.
+Batch bytes count geometry prepared, not measured GPU bus traffic.
+
+| Input | Median ms | p95 ms | Requests | Full projections | Batch bytes/redraw |
+|---|---:|---:|---:|---:|---:|
+| Time, N = 9 | 3.69 → 1.38 | 4.56 → 1.87 | 241 → 0 | 242 → 0 | 245840 → 127232 |
+| Harmonics | 8.33 → 7.42 | 11.27 → 9.15 | 118 → 118 | 119 → 59 | 593652 → 98668 |
+| Time, N = 24 | 4.45 → 1.74 | 5.38 → 2.36 | 244 → 0 | 245 → 0 | 275166 → 160768 |
+
+The four final Fourier panel crops matched exactly in RGB including the
+additional sandbox diagnostic. That diagnostic counted 164 evaluations
+before and zero after. It did not run during the primary timing windows.
+The slowest N = 9 redraw nevertheless increased from 8.70 to 14.22 ms.
+Neither the median nor an endpoint image rules out isolated stalls or
+intermediate visual differences.
+
+The harmonics control snaps to integers. In both builds 144 pointer steps
+gave 145 ticks and only 60 Fourier redraws. On the new build, 49 intervals
+exceeded 33 ms, the longest was 83 ms, and the 60 redraws spanned 2.44 s.
+The longest engine tick including ticks without a redraw was 12.10 ms.
+This can look like 25 Hz even at 60 Hz input. It does not establish what
+the user's display presented. Next correlate actual input values with
+redraws and compositor presentation on the affected display. Profile the
+two model requests per change and incrementally splice repeat membership
+before considering any change to scheduling.
+
+### Computation boundaries
+
+[Plot wiring](../../../core/iron_document/src/std/plot.xml) retains its
+public ports. The axes job measures tick labels, selects a scale-specific
+step, publishes keyed visible label rows, combined grid and tick paths,
+and a measured coordinate frame. The series job consumes the frame and
+sample inputs to produce paths and legend. Both use plot_space.js.
+Fixed-domain cursor interpolation and mark positioning run in the document
+graph. A changed size or automatic bounds may invalidate both jobs.
+User-composed layers have separate frame and style ports. Some still
+forward the entire frame to plot_layer. A label override can still affect
+the series job.
+
+The renderer indexes occurrences and descendant ranges, refreshes affected
+placements under their clip scopes, and keeps dormant leaf slots. Existing
+opacity layers can update in place. New layer boundaries, unsupported
+transforms and changed repeat membership can still force projection.
+Geometry slices reuse immutable sources and local transforms in paint
+order, with compaction when fragmentation grows. This saves packing work
+but still walks placements on a redraw.

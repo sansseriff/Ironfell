@@ -18,7 +18,7 @@ verified the 32 vq-1 reference views, including the original narrow crop.
 [Engine maturation](../rendering/implementation/production-roadmap.md#engine-maturation)
 added real input checks, bounded mask and filter work, and sparse 3D camera updates.
 [Frame inspection](../rendering/implementation/qualification.md#iron_engine-frame-inspector) traced Refraction marker edits through an equal series result and full page projection.
-Next isolate fixed-domain marker work and retained group transforms independently.
+[Retained Fourier](../../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) verified zero requests and full projections for warm cursor movement. Next isolate repeat membership changes and correlate discrete inputs with presentation.
 Next isolate why Pulses still repacks about 601 KB per draw after sparse projection.
 Next verify localized fidelity, device loss and clip-heavy scaling. The ordinary whole-CPU goal stays open.
 

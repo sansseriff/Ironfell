@@ -183,6 +183,30 @@ try {
   assert.ok(movedClip.equals(await change(`<group in="${result.returned}" name="cold projection"/>`)));
   assert.ok((await counters()).work.projections>warm.work.projections);
   assert.ok(still.equals(await change(`<set id="${$outer}" x="120"/><set id="${$inner}" x="10"/>`)));
+  // Keyed items overlap so a reorder with unchanged geometry must change pixels.
+  const keys = await page.evaluate(id => window.__iron.edit(`<edit>
+    <let id="$keys" in="${id}" value="{= list('red','blue')}"/>
+    <group id="$row" in="${id}" x="90" y="90" repeat.each="{= $keys}">
+      <rect w="50" h="44" fill.color="{= $row.repeat.item == 'red' ? @accent : @ink}"/>
+    </group>
+  </edit>`),result.returned);
+  assert.ok(keys.ok,JSON.stringify(keys));
+  await page.waitForTimeout(300);
+  const firstOrder=await clipPixels();
+  const orderBefore=await counters();
+  const order=names=>change(`<set id="${keys.aliases.$keys}" value="{= list(${names})}"/>`);
+  const reverse=await order("'blue','red'");
+  assert.ok(!reverse.equals(firstOrder));
+  const empty=await order("");
+  assert.ok(!empty.equals(reverse));
+  assert.ok(firstOrder.equals(await order("'red','blue'")));
+  const orderAfter=await counters();
+  assert.equal(orderAfter.work.projections,orderBefore.work.projections);
+  assert.equal(orderAfter.work.row_inserts-orderBefore.work.row_inserts,2);
+  assert.equal(orderAfter.work.row_removals-orderBefore.work.row_removals,2);
+  assert.ok(orderAfter.work.row_reuses-orderBefore.work.row_reuses>=2);
+  assert.ok(firstOrder.equals(await change(`<group in="${result.returned}" name="cold order"/>`)));
+  console.log("PASS iron_engine keyed reorder, empty, refill and cold comparison");
   // Independent pixel checks for isolated opacity, gradients and a packed raster.
   const sample = await page.evaluate(id => window.__iron.edit(`<edit>
     <group in="${id}" id="$masked" x="450" y="230"/>

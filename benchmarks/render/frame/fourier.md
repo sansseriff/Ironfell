@@ -126,3 +126,26 @@ transforms and changed repeat membership can still force projection.
 Geometry slices reuse immutable sources and local transforms in paint
 order, with compaction when fragmentation grows. This saves packing work
 but still walks placements on a redraw.
+
+## Incremental collections
+
+iron_engine on the same 5120 × 2880 worker test. The earlier retained
+drag and this run both changed N 59 times. Across the drag, 37 rows
+entered, 22 left and 790 were retained (summed across edits). Page
+projections fell from 59 to zero. Total projection time including local
+edits fell from 79.585 to 20.235 ms. Redraw tick median moved from
+7.42 to 6.50 ms, p95 from 9.15 to 8.36 ms. The latter still exceeds a
+120 Hz interval. There were 47 redraw gaps over 33 ms. These are single
+runs and do not measure presentation or guarantee a particular frame rate.
+The four endpoint crops matched the previous build exactly in RGB.
+
+Changes::collection_orders uses the existing single drain. Each page
+compares the final ordered keys with its own rows. Only added rows need
+projection. A moved row carries its existing recordings, with ordinary
+value changes patched independently. Adjacent empty groups retain their
+insertion offsets. The fast path still reads the changed collection order,
+moves a vector suffix and rebuilds page lookup indices. This is not a
+constant-time update. Unsupported nested changes, masks, inherited
+effects, raster pages and mixed structural changes can use full projection.
+The editor checks keyed paint order, emptying and refilling at 1× and 2×.
+Next measure indexing cost as unrelated page size increases.

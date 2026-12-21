@@ -41,6 +41,7 @@ struct Raster {
     pixels: Vec<u8>,
 }
 struct Page {
+    collections: Vec<projection::Collection>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
     occurrences: HashMap<NodeId, Vec<usize>>,
@@ -50,25 +51,152 @@ struct Page {
     reads: std::collections::HashSet<NodeId>,
     items: Vec<(projection::Item, Arc<Recorded>)>,
 }
+fn index_item(
+    groups: &mut HashMap<NodeId, Vec<std::ops::Range<usize>>>,
+    occurrences: &mut HashMap<NodeId, Vec<usize>>,
+    i: usize,
+    item: &projection::Item,
+) {
+    for &id in item.ancestors() {
+        let ranges = groups.entry(id).or_default();
+        if let Some(r) = ranges.last_mut().filter(|r| r.end == i) {
+            r.end += 1;
+        } else {
+            ranges.push(i..i + 1);
+        }
+    }
+    occurrences.entry(item.id).or_default().push(i);
+}
 impl Page {
+    // Only splice after obtaining the final order from the same settled
+    // delta as the leaf patches. Retain the actual recordings through moves.
+    fn splice(
+        &mut self,
+        doc: &Store,
+        delta: &iron_document::Changes,
+        work: &mut Work,
+    ) -> Option<()> {
+        let orders = delta.collection_orders(doc.tree())?;
+        if orders
+            .keys()
+            .any(|id| self.reads.contains(id) && !self.collections.iter().any(|c| c.owner == *id))
+        {
+            return None;
+        }
+        // Texture keys still depend on the page offset.
+        if !self.rasters.is_empty() {
+            return None;
+        }
+        // Validate all boundaries before changing any indices. A later
+        // unsupported scope can still reuse the old page for cold projection.
+        let mut edits = Vec::new();
+        for (i, c) in self.collections.iter().enumerate() {
+            let Some(order) = orders.get(&c.owner) else {
+                continue;
+            };
+            let prefix = c
+                .rows
+                .iter()
+                .zip(order)
+                .take_while(|(r, k)| r.0 == **k)
+                .count();
+            let suffix = c.rows[prefix..]
+                .iter()
+                .rev()
+                .zip(order[prefix..].iter().rev())
+                .take_while(|(r, k)| r.0 == **k)
+                .count();
+            let middle = &order[prefix..order.len() - suffix];
+            let old = &c.rows[prefix..c.rows.len() - suffix];
+            let keys: std::collections::HashSet<_> = old.iter().map(|r| r.0).collect();
+            let added: Vec<_> = middle
+                .iter()
+                .copied()
+                .filter(|id| !keys.contains(id))
+                .collect();
+            let fresh = c.prepare(doc, &mut self.reads, &added)?;
+            edits.push((i, prefix, suffix, middle, fresh));
+        }
+        if edits.is_empty() {
+            return None;
+        }
+        let mut edits = edits.into_iter().peekable();
+        let mut shift = 0isize;
+        for (i, c) in self.collections.iter_mut().enumerate() {
+            c.start = c.start.checked_add_signed(shift).unwrap();
+            if !edits.peek().is_some_and(|e| e.0 == i) {
+                continue;
+            }
+            let (_, prefix, suffix, middle, fresh) = edits.next().unwrap();
+            let start = c.start + c.rows[..prefix].iter().map(|r| r.1).sum::<usize>();
+            let end = c.rows.len() - suffix;
+            let old_len = c.rows[prefix..end].iter().map(|r| r.1).sum::<usize>();
+            let added = fresh.len();
+            let mut fresh = fresh.into_iter();
+            // A single insertion or deletion never copies unchanged rows
+            // into temporary per-key allocations.
+            let mut keyed = HashMap::new();
+            if !middle.is_empty() && middle.len() > added {
+                let mut entries = self.items.drain(start..start + old_len);
+                for &(key, len) in &c.rows[prefix..end] {
+                    keyed.insert(key, entries.by_ref().take(len).collect::<Vec<_>>());
+                }
+            }
+            let replace = if keyed.is_empty() { old_len } else { 0 };
+            let mut next = Vec::new();
+            let mut rows = Vec::with_capacity(middle.len());
+            for &key in middle {
+                let first = next.len();
+                if let Some(mut row) = keyed.remove(&key) {
+                    next.append(&mut row);
+                } else {
+                    for mut item in fresh.next().unwrap() {
+                        let list = Arc::new(Recorded::of(item.take_commands()));
+                        work.recordings += 1;
+                        next.push((item, list));
+                    }
+                }
+                rows.push((key, next.len() - first));
+            }
+            let retained = prefix + suffix + middle.len() - added;
+            let removed = c.rows.len() - retained;
+            work.row_reuses += retained as u64;
+            work.row_inserts += added as u64;
+            work.row_removals += removed as u64;
+            work.note(|| {
+                format!(
+                    "Collection {} · {added} added · {removed} removed · {retained} retained",
+                    c.owner
+                )
+            });
+            shift += next.len() as isize - old_len as isize;
+            self.items.splice(start..start + replace, next);
+            c.rows.splice(prefix..end, rows);
+        }
+        for &(id, _) in &delta.removed {
+            if !doc.tree().is_live(id) {
+                self.reads.remove(&id);
+            }
+        }
+        self.occurrences.clear();
+        self.groups.clear();
+        for (i, (item, _)) in self.items.iter().enumerate() {
+            index_item(&mut self.groups, &mut self.occurrences, i, item);
+        }
+        Some(())
+    }
+
     fn project(doc: &Store, id: NodeId, mut old: Option<&mut Page>, gpu: &mut Painter) -> Self {
         let mut rasters = HashMap::new();
         let mut reads = Default::default();
         let mut occurrences = HashMap::<_, Vec<_>>::new();
         let mut groups = HashMap::<_, Vec<std::ops::Range<usize>>>::new();
-        let items = projection::project_tracked(doc, id, &mut reads)
+        let (projected, collections) = projection::project_tracked(doc, id, &mut reads);
+        let items = projected
             .into_iter()
             .enumerate()
             .map(|(i, mut item)| {
-                for &id in item.ancestors() {
-                    let ranges = groups.entry(id).or_default();
-                    if let Some(r) = ranges.last_mut().filter(|r| r.end == i) {
-                        r.end += 1;
-                    } else {
-                        ranges.push(i..i + 1);
-                    }
-                }
-                occurrences.entry(item.id).or_default().push(i);
+                index_item(&mut groups, &mut occurrences, i, &item);
                 let commands = item.take_commands();
                 if commands.iter().any(|cmd| {
                     matches!(
@@ -154,6 +282,7 @@ impl Page {
             })
             .collect();
         Self {
+            collections,
             rasters,
             reads,
             items,
@@ -416,8 +545,14 @@ impl Panels {
             } else {
                 Some(&*self.pages.entry(view.page).or_insert_with(|| {
                     let mut old = pages.remove(&view.page);
-                    if refresh || (reset && old.as_ref().is_none_or(|p| p.structure_changed(delta)))
-                    {
+                    let structural =
+                        reset && old.as_ref().is_none_or(|p| p.structure_changed(delta));
+                    let spliced = structural
+                        && !refresh
+                        && old
+                            .as_mut()
+                            .is_some_and(|p| p.splice(doc, delta, gpu.work).is_some());
+                    if refresh || (structural && !spliced) {
                         gpu.work.note(|| {
                             format!(
                                 "Project {} · {}",
@@ -437,7 +572,10 @@ impl Panels {
                         });
                     } else if let Some(p) = &mut old {
                         match p.update(doc, delta, gpu.work) {
-                            Ok(()) => return old.unwrap(),
+                            Ok(()) => {
+                                p.dirty |= spliced;
+                                return old.unwrap();
+                            }
                             Err((id, reason)) => gpu.work.note(|| {
                                 format!(
                                     "Project {} · {reason} at {id} ({})",

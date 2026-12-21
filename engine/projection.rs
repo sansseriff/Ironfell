@@ -98,12 +98,87 @@ fn is_mask(doc: &Store, id: NodeId) -> bool {
             .unwrap_or(true)
 }
 
+// The start is recorded even when there are no rows. Keep separate anchors
+// for adjacent empty repeats. The path is per occurrence, not per definition.
+pub struct Collection {
+    pub owner: NodeId,
+    pub start: usize,
+    pub rows: Vec<(NodeId, usize)>,
+    path: Vec<NodeId>,
+    depth: usize,
+}
+impl Collection {
+    pub fn prepare(
+        &self,
+        doc: &Store,
+        reads: &mut std::collections::HashSet<NodeId>,
+        added: &[NodeId],
+    ) -> Option<Vec<Vec<Item>>> {
+        let mut scene = Scene {
+            doc,
+            reads,
+            items: vec![],
+            clips: vec![],
+            scope: Default::default(),
+            collections: vec![],
+        };
+        let mut world = Affine::IDENTITY;
+        for &id in &self.path {
+            let paint = Paint { doc, id };
+            // A boundary can live on the first or last old leaf, or on
+            // another sibling of a mask. Rebuild those balanced layers.
+            if doc.tree().live(id)?.ty.name() == "embed"
+                || paint.num("blur.radius", 0.) > 0.
+                || paint.num("appearance.opacity", 1.) < 1.
+                || is_mask(doc, id)
+                || doc
+                    .tree()
+                    .parent_of(id)
+                    .is_some_and(|p| doc.tree().children(p).iter().any(|&n| is_mask(doc, n)))
+            {
+                return None;
+            }
+            world *= Affine::new(doc.local_affine(id).0);
+            if !world.is_finite() || world.determinant() == 0. {
+                return None;
+            }
+            scene.clip(id, world);
+        }
+        scene.scope = Rc::new(Scope {
+            path: self.path.clone(),
+            clips: scene.clips.clone(),
+        });
+        added
+            .iter()
+            .map(|&id| {
+                if is_mask(doc, id) {
+                    return None;
+                }
+                scene.visit(id, world, self.depth);
+                if !scene.collections.is_empty()
+                    || scene.items.iter().any(|item| {
+                        item.embed
+                            || item
+                                .commands
+                                .iter()
+                                .any(|c| matches!(c, DrawCmd::Texture { .. }))
+                    })
+                {
+                    return None;
+                }
+                Some(std::mem::take(&mut scene.items))
+            })
+            .collect()
+    }
+}
+
 pub fn project_tracked(
     doc: &Store,
     page: NodeId,
     reads: &mut std::collections::HashSet<NodeId>,
-) -> Vec<Item> {
+) -> (Vec<Item>, Vec<Collection>) {
     let mut scene = Scene {
+        collections: vec![],
         reads,
         doc,
         items: Vec::new(),
@@ -111,7 +186,7 @@ pub fn project_tracked(
         scope: Default::default(),
     };
     scene.children(page, Affine::IDENTITY, 0);
-    scene.items
+    (scene.items, scene.collections)
 }
 
 impl Item {
@@ -181,6 +256,7 @@ impl Item {
     pub fn refresh(&self, doc: &Store, moved_group: bool) -> Option<Self> {
         let mut base = self.inherited?;
         let mut scene = Scene {
+            collections: vec![],
             doc,
             reads: &mut Default::default(),
             items: Vec::new(),
@@ -242,6 +318,7 @@ impl Item {
 }
 
 struct Scene<'a> {
+    collections: Vec<Collection>,
     doc: &'a Store,
     reads: &'a mut std::collections::HashSet<NodeId>,
     items: Vec<Item>,
@@ -255,6 +332,9 @@ impl Scene<'_> {
         let tree = doc.tree();
         self.reads.insert(parent);
         let repeated = expand::is_item_owner(tree, parent);
+        let start = self.items.len();
+        let index = self.collections.len();
+        let mut rows = Vec::new();
         let mut masks = Vec::new();
         for &id in tree.children(parent).iter() {
             // Only the generated items draw, never their prototypes.
@@ -263,12 +343,35 @@ impl Scene<'_> {
             }
             let first = self.items.len();
             self.visit(id, base, depth);
+            if repeated {
+                rows.push((id, self.items.len() - first));
+            }
             if is_mask(doc, id) {
                 if let Some(item) = self.items.get_mut(first).filter(|item| item.id == id) {
                     item.mask = true;
                 }
                 masks.push((first, self.items.len()));
             }
+        }
+        // Mask compositing can truncate its whole source, including
+        // recorded ranges. Never keep a dangling anchor in that source.
+        if !masks.is_empty() {
+            self.collections.truncate(index);
+        }
+        // Nested collections are updated at the inner boundary only.
+        // A missing outer anchor forces full projection on an outer edit.
+        if repeated
+            && masks.is_empty()
+            && index == self.collections.len()
+            && self.scope.path.last() == Some(&parent)
+        {
+            self.collections.push(Collection {
+                owner: parent,
+                start,
+                rows,
+                path: self.scope.path.clone(),
+                depth,
+            });
         }
         // The mask is the isolated backdrop. Composite all following siblings
         // as one source against its alpha. A later mask nests inside that source.

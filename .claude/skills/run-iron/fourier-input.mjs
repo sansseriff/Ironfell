@@ -42,7 +42,11 @@ try {
     const ms=edits.map(t=>t.ms).sort((a,b)=>a-b);
     const pct=q=>ms[Math.floor((ms.length-1)*q)].toFixed(2);
     const diff=k=>after.work[k]-before.work[k];
-    if(name==="N") assert.ok(diff("asks")>0);
+    if(name==="N") {
+      assert.ok(diff("asks")>0);
+      assert.equal(diff("projections"),0);
+      assert.ok(diff("row_inserts")>0 && diff("row_removals")>0 && diff("row_reuses")>0);
+    }
     else {assert.equal(diff("asks"),0);assert.equal(diff("projections"),0);assert.equal(jobs.length,0);}
     const gaps=edits.slice(1).map((t,i)=>t.at-edits[i].at);
     console.log("iron_engine",name,frames,pct(.5),pct(.95),pct(1),"over33",ms.filter(m=>m>33).length,"gaps>33",gaps.filter(g=>g>33).length,"asks",diff("asks"),"full",diff("projections"),"bytes/draw",Math.round(diff("batch_bytes")/frames),"jobs",jobs.length,jobs[0]?.inputBytes,jobs[0]?.bytes);

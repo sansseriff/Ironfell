@@ -157,3 +157,22 @@ fn a_let_in_the_template_is_each_items_own() {
     }).collect();
     assert_eq!(xs, vec![(10.0, -10.0), (30.0, -30.0), (50.0, -50.0)]);
 }
+
+#[test]
+fn collection_readers_see_settled_order_and_reject_mixed_structure() {
+    let (mut store, names) = sheet(r#"<group id="$r" repeat.count="2"><rect w="2" h="3"/></group><group id="$other"/>"#);
+    let r = names["r"];
+    let set = |n| Op::Set { id: r, path: path("repeat.count"), slot: Slot::Const(Value::Number(n)) };
+    let _ = store.take_changes();
+    let old = items(&store, r);
+    for n in [4., 1., 0., 3.] {
+        store.apply(tx("resize", vec![set(n)])).unwrap();
+        let delta = store.take_changes();
+        let a = delta.collection_orders(store.tree()).unwrap_or_else(|| panic!("{delta:?}"));
+        assert_eq!(a[&r], items(&store, r));
+        assert_eq!(delta.collection_orders(store.tree()), Some(a));
+        if n > 0. { assert_eq!(items(&store, r)[0], old[0]); }
+    }
+    store.apply(tx("mixed", vec![set(4.), Op::Delete { id: names["other"] }])).unwrap();
+    assert!(store.take_changes().collection_orders(store.tree()).is_none());
+}

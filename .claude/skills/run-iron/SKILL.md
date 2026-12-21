@@ -99,7 +99,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 |---|---|
 | ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
 | ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models. |
-| `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~35 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
+| `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~40 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Expect iron_engine archive with Refraction slider.value while hidden, reload/export, clear and 64-window eviction. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
 | `bun run test:engine` with live Coax and interactions, M5 | ~20 s |
 | `MATRIX=all COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([WebGPU controls](../../../benchmarks/render/coax3d/engine-control.md)) | ~25 s per launch. Expect one paused row and eight active windows. Thread, gate and circle variants take ~16–20 s each. |

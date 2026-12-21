@@ -72,6 +72,53 @@ try {
     await action("Resume");
     await toggle.click();
     await box.waitFor({state:"detached"});
+    if (hold==="busy") {
+      await toggle.click();
+      await action("Trace reads"); // back to light mode
+      await action("Auto-save >5 ms");
+      await toggle.click();
+      await box.waitFor({state:"detached"});
+      await p.mouse.move(r.x+805,r.y+472);
+      await p.mouse.down();
+      await p.mouse.move(r.x+708,r.y+472,{steps:35});
+      await p.mouse.up();
+      await p.waitForTimeout(550);
+      await toggle.click();
+      const saved=box.getByRole("button",{name:/Export saved \([1-9]/});
+      await saved.waitFor();
+      await action("Auto-save >5 ms");
+      await p.reload();
+      await p.waitForFunction(()=>window.__documentOpened && window.__dock?.getPanel("refraction"));
+      await p.evaluate(()=>window.__dock.getPanel("refraction").api.setActive());
+      await p.waitForTimeout(900);
+      if (!await panel.locator("[data-fps]").count()) {
+        await p.locator('button[aria-label="Composition settings"]:visible').first().click();
+        await p.locator("[data-show-fps]").first().click();
+      }
+      await toggle.click();
+      const file=p.waitForEvent("download");
+      await saved.click();
+      const report=await Bun.file(await (await file).path()).json();
+      assert.equal(report.thresholdMs,5);
+      assert.ok(report.windows.length && report.windows.length<=64);
+      assert.ok(report.windows.every(w=>!w.detail));
+      const peaks=report.windows.flatMap(w=>w.ticks.filter(t=>w.slow.includes(t.tick)));
+      assert.ok(peaks.length && peaks.every(t=>t.ms>5));
+      console.log("iron_engine archive",report.windows.length,peaks.length,peaks.map(t=>t.interaction).filter(Boolean).slice(0,2));
+      assert.ok(peaks.some(t=>t.interaction?.includes("refraction · slider") && t.interaction.includes("slider.value") && t.changes.length));
+      assert.ok(report.windows.some(w=>w.interactions.some(e=>e.action==="pointerdown")));
+      await action("Clear saved");
+      await box.getByText("Export saved (0)").waitFor();
+      // Verify eviction in this disposable origin, independently of frame timing.
+      const bounds = await p.evaluate(async () => {
+        const {archive} = await import("/Ironfell/src-ui/runtime/frame_archive.ts");
+        for (let i=0;i<66;i++) await archive("save",{i});
+        const {records} = await archive("export");
+        await archive("clear");
+        return [records.length,JSON.parse(records[0]).i,JSON.parse(records.at(-1)).i];
+      });
+      assert.deepEqual(bounds,[64,2,65]);
+    }
     assert.deepEqual(errors,[]);
     await p.close();
   }

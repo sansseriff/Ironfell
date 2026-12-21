@@ -70,10 +70,12 @@ struct Sample {
     graph: Vec<String>,
     changes: Vec<String>,
     changed: usize,
+    interaction: Option<String>,
 }
 struct Trace {
     token: String,
     detailed: bool,
+    released: Option<String>,
     previous: Work,
     frames: std::collections::VecDeque<Sample>,
     dropped: u64,
@@ -290,6 +292,7 @@ impl Editor {
                 self.trace = Some(Trace {
                     token: token.clone(),
                     detailed,
+                    released: None,
                     previous: self.work.clone(),
                     frames: Default::default(),
                     dropped: 0,
@@ -428,11 +431,13 @@ impl Editor {
             "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
             );
         }
+        let active = self.trace.as_ref().and_then(|_| self.gesture_label());
         if let Some(trace) = &mut self.trace {
+            let released = trace.released.take();
             let input = trace_input();
             let mut render = std::mem::take(self.work.trace.as_mut().unwrap());
             let mut changes = Vec::new();
-            if trace.detailed {
+            if trace.detailed || now_ms() - input[1] > 5. {
                 for l in delta.values.iter().take(24) {
                     let name = self
                         .doc
@@ -464,6 +469,7 @@ impl Editor {
             // Worker and window use different performance.timeOrigin values.
             let started = input[1];
             trace.frames.push_back(Sample {
+                interaction: active.or(released),
                 tick: self.ticks,
                 at: input[0] + started,
                 ms: now_ms() - started,
@@ -485,6 +491,25 @@ impl Editor {
         }
     }
     fn dispatch(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
+        if self.trace.is_some() {
+            match (name, args) {
+                (
+                    "inspect_scrub",
+                    [
+                        Value::String(id),
+                        Value::String(leaf),
+                        Value::String(phase),
+                        ..,
+                    ],
+                ) => self
+                    .work
+                    .note(|| format!("Inspector {phase} · {id} · {leaf}")),
+                ("clock_set" | "timeline_axis" | "timeline_key" | "inspect_animate", _) => {
+                    self.work.note(|| format!("Timeline · {name}"))
+                }
+                _ => {}
+            }
+        }
         let text = match name {
             "frame_trace" => return self.trace_command(args),
             "clock_read" if args.is_empty() => clock::clock_read(&mut self.doc)?,
@@ -682,7 +707,45 @@ impl Editor {
             }
         }
     }
+    fn gesture_label(&self) -> Option<String> {
+        let (panel, gesture) = self.gesture.as_ref()?;
+        let (kind, id, path) = match gesture {
+            Gesture::Pan => ("pan", None, None),
+            Gesture::Orbit => ("orbit", None, None),
+            Gesture::Drag(..) => ("drag", self.selection.first().copied(), None),
+            Gesture::Control(c, ..) => {
+                let (kind, leaf) = c.trace_target();
+                (kind, leaf.map(|l| l.node), leaf.map(|l| l.path))
+            }
+        };
+        let mut label = format!("{panel} · {kind}");
+        if let Some(id) = id {
+            let name = self
+                .doc
+                .tree()
+                .get::<iron_document::facet::Name>(id)
+                .and_then(|n| n.text.constant())
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            label.push_str(&format!(
+                " · {id} {}",
+                name.chars().take(48).collect::<String>()
+            ));
+            if let Some(path) = path {
+                label.push_str(&format!(" · {path}"));
+            }
+        }
+        Some(label)
+    }
     fn finish(&mut self, cancel: bool) {
+        if self.trace.is_some()
+            && let Some(label) = self.gesture_label()
+        {
+            self.trace.as_mut().unwrap().released = Some(format!(
+                "{label} · {}",
+                if cancel { "cancel" } else { "release" }
+            ));
+        }
         let Some((_, gesture)) = self.gesture.take() else {
             return;
         };
@@ -783,6 +846,8 @@ impl Editor {
                     Modifiers { m } => self.modifiers = m,
                     MouseWheel { dx, dy, mode } => {
                         if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
+                            self.work
+                                .note(|| format!("Wheel {} · dx {dx} dy {dy}", v.id));
                             let unit = if mode == 0 { 1. } else { 16. };
                             let at = v.local(self.pointer).to_vec2();
                             if self

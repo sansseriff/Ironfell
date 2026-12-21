@@ -124,10 +124,36 @@ restarts and freezes on two long ticks or two long page intervals within
 for rAF, with at least 12 page intervals available. This heuristic can fire
 on unrelated page work. The highlighted tick is the nearest in time.
 
+**Auto-save >5 ms** keeps recording across panel closure and tab changes
+in the same editor. It disables Catch bursts so a single incident cannot
+stop capture. Pause, picking a tick or Slowest stops the recorder. Resume
+starts a new window. Reload disarms capture but keeps saved data.
+**Export saved** downloads one JSON file. **Clear saved** deletes this
+origin's stored windows. No automatic upload. Inspect node names and
+control labels before sharing.
+
+A window is one drain containing a tick strictly over 5 ms plus up to
+300 ms of preceding context. IndexedDB stores the latest 64 JSON windows
+per browser origin. Adjacent windows can overlap. Use session and tick to
+deduplicate. The slow array identifies triggering ticks and peak identifies
+the largest. Interaction labels describe engine gestures and control
+targets. Nearby browser events include panel and control labels, action and
+CSS coordinates. These events are context, not proof of causality. Light
+mode includes changed leaves for ticks already over budget at sampling.
+Enable Trace reads before capture for graph evaluation details. Page rAF
+and scheduler waits accompany a trigger but do not trigger storage alone.
+An abrupt exit can lose the current drain.
+
+The Chrome regression uses a real Refraction slider and a synthetic
+26 ms worker delay. It verifies hidden capture, target name and property,
+reload, combined export, clearing and eviction after 66 writes. Next
+measure the recording cost during continuous overload and correlate
+short engine ticks with compositor stalls.
+
 * Capture is opt-in. Rust keeps 256 ticks and reports overruns. The inspector
   drains every 250 ms and retains up to 2,048 entries per stream. Pause
   freezes the last drain. It discards any subsequent pending batch. Closing
-  stops capture. A stale reader cannot stop another panel's recording.
+  stops capture unless auto-save is enabled. A stale reader cannot stop another panel's recording.
 * Tick time spans JS entry through sampling near the end of the Rust tick.
   It includes stalls, worker motion handling and diagnostic work. Main-thread
   mouse dispatch and other work outside the tick are excluded. Graph rows

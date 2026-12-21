@@ -45,6 +45,22 @@ enum Mapping {
 }
 
 impl Control {
+    pub fn trace_target(&self) -> (&'static str, Option<Leaf>) {
+        match self {
+            Self::Blocked => ("blocked", None),
+            Self::Activate(leaf, ..) => ("activate", Some(*leaf)),
+            Self::Drive(d) => (
+                match d.mapping {
+                    Mapping::Slider { .. } => "slider",
+                    Mapping::Ring { .. } => "ring",
+                    Mapping::Track { .. } => "track",
+                    Mapping::Relative { .. } => "relative drag",
+                },
+                Some(d.leaf),
+            ),
+        }
+    }
+
     pub fn begin(doc: &mut Store, hit: NodeId, point: Point) -> Option<Self> {
         if doc.writes_frozen() {
             return None;

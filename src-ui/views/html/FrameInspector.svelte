@@ -2,115 +2,18 @@
   import { onMount } from "svelte";
   import { controllerManager } from "../../controller-manager.svelte";
   import { frameMode } from "../../runtime/frame_mode.svelte";
-  import { FRAMES, Outcome, type FrameGraphSource } from "../../runtime/frame_log";
   import Button from "../../lib/ui/Button.svelte";
   import FrameModeGraph from "./FrameModeGraph.svelte";
 
-  type Tick = {
-    tick: number; at: number; ms: number; input: number[]; work: Record<string, number>;
-    render: string[]; graph: string[]; changes: string[]; changed: number;
-  };
-  type Page = {at: number; interval: number};
-  type Hold = {at: number; held: number; estimatedMiss: boolean};
-  const windowMs = 6000;
-  const origin = performance.timeOrigin;
-  const doc = controllerManager.docClient;
-  let ticks = $state.raw<Tick[]>([]);
-  let pages = $state.raw<Page[]>([]);
-  let holds = $state.raw<Hold[]>([]);
-  let end = $state(0), dropped = $state(0), selected = $state(-1);
-  let detail = $state(false), scheduler = $state(false), error = $state("");
-  let running = $state(false), armed = $state(false), reason = $state("");
-  // A diagnostic trigger, independent of the scheduler's own predictions.
-  function checkBurst() {
-    if (!armed || pages.length < 12 || !ticks.length) return;
-    const intervals = pages.map(p=>p.interval).sort((a,b)=>a-b);
-    const period = intervals[Math.floor(intervals.length/2)];
-    const slow = ticks.filter(t=>t.ms>period);
-    const gaps = pages.filter(p=>p.interval>1.5*period);
-    for (const series of [slow,gaps]) {
-      const event = series.find((v,i)=>i>0 && v.at-series[i-1].at<=100);
-      if (!event) continue;
-      reason = (series===slow ? "Two long ticks" : "Two rAF gaps") + " within 100 ms · median rAF "+ms(period)+" ms";
-      freeze(ticks.reduce((i,t,j)=>Math.abs(t.at-event.at)<Math.abs(ticks[i].at-event.at)?j:i,0));
-      return;
-    }
-  }
-  let cleanup = () => {};
-  function start() {
-    cleanup();
-    const owner = String(performance.now()) + Math.random();
-    let alive = true, pending = false, last = 0, raf = 0;
-    let samples: Page[] = [], waits: Hold[] = [];
-    ticks = []; pages = []; holds = []; dropped = 0; selected = -1; error = "";
-    reason = ""; running = true;
-    function sample(t: number) {
-      if (last && samples.length < 2048) samples.push({at: origin+t, interval: t-last});
-      last = t;
-      raf = requestAnimationFrame(sample);
-    }
-    function hold({log}: FrameGraphSource) {
-      if (!log.count || waits.length >= 2048) return;
-      const i = (log.count-1) % FRAMES;
-      waits.push({at: origin+log.vsync[i], held: log.held[i], estimatedMiss: log.outcome[i] === Outcome.Miss});
-    }
-    function fail(reason: unknown) {
-      if (!alive) return;
-      error = String(reason);
-      cleanup();
-    }
-    async function read() {
-      if (pending) return;
-      pending = true;
-      try {
-        const result = await doc.frameTrace("read",owner);
-        if (!alive) return;
-        if (!result) throw Error("Recording interrupted. Resume to reconnect.");
-        const [batch, lost]: [Tick[], number] = result;
-        end = origin + performance.now();
-        const recent = (v: Page | Tick | Hold) => v.at >= end-windowMs;
-        ticks = ticks.concat(batch).filter(recent).slice(-2048);
-        pages = pages.concat(samples).filter(recent).slice(-2048);
-        holds = holds.concat(waits).filter(recent).slice(-2048);
-        waits = []; samples = [];
-        dropped += lost;
-        checkBurst();
-      } catch (e) { fail(e); }
-      finally { pending = false; }
-    }
-    raf = requestAnimationFrame(sample);
-    frameMode.graphs.add(hold);
-    const timer = setInterval(read,250);
-    cleanup = () => {
-      if (!alive) return;
-      alive = running = false;
-      cancelAnimationFrame(raf);
-      frameMode.graphs.delete(hold);
-      clearInterval(timer);
-      void doc.frameTrace("stop",owner).catch(() => {});
-    };
-    void doc.frameTrace(detail ? "detail" : "start",owner).catch(fail);
-  }
-  onMount(() => { start(); return () => cleanup(); });
-  function freeze(index: number) {
-    cleanup();
-    selected = Math.max(0,Math.min(ticks.length-1,index));
-  }
+  import { recorder } from "../../runtime/frame_recorder.svelte";
+  let scheduler = $state(false);
+  const { windowMs, start, freeze, save } = recorder;
+  let { ticks, pages, holds, end, dropped, selected, detail, error, running, armed, reason, saving, count, storageError } = $derived(recorder);
+  onMount(recorder.attach);
   function pick(e: MouseEvent & {currentTarget: HTMLButtonElement}) {
     const r = e.currentTarget.getBoundingClientRect();
     const at = end-windowMs*(1-(e.clientX-r.left)/r.width);
     freeze(e.detail ? ticks.reduce((i,t,j) => Math.abs(t.at-at)<Math.abs(ticks[i].at-at)?j:i,0) : ticks.length-1);
-  }
-  function save() {
-    const data = {engine:"iron_engine", runtime:controllerManager.runtimeMode, detail, reason, end, dropped,
-      units:"epoch ms for at, durations in ms, no presentation measurement",
-      input:["timeOrigin","startOffset","trigger (0 rAF, 1 motion, 2 ahead)","worker motion sequence","sent epoch","arrival epoch"],
-      ticks,pages,holds};
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));
-    a.download = "iron-trace-"+Math.floor(end)+".json";
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }
   const ms = (v:number) => v.toFixed(2);
   const sorted = $derived(ticks.map(t=>t.ms).sort((a,b)=>a-b));
@@ -132,13 +35,23 @@
     <Button small onclick={save}>Export</Button>
   </header>
   <section>
-    <Button small variant={detail?"primary":"outline"} aria-pressed={detail} onclick={()=>{detail=!detail;start()}}>Trace reads</Button>
-    <Button small variant={armed?"primary":"outline"} aria-pressed={armed} onclick={()=>{armed=!armed;start()}}>Catch bursts</Button>
+    <Button small variant={detail?"primary":"outline"} aria-pressed={detail} onclick={recorder.toggleDetail}>Trace reads</Button>
+    <Button small disabled={saving} variant={armed?"primary":"outline"} aria-pressed={armed} onclick={recorder.toggleBurst}>Catch bursts</Button>
     {#if frameMode.mode!=="off"}
       <Button small aria-pressed={scheduler} onclick={()=>scheduler=!scheduler}>{scheduler?"Hide scheduler":"Scheduler"}</Button>
     {/if}
     {#if dropped}{dropped} lost{/if}
   </section>
+  <section>
+    <Button small variant={saving?"primary":"outline"} aria-pressed={saving} onclick={recorder.auto}>Auto-save &gt;5 ms</Button>
+    <Button small disabled={!count} onclick={()=>recorder.manage("export")}>Export saved ({count})</Button>
+    <Button small disabled={!count} onclick={()=>recorder.manage("clear")}>Clear saved</Button>
+  </section>
+  {#if saving}
+    {running?"Recording even with this panel closed.":"Paused. Resume to record."}
+    Last 64 windows stored in this browser, including node names and pointer actions.
+  {/if}
+  {#if storageError}<p>Trace storage failed · {storageError}</p>{/if}
   {#if reason}<p>{reason} · nearest tick selected</p>
   {:else if armed}Freeze on two ticks over the median page interval or two gaps over 1.5× that interval within 100 ms.{/if}
   {#if error}<p>{error}</p>{/if}
@@ -161,10 +74,11 @@
     {@const w=current.work}
     {@const input=current.input}
     <section>
-      <Button small disabled={selected<=0} onclick={()=>selected--}>Prev</Button>
-      <Button small disabled={selected>=ticks.length-1} onclick={()=>selected++}>Next</Button>
+      <Button small disabled={selected<=0} onclick={()=>recorder.step(-1)}>Prev</Button>
+      <Button small disabled={selected>=ticks.length-1} onclick={()=>recorder.step(1)}>Next</Button>
       <strong>#{current.tick} · {ms(current.ms)} ms · {["rAF","motion","ahead"][input[2]]}</strong>
     </section>
+    {#if current.interaction}<p>{current.interaction}</p>{/if}
     {#if nearby}Next page rAF interval {ms(nearby.interval)} ms{/if}
     {#if nearbyHold}<div>Page hold {ms(nearbyHold.held)} ms {nearbyHold.estimatedMiss?"· estimated miss":""}</div>{/if}
     {#if input[3]}<div>Motion #{input[3]} {input[4] ? "· transit "+ms(input[5]-input[4])+" ms":""} · queued {ms(current.at-input[5])} ms</div>{/if}

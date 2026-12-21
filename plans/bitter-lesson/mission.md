@@ -19,6 +19,7 @@ verified the 32 vq-1 reference views, including the original narrow crop.
 added real input checks, bounded mask and filter work, and sparse 3D camera updates.
 [Frame inspection](../rendering/implementation/qualification.md#iron_engine-frame-inspector) traced Refraction marker edits through an equal series result and full page projection.
 [Retained Fourier](../../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) verified zero requests and full projections for warm cursor movement. Next isolate repeat membership changes and correlate discrete inputs with presentation.
+[Slow tick archive](../rendering/implementation/qualification.md#iron_engine-frame-inspector) verified background Refraction capture and persistent export. Next correlate user recordings with presentation.
 Next isolate why Pulses still repacks about 601 KB per draw after sparse projection.
 Next verify localized fidelity, device loss and clip-heavy scaling. The ordinary whole-CPU goal stays open.
 
@@ -279,6 +280,26 @@ memory. Load requested regions and dependency closure; distinguish absent from
 unloaded. Hidden edits invalidate but do not eagerly evaluate. Check cold bytes,
 incremental work, eviction/reopen and crossed remote edits against a full-load
 oracle; retain both axes of the sleeping scaling test.
+
+#### M2 follow-up · Standard component source before M3
+
+Revisit before the next broad plot decomposition or choosing a package
+source format, whichever comes first. [Plan 1 §5](plan-1.md#5-staged-for-plan-2-explicitly-out-of-scope-for-plan-1)
+left the standard XML fixtures open. [BL-22 E3](plan-2.md) kept JavaScript
+transactions as the agent interface. That experiment did not decide
+whether to replace Rust's bundled component definitions.
+
+1. Inventory internal readers, fixtures, tests and library descriptions.
+   Keep agent examples and edits on tx.defineComponent, tx.place and
+   tx.override. Avoid expanding the XML dialect.
+2. Try one small component then std:plot through the existing typed intents.
+   Check multiple kernels, repeated parts, machines, slots, context,
+   overrides and source inspection. Compare canonical authored data,
+   undo, pixels, warm cursor requests, startup and binary size.
+3. Require standalone Rust loading without a JS runtime and one canonical
+   definition per component. Consider generating data at build time.
+   Delete superseded fixtures and readers only after all callers move.
+   Keep the editable Svelte experiment closed.
 
 #### M3 · Portable component packages (planned, capability 5.3)
 

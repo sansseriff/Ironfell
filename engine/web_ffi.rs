@@ -9,6 +9,8 @@ mod commands;
 mod hands;
 #[path = "probe.rs"]
 mod probe;
+#[path = "space.rs"]
+pub(crate) mod space;
 use iron_document::composition::{self, Dims};
 use iron_document::contexts::{self, Field, Focus, Values};
 use kurbo::{Affine, Point, Rect, Shape};
@@ -31,7 +33,16 @@ pub struct View {
     pub page: NodeId,
     pub rect: [u32; 4],
     pub transform: Affine,
-    pub orbit: f32,
+    /// How far a 3D page is turned and tilted, from its own framing.
+    pub orbit: [f32; 2],
+    /// The embed it is the picture of, standing in a 3D page.
+    pub plane: Option<NodeId>,
+    /// How much of its page that shows.
+    pub region: Rect,
+    /// The canvas's pixels to its page, as the pointer sees it there.
+    pub through: Option<glam::DMat3>,
+    /// The pointer is on something that stands in it.
+    pub covered: bool,
     pub dpr: f64,
     pub policy: Values,
     /// What a pan has yet to move, under half a pixel.
@@ -63,7 +74,7 @@ pub struct Editor {
     /// A click off the path being edited ends the edit. A drag does not.
     leave_points: bool,
     /// Space is down: a press pans.
-    space: bool,
+    panning: bool,
     /// The node whose `on` actions the held press is for.
     pressed: Option<NodeId>,
     /// The nodes hearing `enter` and `leave` that the pointer is inside.
@@ -93,6 +104,7 @@ pub struct Editor {
     hover_dirty: bool,
     last_press: Option<(Point, f64)>,
     gesture: Option<(String, Gesture)>,
+    space: space::Space,
     modifiers: u8,
     version: u64,
     session: u64,
@@ -210,7 +222,10 @@ enum Gesture {
     Text,
     Control(interaction::Control, Affine, Point),
     Pan,
-    Orbit,
+    /// Turning a 3D page, in a panel or in a frame, and whether it has moved.
+    Orbit(Option<NodeId>, bool),
+    /// Moving, turning or scaling in a 3D page.
+    Space(Box<crate::gizmo::Drag>, Click),
     Transform(transform::Grip, Option<NodeId>),
     Drag(MoveDrag),
     Marquee(select::Marquee),
@@ -275,13 +290,22 @@ impl View {
             .max(0.)
             * self.dpr
     }
+    /// NaN for a plane the point is not on, or not in front of.
     fn local(&self, p: Point) -> Point {
-        p - kurbo::Vec2::new(self.rect[0] as f64, self.rect[1] as f64)
+        if self.plane.is_none() {
+            return p - kurbo::Vec2::new(self.rect[0] as f64, self.rect[1] as f64);
+        }
+        let on = self.through.map(|m| m * glam::DVec3::new(p.x, p.y, 1.));
+        on.filter(|q| q.z > 0.)
+            .map_or(Point::new(f64::NAN, f64::NAN), |q| self.transform * Point::new(q.x / q.z, q.y / q.z))
     }
     pub(crate) fn world(&self, p: Point) -> Point {
         self.transform.inverse() * self.local(p)
     }
     fn contains(&self, p: Point) -> bool {
+        !self.covered && self.over(p)
+    }
+    fn over(&self, p: Point) -> bool {
         let p = self.local(p);
         p.x >= 0. && p.y >= 0. && p.x < self.rect[2] as f64 && p.y < self.rect[3] as f64
     }
@@ -307,7 +331,7 @@ impl Editor {
             solids: Default::default(),
             boxes: Default::default(),
             cut: None,
-            space: false,
+            panning: false,
             leave_points: false,
             pressed: None,
             inside: vec![],
@@ -332,6 +356,7 @@ impl Editor {
             hover_dirty: false,
             last_press: None,
             gesture: None,
+            space: Default::default(),
             modifiers: 0,
             version: 0,
             session: 0,
@@ -379,7 +404,11 @@ impl Editor {
                     page,
                     rect: *rect,
                     transform: Affine::scale(self.dpr),
-                    orbit: 0.,
+                    orbit: [0.; 2],
+                    plane: None,
+                    region: Rect::ZERO,
+                    through: None,
+                    covered: false,
                     dpr: self.dpr,
                     policy: Values::default(),
                     rest: Default::default(),
@@ -389,6 +418,8 @@ impl Editor {
             v.rect = *rect;
             self.views.push(v);
         }
+        self.stand(old);
+        let tree = self.doc.tree();
         let visible =
             composition::shown(tree, &self.views.iter().map(|v| v.page).collect::<Vec<_>>());
         self.observed.retain(|p, o| {
@@ -501,6 +532,9 @@ impl Editor {
 
     fn update_hover(&mut self) {
         self.hover_dirty = false;
+        if self.hover_space() {
+            return;
+        }
         let view = self.views.iter().find(|v| v.contains(self.pointer));
         let hit = view.and_then(|v| Some((v, self.gpu.as_ref()?.hit(&self.doc, v, v.world(self.pointer))?)));
         let hot = view.and_then(|v| Some((v.id.clone(), self.hot_at(v)?)));
@@ -565,7 +599,11 @@ impl Editor {
             if self.crop.as_ref().is_some_and(|(id, _)| *id == v.id) {
                 return Some("crosshair".into());
             }
+            if let (None, Some(_)) = (&self.gesture, &self.space.stage) {
+                return self.space.hot.map(|_| "grab".into());
+            }
             match &self.gesture {
+                Some((_, Gesture::Space(..) | Gesture::Orbit(..))) => return Some("grabbing".into()),
                 Some((_, Gesture::Transform(g, ..))) => return Some(g.cursor().into()),
                 Some((_, Gesture::Pan | Gesture::Drag(..))) => return Some("grabbing".into()),
                 Some((_, Gesture::Ends(e))) => return Some(e.cursor().into()),
@@ -573,7 +611,7 @@ impl Editor {
                 Some((_, Gesture::Marquee(_) | Gesture::PointMarquee(..))) => return None,
                 Some((_, Gesture::Link(_))) => return Some("crosshair".into()),
                 Some((_, Gesture::Plug(_) | Gesture::Library(_))) => return Some("grabbing".into()),
-                _ if self.space => return Some("grab".into()),
+                _ if self.panning => return Some("grab".into()),
                 _ if self.placing.as_ref().is_some_and(|p| p.panel == v.id) => return Some("crosshair".into()),
                 _ => {}
             }
@@ -774,6 +812,7 @@ impl Editor {
                             | Gesture::Grip(_)
                             | Gesture::Ends(_)
                             | Gesture::Sequence(..)
+                            | Gesture::Space(..)
                     ))
                 ) {
                     s.push("pressed");
@@ -818,6 +857,7 @@ impl Editor {
         let mut retry = false;
         let finish = self.gpu.as_ref().is_some_and(panels::Panels::finish_due);
         if self.changed || reset || authored || !delta.is_empty() || out.changed || finish {
+            let again = self.fit_planes(&delta, self.refresh || reset);
             let marks = self.marks();
             if let Some(gpu) = &mut self.gpu {
                 // The pen's next point, before it is pressed.
@@ -915,7 +955,7 @@ impl Editor {
                             .is_some_and(|gpu| gpu.hit_changed(v, v.world(self.pointer)))
                     });
             self.revision += 1;
-            self.changed = retry;
+            self.changed = retry || again;
         }
         self.advance_captures();
         if self.gesture.is_none() && self.hover_dirty {
@@ -1157,7 +1197,7 @@ impl Editor {
                 };
                 let p = v.transform.inverse()
                     * Point::new(v.rect[2] as f64 / 2., v.rect[3] as f64 / 2.);
-                json!({"ok":true,"composition":v.page,"orbit":v.orbit,"x":p.x,"y":p.y,"zoom":v.transform.as_coeffs()[0]/self.dpr,
+                json!({"ok":true,"composition":v.page,"orbit":v.orbit[0],"pitch":v.orbit[1],"x":p.x,"y":p.y,"zoom":v.transform.as_coeffs()[0]/self.dpr,
             "dims":if composition::dims(self.doc.tree(),v.page)==Some(Dims::Three){"3d"}else{"2d"}})
             }
             "build_info" | "frame_stats" => {
@@ -1360,6 +1400,7 @@ impl Editor {
         self.crop = None;
         self.text = None;
         self.photos.clear();
+        self.space.entered = None;
         self.gesture = None;
         self.last_press = None;
         self.switch_tool(Tool::Select);
@@ -1466,12 +1507,20 @@ impl Editor {
         if matches!(self.gesture, Some((_, Gesture::Link(_)))) {
             self.draw_link();
         }
+        if matches!(self.gesture, Some((_, Gesture::Orbit(..) | Gesture::Space(..)))) {
+            self.drag_space(delta);
+            return;
+        }
         let Some((panel, g)) = &mut self.gesture else {
             return;
         };
         let Some(v) = self.views.iter_mut().find(|v| v.id == *panel) else {
             return;
         };
+        // Past the horizon of a plane there is nowhere on it to be.
+        if v.plane.is_some() && !v.local(at).is_finite() {
+            return;
+        }
         match g {
             Gesture::Crop => {
                 if let Some((_, c)) = &mut self.crop {
@@ -1488,7 +1537,13 @@ impl Editor {
                 let to = self.snap.as_mut().map_or(to, |s| s.update(v, to, self.modifiers));
                 g.update(&mut self.doc, to, self.modifiers)
             }
-            Gesture::Draw(_) | Gesture::Wheel(..) | Gesture::Reach(_) | Gesture::Link(_) | Gesture::Library(_) => {}
+            Gesture::Draw(_)
+            | Gesture::Wheel(..)
+            | Gesture::Reach(_)
+            | Gesture::Link(_)
+            | Gesture::Library(_)
+            | Gesture::Orbit(..)
+            | Gesture::Space(..) => {}
             Gesture::Plug(p) => p.drag(&mut self.doc, v, v.world(at)),
             Gesture::Control(drive, into_page, start) => drive.update(
                 &mut self.doc,
@@ -1510,7 +1565,6 @@ impl Editor {
                 );
             }
             Gesture::Pan => v.pan(delta),
-            Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
             Gesture::Transform(g, ..) => {
                 let mut to = v.world(at);
                 if let Some((s, (frame, grip, stays))) = self.snap.as_mut().zip(g.edges(self.modifiers)) {
@@ -1585,6 +1639,9 @@ impl Editor {
         if !idle || self.modifiers & 10 != 0 || self.doc.writes_frozen() {
             return false;
         }
+        if self.zoom_space(delta) {
+            return true;
+        }
         let Some(v) = self.views.iter().find(|v| v.contains(self.pointer)) else {
             return false;
         };
@@ -1626,6 +1683,7 @@ impl Editor {
         if self.gesture.is_some() {
             return;
         }
+        self.aim();
         // A press in the edited text moves its caret. Any other ends the edit
         // and then means what it would have.
         if !pan && self.text.is_some() {
@@ -1640,10 +1698,14 @@ impl Editor {
         let panel = v.id.clone();
         self.press_origin = self.pointer;
         self.snap = None;
-        if pan || self.space {
-            self.gesture = Some((panel, Gesture::Pan));
+        if pan || self.panning {
+            self.gesture = self.panel_at().map(|i| (self.views[i].id.clone(), Gesture::Pan));
             return;
         }
+        self.settle();
+        let Some(v) = self.views.iter().find(|v| v.id == panel) else {
+            return;
+        };
         if let Some((owner, c)) = &mut self.crop {
             if *owner == panel && c.press(&self.doc, v.world(self.pointer), v) {
                 self.gesture = Some((panel, Gesture::Crop));
@@ -1652,8 +1714,11 @@ impl Editor {
             }
             return;
         }
+        if self.space.stage.is_some() {
+            self.press_space();
+            return;
+        }
         if composition::dims(self.doc.tree(), v.page) == Some(Dims::Three) {
-            self.gesture = Some((panel, Gesture::Orbit));
             return;
         }
         if self.placing.as_ref().is_some_and(|p| p.panel == panel) {
@@ -1753,16 +1818,8 @@ impl Editor {
                 return;
             }
         }
-        let listener = hit.filter(|_| self.modifiers & 10 == 0).map(|l| l.id).filter(|&id| {
-            ["click", "press", "release"].iter().any(|e| self.doc.listens_for(id, e).is_some())
-        });
-        if let Some(id) = listener {
-            let drags = self.doc.listens_for(id, "drag").is_some();
-            self.pressed = Some(id);
-            self.fire(id, "press", false);
-            if !drags {
-                return;
-            }
+        if hit.is_some_and(|l| self.announce(l.id)) {
+            return;
         }
         let Some(v) = self.views.iter().find(|v| v.id == panel) else {
             return;
@@ -1916,12 +1973,29 @@ impl Editor {
             }
             return;
         };
-        if embed {
-            self.select_one(Some(id));
-            self.gesture = Some((panel, Gesture::Orbit));
+        if dbl && embed && self.selection.contains(&id) && hit.is_some_and(|l| l.id == id) {
+            self.go_into(id);
             return;
         }
-        let click = if !self.selection.contains(&id) {
+        let click = self.pick(id);
+        self.begin_move(panel, page, Some(id), into_page, click);
+    }
+    /// Tell a node that listens for presses of one, and whether that is all the
+    /// press does.
+    fn announce(&mut self, id: NodeId) -> bool {
+        let listens = |e: &&str| self.doc.listens_for(id, e).is_some();
+        if self.modifiers & 10 != 0 || !["click", "press", "release"].iter().any(listens) {
+            return false;
+        }
+        let drags = self.doc.listens_for(id, "drag").is_some();
+        self.pressed = Some(id);
+        self.fire(id, "press", false);
+        !drags
+    }
+    /// Select what was pressed, and say what its release does.
+    fn pick(&mut self, id: NodeId) -> Click {
+        let shift = self.modifiers & 1 != 0;
+        if !self.selection.contains(&id) {
             let mut ids = if shift { self.selection.clone() } else { vec![] };
             ids.push(id);
             self.select(ids);
@@ -1932,8 +2006,7 @@ impl Editor {
             Click::Only(id)
         } else {
             Click::Keep
-        };
-        self.begin_move(panel, page, Some(id), into_page, click);
+        }
     }
     /// Start moving the selection, `lead` (the pressed node) first.
     fn begin_move(&mut self, panel: String, page: NodeId, lead: Option<NodeId>, into_page: Affine, click: Click) {
@@ -2080,7 +2153,8 @@ impl Editor {
             Gesture::Plug(_) => ("plug", None, None),
             Gesture::Library(_) => ("place", None, None),
             Gesture::Pan => ("pan", None, None),
-            Gesture::Orbit => ("orbit", None, None),
+            Gesture::Orbit(..) => ("orbit", None, None),
+            Gesture::Space(d, _) => (d.part.map_or("move", |p| p.verb()), d.ids().first().copied(), None),
             Gesture::Transform(..) => ("transform", self.selection.first().copied(), None),
             Gesture::Marquee(_) => ("marquee", None, None),
             Gesture::Drag(..) => ("drag", self.selection.first().copied(), None),
@@ -2251,7 +2325,9 @@ impl Editor {
             Gesture::Control(drive, _, _) => {
                 drive.finish(&mut self.doc, cancel, js_sys::Date::now() as u64)
             }
-            Gesture::Pan | Gesture::Orbit => {
+            Gesture::Space(drag, click) => self.finish_space(*drag, click, cancel),
+            Gesture::Orbit(frame, moved) => self.finish_orbit(frame, moved, cancel),
+            Gesture::Pan => {
                 self.hover_dirty = true;
                 self.changed = true;
                 return;
@@ -2400,7 +2476,12 @@ impl Editor {
                     }
                     MouseWheel { dy, mode, .. } if self.turn(dy as f64 * if mode == 0 { 1. } else { 16. }) => {}
                     MouseWheel { dx, dy, mode } => {
-                        if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
+                        let over = self.views.iter().position(|v| v.contains(self.pointer));
+                        // The panel moves, whatever stands in it. A crop is of
+                        // what is right under the pointer.
+                        let cropping = |i: &usize| self.crop.as_ref().is_some_and(|c| c.0 == self.views[*i].id);
+                        if let Some(i) = over.filter(cropping).or_else(|| self.panel_at()) {
+                            let v = &mut self.views[i];
                             self.work
                                 .note(|| format!("Wheel {} · dx {dx} dy {dy}", v.id));
                             let unit = if mode == 0 { 1. } else { 16. };
@@ -2499,11 +2580,11 @@ impl Editor {
                         self.changed = true;
                     }
                     Keydown { key } if key == " " => {
-                        self.space = true;
+                        self.panning = true;
                         self.changed = true;
                     }
                     Keyup { key } if key == " " => {
-                        self.space = false;
+                        self.panning = false;
                         self.changed = true;
                     }
                     ToolKey { key, m } if self.select_key(&key, m) => {}

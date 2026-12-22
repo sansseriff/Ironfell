@@ -15,6 +15,9 @@ mod sight;
 #[allow(dead_code)]
 #[path = "../solids.rs"]
 mod solids;
+#[allow(dead_code)]
+#[path = "../stage.rs"]
+mod stage;
 
 fn apply(doc: &mut Store, ops: Vec<Op>) {
     let input = TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false, ops };

@@ -115,6 +115,18 @@ fn card(data: &Value) -> Geometry {
     }
 }
 
+/// A 2D page standing in a 3D one: its corner on the node's origin, down and to
+/// the right, facing +Z. Sizes are in document px.
+pub fn sheet(width: f64, height: f64) -> Geometry {
+    let (w, h) = ((width / crate::stage::PX_PER_UNIT) as f32, (height / crate::stage::PX_PER_UNIT) as f32);
+    let corner = |u: f32, v: f32| [w * u, -h * v, 0., u, v, 0., 1., 1., 1., 1.];
+    Geometry {
+        vertices: vec![corner(0., 0.), corner(1., 0.), corner(1., 1.), corner(0., 1.)],
+        indices: vec![1, 0, 3, 1, 3, 2],
+        lines: false,
+    }
+}
+
 fn line(points: Option<&Value>) -> Option<Geometry> {
     let points = points?.as_series()?.0;
     if points.len() < 6 {
@@ -209,11 +221,7 @@ pub struct Hit {
     pub triangle: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Ray {
-    pub origin: DVec3,
-    pub direction: DVec3,
-}
+pub use crate::stage::Ray;
 
 impl Ray {
     pub fn at(&self, distance: f64) -> DVec3 {

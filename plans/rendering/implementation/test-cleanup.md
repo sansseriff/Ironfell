@@ -38,9 +38,11 @@ They exposed functions the port had dropped, now restored and asserted in
 * `on` actions for hover, click and the wheel, and the auto-keyframe frame.
 * A drag ends when someone else edits what it moves.
 
-Not yet: anything edited in 3D. That is selecting in a 3D view, the gizmo, orbiting that is
-saved, and 2D content on a plane. gestures (Assembly) and regression (the
-torus and card) need them. Other people's cursors and selections come with rooms.
+* [Editing in 3D](qualification.md#editing-in-3d): selecting, the handles, orbits that are
+  saved, and 2D pages on planes, checked by retained-3d.
+
+Not yet: crop handles on an image plane in 3D. Other people's cursors and selections come with
+rooms.
 
 Not relevant any more: `picking.txt` and `spatial.txt` time the frozen engine's index
 through operations that measured it. entities.txt needs the showcase URL and was not judged.

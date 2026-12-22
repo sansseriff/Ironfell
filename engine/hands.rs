@@ -23,7 +23,7 @@ impl Editor {
             && self.text.is_none()
             && self.crop.is_none()
             && self.placing.is_none()
-            && !self.space
+            && !self.panning
             && !v.page.is_session()
             && composition::dims(self.doc.tree(), v.page) == Some(Dims::Two)
     }
@@ -267,7 +267,8 @@ impl Editor {
         let writes = matches!(
             self.gesture,
             Some((_, Gesture::Drag(_) | Gesture::Transform(..) | Gesture::Grip(_) | Gesture::Ends(_)))
-        );
+        ) || matches!(&self.gesture, Some((_, Gesture::Space(d, _))) if d.moved)
+            || matches!(self.gesture, Some((_, Gesture::Orbit(Some(_), true))));
         if writes && self.doc.active_gesture().is_none() {
             if let Some((_, Gesture::Drag(d))) = self.gesture.take() {
                 for h in &d.handles {
@@ -310,6 +311,7 @@ impl Editor {
             }
         }
         self.placing = placing;
+        self.space_marks(&mut out);
         out
     }
 }

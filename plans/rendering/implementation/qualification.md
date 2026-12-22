@@ -477,7 +477,8 @@ Order:
    and with every other plane of the same image. Draws that blend now go from the farthest
    to the nearest in each camera, glass included; they went in document order. One that
    crosses another is still sorted as a whole. Pixels are filtered without mipmaps, so a
-   detailed image seen from far away shimmers, as in the frozen engine. Next **editing in 3D**.
+   detailed image seen from far away shimmers, as in the frozen engine. ✅ **Editing in 3D**
+   is back ([how](#editing-in-3d)). Next **edge quality**.
 7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
 
@@ -505,3 +506,31 @@ Prussia, 29,414 shapes, 1445×1003 at 2×, headless, single runs.
 `retained-motion.mjs` compares each state with a full redraw at 1× and 2×.
 
 Port each old script with the feature it covers. Four still have no verdict.
+
+## Editing in 3D
+
+22 December 2026, `iron_engine`, Chrome, at 1x and 2x (`retained-3d.mjs`), with the arithmetic
+in `engine/tests/stage.rs`.
+
+- **One camera.** `stage::Stage` is a 3D page as a view shows it, in a panel or in a frame on a
+  2D page. Drawing, pointing and the handles all use it, so they cannot disagree. The 3D pages
+  are brought up to the document before anything asks where things are, and the framing holds
+  still during a gesture.
+- **Handles** (`gizmo.rs`): arrows and squares move, rings turn (Shift by 15°), blocks scale
+  along the node's own axes. A press on a solid carries it across the view, or over the ground
+  with Ctrl. `transform-gizmo` was not usable: it brings in `vello_cpu`, which
+  `engine/check-deps.sh` forbids.
+- **Turning.** A drag beside everything turns a panel's view for the session. In a frame that
+  was gone into it writes `orbit.yaw` and `orbit.pitch`, and the wheel writes `orbit.zoom`, each
+  one step in history. A frame that looks through a camera node does not turn.
+- **2D pages on planes** (`space.rs`). Each is an ordinary view that is drawn into a texture
+  before the 3D page, with its own handles over it, at the density its largest showing needs
+  (steps of √2, 0.25 to 4 px per document px, 4096 px a side). The pointer reaches it through a
+  homography, so every 2D tool works there unchanged. Turning a view uploads nothing; a plane
+  that needs a finer picture costs its own redraw and one object row.
+- **Going in.** A double click enters a frame or a plane, and Ctrl or Command reaches straight
+  through. Esc leaves the innermost and selects it.
+
+Not brought back: crop handles on an image plane in 3D (the inspector crops it), and mipmaps, so
+a plane seen from far away shimmers. The text caret's input-method popup is placed as if a plane
+were flat.

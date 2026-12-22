@@ -170,6 +170,7 @@ impl Work {
             kept,
             leaf_patches,
             parts,
+            boxes,
             pan_replays,
             zoom_replays,
             prepared_draws,

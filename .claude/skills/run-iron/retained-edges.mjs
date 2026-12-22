@@ -1,5 +1,6 @@
-// Edges are drawn with 4 samples a pixel in motion, and once more with 36 when
-// everything has stopped, in 2D, in 3D and in agents' pictures.
+// Edges are drawn with 36 samples a pixel at rest, in 2D, in 3D and in agents'
+// pictures. What is large and moving has 4; what stands still beside it, or is
+// small, keeps its 36.
 import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
@@ -69,17 +70,26 @@ try {
   }
   console.log("ok agents' pictures");
 
-  // While it turns, 4 samples; as it stops, the same picture as before.
+  // While it turns it is as smooth; stopped, it is the same picture as before.
   await edit(`<clip in="${main}" id="$k" name="turn" start="0" prop="transform2d.rot"><key t="0" value="0.3" easing="linear"/><key t="4" value="1.2" easing="linear"/></clip><link from="$k" to="${$r}" rel="animates"/>`);
   const clock = (fields) => page.evaluate((f) => window.__iron.command({ op: "clock_set", fields: JSON.stringify(f) }), fields);
   await clock({ playing: true, t: 0.5 });
   await page.waitForTimeout(500);
   const moving = await shades(await shot("viewer", false));
   console.log("2D in motion:", moving, "shades");
-  // Five, and four of the buttons over the page.
-  assert(moving <= 10, `${moving} shades in motion`);
+  assert(moving > 14, `a small shape has ${moving} shades in motion`);
   await clock({ playing: false, t: 0 });
   assert((await shot("viewer")).equals(flat), "stopped, it is what it was");
+
+  // One that covers most of the view turns quickly instead.
+  await edit(`<set id="${$r}" x="20" y="20" w="2000" h="2000"/>`);
+  await clock({ playing: true, t: 0.5 });
+  await page.waitForTimeout(500);
+  const large = await shades(await shot("viewer", false));
+  console.log("a large one in motion:", large, "shades");
+  // Five, and four of the buttons over the page.
+  assert(large <= 10, `${large} shades in motion`);
+  await clock({ playing: false, t: 0 });
   assert.deepEqual(errors, []);
   console.log("PASS edges");
 } finally {

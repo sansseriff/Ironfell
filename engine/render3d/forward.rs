@@ -635,7 +635,7 @@ impl Forward {
                 self.gather = Some((n, gather::pipeline(d, format, n)));
             }
             // The tiles are a little larger where the target is not whole blocks.
-            let tiles = Gather::new(d, whole, n, format);
+            let tiles = Gather::new(d, whole, Gather::area(whole, n), n, format);
             let own = tiles.tile.texture().size() != self.depth.texture().size();
             let kept = own.then(|| {
                 let samples = self.depth.texture().sample_count();
@@ -646,7 +646,7 @@ impl Forward {
             });
             for i in 0..tiles.count() {
                 self.pass(enc, &tiles.tile, size, frame, 0..frame.draws.len(), false, false, Some((&tiles, i)));
-                tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, i);
+                tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, tiles.part(i), i == 0);
             }
             if let Some(kept) = kept {
                 (self.depth, self.msaa) = kept;
@@ -699,7 +699,7 @@ impl Forward {
             ..Default::default()
         });
         match tile {
-            Some((tiles, i)) => tiles.look(&mut pass, i),
+            Some((tiles, i)) => tiles.look(&mut pass, tiles.part(i)),
             None => pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.),
         }
         let mut bound = None;

@@ -59,6 +59,8 @@ pub struct Item {
     pub hidden: bool,
     shared_clips: bool,
     mask: bool,
+    /// How far blurs spread it on the page: its own, and those round it.
+    spread: [f64; 2],
     boundary: Option<Box<Boundary>>,
 }
 
@@ -214,6 +216,14 @@ pub fn project_part(
 }
 
 impl Item {
+    /// All it may colour on the page it was projected on.
+    pub fn covers(&self) -> Rect {
+        if self.hidden {
+            return Rect::ZERO;
+        }
+        let by = self.spread[0] + self.spread[1];
+        self.world.transform_rect_bbox(self.bounds).inflate(by, by)
+    }
     /// Whether this is the node at the end of a drawing path, or under it.
     pub fn within(&self, path: &[NodeId]) -> bool {
         let around = self.ancestors();
@@ -349,6 +359,7 @@ impl Item {
         }
 
         item.mask = self.mask;
+        item.spread[1] = self.spread[1];
         Some(item)
     }
 }
@@ -439,6 +450,13 @@ impl<'a> Scene<'a> {
     }
 
     fn wrap(&mut self, first: usize, layer: Layer, inherited: bool) {
+        if let Layer::Blur(m, dev) = layer {
+            let [a, b, c, d, ..] = m.as_coeffs();
+            let by = 3. * dev * a.hypot(b).max(c.hypot(d));
+            for item in &mut self.items[first..] {
+                item.spread[usize::from(inherited)] += by;
+            }
+        }
         let begin = &mut self.items[first];
         begin.commands.insert(0, layer.command(begin.world));
         if inherited && begin.inherited.is_some() {
@@ -502,6 +520,7 @@ impl<'a> Scene<'a> {
             hidden: true,
             shared_clips: false,
             mask: false,
+            spread: [0.; 2],
             boundary: None,
         });
     }
@@ -665,6 +684,7 @@ impl<'a> Scene<'a> {
             hidden: false,
             shared_clips: false,
             mask: false,
+            spread: [0.; 2],
             boundary: None,
         });
     }

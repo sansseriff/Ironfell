@@ -7,21 +7,28 @@ use wgpu::*;
 pub struct Gather {
     /// Times larger each way.
     pub n: u32,
-    size: [u32; 2],
-    /// What each tile is drawn into: the target's size, rounded up to whole blocks.
+    target: [u32; 2],
     pub tile: TextureView,
 }
+/// A box of the target, in its pixels: corner and size.
+pub type Part = [u32; 4];
 
 impl Gather {
+    /// The size of the tiles that draw all of a target `n` times larger: its
+    /// own, rounded up to whole blocks.
     pub fn area([w, h]: [u32; 2], n: u32) -> [u32; 2] {
         [w.next_multiple_of(n), h.next_multiple_of(n)]
+    }
+    /// The size of a tile that draws one box, in few enough sizes that one
+    /// that grows does not need a new tile every frame.
+    pub fn room([_, _, w, h]: Part, n: u32) -> [u32; 2] {
+        [w, h].map(|v| (v * n).next_multiple_of(256))
     }
     /// The most this device can draw a target of `size` at.
     pub fn most(d: &Device, [w, h]: [u32; 2], n: u32) -> u32 {
         n.min(d.limits().max_texture_dimension_2d / w.max(h).max(1)).max(1)
     }
-    pub fn new(d: &Device, size: [u32; 2], n: u32, format: TextureFormat) -> Self {
-        let [width, height] = Self::area(size, n);
+    pub fn new(d: &Device, target: [u32; 2], [width, height]: [u32; 2], n: u32, format: TextureFormat) -> Self {
         let tile = d
             .create_texture(&TextureDescriptor {
                 label: Some("Iron tile"),
@@ -34,24 +41,36 @@ impl Gather {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { n, size, tile }
+        Self { n, target, tile }
     }
     pub fn count(&self) -> u32 {
         self.n * self.n
     }
-    /// Look at tile `i` of the enlarged picture.
-    pub fn look(&self, pass: &mut RenderPass<'_>, i: u32) {
-        let ([w, h], n) = (Self::area(self.size, self.n), self.n);
-        let corner = [i % n * w, i / n * h].map(|v| -(v as f32));
-        let [width, height] = self.size.map(|v| (v * n) as f32);
-        pass.set_viewport(corner[0], corner[1], width, height, 0., 1.);
+    /// What tile `i` of the whole target shows.
+    pub fn part(&self, i: u32) -> Part {
+        let [w, h] = Self::area(self.target, self.n).map(|v| v / self.n);
+        let [x, y] = [i % self.n * w, i / self.n * h];
+        [x, y, w.min(self.target[0].saturating_sub(x)), h.min(self.target[1].saturating_sub(y))]
     }
-    /// Put tile `i` in its place in the target.
-    pub fn put(&self, d: &Device, enc: &mut CommandEncoder, pipeline: &RenderPipeline, dst: &TextureView, i: u32) {
+    /// Look at one part of the enlarged picture.
+    pub fn look(&self, pass: &mut RenderPass<'_>, [x, y, w, h]: Part) {
         let n = self.n;
-        let [w, h] = Self::area(self.size, n).map(|v| v / n);
-        let [x, y] = [i % n * w, i / n * h];
-        if x >= self.size[0] || y >= self.size[1] {
+        let [width, height] = self.target.map(|v| (v * n) as f32);
+        pass.set_viewport(-((x * n) as f32), -((y * n) as f32), width, height, 0., 1.);
+        pass.set_scissor_rect(0, 0, w * n, h * n);
+    }
+    /// Put a part in its place in the target, after clearing all of that or
+    /// leaving the rest as it is.
+    pub fn put(
+        &self,
+        d: &Device,
+        enc: &mut CommandEncoder,
+        pipeline: &RenderPipeline,
+        dst: &TextureView,
+        [x, y, w, h]: Part,
+        clear: bool,
+    ) {
+        if w == 0 || h == 0 {
             return;
         }
         let group = d.create_bind_group(&BindGroupDescriptor {
@@ -66,16 +85,17 @@ impl Gather {
                 resolve_target: None,
                 depth_slice: None,
                 ops: Operations {
-                    load: if i == 0 { LoadOp::Clear(Color::TRANSPARENT) } else { LoadOp::Load },
+                    load: if clear { LoadOp::Clear(Color::TRANSPARENT) } else { LoadOp::Load },
                     store: StoreOp::Store,
                 },
             })],
             ..Default::default()
         });
-        pass.set_scissor_rect(x, y, w.min(self.size[0] - x), h.min(self.size[1] - y));
+        pass.set_scissor_rect(x, y, w, h);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.draw(0..3, 0..1);
+        let corner = x | y << 16;
+        pass.draw(0..3, corner..corner + 1);
     }
 }
 

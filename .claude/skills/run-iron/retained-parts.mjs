@@ -58,7 +58,7 @@ try {
   });
   const picture = async () => {
     await page.waitForTimeout(300);
-    return page.screenshot({ clip: { x: box.x + 5, y: box.y + 60, width: 900, height: 600 } });
+    return page.screenshot({ clip: { x: box.x + 5, y: box.y + 60, width: 900, height: 560 } });
   };
   // A theme change projects and draws everything again, then back.
   const redrawn = async () => {
@@ -71,9 +71,9 @@ try {
     return picture();
   };
   let last = await redrawn();
-  const check = async (name, change) => {
+  const check = async (name, change, act) => {
     const a = await work();
-    await edit(change);
+    await (act ? act() : edit(change));
     const kept = await picture();
     const b = await work();
     assert.equal(b.projections, a.projections, `${name}: projected the whole page`);
@@ -108,7 +108,22 @@ try {
   await check("showing inside a moved group", set("late", 'appearance.opacity="1"'));
   await check("hiding inside a moved group", set("late", 'appearance.opacity="0"'));
   await check("a moved group fades", set("crowd", 'appearance.opacity="0.5"'));
-  await check("several at once", set("clipped", 'group_clip.w="110"') + set("rows", 'repeat.count="6"') + set("faded", 'appearance.opacity="0"') + set("over", 'x="370"'));
+  // Shapes made, deleted, reordered and moved between groups.
+  await check("a shape made on top", `<rect in="${root}" name="top" x="350" y="100" w="60" h="60" fill.color="#00bbbb"/>`);
+  await check("one made in a moved group", `<rect in="${id("crowd")}" name="low" x="30" y="10" w="90" h="60" fill.color="#bb00bb"/>`);
+  await check("two groups made", `<group in="${root}" name="g1" x="90" y="130">${shapes(3, 0, 0)}</group><group in="${root}" name="g2" x="110" y="140">${shapes(3, 0, 0)}</group>`);
+  await check("deleted", `<delete id="${id("over")}"/>`);
+  await check("a deleted group and a new shape", `<delete id="${id("clipped")}"/><rect in="${root}" name="top2" x="300" y="100" w="60" h="60" fill.color="#bbbb00"/>`);
+  await check("into another group", `<reparent id="${id("faded")}" in="${id("nest")}"/>`);
+  await check("to the bottom", `<reparent id="${id("nest")}" in="${root}" first="true"/><set id="${cells}" transform2d.y="140"/>`);
+  await check("into a moved group", `<reparent id="${id("soft")}" in="${id("crowd")}"/>`);
+  await check("a new layer around a group", set("soft", 'appearance.opacity="0.4"'));
+  await check("made inside a layer", `<rect in="${id("soft")}" name="mid" x="20" y="10" w="60" h="60" fill.color="#113311"/>`);
+  await check("a moved group deleted", `<delete id="${id("crowd")}"/>`);
+  await check("a shape under the cells", `<rect in="${root}" id="$floor" name="floor" x="20" y="200" w="700" h="60" fill.color="#999911"/><reparent id="$floor" in="${root}" first="true"/>`);
+  await check("several at once", set("rows", 'repeat.count="6"') + set("faded", 'appearance.opacity="0"') + set("gone", 'x="370"'));
+  for (const [key, n] of [["Meta+z", 3], ["Meta+Shift+z", 2]])
+    for (let i = 0; i < n; i++) await check(`${key} ${i + 1}`, null, () => page.keyboard.press(key));
   assert.deepEqual(errors, []);
   console.log("PASS parts");
 } finally {

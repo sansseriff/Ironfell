@@ -45,7 +45,7 @@ try {
     if(name==="N") {
       assert.ok(diff("asks")>0);
       assert.equal(diff("projections"),0);
-      assert.ok(diff("row_inserts")>0 && diff("row_removals")>0 && diff("row_reuses")>0);
+      assert.ok(diff("inserted")>0 && diff("removed")>0 && diff("kept")>0);
     }
     else {assert.equal(diff("asks"),0);assert.equal(diff("projections"),0);assert.equal(jobs.length,0);}
     const gaps=edits.slice(1).map((t,i)=>t.at-edits[i].at);

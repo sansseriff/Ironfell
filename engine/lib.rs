@@ -206,9 +206,10 @@ struct Work {
     cameras: u64,
     rebuilds: u64,
     patches: u64,
-    row_inserts: u64,
-    row_removals: u64,
-    row_reuses: u64,
+    /// Children of a changed parent that were made, deleted, and left alone.
+    inserted: u64,
+    removed: u64,
+    kept: u64,
     leaf_patches: u64,
     /// Parts of a page projected again without the rest.
     parts: u64,

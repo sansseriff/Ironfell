@@ -385,8 +385,8 @@ drawing was reused for view changes and split into segments for edits:
   Smaller pages redraw exactly every zoom frame. Point plots always do.
 - **Edits.** `Scene::cut` splits a page every 256 items wherever all layers and clips are
   closed, and `Scene::replace` swaps one segment. A layer around the whole page leaves
-  one segment, so its edits still revisit everything. So do pages with 3D embeds,
-  structural edits and edits made before a zoom settles.
+  one segment, so its edits still revisit everything. So do pages with 3D embeds and
+  edits made before a zoom settles.
 - **Watched IDs.** Importing 5,000 paths sent 6,022 lists (119 MB). `QuerySubscriptions`
   now sends one per batch, 2 in all. The inspector reads a selection with one
   `inspect_nodes` call and lists 8 colors at a time. It used to fail above 1,024
@@ -401,9 +401,16 @@ shapes again. Now a change to something that cannot draw is skipped, and a clip,
 layer, blur or hidden node projects only its own occurrence (`Page::respan`), widened
 to the outermost layer around it. The scene's segments move with their items, so
 added and removed rows redraw a few hundred shapes too. The same page while the plot
-resizes: 175 ms to 5.5 ms a frame; when ticks come and go, 11 ms at most. Still a
-full projection: creating, deleting or reordering authored nodes, adding a facet, and
-anything beside a mask at the top of the page. `retained-parts.mjs` checks the pixels.
+resizes: 175 ms to 5.5 ms a frame; when ticks come and go, 11 ms at most.
+
+Made, deleted, reordered and reparented nodes follow the same path (`Page::rearrange`):
+each changed parent keeps the longest run of children still in order, drops those that
+left and projects the others at their place. Repeat rows are one case of it, which
+replaced their own splicing (`Collection`, `Changes::collection_orders`). Beside the same
+SVG, a create, reorder, delete or undo takes 8 to 15 ms instead of about 170, mostly
+numbering the page's items again. Still a full projection: anything beside a mask at the
+top of the page, edits to a component's own template or an embedded composition shown on
+the page, and a changed image source. `retained-parts.mjs` checks the pixels.
 
 `retained-large.mjs` compares the kept drawing with a full redraw, pixel for pixel, after
 a pan, zoom, drag and undo at 1× and 2×. Timings cover the engine's CPU work, not GPU time.

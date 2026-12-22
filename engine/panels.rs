@@ -9,7 +9,11 @@ use iron_document::{
     composition::{self, Dims},
 };
 use kurbo::{Affine, Rect};
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 // Selection lives in the session tree. Its relations affect chrome, while
 // consumers of selection still report their resolved leaves in the same delta.
@@ -149,9 +153,31 @@ impl Splice {
         }
     }
 }
+/// A stretch of a page to project again, named by drawing path.
+struct Part {
+    path: Vec<NodeId>,
+    old: std::ops::Range<usize>,
+    /// The path no longer draws here.
+    gone: bool,
+}
+/// The parts a change set touches. Item numbers are from before it.
+#[derive(Default)]
+struct Parts {
+    /// Occurrences that stay where they are, with an item in each.
+    here: BTreeMap<Vec<NodeId>, usize>,
+    /// New places, with the item each comes before.
+    new: BTreeMap<Vec<NodeId>, usize>,
+    gone: Vec<(Vec<NodeId>, std::ops::Range<usize>)>,
+    /// Which parents hold a mask.
+    masked: HashMap<NodeId, bool>,
+}
+impl Parts {
+    fn any(&self) -> bool {
+        !(self.here.is_empty() && self.new.is_empty() && self.gone.is_empty())
+    }
+}
 struct Page {
-    missing: std::collections::HashSet<String>,
-    collections: Vec<projection::Collection>,
+    missing: HashSet<String>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
     /// The items an edit redrew, when the rest of the page kept its drawing.
@@ -166,10 +192,31 @@ struct Page {
     // A group may appear through multiple instances. Store compact painting
     // ranges rather than duplicating an ancestor index per descendant.
     groups: HashMap<NodeId, Vec<std::ops::Range<usize>>>,
-    reads: std::collections::HashSet<NodeId>,
+    seen: projection::Seen,
     /// Placed on the page as it was projected; `motions` carry them since.
     items: Vec<(projection::Item, Arc<Recorded>)>,
     motions: Vec<motion::Motion>,
+}
+/// Which of these ranks to keep so that the most of them rise. None never stays.
+fn in_order(ranks: &[Option<usize>]) -> Vec<bool> {
+    // The entry ending the lowest run of each length, and each entry's last.
+    let mut ends: Vec<usize> = vec![];
+    let mut last = vec![None; ranks.len()];
+    for (i, rank) in ranks.iter().enumerate().filter(|(_, r)| r.is_some()) {
+        let n = ends.partition_point(|&e| ranks[e] < *rank);
+        last[i] = n.checked_sub(1).map(|n| ends[n]);
+        match ends.get_mut(n) {
+            Some(end) => *end = i,
+            None => ends.push(i),
+        }
+    }
+    let mut out = vec![false; ranks.len()];
+    let mut at = ends.last().copied();
+    while let Some(i) = at {
+        out[i] = true;
+        at = last[i];
+    }
+    out
 }
 /// The innermost motion that carries the nodes at a drawing path.
 fn around<'a>(motions: &'a [motion::Motion], path: &[NodeId]) -> Option<&'a motion::Motion> {
@@ -230,127 +277,6 @@ impl Page {
         motion::of(&self.motions, i).map_or(mesh::PAGE, |k| mesh::GROUPS + k as u32)
     }
 
-    // Only splice after obtaining the final order from the same settled
-    // delta as the leaf patches. Retain the actual recordings through moves.
-    fn splice(
-        &mut self,
-        doc: &Store,
-        delta: &iron_document::Changes,
-        work: &mut Work,
-    ) -> Option<()> {
-        let orders = delta.collection_orders(doc.tree())?;
-        if orders
-            .keys()
-            .any(|id| self.reads.contains(id) && !self.collections.iter().any(|c| c.owner == *id))
-        {
-            return None;
-        }
-        for m in &mut self.motions {
-            m.follow(doc)?;
-        }
-        // Validate all boundaries before changing any indices. A later
-        // unsupported scope can still reuse the old page for cold projection.
-        let mut edits = Vec::new();
-        for (i, c) in self.collections.iter().enumerate() {
-            let Some(order) = orders.get(&c.owner) else {
-                continue;
-            };
-            let prefix = c
-                .rows
-                .iter()
-                .zip(order)
-                .take_while(|(r, k)| r.0 == **k)
-                .count();
-            let suffix = c.rows[prefix..]
-                .iter()
-                .rev()
-                .zip(order[prefix..].iter().rev())
-                .take_while(|(r, k)| r.0 == **k)
-                .count();
-            let middle = &order[prefix..order.len() - suffix];
-            let old = &c.rows[prefix..c.rows.len() - suffix];
-            let keys: std::collections::HashSet<_> = old.iter().map(|r| r.0).collect();
-            let added: Vec<_> = middle
-                .iter()
-                .copied()
-                .filter(|id| !keys.contains(id))
-                .collect();
-            let base = around(&self.motions, &c.path).map_or(Affine::IDENTITY, |m| m.m.inverse());
-            // Rows that stay may hold groups that have moved since.
-            if self.motions.iter().any(|m| m.path.len() > c.path.len() && m.path.starts_with(&c.path)) {
-                return None;
-            }
-            let fresh = c.prepare(doc, &mut self.reads, &added, base)?;
-            edits.push((i, prefix, suffix, middle, fresh));
-        }
-        if edits.is_empty() {
-            return None;
-        }
-        let mut edits = edits.into_iter().peekable();
-        let mut shift = 0isize;
-        for (i, c) in self.collections.iter_mut().enumerate() {
-            c.start = c.start.checked_add_signed(shift).unwrap();
-            if !edits.peek().is_some_and(|e| e.0 == i) {
-                continue;
-            }
-            let (_, prefix, suffix, middle, fresh) = edits.next().unwrap();
-            let start = c.start + c.rows[..prefix].iter().map(|r| r.1).sum::<usize>();
-            let end = c.rows.len() - suffix;
-            let old_len = c.rows[prefix..end].iter().map(|r| r.1).sum::<usize>();
-            let added = fresh.len();
-            let mut fresh = fresh.into_iter();
-            // A single insertion or deletion never copies unchanged rows
-            // into temporary per-key allocations.
-            let mut keyed = HashMap::new();
-            if !middle.is_empty() && middle.len() > added {
-                let mut entries = self.items.drain(start..start + old_len);
-                for &(key, len) in &c.rows[prefix..end] {
-                    keyed.insert(key, entries.by_ref().take(len).collect::<Vec<_>>());
-                }
-            }
-            let replace = if keyed.is_empty() { old_len } else { 0 };
-            let mut next = Vec::new();
-            let mut rows = Vec::with_capacity(middle.len());
-            for &key in middle {
-                let first = next.len();
-                if let Some(mut row) = keyed.remove(&key) {
-                    next.append(&mut row);
-                } else {
-                    for mut item in fresh.next().unwrap() {
-                        let list = Arc::new(Recorded::of(item.take_commands()));
-                        work.recordings += 1;
-                        next.push((item, list));
-                    }
-                }
-                rows.push((key, next.len() - first));
-            }
-            let retained = prefix + suffix + middle.len() - added;
-            let removed = c.rows.len() - retained;
-            work.row_reuses += retained as u64;
-            work.row_inserts += added as u64;
-            work.row_removals += removed as u64;
-            work.note(|| {
-                format!(
-                    "Collection {} · {added} added · {removed} removed · {retained} retained",
-                    c.owner
-                )
-            });
-            shift += next.len() as isize - old_len as isize;
-            let splice = Splice::new(start..start + old_len, &next);
-            self.renumbered |= carry_motions(&mut self.motions, &splice, &c.path, &next);
-            self.items.splice(start..start + replace, next);
-            self.splices.push(splice);
-            c.rows.splice(prefix..end, rows);
-        }
-        for &(id, _) in &delta.removed {
-            if !doc.tree().is_live(id) {
-                self.reads.remove(&id);
-            }
-        }
-        self.index();
-        Some(())
-    }
-
     fn index(&mut self) {
         self.occurrences.clear();
         self.groups.clear();
@@ -392,7 +318,13 @@ impl Page {
 
     /// Where a node that has drawn nothing so far would draw: its drawing
     /// paths, and the item it would come before.
-    fn vacancies(&self, doc: &Store, page: NodeId, mut id: NodeId) -> Option<Vec<(Vec<NodeId>, usize)>> {
+    fn vacancies(
+        &self,
+        doc: &Store,
+        page: NodeId,
+        mut id: NodeId,
+        unsettled: &HashSet<NodeId>,
+    ) -> Option<Vec<(Vec<NodeId>, usize)>> {
         let tree = doc.tree();
         let holders = loop {
             let parent = tree.parent_of(id)?;
@@ -411,7 +343,7 @@ impl Page {
             if let Some(items) = self.occurrences.get(&parent) {
                 break items.iter().map(|&i| (self.items[i].0.path(), i..i + 1)).collect();
             }
-            if !self.reads.contains(&parent) {
+            if !self.seen.nodes.contains(&parent) {
                 return None;
             }
             id = parent;
@@ -424,87 +356,270 @@ impl Page {
             own.chain(held).filter(|i| r.contains(i)).min()
         };
         let place = |(mut path, r): (Vec<NodeId>, std::ops::Range<usize>)| {
-            let next = siblings[after..].iter().find_map(|n| first(n, &r));
+            let settled = siblings[after..].iter().filter(|n| !unsettled.contains(n));
+            let next = settled.into_iter().find_map(|n| first(n, &r));
             path.push(id);
             (path, next.unwrap_or(r.end))
         };
         Some(holders.into_iter().map(place).collect())
     }
 
+    /// Project a node again wherever it draws, or would now.
+    fn redo(
+        &self,
+        doc: &Store,
+        page: NodeId,
+        id: NodeId,
+        unsettled: &HashSet<NodeId>,
+        parts: &mut Parts,
+    ) -> Result<(), (NodeId, &'static str)> {
+        let tree = doc.tree();
+        if let Some(items) = self.occurrences.get(&id) {
+            parts.here.extend(items.iter().map(|&i| (self.items[i].0.path(), i)));
+        }
+        let held = self.parts(id);
+        if !held.is_empty() {
+            parts.here.extend(held);
+        } else if self.occurrences.contains_key(&id) {
+        } else if projection::can_draw(doc, id) {
+            let places = self.vacancies(doc, page, id, unsettled);
+            parts.new.extend(places.ok_or((id, "shape drawn from elsewhere"))?);
+        } else {
+            // A row or a point is part of the shape around it.
+            let mut at = tree.parent_of(id);
+            while let Some(n) = at.filter(|n| *n != page && !self.groups.contains_key(n)) {
+                if let Some(items) = self.occurrences.get(&n) {
+                    parts.here.extend(items.iter().map(|&i| (self.items[i].0.path(), i)));
+                    break;
+                }
+                at = tree.parent_of(n);
+            }
+        }
+        Ok(())
+    }
+
+    /// Nodes made, deleted, moved, or given or relieved of a facet. A parent's
+    /// children that stay in order keep what they draw.
+    fn rearrange(
+        &self,
+        doc: &Store,
+        page: NodeId,
+        delta: &iron_document::Changes,
+        parts: &mut Parts,
+        work: &mut Work,
+    ) -> Result<HashSet<NodeId>, (NodeId, &'static str)> {
+        let tree = doc.tree();
+        let made: HashSet<_> = delta.created.iter().copied().collect();
+        let moved: HashSet<_> = delta.moved.iter().map(|m| m.0).collect();
+        // Moved nodes that their neighbours' new order leaves in place.
+        let mut stay = HashSet::new();
+        let here = |id: &NodeId| self.seen.nodes.contains(id) && tree.is_live(*id);
+        // A relation can say what a `use` is a picture of.
+        let ends = delta.relations.iter().flat_map(|r| [r.0, r.1]);
+        let mut again: BTreeSet<_> = ends
+            .filter(|n| here(n) && tree.ty_of(*n).is_some_and(|t| t.name() == "use"))
+            .collect();
+        // A new or lost facet reports its fields, which `update` reads, except
+        // that a repeat's fields alone do not say its rows began or ended.
+        let shaped = delta.geometry.shaped.iter().flatten().copied();
+        let mut repeats = HashMap::<_, bool>::new();
+        for leaf in &delta.slots {
+            use iron_document::FacetKind::{Repeat, When};
+            *repeats.entry(leaf.node).or_default() |= matches!(leaf.path.facet, Repeat | When);
+        }
+        for id in shaped.filter(|n| here(n) && !made.contains(n)) {
+            let unsaid = || !delta.structure.contains(&Some(id));
+            if repeats.get(&id).copied().unwrap_or_else(unsaid) {
+                again.insert(id);
+            }
+        }
+        for &parent in delta.structure.iter().flatten() {
+            if !here(&parent) || made.contains(&parent) {
+                continue;
+            }
+            let held = if parent == page {
+                vec![(vec![], 0..self.items.len())]
+            } else {
+                let held = self.parts(parent).into_iter().map(|(path, i)| {
+                    let r = self.covers(&path, i);
+                    (path, r)
+                });
+                held.collect()
+            };
+            // A shape draws what is under it as part of itself.
+            if held.is_empty() || self.occurrences.contains_key(&parent) {
+                let children = projection::drawn_children(doc, parent);
+                work.inserted += children.iter().filter(|n| made.contains(n)).count() as u64;
+                again.insert(parent);
+                continue;
+            }
+            let children = projection::drawn_children(doc, parent);
+            let rank: HashMap<_, _> = children.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+            for (path, r) in held {
+                let whole = (page, "the page is one layer");
+                let layer = projection::layer_of(doc, &path, &self.seen, &mut parts.masked);
+                if projection::masked(doc, &self.seen, parent, &mut parts.masked) {
+                    if path.is_empty() {
+                        return Err(whole);
+                    }
+                    parts.here.insert(path, r.start);
+                    continue;
+                }
+                if let Some(n) = layer.map_err(|()| whole)? {
+                    parts.here.insert(path[..n].to_vec(), r.start);
+                    continue;
+                }
+                let below = |id: NodeId| [&path[..], &[id]].concat();
+                let mut runs: Vec<(NodeId, std::ops::Range<usize>)> = vec![];
+                for i in r.clone() {
+                    let item = &self.items[i].0;
+                    let id = item.ancestors().get(path.len()).copied().unwrap_or(item.id);
+                    match runs.last_mut() {
+                        Some(run) if run.0 == id => run.1.end = i + 1,
+                        _ => runs.push((id, i..i + 1)),
+                    }
+                }
+                // The children that stay, by their new order.
+                let order = |id| rank.get(id).copied().filter(|_| !made.contains(id));
+                let stays = in_order(&runs.iter().map(|(id, _)| order(id)).collect::<Vec<_>>());
+                let mut kept: Vec<(usize, usize)> = vec![];
+                let mut lost = HashSet::new();
+                for ((id, r), stays) in runs.into_iter().zip(stays) {
+                    if stays {
+                        kept.push((rank[&id], r.start));
+                        if moved.contains(&id) {
+                            stay.insert(id);
+                        }
+                    } else {
+                        work.removed += u64::from(!tree.is_live(id));
+                        lost.insert(id);
+                        parts.gone.push((below(id), r));
+                    }
+                }
+                work.kept += kept.len() as u64;
+                let mut after = kept.iter().rev().peekable();
+                let mut before = r.end;
+                for (to, &id) in children.iter().enumerate().rev() {
+                    if let Some(k) = after.next_if(|k| k.0 == to) {
+                        before = k.1;
+                    } else if (made.contains(&id) || moved.contains(&id) || lost.contains(&id))
+                        && projection::can_draw(doc, id) {
+                        work.inserted += u64::from(made.contains(&id));
+                        parts.new.insert(below(id), before);
+                    }
+                }
+            }
+        }
+        let mut unsettled = made;
+        unsettled.extend(moved.difference(&stay));
+        for id in again {
+            self.redo(doc, page, id, &unsettled, parts)?;
+        }
+        Ok(unsettled)
+    }
+
     /// Project the changed parts of the page again and put them where their
-    /// old items were. `roots` are drawing paths, each with an item in it.
+    /// old items were, or where they belong now.
     fn respan(
         &mut self,
         doc: &Store,
-        roots: std::collections::BTreeMap<Vec<NodeId>, usize>,
+        mut parts: Parts,
         patched: &mut Vec<usize>,
-        work: &mut Work,
-    ) -> Option<()> {
-        // A layer's part covers any part inside it. Paths sort before the
-        // paths they start.
-        let mut parts = std::collections::BTreeMap::new();
-        let mut masked = HashMap::new();
-        for (path, seed) in roots {
-            let n = projection::part_of(doc, &path, &mut masked)?;
-            parts.entry(path[..n].to_vec()).or_insert(seed);
+        gpu: &mut Painter,
+    ) -> Result<(), ()> {
+        let under = |path: &[NodeId], set: &HashSet<Vec<NodeId>>, least: usize| {
+            (1..=path.len() - least).any(|n| set.contains(&path[..n]))
+        };
+        // Nothing under a part that left is still where it was.
+        let gone: HashSet<_> = parts.gone.iter().map(|g| g.0.clone()).collect();
+        let new: HashSet<_> = parts.new.keys().cloned().collect();
+        let mut here = BTreeMap::new();
+        let mut places = vec![];
+        for (path, seed) in std::mem::take(&mut parts.here) {
+            if under(&path, &gone, 0) || under(&path, &new, 0) {
+                continue;
+            }
+            let n = projection::layer_of(doc, &path, &self.seen, &mut parts.masked)?;
+            here.entry(path[..n.unwrap_or(path.len())].to_vec()).or_insert(seed);
         }
-        let mut outer: Vec<(Vec<NodeId>, usize)> = vec![];
-        for (path, seed) in parts {
-            if outer.last().is_none_or(|(p, _)| !path.starts_with(p)) {
-                outer.push((path, seed));
+        for (path, seed) in std::mem::take(&mut parts.new) {
+            if under(&path, &gone, 1) || under(&path, &new, 1) {
+                continue;
+            }
+            match projection::layer_of(doc, &path, &self.seen, &mut parts.masked)? {
+                Some(n) if n < path.len() => {
+                    here.entry(path[..n].to_vec()).or_insert(seed);
+                }
+                _ => places.push(Part { path, old: seed..seed, gone: false }),
             }
         }
-        let mut fresh = Vec::with_capacity(outer.len());
-        for (path, seed) in outer {
-            let old = self.covers(&path, seed);
-            let base = around(&self.motions, &path[..path.len() - 1])
+        // A part covers any part inside it.
+        let whole: HashSet<_> = here.keys().cloned().collect();
+        places.retain(|p| !under(&p.path, &whole, 0));
+        for (path, seed) in here {
+            if !under(&path, &whole, 1) {
+                places.push(Part { old: self.covers(&path, seed), path, gone: false });
+            }
+        }
+        for (path, old) in std::mem::take(&mut parts.gone) {
+            if !under(&path, &gone, 1) && !under(&path, &whole, 0) {
+                places.push(Part { path, old, gone: true });
+            }
+        }
+        places.sort_by(|a, b| {
+            let place = |p: &Part| (p.old.start, p.old.end);
+            place(a).cmp(&place(b)).then_with(|| {
+                // New neighbours come in the order of the document.
+                let tree = doc.tree();
+                let k = a.path.iter().zip(&b.path).take_while(|(a, b)| a == b).count();
+                let (Some(&x), Some(&y)) = (a.path.get(k), b.path.get(k)) else {
+                    return a.path.len().cmp(&b.path.len());
+                };
+                (tree.order_of(x), x).cmp(&(tree.order_of(y), y))
+            })
+        });
+        let mut fresh = Vec::with_capacity(places.len());
+        for part in places {
+            let base = around(&self.motions, &part.path[..part.path.len() - 1])
                 .map_or(Affine::IDENTITY, |m| m.m.inverse());
-            let (items, collections) = projection::project_part(doc, &path, base, &mut self.reads)?;
-            // Nothing tells which side of an empty repeat this lands on.
-            if old.is_empty()
-                && !items.is_empty()
-                && self.collections.iter().any(|c| {
-                    c.start == old.start && c.is_empty() && !path.starts_with(&c.path)
-                })
-            {
-                return None;
-            }
+            let items = if part.gone {
+                vec![]
+            } else {
+                projection::project_part(doc, &part.path, base, &mut self.seen)
+            };
             let mut next = Vec::with_capacity(items.len());
             for (k, mut item) in items.into_iter().enumerate() {
                 let cmds = item.take_commands();
-                let picture = |c: &DrawCmd| {
-                    matches!(c, DrawCmd::Texture { kind: display_list::TextureKind::Raster, .. })
-                };
-                if !self.rasters.contains_key(&item.id) && cmds.iter().any(picture) {
-                    return None;
-                }
+                self.picture(doc, item.id, &cmds, None, gpu);
                 let same = |i: &usize| {
-                    old.contains(i) && self.items[*i].0.id == item.id && self.items[*i].1.cmds() == cmds
+                    let (old, list) = &self.items[*i];
+                    old.id == item.id && list.cmds() == cmds
                 };
-                let kept = Some(old.start + k).filter(same).or_else(|| {
-                    self.occurrences.get(&item.id)?.iter().copied().find(same)
-                });
+                let kept = Some(part.old.start + k)
+                    .filter(|&i| i < self.items.len())
+                    .filter(same)
+                    .or_else(|| self.occurrences.get(&item.id)?.iter().copied().find(same));
                 let list = kept.map(|i| self.items[i].1.clone()).unwrap_or_else(|| {
-                    work.recordings += 1;
+                    gpu.work.recordings += 1;
                     Arc::new(Recorded::of(cmds))
                 });
                 next.push((item, list));
             }
-            fresh.push((path, old, next, collections));
+            fresh.push((part, next));
         }
-        // The last part first, so earlier places stay put.
-        fresh.sort_by_key(|(_, old, ..)| std::cmp::Reverse((old.start, old.end)));
+        // The last part first, so earlier item numbers still hold.
         let mut reorder = false;
-        for (path, old, next, collections) in fresh {
-            work.parts += 1;
-            work.note(|| {
+        let mut damage = self.damage;
+        for (Part { path, old, .. }, next) in fresh.iter().rev() {
+            gpu.work.parts += 1;
+            gpu.work.note(|| {
                 let id = path.last().unwrap();
                 format!("Part {id} · {} shapes, now {}", old.len(), next.len())
             });
-            let splice = Splice::new(old.clone(), &next);
+            let splice = Splice::new(old.clone(), next);
             let was = &self.items[old.clone()];
             let aligned = was.len() == next.len()
-                && was.iter().zip(&next).all(|((a, _), (b, _))| {
+                && was.iter().zip(next).all(|((a, _), (b, _))| {
                     a.id == b.id && a.ancestors() == b.ancestors()
                 });
             let mut touched: Vec<usize> = (0..next.len()).collect();
@@ -514,173 +629,147 @@ impl Page {
                     !Arc::ptr_eq(x, y) || !b.same_place(a)
                 });
             }
-            let page = around(&self.motions, &path).map_or(Affine::IDENTITY, |m| m.m);
-            let places = |(item, _): &(projection::Item, _)| {
-                page.transform_rect_bbox(item.world.transform_rect_bbox(item.bounds))
-            };
+            let page = around(&self.motions, &path[..path.len() - 1])
+                .map_or(Affine::IDENTITY, |m| m.m);
             if !touched.is_empty() || !aligned {
-                for r in was.iter().chain(&next).map(places) {
-                    self.damage = Some(self.damage.map_or(r, |d| d.union(r)));
+                let was = old.clone().map(|i| (self.moved(i), &self.items[i]));
+                for (m, (item, _)) in was.chain(next.iter().map(|n| (page, n))) {
+                    let r = m.transform_rect_bbox(item.world.transform_rect_bbox(item.bounds));
+                    damage = Some(damage.map_or(r, |d| d.union(r)));
                 }
             }
             reorder |= !aligned;
-            // Keep each repeat's place and the lengths of its rows.
-            let nests = !collections.is_empty();
-            self.collections.retain_mut(|c| {
-                if !path.starts_with(&c.path) {
-                    return !c.path.starts_with(&path);
-                }
-                let row = path.get(c.path.len()).and_then(|id| c.rows.iter_mut().find(|r| r.0 == *id));
-                let Some(row) = row.filter(|_| !nests) else {
-                    return false;
-                };
-                row.1 = row.1 - old.len() + next.len();
-                true
-            });
-            let before = |c: &projection::Collection| {
-                c.start < old.start
-                    || c.start == old.start && (path.starts_with(&c.path) || c.is_empty())
-            };
-            let at = self.collections.partition_point(before);
-            for c in &mut self.collections[at..] {
-                c.start = c.start - old.len() + next.len();
-            }
-            self.collections.splice(
-                at..at,
-                collections.into_iter().map(|mut c| {
-                    c.start += old.start;
-                    c
-                }),
-            );
-            self.renumbered |= carry_motions(&mut self.motions, &splice, &path[..path.len() - 1], &next);
+            self.renumbered |= carry_motions(&mut self.motions, &splice, &path[..path.len() - 1], next);
             *patched = patched.iter().filter_map(|&i| splice.follow(i)).collect();
             patched.extend(touched.into_iter().map(|k| old.start + k));
-            self.items.splice(old, next);
             if !aligned || !splice.open.is_empty() {
                 self.splices.push(splice);
             }
         }
+        self.damage = damage;
+        if fresh.iter().all(|(p, next)| p.old.len() == next.len()) {
+            for (part, next) in fresh {
+                self.items.splice(part.old, next);
+            }
+        } else {
+            let mut rest = std::mem::take(&mut self.items).into_iter();
+            let mut at = 0;
+            for (part, next) in fresh {
+                self.items.extend(rest.by_ref().take(part.old.start - at));
+                rest.by_ref().take(part.old.len()).for_each(drop);
+                self.items.extend(next);
+                at = part.old.end;
+            }
+            self.items.extend(rest);
+        }
         if reorder {
             self.index();
         }
-        Some(())
+        Ok(())
+    }
+
+    /// Have an image item's pixels ready to draw.
+    fn picture(
+        &mut self,
+        doc: &Store,
+        id: NodeId,
+        commands: &[DrawCmd],
+        prior: Option<Raster>,
+        gpu: &mut Painter,
+    ) {
+        let pictures = |cmd: &DrawCmd| {
+            matches!(cmd, DrawCmd::Texture { kind: display_list::TextureKind::Raster, .. })
+        };
+        if self.rasters.contains_key(&id) || !commands.iter().any(pictures) {
+            return;
+        }
+        let raster = if let Some(DocValue::Asset(asset)) =
+            get(doc, id, "raster.values")
+        {
+            asset.hash().and_then(|hash| {
+                let Some(photo) = gpu.photos.get_mut(hash) else {
+                    if self.missing.insert(hash.to_owned()) {
+                        super::web_ffi::emit(json!({"ty":"imageNeeded","hash":hash}));
+                    }
+                    return None;
+                };
+                let view = if let Some(view) = photo.view.upgrade() {
+                    view
+                } else {
+                    let size = photo.size;
+                    let pixels = photo.pixels();
+                    let view = gpu.upload(size.x, size.y, pixels, None).view;
+                    gpu.photos.get_mut(hash).unwrap().view = Rc::downgrade(&view);
+                    view
+                };
+                Some(Raster {
+                    key: mesh::TextureId(0),
+                    view,
+                    pixels: Vec::new(),
+                })
+            })
+        } else {
+            iron_document::raster::rgba(doc, id).map(|(w, h, pixels)| {
+                gpu.upload(w, h, pixels, prior)
+            })
+        };
+        if let Some(mut raster) = raster {
+            let last = self.rasters.values().map(|r| r.key.0).min();
+            raster.key = mesh::TextureId(last.unwrap_or(u64::MAX) - 1);
+            self.rasters.insert(id, raster);
+        }
     }
 
     fn project(doc: &Store, id: NodeId, mut old: Option<&mut Page>, gpu: &mut Painter) -> Self {
-        let mut rasters = HashMap::new();
-        let mut missing = std::collections::HashSet::new();
-        let mut reads = Default::default();
-        let mut occurrences = HashMap::<_, Vec<_>>::new();
-        let mut groups = HashMap::<_, Vec<std::ops::Range<usize>>>::new();
-        let (projected, collections) = projection::project_tracked(doc, id, &mut reads);
-        let items = projected
-            .into_iter()
-            .enumerate()
-            .map(|(i, mut item)| {
-                index_item(&mut groups, &mut occurrences, i, &item);
-                let commands = item.take_commands();
-                if commands.iter().any(|cmd| {
-                    matches!(
-                        cmd,
-                        DrawCmd::Texture {
-                            kind: display_list::TextureKind::Raster,
-                            ..
-                        }
-                    )
-                }) && !rasters.contains_key(&item.id)
-                {
-                    let raster = if let Some(DocValue::Asset(asset)) =
-                        get(doc, item.id, "raster.values")
-                    {
-                        asset.hash().and_then(|hash| {
-                            let Some(photo) = gpu.photos.get_mut(hash) else {
-                                if missing.insert(hash.to_owned()) {
-                                    super::web_ffi::emit(json!({"ty":"imageNeeded","hash":hash}));
-                                }
-                                return None;
-                            };
-                            let view = if let Some(view) = photo.view.upgrade() {
-                                view
-                            } else {
-                                let size = photo.size;
-                                let pixels = photo.pixels();
-                                let view = gpu.upload(size.x, size.y, pixels, None).view;
-                                gpu.photos.get_mut(hash).unwrap().view = Rc::downgrade(&view);
-                                view
-                            };
-                            Some(Raster {
-                                key: mesh::TextureId(0),
-                                view,
-                                pixels: Vec::new(),
-                            })
-                        })
-                    } else {
-                        iron_document::raster::rgba(doc, item.id).map(|(w, h, pixels)| {
-                            let prior = old
-                                .as_deref_mut()
-                                .and_then(|p| p.rasters.remove(&item.id))
-                                .filter(|r| !r.pixels.is_empty());
-                            gpu.upload(w, h, pixels, prior)
-                        })
-                    };
-                    if let Some(mut raster) = raster {
-                        raster.key = mesh::TextureId(u64::MAX - i as u64);
-                        rasters.insert(item.id, raster);
-                    }
-                }
-                let list = old
-                    .as_deref()
-                    .and_then(|p| {
-                        // Retain the immutable recording even when an earlier sibling was inserted.
-                        let same = |(old, list): &(projection::Item, Arc<Recorded>)| {
-                            old.id == item.id && list.cmds() == commands
-                        };
-                        p.items.get(i).filter(|pair| same(pair)).or_else(|| {
-                            p.occurrences
-                                .get(&item.id)?
-                                .iter()
-                                .map(|&j| &p.items[j])
-                                .find(|pair| same(pair))
-                        })
-                    })
-                    .map(|(_, l)| l.clone())
-                    .unwrap_or_else(|| {
-                        gpu.work.recordings += 1;
-                        Arc::new(Recorded::of(commands))
-                    });
-                (item, list)
-            })
-            .collect();
-        Self {
-            collections,
-            missing,
-            rasters,
-            reads,
-            items,
-            occurrences,
-            groups,
+        let mut page = Self {
+            missing: Default::default(),
+            rasters: Default::default(),
+            seen: Default::default(),
+            items: Vec::new(),
+            occurrences: Default::default(),
+            groups: Default::default(),
             dirty: true,
             damage: None,
             patched: None,
             splices: Vec::new(),
             renumbered: false,
             motions: Vec::new(),
+        };
+        let projected = projection::project_page(doc, id, &mut page.seen);
+        for (i, mut item) in projected.into_iter().enumerate() {
+            let commands = item.take_commands();
+            let prior = old
+                .as_deref_mut()
+                .and_then(|p| p.rasters.remove(&item.id))
+                .filter(|r| !r.pixels.is_empty());
+            page.picture(doc, item.id, &commands, prior, gpu);
+            let list = old
+                .as_deref()
+                .and_then(|p| {
+                    // Retain the immutable recording even when an earlier sibling was inserted.
+                    let same = |(old, list): &(projection::Item, Arc<Recorded>)| {
+                        old.id == item.id && list.cmds() == commands
+                    };
+                    p.items.get(i).filter(|pair| same(pair)).or_else(|| {
+                        p.occurrences.get(&item.id)?.iter().map(|&j| &p.items[j]).find(|pair| same(pair))
+                    })
+                })
+                .map(|(_, l)| l.clone())
+                .unwrap_or_else(|| {
+                    gpu.work.recordings += 1;
+                    Arc::new(Recorded::of(commands))
+                });
+            page.items.push((item, list));
         }
+        page.index();
+        page
     }
 
-    // A repeat expanding on one page must not project unrelated panels.
-    // Parent keys cover insertion into previously empty groups. Unknown
-    // structural changes and relationship edits still reset all projections.
-    fn structure_changed(&self, doc: &Store, delta: &iron_document::Changes) -> bool {
+    /// Changes that name no part of the document to look at again.
+    fn unscoped(delta: &iron_document::Changes) -> bool {
         delta.geometry.everything()
-            || scene_relations(doc, delta)
-            || delta
-                .structure
-                .iter()
-                .chain(&delta.geometry.shaped)
-                .any(|parent| parent.is_none_or(|p| self.reads.contains(&p)))
-            || delta.removed.iter().any(|(id, _)| self.reads.contains(id))
-            || delta.moved.iter().any(|(id, _)| self.reads.contains(id))
+            || !delta.loaded.is_empty()
+            || !delta.unloaded.is_empty()
             || (delta.structural() && delta.structure.is_empty())
     }
 
@@ -689,18 +778,20 @@ impl Page {
         doc: &Store,
         page: NodeId,
         delta: &iron_document::Changes,
-        work: &mut Work,
+        gpu: &mut Painter,
     ) -> Result<(), (NodeId, &'static str)> {
         self.damage = None;
         self.patched = None;
-        self.dirty = delta.intersects(&self.reads);
+        self.dirty = delta.intersects(&self.seen.nodes);
         if !self.dirty {
             return Ok(());
         }
         use iron_document::FacetKind;
-        let mut ids = std::collections::BTreeMap::new();
+        let mut roots = Parts::default();
+        let unsettled = self.rearrange(doc, page, delta, &mut roots, gpu.work)?;
+        let mut ids = BTreeMap::new();
         for leaf in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
-            if !self.reads.contains(&leaf.node) {
+            if !self.seen.nodes.contains(&leaf.node) || !doc.tree().is_live(leaf.node) {
                 continue;
             }
             // Metadata drives other graph leaves. The resolved drawing
@@ -721,41 +812,20 @@ impl Page {
             }
         }
         for id in delta.geometry.local.iter().chain(&delta.geometry.placement) {
-            if self.reads.contains(id) {
+            if self.seen.nodes.contains(id) && doc.tree().is_live(*id) {
                 ids.entry(id).or_insert((true, false));
             }
         }
-        let mut affected = std::collections::BTreeSet::new();
-        let mut moved = std::collections::BTreeSet::new();
+        let mut affected = BTreeSet::new();
+        let mut moved = BTreeSet::new();
         let mut large = Vec::new();
-        // What a patch cannot follow is projected again, by drawing path.
-        let mut roots = std::collections::BTreeMap::new();
-        let tree = doc.tree();
         for (id, (pose, opacity)) in ids {
             if let Some(indices) = self.occurrences.get(id) {
                 affected.extend(indices.iter().copied());
                 continue;
             }
-            if !tree.is_live(*id) {
-                return Err((*id, "removed node"));
-            }
             let Some(ranges) = self.groups.get(id) else {
-                if projection::can_draw(doc, *id) {
-                    let Some(places) = self.vacancies(doc, page, *id) else {
-                        return Err((*id, "shape drawn from elsewhere"));
-                    };
-                    roots.extend(places);
-                } else {
-                    // A row or a point is part of the shape around it.
-                    let mut at = tree.parent_of(*id);
-                    while let Some(n) = at.filter(|n| *n != page && !self.groups.contains_key(n)) {
-                        if let Some(indices) = self.occurrences.get(&n) {
-                            affected.extend(indices.iter().copied());
-                            break;
-                        }
-                        at = tree.parent_of(n);
-                    }
-                }
+                self.redo(doc, page, *id, &unsettled, &mut roots)?;
                 continue;
             };
             // A group's own layer is on its first and last shapes.
@@ -765,7 +835,7 @@ impl Page {
                 || opacity
                     && !(ranges.iter().all(layered) && (0. ..1.).contains(&see_through()) && see_through() > 0.)
             {
-                roots.extend(self.parts(*id));
+                roots.here.extend(self.parts(*id));
                 continue;
             }
             if !(opacity || delta.geometry.placement.contains(id)) {
@@ -795,6 +865,10 @@ impl Page {
         }
         let mut carried = !marks.is_empty();
         for m in &mut self.motions {
+            // One that was deleted ends with its items.
+            if !m.path.iter().all(|n| doc.tree().is_live(*n)) {
+                continue;
+            }
             let (was, before) = (m.m, m.covers());
             if m.follow(doc).is_none() {
                 return Err((page, "group far from where it was projected"));
@@ -810,14 +884,14 @@ impl Page {
         for i in affected {
             let page = moved.contains(&i).then(|| self.moved(i).inverse());
             let Some(item) = self.items[i].0.refresh(doc, page) else {
-                roots.insert(self.items[i].0.path(), i);
+                roots.here.insert(self.items[i].0.path(), i);
                 continue;
             };
             edits.push((i, item));
         }
-        self.dirty = carried || !edits.is_empty() || !roots.is_empty();
+        self.dirty = carried || !edits.is_empty() || roots.any();
         marks.extend(edits.iter().map(|(i, _)| *i));
-        work.leaf_patches += edits.len() as u64;
+        gpu.work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let moved = self.moved(i);
             let (old, list) = &mut self.items[i];
@@ -832,13 +906,20 @@ impl Page {
             self.damage = Some(self.damage.map_or(bounds, |r| r.union(bounds)));
             let cmds = item.take_commands();
             if list.cmds() != cmds {
-                work.recordings += 1;
+                gpu.work.recordings += 1;
                 *list = Arc::new(Recorded::of(cmds));
             }
             *old = item;
         }
-        if !roots.is_empty() && self.respan(doc, roots, &mut marks, work).is_none() {
-            return Err((page, "layer, mask or picture across the page"));
+        if roots.any() && self.respan(doc, roots, &mut marks, gpu).is_err() {
+            return Err((page, "the page is one layer"));
+        }
+        for (id, _) in &delta.removed {
+            if !doc.tree().is_live(*id) {
+                self.seen.nodes.remove(id);
+                self.seen.masked.remove(id);
+                self.rasters.remove(id);
+            }
         }
         self.patched = (!self.renumbered).then_some(marks);
         Ok(())
@@ -1078,7 +1159,7 @@ impl Panels {
         camera: Option<NodeId>,
     ) -> (Buffer, [u8; 3]) {
         let size = [view.rect[2], view.rect[3]];
-        let kept: std::collections::HashSet<_> = self.worlds.keys().copied().collect();
+        let kept: HashSet<_> = self.worlds.keys().copied().collect();
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut work = Work::default();
         let boxes = &boxes::Boxes::default();
@@ -1151,7 +1232,7 @@ impl Panels {
         boxes: &boxes::Boxes,
         refresh: bool,
         work: &mut Work,
-        counts: &mut std::collections::BTreeMap<String, u64>,
+        counts: &mut BTreeMap<String, u64>,
     ) -> bool {
         let (w, h) = (self.canvas.width(), self.canvas.height());
         if w == 0 || h == 0 || views.is_empty() {
@@ -1208,7 +1289,7 @@ impl Panels {
                         .copied(),
                 )
                 .filter_map(|id| composition::composition_of(doc.tree(), id))
-                .collect::<std::collections::HashSet<_>>()
+                .collect::<HashSet<_>>()
         });
         for (&id, world) in &mut self.worlds {
             let rebuild = reset
@@ -1253,44 +1334,11 @@ impl Panels {
             } else {
                 Some(&*self.pages.entry(view.page).or_insert_with(|| {
                     let mut old = pages.remove(&view.page);
-                    let structural =
-                        reset && old.as_ref().is_none_or(|p| p.structure_changed(doc, delta));
-                    if let Some(p) = &mut old {
+                    if let Some(p) = old.as_mut().filter(|_| !refresh && !Page::unscoped(delta)) {
                         p.splices.clear();
                         p.renumbered = false;
-                    }
-                    let spliced = structural
-                        && !refresh
-                        && old
-                            .as_mut()
-                            .is_some_and(|p| p.splice(doc, delta, gpu.work).is_some());
-                    if refresh || (structural && !spliced) {
-                        gpu.work.note(|| {
-                            format!(
-                                "Project {} · {}",
-                                view.page,
-                                if refresh {
-                                    "refresh"
-                                } else if delta.structural() {
-                                    "document structure"
-                                } else if delta.geometry.structure {
-                                    "geometry structure"
-                                } else if !delta.relations.is_empty() {
-                                    "relations"
-                                } else {
-                                    "structure keys"
-                                }
-                            )
-                        });
-                    } else if let Some(p) = &mut old {
-                        match p.update(doc, view.page, delta, gpu.work) {
-                            Ok(()) => {
-                                if spliced {
-                                    p.damage = None;
-                                }
-                                p.dirty |= spliced;
-                                return old.unwrap();
-                            }
+                        match p.update(doc, view.page, delta, &mut gpu) {
+                            Ok(()) => return old.unwrap(),
                             Err((id, reason)) => gpu.work.note(|| {
                                 format!(
                                     "Project {} · {reason} at {id} ({})",
@@ -1300,15 +1348,19 @@ impl Panels {
                             }),
                         }
                     } else {
-                        gpu.work
-                            .note(|| format!("Project {} · first observation", view.page));
+                        let why = match (&old, refresh) {
+                            (None, _) => "first observation",
+                            (_, true) => "refresh",
+                            _ => "document structure",
+                        };
+                        gpu.work.note(|| format!("Project {} · {why}", view.page));
                     }
                     gpu.work.projections += 1;
                     Page::project(doc, view.page, old.as_mut(), &mut gpu)
                 }))
             };
             gpu.work.project_ms += now_ms() - start;
-            let marked = |id: &&NodeId| page.is_some_and(|p| p.reads.contains(id));
+            let marked = |id: &&NodeId| page.is_some_and(|p| p.seen.nodes.contains(id));
             let mark: Vec<NodeId> = selected.iter().filter(marked).copied().collect();
             let stamp = (view.page, size, view.transform, view.orbit, view.dpr);
             let preview = overlay.filter(|(id, _)| *id == view.id).map(|(_, o)| o);
@@ -1323,7 +1375,7 @@ impl Panels {
                 .into_iter()
                 .collect();
             if let Some(page) = page {
-                hover.extend(lit.iter().filter(|id| page.reads.contains(id)));
+                hover.extend(lit.iter().filter(|id| page.seen.nodes.contains(id)));
             }
             let paths = guides
                 .as_ref()
@@ -1397,7 +1449,7 @@ impl Panels {
                     if panel.loading && !p.splices.is_empty() {
                         return None;
                     }
-                    let mut parts = std::collections::BTreeSet::new();
+                    let mut parts = BTreeSet::new();
                     for s in &p.splices {
                         parts.extend(panel.scene.splice(&s.old, s.len, &s.open)?);
                     }
@@ -2435,7 +2487,7 @@ struct World {
     frame: Frame,
     models: HashMap<NodeId, Model>,
     slots: HashMap<NodeId, usize>,
-    prototypes: std::collections::HashSet<NodeId>,
+    prototypes: HashSet<NodeId>,
     buffers: forward::Buffers,
     revision: forward::Revision,
     bounds: Vec<(Vec3, Vec3)>,
@@ -2514,7 +2566,7 @@ impl World {
                 .or_insert_with(|| model.shape.clone());
         }
         let mut models = HashMap::new();
-        let mut prototypes = std::collections::HashSet::new();
+        let mut prototypes = HashSet::new();
         let mut entries = Vec::new();
         for id in tree.descendants(page).into_iter().rev() {
             let Some(node) = tree.live(id) else { continue };
@@ -2583,7 +2635,7 @@ impl World {
         self.used = false;
         self.dirty = false;
         let mut rebuild = reset;
-        let mut changed = std::collections::BTreeSet::new();
+        let mut changed = BTreeSet::new();
         for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
             if !matches!(
                 l.path.facet,

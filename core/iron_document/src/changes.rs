@@ -78,39 +78,6 @@ pub struct Changes {
 }
 
 impl Changes {
-    /// Ordered, settled membership for each changed repeat. The ids, not
-    /// their ranks, identify rows. Each consumer can compare this order with
-    /// its own retained keys. None means this also changes other structure.
-    pub fn collection_orders(&self, doc: Tree<'_>) -> Option<std::collections::BTreeMap<NodeId, Vec<NodeId>>> {
-        if self.geometry.everything() || !self.relations.is_empty() || !self.loaded.is_empty() || !self.unloaded.is_empty() {
-            return None;
-        }
-        let mut owners = BTreeSet::new();
-        let mut rows = BTreeSet::new();
-        for id in self.created.iter().copied().chain(self.removed.iter().chain(&self.moved).map(|x| x.0)) {
-            if id.is_item_scope() {
-                let owner = id.repeat_item()?.0;
-                if !crate::expand::is_item_owner(doc, owner) { return None; }
-                owners.insert(owner);
-                rows.insert(id);
-            }
-        }
-        if owners.is_empty() { return None; }
-        // A template change inside an existing row needs a different kind of
-        // repair. Never absorb an unrelated structural edit in the same drain.
-        for key in self.structure.iter().chain(&self.geometry.shaped) {
-            let id = (*key)?;
-            if owners.contains(&id) || rows.contains(&id) { continue; }
-            let (owner, key, _) = id.repeat_item()?;
-            if !rows.contains(&NodeId::item_scope(owner, &key)?) { return None; }
-        }
-        Some(owners.into_iter().map(|owner| {
-            let order = doc.children(owner).iter().copied().filter(|id| id.is_item_scope()).collect();
-            (owner, order)
-        }).collect())
-    }
-
-
     /// A reader can test its dynamically recorded dependencies without
     /// consuming changes owed to other readers. Membership changes invalidate
     /// the traversal itself, including a previously empty branch.

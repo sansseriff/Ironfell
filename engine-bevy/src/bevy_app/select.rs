@@ -2752,7 +2752,7 @@ pub fn select_tool_system(
             let Some(view) = view else { continue };
             let r = view.rect;
             let c = view.affine().inverse() * Point::new((r.x + r.w * 0.5) as f64, (r.y + r.h * 0.5) as f64);
-            match iron_document::text::fragment(&text, [c.x, c.y]) {
+            match iron_document::text::fragment(&text, [c.x, c.y], iron_document::Slot::Const(iron_document::Value::Color([0.0, 0.0, 0.0, 1.0]))) {
                 Ok(f) => arrivals.push((f, false, "paste text", at)),
                 Err(e) => warn!("paste text: {e}"),
             }

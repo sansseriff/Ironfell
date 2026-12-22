@@ -1,5 +1,5 @@
 //! Selection moves in iron_engine. Freeze page-space features at press.
-use crate::View;
+use crate::{View, boxes::Boxes};
 use iron_document::{
     Leaf, NodeId, ProducerId, Store, Value,
     contexts::{self, Field},
@@ -13,23 +13,6 @@ pub struct Snap {
     grid: Option<(f64, Point)>,
     targets: Targets,
     path: BezPath,
-}
-
-fn bounds(doc: &Store, id: NodeId) -> Option<Rect> {
-    if let Some(b) = doc.local_bounds(id) {
-        return Some(b.geometry);
-    }
-    let number = |path: &str| doc.resolved(id, path.parse().unwrap())?.as_f64();
-    if matches!(doc.tree().ty_of(id)?.name(), "group" | "use")
-        && let (Some(w), Some(h)) = (number("size.w"), number("size.h"))
-    {
-        return Some(Rect::new(0., 0., w, h));
-    }
-    doc.tree()
-        .children(id)
-        .iter()
-        .filter_map(|&child| Some(Affine::new(doc.local_affine(child).0).transform_rect_bbox(bounds(doc, child)?)))
-        .reduce(|a, b| a.union(b))
 }
 
 // A sibling driven by the mover or by a live producer won't stay at its
@@ -71,11 +54,11 @@ fn unstable(doc: &Store, node: NodeId, mover: NodeId) -> bool {
 }
 
 impl Snap {
-    pub fn begin(doc: &Store, v: &View, id: NodeId, at: Point) -> Option<Self> {
+    pub fn begin(doc: &Store, boxes: &Boxes, v: &View, id: NodeId, at: Point) -> Option<Self> {
         let tree = doc.tree();
         let parent = tree.parent_of(id)?;
         let world = Affine::new(doc.world_affine(id).0);
-        let start = world.transform_rect_bbox(bounds(doc, id)?);
+        let start = world.transform_rect_bbox(boxes.get(doc, id)?);
         let resolver = doc.resolver();
         let positive = |g: &f64| g.is_finite() && *g > 0.;
         let grid = v
@@ -106,7 +89,7 @@ impl Snap {
                 if n == id || !resolver.values(&chain, index).is(Field::SNAP_TARGET, "yes") {
                     return None;
                 }
-                let b = Affine::new(doc.world_affine(n).0).transform_rect_bbox(bounds(doc, n)?);
+                let b = Affine::new(doc.world_affine(n).0).transform_rect_bbox(boxes.get(doc, n)?);
                 (visible.overlaps(b) && !unstable(doc, n, id)).then_some(b)
             }));
         }

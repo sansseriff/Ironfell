@@ -255,7 +255,7 @@ export type EngineRequest =
   | { ty: 'paste'; text: string; x?: number | null; y?: number | null }
   | { ty: 'command'; id: string }
   | { ty: 'menu' }
-  | { ty: 'textInput'; text: string; anchor: number; focus: number }
+  | { ty: 'textInput'; text: string; anchor: number; focus: number; seq: number }
   | { ty: 'textMotion'; motion: string; extend: boolean }
   | { ty: 'textToggle'; what: string }
   | { ty: 'theme'; dark: boolean }
@@ -291,7 +291,7 @@ export type EngineEvent =
   | { ty: 'clipboard'; text: string }
   | { ty: 'fonts'; fonts: ({ family: string; file: string })[] }
   | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } })[]; reset: boolean }
-  | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number] }
+  | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number]; seq: number }
   | { ty: 'linkDrop'; spec: string; node: string; x: number; y: number }
   | { ty: 'focus'; panel: string; palette: string; keys: string; commands: string }
   | { ty: 'menu'; panel: string; items: ({ id: string; label: string; icon: string; chord: string; enabled: boolean; reason: string; clip: string; runs: string } | null)[] }

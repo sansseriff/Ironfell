@@ -1,6 +1,8 @@
 #[allow(dead_code)]
 #[path = "../../core/clock.rs"]
 mod clock;
+#[path = "../boxes.rs"]
+mod boxes;
 #[path = "../snap.rs"]
 mod snap;
 use iron_document::{Actor, NodeId, Store, TransactionInput};
@@ -55,7 +57,7 @@ fn scene(grid: &str) -> (Store, View, NodeId) {
 #[test]
 fn sibling_guides_in_panel_pixels() {
     let (doc, v, id) = scene("off");
-    let mut snap = snap::Snap::begin(&doc, &v, id, Point::new(15., 15.)).unwrap();
+    let mut snap = snap::Snap::begin(&doc, &Default::default(), &v, id, Point::new(15., 15.)).unwrap();
     let p = Point::new(64., 42.);
     assert_eq!(snap.update(&v, p, 0), Point::new(65., 42.));
     assert_eq!(
@@ -73,7 +75,7 @@ fn sibling_guides_in_panel_pixels() {
 #[test]
 fn grid_snaps_box_origin_and_suppresses_guides() {
     let (doc, v, id) = scene("lines");
-    let mut snap = snap::Snap::begin(&doc, &v, id, Point::new(15., 15.)).unwrap();
+    let mut snap = snap::Snap::begin(&doc, &Default::default(), &v, id, Point::new(15., 15.)).unwrap();
     let p = Point::new(64., 42.);
     assert_eq!(snap.update(&v, p, 0), Point::new(65., 45.));
     assert!(snap.guides().is_empty());

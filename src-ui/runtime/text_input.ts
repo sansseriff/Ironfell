@@ -15,12 +15,15 @@ import type { UiRequest } from './protocol';
 
 import { pixelRatio } from './settings.svelte';
 
-export type TextEditState = { active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number] };
+export type TextEditState = { active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number]; seq: number };
 
 export class TextInputMirror {
   private el: HTMLTextAreaElement;
   private composing = false;
   private active = false;
+  /** Counts the changes sent. The engine echoes the last one it applied. */
+  private seq = 0;
+  private node = '';
   private abort = new AbortController();
 
   constructor(
@@ -69,6 +72,11 @@ export class TextInputMirror {
       }
       return;
     }
+    if (!this.active || this.node !== s.node) {
+      this.composing = false;
+      this.seq = s.seq;
+      this.node = s.node;
+    }
     this.active = true;
     const rect = this.canvas.getBoundingClientRect();
     const dpr = pixelRatio();
@@ -79,7 +87,9 @@ export class TextInputMirror {
       fontSize: `${Math.max(8, s.caret[2] / dpr) * 0.8}px`,
     });
     // Mid-composition the textarea is the truth; the echo would cut it short.
-    if (!this.composing) {
+    // So is it while a later change is still on its way: an answer to an
+    // older one would take back what was just typed.
+    if (!this.composing && s.seq >= this.seq) {
       if (this.el.value !== s.text) this.el.value = s.text;
       const [start, end, dir] = s.anchor <= s.focus ? [s.anchor, s.focus, 'forward'] : [s.focus, s.anchor, 'backward'];
       if (this.el.selectionStart !== start || this.el.selectionEnd !== end) this.el.setSelectionRange(start, end, dir as 'forward' | 'backward');
@@ -93,7 +103,7 @@ export class TextInputMirror {
     const backward = el.selectionDirection === 'backward';
     const anchor = backward ? el.selectionEnd : el.selectionStart;
     const focus = backward ? el.selectionStart : el.selectionEnd;
-    this.post({ ty: 'textInput', text: el.value, anchor, focus });
+    this.post({ ty: 'textInput', text: el.value, anchor, focus, seq: ++this.seq });
   }
 
   private onKey(e: KeyboardEvent) {

@@ -682,7 +682,9 @@ impl Panels {
         let kept: std::collections::HashSet<_> = self.worlds.keys().copied().collect();
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut work = Work::default();
+        let boxes = &boxes::Boxes::default();
         let mut gpu = Painter {
+            boxes,
             photos,
             d: &self.d,
             q: &self.q,
@@ -746,6 +748,7 @@ impl Panels {
         lit: &[NodeId],
         guides: Option<(&str, kurbo::BezPath)>,
         delta: &iron_document::Changes,
+        boxes: &boxes::Boxes,
         refresh: bool,
         work: &mut Work,
         counts: &mut std::collections::BTreeMap<String, u64>,
@@ -818,6 +821,7 @@ impl Panels {
         let mut pages = std::mem::take(&mut self.pages);
         let mut changed = views.is_empty() || refresh || previous.len() != views.len() || resized;
         let mut gpu = Painter {
+            boxes,
             photos,
             d: &self.d,
             q: &self.q,
@@ -1221,6 +1225,7 @@ fn steady(r: Rect, size: [u32; 2]) -> Rect {
 }
 
 struct Painter<'a> {
+    boxes: &'a boxes::Boxes,
     photos: &'a mut photos::Bin,
     d: &'a Device,
     q: &'a Queue,
@@ -1364,7 +1369,7 @@ impl Painter<'_> {
             && let (Some(id), Some(r)) = (selected, highlight)
         {
             if !doc.writes_frozen() {
-                transform::overlay(doc, id, view, kurbo::Point::ORIGIN, &mut frame);
+                transform::overlay(doc, self.boxes, id, view, kurbo::Point::ORIGIN, &mut frame);
             }
             if frame.outline.elements().is_empty() && lighting(id, true) != "none" {
                 use kurbo::Shape;
@@ -1405,6 +1410,20 @@ impl Painter<'_> {
                     blue,
                     overlay.outline.clone(),
                 );
+            }
+            if !overlay.highlight.elements().is_empty() {
+                let tint = blue.with_alpha(0.25);
+                b.fill(Affine::IDENTITY, tint, overlay.highlight.clone());
+            }
+            if let Some(line) = overlay.caret {
+                // Readable on the page, whatever colour the text is.
+                let [r, g, bl, _] = background(doc, view.page);
+                let ink = if r + g + bl > 1.5 {
+                    peniko::Color::BLACK
+                } else {
+                    peniko::Color::WHITE
+                };
+                b.stroke(Affine::IDENTITY, thin.clone(), ink, line);
             }
             for &p in &overlay.radii {
                 let shape = kurbo::Circle::new(p, 5. * k).to_path(0.1);

@@ -14,6 +14,7 @@ pub enum Tool {
     Rect,
     Ellipse,
     Pen,
+    Text,
 }
 
 impl Tool {
@@ -23,6 +24,7 @@ impl Tool {
             Self::Rect => "rect",
             Self::Ellipse => "ellipse",
             Self::Pen => "pen",
+            Self::Text => "text",
         }
     }
 }
@@ -39,6 +41,9 @@ pub struct Overlay {
     pub outline: BezPath,
     pub anchors: Vec<Point>,
     pub radii: Vec<Point>,
+    /// Selected characters, tinted.
+    pub highlight: BezPath,
+    pub caret: Option<kurbo::Line>,
 }
 
 pub struct Press {
@@ -94,6 +99,9 @@ impl Drawing {
                 d.local * at - d.local * press.start
             };
             self.pen.click(doc, d.parent, pos, handle, press.radius, now)
+        } else if self.tool == Tool::Text {
+            let rect = (!clicked).then(|| d.rect(press.start, at, mods, false));
+            d.create_text(doc, d.snap(press.start, mods), rect, now)
         } else {
             d.create(doc, self.tool.name(), d.rect(press.start, at, mods, clicked), now)
         }
@@ -108,7 +116,7 @@ impl Drawing {
         let mut overlay = Overlay::default();
         if self.tool != Tool::Pen {
             let rect = d.rect(press?.start, at, mods, false);
-            overlay.outline = m * if self.tool == Tool::Rect {
+            overlay.outline = m * if self.tool != Tool::Ellipse {
                 rect.to_path(0.1)
             } else {
                 Ellipse::from_rect(rect).to_path(0.1)

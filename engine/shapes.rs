@@ -4,7 +4,7 @@ use iron_document::{
     composition::{self, Dims},
     contexts::{Field, Focus, Resolver},
     expand::main_definition,
-    facet::{Fill, Frame, Name, Radius, Size, Transform2d},
+    facet::{Fill, Font, Frame, Name, Radius, Size, Text, Transform2d},
 };
 use kurbo::{Affine, Point, Rect, Vec2};
 
@@ -184,9 +184,54 @@ impl Destination {
             color: Slot::Const(Value::Color([0.851, 0.851, 0.851, 1.])),
             ..Default::default()
         };
-        let name = Name {
-            text: Slot::Const(Value::Str(label.into())),
+        self.insert(doc, kind, label, format!("draw {label}"), vec![transform.wrap(), geometry, fill.wrap()], now)
+    }
+
+    /// An empty text at a click, or a fixed box from a drag.
+    pub fn create_text(&self, doc: &mut Store, at: Point, rect: Option<Rect>, now: u64) -> Result<NodeId, String> {
+        let n = |v| Slot::Const(Value::Number(v));
+        let origin = rect.map_or(at, |r| r.origin());
+        if !origin.is_finite() {
+            return Err("no place for text here".into());
+        }
+        let transform = Transform2d {
+            x: n(origin.x),
+            y: n(origin.y),
+            ..Default::default()
         };
+        let mut body = Text::default();
+        let mut size = Size::default();
+        if let Some(r) = rect {
+            body.sizing = Slot::Const(Value::Enum("fixed".into()));
+            size = Size {
+                w: n(r.width().max(8.)),
+                h: n(r.height().max(8.)),
+            };
+        }
+        let fill = Fill {
+            color: iron_document::text::ink(doc, composition::composition_of(doc.tree(), self.parent).unwrap_or(self.parent)),
+            ..Default::default()
+        };
+        let facets = vec![transform.wrap(), body.wrap(), Font::default().wrap(), size.wrap(), fill.wrap()];
+        self.insert(doc, "text", "Text", "add text".into(), facets, now)
+    }
+
+    /// Append a node in front of the destination's others.
+    fn insert(
+        &self,
+        doc: &mut Store,
+        kind: &str,
+        name: &str,
+        label: String,
+        mut facets: Vec<iron_document::Facet>,
+        now: u64,
+    ) -> Result<NodeId, String> {
+        facets.push(
+            Name {
+                text: Slot::Const(Value::Str(name.into())),
+            }
+            .wrap(),
+        );
         let tree = doc.tree();
         let id = tree.next_ids(1)[0];
         let selected = if main_definition(tree, self.parent).is_some() {
@@ -200,7 +245,7 @@ impl Destination {
             .and_then(|&s| tree.live(s))
             .map_or_else(OrderKey::first, |s| OrderKey::after(&s.order));
         doc.apply(TransactionInput {
-            label: format!("draw {label}"),
+            label,
             actor: Actor::Human,
             ts: now,
             exact: false,
@@ -210,7 +255,7 @@ impl Destination {
                 ty: TypeId::lookup(kind).unwrap(),
                 parent: Some(self.parent),
                 order,
-                facets: vec![transform.wrap(), geometry, fill.wrap(), name.wrap()],
+                facets,
             }],
         })
         .map_err(|e| format!("{e:?}"))?;

@@ -206,7 +206,7 @@ fn nothing_copyable_is_an_error() {
 #[test]
 fn plain_text_pastes_into_a_page() {
     let s = scene();
-    let frag = iron_document::text::fragment("hello", [0.0, 0.0]).expect("a text fragment");
+    let frag = iron_document::text::fragment("hello", [0.0, 0.0], iron_document::Slot::Const(iron_document::Value::Color([0.0, 0.0, 0.0, 1.0]))).expect("a text fragment");
     let pasted = copy::paste(&s.store, &frag, &Placement { parent: Some(s.comp), ..Default::default() }, "here").unwrap();
     let mut store = s.store;
     store.apply(tx("paste", pasted.ops)).unwrap();

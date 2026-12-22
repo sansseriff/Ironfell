@@ -123,10 +123,24 @@ pub fn cell_pad(store: &dyn crate::reads::Reads, id: NodeId) -> [f64; 2] {
     }
 }
 
+/// The colour new words on `page` start in. A page that follows the theme
+/// gives the theme's ink, which stays readable when the theme changes; one
+/// with its own background gives black or white, whichever shows.
+pub fn ink(store: &dyn crate::reads::Reads, page: NodeId) -> crate::Slot {
+    let get = |leaf: &str| store.resolved(page, leaf.parse().expect("declared leaf"));
+    if get("composition.background").is_some_and(|v| v.as_str() == Some("custom"))
+        && let Some([r, g, b, _]) = get("composition.background_color").and_then(|v| v.as_color())
+    {
+        let v = if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 { 0.0 } else { 1.0 };
+        return crate::Slot::Const(Value::Color([v, v, v, 1.0]));
+    }
+    crate::Slot::bound(crate::Expr::parse("@ink").expect("a colour token"))
+}
+
 /// Plain text pasted onto the canvas (plans/specs/text.md §7): a fragment of
 /// one `auto_width` text node in the default style and black, its box
 /// centred on `centre`, for the paste path to place like any other.
-pub fn fragment(text: &str, centre: [f64; 2]) -> Result<crate::copy::Fragment, String> {
+pub fn fragment(text: &str, centre: [f64; 2], color: crate::Slot) -> Result<crate::copy::Fragment, String> {
     use crate::facet::{Fill, Font, Name, Text, Transform2d};
     use crate::{Actor, Affine2, LeafStruct, Op, OrderKey, Slot, TransactionInput, TypeId};
     use std::collections::BTreeMap;
@@ -142,7 +156,7 @@ pub fn fragment(text: &str, centre: [f64; 2]) -> Result<crate::copy::Fragment, S
     let mut body = Text::default();
     body.content = Slot::Const(Value::Str(text.to_owned()));
     let mut fill = Fill::default();
-    fill.color = Slot::Const(Value::Color([0.0, 0.0, 0.0, 1.0]));
+    fill.color = color;
     let mut name = Name::default();
     let first_line: String = text.lines().next().unwrap_or("").chars().take(40).collect();
     name.text = Slot::Const(Value::Str(if first_line.is_empty() { "Text".into() } else { first_line }));

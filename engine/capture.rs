@@ -245,6 +245,7 @@ impl Editor {
                 orbit: 0.,
                 dpr: 1.,
                 policy: Values::default(),
+                rest: Default::default(),
             };
             let mut json = match next {
                 Some(f) => f.json(c.source),

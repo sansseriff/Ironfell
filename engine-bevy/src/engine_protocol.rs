@@ -75,8 +75,8 @@ pub fn dispatch(app: &mut crate::WorkerApp, request: Request) -> (Option<Value>,
             edge = true;
             None
         }
-        TextInput { text, anchor, focus } => {
-            api::text_input(app, text, anchor, focus);
+        TextInput { text, anchor, focus, seq } => {
+            api::text_input(app, text, anchor, focus, seq);
             edge = true;
             None
         }

@@ -20,6 +20,8 @@ mod projection;
 mod retained_buffer;
 mod shapes;
 mod snap;
+mod boxes;
+mod text;
 mod timeline;
 mod tools;
 mod transform;

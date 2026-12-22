@@ -1,0 +1,450 @@
+//! Queries (plans/specs/reactivity.md §8): a `query` node asks a Model,
+//! something slow or remote, for a value, and the picture binds to how the
+//! asking stands. Tier 1 of plans/specs/model-interop.md: a job from a
+//! snapshot of inputs to one result.
+//!
+//! The store never calls out. Each frame `Store::advance_queries` says
+//! which requests are due; the host carries them out however it can and
+//! answers with `Store::resolve_query`. A query:
+//!
+//! - asks only while something reads it (a binding on `value`, `status`,
+//!   `error` or `stale`);
+//! - waits until its input has been still for `debounce` seconds, so a
+//!   drag asks once it rests, not on every frame (the first request is
+//!   immediate);
+//! - keeps its last good value while a newer request is pending or has
+//!   failed, with `stale` true while the value answers older input;
+//! - drops an answer to anything but its newest request.
+//!
+//! Session state under `ProducerId::QUERIES`: never saved, never undone.
+//! `query.initial` (a constant or a formula) is what readers see before the
+//! first answer.
+
+use crate::Tree;
+use std::collections::BTreeMap;
+
+use crate::expr::Leaf;
+use crate::facet::{FacetKind, LeafPath};
+use crate::id::NodeId;
+use crate::value::Value;
+
+/// A request the host is to carry out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub node: NodeId,
+    /// Names this request among the node's: answer with it.
+    pub seq: u64,
+    pub model: String,
+    /// A code model's program (`code:js`): the host runs it on `input`.
+    /// Empty for a Model named by a URL.
+    pub source: String,
+    pub input: Value,
+    /// Input fields that are another code model's data (bitter-lesson
+    /// `BL-4`): when that model runs in the same batch, the host uses its
+    /// new answer for the field instead of the value sent, so a chain of
+    /// code models runs in one round trip.
+    pub links: Vec<Link>,
+    /// A call to one of the model's actions (bitter-lesson `BL-5`), run
+    /// before the model runs again on the same input.
+    pub action: Option<Action>,
+}
+
+/// A code model's action, called by a press or a stroke (`BL-5`): the host
+/// runs `actions[name](args, inputs, state)`, then the model, and answers
+/// with what it draws now and the inputs the action set (`writes`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub name: String,
+    pub args: serde_json::Value,
+    /// A stroke's move: what it sets is not written (its end is).
+    pub preview: bool,
+}
+
+/// `field` of a code model's input is `node`'s data, at `path` inside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub field: String,
+    pub node: NodeId,
+    pub path: Vec<String>,
+}
+
+/// The links in a code model's input formula, as the SDK writes it:
+/// `record(k: get(#a.query.value, 'data', …), j: get(get(#a.query.value, 'data', …), 'x', …))`.
+pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
+    use crate::expr::Expr;
+    let data_of = |e: &Expr| match e {
+        Expr::Call(f, args) if f == "get" && args.len() >= 2 => match (&args[0], &args[1]) {
+            (Expr::Ref(l), Expr::Lit(Value::Str(k))) if l.path.facet == FacetKind::Query && l.path.field == "value" && k == "data" => Some(l.node),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Expr::Call(f, args) = input else { return Vec::new() };
+    if f != "record" || args.len() % 2 != 0 {
+        return Vec::new();
+    }
+    args.chunks(2)
+        .filter_map(|p| {
+            let Expr::Lit(Value::Str(field)) = &p[0] else { return None };
+            if let Some(node) = data_of(&p[1]) {
+                return Some(Link { field: field.clone(), node, path: Vec::new() });
+            }
+            match &p[1] {
+                Expr::Call(g, a) if g == "get" && a.len() >= 2 => match (data_of(&a[0]), &a[1]) {
+                    (Some(node), Expr::Lit(Value::Str(k))) => Some(Link { field: field.clone(), node, path: vec![k.clone()] }),
+                    _ => None,
+                },
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// What a request asks: the model, its source, its input.
+type Ask = (String, String, Value);
+
+/// A code model (`code:…`) runs in the host's sandbox, cheaply and often:
+/// it is always wanted, since its scene is drawn whether or not a binding
+/// reads its value.
+pub fn is_code(model: &str) -> bool {
+    model.starts_with("code:")
+}
+
+#[derive(Clone, Default)]
+struct State {
+    /// The model and input last seen, and when they last changed.
+    seen: Option<Ask>,
+    changed_at: f64,
+    /// What the newest request asked.
+    asked: Option<Ask>,
+    pending: Option<u64>,
+    value: Option<Value>,
+    /// What `value` answers.
+    answers: Option<Ask>,
+    error: Option<String>,
+    /// A request is out, or one will go once the input rests.
+    waiting: bool,
+    /// The frame (`advance` call) the input last changed in, and whether its
+    /// answer is still to be published (bitter-lesson BL-11's latency count).
+    changed_frame: u64,
+    lag_open: bool,
+    /// Kernel-reported size (`BL-17`): epoch of the last external change and
+    /// how many layout-changing size updates landed in it (capped at 2).
+    size_epoch: u64,
+    size_passes: u8,
+    /// The request the newest answer replied to, and that answer once
+    /// published (the SDK's `settled`).
+    answered_seq: u64,
+    published_seq: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct Queries {
+    states: crate::work::Counted<BTreeMap<NodeId, State>, { crate::work::QUERIES }>,
+    seq: u64,
+    /// The queries to visit at the next advance: an input changed, an
+    /// answer arrived, or the document's structure changed (DS-2: a query
+    /// at rest is not visited each frame).
+    dirty: std::collections::BTreeSet<NodeId>,
+    /// The queries waiting: a request out, or one to go once the input
+    /// rests (visited each frame, for their debounce).
+    waiting: std::collections::BTreeSet<NodeId>,
+    /// What the queries last published, by leaf.
+    shown: BTreeMap<Leaf, Value>,
+    /// Frames so far: `advance` calls with a new `now` (the host may ask
+    /// more than once a frame, at one time).
+    frame: u64,
+    last_now: Option<f64>,
+    /// For each code model whose answer was published: frames from the one
+    /// its input changed in to the one its answer was published in (0: the
+    /// same frame). The newest 256, until taken.
+    lags: std::collections::VecDeque<(NodeId, u64)>,
+    /// Requests made by a second pass in a frame (`Store::ask_queries`),
+    /// until taken: evidence that a late input was asked in its own frame.
+    late: u64,
+    /// Bumped on every authored or gesture change, resetting per-query
+    /// size-change budgets (`BL-17`: at most 2 layout passes per change).
+    epoch: u64,
+}
+
+fn leaf(node: NodeId, field: &'static str) -> Leaf {
+    Leaf { node, path: LeafPath { facet: FacetKind::Query, field } }
+}
+
+/// The leaves a reader of a query binds to.
+pub const OUTPUTS: [&str; 4] = ["value", "status", "error", "stale"];
+
+impl Queries {
+    /// What changed to publish at `now` (seconds on the host's clock), and
+    /// the requests that became due, visiting the dirty and the waiting
+    /// queries only. `wanted` says whether anything reads a query.
+    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
+        if self.last_now != Some(now) {
+            self.last_now = Some(now);
+            self.frame += 1;
+        }
+        let visit: Vec<NodeId> = std::mem::take(&mut self.dirty).into_iter().chain(self.waiting.iter().copied()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let mut out = BTreeMap::new();
+        let mut due = Vec::new();
+        for n in visit {
+            if !doc.is_live(n) {
+                continue;
+            }
+            let st = self.states.entry(n).or_default();
+            let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            let wanted = |n: NodeId| wanted(n) || is_code(&model);
+            // A failed input asks nothing: the query keeps what it has.
+            if let Some(input) = read(leaf(n, "input")) {
+                let now_seen = Some((model.clone(), source, input));
+                if st.seen != now_seen {
+                    st.seen = now_seen;
+                    st.changed_at = now;
+                    st.changed_frame = self.frame;
+                    st.lag_open = is_code(&model);
+                }
+            }
+            let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
+            let rested = st.asked.is_none() || now - st.changed_at >= debounce;
+            if let Some((model, source, input)) = &st.seen
+                && !model.is_empty()
+                && st.asked != st.seen
+                && rested
+                && wanted(n)
+            {
+                self.seq += 1;
+                st.pending = Some(self.seq);
+                st.asked = st.seen.clone();
+                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
+            }
+            st.waiting = st.pending.is_some() || (st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted(n));
+            if st.waiting {
+                self.waiting.insert(n);
+            } else {
+                self.waiting.remove(&n);
+            }
+            let status = match (&st.pending, &st.error, &st.value) {
+                (Some(_), _, _) => "pending",
+                (None, Some(_), _) => "error",
+                (None, None, Some(_)) => "ready",
+                _ => "idle",
+            };
+            let mut put = |l: Leaf, v: Value| {
+                if self.shown.get(&l) != Some(&v) {
+                    self.shown.insert(l, v.clone());
+                    out.insert(l, v);
+                }
+            };
+            put(leaf(n, "status"), Value::Enum(status.into()));
+            put(leaf(n, "error"), Value::Str(st.error.clone().unwrap_or_default()));
+            put(leaf(n, "stale"), Value::Bool(st.value.is_some() && st.answers != st.seen));
+            // Before the first answer, the placeholder: readers always
+            // have a value of the answer's shape.
+            if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
+                put(leaf(n, "value"), v);
+            }
+            if st.published_seq != st.answered_seq && let Some(t) = trace.as_deref_mut() {
+                let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" };
+                t.model(doc, n, "answer", st.answered_seq, outcome);
+            }
+            st.published_seq = st.answered_seq;
+            if st.lag_open && st.pending.is_none() && st.value.is_some() && st.answers == st.seen {
+                st.lag_open = false;
+                if self.lags.len() == 256 {
+                    self.lags.pop_front();
+                }
+                self.lags.push_back((n, self.frame - st.changed_frame));
+            }
+        }
+        (out, due)
+    }
+
+    /// Ask code model `n` again with the input it has now, as part of a
+    /// batch an upstream model's run makes stale (`BL-4`): its answer is
+    /// published with the upstream's, in the same round trip. `None` when it
+    /// has asked nothing yet.
+    pub fn ask_again(&mut self, n: NodeId) -> Option<Request> {
+        let st = self.states.get_mut(&n)?;
+        let (model, source, input) = st.seen.clone()?;
+        if !is_code(&model) {
+            return None;
+        }
+        self.seq += 1;
+        st.pending = Some(self.seq);
+        st.asked = st.seen.clone();
+        st.waiting = true;
+        self.waiting.insert(n);
+        Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new(), action: None })
+    }
+
+    /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
+    /// `None` when it has asked nothing yet.
+    pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
+        let mut r = self.ask_again(n)?;
+        r.action = Some(action);
+        Some(r)
+    }
+
+    /// The queries the next advance visits.
+    pub fn to_visit(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.dirty.iter().chain(&self.waiting).copied()
+    }
+
+    /// Visit `nodes` at the next advance.
+    pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        self.dirty.extend(nodes);
+    }
+
+    /// The leaves a query is visited again when they change.
+    pub fn input_leaves(n: NodeId) -> [Leaf; 5] {
+        ["model", "source", "input", "debounce", "initial"].map(|f| leaf(n, f))
+    }
+
+    /// Forget one deleted query node in O(1), returning any leaves it
+    /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
+    pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
+        self.states.remove(&n);
+        self.waiting.remove(&n);
+        self.dirty.remove(&n);
+        OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
+    }
+
+    /// Note an authored or gesture change so kernel-driven layout sizing may
+    /// take up to two passes again (`BL-17`).
+    pub fn bump_epoch(&mut self) {
+        self.epoch += 1;
+    }
+
+    /// The host's answer to request `seq` of `node`. False when it was not
+    /// the node's newest request, and so is dropped.
+    pub fn resolve(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
+        let Some(st) = self.states.get_mut(&node).filter(|s| s.pending == Some(seq)) else { return false };
+        st.pending = None;
+        st.answered_seq = seq;
+        self.dirty.insert(node);
+        match result {
+            Ok(mut v) => {
+                if st.size_epoch != self.epoch {
+                    st.size_epoch = self.epoch;
+                    st.size_passes = 0;
+                }
+                if let Some(next) = size_of(&v) {
+                    match st.value.as_ref().and_then(size_of) {
+                        Some(prev) if ((next[0] - prev[0]).abs() <= 2.0 && (next[1] - prev[1]).abs() <= 2.0) || st.size_passes >= 2 => {
+                            v = with_size(v, prev);
+                        }
+                        _ => st.size_passes += 1,
+                    }
+                }
+                st.value = Some(v);
+                st.answers = st.asked.clone();
+                st.error = None;
+            }
+            Err(e) => st.error = Some(e),
+        }
+        true
+    }
+
+    /// Show `why` as the query's error (an action's write was refused), its
+    /// value kept.
+    pub fn fail(&mut self, node: NodeId, why: String) {
+        if let Some(st) = self.states.get_mut(&node) {
+            st.error = Some(why);
+            self.dirty.insert(node);
+        }
+    }
+
+    /// The latencies recorded since the last take (see `lags`), and how many
+    /// requests a second pass in a frame made.
+    pub fn take_lags(&mut self) -> (Vec<(NodeId, u64)>, u64) {
+        (self.lags.drain(..).collect(), std::mem::take(&mut self.late))
+    }
+
+    /// Count requests made by a second pass in a frame.
+    pub fn note_late(&mut self, n: usize) {
+        self.late += n as u64;
+    }
+
+    /// The newest request made, and the newest request query `n` has
+    /// published an answer to (`None` before it was ever visited). A code
+    /// model fed by a clock is never at rest, but has caught up with a commit
+    /// once it publishes an answer to a request made after it.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+    /// Number requests after `floor`: a store replacing another continues
+    /// its sequence, so an answer to the old store's request never matches one
+    /// of this store's.
+    pub fn continue_after(&mut self, floor: u64) {
+        self.seq = self.seq.max(floor);
+    }
+    pub fn published(&self, n: NodeId) -> Option<u64> {
+        self.states.get(&n).map(|s| s.published_seq)
+    }
+
+    /// Debounced or unsent work still needs time, an in-flight request can wake the host on completion.
+    pub(crate) fn tick_due(&self) -> bool {
+        !self.dirty.is_empty() || self.waiting.iter().any(|n| self.states.get(n).is_some_and(|s| s.pending.is_none() || s.asked != s.seen))
+    }
+
+    /// Whether any request is unanswered: the host keeps frames coming.
+    pub fn pending(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.waiting.iter().copied()
+    }
+}
+
+/// Size reported by a kernel (`{ size: { w, h } }`, bitter-lesson `BL-17`).
+pub fn size_of(v: &Value) -> Option<[f64; 2]> {
+    let s = v.field("size")?;
+    let w = s.field("w")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
+    let h = s.field("h")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
+    Some([w, h])
+}
+
+/// Replace `v`'s `size` field with `keep` (hysteresis / 2-pass cap).
+fn with_size(v: Value, [w, h]: [f64; 2]) -> Value {
+    let Value::Record { shape, vals } = v else { return v };
+    let size = Value::record("record", [("w", Value::Number(w)), ("h", Value::Number(h))]);
+    Value::record(shape.kind(), shape.keys().iter().zip(vals.iter()).map(|(&k, x)| (k, if k == "size" { size.clone() } else { x.clone() })))
+}
+
+/// A value as plain JSON, for a Model that knows nothing of Iron: a
+/// number (a quantity in SI units), text, a bool, an array (a series or a
+/// list), an object (a record). Anything else is null.
+pub fn to_plain(v: &Value) -> serde_json::Value {
+    use serde_json::Value as J;
+    let num = |x: f64| serde_json::Number::from_f64(x).map_or(J::Null, J::Number);
+    match v {
+        Value::Number(x) => num(*x),
+        Value::Quantity { si, .. } => num(*si),
+        Value::Bool(b) => J::Bool(*b),
+        Value::Str(s) | Value::Enum(s) => J::String(s.clone()),
+        Value::Ref(id) => J::String(id.to_string()),
+        Value::Asset(a) => a.hash().map_or(J::Null, |h| J::String(h.to_owned())),
+        Value::Color(c) => J::Array(c.iter().map(|x| num(*x as f64)).collect()),
+        Value::Vec2(a) => J::Array(a.iter().map(|x| num(*x)).collect()),
+        Value::Vec3(a) => J::Array(a.iter().map(|x| num(*x)).collect()),
+        Value::Series { data, .. } => J::Array(data.iter().map(|x| num(*x)).collect()),
+        Value::List(items) => J::Array(items.iter().map(to_plain).collect()),
+        Value::Record { shape, vals } => J::Object(shape.keys().iter().zip(vals.iter()).map(|(k, v)| ((*k).to_owned(), to_plain(v))).collect()),
+        Value::Geometry(_) | Value::Fn(_) => J::Null,
+    }
+}
+
+/// A Model's plain JSON as a value: an array of numbers is a series, any
+/// other array a list, an object a record, null not a number.
+pub fn from_plain(j: &serde_json::Value) -> Value {
+    use serde_json::Value as J;
+    match j {
+        J::Null => Value::Number(f64::NAN),
+        J::Bool(b) => Value::Bool(*b),
+        J::Number(n) => Value::Number(n.as_f64().unwrap_or(f64::NAN)),
+        J::String(s) => Value::Str(s.clone()),
+        // JSON has no NaN: a null among numbers is one (a gap in a path's points).
+        J::Array(items) if items.iter().any(|i| i.is_number()) && items.iter().all(|i| i.is_number() || i.is_null()) => {
+            Value::series(items.iter().map(|i| i.as_f64().unwrap_or(f64::NAN)).collect::<Vec<f64>>(), crate::units::Dim::NONE)
+        }
+        J::Array(items) => Value::list(items.iter().map(from_plain).collect::<Vec<_>>()),
+        J::Object(fields) => Value::record("record", fields.iter().map(|(k, v)| (k.as_str(), from_plain(v)))),
+    }
+}

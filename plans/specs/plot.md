@@ -1,7 +1,72 @@
 # Plot: series values, bound paths, sized instances and `std:plot`
 
+## Reactive plot components
+
+21 December 2026 · Phase 3 · iron_engine and shared iron_document
+
+[plot.component.js](../../core/iron_document/src/std/plot.component.js) assembles
+the document graph once at build time. Its functions group declarations for
+authors. The runtime boundary is a binding or a kernel input. A JavaScript
+function that constructs several declarations adds no sandbox call per tick.
+The public ports, frame and layer slot stay the same.
+
+| Part | Reads | Work |
+| --- | --- | --- |
+| Measured layout | Effective ranges, scale, displayed units, title space, box and categories | One axes job measures ticks and returns margins, grid, labels and projection. Grid visibility changes the bound path locally. |
+| Coordinate frame | Measured area and scale endpoints, current view | Carries previous axes and series answers through a pan using their own echoed views. Overlays use the live transform. |
+| Series geometry | Measured projection, samples, styles and labels | One batch projects and thins built-in series and suggests a legend corner. Only labelled batches gather coverage points. |
+| Paint and legend | Palette, part keys, corner suggestion and overrides | Swatches and paths share paint. A user position overrides the suggestion. Dragging, recolouring and changing width leave geometry jobs asleep. |
+| Marks, reference lines, cursor | Live projection, data coordinates, offsets and cursor value | Graph bindings place and clip overlays. Original indices survive mark filtering. Changes to automatic bounds may legitimately trigger layout. |
+
+For independent curves use the open line and area components. The
+[frame selector](../../core/iron_document/src/std/plot-frame.ts) selects a
+six-field view before dispatch. A smooth line receives its x and y samples.
+A band receives x, high and optionally low. Grid and axis receive no samples.
+The open legend reads entries, position and dimensions. A plain linear line
+retains its direct series representation. A changed public frame can still
+evaluate selectors even if no sandbox request follows.
+
+A repeat row can declare a drag with `target: $ov.node` in its drag record
+when the same repeat expression also reads `$ov`. A dynamically supplied
+reference alone is rejected. Normal handle resolution, preview, transaction
+and undo still apply. A code model can continue to expose its named input.
+See [repeat tests](../../core/iron_document/tests/repeat.rs) and
+[plot tests](../../core/iron_document/tests/plot.rs).
+
+### Evidence and remaining work
+
+With fixed limits, an unused column sent no jobs. Editing the low column
+ran only the band. Editing the shared high column ran the band and smooth
+line. Moving a reference and changing both curve colours updated the paths
+and legend without requests. Both label drags and the width edit also sent
+zero jobs. These tests inspect pending requests before settling the sandbox.
+
+In Chrome with iron_engine, all 27 gallery tabs loaded without errors.
+25 captures including Fourier and Refraction matched Phase 2 exactly.
+Lorenz, Pulses and a later Wavepacket capture differed at unsynchronized
+animation times, as did the contact sheet. All four 5K Fourier drag
+endpoints matched exactly. The time drags at 9 and 24 harmonics measured
+1.39 and 1.76 ms median worker tick with no requests or full projections.
+The harmonics drag measured 6.52 ms median and 8.94 ms p95, 118 requests,
+no full projections and 49 gaps over 33 ms between traced redraws.
+These gaps include input cadence. They do not measure display presentation.
+All ten playback windows had zero model requests and zero full projections.
+The Refraction inspector passed in five configurations, including an injected
+slow worker. The 1× and 2× editor checks and six smoke assertions passed.
+The native iron_document suite passed 854 tests with 12 ignored.
+
+**Next check.** Built-in additional series still share geometry work and
+automatic legend placement. Changing a label or one sample may revisit
+other curves. Measure a single changing curve among many against the open
+layers, including transfer of the shared x column, before splitting the
+batch further. Check automatic corner choice and in-flight pan alignment
+against a cold render. Separately correlate the Fourier gaps with input
+timestamps and presentation.
+
+## Original proposal
+
 **Proposed 2026-11-08.** **Superseded in part 2026-12-08** by bitter-lesson `BL-3`
-([`../bitter-lesson/plan-1.md`](../bitter-lesson/plan-1.md)): the plot is now a shell
+([`../bitter-lesson/plan-1.md`](../bitter-lesson/plan-1.md)): the plot then became a shell
 (ports, ranges, view, pan and zoom, frame, titles, animation; `std/plot.xml`) and a JS
 kernel (ticks, grid, series, marks, lines, cursor, legend; `std/plot.js`). `ticks`,
 `nice_lo`, `nice_hi`, `smooth`, `circles`, `segments`, `line`, `arc`, `bars` and `area`

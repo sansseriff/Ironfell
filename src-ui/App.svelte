@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import Workspace from "./views/Workspace.svelte";
-  import WebGL2Warning from "./lib/WebGL2Warning.svelte";
+  import BackendWarning from "./lib/BackendWarning.svelte";
   import ConvertDialog from "./lib/ConvertDialog.svelte";
   import LinkPopover from "./lib/LinkPopover.svelte";
   import { controllerManager } from "./controller-manager.svelte";
@@ -59,8 +59,8 @@
   <CanvasMenu />
   <WelcomeOverlay />
 
-  <WebGL2Warning
-    show={controllerManager.showBackendWarning}
+  <BackendWarning
+    backend={controllerManager.showBackendWarning}
     onDismiss={() => controllerManager.dismissBackendWarning()}
   />
 

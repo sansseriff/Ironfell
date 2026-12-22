@@ -1,0 +1,957 @@
+{
+  "counts": {
+    "FSharp.Data.Adaptive": {
+      "deep": 4,
+      "excluded": 46,
+      "unreviewed": 109
+    },
+    "aardvark.rendering": {
+      "deep": 13,
+      "excluded": 375,
+      "reviewed": 6,
+      "unreviewed": 636
+    },
+    "filament": {
+      "deep": 5,
+      "excluded": 22315,
+      "reviewed": 4,
+      "unreviewed": 31509
+    },
+    "iron": {
+      "deep": 26,
+      "reviewed": 28
+    },
+    "rive-runtime": {
+      "deep": 13,
+      "excluded": 1601,
+      "reviewed": 7,
+      "unreviewed": 3246
+    },
+    "skia": {
+      "deep": 2,
+      "excluded": 3698,
+      "reviewed": 3,
+      "unreviewed": 8864
+    },
+    "thorvg": {
+      "deep": 10,
+      "excluded": 133,
+      "reviewed": 8,
+      "unreviewed": 683
+    },
+    "vello": {
+      "deep": 1,
+      "excluded": 968,
+      "reviewed": 3,
+      "unreviewed": 415
+    }
+  },
+  "files": {
+    "FSharp.Data.Adaptive/src/FSharp.Data.Adaptive/AdaptiveValue/AdaptiveValue.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "FSharp.Data.Adaptive/src/FSharp.Data.Adaptive/Core/AdaptiveObject.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "FSharp.Data.Adaptive/src/FSharp.Data.Adaptive/Core/Transaction.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "FSharp.Data.Adaptive/src/FSharp.Data.Adaptive/Traceable/History.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.GL/Management/PreparedRenderObject.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.GL/Management/ResourceCache.fs": {
+      "notes": [
+        "reactive-execution.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.GL/Management/ResourceInputSet.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.GL/Management/ResourceManager.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.GL/Runtime/RenderTasks.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.Vulkan/Core/Commands/CommandBuffer.fs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.Vulkan/Core/Queues/DeviceTask.fs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.Vulkan/Core/Queues/DeviceToken.fs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.Vulkan/Management/ResourceManager.fs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.Vulkan/Resources/Buffers/Buffer.fs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering.Vulkan/Resources/Resource.fs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering/Effects/Default/Impl/Lighting.fs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering/Pipeline/RenderObject.fs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering/RenderTasks/AbstractRenderTask.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering/RenderTasks/AdaptiveRenderTask.fs": {
+      "notes": [
+        "reactive-execution.md",
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering/Resources/Adaptive/AdaptiveResource.fs": {
+      "notes": [
+        "reactive-execution.md",
+        "rendering-3d.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.Rendering/Resources/ResourceManagement.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "aardvark.rendering/src/Aardvark.SceneGraph/HighLevelSceneGraph/Instancing.fs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "aardvark.rendering/src/Aardvark.SceneGraph/Semantics/RenderObject.fs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "cargo/bevy_ecs-0.20.0/src/storage/table/mod.rs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "cargo/bevy_light-0.20.0/src/cluster/assign.rs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "cargo/bevy_light-0.20.0/src/cluster/mod.rs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "cargo/bevy_pbr-0.20.0/src/extended_material.rs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "cargo/bevy_pbr-0.20.0/src/material.rs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "cargo/bevy_pbr-0.20.0/src/render/mesh.rs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "cargo/wgpu-types-30.0.2/src/limits.rs": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "deep"
+    },
+    "filament/filament/src/Culler.cpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "filament/filament/src/RenderPass.cpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "filament/filament/src/details/Material.cpp": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "filament/filament/src/details/MaterialInstance.cpp": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "filament/filament/src/details/Scene.cpp": {
+      "notes": [
+        "rendering-3d.md",
+        "simulation.md"
+      ],
+      "status": "deep"
+    },
+    "filament/filament/src/details/Scene.h": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "filament/filament/src/details/View.cpp": {
+      "notes": [
+        "batching-and-visibility.md",
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "filament/libs/filamat/src/MaterialBuilder.cpp": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "filament/libs/utils/include/utils/SingleInstanceComponentManager.h": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/Cargo.toml": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/coax3d/forward.rs": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/coax3d/forward.wgsl": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/coax3d/lifecycle.md": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/coax3d/retained.md": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/coax3d/standalone/Cargo.toml": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/coax3d/standalone/README.md": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/coax3d/standalone/live.rs": {
+      "notes": [
+        "batching-and-visibility.md",
+        "compositing.md"
+      ],
+      "status": "deep"
+    },
+    "iron/benchmarks/render/coax3d/standalone/projection.rs": {
+      "notes": [
+        "batching-and-visibility.md",
+        "compositing.md"
+      ],
+      "status": "deep"
+    },
+    "iron/benchmarks/render/coax3d/standalone/viewer.rs": {
+      "notes": [
+        "backend-architecture.md",
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "iron/benchmarks/render/coax3d/standalone/worker.js": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/benchmarks/render/src/qualify.rs": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/plans/README.md": {
+      "notes": [
+        "reactive-execution.md",
+        "rendering-3d.md",
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/plans/bitter-lesson/mission.md": {
+      "notes": [
+        "reactive-execution.md",
+        "rendering-3d.md",
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/plans/rendering/retained-mesh.md": {
+      "notes": [
+        "antialiasing.md",
+        "batching-and-visibility.md",
+        "geometry.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/plans/rendering/retained-series.md": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/plans/roadmap.md": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src-ui/runtime/adapter_bridge.ts": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src-ui/runtime/answer_buffer.ts": {
+      "notes": [
+        "simulation.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src-ui/runtime/code_model_worker.ts": {
+      "notes": [
+        "simulation.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src-ui/runtime/model_loader.ts": {
+      "notes": [
+        "simulation.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/bevy_app/scene3d.rs": {
+      "notes": [
+        "antialiasing.md",
+        "reactive-execution.md",
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/document_bridge/chunks.rs": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/document_bridge/gas.rs": {
+      "notes": [
+        "simulation.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/document_bridge/liveness.rs": {
+      "notes": [
+        "rendering-3d.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/document_bridge/materialize.rs": {
+      "notes": [
+        "reactive-execution.md",
+        "rendering-3d.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/document_bridge/mod.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/document_bridge/motion.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/document_bridge/nest.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/document_bridge/render.rs": {
+      "notes": [
+        "batching-and-visibility.md",
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/iron_document/src/changes.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/iron_document/src/differential/mod.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/iron_document/src/engine/owners.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/iron_document/src/graph.rs": {
+      "notes": [
+        "reactive-execution.md",
+        "simulation.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/iron_document/src/lib.rs": {
+      "notes": [
+        "reactive-execution.md",
+        "simulation.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/iron_document/src/structure.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/iron_document/src/tree.rs": {
+      "notes": [
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/iron_renderer_probe/src/lib.rs": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/iron_spatial/src/lib.rs": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/iron_spatial/src/scene.rs": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/render_loss.rs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/retained_buffer.rs": {
+      "notes": [
+        "batching-and-visibility.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/backend.rs": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/convert.wgsl": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/display_list.rs": {
+      "notes": [
+        "compositing.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/vector/mesh.rs": {
+      "notes": [
+        "antialiasing.md",
+        "backend-architecture.md",
+        "batching-and-visibility.md",
+        "compositing.md",
+        "geometry.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/mesh.wgsl": {
+      "notes": [
+        "antialiasing.md",
+        "backend-architecture.md",
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/mod.rs": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/vector/qualification.rs": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "iron/src/vector/raster.rs": {
+      "notes": [
+        "backend-architecture.md",
+        "batching-and-visibility.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/recording.rs": {
+      "notes": [
+        "batching-and-visibility.md",
+        "compositing.md",
+        "reactive-execution.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/retained.rs": {
+      "notes": [
+        "backend-architecture.md",
+        "batching-and-visibility.md",
+        "compositing.md",
+        "geometry.md",
+        "reactive-execution.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/series.rs": {
+      "notes": [
+        "antialiasing.md",
+        "backend-architecture.md",
+        "reactive-execution.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "iron/src/vector/series.wgsl": {
+      "notes": [
+        "antialiasing.md",
+        "backend-architecture.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/include/rive/renderer/buffer_ring.hpp": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/include/rive/renderer/gpu.hpp": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/include/rive/renderer/render_context.hpp": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "rive-runtime/renderer/src/draw.cpp": {
+      "notes": [
+        "antialiasing.md",
+        "geometry.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/gl/pls_impl_webgl.cpp": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "reviewed"
+    },
+    "rive-runtime/renderer/src/gl/render_context_gl_impl.cpp": {
+      "notes": [
+        "backend-architecture.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/gpu_resource.cpp": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/intersection_board.cpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/intersection_board.hpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/metal/render_context_metal_impl.mm": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "rive-runtime/renderer/src/render_context.cpp": {
+      "notes": [
+        "batching-and-visibility.md",
+        "compositing.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/rive_render_path.cpp": {
+      "notes": [
+        "geometry.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/rive_renderer.cpp": {
+      "notes": [
+        "batching-and-visibility.md",
+        "compositing.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/shaders/common.glsl": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "rive-runtime/renderer/src/shaders/constants.glsl": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "rive-runtime/renderer/src/shaders/draw_path.vert": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "rive-runtime/renderer/src/shaders/draw_path_common.glsl": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/triangulation_controller.cpp": {
+      "notes": [
+        "geometry.md"
+      ],
+      "status": "deep"
+    },
+    "rive-runtime/renderer/src/vulkan/render_context_vulkan_impl.cpp": {
+      "notes": [
+        "resource-management.md"
+      ],
+      "status": "reviewed"
+    },
+    "rive-runtime/renderer/src/webgpu/render_context_webgpu_impl.cpp": {
+      "notes": [
+        "backend-architecture.md",
+        "resource-management.md"
+      ],
+      "status": "deep"
+    },
+    "skia/src/core/SkRecordOpts.cpp": {
+      "notes": [
+        "compositing.md"
+      ],
+      "status": "reviewed"
+    },
+    "skia/src/gpu/graphite/ClipStack.cpp": {
+      "notes": [
+        "compositing.md"
+      ],
+      "status": "deep"
+    },
+    "skia/src/gpu/graphite/Device.cpp": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "deep"
+    },
+    "skia/src/gpu/graphite/render/AnalyticRRectRenderStep.cpp": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "skia/src/gpu/graphite/render/PerEdgeAAQuadRenderStep.cpp": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/gpu_engine/gl/tvgGlRenderTarget.cpp": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/gpu_engine/gl/tvgGlStencilCoverBatch.cpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/gpu_engine/tvgGpuCommon.cpp": {
+      "notes": [
+        "geometry.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/gpu_engine/tvgGpuTessellator.cpp": {
+      "notes": [
+        "geometry.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgCompositor.cpp": {
+      "notes": [
+        "antialiasing.md",
+        "batching-and-visibility.md",
+        "compositing.md",
+        "geometry.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgPipelines.cpp": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgRenderData.cpp": {
+      "notes": [
+        "batching-and-visibility.md",
+        "geometry.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgRenderTarget.cpp": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgRenderTask.cpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgRenderer.cpp": {
+      "notes": [
+        "backend-architecture.md",
+        "batching-and-visibility.md",
+        "compositing.md",
+        "geometry.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgShaderSrc.cpp": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgSolidBatch.cpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgStencilBatch.cpp": {
+      "notes": [
+        "batching-and-visibility.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/gpu_engine/wg/tvgWgTessellator.cpp": {
+      "notes": [
+        "antialiasing.md",
+        "geometry.md"
+      ],
+      "status": "reviewed"
+    },
+    "thorvg/src/renderer/tvgPaint.cpp": {
+      "notes": [
+        "compositing.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/tvgRender.h": {
+      "notes": [
+        "backend-architecture.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/tvgScene.h": {
+      "notes": [
+        "compositing.md"
+      ],
+      "status": "deep"
+    },
+    "thorvg/src/renderer/tvgText.h": {
+      "notes": [
+        "geometry.md"
+      ],
+      "status": "reviewed"
+    },
+    "vello/research/vello_shaders/shader/fine.wgsl": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "deep"
+    },
+    "vello/vello_common/src/flatten.rs": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "vello/vello_common/src/strip.rs": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    },
+    "vello/vello_common/src/strip_generator.rs": {
+      "notes": [
+        "antialiasing.md"
+      ],
+      "status": "reviewed"
+    }
+  },
+  "revisions": {
+    "FSharp.Data.Adaptive": "27f195ef03db4d4aa88ac39088bbe2b79e9b9d00",
+    "aardvark.rendering": "6b3a2eba8a8bc01d7c8599acdbee810a0cd5c776",
+    "filament": "3cd45c525741b83078ae0559b2ec213b70f60462",
+    "iron": "d1cf6b9ab064e271dda28315a51145eb8aac2778",
+    "rive-runtime": "b89051d848f19ccc68c3b832fdae9d78c4444b60",
+    "skia": "05a94affd5b1e002803236ed45fc4a9803292266",
+    "thorvg": "af2a9519a3c366e5b9eb5b3f6a66cf1ddc4c6eef",
+    "vello": "237b71a3e096c648a704bae0c2608747e66e6f30"
+  }
+}

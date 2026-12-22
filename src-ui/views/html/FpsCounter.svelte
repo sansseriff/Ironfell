@@ -11,6 +11,10 @@
   import ChartColumn from "@lucide/svelte/icons/chart-column";
   import FrameModeGraph from "./FrameModeGraph.svelte";
 
+  import FrameInspector from "./FrameInspector.svelte";
+  import { isNativeHost } from "../../runtime/native_host";
+  const recorder = __IRON_ENGINE__ === "retained" && !isNativeHost();
+
   let { panel }: { panel: string } = $props();
 
   const stop = frameStats.use();
@@ -31,9 +35,9 @@
   const modeDetail = $derived.by(() => {
     const m = frameMode.mode;
     const what = m === "off" ? "Frame mode: off (frame modes are not running)"
-      : m === "early" ? "Frame mode: early (Vello in the same frame as the page)"
-      : m === "late" ? "Frame mode: late (Vello one frame behind the page, steady)"
-      : m === "half" ? "Frame mode: half rate (Vello every second frame, steady)"
+      : m === "early" ? "Frame mode: early (targets the same frame as the page)"
+      : m === "late" ? "Frame mode: late (targets one frame behind the page)"
+      : m === "half" ? "Frame mode: half rate (canvas every second frame, steady)"
       : "Frame mode: ahead (between interactions: frames drawn for the frame they are shown at)";
     const n = frameMode.numbers;
     const last = frameMode.lastLate;
@@ -50,9 +54,10 @@
   const detail = $derived.by(() => {
     const b = frameStats.build;
     const lines = [
+      `Engine ${__IRON_ENGINE__}`,
       modeDetail,
       "Frames this view rendered per second. A view renders only when what it shows changes.",
-      frameStats.tick != null ? `App frame rate ${frameStats.tick.toFixed(1)}` : "",
+      frameStats.tick != null ? `Engine ticks/s ${frameStats.tick.toFixed(1)}` : "",
       b ? `Engine build ${b.profile} (opt ${b.opt}, ${b.simd ? "SIMD" : "no SIMD"})${b.fast ? "" : " - slow build"} · ${b.gfx}` : "",
       `Frontend ${__IRON_FRONTEND_VERSION__}`,
       frameStats.canvas ? `Canvas ${frameStats.canvas[0]}×${frameStats.canvas[1]} px` : "",
@@ -71,8 +76,9 @@
         <div {...props} class="fps canvas-ui" class:idle data-fps={panel}>
           <span class="value">{fps === undefined ? "–" : fps.toFixed(0)}</span>
           <span class="unit">fps</span>
+          {#if settings.developer}<span class="mode" data-engine={__IRON_ENGINE__}>{__IRON_ENGINE__}</span>{/if}
           {#if modeLabel}<span class="mode" class:warn={modeLabel === "late" || modeLabel === "half"} class:off={modeLabel === "off"} data-frame-mode={modeLabel}>{modeLabel}</span>{/if}
-          {#if settings.developer && frameMode.mode !== "off"}
+          {#if settings.developer && (recorder || frameMode.mode !== "off")}
             <button type="button" class="graph-toggle" class:on={graphOpen} aria-label={graphOpen ? "Hide the frame timeline" : "Show the frame timeline"} aria-pressed={graphOpen} data-frame-graph-toggle onclick={toggleGraph}>
               <ChartColumn size={13} strokeWidth={2} />
             </button>
@@ -85,7 +91,9 @@
     </Tooltip.Portal>
   </Tooltip.Root>
 </Tooltip.Provider>
-{#if graphOpen}<FrameModeGraph />{/if}
+{#if graphOpen}
+  {#if recorder}<FrameInspector />{:else}<FrameModeGraph />{/if}
+{/if}
 
 <style>
   .fps {

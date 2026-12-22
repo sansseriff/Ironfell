@@ -1,4 +1,4 @@
-// Runs code models for the Rust tests (src/iron_document/tests/plot.rs):
+// Runs code models for the Rust tests (core/iron_document/tests/plot.rs):
 // stdin is a JSON array of { source, input }, stdout the answers, in order,
 // as the web host's worker gives them ({ ok, payload: { data, scene, size? } }).
 // Kernels draw data, not scene items, so the scene is passed through as is.

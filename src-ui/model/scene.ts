@@ -87,6 +87,7 @@ export type SceneItem =
   | ({ kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number } & Paint & Interactive)
   | ({ kind: 'line'; x1: number; y1: number; x2: number; y2: number } & Paint & Interactive)
   | ({ kind: 'polyline'; points: [number, number][]; closed?: boolean } & Paint & Interactive)
+  | ({ kind: 'points'; xy: Float32Array; x?: number; y?: number; diameter?: number; color?: string; opacity?: number } & Interactive)
   | ({ kind: 'path'; d?: string; xy?: ArrayLike<number>; x?: number; y?: number } & Paint & Interactive)
   | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
   | ({ kind: 'raster'; x: number; y: number; width?: number; height?: number; cols: number; rows: number; values: ArrayLike<number>;
@@ -101,7 +102,7 @@ export interface SceneRecord {
   kind: string;
   x: number; y: number;
   /** SVG path data, or points as x, y interleaved (a path's `xy`, BL-6). */
-  d: string | number[];
+  d: string | number[] | Float32Array;
   fill: string; stroke: string; sw: number; dash: string; op: number;
   text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
   /** 3D: position, rotation (radians), scale, colour, primitive; null geometry means no custom buffers. */
@@ -121,7 +122,7 @@ const make = <K extends SceneItem['kind']>(kind: K): Make<K> => (p) => ({ kind, 
 /** The helpers a program gets as its second argument. */
 export const ui = {
   group: make('group'), rect: make('rect'), circle: make('circle'), ellipse: make('ellipse'), line: make('line'),
-  polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'), raster: make('raster'), polyline3: make('polyline3'),
+  points: make('points'), polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'), raster: make('raster'), polyline3: make('polyline3'),
   /** A drag target: entry `key`'s `field` in the overrides input named `input`. */
   override: (input: string, key: string, field: string): DragTarget => ({ input, key, field }),
   /** A drag target: the number input named `input` itself. */
@@ -261,7 +262,7 @@ function cssColour(c: string): string | null {
 }
 
 /** An item's bounds: its outline's points (control points for curves), or a text's measured box. */
-function bounds(rec: SceneRecord): [number, number, number, number] {
+function bounds(rec: SceneRecord, where: string): [number, number, number, number] {
   const wh = (rec as any)._wh as [number, number] | undefined;
   if (rec.kind === 'text') { delete (rec as any)._wh; return [r(rec.tx), r(rec.ty), r(rec.tx + wh![0]), r(rec.ty + wh![1])]; }
   if (rec.kind === 'mesh3d') return [rec.x, rec.y, rec.x, rec.y];
@@ -271,7 +272,10 @@ function bounds(rec: SceneRecord): [number, number, number, number] {
   const nums = typeof rec.d === 'string' ? (rec.d.match(/-?\d*\.?\d+(?:e-?\d+)?/gi) ?? []).map(Number) : rec.d;
   let [l, t, rr, b] = [Infinity, Infinity, -Infinity, -Infinity];
   for (let i = 0; i + 1 < nums.length; i += 2) {
-    if (!Number.isFinite(nums[i]) || !Number.isFinite(nums[i + 1])) continue;   // a gap in xy
+    if (!Number.isFinite(nums[i]) || !Number.isFinite(nums[i + 1])) {
+      if (rec.kind === 'points') throw new Error(`${where}: finite coordinates required`);
+      continue;   // a gap in path xy
+    }
     l = Math.min(l, nums[i]); rr = Math.max(rr, nums[i]); t = Math.min(t, nums[i + 1]); b = Math.max(b, nums[i + 1]);
   }
   if (!Number.isFinite(l)) return [rec.x, rec.y, rec.x, rec.y];
@@ -316,8 +320,10 @@ export interface RasterRecord {
 /** A 3D line as its own repeat group draws it (BL-6): points x, y, z interleaved. */
 export interface LineRecord { id: string; key: string; points: number[]; color: string }
 
-export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>, tokens?: Tokens): { scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
+export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>, tokens?: Tokens): { pointXY?: Float32Array; scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
   const colour = (c: unknown, fallback: string) => hexColour(c, fallback, tokens);
+  const batches: SceneRecord[] = [];
+  let pointFloats = 0;
   const out: SceneRecord[] = [];
   const rasters: RasterRecord[] = [];
   const lines: LineRecord[] = [];
@@ -447,6 +453,19 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           paint((it as any).closed ? '#000000ff' : '#00000000', (it as any).closed ? '#00000000' : '#000000ff');
           break;
         }
+        case 'points': {
+          const { xy, diameter = 3 } = it;
+          if (!(xy instanceof Float32Array) || xy.length % 2 || (pointFloats += xy.length) > 200_000)
+            throw new Error(`${where}: expected Float32Array XY pairs, at most 100000 points per scene`);
+          if (!Number.isFinite(diameter) || diameter <= 0)
+            throw new Error(`${where}: a positive finite diameter is required`);
+          rec.x = n(it.x); rec.y = n(it.y);
+          rec.d = xy;
+          batches.push(rec);
+          rec.stroke = colour(it.color, '#495057ff');
+          rec.sw = diameter;
+          break;
+        }
         case 'path': {
           const xy = (it as any).xy as ArrayLike<number> | undefined;
           rec.x = n((it as any).x); rec.y = n((it as any).y);
@@ -505,10 +524,10 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           break;
         }
         default:
-          throw new Error(`${where}: unknown kind (circle, ellipse, rect, line, polyline, path, text, group, mesh3d)`);
+          throw new Error(`${where}: unknown kind (circle, ellipse, rect, line, polyline, points, path, text, group, mesh3d)`);
       }
       rec.x = r(rec.x + ox); rec.y = r(rec.y + oy); rec.tx = r(rec.tx + ox); rec.ty = r(rec.ty + oy);
-      rec.bb = bounds(rec);
+      rec.bb = bounds(rec, where);
       rec.fill = fade(rec.fill, op); rec.stroke = fade(rec.stroke, op); rec.tcolor = fade(rec.tcolor, op);
       if (it.meta !== undefined) rec.meta = it.meta;
       if (it.name) (rec as any).name = it.name;
@@ -541,5 +560,15 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
   if (out.length > 5000) throw new Error(`the scene has ${out.length} items; at most 5000 (draw a lattice or heatmap as one raster)`);
   if (rasters.length > 64) throw new Error(`the scene has ${rasters.length} rasters; at most 64`);
   if (lines.length > 2000) throw new Error(`the scene has ${lines.length} 3D lines; at most 2000`);
-  return { scene: out, rasters, lines, warnings };
+  // Snapshot reusable model memory once, in painter order, after bounds.
+  if (!batches.length) return { scene: out, rasters, lines, warnings };
+  const pointXY = new Float32Array(pointFloats);
+  let offset = 0;
+  for (const item of batches) {
+    const xy = item.d as Float32Array;
+    pointXY.set(xy, offset);
+    offset += xy.length;
+    Object.assign(item, { pointCount: xy.length / 2, d: '' });
+  }
+  return { scene: out, rasters, lines, warnings, pointXY };
 }

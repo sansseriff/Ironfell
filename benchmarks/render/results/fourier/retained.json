@@ -1,0 +1,152 @@
+[
+  {
+    "engine": "iron_engine",
+    "label": "0-timeline-cursor-closed",
+    "dpr": 2,
+    "frames": 362,
+    "timelineFrames": 362,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.7,
+      "p95": 4.41,
+      "p99": 5.24,
+      "max": 6.19
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "0-timeline-cursor-start",
+    "dpr": 2,
+    "frames": 369,
+    "timelineFrames": 369,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.57,
+      "p95": 3.87,
+      "p99": 5.13,
+      "max": 5.77
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "0-timeline-cursor-detail",
+    "dpr": 2,
+    "frames": 125,
+    "timelineFrames": 125,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.36,
+      "p95": 3.44,
+      "p99": 3.63,
+      "max": 3.66
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "0-timeline-fixed-start",
+    "dpr": 2,
+    "frames": 369,
+    "timelineFrames": 369,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.31,
+      "p95": 3.75,
+      "p99": 5.04,
+      "max": 6.19
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "1-solo-cursor-start",
+    "dpr": 2,
+    "frames": 370,
+    "timelineFrames": 0,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.57,
+      "p95": 4.5,
+      "p99": 4.85,
+      "max": 5.54
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "1-solo-fixed-start",
+    "dpr": 2,
+    "frames": 369,
+    "timelineFrames": 0,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.68,
+      "p95": 4.51,
+      "p99": 4.98,
+      "max": 5.39
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "2-solo-fixed-start",
+    "dpr": 2,
+    "frames": 369,
+    "timelineFrames": 0,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.3,
+      "p95": 3.43,
+      "p99": 4.25,
+      "max": 5.24
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "2-solo-cursor-start",
+    "dpr": 2,
+    "frames": 370,
+    "timelineFrames": 0,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.81,
+      "p95": 4.69,
+      "p99": 5.14,
+      "max": 5.63
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "3-timeline-fixed-start",
+    "dpr": 2,
+    "frames": 368,
+    "timelineFrames": 368,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.31,
+      "p95": 3.37,
+      "p99": 4.19,
+      "max": 5.12
+    }
+  },
+  {
+    "engine": "iron_engine",
+    "label": "3-timeline-cursor-start",
+    "dpr": 2,
+    "frames": 368,
+    "timelineFrames": 368,
+    "asks": 0,
+    "projections": 0,
+    "probe": {
+      "p50": 2.14,
+      "p95": 2.9,
+      "p99": 3.19,
+      "max": 3.71
+    }
+  }
+]

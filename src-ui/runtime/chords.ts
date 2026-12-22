@@ -24,6 +24,11 @@ export function chordOf(e: Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrlKey' | 
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
+/** Whether the browser itself will supply a trusted paste event. */
+export function nativePaste(e: KeyboardEvent): boolean {
+  return e.code === 'KeyV' && (MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey;
+}
+
 /** A chord as a menu shows it: `⌥⌘G` on macOS, `Ctrl+Alt+G` elsewhere. */
 export function chordLabel(chord: string, mac = MAC): string {
   if (!chord) return '';

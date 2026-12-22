@@ -132,19 +132,19 @@
     const head = g.measureText(mode).width + 12;
     g.font = "11px var(--font-ui, system-ui)";
     g.fillStyle = c.muted;
-    g.fillText(`${hz} Hz · tick p75 ${ms(estimate)} · page ${ms(after)} · limit ${ms(limit)} ms`, head, 13);
+    g.fillText(`${hz} Hz · estimate p75 ${ms(estimate)} · page ${ms(after)} · limit ${ms(limit)} ms`, head, 13);
     const cooldown = src.cooldownLeftMs(), graceLeft = src.graceLeftMs();
     let status: string, statusColor = c.muted;
     if (cooldown > 0) { status = `early again in ${(cooldown / 1000).toFixed(1)} s · ${src.fallbackReason()}`; statusColor = c.warn; }
     else if (graceLeft > 0) status = `grace ${(graceLeft / 1000).toFixed(1)} s: misses not judged`;
-    else status = `${early ? Math.round(100 * behind / early) : 0}% of early frames a frame behind · ${pageMissed} page frames missed`;
+    else status = `${early ? Math.round(100 * behind / early) : 0}% estimated early misses · ${pageMissed} rAF gaps`;
     g.fillStyle = statusColor;
     g.fillText(status.length > 64 ? status.slice(0, 63) + "…" : status, 6, 29);
 
     // Legend.
     g.font = "10px var(--font-ui, system-ui)";
     let lx = 6;
-    for (const [color, text] of [[c.muted, "in time"], [c.danger, "a frame behind"], [c.warn, "late"], [c.fg, "cap"], [c.ok, "early"], [c.accent, "ahead"]] as const) {
+    for (const [color, text] of [[c.muted, "est. ready"], [c.danger, "est. miss"], [c.warn, "late"], [c.fg, "cap"], [c.ok, "early"], [c.accent, "ahead"]] as const) {
       g.fillStyle = color;
       g.fillRect(lx, LEGEND_Y - 6, 6, 6);
       g.fillStyle = c.muted;

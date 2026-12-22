@@ -1,0 +1,1885 @@
+use super::*;
+#[path = "clipboard.rs"]
+mod clipboard;
+use iron_document::composition::{self, Dims};
+use iron_document::contexts::{self, Field, Focus, Values};
+use kurbo::{Affine, Point};
+use std::{cell::RefCell, collections::BTreeMap};
+use tools::{Drawing, Tool};
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    fn send_event_from_worker(event: String);
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    fn collect_queries() -> String;
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    fn trace_input() -> Vec<f64>;
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    pub(crate) fn take_points(node: &str, seq: f64) -> Option<js_sys::Float32Array>;
+}
+pub struct View {
+    pub id: String,
+    pub page: NodeId,
+    pub rect: [u32; 4],
+    pub transform: Affine,
+    pub orbit: f32,
+    pub dpr: f64,
+    pub policy: Values,
+}
+
+pub struct Editor {
+    pub doc: Store,
+    pub selection: Vec<NodeId>,
+    pub instance: String,
+    pub views: Vec<View>,
+    pub changed: bool,
+    gpu: Option<panels::Panels>,
+    size: [u32; 2],
+    dpr: f64,
+    ahead: f64,
+    start: f64,
+    specs: BTreeMap<String, (String, [u32; 4])>,
+    observed: BTreeMap<NodeId, iron_document::ObserverId>,
+    pointer: Point,
+    drawing: Drawing,
+    points: Option<tools::Points>,
+    crop: Option<(String, crop::Crop)>,
+    photos: photos::Bin,
+    hovered: Option<NodeId>,
+    hover_panel: Option<String>,
+    cursor: String,
+    snapping: bool,
+    press_origin: Point,
+    editing_panel: Option<String>,
+    hover_dirty: bool,
+    last_press: Option<(Point, f64)>,
+    gesture: Option<(String, Gesture)>,
+    modifiers: u8,
+    version: u64,
+    session: u64,
+    revision: u64,
+    pub(super) reset: bool,
+    dark: bool,
+    announced: Vec<NodeId>,
+    interests: Vec<NodeId>,
+    all: bool,
+    counts: BTreeMap<String, u64>,
+    ticks: u64,
+    continuous: bool,
+    layout: bool,
+    refresh: bool,
+    work: Work,
+    trace: Option<Trace>,
+
+    timeline: Option<(NodeId, iron_document::timeline_view::Plan)>,
+    keymaps: BTreeMap<String, String>,
+}
+// Serialize only on a diagnostic read. No frame wake or shared memory required.
+#[derive(serde::Serialize)]
+struct Sample {
+    tick: u64,
+    at: f64,
+    ms: f64,
+    input: Vec<f64>,
+    work: Work,
+    render: Vec<String>,
+    graph: Vec<String>,
+    changes: Vec<String>,
+    changed: usize,
+    interaction: Option<String>,
+}
+struct Trace {
+    token: String,
+    detailed: bool,
+    released: Option<String>,
+    previous: Work,
+    frames: std::collections::VecDeque<Sample>,
+    dropped: u64,
+}
+impl Work {
+    fn since(&self, old: &Self) -> Self {
+        macro_rules! diff {
+            ($($key:ident),*)=>{Self{$($key:self.$key-old.$key,)*live_panels:self.live_panels,live_worlds:self.live_worlds,trace:None}}
+        }
+        diff!(
+            layout_ms,
+            graph_ms,
+            model_collect_ms,
+            project_ms,
+            compose_ms,
+            spatial_ms,
+            camera_ms,
+            submit_ms,
+            asks,
+            projections,
+            placements,
+            recordings,
+            row_inserts,
+            row_removals,
+            row_reuses,
+            leaf_patches,
+            pan_replays,
+            prepared_draws,
+            batch_bytes,
+            overlay_updates,
+            overlay_pixels,
+            compositions,
+            cameras,
+            rebuilds,
+            patches,
+            object_rows,
+            bytes,
+            presents,
+            raster_bytes,
+            instances_3d,
+            point_bytes,
+            point_writes,
+            point_allocations,
+            point_revisions,
+            point_draws,
+            point_instances
+        )
+    }
+}
+struct MoveDrag {
+    handle: iron_document::DragHandle,
+    into_page: Affine,
+    snap: Option<snap::Snap>,
+    duplicate: Option<(iron_document::Version, NodeId)>,
+}
+enum Gesture {
+    Crop,
+    Draw(tools::Press),
+    Grip(tools::Grip),
+    Control(interaction::Control, Affine, Point),
+    Pan,
+    Orbit,
+    Transform(transform::Grip, Option<NodeId>),
+    Drag(MoveDrag),
+}
+pub(super) fn emit(event: Value) {
+    send_event_from_worker(event.to_string());
+}
+fn queries(requests: Vec<query::Request>, work: &mut Work) {
+    if work.trace.is_some() {
+        for r in requests.iter().take(8) {
+            work.note(|| {
+                format!(
+                    "Request {} / {} · {}",
+                    r.node,
+                    r.seq,
+                    r.model.chars().take(48).collect::<String>()
+                )
+            });
+        }
+    }
+    if requests.is_empty() {
+        return;
+    }
+    let jobs:Vec<_>=requests.into_iter().map(|r|{
+        let links:Vec<_>=r.links.iter().map(|l|json!({"field":l.field,"node":l.node,"path":l.path})).collect();
+        let mut job=json!({"node":r.node,"seq":r.seq,"model":r.model,"source":r.source,"input":query::to_plain(&r.input),"links":links});
+        if let Some(a)=r.action {job["action"]=json!({"name":a.name,"args":a.args,"preview":a.preview});}
+        job
+    }).collect();
+    emit(json!({"ty":"queries","requests":jobs,"reset":false}));
+}
+impl View {
+    pub(crate) fn reach(&self) -> f64 {
+        self.policy
+            .get(Field::HIT)
+            .parse::<f64>()
+            .unwrap_or(1.)
+            .max(0.)
+            * self.dpr
+    }
+    fn slop(&self) -> f64 {
+        self.policy
+            .get(Field::SLOP)
+            .parse::<f64>()
+            .unwrap_or(3.)
+            .max(0.)
+            * self.dpr
+    }
+    fn local(&self, p: Point) -> Point {
+        p - kurbo::Vec2::new(self.rect[0] as f64, self.rect[1] as f64)
+    }
+    pub(crate) fn world(&self, p: Point) -> Point {
+        self.transform.inverse() * self.local(p)
+    }
+    fn contains(&self, p: Point) -> bool {
+        let p = self.local(p);
+        p.x >= 0. && p.y >= 0. && p.x < self.rect[2] as f64 && p.y < self.rect[3] as f64
+    }
+}
+impl Editor {
+    fn new(size: [u32; 2], dpr: f64) -> Self {
+        Self {
+            doc: Store::new(),
+            selection: vec![],
+            instance: js_sys::Math::random().to_string(),
+            views: vec![],
+            changed: true,
+            gpu: None,
+            size,
+            dpr,
+            ahead: 0.,
+            start: now_ms(),
+            specs: BTreeMap::new(),
+            observed: BTreeMap::new(),
+            pointer: Point::ZERO,
+            drawing: Drawing::default(),
+            points: None,
+            crop: None,
+            photos: Default::default(),
+            hovered: None,
+            hover_panel: None,
+            cursor: String::new(),
+            snapping: true,
+            press_origin: Point::ORIGIN,
+            editing_panel: None,
+            hover_dirty: false,
+            last_press: None,
+            gesture: None,
+            modifiers: 0,
+            version: 0,
+            session: 0,
+            revision: 0,
+            reset: true,
+            dark: false,
+            announced: vec![],
+            interests: vec![],
+            all: false,
+            counts: BTreeMap::new(),
+            ticks: 0,
+            continuous: false,
+            layout: true,
+            refresh: true,
+            work: Work::default(),
+            trace: None,
+            timeline: None,
+            keymaps: BTreeMap::new(),
+        }
+    }
+    fn sync_views(&mut self) {
+        let tree = self.doc.tree();
+        let pages = composition::compositions(tree);
+        let mut old = std::mem::take(&mut self.views);
+        for (id, (spec, rect)) in &self.specs {
+            let page = if spec.is_empty() {
+                pages
+                    .iter()
+                    .copied()
+                    .find(|&c| composition::dims(tree, c) == Some(Dims::Two))
+                    .or_else(|| pages.first().copied())
+            } else if spec.starts_with('#') {
+                spec.parse().ok().filter(|p| pages.contains(p))
+            } else {
+                tree.roots_named(spec)
+                    .into_iter()
+                    .find(|c| pages.contains(c))
+            };
+            let Some(page) = page else { continue };
+            let mut v = if let Some(i) = old.iter().position(|v| v.id == *id && v.page == page) {
+                old.swap_remove(i)
+            } else {
+                View {
+                    id: id.clone(),
+                    page,
+                    rect: *rect,
+                    transform: Affine::scale(self.dpr),
+                    orbit: 0.,
+                    dpr: self.dpr,
+                    policy: Values::default(),
+                }
+            };
+            v.dpr = self.dpr;
+            v.rect = *rect;
+            self.views.push(v);
+        }
+        let visible =
+            composition::shown(tree, &self.views.iter().map(|v| v.page).collect::<Vec<_>>());
+        self.observed.retain(|p, o| {
+            if visible.contains(p) {
+                true
+            } else {
+                self.doc.unobserve(*o);
+                false
+            }
+        });
+        for page in visible {
+            self.observed.entry(page).or_insert_with(|| {
+                self.doc.observe(Interest::Region {
+                    composition: page,
+                    rect: [-1e9, -1e9, 2e9, 2e9],
+                    zoom: 1.,
+                })
+            });
+        }
+    }
+    fn publish_focus(&mut self) {
+        let previous = std::mem::take(&mut self.keymaps);
+        let tree = self.doc.tree();
+        let r = self.doc.resolver();
+        let global = r.workspace_values();
+        self.editing_panel = self.points.as_ref().map(|p| p.panel.clone());
+        for v in &mut self.views {
+            let mut scope = self
+                .selection
+                .first()
+                .filter(|&&id| composition::composition_of(tree, id) == Some(v.page))
+                .map(|&id| contexts::chain_of(tree, id))
+                .unwrap_or_default();
+            scope.pop();
+            let mut states = Vec::new();
+            if self.editing_panel.as_ref() == Some(&v.id) {
+                states.push("editing-points");
+            }
+            if tree
+                .children(v.page)
+                .iter()
+                .any(|&c| iron_document::expand::main_definition(tree, c).is_some())
+            {
+                states.push("main");
+            }
+            let policy = r.view_values(&Focus {
+                world: Some(v.page),
+                scope,
+                states,
+            });
+            let changed = v.policy != policy;
+            v.policy = policy;
+            let values = &v.policy;
+            let commands = iron_document::commands::merge_keymaps(
+                global.get(Field::COMMAND_KEYS),
+                values.get(Field::COMMAND_KEYS),
+            );
+            self.keymaps.insert(v.id.clone(), commands.clone());
+            if !changed && previous.get(&v.id) == Some(&commands) && !self.reset {
+                continue;
+            }
+            emit(
+                json!({"ty":"focus","panel":v.id,"palette":values.get(Field::PALETTE),"keys":values.get(Field::KEYS),"commands":commands}),
+            );
+        }
+    }
+    fn trace_command(&mut self, args: &[Value]) -> Result<String, String> {
+        let [Value::String(action), Value::String(token)] = args else {
+            return Err("Expected trace action and owner".into());
+        };
+        match action.as_str() {
+            "start" | "detail" => {
+                let detailed = action == "detail";
+                self.doc.set_frame_trace(false);
+                self.doc.set_frame_trace(detailed);
+                self.work.trace = Some(Vec::new());
+                self.trace = Some(Trace {
+                    token: token.clone(),
+                    detailed,
+                    released: None,
+                    previous: self.work.clone(),
+                    frames: Default::default(),
+                    dropped: 0,
+                });
+            }
+            "read" | "stop" => {
+                let Some(t) = self.trace.as_mut().filter(|t| t.token == *token) else {
+                    return Ok("null".into());
+                };
+                let frames = std::mem::take(&mut t.frames);
+                let dropped = std::mem::take(&mut t.dropped);
+                if action == "stop" {
+                    self.doc.set_frame_trace(false);
+                    self.work.trace = None;
+                    self.trace = None;
+                }
+                return serde_json::to_string(&(frames, dropped)).map_err(|e| e.to_string());
+            }
+            _ => return Err("Unknown trace action".into()),
+        }
+        Ok("true".into())
+    }
+
+    fn update_hover(&mut self) {
+        self.hover_dirty = false;
+        let view = self.views.iter().find(|v| v.contains(self.pointer));
+        let hover = view.and_then(|v| {
+            let hit = self
+                .gpu
+                .as_ref()?
+                .hit(&self.doc, v, v.world(self.pointer))?;
+            interaction::target(
+                &self.doc,
+                hit.id,
+                &self.selection,
+                self.modifiers & 10 != 0,
+                false,
+            )
+        });
+        let panel = view.filter(|_| hover.is_some()).map(|v| v.id.clone());
+        if self.hovered != hover || panel != self.hover_panel || self.reset {
+            self.hovered = hover;
+            self.hover_panel = panel;
+            self.changed = true;
+            emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
+        }
+    }
+    fn update_cursor(&mut self) {
+        let next = (|| -> Option<String> {
+            let v = self.views.iter().find(|v| v.contains(self.pointer))?;
+            let at = v.world(self.pointer);
+            if self.crop.as_ref().is_some_and(|(id, _)| *id == v.id) {
+                return Some("crosshair".into());
+            }
+            match &self.gesture {
+                Some((_, Gesture::Transform(g, ..))) => return Some(g.cursor().into()),
+                Some((_, Gesture::Pan | Gesture::Drag(..))) => return Some("grabbing".into()),
+                _ => {}
+            }
+            match self.drawing.tool {
+                Tool::Rect | Tool::Ellipse => return Some("crosshair".into()),
+                Tool::Pen => {
+                    return Some(
+                        self.drawing
+                            .pen
+                            .cursor(&self.doc, v.transform, v.transform * at, 6. * v.reach())
+                            .into(),
+                    );
+                }
+                Tool::Select => {}
+            }
+            if let Some(edit) = &self.points {
+                if edit.panel == v.id && edit.overlay(&self.doc, v, Some(at)).1.is_some() {
+                    return Some("point".into());
+                }
+            } else if let Some(&id) = self.selection.first()
+                && !self.doc.writes_frozen()
+                && let Some(grip) =
+                    transform::overlay(&self.doc, id, v, at, &mut tools::Overlay::default())
+            {
+                return Some(grip.cursor().into());
+            }
+            let chain = contexts::chain_of(self.doc.tree(), self.hovered?);
+            let fields = self
+                .doc
+                .resolver()
+                .values(&chain, chain.len().checked_sub(1)?);
+            let cursor = fields.get(Field::CURSOR);
+            if cursor != "auto" {
+                return Some(cursor.into());
+            }
+            matches!(fields.get(Field::DRAG), "track" | "ring").then(|| "grab".into())
+        })()
+        .unwrap_or_else(|| "default".into());
+        if self.cursor != next {
+            self.cursor = next;
+            emit(json!({"ty":"cursor","cursor":self.cursor}));
+        }
+    }
+    fn tick(&mut self) {
+        if self.crop.as_ref().is_some_and(|(panel, c)| {
+            !self.selection.contains(&c.id())
+                || !self.views.iter().any(|v| {
+                    v.id == *panel
+                        && composition::composition_of(self.doc.tree(), c.id()) == Some(v.page)
+                })
+        }) {
+            self.finish_crop(true);
+        }
+        let start = now_ms();
+        self.ticks += 1;
+        if self.reset {
+            if let Some(t) = &self.trace {
+                self.doc.set_frame_trace(t.detailed);
+            }
+            self.doc.set_theme(self.dark);
+            self.doc.set_motion(true);
+            self.doc.set_observe_all(false);
+        }
+        let version = self.doc.authored().version().0;
+        if self.layout || self.reset || version != self.version {
+            self.sync_views();
+        }
+        if self.reset
+            || self.layout
+            || self.refresh
+            || version != self.version
+            || self.doc.session_version() != self.session
+        {
+            let _ = iron_document::timeline_view::sync_themed(
+                &mut self.doc,
+                &mut self.timeline,
+                !self.dark,
+            );
+        }
+        self.layout = false;
+        let settled = now_ms();
+        self.work.layout_ms += settled - start;
+        let now = (now_ms() - self.start + self.ahead) / 1000.;
+        let out = self.doc.advance(now);
+        self.continuous = out.wake.continuous;
+        self.work.asks += out.queries.len() as u64;
+        queries(out.queries, &mut self.work);
+        let requests = self.doc.ask_queries(now).0;
+        self.work.asks += requests.len() as u64;
+        queries(requests, &mut self.work);
+        if !self.doc.pending_queries().is_empty() {
+            let collect = now_ms();
+            let answers: Vec<(NodeId, u64, bool, Value)> =
+                serde_json::from_str(&collect_queries()).unwrap_or_default();
+            self.work.model_collect_ms += now_ms() - collect;
+            for (id, seq, ok, payload) in answers {
+                let accepted = answers::take_answer(&mut self.doc, id, seq, ok, payload);
+                self.work
+                    .note(|| format!("Reply {id} / {seq} · accepted {accepted} · success {ok}"));
+                self.changed |= accepted;
+            }
+            let requests = self.doc.ask_queries(now).0;
+            self.work.asks += requests.len() as u64;
+            queries(requests, &mut self.work);
+        }
+        let delta = self.doc.take_changes();
+        self.work.graph_ms += now_ms() - settled;
+        let version = self.doc.authored().version().0;
+        let session = self.doc.session_version();
+        let authored = version != self.version;
+        let reset = self.reset;
+        let structure = reset || panels::scene_structure(&self.doc, &delta);
+        if structure {
+            self.sync_views();
+        }
+        if structure
+            || authored
+            || self.announced != self.selection
+            || self.editing_panel.as_ref() != self.points.as_ref().map(|p| &p.panel)
+            || self.views.len() != self.keymaps.len()
+            || self.views.iter().any(|v| !self.keymaps.contains_key(&v.id))
+        {
+            self.publish_focus();
+        }
+        if self.points.as_ref().is_some_and(|edit| {
+            !self.selection.contains(&edit.path)
+                || self
+                    .doc
+                    .tree()
+                    .ty_of(edit.path)
+                    .is_none_or(|t| t.name() != "path")
+        }) {
+            self.points = None;
+            self.changed = true;
+        }
+        let input_changed = self.hover_dirty || self.changed || reset || authored;
+        if self.hover_dirty && self.gesture.is_none() && !reset && !authored && !structure {
+            self.update_hover();
+        }
+        if self.changed || reset || self.announced != self.selection {
+            let mut states = BTreeMap::<NodeId, Vec<&'static str>>::new();
+            if let Some(h) = self.hovered {
+                states.entry(h).or_default().push("hovered");
+            }
+            for &id in &self.selection {
+                let s = states.entry(id).or_default();
+                s.push("selected");
+                if matches!(
+                    self.gesture,
+                    Some((
+                        _,
+                        Gesture::Drag(..) | Gesture::Transform(..) | Gesture::Grip(_)
+                    ))
+                ) {
+                    s.push("pressed");
+                    if self.press_origin.distance(self.pointer) > 3. * self.dpr {
+                        s.push("dragged");
+                    }
+                }
+            }
+            if self.doc.interaction() != &states {
+                let mut values = BTreeMap::new();
+                let old = self.doc.interaction();
+                for &node in old.keys().chain(states.keys()) {
+                    if old.get(&node) == states.get(&node)
+                        || !self
+                            .doc
+                            .tree()
+                            .has(node, iron_document::FacetKind::Interaction)
+                    {
+                        continue;
+                    }
+                    for field in ["hovered", "selected", "pressed", "dragged"] {
+                        let on = states.get(&node).is_some_and(|s| s.contains(&field));
+                        values.insert(
+                            iron_document::Leaf {
+                                node,
+                                path: format!("interaction.{field}").parse().unwrap(),
+                            },
+                            iron_document::Value::Bool(on),
+                        );
+                    }
+                }
+                self.doc.set_interaction(states);
+                if !values.is_empty() {
+                    let producer = self
+                        .doc
+                        .producer("interaction")
+                        .unwrap_or_else(|| self.doc.register_producer("interaction"));
+                    self.doc.publish_delta(producer, values, &[]);
+                }
+            }
+        }
+        let mut retry = false;
+        if self.changed || reset || authored || !delta.is_empty() || out.changed {
+            if let Some(gpu) = &mut self.gpu {
+                let overlay = if let Some((panel, c)) = &self.crop {
+                    self.views
+                        .iter()
+                        .find(|v| v.id == *panel)
+                        .map(|v| (v.id.as_str(), c.overlay(&self.doc, v)))
+                } else if let Some(edit) = &self.points {
+                    self.views
+                        .iter()
+                        .find(|v| v.id == edit.panel)
+                        .map(|v| (v.id.as_str(), edit.overlay(&self.doc, v, None).0))
+                } else {
+                    self.drawing.destination.as_ref().and_then(|(id, _)| {
+                        let view = self.views.iter().find(|v| v.id == *id)?;
+                        let press = match &self.gesture {
+                            Some((_, Gesture::Draw(p))) => Some(p),
+                            _ => None,
+                        };
+                        self.drawing
+                            .preview(
+                                &self.doc,
+                                view,
+                                press,
+                                view.world(self.pointer),
+                                self.modifiers,
+                            )
+                            .map(|o| (id.as_str(), o))
+                    })
+                };
+                retry = !gpu.render(
+                    &mut self.photos,
+                    &self.doc,
+                    &self.views,
+                    self.selection.first().copied(),
+                    overlay.as_ref(),
+                    self.hover_panel.as_deref().zip(self.hovered),
+                    self.gesture.as_ref().and_then(|(panel, g)| match g {
+                        Gesture::Drag(MoveDrag { snap: Some(s), .. }) => {
+                            Some((panel.as_str(), s.guides()))
+                        }
+                        _ => None,
+                    }),
+                    &delta,
+                    self.refresh || reset,
+                    &mut self.work,
+                    &mut self.counts,
+                );
+            }
+            self.hover_dirty |= self.changed
+                || self.announced != self.selection
+                || self.gesture.is_some()
+                || reset
+                || authored
+                || structure
+                || self.refresh
+                || self
+                    .views
+                    .iter()
+                    .find(|v| v.contains(self.pointer))
+                    .is_some_and(|v| {
+                        self.gpu
+                            .as_ref()
+                            .is_some_and(|gpu| gpu.hit_changed(v, v.world(self.pointer)))
+                    });
+            self.revision += 1;
+            self.changed = retry;
+        }
+        if self.gesture.is_none() && self.hover_dirty {
+            self.update_hover();
+        }
+        if input_changed || self.changed {
+            self.update_cursor();
+        }
+        let fonts: Vec<_> = iron_text::engine()
+            .take_wanted()
+            .into_iter()
+            .map(|f| json!({"family":f.name,"file":f.file}))
+            .collect();
+        if !fonts.is_empty() {
+            emit(json!({"ty":"fonts","fonts":fonts}));
+        }
+        if authored && !reset {
+            emit(json!({"ty":"documentChanged","version":version}));
+        }
+        if reset || self.announced != self.selection {
+            self.announced = self.selection.clone();
+            emit(json!({"ty":"selection","list":self.selection}));
+        }
+        let nodes = delta.nodes();
+        if authored
+            || reset
+            || structure
+            || session != self.session
+            || nodes.iter().any(|n| self.all || self.interests.contains(n))
+        {
+            emit(
+                json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,
+            "authored":authored,"structure":structure,"compositions":structure||authored,"reset":reset,
+            "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
+            );
+        }
+        let active = self.trace.as_ref().and_then(|_| self.gesture_label());
+        if let Some(trace) = &mut self.trace {
+            let released = trace.released.take();
+            let input = trace_input();
+            let mut render = std::mem::take(self.work.trace.as_mut().unwrap());
+            let mut changes = Vec::new();
+            if trace.detailed || now_ms() - input[1] > 5. {
+                for l in delta.values.iter().take(24) {
+                    let name = self
+                        .doc
+                        .tree()
+                        .get::<iron_document::facet::Name>(l.node)
+                        .and_then(|n| n.text.constant())
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    changes.push(format!(
+                        "{} {} · {}",
+                        l.node,
+                        name.chars().take(48).collect::<String>(),
+                        l.path
+                    ));
+                }
+            }
+            let graph = if trace.detailed {
+                self.doc.take_frame_trace()
+            } else {
+                Vec::new()
+            };
+            if trace.frames.len() == 256 {
+                trace.frames.pop_front();
+                trace.dropped += 1;
+            }
+            if render.len() == 32 {
+                render.push("Further renderer events may be omitted".into());
+            }
+            // Worker and window use different performance.timeOrigin values.
+            let started = input[1];
+            trace.frames.push_back(Sample {
+                interaction: active.or(released),
+                tick: self.ticks,
+                at: input[0] + started,
+                ms: now_ms() - started,
+                input,
+                work: self.work.since(&trace.previous),
+                render,
+                graph,
+                changes,
+                changed: delta.values.len(),
+            });
+            trace.previous.clone_from(&self.work);
+        }
+        self.version = version;
+        self.session = session;
+        self.refresh = retry;
+        self.reset = false;
+        if reset {
+            emit(json!({"ty":"scopeReady"}));
+        }
+    }
+    fn dispatch(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
+        if self.trace.is_some() {
+            match (name, args) {
+                (
+                    "inspect_scrub",
+                    [
+                        Value::String(id),
+                        Value::String(leaf),
+                        Value::String(phase),
+                        ..,
+                    ],
+                ) => self
+                    .work
+                    .note(|| format!("Inspector {phase} · {id} · {leaf}")),
+                ("clock_set" | "timeline_axis" | "timeline_key" | "inspect_animate", _) => {
+                    self.work.note(|| format!("Timeline · {name}"))
+                }
+                _ => {}
+            }
+        }
+        let text = match name {
+            "import_svg" | "import_svg_flat" => {
+                let [Value::String(text)] = args else {
+                    return Err("Expected SVG text".into());
+                };
+                self.import_svg(text, name == "import_svg", None)
+                    .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "image_asset" => {
+                let [Value::String(hash), Value::String(png)] = args else {
+                    return Err("Expected hash and PNG".into());
+                };
+                let size = photos::supply(&mut self.photos, hash, png)?;
+                self.changed |= self.gpu.as_mut().is_some_and(|g| g.arrived(hash));
+                json!({"ok":true,"hash":hash,"width":size.x,"height":size.y})
+            }
+            "frame_trace" => return self.trace_command(args),
+            "clock_read" if args.is_empty() => clock::clock_read(&mut self.doc)?,
+            "machine_view" | "clock_set" | "timeline_axis" => {
+                let [Value::String(arg)] = args else {
+                    return Err("expected one string".into());
+                };
+                match name {
+                    "machine_view" => clock::machine_view(&self.doc, arg)?,
+                    "clock_set" => clock::clock_set(&mut self.doc, arg)?,
+                    _ => clock::timeline_axis(&mut self.doc, arg)?,
+                }
+            }
+            "state_key" => {
+                let [Value::String(key)] = args else {
+                    return Err("expected key id".into());
+                };
+                timeline::state_key(&self.doc, key)
+                    .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "timeline_rows" => {
+                let Some((comp, plan)) = self.timeline.as_ref().filter(|(_, p)| !p.is_stale())
+                else {
+                    return Ok(json!({"ok":false}).to_string());
+                };
+                let zoom = self
+                    .views
+                    .iter()
+                    .find(|v| Some(v.id.as_str()) == args.first().and_then(Value::as_str))
+                    .map_or(1., |v| v.transform.as_coeffs()[0] / self.dpr);
+                timeline::rows(&self.doc, *comp, plan, zoom)
+            }
+            "timeline_key" | "inspect_animate" => {
+                let result = match (name, args) {
+                    ("timeline_key", [Value::String(action), Value::String(clip)]) => {
+                        timeline::key(&mut self.doc, action, clip)
+                    }
+                    (
+                        "inspect_animate",
+                        [
+                            Value::String(node),
+                            Value::String(leaf),
+                            Value::String(action),
+                        ],
+                    ) => timeline::animate(&mut self.doc, node, leaf, action),
+                    _ => Err(format!("invalid arguments to {name}")),
+                }?;
+                self.changed = true;
+                result
+            }
+            "query_result" => {
+                let (node, seq, ok, payload) =
+                    serde_json::from_value::<(NodeId, u64, bool, Value)>(json!(args))
+                        .map_err(|e| e.to_string())?;
+                let taken = answers::take_answer(&mut self.doc, node, seq, ok, payload);
+                self.work.note(|| {
+                    format!("Async reply {node} / {seq} · accepted {taken} · success {ok}")
+                });
+                self.changed |= taken;
+                json!({"taken":taken})
+            }
+            "view_camera" => {
+                let Some(v) = self
+                    .views
+                    .iter()
+                    .find(|v| args.first().and_then(Value::as_str) == Some(&v.id))
+                else {
+                    return Ok(json!({"ok":false}).to_string());
+                };
+                let p = v.transform.inverse()
+                    * Point::new(v.rect[2] as f64 / 2., v.rect[3] as f64 / 2.);
+                json!({"ok":true,"composition":v.page,"orbit":v.orbit,"x":p.x,"y":p.y,"zoom":v.transform.as_coeffs()[0]/self.dpr,
+            "dims":if composition::dims(self.doc.tree(),v.page)==Some(Dims::Three){"3d"}else{"2d"}})
+            }
+            "build_info" | "frame_stats" => {
+                let t = (now_ms() - self.start) / 1000.;
+                let build = json!({"profile":"retained","opt":env!("IRON_OPT_LEVEL"),"simd":cfg!(target_feature="simd128"),"fast":env!("IRON_OPT_LEVEL")=="3","gfx":"webgpu"});
+                if name == "build_info" {
+                    build
+                } else {
+                    json!({"t":t,"work":self.work,"ticks":self.ticks,"views":self.counts,"canvas":self.size,"build":build,"tick_fps":self.ticks as f64/t.max(0.001)})
+                }
+            }
+            "snapping" => {
+                self.snapping = args
+                    .first()
+                    .and_then(Value::as_bool)
+                    .ok_or("expected enabled")?;
+                json!({"enabled":self.snapping,"guides":[]})
+            }
+            _ => {
+                let before = self.instance.clone();
+                let reply = self.call(name, args)?;
+                if self.instance != before {
+                    self.reset = true;
+                    if matches!(name, "load" | "scope_open") {
+                        self.timeline = None;
+                        self.observed.clear();
+                        self.views.clear();
+                        self.gesture = None;
+                        emit(json!({"ty":"queries","requests":[],"reset":true}));
+                    }
+                }
+                return Ok(reply);
+            }
+        };
+        Ok(text.to_string())
+    }
+    fn select_one(&mut self, id: Option<NodeId>) {
+        self.selection = id.into_iter().collect();
+        let selected: Vec<_> = self
+            .selection
+            .iter()
+            .map(|&n| (n, Default::default()))
+            .collect();
+        let _ = self.doc.set_selection(&selected);
+        self.changed = true;
+    }
+    fn begin_crop(&mut self, id: NodeId) -> bool {
+        if self.doc.writes_frozen() || id.is_expanded() || !self.selection.contains(&id) {
+            return false;
+        }
+        let chain = contexts::chain_of(self.doc.tree(), id);
+        if chain.is_empty()
+            || !self
+                .doc
+                .resolver()
+                .values(&chain, chain.len() - 1)
+                .is(Field::EDIT, "crop")
+        {
+            return false;
+        }
+        let Some(view) = self
+            .views
+            .iter()
+            .filter(|v| {
+                !v.page.is_session()
+                    && composition::composition_of(self.doc.tree(), id) == Some(v.page)
+            })
+            .max_by_key(|v| v.contains(self.pointer))
+        else {
+            return false;
+        };
+        let Some(c) = crop::Crop::begin(&mut self.doc, id) else {
+            return false;
+        };
+        self.crop = Some((view.id.clone(), c));
+        self.points = None;
+        self.last_press = None;
+        self.changed = true;
+        true
+    }
+    fn finish_crop(&mut self, cancel: bool) {
+        if let Some((_, c)) = self.crop.take() {
+            c.finish(&mut self.doc, cancel, js_sys::Date::now() as u64);
+            self.changed = true;
+            self.hover_dirty = true;
+            emit(json!({"ty":"scopeReady"}));
+        }
+    }
+    fn switch_tool(&mut self, tool: Tool) {
+        self.finish_crop(false);
+        self.last_press = None;
+        self.points = None;
+        self.drawing = Drawing {
+            tool,
+            ..Default::default()
+        };
+        if tool == Tool::Pen
+            && let Some(&id) = self.selection.first()
+            && interaction::point_editable(&self.doc, id)
+        {
+            self.drawing.pen.edit(&self.doc, id);
+        }
+        self.changed = true;
+        emit(json!({"ty":"tool","tool":tool.name()}));
+    }
+    pub(super) fn reset_input(&mut self) {
+        self.crop = None;
+        self.photos.clear();
+        self.gesture = None;
+        self.last_press = None;
+        self.switch_tool(Tool::Select);
+    }
+    fn tool_key(&mut self, key: &str) {
+        let Some(view) = self
+            .views
+            .iter()
+            .find(|v| v.contains(self.pointer))
+            .or_else(|| self.views.first())
+        else {
+            return;
+        };
+        let values = &view.policy;
+        let tool = key.strip_prefix("tool:").or_else(|| {
+            contexts::keymap(values.get(Field::KEYS))
+                .into_iter()
+                .find_map(|(k, t)| (k == key).then_some(t))
+        });
+        let tool = match tool {
+            Some("rect") => Tool::Rect,
+            Some("ellipse") => Tool::Ellipse,
+            Some("pen") => Tool::Pen,
+            Some("select") => Tool::Select,
+            _ => return,
+        };
+        self.finish(true);
+        self.switch_tool(tool);
+    }
+    // Switch the gesture target only at an Alt transition. Rebase at the
+    // original local grab point so the cursor stays attached to the shape.
+    fn retarget_drag(&mut self) -> Result<(), String> {
+        let Some((panel, Gesture::Drag(drag))) = &mut self.gesture else {
+            return Ok(());
+        };
+        let alt = self.modifiers & 4 != 0;
+        if alt == drag.duplicate.is_some() {
+            return Ok(());
+        }
+        let Some(view) = self.views.iter().find(|v| v.id == *panel) else {
+            return Ok(());
+        };
+        let id = drag.handle.node;
+        if view.page.is_session()
+            || id.is_session()
+            || id.is_expanded()
+            || (alt && self.press_origin.distance(self.pointer) <= view.slop())
+        {
+            return Ok(());
+        }
+        self.doc.end_drag(&drag.handle);
+        self.doc.cancel_gesture();
+        let target = if let Some((version, original)) = drag.duplicate.take() {
+            if !self.doc.retract(version, js_sys::Date::now() as u64) {
+                return Err("Another edit followed the duplicate".into());
+            }
+            original
+        } else {
+            let copy = iron_document::copy::duplicate(&self.doc, &[id])?;
+            let target = *copy.roots.first().ok_or("No editable shape to duplicate")?;
+            let version =
+                crate::document::commit_human(&mut self.doc, "Duplicate".into(), copy.ops)?;
+            drag.duplicate = Some((iron_document::Version(version), id));
+            target
+        };
+        drag.snap = (self.snapping
+            && composition::composition_of(self.doc.tree(), target) == Some(view.page))
+        .then(|| snap::Snap::begin(&self.doc, view, target, view.world(self.press_origin)))
+        .flatten();
+        self.doc.begin_gesture(&[target]);
+        if view.policy.is(Field::ANIMATE_KEYS, "off") {
+            self.doc.unkeyed_gesture()
+        }
+        drag.handle = self.doc.begin_drag(target, drag.handle.anchor);
+        self.select_one(Some(target));
+        Ok(())
+    }
+    fn motion(&mut self, x: f32, y: f32) {
+        let at = Point::new(x as f64 * self.dpr, y as f64 * self.dpr);
+        let delta = at - self.pointer;
+        self.pointer = at;
+        self.hover_dirty |= delta != kurbo::Vec2::ZERO;
+        if self
+            .last_press
+            .is_some_and(|(p, _)| p.distance(at) > 4. * self.dpr)
+        {
+            self.last_press = None;
+        }
+        if self.drawing.tool == Tool::Pen && self.drawing.destination.is_some() {
+            self.changed = true;
+        }
+        if let Err(reason) = self.retarget_drag() {
+            self.gesture = None;
+            self.changed = true;
+            emit(json!({"ty":"commandFailed","id":"duplicate","reason":reason}));
+            return;
+        }
+        let Some((panel, g)) = &mut self.gesture else {
+            return;
+        };
+        let Some(v) = self.views.iter_mut().find(|v| v.id == *panel) else {
+            return;
+        };
+        match g {
+            Gesture::Crop => {
+                if let Some((_, c)) = &mut self.crop {
+                    c.motion(&mut self.doc, v.world(at));
+                }
+            }
+            Gesture::Grip(g) => g.update(&mut self.doc, v.world(at), self.modifiers),
+            Gesture::Draw(_) => {}
+            Gesture::Control(drive, into_page, start) => drive.update(
+                &mut self.doc,
+                *into_page * v.world(at),
+                at.distance(*start) > v.slop(),
+            ),
+            Gesture::Pan
+                if self
+                    .timeline
+                    .as_ref()
+                    .is_some_and(|(page, _)| *page == v.page) =>
+            {
+                timeline::navigate(
+                    &mut self.doc,
+                    -delta.x / self.dpr,
+                    -delta.y / self.dpr,
+                    0.,
+                    0.,
+                );
+            }
+            Gesture::Pan => v.transform = Affine::translate(delta) * v.transform,
+            Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
+            Gesture::Transform(g, ..) => g.update(&mut self.doc, v.world(at), self.modifiers),
+            Gesture::Drag(MoveDrag {
+                handle: h,
+                into_page,
+                snap,
+                ..
+            }) => {
+                let point = v.world(at);
+                let p = *into_page
+                    * snap
+                        .as_mut()
+                        .map_or(point, |s| s.update(v, point, self.modifiers));
+                self.doc.drag_to(h, [p.x, p.y]);
+            }
+        }
+        self.changed = true;
+    }
+    fn down(&mut self, pan: bool) {
+        if self.gesture.is_some() {
+            return;
+        }
+        let Some(v) = self.views.iter().find(|v| v.contains(self.pointer)) else {
+            return;
+        };
+        let panel = v.id.clone();
+        self.press_origin = self.pointer;
+        if pan {
+            self.gesture = Some((panel, Gesture::Pan));
+            return;
+        }
+        if let Some((owner, c)) = &mut self.crop {
+            if *owner == panel && c.press(&self.doc, v.world(self.pointer), v) {
+                self.gesture = Some((panel, Gesture::Crop));
+            } else {
+                self.finish_crop(false);
+            }
+            return;
+        }
+        if composition::dims(self.doc.tree(), v.page) == Some(Dims::Three) {
+            self.gesture = Some((panel, Gesture::Orbit));
+            return;
+        }
+        let world = v.world(self.pointer);
+        if self.drawing.tool != Tool::Select && !v.page.is_session() {
+            let values = &v.policy;
+            if !contexts::palette(values.get(Field::PALETTE))
+                .into_iter()
+                .flatten()
+                .any(|t| t == self.drawing.tool.name())
+            {
+                return;
+            }
+            if !self.doc.writes_frozen()
+                && let Some(press) = self.drawing.press(&self.doc, v, world, self.pointer)
+            {
+                self.gesture = Some((panel, Gesture::Draw(press)));
+                self.changed = true;
+            }
+            return;
+        }
+        let hit = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.hit(&self.doc, v, world));
+        let was_editing = self.points.is_some();
+        if let Some(edit) = self.points.take() {
+            self.changed = true;
+            if edit.panel == panel
+                && !self.doc.writes_frozen()
+                && let Some(mut grip) = edit.overlay(&self.doc, v, Some(world)).1
+            {
+                grip.start(&mut self.doc);
+                self.points = Some(edit);
+                self.gesture = Some((panel, Gesture::Grip(grip)));
+                return;
+            }
+            // A click on the same stroke stays inside vector editing.
+            if edit.panel == panel && hit.is_some_and(|item| item.id == edit.path) {
+                self.points = Some(edit);
+                return;
+            }
+        }
+        if self.modifiers == 0
+            && let Some(l) = hit
+        {
+            let into_page = Affine::new(self.doc.world_affine(l.id).0) * l.world.inverse();
+            if let Some(drive) = interaction::Control::begin(&mut self.doc, l.id, into_page * world)
+            {
+                self.gesture = Some((panel, Gesture::Control(drive, into_page, self.pointer)));
+                self.changed = true;
+                return;
+            }
+        }
+        let now = now_ms();
+        let dbl = self.last_press.is_some_and(|(p, t)| {
+            now - t < v.policy.get(Field::DOUBLE_CLICK).parse().unwrap_or(400.)
+                && p.distance(self.pointer) <= v.slop().max(4. * self.dpr)
+        });
+        self.last_press = Some((self.pointer, now));
+        let picked = hit.and_then(|l| {
+            let id = interaction::target(
+                &self.doc,
+                l.id,
+                &self.selection,
+                self.modifiers & 10 != 0,
+                dbl,
+            )?;
+            let into_page = Affine::new(self.doc.world_affine(l.id).0) * l.world.inverse();
+            Some((id, into_page, l.embed))
+        });
+        let session = v.page.is_session();
+        if dbl
+            && let Some((id, _, _)) = picked
+            && self.selection.contains(&id)
+        {
+            let tree = self.doc.tree();
+            let chain = iron_document::contexts::chain_of(tree, id);
+            if !chain.is_empty()
+                && self
+                    .doc
+                    .resolver()
+                    .values(&chain, chain.len() - 1)
+                    .is(iron_document::contexts::Field::ENTER, "open")
+            {
+                let name = tree
+                    .get::<iron_document::facet::Name>(id)
+                    .and_then(|n| n.text.constant())
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let subject = tree
+                    .relations_from(id)
+                    .find(|r| r.rel == iron_document::RelKind::Projects)
+                    .map(|r| r.to.to_string());
+                emit(json!({"ty":"open","panel":panel,"node":id,"name":name,"stands_for":subject}));
+                return;
+            }
+        }
+        if dbl
+            && !session
+            && let Some((id, _, _)) = picked
+            && self.selection.contains(&id)
+            && composition::composition_of(self.doc.tree(), id) == Some(v.page)
+            && !id.is_expanded()
+            && !self.doc.writes_frozen()
+            && self
+                .doc
+                .tree()
+                .ty_of(id)
+                .is_some_and(|t| t.name() == "raster")
+        {
+            self.begin_crop(id);
+            return;
+        }
+        if dbl
+            && !session
+            && let Some((id, into_page, _)) = picked
+            && self.can_edit(id)
+        {
+            self.enter_points(panel, id, into_page);
+            return;
+        }
+        if !was_editing
+            && !session
+            && !self.doc.writes_frozen()
+            && let Some(&id) = self.selection.first()
+            && let Some(mut grip) =
+                transform::overlay(&self.doc, id, v, world, &mut tools::Overlay::default())
+        {
+            grip.start(&mut self.doc);
+            self.gesture = Some((panel, Gesture::Transform(grip, picked.map(|p| p.0))));
+            self.changed = true;
+            return;
+        }
+        let movable = picked.is_some_and(|(id, _, _)| {
+            !self.doc.writes_frozen() && interaction::movable(&self.doc, id)
+        });
+        let snap = picked.and_then(|(id, _, embed)| {
+            (movable
+                && self.snapping
+                && !session
+                && !embed
+                && composition::composition_of(self.doc.tree(), id) == Some(v.page))
+            .then(|| snap::Snap::begin(&self.doc, v, id, world))
+            .flatten()
+        });
+        let unkeyed = v.policy.is(Field::ANIMATE_KEYS, "off");
+        self.select_one(picked.map(|p| p.0));
+        if let Some((id, into_page, embed)) = picked {
+            if embed {
+                self.gesture = Some((panel, Gesture::Orbit));
+            } else if movable {
+                let p = Affine::new(self.doc.world_affine(id).0).inverse() * (into_page * world);
+                if !p.is_finite() {
+                    return;
+                }
+                self.doc.begin_gesture(&[id]);
+                if session || unkeyed {
+                    self.doc.unkeyed_gesture();
+                }
+                self.gesture = Some((
+                    panel,
+                    Gesture::Drag(MoveDrag {
+                        handle: self.doc.begin_drag(id, [p.x, p.y]),
+                        into_page,
+                        snap,
+                        duplicate: None,
+                    }),
+                ));
+            }
+        }
+    }
+    fn can_edit(&self, id: NodeId) -> bool {
+        !self.doc.writes_frozen()
+            && !id.is_expanded()
+            && self.selection.contains(&id)
+            && interaction::point_editable(&self.doc, id)
+            && self
+                .doc
+                .tree()
+                .ty_of(id)
+                .is_some_and(|t| matches!(t.name(), "rect" | "ellipse" | "path"))
+    }
+    fn enter_points(&mut self, panel: String, id: NodeId, into_page: Affine) {
+        let ty = self.doc.tree().ty_of(id).unwrap().name();
+        let ops = match ty {
+            "path" if !iron_document::contour::bound(self.doc.tree(), id) => {
+                Some(iron_document::contour::expand_points(&self.doc, id))
+            }
+            "rect" | "ellipse" => {
+                let result = document::convert_path(&mut self.doc, id, false);
+                if result["ok"] != true {
+                    if let Some(cuts) = result.get("cuts") {
+                        emit(
+                            json!({"ty":"convertQuestion","question":{"node":id,"type":ty,"cuts":cuts}}),
+                        );
+                    } else {
+                        emit(json!({"ty":"commandFailed","id":"to_path","reason":result["error"]}));
+                    }
+                    return;
+                }
+                Some(vec![])
+            }
+            _ => None,
+        };
+        if let Some(ops) = ops {
+            if !ops.is_empty()
+                && self
+                    .doc
+                    .apply(iron_document::TransactionInput {
+                        label: "edit as path".into(),
+                        actor: iron_document::Actor::Human,
+                        ts: js_sys::Date::now() as u64,
+                        idempotency_key: None,
+                        ops,
+                        exact: false,
+                    })
+                    .is_err()
+            {
+                return;
+            }
+            self.points = Some(tools::Points {
+                panel,
+                path: id,
+                into_page,
+            });
+            self.changed = true;
+            self.last_press = None;
+            return;
+        }
+    }
+    fn gesture_label(&self) -> Option<String> {
+        let (panel, gesture) = self.gesture.as_ref()?;
+        let (kind, id, path) = match gesture {
+            Gesture::Crop => ("crop", self.selection.first().copied(), None),
+            Gesture::Grip(_) => ("edit point", self.selection.first().copied(), None),
+            Gesture::Draw(_) => (self.drawing.tool.name(), None, None),
+            Gesture::Pan => ("pan", None, None),
+            Gesture::Orbit => ("orbit", None, None),
+            Gesture::Transform(..) => ("transform", self.selection.first().copied(), None),
+            Gesture::Drag(..) => ("drag", self.selection.first().copied(), None),
+            Gesture::Control(
+                interaction::Control::Action {
+                    listener, label, ..
+                },
+                ..,
+            ) => (label.as_str(), Some(*listener), None),
+            Gesture::Control(c, ..) => {
+                let (kind, leaf) = c.trace_target();
+                (kind, leaf.map(|l| l.node), leaf.map(|l| l.path))
+            }
+        };
+        let mut label = format!("{panel} · {kind}");
+        if let Some(id) = id {
+            let name = self
+                .doc
+                .tree()
+                .get::<iron_document::facet::Name>(id)
+                .and_then(|n| n.text.constant())
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            label.push_str(&format!(
+                " · {id} {}",
+                name.chars().take(48).collect::<String>()
+            ));
+            if let Some(path) = path {
+                label.push_str(&format!(" · {path}"));
+            }
+        }
+        Some(label)
+    }
+    fn finish(&mut self, cancel: bool) {
+        if self.trace.is_some()
+            && let Some(label) = self.gesture_label()
+        {
+            self.trace.as_mut().unwrap().released = Some(format!(
+                "{label} · {}",
+                if cancel { "cancel" } else { "release" }
+            ));
+        }
+        let Some((panel, gesture)) = self.gesture.take() else {
+            return;
+        };
+        match gesture {
+            Gesture::Crop => {
+                if cancel {
+                    self.finish_crop(true)
+                } else if let Some((_, c)) = &mut self.crop {
+                    c.release()
+                }
+                self.changed = true;
+                return;
+            }
+            Gesture::Grip(g) => g.finish(&mut self.doc, cancel, js_sys::Date::now() as u64),
+            Gesture::Draw(press) => {
+                if !cancel && let Some(v) = self.views.iter().find(|v| v.id == panel) {
+                    let clicked = press.screen.distance(self.pointer) <= v.slop();
+                    match self.drawing.release(
+                        &mut self.doc,
+                        press,
+                        v.world(self.pointer),
+                        self.modifiers,
+                        clicked,
+                        js_sys::Date::now() as u64,
+                    ) {
+                        Ok(id) => self.select_one(Some(id)),
+                        Err(e) => emit(
+                            json!({"ty":"commandFailed","id":self.drawing.tool.name(),"reason":e}),
+                        ),
+                    }
+                }
+                if self.drawing.pen.path.is_none() {
+                    self.drawing.destination = None;
+                }
+                if self.drawing.tool != Tool::Pen || cancel {
+                    self.switch_tool(Tool::Select);
+                }
+            }
+            Gesture::Control(drive, _, _) => {
+                drive.finish(&mut self.doc, cancel, js_sys::Date::now() as u64)
+            }
+            Gesture::Pan | Gesture::Orbit => {
+                self.hover_dirty = true;
+                self.changed = true;
+                return;
+            }
+            Gesture::Transform(g, under) => {
+                let click = self
+                    .views
+                    .iter()
+                    .find(|v| v.id == panel)
+                    .is_some_and(|v| self.press_origin.distance(self.pointer) <= v.slop());
+                g.finish(&mut self.doc, cancel || click, js_sys::Date::now() as u64);
+                if !cancel && click && under.is_some() {
+                    self.select_one(under);
+                }
+            }
+            Gesture::Drag(drag) => {
+                self.doc.end_drag(&drag.handle);
+                let ts = js_sys::Date::now() as u64;
+                let mut rollback = cancel;
+                if cancel {
+                    self.doc.cancel_gesture();
+                } else if let Some(result) =
+                    self.doc
+                        .commit_gesture("Move", iron_document::Actor::Human, ts)
+                {
+                    match result {
+                        Ok(_) => {
+                            if let Some((version, _)) = drag.duplicate {
+                                self.doc.merge_with_previous(version, "Duplicate and move");
+                            }
+                        }
+                        Err(e) => {
+                            rollback = true;
+                            emit(
+                                json!({"ty":"commandFailed","id":"move","reason":format!("{e:?}")}),
+                            );
+                        }
+                    }
+                }
+                if rollback && let Some((version, id)) = drag.duplicate {
+                    if !self.doc.retract(version, ts) {
+                        emit(
+                            json!({"ty":"commandFailed","id":"duplicate","reason":"Another edit followed the duplicate"}),
+                        );
+                    }
+                    self.select_one(Some(id));
+                }
+            }
+        }
+        self.changed = true;
+        emit(json!({"ty":"scopeReady"}));
+    }
+    fn message(&mut self, r: request::Request) -> Value {
+        use request::Request::*;
+        let (ty, id, result) = match r {
+            DocumentCall {
+                request_id,
+                r#fn,
+                args,
+            } => ("documentCall", request_id, self.dispatch(&r#fn, &args)),
+            DocumentSave { request_id } => {
+                ("documentSaved", request_id, self.dispatch("save", &[]))
+            }
+            DocumentLoad { request_id, text } => (
+                "documentLoaded",
+                request_id,
+                self.dispatch("load", &[json!(text)]),
+            ),
+            DocumentView { request_id, query } => (
+                "documentView",
+                request_id,
+                self.dispatch("view", &[json!(query.to_string())]),
+            ),
+            _ => {
+                match r {
+                    SetPanelViewport {
+                        id,
+                        kind,
+                        composition,
+                        x,
+                        y,
+                        w,
+                        h,
+                    } => {
+                        self.layout = true;
+                        if kind == "composition" && w > 0. && h > 0. {
+                            self.specs.insert(
+                                id,
+                                (composition, [x as u32, y as u32, w as u32, h as u32]),
+                            );
+                        } else {
+                            if self.gesture.as_ref().is_some_and(|g| g.0 == id) {
+                                self.finish(true);
+                            }
+                            self.specs.remove(&id);
+                        }
+                        self.changed = true;
+                    }
+                    DespawnPanel { id } => {
+                        self.layout = true;
+                        if self.gesture.as_ref().is_some_and(|g| g.0 == id) {
+                            self.finish(true);
+                        }
+                        self.specs.remove(&id);
+                        self.changed = true;
+                    }
+                    SetUiInterest { all, nodes, .. } => {
+                        self.all = all;
+                        self.interests = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
+                    }
+                    Theme { dark } => {
+                        self.refresh = true;
+                        self.dark = dark;
+                        self.doc.set_theme(dark);
+                        self.changed = true;
+                    }
+                    Mousemove { x, y } => self.motion(x, y),
+                    LeftBtDown { x, y } => {
+                        if let Some((x, y)) = x.zip(y) {
+                            self.motion(x, y);
+                        }
+                        self.down(false);
+                    }
+                    LeftBtUp | MiddleBt { down: false } => self.finish(false),
+                    MiddleBt { down: true } => self.down(true),
+                    Modifiers { m } => {
+                        self.hover_dirty |= self.modifiers != m;
+                        let toggle = (self.modifiers ^ m) & 4 != 0;
+                        self.modifiers = m;
+                        if toggle && matches!(self.gesture, Some((_, Gesture::Drag(_)))) {
+                            self.motion(
+                                (self.pointer.x / self.dpr) as f32,
+                                (self.pointer.y / self.dpr) as f32,
+                            );
+                        }
+                    }
+                    MouseWheel { dx, dy, mode } => {
+                        if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
+                            self.work
+                                .note(|| format!("Wheel {} · dx {dx} dy {dy}", v.id));
+                            let unit = if mode == 0 { 1. } else { 16. };
+                            let at = v.local(self.pointer).to_vec2();
+                            if let Some((panel, c)) = &mut self.crop
+                                && *panel == v.id
+                            {
+                                c.zoom(&mut self.doc, v.world(self.pointer), dy as f64 * unit);
+                            } else if self
+                                .timeline
+                                .as_ref()
+                                .is_some_and(|(page, _)| *page == v.page)
+                            {
+                                let (x, y) = (dx as f64 * unit, dy as f64 * unit);
+                                if self.modifiers & 14 != 0 {
+                                    timeline::navigate(
+                                        &mut self.doc,
+                                        0.,
+                                        0.,
+                                        y * 0.003,
+                                        at.x / self.dpr,
+                                    );
+                                } else if self.modifiers & 1 != 0 && x == 0. {
+                                    timeline::navigate(&mut self.doc, y, 0., 0., 0.);
+                                } else {
+                                    timeline::navigate(&mut self.doc, x, y, 0., 0.);
+                                }
+                            } else if self.modifiers & 14 != 0 {
+                                let z = v.transform.as_coeffs()[0] / self.dpr;
+                                v.transform = Affine::translate(at)
+                                    * Affine::scale(
+                                        (z * (-dy as f64 * unit * 0.003).exp()).clamp(0.05, 64.)
+                                            / z,
+                                    )
+                                    * Affine::translate(-at)
+                                    * v.transform;
+                            } else {
+                                v.transform = Affine::translate((
+                                    -dx as f64 * self.dpr * unit,
+                                    -dy as f64 * self.dpr * unit,
+                                )) * v.transform;
+                            }
+                            self.changed = true;
+                        }
+                    }
+                    ToolKey { key, .. } if key.starts_with("chord:") => {
+                        let view = self
+                            .views
+                            .iter()
+                            .find(|v| v.contains(self.pointer))
+                            .or(self.views.first());
+                        if let Some(map) = view.and_then(|v| self.keymaps.get(&v.id)) {
+                            if let Some((_, id)) = iron_document::commands::keymap(map)
+                                .into_iter()
+                                .find(|(c, _)| c == &key[6..])
+                            {
+                                return self.message(Command { id: id.into() });
+                            }
+                        }
+                    }
+                    Command { id } if id == "copy" => self.copy_shapes(),
+                    Paste { text, x, y } => self.paste_shapes(&text, x.zip(y)),
+                    Command { id } if id == "undo" || id == "redo" => {
+                        self.finish(true);
+                        self.finish_crop(true);
+                        let _ = self.call(&id, &[]);
+                    }
+                    ToolKey { key, .. } | Keydown { key }
+                        if key == "Escape" || key == "escape" || key == "enter" =>
+                    {
+                        if self.gesture.is_some() {
+                            self.finish(true);
+                        } else if self.crop.is_some() {
+                            self.finish_crop(key != "enter");
+                        } else if key == "enter"
+                            && self.drawing.tool == Tool::Select
+                            && self
+                                .selection
+                                .first()
+                                .copied()
+                                .is_some_and(|id| self.begin_crop(id))
+                        {
+                            return Value::Null;
+                        } else if self.points.take().is_some() {
+                            self.changed = true;
+                        } else if self.drawing.tool == Tool::Pen && self.drawing.pen.path.is_some()
+                        {
+                            self.drawing.pen.path = None;
+                            self.drawing.destination = None;
+                            self.changed = true;
+                        } else if key == "enter"
+                            && self.drawing.tool == Tool::Select
+                            && let Some(&id) = self.selection.first()
+                            && self.can_edit(id)
+                            && let Some(view) = self.views.iter().find(|v| {
+                                !v.page.is_session()
+                                    && composition::composition_of(self.doc.tree(), id)
+                                        == Some(v.page)
+                            })
+                        {
+                            self.enter_points(view.id.clone(), id, Affine::IDENTITY);
+                        } else if key != "enter" {
+                            self.switch_tool(Tool::Select);
+                            let parent = self.selection.first().and_then(|&id| {
+                                let tree = self.doc.tree();
+                                let chain = iron_document::contexts::chain_of(tree, id);
+                                let r = iron_document::contexts::Resolver::new(
+                                    tree,
+                                    self.doc.contexts(),
+                                );
+                                (chain.len() > 1)
+                                    .then(|| chain[iron_document::interaction::up(&r, &chain) - 1])
+                            });
+                            self.select_one(parent);
+                        }
+                    }
+                    ToolKey { key, .. } => self.tool_key(&key),
+                    _ => {}
+                }
+                return Value::Null;
+            }
+        };
+        let mut out = match result {
+            Ok(text) => json!({"ty":ty,"requestId":id,"ok":true,"text":text}),
+            Err(error) => json!({"ty":ty,"requestId":id,"ok":false,"error":error}),
+        };
+        out["version"] = json!(self.doc.authored().version().0);
+        out["sessionVersion"] = json!(self.doc.session_version());
+        out["ack"] = json!("completed");
+        out
+    }
+}
+thread_local! {
+ static APPS:RefCell<BTreeMap<u64,Editor>>=const{RefCell::new(BTreeMap::new())};
+ static NEXT:std::cell::Cell<u64>=const{std::cell::Cell::new(1)};
+}
+fn with<T>(id: u64, f: impl FnOnce(&mut Editor) -> T) -> T {
+    APPS.with_borrow_mut(|apps| f(apps.get_mut(&id).expect("released editor")))
+}
+#[wasm_bindgen]
+pub fn init_retained_app_with_canvas(
+    canvas: web_sys::OffscreenCanvas,
+    dpr: f32,
+    _worker: bool,
+    _flags: u32,
+) -> u64 {
+    console_error_panic_hook::set_once();
+    let id = NEXT.with(|n| n.replace(n.get() + 1));
+    APPS.with_borrow_mut(|apps| {
+        apps.insert(
+            id,
+            Editor::new([canvas.width(), canvas.height()], dpr as f64),
+        )
+    });
+    wasm_bindgen_futures::spawn_local(async move {
+        match panels::Panels::new(canvas).await {
+            Ok(gpu) => APPS.with_borrow_mut(|apps| {
+                if let Some(app) = apps.get_mut(&id) {
+                    app.gpu = Some(gpu);
+                    app.changed = true;
+                }
+            }),
+            Err(e) => emit(json!({"ty":"renderLost","kind":"webgpu","error":format!("{e:?}")})),
+        }
+    });
+    id
+}
+#[wasm_bindgen]
+pub fn is_preparation_completed(id: u64) -> u32 {
+    with(id, |e| e.gpu.is_some() as u32)
+}
+#[wasm_bindgen]
+pub fn release_app(id: u64) {
+    APPS.with_borrow_mut(|apps| apps.remove(&id));
+}
+#[wasm_bindgen]
+pub fn enter_frame(id: u64) {
+    with(id, Editor::tick)
+}
+#[wasm_bindgen]
+pub fn enter_frame_with_mouse(id: u64, x: f32, y: f32, moved: bool) {
+    with(id, |e| {
+        if moved {
+            e.motion(x, y);
+        }
+        e.tick()
+    })
+}
+#[wasm_bindgen]
+pub fn mouse_move(id: u64, x: f32, y: f32) {
+    with(id, |e| e.motion(x, y))
+}
+#[wasm_bindgen]
+pub fn resize(id: u64, w: u32, h: u32) {
+    with(id, |e| {
+        e.size = [w, h];
+        e.changed = true;
+    })
+}
+#[wasm_bindgen]
+pub fn set_scale_factor(id: u64, dpr: f64) {
+    with(id, |e| {
+        for v in &mut e.views {
+            v.transform = Affine::scale(dpr / e.dpr) * v.transform;
+        }
+        e.layout = true;
+        e.dpr = dpr;
+        e.changed = true;
+    })
+}
+#[wasm_bindgen]
+pub fn set_frame_time(id: u64, ahead: f64) {
+    with(id, |e| e.ahead = if ahead.is_finite() { ahead } else { 0. })
+}
+#[wasm_bindgen]
+pub fn register_font(bytes: Vec<u8>) -> String {
+    let names = iron_text::engine().register(bytes);
+    APPS.with_borrow_mut(|apps| {
+        for e in apps.values_mut() {
+            e.refresh = true;
+            e.changed = true;
+        }
+    });
+    names.join(", ")
+}
+#[wasm_bindgen]
+pub fn engine_message(id: u64, message: &str) -> Result<String, JsValue> {
+    let request = serde_json::from_str(message).map_err(|e| e.to_string())?;
+    Ok(with(id, |e| e.message(request)).to_string())
+}
+#[wasm_bindgen]
+pub fn document_call(id: u64, name: &str, args_json: &str) -> Result<String, JsValue> {
+    let args: Vec<Value> = serde_json::from_str(args_json).map_err(|e| e.to_string())?;
+    Ok(with(id, |e| e.dispatch(name, &args))?)
+}
+
+#[wasm_bindgen]
+pub fn needs_frame(id: u64) -> bool {
+    with(id, |e| {
+        e.reset
+            || e.changed
+            || e.continuous
+            || e.doc.changes_pending()
+            || e.doc.query_tick_due()
+            || e.doc.authored().version().0 != e.version
+            || e.doc.session_version() != e.session
+    })
+}

@@ -15,9 +15,9 @@ bevy = { workspace = true, features = ["multi_threaded"] }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-ironfell = { path = "..", features = ["native"] }
-iron_document = { path = "../src/iron_document" }
-iron_text = { path = "../src/iron_text", features = ["system"] }
+ironfell = { path = "../engine-bevy", features = ["native"] }
+iron_document = { path = "../core/iron_document" }
+iron_text = { path = "../core/iron_text", features = ["system"] }
 raw-window-handle = "0.6"
 block2 = "0.6"
 objc2 = "0.6"

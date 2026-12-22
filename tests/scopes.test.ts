@@ -1,6 +1,6 @@
 // plans/specs/scopes.md phase 2: the durable log's segments, compaction, a gap
 // in the feed, a replay that fails, and a second tab. The engine is a fake
-// with the real calls' shapes (src/engine_api.rs `scope_open`, `scope_log`,
+// with the real calls' shapes (engine-bevy/src/engine_api.rs `scope_open`, `scope_log`,
 // `scope_assign`); the Rust side is tests/scopes.rs in iron_document.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -516,7 +516,7 @@ test('the library manages storage and the editor duplicates after replay', async
   const imported = id(reopened);
   await library.rename(imported, '  Notes ');
   assert.equal((await library.list()).find(m => m.id === imported)!.name, 'Notes');
-  await assert.rejects(reopened.importFile('not json', 'x'), SyntaxError);
+  await assert.rejects(reopened.importFile('not json', 'x'), /Invalid snapshot JSON/);
 
   await app.close();
   assert.equal(await library.busy(a), false, 'closing gives the lock back');

@@ -230,7 +230,7 @@
                 <Button variant="outline" small disabled={busy} onclick={() => fileInput?.click()} data-action="import">Import…</Button>
                 <Button variant="outline" small disabled={busy || !current} onclick={() => act(() => doc.download())} data-action="export">Export</Button>
               </div>
-              <input type="file" accept=".json,application/json" bind:this={fileInput} hidden onchange={onFile} />
+              <input type="file" accept=".iron,.json,application/json" bind:this={fileInput} hidden onchange={onFile} />
               {#if error}<p class="error">{error}</p>{/if}
             </div>
             <section class="share" aria-label="Sharing" data-scope-sharing>

@@ -3,5 +3,5 @@
     "target": "ESNext", "module": "ESNext", "moduleResolution": "Bundler",
     "strict": true, "skipLibCheck": true, "noEmit": true
   },
-  "include": ["tests/protocol-types.ts"]
+  "include": ["tests/protocol-types.ts", "src-ui/vite-env.d.ts"]
 }

@@ -1,0 +1,72 @@
+struct Instance {
+    model: mat4x4f,
+    normal: mat4x4f,
+    color: vec4f,
+    finish: vec4f,
+}
+struct Camera {
+    clip: mat4x4f,
+    eye: vec4f,
+    lights: array<vec4f, 2>,
+}
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(0) @binding(1) var<storage,read> objects: array<Instance>;
+@group(0) @binding(2) var<storage,read> scalars: array<f32>;
+struct Vertex {
+    @builtin(position) clip: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(3) tint: vec4f,
+    @location(2) @interpolate(flat) id: u32,
+}
+@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) tint: vec4f, @builtin(instance_index) id: u32) -> Vertex {
+    return transform_vertex(p, n, tint, id);
+}
+// The scale fixture packs its indexed 33 by 17 vertex grids in tile order.
+@vertex fn vs_tiles(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) tint: vec4f, @builtin(vertex_index) vertex: u32) -> Vertex {
+    return transform_vertex(p, n, tint, vertex / 561u);
+}
+fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
+    let obj = objects[id];
+    let world = obj.model * vec4f(p,1);
+    return Vertex(camera.clip * world, world.xyz, (obj.normal * vec4f(n,0)).xyz, tint, id);
+}
+// Degenerate faces, a coincident light, or opposite view/light vectors
+// must not inject NaNs into the accumulated colour.
+fn direction(v: vec3f) -> vec3f {
+    return v * inverseSqrt(max(dot(v, v), 1e-20));
+}
+@fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let obj = objects[v.id];
+    let base = obj.color.rgb * v.tint.rgb;
+    if obj.finish.z > 1.5 {
+        let s = scalars[v.id];
+        return vec4f(s, 1.-abs(2.*s-1.), 1.-s, obj.color.a * v.tint.a);
+    }
+    if obj.finish.z > 0.5 { return obj.color * v.tint; }
+    let n = direction(select(-v.normal,v.normal,front));
+    let eye = direction(camera.eye.xyz - v.world);
+    let metal = obj.finish.y;
+    let rough = max(0.09,obj.finish.x);
+    let a2 = rough * rough * rough * rough;
+    let f0 = mix(vec3f(0.16 * obj.finish.w * obj.finish.w),base,metal);
+    var sum = base * 0.08;
+    for(var i=0u; i<2u; i++) {
+        let delta = camera.lights[i].xyz - v.world;
+        let d2 = max(dot(delta,delta),0.01);
+        let l = direction(delta);
+        let h = direction(l+eye);
+        let nl = max(dot(n,l),0.);
+        let nv = max(dot(n,eye),0.001);
+        let nh = max(dot(n,h),0.);
+        let denom = nh*nh*(a2-1.)+1.;
+        let dist = a2 / (3.141593*denom*denom);
+        let fresnel = f0 + (1.-f0)*pow(max(1.-dot(h,eye),0.),5.);
+        let vis = 0.5 / max(nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2),0.0001);
+        let fade = max(1.-d2*d2/1e8,0.);
+        sum += (base*(1.-metal)/3.141593 + dist*vis*fresnel)*nl*fade*fade*camera.lights[i].w/(12.56637*d2);
+    }
+    // Approximate exposure and shoulder. The production camera uses a filmic LUT.
+    let exposed = sum / 710.;
+    return vec4f(exposed/(1.+exposed),obj.color.a * v.tint.a);
+}

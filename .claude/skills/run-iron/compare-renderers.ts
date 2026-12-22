@@ -69,7 +69,7 @@ if(mode==='capture') {
   await page.waitForTimeout(1500);
   await page.locator('[data-panel-id="stress"]').screenshot({path:resolve(artifacts,`renderer-iron-${count}-dpr${dpr}.png`)});
   const t=c.transform2d[field];
-  const fixture={format:1,source:'src/document_bridge/stress.rs / canonical save',requestedShapes:count,field:[t.x,t.y],sampleIndex:shapes.findIndex(s=>s.id===sample),physicalSize,shapes};
+  const fixture={format:1,source:'engine-bevy/src/document_bridge/stress.rs / canonical save',requestedShapes:count,field:[t.x,t.y],sampleIndex:shapes.findIndex(s=>s.id===sample),physicalSize,shapes};
   if(shapes.length!==count+1||fixture.sampleIndex<0)throw new Error('wrong exported primitive count/sample');
   writeFileSync(resolve(artifacts,`fixtures/stress-${count}.json`),JSON.stringify(fixture));
   console.log(JSON.stringify({type:'fixture',count,primitives:shapes.length,physicalSize,sha256:createHash('sha256').update(JSON.stringify(fixture)).digest('hex'),environment}));

@@ -16,7 +16,7 @@ import { inflateSync } from "node:zlib";
 // event lines the expected outputs include (`applied …`, `redraw (…)`,
 // `solve:`, drag locks) are DEBUG and off without it.
 // `showcase=0`: no contexts showcase, so scripts' ids follow the demo scene's.
-const DEFAULT_URL = process.env.URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&showcase=0&demo&bevy=debuglog";
+const DEFAULT_URL = process.env.URL ?? "http://localhost:5173/Ironfell/?showcase=0&demo";
 // A script's `nav <url>` names :5173; with `URL` set (a worktree's own Vite),
 // it goes to the same path and query on URL's host instead.
 function navTarget(raw: string | undefined): string {
@@ -73,7 +73,10 @@ page.on("console", (m) => {
   if (text.includes("drawn a frame late")) late.push(text);
   // Rust panics can be caught by the frame wrapper rather than surfacing as
   // pageerror. They must still fail a smoke/benchmark run.
-  if (text.includes("panicked at")) commandFailed = true;
+  if (/panicked at|Caught rendering error|renderer stopped|path tessellation failed/i.test(text)) {
+    commandFailed = true;
+    if (errors.length < 10) errors.push(text.slice(0, 500));
+  }
 });
 
 // Default panel offsets are CSS px. Benchmarks address physical panel px,
@@ -166,6 +169,13 @@ async function run(line: string) {
       // The overlay leaves before the document is fully in: the showcase
       // (a few seconds in a dev build) follows the demo.
       await page.waitForFunction(() => (globalThis as any).__documentOpened !== undefined, undefined, { timeout: 60_000 }).catch(() => {});
+      // The retained editor can sleep immediately after presenting.
+      if (await page.evaluate(() => (window as any).__iron?.engine === "retained")) {
+        await page.waitForFunction(async () =>
+          (await (window as any).__iron.command({op: "frame_stats"})).work.presents > 0);
+        await readPanel();
+        return out(`ready in ${Date.now() - t0} ms (retained); viewer panel ${JSON.stringify(panel)}`);
+      }
       let last = -1;
       let frames = 0;
       for (let i = 0; i < 120; i++) {
@@ -356,7 +366,7 @@ async function run(line: string) {
           commands: t.commands,
           culled: t.culled,
           drawn: t.drawn,
-          // Raster tiles (src/vector/raster.rs): bake time, and the counts
+          // Raster tiles (engine-bevy/src/vector/raster.rs): bake time, and the counts
           // without the per-view picture.
           bake: phase("bake"),
           raster: t.raster && (({ views, ...rest }: any) => rest)(t.raster),

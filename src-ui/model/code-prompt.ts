@@ -65,6 +65,7 @@ declare const iron: {
                                               // a string matches literally; context lines 0..5 (1), limit 1..200 (50)
   };
   runIdentity(): Promise<{ instance: string; version: number }>; // document installation and version at script start, before any edits
+  contexts(): Promise<{definitions: (ContextSpec & {name:string})[]; fields: {path:string; view:boolean; options:string[]; doc:string}[]; states:string[]; tools:string[]}>; // effective rules, vocabulary and defaults
   tokens(): Promise<{ theme: 'light' | 'dark'; tokens: { name: string; light: string; dark: string; id: string | null }[] }>; // every '@name', both colours, the theme shown
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
@@ -193,7 +194,7 @@ interface Annotation { id: string; type: 'path' | 'rect' | 'ellipse' | 'text'; b
 
 type NodeRef = Ref | string;   // a Ref from this tx, or an id "#12"
 interface Ref { id?: string; out(name?: string): Out }  // id is set by commit(); out: a placed part's output, a model's data field, a param's value
-interface Out {}               // a live value, used as an input
+interface Out { readonly formula: string }               // a live value, used as an input
 type Padding = number | [number, number] | [number, number, number, number];
 type Align = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'stretch';
 type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-between';
@@ -207,16 +208,26 @@ interface ComponentSpec {
   outputs?: Record<string, string>;
   kernel?: string;                // JS kernel: function run(inputs, ui) { return { data, scene?, size? } }; output ports bind to data[name]
   slots?: string[];               // named slot groups ('default', 'header'…) that receive authored children of each placed instance
-  build?: (c: { in(name: string): Out; size: { width: Out; height: Out }; stack: any; grid: any; slot(parentOrName?: Ref | string, name?: string): Ref;
+  build?: (c: { root: Ref; in(name: string): Out; size: { width: Out; height: Out }; stack: any; grid: any; slot(parentOrName?: Ref | string, name?: string): Ref;
+    // Builds one reactive template. The callback runs once. key is an optional Iron formula such as "t => t.id".
+    repeat(parent: Ref, each: Out, build: (row: Ref, item: Out, index: Out) => void, options?: {name?: string; key?: string}): Ref;
     node(parent: Ref, type: string, props?: Record<string, unknown>): Ref; place(def: string | Ref, parent: Ref, o?: BoxOpts & { inputs?: Record<string, unknown> }): Ref;
     kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref; output(name: string, value: Out): void }) => void;
 }
 
+interface ContextSpec {
+  extends?: string; // built-in e.g. 'std:free-2d'
+  for?: string; // container selector e.g. 'type:group layout.mode=stack_x'
+  rules: ({match:string} & Record<string,string|number>)[]; // ordered, e.g. {match:'view','palette.tools':'select pen','keys.tools':'v:select p:pen'}
+}
 interface Tx {
   // Creation is write-once: create*, place and createNode with the name a node in the same parent already
   // has (same type; for place, the same part) are refused with that node's id, so re-running an old script
   // can neither stack copies nor undo what the person changed since. To change what exists, read it and
   // patch it: set, setCodeModel, delete. Give each node you make a stable name.
+  /** Replace this document's rules by name. Use context.name on a container or setViewContext for a whole page. */
+  defineContext(name: string, spec: ContextSpec): void;
+  setViewContext(page: NodeRef, name: string): void;
   createComposition(name: string, dims?: '2d' | '3d'): Ref;
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
@@ -258,6 +269,9 @@ interface Tx {
   // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,
   // gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
   // Text without a fill is '@ink', so it reads in both themes.
+  // createNode and component builder node props accept 'affords.style'. Use 'select: inert' for
+  // click-through decoration, 'select: through' for a container whose children are targets,
+  // 'drag: none; edit: none' for selectable fixed artwork. 'select: none' still allows control input.
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
   set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
@@ -311,6 +325,7 @@ type SceneItem =
   | { kind: 'rect'; key: string; x: number; y: number; width: number; height: number; rx?: number; borderRadius?: number } & Paint & Interactive
   | { kind: 'line'; key: string; x1: number; y1: number; x2: number; y2: number } & Paint & Interactive
   | { kind: 'polyline'; key: string; points: [number, number][]; closed?: boolean } & Paint & Interactive
+  | { kind: 'points'; key: string; xy: Float32Array; x?: number; y?: number; diameter?: number; color?: string; opacity?: number } & Interactive   // interleaved finite XY in local px, up to 100000 points per scene. One selectable batch with uniform paint and union coverage.
   | { kind: 'path'; key: string; d: string; x?: number; y?: number } & Paint & Interactive   // SVG path data, offset by x, y
   | { kind: 'path'; key: string; xy: number[] | Float32Array; x?: number; y?: number } & Paint & Interactive   // points x0, y0, x1, y1…: a long curve without SVG text (NaN breaks it)
   | { kind: 'text'; key: string; x: number; y: number; content: string; fontSize?: number; fill?: string; fontWeight?: number; fontFamily?: string;   // fill: '@ink'…
@@ -352,6 +367,7 @@ interface Interactive {
 
 declare const ui: {
   size: { width: number; height: number };   // the box the layout gave this model (0: none set)
+  points(p: Omit<Extract<SceneItem, { kind: 'points' }>, 'kind'>): SceneItem;
   circle(p: Omit<Extract<SceneItem, { kind: 'circle' }>, 'kind'>): SceneItem;   // and rect, ellipse, line, polyline, path, text, group, mesh3d
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself

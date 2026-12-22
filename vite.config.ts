@@ -36,7 +36,11 @@ function crossOriginIsolation(): Plugin {
   }
 }
 
-// https://vite.dev/config/
+// Resolve both the worker and page imports before Vite builds the module graph.
+// Only the selected engine's wasm-bindgen output needs to exist.
+const engine = process.env.IRON_ENGINE === 'bevy' ? 'bevy' : 'retained'
+const wasmDir = fileURLToPath(new URL('./src-ui/wasm/', import.meta.url))
+
 export default defineConfig(({ mode }) => ({
   // No preload plugin: it put every chunk (the app, the engine's glue) in
   // index.html, so the scopes page fetched the engine it exists to avoid
@@ -50,16 +54,20 @@ export default defineConfig(({ mode }) => ({
       }
     },
   }],
-  define: { __IRON_FRONTEND_VERSION__: JSON.stringify(frontendVersion()) },
+  define: {
+    __IRON_FRONTEND_VERSION__: JSON.stringify(frontendVersion()),
+    __IRON_ENGINE__: JSON.stringify(mode === 'native' ? 'native' : engine),
+  },
   base: mode === 'native' ? './' : '/Ironfell/', // Updated to match the actual repository name
   root: '.',
-  cacheDir: '.agents/vite',
+  cacheDir: `.agents/vite-${engine}`,
   build: {
     outDir: mode === 'native' ? 'dist-native' : 'dist',
 
   },
   resolve: {
     alias: [
+      { find: /^iron-wasm\/(webgpu|webgl2)\//, replacement: wasmDir + (engine === 'bevy' ? '$1/' : 'retained/') },
       ...(mode === 'native' ? [
         { find: /^\.\/adapter_bridge$/, replacement: fileURLToPath(new URL('./src-ui/runtime/native_bridge.ts', import.meta.url)) },
         { find: /^\.\/document_agent$/, replacement: fileURLToPath(new URL('./src-ui/runtime/document_agent_native.ts', import.meta.url)) },
@@ -92,8 +100,7 @@ export default defineConfig(({ mode }) => ({
   // Ensure WASM files are treated as assets
   assetsInclude: ['**/*.wasm'],
   worker: {
-    // The worker dynamically imports one of two wasm-bindgen glue modules
-    // (webgpu / webgl2), which requires code-splitting. Vite's default worker
+    // Dynamic wasm-bindgen imports require code-splitting. Vite's default worker
     // format is `iife`, which cannot code-split, so the build fails without
     // this. No runtime change: adapter_bridge.ts already constructs the worker
     // with `{ type: "module" }`, so this only makes the bundle match how the

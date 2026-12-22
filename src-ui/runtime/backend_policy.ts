@@ -1,7 +1,7 @@
 /**
  * Which graphics backend this browser should run.
  *
- * Two artifacts are built from one source tree (see `[features]` in Cargo.toml).
+ * Retained is WebGPU-only. The policy below selects between two Bevy builds.
  * They are not interchangeable: bevy compiles its WebGL2 paths out when the
  * `webgpu` feature is present, so the choice is made here and the matching wasm
  * and wasm-bindgen glue are loaded together.
@@ -79,7 +79,7 @@ export function backendOverrideFromUrl(): Backend | null {
  * to return an adapter behind a disabled flag, a blocklisted GPU, or a crashed
  * GPU process. Only a non-null adapter proves the WebGPU build can start.
  */
-async function canUseWebGpu(): Promise<boolean> {
+export async function canUseWebGpu(): Promise<boolean> {
     const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
     if (!gpu) return false;
     try {
@@ -94,6 +94,7 @@ async function canUseWebGpu(): Promise<boolean> {
  * preferred and available, so this never resolves to a build that cannot start.
  */
 export async function chooseBackend(): Promise<Backend> {
+    if (__IRON_ENGINE__ === 'retained') return 'webgpu';
     const override = backendOverrideFromUrl();
     if (override) {
         // An override may name a backend this browser cannot run. That is the

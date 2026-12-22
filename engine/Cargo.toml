@@ -1,0 +1,36 @@
+[package]
+name = "iron_engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "lib.rs"
+
+[dependencies]
+base64 = "0.22"
+sha2 = "0.10"
+png = "0.18"
+iron_spatial = { path = "../core/iron_spatial" }
+iron_document = { path = "../core/iron_document" }
+serde.workspace = true
+serde_json.workspace = true
+glam = "0.32"
+wgpu = { version = "30", default-features = false, features = ["std", "webgpu", "wgsl"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["OffscreenCanvas","Performance","WorkerGlobalScope"] }
+console_error_panic_hook = "0.1"
+bytemuck = "1"
+iron_text = { path = "../core/iron_text" }
+kurbo = "0.13.1"
+peniko = "0.6.1"
+lyon_tessellation = "1.0.23"
+log = "0.4"
+
+js-sys = "0.3"
+iron_svg = { path = "../core/iron_svg" }
+
+[features]
+coax-probe = []

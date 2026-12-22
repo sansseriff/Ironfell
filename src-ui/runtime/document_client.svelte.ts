@@ -213,11 +213,12 @@ export class DocumentClient {
     this.error = '';
     const view = (q: ViewQuery) => this.request('documentView', { query: { scope: null, depth: null, ...q } });
     (window as any).__iron = {
+      engine: __IRON_ENGINE__,
       // Diagnostic access to JSON-returning operations, including contract errors.
       command: (command: DocumentCommand) => this.command(command),
       rawDocumentCall: async (fn: string, args: unknown[]) => JSON.parse(await this.request('documentCall', { fn, args })),
       subscriptions: () => this.subscriptions.stats(),
-      protocolState: () => ({ generation: this.generation, pending: this.pending.size, session: this.sessionId, version: this.version, sessionVersion: this.sessionVersion, resolvedVersion: this.resolvedVersion, canUndo: this.canUndo, canRedo: this.canRedo }),
+      protocolState: () => ({ engine: __IRON_ENGINE__, generation: this.generation, pending: this.pending.size, session: this.sessionId, version: this.version, sessionVersion: this.sessionVersion, resolvedVersion: this.resolvedVersion, canUndo: this.canUndo, canRedo: this.canRedo }),
       save: () => this.save(),
       load: (text: string) => this.load(text),
       scope: () => this.scopes?.state() ?? this.scope,
@@ -756,6 +757,10 @@ export class DocumentClient {
     this.imageAssets.reset();
   }
 
+  async frameTrace(action: "start" | "detail" | "read" | "stop", owner: string) {
+    return JSON.parse(await this.request("documentCall", {fn: "frame_trace", args: [action, owner]}));
+  }
+
   private request<T extends ClientRequest['ty']>(ty: T, payload: RequestPayload<T>): Promise<any> {
     if (!this.post) return Promise.reject(new Error('no session'));
     return this.pending.request((requestId, sessionId) => this.post!({ ty, requestId, sessionId, ...payload } as UiRequest), 15000);
@@ -797,32 +802,32 @@ export class DocumentClient {
     if (this.scopes) return this.scopes.exportFile();
     const snapshot = await this.save();
     const hashes = await this.command({ op: 'image_assets', snapshot });
-    return { name: 'iron-document', text: await packScopeFile(snapshot, hashes, hash => this.imageAssets.read(hash)) };
+    return { name: 'iron-document', contents: await packScopeFile(snapshot, hashes, hash => this.imageAssets.read(hash)) };
   }
 
   /** Save to a download, named after the open scope (Export in the scope
    *  menu), or iron-document.json on an ephemeral page. */
   async download(): Promise<void> {
-    const { name, text } = await this.portableFile();
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const { name, contents } = await this.portableFile();
+    const json = typeof contents === 'string';
+    const url = URL.createObjectURL(json ? new Blob([contents], { type: 'application/json' }) : contents);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${name.replace(/[^\w.-]+/g, '-') || 'iron-document'}.json`;
+    a.download = `${name.replace(/[^\w.-]+/g, '-') || 'iron-document'}.${json ? 'json' : 'iron'}`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   /** Open a saved document, or import an .svg into the view as a paste. */
   async openFile(file: File): Promise<void> {
-    const text = await file.text();
     if (file.name.toLowerCase().endsWith('.svg') || file.type === 'image/svg+xml') {
-      await this.importSvg(text);
+      await this.importSvg(await file.text());
       return;
     }
     // A saved document opens as a new scope (scopes.md D4).
-    if (this.scopes) await this.scopes.importFile(text, file.name.replace(/\.json$/i, ''));
+    if (this.scopes) await this.scopes.importFile(file, file.name.replace(/\.(json|iron)$/i, ''));
     else {
-      const { document, images } = await unpackScopeFile(text);
+      const { document, images } = await unpackScopeFile(file);
       checkImages(await this.command({ op: 'image_assets', snapshot: document }), images);
       for (const bytes of images.values()) await this.imageAssets.store(bytes);
       await this.load(document);

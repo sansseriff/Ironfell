@@ -1,0 +1,377 @@
+# Scaling and correctness gates
+
+Extend [existing qualification](../renderer-qualification.md) and
+[the live harness](../../../benchmarks/render/coax3d/standalone/README.md).
+These are proposed checks. Current results cover a subset.
+
+* Pair equal viewport, camera, output color, DPR, AA, data, panel subscriptions,
+  animation and feature settings. Record build identity and backend. Alternate
+  order or isolate fresh launches for irreversible changes. Report cold,
+  warm, CPU per presented frame, idle CPU per second, worker p50/p95,
+  retired instructions where available, draw/pass counts, GPU timing
+  where supported, upload bytes, peak and resident memory. Separate input
+  latency, JIT and waits. Verify the expected number of accepted answers,
+  changed objects and presents. A dropped update never counts as speed.
+* Demand sweep with zero, one, 160, 10k and 100k objects and 1M plot samples.
+  Hold visible count fixed while total grows. Then vary visible count with
+  constant dirty count. Finally change one, 1%, and all rows at constant
+  visibility. Repeat with two views, one sleeping. Inspect work against
+  changed and visible counts separately. Compare dense throughput against
+  a simple contiguous rebuild. Report break-even points for indexing.
+* Empty steady state needs zero new passes, writes, jobs or target allocations
+  after the required clear. Static present-only exposure reuses prepared
+  content. One moving object must avoid unrelated mesh or plot scans.
+  An unused 3D feature should leave counts unchanged on a 2D-only page.
+  Hidden work remains live when read by a visible dependent. Hold a high-DPI
+  resize and memory pressure run long enough to verify release and recovery.
+* Compare every changed scene to a fresh rebuild and independent references
+  at 1×, 2×, 5K, fractional pan, extreme coordinates, tiny contours,
+  linear and sRGB blends, masks, SVG emoji, nested cameras, transparent
+  crossing, device loss and reordered async results. Use exact IDs, topology,
+  event logs and scientific sample values. For pixels isolate edges, interior,
+  area and flicker. Keep the known three-pose one-step tolerance only for
+  the direct-forward control. Document deliberate oracle differences.
+* Run real WebGL2, WebGPU and native Metal. A native reduced-limit device
+  catches some errors but cannot validate GL translation or presentation.
+  Check 60 and 120 Hz when available. The 120 Hz budget is 8.33 ms elapsed.
+  Retain the 0.5 ms simple synchronous work target as a separate diagnostic.
+  Require ≥50% paired median total CPU reduction for animated Coax in the
+  matched editor, report dispersion and tail regressions. The prior 36.8%
+  fullscreen reduction used different coverage and does not pass this gate.
+
+Before removing redundant transform writes, let the camera's awake tail
+expire and verify a pure material edit, geometry edit, light change or
+removal wakes exactly the affected cameras. In src/bevy_app/scene3d.rs
+the content scan checks transform and highlight changes. Materialization
+currently reinserts pose on recolor. Prove the wake with explicit causes
+before optimizing the scan. Count scans of sleeping cameras, texture
+commands and converted targets, including lazy pipeline creation in
+src/vector/retained.rs. Include a matched-exposure stock PBR image diff
+before any 3D coverage claim. The forward self-comparison cannot replace it.
+
+## Component recomputation and interactive latency · 21 December 2026
+
+Proposed checks for iron_engine WebGPU. Keep the current Chromium automatic
+frame hold enabled where supported. Changes to that default require both
+latency and whole-app energy evidence below.
+
+### Refraction as the first component test
+
+Use [Refraction](../../../core/demo/gallery/refraction.xml) with its fixed
+domains. Preserve the public plot interface and examine the existing
+[plot children](../../../core/iron_document/src/std/plot_line.component.js) before
+adding components. Authoring and computation boundaries need not coincide.
+The [reactive plot](../../specs/plot.md#reactive-plot-components) separates
+overlay motion from the geometry batch. Test the work behind each binding.
+
+* Move the angle. Update rays, readouts and the marker including its label.
+  Inside the plot require zero series scans, tick generation, grid rebuilds
+  and unchanged series uploads after warmup. Hide and restore the marker
+  across total internal reflection without projecting the entire page.
+* Change an index. Verify changed curve samples, critical line and marker
+  against a cold evaluation. Preserve unrelated axes for fixed limits.
+  Separately test autoscale where a mark can legitimately change the domain.
+* Change dimensions or scales and verify dependent geometry updates. Test
+  two placements at different sizes and a sleeping consumer that wakes
+  directly at the latest state. Include the existing two-meter test from
+  [instance cache](../../specs/instance-cache.md) and the [3D jacket
+  checks](../../bitter-lesson/mission.md#first-3d-check--fine-grained-reactivity-on-the-coax-cutaway).
+
+### Recorder independent of frame hold
+
+Correlate input sequence, worker tick, model request and answer, graph
+change, view redraw and submission. Keep a bounded history and freeze it on
+bursts. Distinguish measured times from inferred deadlines. A MessageChannel
+release is neither GPU completion nor display presentation. A sleeping view
+is not a dropped frame. For a selected frame expose the triggering read,
+executed computation, output change, projection fallback reason, recordings,
+packed bytes and actual writes separately. Check overhead with recording
+off, recording alone and the visible overlay. Include browsers without SAB.
+
+### Decision rule for Chromium
+
+Keep location of rendering, input coalescing and isolation fixed. Compare
+automatic scheduling, the same worker policy with the wait disabled, current
+frameHold=off, worker rAF and fixed late. Disabling the controller changes
+playback timing too. Use repeated interleaved runs on verified 60, 120 and
+144 Hz displays, including high DPR, cheap pans, expensive slider edits,
+bursts of uploads, busy DOM and playback. Include runs long enough to see
+repeated bursts. Use an independent visual input marker and presentation
+trace or high-speed capture. Compare absolute input-to-visible latency,
+tails, consecutive misses and relative DOM/canvas timing. A synchronized
+pair of late frames is still late.
+
+Only retire or disable the default if a replacement matches or beats the
+best latency across representative loads and the incremental cost of
+holding exceeds 30% of whole-app power. Estimate that share as
+(P_hold − P_matched_without_wait) / P_hold using baseline-subtracted
+whole-app power at equal useful output, including worker, page, GPU and
+browser overhead. Report uncertainty, equivalent-duration energy and thermal
+conditions. CPU time, spin duration and worker-only ratios are insufficient.
+If attribution or latency remains uncertain, retain the default.
+
+### iron_engine frame inspector
+
+In developer mode enable **Show FPS** on a composition and click its chart.
+The readout counts that panel's redraws. The six-second inspector covers
+the whole web engine. Click a column or **Slowest** to freeze, then step
+between ticks. **Resume** clears the window. **Export** saves the displayed
+window, including node names when recorded. Inspect exports before sharing.
+**Trace reads** restarts with additional graph instrumentation. **Catch bursts**
+restarts and freezes on two long ticks or two long page intervals within
+100 ms. Long means over one median page interval for ticks and 1.5 intervals
+for rAF, with at least 12 page intervals available. This heuristic can fire
+on unrelated page work. The highlighted tick is the nearest in time.
+
+**Auto-save >5 ms** keeps recording across panel closure and tab changes
+in the same editor. It disables Catch bursts so a single incident cannot
+stop capture. Pause, picking a tick or Slowest stops the recorder. Resume
+starts a new window. Reload disarms capture but keeps saved data.
+**Export saved** downloads one JSON file. **Clear saved** deletes this
+origin's stored windows. No automatic upload. Inspect node names and
+control labels before sharing.
+
+A window is one drain containing a tick strictly over 5 ms plus up to
+300 ms of preceding context. IndexedDB stores the latest 64 JSON windows
+per browser origin. Adjacent windows can overlap. Use session and tick to
+deduplicate. The slow array identifies triggering ticks and peak identifies
+the largest. Interaction labels describe engine gestures and control
+targets. Nearby browser events include panel and control labels, action and
+CSS coordinates. These events are context, not proof of causality. Light
+mode includes changed leaves for ticks already over budget at sampling.
+Enable Trace reads before capture for graph evaluation details. Page rAF
+and scheduler waits accompany a trigger but do not trigger storage alone.
+An abrupt exit can lose the current drain.
+
+The Chrome regression uses a real Refraction slider and a synthetic
+26 ms worker delay. It verifies hidden capture, target name and property,
+reload, combined export, clearing and eviction after 66 writes. Next
+measure the recording cost during continuous overload and correlate
+short engine ticks with compositor stalls.
+
+* Capture is opt-in. Rust keeps 256 ticks and reports overruns. The inspector
+  drains every 250 ms and retains up to 2,048 entries per stream. Pause
+  freezes the last drain. It discards any subsequent pending batch. Closing
+  stops capture unless auto-save is enabled. A stale reader cannot stop another panel's recording.
+* Tick time spans JS entry through sampling near the end of the Rust tick.
+  It includes stalls, worker motion handling and diagnostic work. Main-thread
+  mouse dispatch and other work outside the tick are excluded. Graph rows
+  include work since the last drain of the Store at a tick boundary, which
+  can include edits before this tick. A newer read is evidence of a changed
+  input, never proof of the only cause. Up to 48 rows prioritize queries.
+  Only the first 24 changed leaves and 32 renderer events are shown.
+* Model collection includes waiting and parsing within graph time. It
+  doesn't measure JS execution. Match request and reply by node and sequence
+  across ticks. Submit includes surface acquisition, canvas composition,
+  queue submission and the present request. 2D packed bytes are distinct
+  from the tracked raster, 3D and point writes. Those counters cover a
+  subset of GPU transfers. No GPU completion or scanout is observed.
+* Window and worker clocks use timeOrigin plus local timestamps. Motion
+  sequence counts worker receipts. Page intervals use rAF timestamps.
+  Scheduler estimates are optional. The live scheduler inset can include
+  waits for release after computation. The Chromium policy is unchanged.
+
+**Evidence.** Chrome WebGPU, Refraction, iron_engine. In a 2× trace the
+angle edit changed the marks. Series and reference-line repeat evaluations
+both ran and returned equal. The JavaScript query ran. Page projection
+fell back at the incident arrow group (#A7, non-leaf or hidden occurrence).
+One such tick recorded 59 changed leaves, 12 recordings, 59 placements and
+424,856 packed bytes. That documents two separate sources of work. It
+doesn't establish the cause of periodic long frames on a physical display.
+
+**Next check.** Follow the [plot study](../research/plot-dataflow.md) for
+the multi-series and automatic domain checks. Independently test retained updates of group
+transforms against cold output including visibility, clipping and picking.
+Track model execution, series visits and input bytes directly before
+claiming savings. The [tracing study](../research/computation-tracing.md)
+describes the remaining gaps in causal attribution.
+
+**Recorder cost check.** Run `OVERHEAD=1 bun .claude/skills/run-iron/retained-trace.mjs`
+with BASE set to the editor. Chrome headless, Metal, 1800×1120 at 2×,
+automatic worker hold, iron_engine wasm-bench. Three interleaved passes per
+condition, each with 73 adapter ticks and 72 full projections. Excluded
+the initial pointer pass which closed the settings menu and had no edits.
+Median of the three run medians measured by the independent adapter timer
+was 2.88 ms closed, 2.95 ms recording, 2.94 ms with the light inspector
+visible and 3.06 ms recording detailed reads without the UI. These short
+runs cannot resolve small differences reliably or measure main-thread
+observer cost, energy or input-to-display latency.
+
+The ordinary script passed in Chrome at 2× automatic, 1× hold disabled,
+1× main and 1× without isolation. Idle engine tick counts stayed flat.
+A separate 26 ms artificial worker delay triggered a freeze with 16.67 ms
+maximum page interval. No claim about Safari, Firefox or the source of
+unsimulated bursts. Editor tests passed at both densities, plus the stream,
+interaction and six smoke assertions. Native document tests passed with
+692 successes and nine ignored after repairing stale gallery fixture paths.
+
+[Fourier playback](../../../benchmarks/render/frame/fourier.md) exercised the recorder directly. [Retained follow-up](../../../benchmarks/render/frame/fourier.md#retained-follow-up-21-december-2026) requires zero requests and full projections during warm cursor motion. The editor test moves nested rectangular and elliptical clips, hides and restores a leaf and checks pixels against forced reprojection. [Repeat insertion during motion](../../../benchmarks/render/frame/fourier.md#incremental-collections) checks zero projections, actual row additions, removals and reuse. Next measure presentation independently.
+
+### View contexts and chrome in iron_engine
+
+The [Chrome context fixture](../../../.claude/skills/run-iron/retained-contexts.mjs)
+sets a page notation, enters a group with a different palette, checks a
+selected-state drag override, rejects a malformed rule and undoes the
+change. At 1× and 2× it checks custom accent pixels, resize and rotation
+cursors, resizing, red guide pixels during a sibling move, their removal,
+and hover appearing and clearing. Native tests cover cancellation, undo,
+a rotated resize, grid and modifier bypass. The frozen renderer supplies
+the default colors, grip sizes, cursor assets and guide conventions.
+The [tool fixture](../../../.claude/skills/run-iron/retained-tools.mjs)
+reproduced a missed double-click 3.5 CSS px from a 2 px pen curve.
+Round solid strokes now have a five CSS pixel minimum picking radius at
+default tolerance. Dashes still use their painted outline. Plot image
+comparisons park the pointer consistently to separate hover from document pixels.
+
+The current scope is one 2D selection. Move snapping uses visible stable
+siblings in the same composition. Verify resize and pen guides, nested
+embeds, multi-selection and additional shape handles separately. Test each new
+context mechanism on a JS-authored example as well as the built-in page.
+
+### Picking and creation parity in iron_engine
+
+21 December 2026. The frozen host still contains Iron interaction semantics.
+Use those sources and their gesture fixtures as references. Keep durable
+edits in iron_document and transient input and overlays in the active host.
+
+1. **Picking.** [Candidate traversal](../../../engine-bevy/src/bevy_app/picking.rs#L636)
+   uses spatial bounds, ancestor clips, paint order and local transforms.
+   [Local tests](../../../engine-bevy/src/document_bridge/materialize.rs#L178)
+   use fill winding and distance to the path with a fixed five-unit tolerance.
+   iron_engine now uses its recorded paths, actual stroke widths and fills.
+   [Chrome checks](../../../.claude/skills/run-iron/retained-plot.mjs) passed
+   at 1× and 2× for curves, negative space, fills, trims and dashes over a
+   rectangle, four plot pan origins, undo and a JS-authored inert overlay.
+   [Drawing and selection](../../../.claude/skills/run-iron/retained-tools.mjs)
+   passed at 1× and 2× in Chrome. Hover and press share a context target.
+   Tests cover nested selection, modifier selection, Escape, movement under
+   a stationary pointer, undo and JS-authored through, drag and edit rules.
+   Sparse patches use the union of old and new bounds to invalidate hover.
+   Full searches still scan reverse paint order. Next test same-version
+   replacement and state-dependent policies, including interaction bindings.
+2. **Rectangle and ellipse.** Follow [shape_tool.rs](../../../engine-bevy/src/bevy_app/shape_tool.rs).
+   Route toolbar and keymap commands into one active tool. Resolve the
+   destination and transform at press, including artboards and component
+   mains. Preview the box without document edits. Check reverse drag,
+   Shift aspect lock, Alt center, both together, grid and bypass, a 100×100
+   click, Escape, release, selection, return to select and single undo.
+3. **Pen.** Follow [pen.rs](../../../engine-bevy/src/bevy_app/pen.rs)
+   and the [gesture fixtures](../../../.claude/skills/run-iron/gestures.txt#L73).
+   Build on the same destination, coordinate conversion and overlay.
+   Click places a corner, drag mirrors handles, first anchor closes,
+   Enter or Escape finishes open. Verify one undo per point and no saved
+   rubber band. Then test shape-preserving cubic splits including the
+   closing edge, removal, snapping and handle editing. Retain editable
+   path, contour and point identity. Test resulting document data as well
+   as pixels and selection.
+
+The same iron_engine Chrome runs verified shape previews, reverse drags,
+centered circles, cancellation, click sizing, ellipse conversion and undo,
+pen closure, insertion, removal, direct anchor and mirrored handle editing.
+Eight native controls tests passed, including artboard placement, grid
+bypass, exact cubic subdivision and closed seam removal. Component-main
+destination search still approximates painted descendants with bounds.
+Next cover clipped mains, conversion with binding cuts, unequal handles
+and tool changes across panels. The frozen host was only a reference.
+
+
+### Independent interaction layers in iron_engine
+
+21 December 2026 · Chrome WebGPU on macOS, normal demo worker, 1× and 2×.
+[Overlay fixture](../../../.claude/skills/run-iron/retained-overlays.mjs)
+uses the same square, linked shadow and embedded assembly as the smoke test.
+On 4a6d3c03 at 1×, moving onto and off the square visited 34 placements,
+composed twice and rendered the embedded camera twice. The new path presents
+twice with zero document placements, batch bytes, projections, compositions,
+world rebuilds or camera draws. The hover crop changes and returns to the
+original pixels. The overlay paints 7,056 physical pixels at 1× and 27,556 at
+2×, with no paint on clear. These count rectangular target area, excluding
+MSAA and final presentation. This establishes skipped work. It does not
+measure input-to-display latency or guarantee lower frame time.
+
+The [reactive execution study](../research/reactive-execution.md) distinguishes
+membership, contents, resource handles and execution. The implementation uses
+one settled Store delta and applies that distinction at three boundaries.
+
+- Selection relations and the session nodes created on first selection are
+  metadata. Keep resolved changes from selection bindings. A selection with
+  no drawing consumers updates the overlay alone.
+- Resolve highlight geometry through occurrence indices and group ranges.
+  Keep the panel image and page batches across hover, selection, previews
+  and guides. Paint a clipped premultiplied layer, reuse its texture and
+  binding at equal extent and release it on clear or panel removal. Trim
+  scratch attachments against live extents. A page edit currently refreshes
+  active chrome conservatively.
+- The 3D world reads composition membership and resolved mesh and pose leaves.
+  A 2D position edit and duplication of the animated square both redraw the
+  document while retaining the embedded camera image. Reuse requires the
+  same world revision token, page, camera uniforms and target extent. Equal
+  dimensions alone cannot establish validity. A world rebuilt in the same
+  slot receives a fresh token. The live Coax and cube controls separately
+  exercise changing views, reorder, empty and refill. The native
+  `forward_pages_rebind_patch_and_retire` GPU test checked revision identity
+  for two cameras before divergence, after catch-up and after replacement.
+
+The [context fixture](../../../.claude/skills/run-iron/retained-contexts.mjs)
+checks the four inset circle centers, cursor, 30-unit all-corner and Alt
+single-corner results, Alt-drag retargeting, Escape and single undo.
+The [clipboard fixture](../../../.claude/skills/run-iron/retained-clipboard.mjs)
+uses real Ctrl and Cmd events and checks fragment identity, geometry,
+one native paste event, fresh IDs and one undo per paste. Run it in a test
+browser with clipboard permissions. Ctrl+V on macOS can request clipboard
+access. The tab's last copy is available if reading is denied.
+
+Next measure hit testing and overlay target allocation during rapid movement
+over large scenes. Picking still searches painted items back to front. A
+large group or widely separated guides can still cover most of a panel.
+Check delayed consumers, device loss and simultaneous independent edits
+before claiming general cache or gesture parity.
+
+## Image placement and crop in iron_engine
+
+Chrome at 1× and 2×, 21 December 2026. The retained-images test dispatches
+file drops with a DataTransfer, then drives actual pointer and keyboard input.
+A red/blue PNG uploaded 96,000 bytes (200 × 120 × 4). Cropping 60 px from
+the left retained the original split in world coordinates. Cancel restored
+the frame after pan and zoom. One undo restored the original and redo
+restored the crop. Alt duplication and crop together added zero raster upload
+bytes. This counter excludes geometry and compositing. JPEG and HEIC also
+passed pixel checks. A simple SVG dropped as an editable rectangle and undo
+removed its green pixels. The API import reported one node and no cuts.
+
+The saved JSON carried a typed hash. The Document download opened in a
+clean browser context with all three uploads and the expected hash. See
+[scope format](../../specs/scopes.md) for the binary layout. The image_asset
+worker RPC still transiently encodes bytes as base64. The worker holds verified
+compressed PNGs for the document lifetime. Live pages share a texture by hash
+and the bin holds a weak GPU reference. Missing asset arrival invalidates
+waiting pages. No memory-pressure policy has been qualified.
+
+Drop takes the first supported file. Source images are limited to 16 MiB,
+8192 px per side and 16 MP. HEIC dimension validation follows decoding.
+The stored PNG may be downsampled to fit 4096 px, 8 MP and 4 MiB. Crop keeps
+that stored source intact. Double-click or Enter on a selected image in its
+own editable view uses the crop context. Nested occurrences remain unverified.
+
+The shell sends typed UiRequest messages. Drops and clipboard insertion use
+Paste. The command registry now owns mod+v and clipboard reads use command
+metadata. Native paste events still provide trusted browser access. The shell
+still lists tool keys and held camera keys and handles lifecycle cancellation.
+Move those lists to shared command metadata before claiming arbitrary key
+remapping. Next test nested images, low-memory wake and [large SVG replay](../research/svg-residency.md).
+
+## Large SVG import in iron_engine
+
+21 December 2026, Chrome WebGPU headless, 1×, single runs. The 11 MB Prussia coat of
+arms ended the session. kurbo 0.13.1 and 0.13.2 return NaN points when stroking some
+short straight cubics whose handles meet an endpoint, and lyon panics on NaN. Nine of
+7,987 outlines in that file were affected, none in two 50k-node maps. The renderer now
+flattens such a path before stroking, and refuses non-finite input before lyon. Drawing
+and dash picking share the helper. The file imports and draws.
+
+Paris map, 50,628 nodes: ~7 s import (4.8 s building geometry), 35 ms per pan frame with
+all ~50,000 placements revisited, 78–134 ms per zoom frame. Isolated layers disable pan
+replay for the whole page (`Scene::retain_pan`). 5,000 plain paths panned in 0.1 ms and
+dragged one shape in 2.8 ms, visiting every placement. 20,000 ungrouped paths blocked for
+about 10 s while the shell resent its growing list of watched IDs (`publishInterests`).
+Next fix those three costs, then decide on raster tiles.

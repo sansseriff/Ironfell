@@ -96,7 +96,7 @@ export async function runCommand(post: Post, id: string, at: { x: number; y: num
   const spec = registry.get(id);
   if (!spec) { console.warn(`unknown command ${id}`); return; }
   if (spec.runs === 'shell') {
-    if (id === 'paste-here') {
+    if (spec.clip === 'read') {
       // A menu click is a user gesture, so the clipboard may be read; if it
       // refuses, the tab's own last copy pastes.
       let text = '';

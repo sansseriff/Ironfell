@@ -180,7 +180,7 @@
   {#if storage}
     <p class="storage">{bytes(storage.usage)} used of {bytes(storage.quota)} available to this site</p>
   {/if}
-  <input type="file" accept=".json,application/json" bind:this={fileInput} hidden onchange={onFile} />
+  <input type="file" accept=".iron,.json,application/json" bind:this={fileInput} hidden onchange={onFile} />
 </main>
 
 <AlertDialog.Root open={!!deleting} onOpenChange={(o) => { if (!o) deleting = null; }}>

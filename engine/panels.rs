@@ -1,0 +1,2009 @@
+//! One transparent canvas. Each panel retains its own placements and each
+//! camera its own forward buffers so all can be submitted together.
+use super::*;
+use display_list::{DrawCmd, Recorded};
+use glam::{Mat4, Vec3};
+use iron_document::{
+    Value as DocValue,
+    composition::{self, Dims},
+};
+use kurbo::{Affine, Rect};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
+
+// Selection lives in the session tree. Its relations affect chrome, while
+// consumers of selection still report their resolved leaves in the same delta.
+pub(super) fn scene_structure(doc: &Store, delta: &iron_document::Changes) -> bool {
+    if scene_relations(doc, delta)
+        || delta.geometry.everything()
+        || !delta.removed.is_empty()
+        || !delta.moved.is_empty()
+        || !delta.loaded.is_empty()
+        || !delta.unloaded.is_empty()
+    {
+        return true;
+    }
+    let metadata = |id: NodeId| {
+        id.is_session()
+            && doc
+                .tree()
+                .ty_of(id)
+                .is_some_and(|t| matches!(t.name(), "session" | "selection"))
+    };
+    let selection_init = !delta.created.is_empty() && delta.created.iter().copied().all(metadata);
+    (!delta.created.is_empty() && !selection_init)
+        || delta
+            .structure
+            .iter()
+            .chain(&delta.geometry.shaped)
+            .any(|p| p.map_or(!selection_init, |id| !metadata(id)))
+}
+
+fn scene_relations(doc: &Store, delta: &iron_document::Changes) -> bool {
+    delta.relations.iter().any(|&(id, _)| {
+        !id.is_session() || doc.tree().ty_of(id).is_none_or(|t| t.name() != "selection")
+    })
+}
+
+pub struct Panels {
+    canvas: web_sys::OffscreenCanvas,
+    surface: Surface<'static>,
+    config: SurfaceConfiguration,
+    d: Device,
+    q: Queue,
+    present: RenderPipeline,
+    chrome: RenderPipeline,
+    renderer: mesh::Renderer,
+    geometry: mesh::Geometry,
+    panels: HashMap<String, Panel>,
+    worlds: HashMap<NodeId, World>,
+    pages: HashMap<NodeId, Page>,
+}
+
+#[derive(Default)]
+struct Panel {
+    overlay: Option<tools::Overlay>,
+    hover: Option<NodeId>,
+    guides: kurbo::BezPath,
+    policy: iron_document::contexts::Values,
+    output: Option<TextureView>,
+    rect: [u32; 4],
+    stamp: Option<(NodeId, [u32; 2], Affine, f32, f64)>,
+    mark: Option<NodeId>,
+    chrome: Option<Chrome>,
+    embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
+    binding: Option<(TextureView, BindGroup)>,
+    scene: mesh::Scene,
+    cameras: Vec<Camera>,
+}
+
+struct Chrome {
+    bounds: Rect,
+    image: TextureView,
+    binding: BindGroup,
+}
+
+struct Raster {
+    key: mesh::TextureId,
+    view: Rc<TextureView>,
+    pixels: Vec<u8>,
+}
+struct Page {
+    missing: std::collections::HashSet<String>,
+    collections: Vec<projection::Collection>,
+    rasters: HashMap<NodeId, Raster>,
+    dirty: bool,
+    damage: Option<Rect>,
+    occurrences: HashMap<NodeId, Vec<usize>>,
+    // A group may appear through multiple instances. Store compact painting
+    // ranges rather than duplicating an ancestor index per descendant.
+    groups: HashMap<NodeId, Vec<std::ops::Range<usize>>>,
+    reads: std::collections::HashSet<NodeId>,
+    items: Vec<(projection::Item, Arc<Recorded>)>,
+}
+fn index_item(
+    groups: &mut HashMap<NodeId, Vec<std::ops::Range<usize>>>,
+    occurrences: &mut HashMap<NodeId, Vec<usize>>,
+    i: usize,
+    item: &projection::Item,
+) {
+    for &id in item.ancestors() {
+        let ranges = groups.entry(id).or_default();
+        if let Some(r) = ranges.last_mut().filter(|r| r.end == i) {
+            r.end += 1;
+        } else {
+            ranges.push(i..i + 1);
+        }
+    }
+    occurrences.entry(item.id).or_default().push(i);
+}
+impl Page {
+    // Only splice after obtaining the final order from the same settled
+    // delta as the leaf patches. Retain the actual recordings through moves.
+    fn splice(
+        &mut self,
+        doc: &Store,
+        delta: &iron_document::Changes,
+        work: &mut Work,
+    ) -> Option<()> {
+        let orders = delta.collection_orders(doc.tree())?;
+        if orders
+            .keys()
+            .any(|id| self.reads.contains(id) && !self.collections.iter().any(|c| c.owner == *id))
+        {
+            return None;
+        }
+        // Texture keys still depend on the page offset.
+        if !self.rasters.is_empty() {
+            return None;
+        }
+        // Validate all boundaries before changing any indices. A later
+        // unsupported scope can still reuse the old page for cold projection.
+        let mut edits = Vec::new();
+        for (i, c) in self.collections.iter().enumerate() {
+            let Some(order) = orders.get(&c.owner) else {
+                continue;
+            };
+            let prefix = c
+                .rows
+                .iter()
+                .zip(order)
+                .take_while(|(r, k)| r.0 == **k)
+                .count();
+            let suffix = c.rows[prefix..]
+                .iter()
+                .rev()
+                .zip(order[prefix..].iter().rev())
+                .take_while(|(r, k)| r.0 == **k)
+                .count();
+            let middle = &order[prefix..order.len() - suffix];
+            let old = &c.rows[prefix..c.rows.len() - suffix];
+            let keys: std::collections::HashSet<_> = old.iter().map(|r| r.0).collect();
+            let added: Vec<_> = middle
+                .iter()
+                .copied()
+                .filter(|id| !keys.contains(id))
+                .collect();
+            let fresh = c.prepare(doc, &mut self.reads, &added)?;
+            edits.push((i, prefix, suffix, middle, fresh));
+        }
+        if edits.is_empty() {
+            return None;
+        }
+        let mut edits = edits.into_iter().peekable();
+        let mut shift = 0isize;
+        for (i, c) in self.collections.iter_mut().enumerate() {
+            c.start = c.start.checked_add_signed(shift).unwrap();
+            if !edits.peek().is_some_and(|e| e.0 == i) {
+                continue;
+            }
+            let (_, prefix, suffix, middle, fresh) = edits.next().unwrap();
+            let start = c.start + c.rows[..prefix].iter().map(|r| r.1).sum::<usize>();
+            let end = c.rows.len() - suffix;
+            let old_len = c.rows[prefix..end].iter().map(|r| r.1).sum::<usize>();
+            let added = fresh.len();
+            let mut fresh = fresh.into_iter();
+            // A single insertion or deletion never copies unchanged rows
+            // into temporary per-key allocations.
+            let mut keyed = HashMap::new();
+            if !middle.is_empty() && middle.len() > added {
+                let mut entries = self.items.drain(start..start + old_len);
+                for &(key, len) in &c.rows[prefix..end] {
+                    keyed.insert(key, entries.by_ref().take(len).collect::<Vec<_>>());
+                }
+            }
+            let replace = if keyed.is_empty() { old_len } else { 0 };
+            let mut next = Vec::new();
+            let mut rows = Vec::with_capacity(middle.len());
+            for &key in middle {
+                let first = next.len();
+                if let Some(mut row) = keyed.remove(&key) {
+                    next.append(&mut row);
+                } else {
+                    for mut item in fresh.next().unwrap() {
+                        let list = Arc::new(Recorded::of(item.take_commands()));
+                        work.recordings += 1;
+                        next.push((item, list));
+                    }
+                }
+                rows.push((key, next.len() - first));
+            }
+            let retained = prefix + suffix + middle.len() - added;
+            let removed = c.rows.len() - retained;
+            work.row_reuses += retained as u64;
+            work.row_inserts += added as u64;
+            work.row_removals += removed as u64;
+            work.note(|| {
+                format!(
+                    "Collection {} · {added} added · {removed} removed · {retained} retained",
+                    c.owner
+                )
+            });
+            shift += next.len() as isize - old_len as isize;
+            self.items.splice(start..start + replace, next);
+            c.rows.splice(prefix..end, rows);
+        }
+        for &(id, _) in &delta.removed {
+            if !doc.tree().is_live(id) {
+                self.reads.remove(&id);
+            }
+        }
+        self.occurrences.clear();
+        self.groups.clear();
+        for (i, (item, _)) in self.items.iter().enumerate() {
+            index_item(&mut self.groups, &mut self.occurrences, i, item);
+        }
+        Some(())
+    }
+
+    fn project(doc: &Store, id: NodeId, mut old: Option<&mut Page>, gpu: &mut Painter) -> Self {
+        let mut rasters = HashMap::new();
+        let mut missing = std::collections::HashSet::new();
+        let mut reads = Default::default();
+        let mut occurrences = HashMap::<_, Vec<_>>::new();
+        let mut groups = HashMap::<_, Vec<std::ops::Range<usize>>>::new();
+        let (projected, collections) = projection::project_tracked(doc, id, &mut reads);
+        let items = projected
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut item)| {
+                index_item(&mut groups, &mut occurrences, i, &item);
+                let commands = item.take_commands();
+                if commands.iter().any(|cmd| {
+                    matches!(
+                        cmd,
+                        DrawCmd::Texture {
+                            kind: display_list::TextureKind::Raster,
+                            ..
+                        }
+                    )
+                }) && !rasters.contains_key(&item.id)
+                {
+                    let raster = if let Some(DocValue::Asset(asset)) =
+                        get(doc, item.id, "raster.values")
+                    {
+                        asset.hash().and_then(|hash| {
+                            let Some(photo) = gpu.photos.get_mut(hash) else {
+                                if missing.insert(hash.to_owned()) {
+                                    super::web_ffi::emit(json!({"ty":"imageNeeded","hash":hash}));
+                                }
+                                return None;
+                            };
+                            let view = if let Some(view) = photo.view.upgrade() {
+                                view
+                            } else {
+                                let size = photo.size;
+                                let pixels = photo.pixels();
+                                let view = gpu.upload(size.x, size.y, pixels, None).view;
+                                gpu.photos.get_mut(hash).unwrap().view = Rc::downgrade(&view);
+                                view
+                            };
+                            Some(Raster {
+                                key: mesh::TextureId(0),
+                                view,
+                                pixels: Vec::new(),
+                            })
+                        })
+                    } else {
+                        iron_document::raster::rgba(doc, item.id).map(|(w, h, pixels)| {
+                            let prior = old
+                                .as_deref_mut()
+                                .and_then(|p| p.rasters.remove(&item.id))
+                                .filter(|r| !r.pixels.is_empty());
+                            gpu.upload(w, h, pixels, prior)
+                        })
+                    };
+                    if let Some(mut raster) = raster {
+                        raster.key = mesh::TextureId(u64::MAX - i as u64);
+                        rasters.insert(item.id, raster);
+                    }
+                }
+                let list = old
+                    .as_deref()
+                    .and_then(|p| {
+                        // Retain the immutable recording even when an earlier sibling was inserted.
+                        let same = |(old, list): &(projection::Item, Arc<Recorded>)| {
+                            old.id == item.id && list.cmds() == commands
+                        };
+                        p.items.get(i).filter(|pair| same(pair)).or_else(|| {
+                            p.occurrences
+                                .get(&item.id)?
+                                .iter()
+                                .map(|&j| &p.items[j])
+                                .find(|pair| same(pair))
+                        })
+                    })
+                    .map(|(_, l)| l.clone())
+                    .unwrap_or_else(|| {
+                        gpu.work.recordings += 1;
+                        Arc::new(Recorded::of(commands))
+                    });
+                (item, list)
+            })
+            .collect();
+        Self {
+            collections,
+            missing,
+            rasters,
+            reads,
+            items,
+            occurrences,
+            groups,
+            dirty: true,
+            damage: None,
+        }
+    }
+
+    // A repeat expanding on one page must not project unrelated panels.
+    // Parent keys cover insertion into previously empty groups. Unknown
+    // structural changes and relationship edits still reset all projections.
+    fn structure_changed(&self, doc: &Store, delta: &iron_document::Changes) -> bool {
+        delta.geometry.everything()
+            || scene_relations(doc, delta)
+            || delta
+                .structure
+                .iter()
+                .chain(&delta.geometry.shaped)
+                .any(|parent| parent.is_none_or(|p| self.reads.contains(&p)))
+            || delta.removed.iter().any(|(id, _)| self.reads.contains(id))
+            || delta.moved.iter().any(|(id, _)| self.reads.contains(id))
+            || (delta.structural() && delta.structure.is_empty())
+    }
+
+    fn update(
+        &mut self,
+        doc: &Store,
+        delta: &iron_document::Changes,
+        work: &mut Work,
+    ) -> Result<(), (NodeId, &'static str)> {
+        self.damage = None;
+        self.dirty = delta.intersects(&self.reads);
+        if !self.dirty {
+            return Ok(());
+        }
+        use iron_document::FacetKind;
+        let mut ids = std::collections::BTreeMap::new();
+        for leaf in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
+            if !self.reads.contains(&leaf.node) {
+                continue;
+            }
+            // Metadata drives other graph leaves. The resolved drawing
+            // consumers, including newly materialized repeats, report changes.
+            match leaf.path.facet {
+                FacetKind::Raster => return Err((leaf.node, "raster source")),
+                FacetKind::Track
+                | FacetKind::Args
+                | FacetKind::Query
+                | FacetKind::Repeat
+                | FacetKind::Item
+                | FacetKind::Port => continue,
+                facet => {
+                    let state = ids.entry(&leaf.node).or_insert((true, false));
+                    state.0 &= matches!(facet, FacetKind::Transform2d | FacetKind::Appearance);
+                    state.1 |= facet == FacetKind::Appearance;
+                }
+            }
+        }
+        for id in delta.geometry.local.iter().chain(&delta.geometry.placement) {
+            if self.reads.contains(id) {
+                ids.entry(id)
+                    .or_insert((delta.geometry.placement.contains(id), false));
+            }
+        }
+        let mut affected = std::collections::BTreeSet::new();
+        let mut moved = std::collections::BTreeSet::new();
+        let tree = doc.tree();
+        for (id, (pose, opacity)) in ids {
+            if let Some(indices) = self.occurrences.get(id) {
+                affected.extend(indices.iter().copied());
+                continue;
+            }
+            let Some(node) = tree.live(*id) else {
+                return Err((*id, "removed node"));
+            };
+            if tree.has(*id, iron_document::FacetKind::Mask) {
+                return Err((*id, "mask membership"));
+            }
+            match node.ty.name() {
+                "let" | "port" | "trace" if tree.children(*id).is_empty() => continue,
+                "group" | "empty" | "use" if pose => {
+                    let Some(ranges) = self.groups.get(id) else {
+                        return Err((*id, "unprojected group"));
+                    };
+                    for range in ranges {
+                        if opacity && !self.items[range.start].0.opens_opacity(*id) {
+                            return Err((*id, "new group opacity layer"));
+                        }
+                        moved.extend(range.clone());
+                    }
+                }
+                _ => return Err((*id, "non-leaf or hidden occurrence")),
+            }
+        }
+        affected.extend(moved.iter().copied());
+        let mut edits = Vec::with_capacity(affected.len());
+        for i in affected {
+            let Some(item) = self.items[i].0.refresh(doc, moved.contains(&i)) else {
+                return Err((self.items[i].0.id, "clip, visibility or layer boundary"));
+            };
+            edits.push((i, item));
+        }
+        self.dirty = !edits.is_empty();
+        work.leaf_patches += edits.len() as u64;
+        for (i, mut item) in edits {
+            let (old, list) = &mut self.items[i];
+            let bounds = old
+                .world
+                .transform_rect_bbox(old.bounds)
+                .union(item.world.transform_rect_bbox(item.bounds));
+            self.damage = Some(self.damage.map_or(bounds, |r| r.union(bounds)));
+            let cmds = item.take_commands();
+            if list.cmds() != cmds {
+                work.recordings += 1;
+                *list = Arc::new(Recorded::of(cmds));
+            }
+            *old = item;
+        }
+        Ok(())
+    }
+}
+
+struct Camera {
+    stamp: (NodeId, [f32; 28]),
+    renderer: Forward,
+    target: TextureView,
+    image: TextureView,
+}
+
+// Panel images already contain premultiplied display-space bytes.
+const PRESENT: &str = r#"
+@group(0) @binding(0) var panel: texture_2d<f32>;
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
+    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return V(vec4f(uv * vec2f(2.,-2.) + vec2f(-1.,1.),0.,1.), uv);
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+    return textureLoad(panel, vec2i(v.uv * vec2f(textureDimensions(panel))), 0);
+}
+"#;
+
+// A stroked path can enclose unrelated controls (e.g. L-shaped axes).
+// Test the recorded, trimmed geometry only after bounds and clip rejection.
+fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f64) -> bool {
+    use display_list::Shape;
+    use kurbo::{ParamCurveNearest, Shape as _};
+    commands.iter().any(|cmd| match cmd {
+        DrawCmd::Fill {
+            transform,
+            shape: Shape::Path(path),
+            fill_rule,
+            ..
+        } => {
+            let winding = path.winding(transform.inverse() * point);
+            match fill_rule {
+                peniko::Fill::NonZero => winding != 0,
+                peniko::Fill::EvenOdd => winding % 2 != 0,
+            }
+        }
+        DrawCmd::Stroke {
+            transform,
+            shape,
+            style,
+            ..
+        } => {
+            let p = transform.inverse() * point;
+            let radius = style.width * 0.5;
+            match shape {
+                Shape::Series(series) => series.contains(p, radius),
+                // Only a round solid stroke is a constant-radius envelope.
+                // For dashes, caps and corners use the renderer's stroker.
+                Shape::Path(path)
+                    if !style.dash_pattern.is_empty()
+                        || style.start_cap != kurbo::Cap::Round
+                        || style.end_cap != kurbo::Cap::Round
+                        || style.join != kurbo::Join::Round =>
+                {
+                    mesh::stroke(path, style, 0.1).contains(p)
+                }
+                Shape::Path(path) => {
+                    // Give fine round strokes a CSS-pixel target even under nonuniform transforms.
+                    let m = screen * *transform;
+                    path.segments().any(|seg| {
+                        seg.nearest(p, 0.1).distance_sq <= radius * radius
+                            || (m * seg).nearest(m * p, 0.1).distance_sq <= reach * reach
+                    })
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    })
+}
+
+impl Panels {
+    pub fn hit_changed(&self, view: &View, point: kurbo::Point) -> bool {
+        let page = view.page;
+        self.pages.get(&page).is_some_and(|p| {
+            p.dirty
+                && p.damage.is_none_or(|r| {
+                    view.transform
+                        .transform_rect_bbox(r)
+                        .inflate(5. * view.reach(), 5. * view.reach())
+                        .contains(view.transform * point)
+                })
+        })
+    }
+
+    pub fn hit(&self, doc: &Store, view: &View, point: kurbo::Point) -> Option<&projection::Item> {
+        let page = view.page;
+        let reach = 5. * view.reach();
+        self.pages
+            .get(&page)?
+            .items
+            .iter()
+            .rev()
+            .find(|(item, list)| {
+                use kurbo::Shape as _;
+                let path = doc
+                    .tree()
+                    .ty_of(item.id)
+                    .is_some_and(|t| t.name() == "path");
+                let screen = view.transform * item.world;
+                item.hit(doc, point, if path { Some((screen, reach)) } else { None })
+                    && list.cmds().iter().all(|cmd| match cmd {
+                        DrawCmd::PushClip { transform, shape } => shape
+                            .to_path()
+                            .contains((*transform).inverse() * (item.world.inverse() * point)),
+                        _ => true,
+                    })
+                    && interaction::pickable(doc, item.id)
+                    && (!path || path_hit(list.cmds(), item.world.inverse() * point, screen, reach))
+            })
+            .map(|(item, _)| item)
+    }
+
+    pub async fn new(canvas: web_sys::OffscreenCanvas) -> Result<Self, JsValue> {
+        let instance = Instance::default();
+        let surface = instance
+            .create_surface(SurfaceTarget::OffscreenCanvas(canvas.clone()))
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let adapter = instance
+            .request_adapter(&RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let (d, q) = adapter
+            .request_device(&DeviceDescriptor::default())
+            .await
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut config = surface
+            .get_default_config(&adapter, canvas.width().max(1), canvas.height().max(1))
+            .ok_or_else(|| JsValue::from_str("No compatible WebGPU surface format"))?;
+        config.alpha_mode = CompositeAlphaMode::PreMultiplied;
+        surface.configure(&d, &config);
+        Ok(Self {
+            present: pipeline(&d, PRESENT.into(), "fs", config.format, None),
+            chrome: pipeline(
+                &d,
+                PRESENT.into(),
+                "fs",
+                config.format,
+                Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
+            renderer: mesh::Renderer::new(&d),
+            geometry: Default::default(),
+            panels: HashMap::new(),
+            worlds: HashMap::new(),
+            pages: HashMap::new(),
+            canvas,
+            surface,
+            config,
+            d,
+            q,
+        })
+    }
+
+    pub fn arrived(&mut self, hash: &str) -> bool {
+        let n = self.pages.len();
+        self.pages.retain(|_, p| !p.missing.contains(hash));
+        n != self.pages.len()
+    }
+    pub fn render(
+        &mut self,
+        photos: &mut photos::Bin,
+        doc: &Store,
+        views: &[super::View],
+        selected: Option<NodeId>,
+        overlay: Option<&(&str, tools::Overlay)>,
+        hovered: Option<(&str, NodeId)>,
+        guides: Option<(&str, kurbo::BezPath)>,
+        delta: &iron_document::Changes,
+        refresh: bool,
+        work: &mut Work,
+        counts: &mut std::collections::BTreeMap<String, u64>,
+    ) -> bool {
+        let (w, h) = (self.canvas.width(), self.canvas.height());
+        if w == 0 || h == 0 || views.is_empty() {
+            self.panels.clear();
+            self.worlds.clear();
+            self.pages.clear();
+            self.geometry.collect();
+            self.renderer.trim_scratch(&[]);
+            work.live_panels = 0;
+            work.live_worlds = 0;
+        }
+        if w == 0 || h == 0 {
+            return false;
+        }
+        let resized = (w, h) != (self.config.width, self.config.height);
+        if resized {
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(&self.d, &self.config);
+        }
+        let mut enc = self.d.create_command_encoder(&Default::default());
+        let mut outputs = Vec::new();
+        let mut previous = std::mem::take(&mut self.panels);
+        let reset = refresh || scene_structure(doc, delta);
+        let started = now_ms();
+        // World membership comes from hierarchy, poses and mesh leaves.
+        // Selection and animation links can drive those leaves but are not
+        // themselves 3D geometry. Removed subtrees report their former parents.
+        let scoped = reset
+            && !refresh
+            && !delta.geometry.everything()
+            && delta.loaded.is_empty()
+            && delta.unloaded.is_empty()
+            && (!delta.structural() || !delta.structure.is_empty());
+        let changed_pages = (scoped && !self.worlds.is_empty()).then(|| {
+            delta
+                .structure
+                .iter()
+                .chain(&delta.geometry.shaped)
+                .flatten()
+                .copied()
+                .chain(
+                    delta
+                        .removed
+                        .iter()
+                        .chain(&delta.moved)
+                        .filter_map(|(_, parent)| *parent),
+                )
+                .chain(
+                    delta
+                        .created
+                        .iter()
+                        .chain(delta.moved.iter().map(|(id, _)| id))
+                        .copied(),
+                )
+                .filter_map(|id| composition::composition_of(doc.tree(), id))
+                .collect::<std::collections::HashSet<_>>()
+        });
+        for (&id, world) in &mut self.worlds {
+            let rebuild = reset
+                && changed_pages
+                    .as_ref()
+                    .is_none_or(|pages| pages.contains(&id));
+            world.update(doc, id, delta, rebuild, work);
+        }
+        work.spatial_ms += now_ms() - started;
+        let mut pages = std::mem::take(&mut self.pages);
+        let mut changed = views.is_empty() || refresh || previous.len() != views.len() || resized;
+        let mut gpu = Painter {
+            photos,
+            d: &self.d,
+            q: &self.q,
+            enc: &mut enc,
+            renderer: &mut self.renderer,
+            geometry: &mut self.geometry,
+            doc,
+            worlds: &mut self.worlds,
+            work,
+        };
+        let mut collect = false;
+        let mut trim = false;
+        for view in views {
+            let [x, y, width, height] = view.rect;
+            let size = [
+                width.min(w.saturating_sub(x)),
+                height.min(h.saturating_sub(y)),
+            ];
+            if size.contains(&0) {
+                continue;
+            }
+            let mut panel = previous.remove(&view.id).unwrap_or_default();
+            let start = now_ms();
+            let page = if composition::dims(doc.tree(), view.page) == Some(Dims::Three) {
+                None
+            } else {
+                Some(&*self.pages.entry(view.page).or_insert_with(|| {
+                    let mut old = pages.remove(&view.page);
+                    let structural =
+                        reset && old.as_ref().is_none_or(|p| p.structure_changed(doc, delta));
+                    let spliced = structural
+                        && !refresh
+                        && old
+                            .as_mut()
+                            .is_some_and(|p| p.splice(doc, delta, gpu.work).is_some());
+                    if refresh || (structural && !spliced) {
+                        gpu.work.note(|| {
+                            format!(
+                                "Project {} · {}",
+                                view.page,
+                                if refresh {
+                                    "refresh"
+                                } else if delta.structural() {
+                                    "document structure"
+                                } else if delta.geometry.structure {
+                                    "geometry structure"
+                                } else if !delta.relations.is_empty() {
+                                    "relations"
+                                } else {
+                                    "structure keys"
+                                }
+                            )
+                        });
+                    } else if let Some(p) = &mut old {
+                        match p.update(doc, delta, gpu.work) {
+                            Ok(()) => {
+                                if spliced {
+                                    p.damage = None;
+                                }
+                                p.dirty |= spliced;
+                                return old.unwrap();
+                            }
+                            Err((id, reason)) => gpu.work.note(|| {
+                                format!(
+                                    "Project {} · {reason} at {id} ({})",
+                                    view.page,
+                                    doc.tree().live(id).map_or("removed", |n| n.ty.name())
+                                )
+                            }),
+                        }
+                    } else {
+                        gpu.work
+                            .note(|| format!("Project {} · first observation", view.page));
+                    }
+                    gpu.work.projections += 1;
+                    Page::project(doc, view.page, old.as_mut(), &mut gpu)
+                }))
+            };
+            gpu.work.project_ms += now_ms() - start;
+            let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
+            let stamp = (view.page, size, view.transform, view.orbit, view.dpr);
+            let preview = overlay.filter(|(id, _)| *id == view.id).map(|(_, o)| o);
+            let hover = hovered
+                .filter(|(id, node)| {
+                    *id == view.id
+                        && Some(*node) != mark
+                        && preview.is_none()
+                        && !view.policy.is(iron_document::contexts::Field::HOVER, "off")
+                })
+                .map(|(_, n)| n);
+            let paths = guides
+                .as_ref()
+                .filter(|(id, _)| *id == view.id)
+                .map(|(_, p)| p.clone())
+                .unwrap_or_default();
+            let dirty = page.map_or(refresh, |p| p.dirty);
+            let chrome_dirty = dirty
+                || panel.stamp != Some(stamp)
+                || panel.mark != mark
+                || panel.overlay.as_ref() != preview
+                || panel.hover != hover
+                || panel.guides != paths
+                || panel.policy != view.policy;
+            panel.mark = mark;
+            panel.hover = hover;
+            panel.guides = paths;
+            if panel.policy != view.policy {
+                panel.policy = view.policy.clone();
+            }
+            panel.overlay = preview.cloned();
+            let translated = !dirty
+                && page.is_some()
+                && panel.stamp.is_some_and(|(id, extent, m, orbit, dpr)| {
+                    (id, extent, orbit, dpr) == (view.page, size, view.orbit, view.dpr)
+                        && m != view.transform
+                        && m.as_coeffs()[..4] == view.transform.as_coeffs()[..4]
+                })
+                && panel.scene.translate(gpu.q, view.transform.translation());
+            if translated {
+                gpu.work.pan_replays += 1;
+            }
+            let rebuild = dirty || (!translated && panel.stamp != Some(stamp));
+            let mut redraw = rebuild || translated;
+            if page.is_none() {
+                redraw |= gpu.worlds.get(&view.page).is_none_or(|w| w.dirty);
+                if let Some(w) = gpu.worlds.get_mut(&view.page) {
+                    w.used = true;
+                }
+            } else if !rebuild {
+                for (id, _, _, _) in &panel.embeds {
+                    if let Some(w) = gpu.worlds.get_mut(id) {
+                        w.used = true;
+                        redraw |= w.dirty;
+                    } else {
+                        redraw = true;
+                    }
+                }
+            }
+            let rect = [x, y, size[0], size[1]];
+            changed |= panel.rect != rect;
+            panel.rect = rect;
+            if redraw {
+                changed = true;
+                *counts.entry(view.id.clone()).or_default() += 1;
+                collect |= rebuild;
+                panel.stamp = Some(stamp);
+                gpu.work.note(|| {
+                    format!(
+                        "Redraw {} · {}",
+                        view.id,
+                        if page.is_none() {
+                            "3D"
+                        } else if translated {
+                            "pan replay"
+                        } else if dirty {
+                            "page change"
+                        } else if rebuild {
+                            "view placement"
+                        } else {
+                            "embedded camera"
+                        }
+                    )
+                });
+                let image = gpu.paint(&mut panel, view, size, rebuild, page);
+                if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
+                    let group = self.d.create_bind_group(&BindGroupDescriptor {
+                        label: None,
+                        layout: &self.present.get_bind_group_layout(0),
+                        entries: &[BindGroupEntry {
+                            binding: 0,
+                            resource: BindingResource::TextureView(&image),
+                        }],
+                    });
+                    panel.binding = Some((image, group));
+                }
+            }
+            outputs.push((
+                rect,
+                panel.binding.as_ref().unwrap().1.clone(),
+                &self.present,
+            ));
+            if chrome_dirty {
+                let old = panel.chrome.take();
+                let had = old.is_some();
+                if let Some(page) = page
+                    && (mark.is_some()
+                        || hover.is_some()
+                        || preview.is_some()
+                        || !panel.guides.elements().is_empty())
+                {
+                    let start = now_ms();
+                    panel.chrome = gpu.chrome(&panel, view, size, page, old, &self.chrome);
+                    gpu.work.compose_ms += now_ms() - start;
+                }
+                if had || panel.chrome.is_some() {
+                    trim = true;
+                    changed = true;
+                    gpu.work.overlay_updates += 1;
+                    gpu.work.note(|| {
+                        format!(
+                            "Interaction overlay {} · {}",
+                            view.id,
+                            if panel.chrome.is_some() {
+                                "paint"
+                            } else {
+                                "clear"
+                            }
+                        )
+                    });
+                }
+            }
+            if let Some(c) = &panel.chrome {
+                let [cw, ch] = extent(&c.image);
+                outputs.push((
+                    [x + c.bounds.x0 as u32, y + c.bounds.y0 as u32, cw, ch],
+                    c.binding.clone(),
+                    &self.chrome,
+                ));
+            }
+            self.panels.insert(view.id.clone(), panel);
+        }
+        collect |= !previous.is_empty() || !pages.is_empty();
+        changed |= !previous.is_empty();
+        drop(previous);
+        self.worlds.retain(|_, world| world.used);
+        drop(pages);
+        if collect {
+            self.geometry.collect();
+        }
+        if collect || resized || trim {
+            let active: Vec<_> = self
+                .panels
+                .values()
+                .flat_map(|p| {
+                    p.output
+                        .iter()
+                        .map(extent)
+                        .chain(p.chrome.iter().map(|c| extent(&c.image)))
+                })
+                .collect();
+            self.renderer.trim_scratch(&active);
+        }
+        work.live_panels = self.panels.len() as u64;
+        work.live_worlds = self.worlds.len() as u64;
+        let stats = self.geometry.point_stats;
+        work.point_bytes = stats.uploaded_bytes;
+        work.point_writes = stats.writes;
+        work.point_allocations = stats.allocations;
+        work.point_revisions = stats.revisions;
+        work.point_draws = stats.draws;
+        work.point_instances = stats.instances;
+        let started = now_ms();
+        if !changed {
+            return true;
+        }
+        let frame = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => {
+                self.surface.configure(&self.d, &self.config);
+                return false;
+            }
+        };
+        let dst = frame.texture.create_view(&Default::default());
+
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &dst,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::TRANSPARENT),
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            for ([x, y, w, h], group, pipeline) in &outputs {
+                pass.set_pipeline(pipeline);
+                pass.set_viewport(*x as f32, *y as f32, *w as f32, *h as f32, 0., 1.);
+                pass.set_scissor_rect(*x, *y, *w, *h);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        self.q.submit([enc.finish()]);
+        self.q.present(frame);
+        work.submit_ms += now_ms() - started;
+        work.presents += 1;
+        true
+    }
+}
+
+struct Painter<'a> {
+    photos: &'a mut photos::Bin,
+    d: &'a Device,
+    q: &'a Queue,
+    enc: &'a mut CommandEncoder,
+    renderer: &'a mut mesh::Renderer,
+    geometry: &'a mut mesh::Geometry,
+    doc: &'a Store,
+    worlds: &'a mut HashMap<NodeId, World>,
+    work: &'a mut Work,
+}
+
+fn extent(v: &TextureView) -> [u32; 2] {
+    [v.texture().width(), v.texture().height()]
+}
+
+impl Painter<'_> {
+    fn upload(&mut self, w: u32, h: u32, mut pixels: Vec<u8>, prior: Option<Raster>) -> Raster {
+        for p in pixels.chunks_exact_mut(4) {
+            let a = p[3] as u16;
+            for c in &mut p[..3] {
+                *c = ((*c as u16 * a + 127) / 255) as u8;
+            }
+        }
+        let mut raster = prior
+            .filter(|r| extent(&r.view) == [w, h])
+            .unwrap_or_else(|| {
+                let tex = self.d.create_texture(&TextureDescriptor {
+                    label: Some("Iron raster"),
+                    size: Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba8Unorm,
+                    usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                Raster {
+                    key: mesh::TextureId(0),
+                    view: Rc::new(tex.create_view(&Default::default())),
+                    pixels: vec![],
+                }
+            });
+        if raster.pixels != pixels {
+            let tex = raster.view.texture();
+            self.q.write_texture(
+                tex.as_image_copy(),
+                &pixels,
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: None,
+                },
+                tex.size(),
+            );
+            self.work.raster_bytes += pixels.len() as u64;
+            raster.pixels = pixels;
+        }
+        raster
+    }
+
+    // Chrome has its own lifetime. Resolve only occurrences of the affected
+    // identities and keep its transparent target clipped to the panel.
+    fn chrome(
+        &mut self,
+        panel: &Panel,
+        view: &super::View,
+        size: [u32; 2],
+        page: &Page,
+        old: Option<Chrome>,
+        pipeline: &RenderPipeline,
+    ) -> Option<Chrome> {
+        let doc = self.doc;
+        let selected = panel.mark;
+        use iron_document::contexts::{self, Field};
+        let lighting = |id, selected| {
+            let chain = contexts::chain_of(doc.tree(), id);
+            if chain.is_empty() {
+                return "none".to_owned();
+            }
+            doc.resolver().lighting(&chain, chain.len() - 1, selected)
+        };
+        let mut highlight = None;
+        let mut hover_bounds = None;
+        let mut hover_path = kurbo::BezPath::new();
+        let hover_mode = panel
+            .hover
+            .map(|id| lighting(id, false))
+            .unwrap_or_default();
+
+        for id in [selected, panel.hover].into_iter().flatten() {
+            let direct = page.occurrences.get(&id).into_iter().flatten().copied();
+            let descendants = page
+                .groups
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .cloned()
+                .flatten();
+            for i in direct.chain(descendants) {
+                let (item, list) = &page.items[i];
+                let m = view.transform * item.world;
+                let r = m.transform_rect_bbox(item.bounds);
+                if !item.hidden && selected == Some(id) {
+                    highlight = Some(highlight.map_or(r, |b: Rect| b.union(r)));
+                }
+                if !item.hidden && hover_mode != "none" && panel.hover == Some(id) {
+                    hover_bounds = Some(hover_bounds.map_or(r, |b: Rect| b.union(r)));
+                    if panel.hover == Some(item.id)
+                        && hover_mode == "shape"
+                        && doc
+                            .tree()
+                            .ty_of(item.id)
+                            .is_some_and(|t| matches!(t.name(), "path" | "ellipse" | "rect"))
+                    {
+                        for cmd in list.cmds() {
+                            if let DrawCmd::Stroke {
+                                transform, shape, ..
+                            }
+                            | DrawCmd::Fill {
+                                transform, shape, ..
+                            } = cmd
+                                && !matches!(shape, display_list::Shape::Series(_))
+                            {
+                                hover_path.extend((m * *transform * shape.to_path()).into_iter());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut frame = tools::Overlay::default();
+        if panel.overlay.is_none()
+            && let (Some(id), Some(r)) = (selected, highlight)
+        {
+            if !doc.writes_frozen() {
+                transform::overlay(doc, id, view, kurbo::Point::ORIGIN, &mut frame);
+            }
+            if frame.outline.elements().is_empty() && lighting(id, true) != "none" {
+                use kurbo::Shape;
+                frame.outline = r.to_path(0.1);
+            }
+        }
+        let overlay = panel.overlay.as_ref().unwrap_or(&frame);
+        let k = view.dpr;
+        let hex = view.policy.get(Field::ACCENT).trim_start_matches('#');
+        let byte = |i| {
+            hex.get(i..i + 2)
+                .and_then(|v| u8::from_str_radix(v, 16).ok())
+                .unwrap_or(255)
+        };
+        let blue = peniko::Color::from_rgba8(byte(0), byte(2), byte(4), byte(6));
+        let thin = kurbo::Stroke::new(k);
+        let grip_size = view
+            .policy
+            .get(Field::GRIP)
+            .parse::<f64>()
+            .unwrap_or(8.)
+            .clamp(1., 100.)
+            * k;
+        let outline = Recorded::record(|b| {
+            use kurbo::Shape;
+            if let Some(r) = hover_bounds {
+                let path = if hover_path.elements().is_empty() {
+                    r.to_path(0.1)
+                } else {
+                    hover_path
+                };
+                b.stroke(Affine::IDENTITY, kurbo::Stroke::new(2. * k), blue, path);
+            }
+            if !overlay.outline.elements().is_empty() {
+                b.stroke(
+                    Affine::IDENTITY,
+                    thin.clone(),
+                    blue,
+                    overlay.outline.clone(),
+                );
+            }
+            for &p in &overlay.radii {
+                let shape = kurbo::Circle::new(p, 5. * k).to_path(0.1);
+                b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
+                b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
+            }
+            for &p in &overlay.anchors {
+                let shape = if panel.overlay.is_some() || view.policy.is(Field::GRIP_SHAPE, "round")
+                {
+                    kurbo::Circle::new(p, grip_size / 2.).to_path(0.1)
+                } else {
+                    Rect::from_center_size(p, (grip_size, grip_size)).to_path(0.1)
+                };
+                b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
+                b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
+            }
+            if !panel.guides.elements().is_empty() {
+                b.stroke(
+                    Affine::IDENTITY,
+                    thin,
+                    peniko::Color::new([0.95, 0.28, 0.13, 1.]),
+                    panel.guides.clone(),
+                );
+            }
+        });
+
+        let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
+        let bounds = outline
+            .bounds()?
+            .inflate(1., 1.)
+            .expand()
+            .intersect(viewport);
+        let pixels = [bounds.width() as u32, bounds.height() as u32];
+        if pixels.contains(&0) {
+            return None;
+        }
+        let mut layer = old
+            .filter(|c| extent(&c.image) == pixels)
+            .unwrap_or_else(|| {
+                let image = texture(self.d, pixels, TextureFormat::Rgba8Unorm)
+                    .create_view(&Default::default());
+                let binding = self.d.create_bind_group(&BindGroupDescriptor {
+                    label: Some("Interaction overlay"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &[BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(&image),
+                    }],
+                });
+                Chrome {
+                    bounds,
+                    image,
+                    binding,
+                }
+            });
+        layer.bounds = bounds;
+        let list = Arc::new(outline);
+        let mut scene = mesh::Scene::default();
+        let mut geometry = mesh::Geometry::default();
+        let mut i = 0;
+        while i < list.cmds().len() {
+            i = geometry.run(
+                self.d,
+                self.q,
+                &mut scene,
+                &list,
+                i,
+                Affine::translate(-bounds.origin().to_vec2()),
+            );
+        }
+        scene.pack(self.d, kurbo::Vec2::ZERO);
+        self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
+        self.renderer.render(
+            &mut scene,
+            self.d,
+            self.q,
+            self.enc,
+            &layer.image,
+            &mesh::TextureBindings::default(),
+        );
+        Some(layer)
+    }
+
+    fn paint(
+        &mut self,
+        panel: &mut Panel,
+        view: &super::View,
+        size: [u32; 2],
+        rebuild: bool,
+        page: Option<&Page>,
+    ) -> TextureView {
+        let doc = self.doc;
+        let Panel {
+            scene,
+            embeds,
+            cameras,
+            output,
+            ..
+        } = panel;
+        if page.is_none() {
+            *scene = Default::default();
+            embeds.clear();
+            *output = None;
+            cameras.truncate(1);
+            return self.spatial(cameras, 0, size, view.page, None, None, view);
+        }
+        let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
+        let mut textures = mesh::TextureBindings::default();
+        // Stable per-page slots, disjoint from camera indices. Only populate
+        // the bindings for a fresh encode or a non-bundled page.
+        let page = page.unwrap();
+        if rebuild || !scene.has_bundle() {
+            for raster in page.rasters.values() {
+                textures.insert(raster.key, (*raster.view).clone());
+            }
+        }
+        let spatial_start = self.work.spatial_ms;
+        let started = now_ms();
+        if rebuild {
+            scene.reset();
+            embeds.clear();
+            let (device, queue) = (self.d, self.q);
+            let replay =
+                |geometry: &mut mesh::Geometry,
+                 scene: &mut mesh::Scene,
+                 list: &Arc<Recorded>,
+                 owner: Option<NodeId>,
+                 m: Affine,
+                 embed: Option<(mesh::TextureId, Rect, Affine, bool)>| {
+                    let mut i = 0;
+                    while i < list.cmds().len() {
+                        use mesh::Effect;
+                        match &list.cmds()[i] {
+                            DrawCmd::Texture { .. } => {
+                                if let Some((key, r, src, nearest)) = embed {
+                                    scene.image(key, m, r, src, nearest, false);
+                                }
+                            }
+                            DrawCmd::PopLayer => scene.pop(),
+                            DrawCmd::PushBlend { mode } => scene.begin(Effect::Blend(*mode)),
+                            DrawCmd::PushOpacity { opacity, .. } => {
+                                scene.begin(Effect::Opacity(*opacity))
+                            }
+                            DrawCmd::PushBlur {
+                                transform, std_dev, ..
+                            } => scene.begin(Effect::Blur(
+                                (std_dev * mesh::stretch(m * *transform)) as f32,
+                            )),
+                            DrawCmd::PushShadow {
+                                transform,
+                                offset,
+                                color,
+                                std_dev,
+                                ..
+                            } => {
+                                let t = m * *transform;
+                                let v = t * offset.to_point() - t * kurbo::Point::ORIGIN;
+                                scene.begin(Effect::Shadow(
+                                    (std_dev * mesh::stretch(t)) as f32,
+                                    [v.x as f32, v.y as f32],
+                                    *color,
+                                ));
+                            }
+                            _ => {
+                                i = geometry.run_item(device, queue, scene, list, i, m, owner);
+                                continue;
+                            }
+                        }
+                        i += 1;
+                    }
+                };
+            let mut complete = true;
+            let bg = background(doc, view.page);
+            let base =
+                Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
+            replay(
+                self.geometry,
+                scene,
+                &Arc::new(base),
+                None,
+                Affine::IDENTITY,
+                None,
+            );
+            self.work.placements += page.items.len() as u64;
+            for (item, list) in &page.items {
+                let m = view.transform * item.world;
+                let r = m.transform_rect_bbox(item.bounds);
+                let mut image = page.rasters.get(&item.id).map(|raster| {
+                    let [w, h] = extent(&raster.view);
+                    let r = Rect::new(
+                        0.,
+                        0.,
+                        number(doc, item.id, "size.w", 100.) as f64,
+                        number(doc, item.id, "size.h", 100.) as f64,
+                    );
+                    let cell_grid = !raster.pixels.is_empty();
+                    let source = if cell_grid {
+                        Rect::new(0., 0., w as f64, h as f64)
+                    } else {
+                        let n = |key, d| number(doc, item.id, key, d) as f64;
+                        Rect::new(
+                            n("frame.x0", 0.),
+                            n("frame.y0", 0.),
+                            n("frame.x1", w as f32),
+                            n("frame.y1", h as f32),
+                        )
+                    };
+                    (
+                        raster.key,
+                        r,
+                        Affine::translate(source.origin().to_vec2())
+                            * Affine::scale_non_uniform(
+                                source.width() / r.width(),
+                                source.height() / r.height(),
+                            ),
+                        cell_grid,
+                    )
+                });
+                if item.embed
+                    && let Some((page, cam, w, h)) = composition::embed_3d_extent(doc, item.id)
+                {
+                    if r.intersect(viewport).is_zero_area() || !(w > 0. && h > 0.) {
+                        complete = false;
+                        replay(self.geometry, scene, list, Some(item.id), m, None);
+                        continue;
+                    }
+                    let [a, b, c, d, _, _] = m.as_coeffs();
+                    let dims = [a.hypot(b) * w, c.hypot(d) * h];
+                    let scale = 4096. / dims[0].max(dims[1]).max(4096.);
+                    let pixels = dims.map(|s| (s * scale).round().max(1.) as u32);
+                    let i = embeds.len();
+                    let key = mesh::TextureId(i as u64);
+                    embeds.push((page, cam, item.id, pixels));
+                    let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
+                    image = Some((key, item.bounds, src, false));
+                }
+                for clip in item.clips() {
+                    self.geometry.run(
+                        device,
+                        queue,
+                        scene,
+                        &clip.recording,
+                        0,
+                        view.transform * clip.world,
+                    );
+                }
+                replay(self.geometry, scene, list, Some(item.id), m, image);
+                for _ in item.clips() {
+                    scene.pop();
+                }
+            }
+            cameras.truncate(embeds.len());
+            self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
+            self.work.prepared_draws += scene.draw_count() as u64;
+            if complete {
+                scene.retain_pan(self.d, view.transform.translation());
+            }
+        }
+        for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
+            let tex = if rebuild || self.worlds.get(&page).is_none_or(|w| w.dirty) {
+                self.spatial(cameras, i, pixels, page, cam, Some(id), view)
+            } else {
+                cameras[i].image.clone()
+            };
+            textures.insert(mesh::TextureId(i as u64), tex);
+        }
+        if output.as_ref().is_none_or(|v| extent(v) != size) {
+            *output = Some(
+                texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
+            );
+        }
+        let dst = output.as_ref().unwrap();
+        self.renderer
+            .render(scene, self.d, self.q, self.enc, dst, &textures);
+        self.work.compositions += 1;
+        self.work.compose_ms += now_ms() - started - (self.work.spatial_ms - spatial_start);
+        dst.clone()
+    }
+
+    fn spatial(
+        &mut self,
+        cameras: &mut Vec<Camera>,
+        i: usize,
+        size: [u32; 2],
+        page: NodeId,
+        cam: Option<NodeId>,
+        embed: Option<NodeId>,
+        view: &super::View,
+    ) -> TextureView {
+        let orbit = view.orbit;
+        let doc = self.doc;
+        let started = now_ms();
+        let world = self.worlds.entry(page).or_insert_with(|| {
+            self.work.rebuilds += 1;
+            World::build(doc, page, HashMap::new())
+        });
+        world.used = true;
+        let revision = &world.revision;
+        let buffers = &mut world.buffers;
+        let frame = &mut world.frame;
+        let camera_start = now_ms();
+        let aspect = size[0] as f32 / size[1] as f32;
+        let (world, fov, near) = if let Some(id) = cam {
+            (
+                Mat4::from_rotation_y(orbit) * pose(doc, id),
+                number(doc, id, "camera.fov", 0.8).clamp(0.01, 3.13),
+                number(doc, id, "camera.near", 0.1).max(0.0001),
+            )
+        } else {
+            let (mut lo, mut hi) = *world.extent.get_or_insert_with(|| {
+                world.bounds.iter().fold(
+                    (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                    |(a, b), (l, h)| (a.min(*l), b.max(*h)),
+                )
+            });
+            if !lo.is_finite() {
+                lo = -Vec3::ONE;
+                hi = Vec3::ONE;
+            }
+            let param = |key, default| embed.map_or(default, |id| number(doc, id, key, default));
+            let yaw = param("orbit.yaw", 0.) + orbit;
+            let pitch = param("orbit.pitch", 0.5743).clamp(-1.5, 1.5);
+            let zoom = param("orbit.zoom", 1.).clamp(0.05, 50.);
+            let fov = if embed.is_some() {
+                0.8
+            } else {
+                std::f32::consts::FRAC_PI_3
+            };
+            let center = (lo + hi) * 0.5;
+            let half = ((hi - lo) * 0.5).max(Vec3::splat(0.1));
+            let basis = Mat4::from_rotation_y(yaw) * Mat4::from_rotation_x(-pitch);
+            let radius = |axis: glam::Vec4| axis.truncate().abs().dot(half);
+            let distance = radius(basis.y_axis).max(radius(basis.x_axis) / aspect) * 1.12
+                / ((fov * 0.5).tan() * zoom)
+                + radius(basis.z_axis);
+            (
+                Mat4::from_translation(center + basis.z_axis.truncate() * distance) * basis,
+                fov,
+                0.01,
+            )
+        };
+        let mut projection = Mat4::perspective_infinite_reverse_rh(fov, aspect, near);
+        // Embedded cameras already inherit the 2D panel transform during composition.
+        if embed.is_none() {
+            let [s, _, _, _, x, y] = view.transform.as_coeffs();
+            let z = (s / view.dpr) as f32;
+            let shift = Vec3::new(
+                z - 1. + 2. * x as f32 / size[0] as f32,
+                1. - z - 2. * y as f32 / size[1] as f32,
+                0.,
+            );
+            projection =
+                Mat4::from_translation(shift) * Mat4::from_scale(Vec3::new(z, z, 1.)) * projection;
+        }
+        frame.camera[..16].copy_from_slice(&(projection * world.inverse()).to_cols_array());
+        frame.camera[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
+        frame.camera[20..].copy_from_slice(&[8., 9., 16., 7_000_000., -8., 9., -10., 2_000_000.]);
+        self.work.camera_ms += now_ms() - camera_start;
+        let stamp = (page, frame.camera);
+        if let Some(c) = cameras.get(i)
+            && c.renderer.has_revision(revision)
+            && c.stamp == stamp
+            && extent(&c.target) == size
+        {
+            self.work.spatial_ms += now_ms() - started;
+            return c.image.clone();
+        }
+        if cameras.get(i).is_none_or(|c| extent(&c.target) != size) {
+            // Store linear lighting through an sRGB attachment, then sample
+            // the same bytes as display-space RGBA in the vector pipeline.
+            let tex = self.d.create_texture(&TextureDescriptor {
+                label: Some("3D view"),
+                size: Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8UnormSrgb,
+                view_formats: &[TextureFormat::Rgba8Unorm],
+                mip_level_count: 1,
+                sample_count: 1,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            });
+            let target = tex.create_view(&Default::default());
+            let image = tex.create_view(&TextureViewDescriptor {
+                format: Some(TextureFormat::Rgba8Unorm),
+                ..Default::default()
+            });
+            if let Some(camera) = cameras.get_mut(i) {
+                camera.renderer.resize(self.d, &tex);
+                camera.target = target;
+                camera.image = image;
+            } else {
+                cameras.push(Camera {
+                    stamp,
+                    renderer: Forward::new(self.d, &tex, 1),
+                    target,
+                    image,
+                });
+            }
+        }
+        let camera = &mut cameras[i];
+        camera.stamp = stamp;
+        self.work.bytes += camera.renderer.record_shared(
+            self.d,
+            self.q,
+            self.enc,
+            &camera.target,
+            size,
+            frame,
+            Some(buffers),
+            Some(revision),
+        ) as u64;
+        self.work.object_rows += camera.renderer.object_rows as u64;
+        self.work.instances_3d += frame.draws.len() as u64;
+        self.work.cameras += 1;
+        self.work.spatial_ms += now_ms() - started;
+        camera.image.clone()
+    }
+}
+
+fn get(doc: &Store, id: NodeId, key: &str) -> Option<DocValue> {
+    doc.resolved(id, key.parse().unwrap())
+}
+fn number(doc: &Store, id: NodeId, key: &str, default: f32) -> f32 {
+    get(doc, id, key)
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite())
+        .unwrap_or(default)
+}
+fn background(doc: &Store, page: NodeId) -> [f32; 4] {
+    if get(doc, page, "composition.background").is_some_and(|v| v.as_str() == Some("custom")) {
+        return get(doc, page, "composition.background_color")
+            .and_then(|v| v.as_color())
+            .unwrap_or([1.; 4]);
+    }
+    if doc.dark() {
+        [18. / 255., 19. / 255., 20. / 255., 1.]
+    } else {
+        [1.; 4]
+    }
+}
+fn pose(doc: &Store, id: NodeId) -> Mat4 {
+    Mat4::from(glam::Affine3A::from_cols_array(
+        &doc.world_affine3(id).to_cols().map(|x| x as f32),
+    ))
+}
+fn linear(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+// The order and mesh handles belong to the page. Each camera only owns its
+// output and its own last uploaded uniforms. Apply the Store delta once.
+struct World {
+    frame: Frame,
+    models: HashMap<NodeId, Model>,
+    slots: HashMap<NodeId, usize>,
+    prototypes: std::collections::HashSet<NodeId>,
+    buffers: forward::Buffers,
+    revision: forward::Revision,
+    bounds: Vec<(Vec3, Vec3)>,
+    extent: Option<(Vec3, Vec3)>,
+    dirty: bool,
+    used: bool,
+}
+fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> {
+    let ty = doc.tree().live(id)?.ty.name();
+    let world = pose(doc, id);
+    let normal = world.inverse().transpose();
+    if !normal.is_finite() {
+        return None;
+    }
+    let center = world.transform_point3(model.center);
+    let half = world.x_axis.truncate().abs() * model.half.x
+        + world.y_axis.truncate().abs() * model.half.y
+        + world.z_axis.truncate().abs() * model.half.z;
+
+    let mut object = [0.; 40];
+    object[..16].copy_from_slice(&world.to_cols_array());
+    object[16..32].copy_from_slice(&normal.to_cols_array());
+    let [r, g, b, a] = get(doc, id, "fill.color")
+        .and_then(|v| v.as_color())
+        .unwrap_or(if ty == "line3" {
+            [0.2, 0.2, 0.2, 1.]
+        } else {
+            [1.; 4]
+        });
+    let look = get(doc, id, "mesh.look");
+    let look = look.as_ref().and_then(DocValue::as_str);
+    let glass = look == Some("glass");
+    let a = if glass && a >= 1. { 0.28 } else { a };
+    object[32..36].copy_from_slice(&[
+        linear(r),
+        linear(g),
+        linear(b),
+        a * number(doc, id, "fill.opacity", 1.).clamp(0., 1.),
+    ]);
+    object[36] = number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.7 }).clamp(0., 1.);
+    object[37] = number(doc, id, "mesh.metallic", 0.).clamp(0., 1.);
+    object[38] = (ty == "line3" || look == Some("unlit")) as u8 as f32;
+    object[39] = if glass { 0.9 } else { 0.5 };
+    Some((
+        center - half,
+        center + half,
+        Draw {
+            geometry: model.geometry.clone(),
+            object,
+            double_sided: glass,
+        },
+    ))
+}
+impl World {
+    fn build(doc: &Store, page: NodeId, mut previous: HashMap<NodeId, Model>) -> Self {
+        let tree = doc.tree();
+        let [r, g, b, _] = background(doc, page);
+        let mut frame = Frame {
+            camera: [0.; 28],
+            scalars: vec![],
+            draws: vec![],
+            clear: Color {
+                r: linear(r) as f64,
+                g: linear(g) as f64,
+                b: linear(b) as f64,
+                a: 1.,
+            },
+        };
+
+        // A primitive has no per-object geometry. Share its allocation
+        // across occurrences and reuse the prior handle across reorders.
+        let mut primitives = HashMap::new();
+        for model in previous.values().filter(|m| m.data.is_none()) {
+            primitives
+                .entry(model.asset.clone())
+                .or_insert_with(|| model.geometry.clone());
+        }
+        let mut models = HashMap::new();
+        let mut prototypes = std::collections::HashSet::new();
+        let mut entries = Vec::new();
+        for id in tree.descendants(page).into_iter().rev() {
+            let Some(node) = tree.live(id) else { continue };
+            let ty = node.ty.name();
+            if !matches!(ty, "mesh" | "line3") {
+                continue;
+            }
+            let mut child = id;
+            let mut prototype = false;
+            while let Some(p) = tree.parent_of(child) {
+                if p == page {
+                    break;
+                }
+                if iron_document::expand::is_item_owner(tree, p) && child.item_of(p).is_none() {
+                    prototype = true;
+                    break;
+                }
+                child = p;
+            }
+            if prototype {
+                prototypes.insert(id);
+                continue;
+            }
+
+            let Some(model) = Model::read(doc, id, ty, previous.remove(&id), &mut primitives)
+            else {
+                continue;
+            };
+            if let Some((lo, hi, draw)) = object(doc, id, &model) {
+                entries.push((id, lo, hi, draw));
+            }
+            models.insert(id, model);
+        }
+        entries.sort_by_key(|e| e.3.object[35] < 1.);
+        let mut slots = HashMap::new();
+        let mut bounds = Vec::new();
+        for (id, lo, hi, draw) in entries {
+            slots.insert(id, frame.draws.len());
+            bounds.push((lo, hi));
+            frame.draws.push(draw);
+        }
+        Self {
+            frame,
+            models,
+            slots,
+            prototypes,
+            buffers: Default::default(),
+            revision: Default::default(),
+            bounds,
+            extent: None,
+            dirty: true,
+            used: true,
+        }
+    }
+
+    fn update(
+        &mut self,
+        doc: &Store,
+        page: NodeId,
+        delta: &iron_document::Changes,
+        reset: bool,
+        work: &mut Work,
+    ) {
+        use iron_document::FacetKind as F;
+        self.used = false;
+        self.dirty = false;
+        let mut rebuild = reset;
+        let mut changed = std::collections::BTreeSet::new();
+        for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
+            if !matches!(
+                l.path.facet,
+                F::Transform3d | F::Mesh | F::Line3 | F::Fill | F::Camera | F::Composition
+            ) {
+                continue;
+            }
+            // Repeat prototypes also receive changed values. Only their
+            // generated occurrences belong to this page's draw collection.
+            if self.prototypes.contains(&l.node) {
+                continue;
+            }
+            if let Some(&i) = self.slots.get(&l.node) {
+                if matches!(l.path.facet, F::Mesh | F::Line3)
+                    || (l.path.facet == F::Transform3d && !doc.tree().children(l.node).is_empty())
+                {
+                    rebuild = true;
+                    break;
+                }
+                changed.insert((l.node, i));
+            } else if composition::composition_of(doc.tree(), l.node) == Some(page)
+                || l.node == page
+            {
+                // A parent pose, a formerly singular transform, or new membership.
+                if doc
+                    .tree()
+                    .live(l.node)
+                    .is_some_and(|n| n.ty.name() == "camera")
+                {
+                    self.dirty = true;
+                } else {
+                    rebuild = true;
+                    break;
+                }
+            }
+        }
+        let mut slots = Vec::new();
+        if !rebuild {
+            for (id, i) in changed {
+                let Some((lo, hi, draw)) = object(doc, id, &self.models[&id]) else {
+                    rebuild = true;
+                    break;
+                };
+                let old = &mut self.frame.draws[i];
+                if (draw.object[35] < 1.) != (old.object[35] < 1.) {
+                    rebuild = true;
+                    break;
+                }
+                if draw.object != old.object || draw.double_sided != old.double_sided {
+                    *old = draw;
+                    if self.bounds[i] != (lo, hi) {
+                        self.extent = None;
+                        self.bounds[i] = (lo, hi);
+                    }
+                    self.dirty = true;
+                    slots.push(i);
+                    work.patches += 1;
+                }
+            }
+        }
+        if rebuild {
+            let buffers = std::mem::take(&mut self.buffers);
+            *self = Self::build(doc, page, std::mem::take(&mut self.models));
+            self.buffers = buffers;
+            self.used = false;
+            work.rebuilds += 1;
+        } else {
+            self.revision.advance(slots);
+        }
+    }
+}
+
+struct Model {
+    asset: String,
+    data: Option<DocValue>,
+    geometry: Rc<Geometry>,
+    center: Vec3,
+    half: Vec3,
+}
+impl Model {
+    fn read(
+        doc: &Store,
+        id: NodeId,
+        ty: &str,
+        old: Option<Model>,
+        primitives: &mut HashMap<String, Rc<Geometry>>,
+    ) -> Option<Self> {
+        let asset = if ty == "line3" {
+            "line3".to_owned()
+        } else {
+            get(doc, id, "mesh.asset")
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "torus".into())
+        };
+        let data = match asset.as_str() {
+            "indexed" => get(doc, id, "mesh.geometry"),
+            "line3" => get(doc, id, "line3.points"),
+            _ => None,
+        };
+        if let Some(old) = old
+            && old.asset == asset
+            && old.data == data
+        {
+            return Some(old);
+        }
+        let geometry = match asset.as_str() {
+            "indexed" => draw_from_doc(doc, id)?.geometry,
+            "image" => return None,
+            "line3" => {
+                let points = data.as_ref()?.as_series()?.0;
+                if points.len() < 6 {
+                    return None;
+                }
+                let vertices: Vec<_> = points
+                    .chunks_exact(3)
+                    .map(|p| {
+                        [
+                            p[0] as f32,
+                            p[1] as f32,
+                            p[2] as f32,
+                            0.,
+                            0.,
+                            1.,
+                            1.,
+                            1.,
+                            1.,
+                            1.,
+                        ]
+                    })
+                    .collect();
+                let indices = (1..vertices.len() as u32)
+                    .flat_map(|i| [i - 1, i])
+                    .collect();
+                Rc::new(Geometry {
+                    vertices,
+                    indices,
+                    lines: true,
+                })
+            }
+            _ => primitives
+                .entry(asset.clone())
+                .or_insert_with(|| {
+                    if asset == "cylinder" {
+                        pulse().geometry
+                    } else {
+                        Rc::new(primitive(&asset))
+                    }
+                })
+                .clone(),
+        };
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for v in &geometry.vertices {
+            let p = Vec3::new(v[0], v[1], v[2]);
+            if !p.is_finite() {
+                return None;
+            }
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        Some(Self {
+            asset,
+            data,
+            geometry,
+            center: (lo + hi) * 0.5,
+            half: (hi - lo) * 0.5,
+        })
+    }
+}
+
+// A patch has outward winding along du × dv. Duplicate cube corners so
+// each face retains its flat normal, and close both curved seams.
+fn primitive(asset: &str) -> Geometry {
+    let mut g = Geometry {
+        vertices: vec![],
+        indices: vec![],
+        lines: false,
+    };
+    let mut patch = |cols: u32, rows: u32, point: &dyn Fn(f32, f32) -> (Vec3, Vec3)| {
+        let base = g.vertices.len() as u32;
+        for j in 0..=rows {
+            for i in 0..=cols {
+                let (p, n) = point(i as f32 / cols as f32, j as f32 / rows as f32);
+                g.vertices
+                    .push([p.x, p.y, p.z, n.x, n.y, n.z, 1., 1., 1., 1.]);
+                if i < cols && j < rows {
+                    let a = base + j * (cols + 1) + i;
+                    let b = a + cols + 1;
+                    g.indices.extend([a, a + 1, b, b, a + 1, b + 1]);
+                }
+            }
+        }
+    };
+    if asset == "cube" {
+        for n in [
+            Vec3::X,
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::NEG_X,
+            Vec3::NEG_Y,
+            Vec3::NEG_Z,
+        ] {
+            let x = if n.x == 0. { Vec3::X } else { Vec3::Y };
+            let y = n.cross(x);
+            patch(1, 1, &|u, v| (n * 0.5 + x * (u - 0.5) + y * (v - 0.5), n));
+        }
+    } else {
+        use std::f32::consts::{PI, TAU};
+        patch(32, 16, &|u, v| {
+            let (s, c) = (u * TAU).sin_cos();
+            let radial = Vec3::new(c, 0., -s);
+            let sphere = asset == "sphere";
+            let (t, r) = if sphere {
+                ((v - 0.5) * PI).sin_cos()
+            } else {
+                (v * TAU).sin_cos()
+            };
+            let n = radial * r + Vec3::Y * t;
+            (
+                if sphere {
+                    n * 0.5
+                } else {
+                    radial * 0.75 + n * 0.25
+                },
+                n,
+            )
+        });
+    }
+    g
+}

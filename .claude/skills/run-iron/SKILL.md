@@ -1,13 +1,68 @@
 ---
 name: run-iron
-description: Build, run, drive, screenshot, and test the Iron app (Bevy + Vello in wasm, Svelte shell). Use when asked to start Iron, build the wasm, take a screenshot of the running app, drag something in the viewer, check the console for applied transactions, or run the document store tests.
+description: Build, run, drive, screenshot, and test the Iron app (retained WebGPU in wasm, Svelte shell). Use when asked to start Iron, build the wasm, take a screenshot of the running app, drag something in the viewer, check the console for applied transactions, or run the document store tests.
 ---
 
-Iron is a Bevy app compiled to wasm, running in a web worker behind a Svelte
-shell served by Vite. Drive it with `.claude/skills/run-iron/drive.ts`: a
-stdin-scripted Playwright driver that launches the installed Google Chrome
-headless (SwiftShader, WebGL2), waits for the engine, and takes screenshots,
-drags, and console dumps. All paths below are relative to the repo root.
+The default browser editor is `engine/` (WebGPU, no Bevy or Vello).
+`engine-bevy/` is frozen for comparisons and native. Most dated procedures
+below describe the Bevy reference. Identify the build with `__iron.engine`.
+In a worktree, use an unused port, never the main checkout's server.
+Run the following from the repository root in separate terminals.
+
+```sh
+bun run dev --port 5185 --strictPort
+export BASE=http://localhost:5185/Ironfell/
+(cd .claude/skills/run-iron && GPU=1 URL="${BASE}?demo&showcase=0" SIZE=1680x1000@1 bun run drive.ts < smoke.txt)
+bun run test:engine
+```
+
+Expect six assertions, the square and shadow at [[620,340],[720,340]]
+for the standard drag, and no page errors. The integration test checks the
+loaded binary, inspector edits, undo/redo, split 2D and 3D panels, pan,
+zoom, orbit, resize, close and a new SDK document. DPR=2 repeats at 2×.
+COAX_FIXTURE adds document replacement, changing cutaway pixels and four
+mesh patches per warm draw with no projection or rebuild. Readiness waits
+for a first presentation because the retained worker can immediately sleep.
+The interaction check expects scrub, retime, trim, undo, next and toggle,
+then slider, linked pixels, undo, cancel, sleep and Pulses. Use a fresh browser
+context for the full gallery after the minimal layout. The editor check also compares undo and inverse pan crops and checks
+nested rectangular and elliptical clip coverage at 1× and 2×. The linked
+stream check pans just one view and verifies unchanged GPU point bytes.
+
+[High-refresh pan check](../../../benchmarks/render/coax3d/retained-pan.md)
+from root with BASE, COAX_FIXTURE, DISPLAY_XY and MIN_HZ=120 set runs
+`bun .claude/skills/run-iron/retained-pan.mjs`. Allow ~55 s per build
+for all five scenes with TRACE=1. Expect a stable display signature,
+one replay and no placement walk per pan. Without DISPLAY_XY this uses a
+synthetic clock, which does not establish physical display cadence.
+
+[Demo qualification](../../../benchmarks/render/coax3d/retained-demo.md)
+from the root with BASE exported. Run each with Bun under .claude/skills/run-iron.
+Allow ~30 s for retained-gallery.mjs per theme (27 views, three motion pairs,
+zero errors), ~100 s for retained-vq.ts with VQ pointing at the private vq-1
+folder (32 rows), ~70 s for retained-passes.mjs with DISPLAY_XY and COUNTERS
+(16 rows, scaled LG only). retained-editor.mjs checks a JavaScript component with c.repeat, keyed reorder, empty/refill and cold pixels, plus two 1,026-cube
+view lifetimes, color samples and an eight-byte raster upload.
+
+[5K iron_engine check](../../../benchmarks/render/coax3d/retained-5k.md)
+uses the same driver. Allow ~40 s for three scenes per scale with TRACE=1
+and QUEUE_PROBE=1. Use WINDOW_SIZE for the outer Chrome window, SCALE for
+the editor render scale and CANVAS for the required WebGPU texture size.
+Check screen coordinates before each session. Use FIT_5K=1 only for the
+separate downscaled throughput check on a smaller high-refresh screen.
+
+From the root with BASE exported, run `bun .claude/skills/run-iron/retained-stream.mjs`
+(~6 s). Expect one 80,000-byte upload, an eight-byte edit, no idle ticks,
+at least 30 draws while the sibling sleeps and matching pixels after wake.
+For process measurements on macOS compile
+`cc -O2 benchmarks/render/coax3d/standalone/counters.c -o /tmp/coax-counter`.
+With COAX_FIXTURE exported, run
+`COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/retained-cost.mjs`
+(~17 s) without other builds. Expect one idle row in per-second units and
+three active rows in per-redraw units. Recompile counters.c for macOS V6.
+RATES=01 or RATES=10 selects the [scheduling control](../../../benchmarks/render/coax3d/retained-rates.md)
+(~19 s per launch, ~2 min for six). Expect four active rows, two with
+a single external CPU load and two without. Leave RATES unset for ordinary runs.
 
 Verified on macOS (Apple Silicon) on 2026-09-18 and on a Linux cloud container
 (4 cores, SwiftShader only) on 2026-10-17. Platform-specific pieces:
@@ -42,6 +97,26 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
+| ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models and splices keyed rows without page projection. |
+| `bun .claude/skills/run-iron/retained-images.mjs` (BASE and DPR=1 or 2, macOS sips for HEIC) | ~15 s. Expect iron_engine crop and texture reuse, binary archive opened in clean scope, editable SVG import, PNG, JPEG, HEIC and hash-only reload passed. |
+| `bun .claude/skills/run-iron/retained-overlays.mjs` (set BASE and DPR=1 or 2) | ~5 s. Expect iron_engine independent selection and retained 3D image passed. |
+| `bun .claude/skills/run-iron/retained-clipboard.mjs` (set BASE and DPR=1 or 2) | ~5 s. Writes test fragments to the browser clipboard. Expect iron_engine clipboard shortcuts and one-step undo passed. |
+| `bun .claude/skills/run-iron/retained-contexts.mjs` (set BASE and DPR=1 or 2) | ~15 s. Also checks four radius dots, Alt drag, retarget, cancel and undo. Expect iron_engine live SDK keymap, context validation and undo, resize, rotation cursor, guide and hover passed. |
+| `bun .claude/skills/run-iron/retained-tools.mjs` (set BASE and DPR=1 or 2) | ~15 s. Expect iron_engine shapes, pen and handle editing, group selection and stationary hover, and SDK overrides passed. |
+| `bun .claude/skills/run-iron/retained-plot.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine phase portrait pan and undo passed, SDK drag through inert overlay passed, and standalone curve, dash, trim, fill and click-through passed. |
+| `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~40 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Expect iron_engine archive with Refraction slider.value while hidden, reload/export, clear and 64-window eviction. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
+| `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
+| `bun run test:engine` with live Coax and interactions, M5 | ~20 s |
+| `MATRIX=all COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([WebGPU controls](../../../benchmarks/render/coax3d/engine-control.md)) | ~25 s per launch. Expect one paused row and eight active windows. Thread, gate and circle variants take ~16–20 s each. |
+| `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([setup](../../../benchmarks/render/coax3d/point-stream.md)) | ~17 s per launch. Six JSON rows with zero fixed evaluations. `CHECK=1` takes ~9 s, needs no counters and checks two panels, preview, undo and reload. Set `GFX=webgl2` for the second correctness run. |
+| `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-cost.mjs` ([macOS setup](../../../benchmarks/render/coax3d/point-cost.md)) | ~6 s per launch. Expect eight JSON rows covering 0, 10,000 and 100,000 points and one delivered answer per edit. |
+| `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |
+| `bun .claude/skills/run-iron/two-views.mjs` (Coax probe, [setup](../../../benchmarks/render/coax3d/two-views.md)) | ~12 s per variant. Expect one JSON record, two live readers, no content preparations, one shared write per revision and no sleeping draws. |
+| ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |
+| ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |
+| ⏱ `demo-shots.ts` with all 27 tabs at both densities in both themes | ~3–4 min per browser backend. Set `SHOT_ROOT` for a separate tree. Compare two trees with `python3 compare-demos.py reference candidate` and Pillow. |
+| ⏱ `coax-cpu.mjs` with three builds at two densities | ~3 min total, three 5 s windows per launch, one launch per build and density. |
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |
@@ -71,13 +146,45 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `build.sh` cold | ~3–5 min (5m 21s for agent-vision, 2026-11-09; 5m 08s in a fresh T3 worktree: webgpu 2m 56s, webgl2 2m 12s, 2026-11-06; 3m 00s in a fresh T3 worktree, 2026-11-12) |
 | ⏱ `BACKENDS=webgl2 build.sh`, cold isolated worktree | ~4–5 min (cargo 4m 38s plus binding generation in composition-settings, 2026-11-10; cargo 3m 25s, 2026-11-03) |
 | `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin bridge::` | ~5 min cold with desktop dependencies (4m 54s on 2026-12-13). Expect 6 bridge tests passing, including capacity notification and ordered image bursts. |
+| `PROFILE=wasm-bench BACKENDS="webgpu webgl2" .claude/skills/run-iron/build.sh` | M5, 2026-12-17, ~1m13 warm WebGPU + 4m48 cold WebGL2 during native compilation |
+| Packed producer transport probe on M5 | ~1 s for `bun .claude/skills/run-iron/packed-producer.mjs` with Chrome. No Vite or Iron build required. |
+| ⏱ Interactive Coax on M5, WebGPU | ~29 s per INTERACTIVE=1 run, ~26 s per coax-edit.mjs with counters, ~10 s for three pinned crops. Smoke expectations unchanged. |
+| ⏱ [Bevy-free coax viewer](../../../benchmarks/render/coax3d/standalone/README.md) on M5 | ~8 min including builds, pinned images, four launch pairs, shifted control and restoring WebGPU. Smoke expectations unchanged. |
+| ⏱ [Coax lifecycle](../../../benchmarks/render/coax3d/lifecycle.md) on M5 | ~4 min for four 28-window launches at MS=1200, ~20 s per pixel check, ~1m40 for a disposable executor build |
+| ⏱ [On-demand levels](../../../benchmarks/render/demand/README.md) on M5 | ~4 min browser captures plus ~35 s diagnostic build with warm dependencies |
+| ⏱ [Per-view levels](../../../benchmarks/render/view_lod/README.md) on M5 | ~5 min browser captures plus ~35 s diagnostic build with warm dependencies |
+| ⏱ [Coverage and sparse edits](../../../benchmarks/render/coverage/README.md) on M5 | ~4½ min browser captures plus ~35 s diagnostic build with warm dependencies |
+| ⏱ [Many animated series](../../../benchmarks/render/many/README.md) on M5 | ~4 min browser captures plus ~40 s diagnostic build with warm dependencies |
+| ⏱ [Draw fragmentation](../../../benchmarks/render/fragmentation/README.md) on M5 | ~4 min browser captures plus ~35 s diagnostic build with warm dependencies |
+| ⏱ [Retained levels](../../../benchmarks/render/multiscale/README.md) on M5 | ~4–5 min browser captures plus ~35 s diagnostic build with warm dependencies |
+| ⏱ [Resolution-aware traces](../../../benchmarks/render/resolution/README.md) on M5 | ~4 min browser captures plus ~35 s diagnostic build with warm dependencies |
+| ⏱ [Retained series](../../../benchmarks/render/series/README.md) on M5 | ~4–5 min browser captures plus ~35 s diagnostic build with warm dependencies |
+| ⏱ [Retained WebGPU traces](../../../benchmarks/render/gpu_plot/README.md) on M5 | ~4 min browser captures plus ~30–55 s diagnostic build with warm dependencies |
+| ⏱ [Scientific plot and live camera](../../../benchmarks/render/plot/README.md) on M5 | ~6 min browser captures plus ~25–50 s diagnostic build with warm dependencies |
+| ⏱ [Mixed cache and composition controls](../../../benchmarks/render/frame/split.md) on M5 | ~5 min browser captures plus three diagnostic builds, ~25–50 s each with warm dependencies |
+| ⏱ [Mixed frame profile](../../../benchmarks/render/frame/README.md) on M5 | ~75 s for both browser captures, excluding builds. First diagnostic build ~100 s with warm dependencies. |
+| ⏱ [Live Bevy phase replay](../../../benchmarks/render/coax3d/retained.md) on M5 | ~3 min 15 s per 36-window sweep with images, ~17 s pinned controls, excluding build |
+| ⏱ [Live coax validity](../../../benchmarks/render/coax3d/validity.md) on M5 | ~96 s for 1× and 2× including paused edits, excluding build |
+| ⏱ [Reactive rendering experiments](../../../benchmarks/render/coax3d/delta.md) on M5 | ~4 min matrix at 600 ms per window, ~38 s wake pass, excluding build |
+| ⏱ [Bevy cuts](../../../benchmarks/render/coax3d/cuts.md) on M5 | ~2 min 35 s single sample and ~1 min 30 s 4×, excluding build |
+| ⏱ [Littlest Tokyo stack comparison](../../../benchmarks/render/coax3d/stack.md) on M5 | ~6 min 40 s, plus ~1 min for the GL controls, excluding Rust builds |
+| ⏱ [WebGL2 and WebGPU AA](../../../benchmarks/render/coax3d/post.md) on M5 | ~4 min for 16 combinations, ~90 s forced backend, ~90 s completion checks |
+| ⏱ [AA and custom pass controls](../../../benchmarks/render/coax3d/controls.md) on M5 | ~4 min solid AA, ~2 min traces, ~2 min rigid, ~30 s live timeline |
+| ⏱ [Packed Bevy](../../../benchmarks/render/coax3d/inside.md) on M5, warm build | ~2 min 30 s per inside sweep, ~45 s plain, ~16 s live graph |
+| ⏱ [Bevy stage and command audit](../../../benchmarks/render/coax3d/bevy.md) (`STUDY=bevy MS=2000`) | M5 ~2 min 15 s for four launches, excluding build |
+| ⏱ [Sparse updates and throughput](../../../benchmarks/render/coax3d/updates.md) (`mesh-scale.mjs`) | M5 ~3 min 40 s sparse and ~2 min each for fast and bounded, excluding Rust build |
+| ⏱ [Four renderer mesh comparison](../../../benchmarks/render/coax3d/scale.md) (`mesh-scale.mjs`) | M5 ~3 min 40 s for 36 windows and 24 screenshots, excluding Rust build |
+| ⏱ [JS and live CPU comparison](../../../benchmarks/render/coax3d/comparison.md) (`CUTS=compare PROBE3D=1 MS=3000`) | M5 ~100 s per Chrome mode plus ~30 s for the standalone cube, including screenshots |
+| ⏱ [Browser CPU cuts](../../../benchmarks/render/coax3d/cpu.md) (`CUTS=1 PROBE3D=1 MS=3000`) | ~80 s per Chrome mode plus 28 s for the blank canvas control on M5 |
+| ⏱ `PROBE3D=1 bun .claude/skills/run-iron/coax-cpu.mjs` with screenshots | M5 ~100 s per DPR for five modes, 2026-12-17. Requires the [probe build](../../../benchmarks/render/coax3d/README.md). |
+| `bun .claude/skills/run-iron/coax-cpu.mjs` | ~26 s per build, backend and DPR with screenshots with a running server and private fixture. [Procedure and results](../../../benchmarks/render/coax.md) |
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04; 4.29 s, 2026-12-16); startup-dependent |
 | `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
 | `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |
 | Remote scope smoke (two Chrome contexts, warm local server) | ~5–10 s; schema 25 publish, conflict, independent copy, restored 3D model, lazy asset cache |
 | `bun code-bench/scale/run-scale.ts --counts 10,30 --ms 1000` | ~12 s for both modes with a warm server |
 | `regression.txt` (`GPU=1`): bindings, model edits, the pendulum, linking, save/load | ~1 min (1m 09s, 2026-11-09; 1m 10s, 2026-12-16) |
-| ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5–3 min (2m 25s, 2026-11-09; 2m 34s, 2026-11-13; 2m 45s, 2026-12-16) |
+| ⏱ `gestures.txt` (`GPU=1`): select tool, pen, shapes, clipboard, Alt-drag, gizmo, SVG, components | ~2.5–3 min (3m 10s under build load, 2026-12-17; 2m 25s, 2026-11-09; 2m 34s, 2026-11-13; 2m 45s, 2026-12-16) |
 | `snapping.txt` | ~30 s |
 | `snapping-motion.txt` (`GPU=1`) | ~10 s (2026-12-06) |
 | `canvas-grid.txt` (`GPU=1`): grid snapping, text edit under a pan, token rebinding, grid opacity | ~15 s (15.2 s, 2026-11-11) |
@@ -182,7 +289,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | a short ad-hoc driver script (a few commands) | 20–40 s |
 | `perf-square.txt` (headless or `HEADED=1` on a monitor) | ~50 s (2026-12-03) |
 | `perf-square-demo.txt` | ~45 s (2026-12-03) |
-| ⏱ `PROFILE=wasm-bench build.sh` (`bun run wasm:fast`), cold in a fresh T3 worktree | ~5.5 min (5m 35s, 2026-12-03: the main checkout's cache is dev-opt, so every crate compiles) |
+| ⏱ `PROFILE=wasm-bench build.sh` (`PROFILE=wasm-bench bun run wasm:bevy`), cold in a fresh T3 worktree | ~5.5 min (5m 35s, 2026-12-03: the main checkout's cache is dev-opt, so every crate compiles) |
 | ⏱ `cargo test -p iron_document`, after a dependency change | a few minutes (not yet timed) |
 
 ## The composition grid, text edits under a pan, tokens (2026-11-11)
@@ -319,7 +426,7 @@ render sub-app's extract and update, and the render schedule's system sets, from
 traces; `frame-trace.py` reads one per thread (busy ms/s, task and rAF distributions,
 rAF intervals over 1.5 × the median, when each worker tick ends after its rAF).
 `perf-square-demo.txt` puts the same square in a new tab of the full demo with the
-other tabs closed. Build with `bun run wasm:fast` first. Headless Chrome is always
+other tabs closed. Build with `PROFILE=wasm-bench bun run wasm:bevy` first. Headless Chrome is always
 60 Hz, and at 60 Hz the worker runs slow between frames, so judge a high refresh rate
 on its display: `HEADED=1 CHROME_POS=x,y CHROME_WINDOW=w,h` opens a real window there
 (global top-left points; the ARZOPA 144 Hz monitor sat at `-1920,0`).
@@ -858,15 +965,13 @@ cd .claude/skills/run-iron && bun install && cd -
 
 ## Build
 
-`bun run wasm` and `bun run wasm:fast` (repo root) run this script for dev-opt
-and wasm-bench; `bun run wasm:smallfast` runs `build-wasm.sh` (the shipped
-build) for both backends. Settings (and the tooltip on a view's FPS readout) names
-the running build (`Build dev-opt (opt 1, no SIMD) - SLOW` or `Build
-wasm-bench (opt 3, SIMD)`).
+`bun run wasm` builds the active engine with SIMD and opt level 3.
+`bun run build` includes that build and its dependency guard.
 
-```bash
-.claude/skills/run-iron/build.sh
-```
+### Frozen Bevy reference only
+
+Use `bun run wasm:bevy` then `bun run dev:bevy` on a separate port.
+The reference build script is `.claude/skills/run-iron/build.sh`.
 
 Builds the `dev-opt` profile twice, with the `webgpu` and the `webgl2`
 feature, and binds each into `src-ui/wasm/<backend>/`; the loader picks one per
@@ -923,7 +1028,7 @@ and `Engine message failed theme … engine is not attached`.
 Tests that place a `std:plot` run its JS kernel (`std/plot.js`) through `bun`
 (`tests/run-kernels.ts`, called by `tests/kernels.rs` `settle`), so `bun` must be on
 the PATH for the `iron_document` suite. The library card's plot preview is baked from a
-kept kernel answer (`std/plot.preview.json`); after a change to `plot.js` or `plot.xml`,
+kept kernel answer (`std/plot.preview.json`); after a change to `plot.js` or `plot.component.js`,
 `plot::the_library_preview_keeps_the_kernel_s_current_answer` fails until you rerun it
 with `IRON_WRITE_PREVIEW=1`, which rewrites the file.
 
@@ -950,7 +1055,7 @@ INFO lines (startup, copy/paste/import results) are unaffected.
 
 ```bash
 .claude/skills/run-iron/serve.sh start
-cd .claude/skills/run-iron && SIZE=1680x1000@1 bun run drive.ts < smoke.txt; cd -
+cd .claude/skills/run-iron && GPU=1 SIZE=1680x1000@1 bun run drive.ts < smoke.txt; cd -
 .claude/skills/run-iron/serve.sh stop
 ```
 
@@ -960,8 +1065,8 @@ point the driver at it; start Vite with `--force` after a wasm rebuild, or it ca
 serving the old binary (2026-11-12: a worktree's engine ran yesterday's contexts):
 
 ```bash
-bunx vite --port 5185 --strictPort --force &
-export URL="http://localhost:5185/Ironfell/?gfx=webgl2&showcase=0&demo&bevy=debuglog"
+bun run dev --port 5185 --strictPort --force &
+export GPU=1 URL="http://localhost:5185/Ironfell/?showcase=0&demo"
 ```
 
 The shell is a dock of views (`src-ui/views/`, plans/specs/panels-and-session.md):
@@ -1090,7 +1195,7 @@ the duplicate and its move, which history holds as one entry, though the log
 shows both), and the 3D gizmo (the torus selected in the Assembly tab, its
 green Y arrow dragged up: y only, one "move mesh", undone), and SVG
 (plans/specs/svg-import-export.md: the Controls composition exported, with its
-cuts; Figma's "Copy as SVG" fixture `src/iron_svg/tests/fixtures/figma.svg`
+cuts; Figma's "Copy as SVG" fixture `core/iron_svg/tests/fixtures/figma.svg`
 imported into the Controls tab by `__iron.importSvg` as one "import SVG": two rects
 (one rounded) and an ellipse recognised, the line a packed path of two anchors; Alt+Shift+C putting the
 selection's SVG on the clipboard; undo; the same SVG imported by a paste event and
@@ -2229,14 +2334,14 @@ static preview at `GPU=1 SIZE=1680x1000@1`; log:
 The 2026-10-16 native work ran the complete `smoke.txt` at
 `GPU=1 SIZE=1680x1000@1` against a frozen Vite preview on port 5175. When testing
 preview instead of the dev server, first copy
-`src/iron_svg/tests/fixtures/figma.svg` to the same path under `dist/`: smoke's
+`core/iron_svg/tests/fixtures/figma.svg` to the same path under `dist/`: smoke's
 relative fixture fetch otherwise receives the SPA HTML fallback. Expected web
 behavior/output is unchanged; the successful log has no command failures or page
 errors (`.agents/web-smoke-pass.log`). Both web backends also compile.
 
 Baseline caveat observed before this port: the existing solver integration test
 `three_link_chain_reaches_a_target` fails its iteration assertion at
-`src/iron_solve/tests/phase1.rs:49` ("50 iterations"). Store, spatial and SVG tests
+`core/iron_solve/tests/phase1.rs:49` ("50 iterations"). Store, spatial and SVG tests
 pass; this native attempt has not changed that solver test or its implementation.
 
 ## Text (2026-10-17)
@@ -3762,8 +3867,8 @@ The native filming suite also passes 14/14 with the direct Bevy sprite enabled.
 
 ### Standalone Bevy/winit control — 2026-10-27
 
-`src/iron_latency_probe/run.sh` runs the isolated Cargo project in
-`src/iron_latency_probe`. It enables native winit in its own workspace, not the
+`core/iron_latency_probe/run.sh` runs the isolated Cargo project in
+`core/iron_latency_probe`. It enables native winit in its own workspace, not the
 shared Iron workspace, and reuses the worktree target cache with the same dev-opt
 profile. Its dependency graph has no Tauri, Vello or Iron engine. Use the ordinary
 pipelined/FIFO default first; `IRON_BEVY_RENDER_MODE=sync` is an optional comparison.

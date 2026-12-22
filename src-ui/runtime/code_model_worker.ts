@@ -102,7 +102,8 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   const model = compile(job.source);
   const stateful = model.state !== undefined;
   const own = uiOf(job.input);
-  const key = JSON.stringify(inputs) + JSON.stringify((job.input as Record<string, unknown> | null)?._ui ?? null);
+  // Stateful producers cannot hit the memo. Only their reset inputs need a key.
+  const key = stateful && !info ? '' : JSON.stringify(inputs) + JSON.stringify((job.input as Record<string, unknown> | null)?._ui ?? null);
   if (info) {
     info.stateful = stateful; info.inputBytes = key.length; info.inputHash = hash(key);
     // Per input port, so the trace can say which port changed between runs.
@@ -142,7 +143,7 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   const result = model.run(inputs, Object.assign(Object.create(ui), { size: own.size }), state) as { data?: unknown; scene?: unknown; size?: unknown } | undefined;
   const ran = info ? performance.now() : 0;
   const data = result && typeof result === 'object' && ('data' in result || 'scene' in result || 'size' in result) ? (result.data ?? {}) : (result ?? {});
-  const { scene, rasters, lines, warnings } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {}, own.tokens);
+  const { scene, rasters, lines, warnings, pointXY } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {}, own.tokens);
   const rawSize = result && typeof result === 'object' ? result.size : undefined;
   const size = Array.isArray(rawSize) && rawSize.length >= 2 && Number.isFinite(rawSize[0]) && Number.isFinite(rawSize[1]) && rawSize[0] > 0 && rawSize[1] > 0
     ? { w: Number(rawSize[0]), h: Number(rawSize[1]) }
@@ -153,9 +154,11 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   const normalised = performance.now();
   const text = JSON.stringify({ data, scene, rasters, lines, ...(size ? { size } : {}), ms: normalised - started, warnings });
   const payload = JSON.parse(text);
-  if (info) { info.runMs = ran - started; info.normaliseMs = normalised - ran; info.bytes = text.length; }
+  if (pointXY?.length) payload.pointXY = pointXY;
+  const bytes = text.length + (pointXY?.byteLength ?? 0);
+  if (info) { info.runMs = ran - started; info.normaliseMs = normalised - ran; info.bytes = bytes; }
   if (stateful) memo.delete(job.node);
-  else memo.set(job.node, { key: job.source + '\u0000' + key, payload, bytes: text.length });
+  else memo.set(job.node, { key: job.source + '\u0000' + key, payload, bytes });
   return { ok: true, payload: { ...payload, ...extra } };
 }
 

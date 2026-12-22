@@ -7,7 +7,7 @@
  */
 import { controllerManager } from '../controller-manager.svelte';
 
-type Reading = import('./protocol.generated').FrameStats;
+type Reading = import('./protocol.generated').FrameStats & {ticks?: number};
 
 const PERIOD_MS = 500;
 
@@ -47,11 +47,12 @@ class FrameStats {
     if (!r || typeof r.t !== 'number') return;
     const prev = this.last;
     this.last = r;
-    this.tick = r.tick_fps;
+    this.tick = r.ticks === undefined ? r.tick_fps : null;
     this.canvas = r.canvas;
     this.build = r.build;
     if (!prev || r.t <= prev.t) return;
     const dt = r.t - prev.t;
+    if (r.ticks !== undefined && prev.ticks !== undefined && r.ticks >= prev.ticks) this.tick = (r.ticks - prev.ticks) / dt;
     const next: Record<string, number> = {};
     for (const [panel, n] of Object.entries(r.views)) next[panel] = Math.max(0, n - (prev.views[panel] ?? 0)) / dt;
     this.fps = next;

@@ -1,0 +1,841 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Iron · From a graph change to a frame</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ink: var(--foreground, light-dark(#192635, #ebeff3));
+      --line: var(--border, light-dark(#d5dee4, #38424b));
+      --sub: var(--muted-foreground, light-dark(#526473, #a8b3bd));
+      --paper: var(--card, light-dark(white, #21262c));
+      --blue: light-dark(#0763b5, #7dbfff);
+      --teal: light-dark(#007767, #65d5bd);
+      --amber: light-dark(#a45100, #ffb96e);
+      --soft: color-mix(in srgb, var(--ink) 5%, transparent);
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 780px;
+      color: var(--ink);
+      font: 14px/1.45 var(--font-sans, system-ui, sans-serif);
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      cursor: pointer;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 6px 10px;
+      line-height: 1.35;
+    }
+    button:hover,
+    select:hover {
+      background: var(--soft);
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    button[aria-pressed="true"],
+    button.primary {
+      color: var(--blue);
+      border-color: currentColor;
+      background: color-mix(in srgb, currentColor 9%, transparent);
+      font-weight: 600;
+    }
+    nav {
+      display: flex;
+      gap: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    nav button {
+      border: none;
+      border-radius: 0;
+      padding: 9px 2px;
+      flex: 1;
+      white-space: nowrap;
+      color: var(--sub);
+      font-weight: 600;
+    }
+    nav button[aria-pressed="true"] {
+      background: transparent;
+      box-shadow: inset 0 -2px;
+    }
+    h1 {
+      font-size: 21px;
+      line-height: 1.25;
+      letter-spacing: -0.5px;
+      margin: 16px 0 6px;
+    }
+    p {
+      margin: 5px 0 10px;
+    }
+    .sub,
+    small {
+      color: var(--sub);
+    }
+    small {
+      font-size: 12px;
+    }
+    b,
+    strong {
+      font-weight: 650;
+    }
+    .row {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .controls {
+      margin: 14px 0 10px;
+      font-size: 13px;
+    }
+    .cap {
+      font: 600 11px/1.4 var(--font-mono, ui-monospace, monospace);
+      letter-spacing: 0.65px;
+      text-transform: uppercase;
+      color: var(--sub);
+    }
+    .cap {
+      margin: 0 0 5px;
+    }
+    .key {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--sub);
+      margin: 8px 0;
+    }
+    .key span:before {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--c);
+      margin-right: 5px;
+    }
+    .map {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      column-gap: 12px;
+      row-gap: 24px;
+      margin: 14px 0;
+    }
+    .wires {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+    .node {
+      position: relative;
+      background: var(--paper);
+      color: var(--sub);
+      font-size: 13px;
+      min-height: 56px;
+      line-height: 1.25;
+      text-align: left;
+      padding: 9px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .node strong,
+    .node small {
+      display: block;
+    }
+    .node small {
+      margin-top: 3px;
+      font-size: 11.5px;
+    }
+    .node.on {
+      border-color: var(--c);
+      color: var(--ink);
+      background: color-mix(in srgb, var(--c) 7%, var(--paper));
+    }
+    .on strong {
+      color: var(--c);
+    }
+    .node[aria-current="true"] {
+      outline: 2px solid var(--c, var(--sub));
+      outline-offset: 2px;
+    }
+    .explain {
+      padding: 13px 15px;
+      background: var(--soft);
+      border-radius: 10px;
+      margin: 12px 0;
+    }
+    .explain p:last-child {
+      margin-bottom: 0;
+    }
+    .panel {
+      border: 1px solid var(--line);
+      padding: 12px;
+      border-radius: 10px;
+      min-width: 0;
+    }
+    .note {
+      border-left: 2px solid var(--amber);
+      padding-left: 10px;
+      font-size: 13px;
+      margin: 12px 0;
+    }
+    details {
+      margin: 10px 0;
+      font-size: 13px;
+    }
+    summary {
+      cursor: pointer;
+      color: var(--blue);
+      font-weight: 600;
+    }
+    code {
+      font: 12px var(--font-mono, ui-monospace, monospace);
+      overflow-wrap: anywhere;
+    }
+    .reset {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--sub);
+    }
+    .swatch {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      margin-right: 5px;
+    }
+    .cable {
+      width: 100%;
+      display: block;
+      height: 58px;
+    }
+    .diagram {
+      width: 100%;
+      display: block;
+      height: 96px;
+    }
+    @media (max-width: 520px) {
+      body {
+        font-size: 13px;
+      }
+      nav {
+        gap: 5px;
+      }
+      nav button {
+        font-size: 12px;
+      }
+      button {
+        padding: 6px 8px;
+      }
+      .map {
+        column-gap: 6px;
+        row-gap: 20px;
+      }
+      .node {
+        padding: 7px 6px;
+        font-size: 12px;
+      }
+      .node small {
+        font-size: 11px;
+      }
+      .panel {
+        padding: 9px;
+      }
+      .key {
+        gap: 8px;
+      }
+      h1 {
+        font-size: 19px;
+      }
+      .controls {
+        font-size: 12px;
+      }
+      .explain {
+        padding: 11px;
+      }
+    }
+    @media (min-width: 820px) {
+      body {
+        margin: 26px auto;
+      }
+    }
+  </style>
+  <nav aria-label="Architecture diagrams">
+    <button>01 · Frame</button><button>02 · Graph</button><button>03 · Simulation</button>
+  </nav>
+  <main></main>
+  <script>
+    (() => {
+      const main = document.querySelector("main"),
+        nav = [...document.querySelectorAll("nav button")];
+      const $ = (s) => main.querySelector(s);
+      const legend =
+        '<div class="key"><span style="--c:var(--blue)">Recompute</span><span style="--c:var(--teal)">Update or draw</span><span style="--c:var(--line)">No new work</span></div>';
+      function wire(map, links) {
+        const svg = map.querySelector("svg"),
+          box = map.getBoundingClientRect();
+        if (!box.width) return;
+        svg.setAttribute("viewBox", "0 0 " + box.width + " " + box.height);
+        svg.innerHTML = links
+          .slice()
+          .sort((a, b) => !!a[2] - !!b[2])
+          .map(([u, v, color]) => {
+            const a = map.querySelector("#" + u).getBoundingClientRect(),
+              b = map.querySelector("#" + v).getBoundingClientRect();
+            const x = a.left + a.width / 2 - box.left,
+              y = a.bottom - box.top,
+              X = u === "view" ? x : b.left + b.width / 2 - box.left,
+              Y = b.top - box.top,
+              m = (y + Y) / 2;
+            const c = color ? "var(--" + color + ")" : "var(--line)";
+            return (
+              '<path d="M' +
+              x +
+              " " +
+              y +
+              " C" +
+              x +
+              " " +
+              m +
+              " " +
+              X +
+              " " +
+              m +
+              " " +
+              X +
+              " " +
+              (Y - 4) +
+              '" stroke="' +
+              c +
+              '" fill="none" stroke-width="' +
+              (color ? 1.8 : 1.1) +
+              '" ' +
+              (color ? "" : 'stroke-dasharray="3 3"') +
+              '/><path fill="' +
+              c +
+              '" d="M' +
+              (X - 3.5) +
+              " " +
+              (Y - 6) +
+              'h7l-3.5 6z"/>'
+            );
+          })
+          .join("");
+      }
+      let resize = () => {};
+      new ResizeObserver(() => resize()).observe(main);
+
+      function show(i) {
+        resize = () => {};
+        nav.forEach((b, j) => b.setAttribute("aria-pressed", i === j));
+        [frame, graph, sim][i]();
+      }
+      nav.forEach((b, i) => (b.onclick = () => show(i)));
+      const nodes = [
+        [
+          "edit",
+          "Document",
+          "Ops & gestures",
+          "An authored edit goes through Store.apply. Drag previews use a gesture. Release commits one undoable transaction.",
+        ],
+        [
+          "time",
+          "Producer",
+          "Clock or model",
+          "A demanded clock or code model publishes a result. A signal can drive a binding without adding an edit to history.",
+        ],
+        [
+          "view",
+          "View",
+          "Pan or orbit",
+          "A local camera belongs to its view. If a component reads zoom or viewport size, include that graph dependency too.",
+        ],
+        [
+          "graph",
+          "Iron reactive graph",
+          "Recorded reads · settle",
+          "A rule records the structural facts and resolved values it used. Iron settles affected, demanded outputs and repairs dependencies when a branch switches.",
+        ],
+        [
+          "route",
+          "Route changes",
+          "ChangeInbox + view events",
+          "Take each Store change batch once. Merge early and late updates. Give each destination its own pending work. View events can enter here without a document write.",
+        ],
+        [
+          "shape",
+          "2D vectors",
+          "Paths & glyphs",
+          "Keep outlines and local triangles while their shape and accuracy remain valid. A changed curve may need a new mesh. A changed camera usually does not.",
+        ],
+        [
+          "mesh",
+          "3D objects",
+          "Pose & material",
+          "Keep vertex and index buffers separate from placement and material parameters. Changing opacity may also change sorting and the render phase.",
+        ],
+        [
+          "cam",
+          "View data",
+          "Camera & visibility",
+          "Update the view transform and visibility. Transparent order, level of detail and newly visible spans can still require work.",
+        ],
+        [
+          "paint",
+          "2D pass",
+          "Retained draws",
+          "Reissue the required ordered spans with their clips. Geometry reuse still leaves command encoding and pixel work.",
+        ],
+        [
+          "scene",
+          "3D pass",
+          "Camera texture",
+          "Draw the affected camera into a texture. New pixels can use the same allocation and binding. A resized or replaced image requires a binding check.",
+        ],
+        [
+          "present",
+          "Compose & present",
+          "wgpu → surface",
+          "Combine the views in painter order. The compositor can reuse the unchanged 2D surroundings of an animated 3D view. Exposure can require a present even with a clean graph.",
+        ],
+      ];
+      const edges =
+        "edit-graph time-graph graph-route view-route route-shape route-mesh route-cam shape-paint cam-paint mesh-scene cam-scene paint-present scene-present".split(
+          " ",
+        );
+      const cases = [
+        [
+          "Recolor",
+          "edit graph route mesh scene present",
+          "Change the outer jacket of a 3D cable",
+          "The material receives a new value. The cable keeps its vertices and pose. Render the camera again and sample the same texture in the composite.",
+          "Today a pose write can incidentally wake the camera. Explicit material wakeups need a test after the camera goes to sleep.",
+        ],
+        [
+          "Pulse",
+          "time graph route mesh scene present",
+          "Advance the Coax pulse",
+          "The code model updates four moving objects. The 3D pass produces new pixels. The surrounding labels and plots stay cached.",
+          "The isolated Coax worker demonstrated this reuse. A matched editor with live inspectors is still an open test.",
+        ],
+        [
+          "Pan 2D",
+          "view route cam paint present",
+          "Move inside the retained region",
+          "Change a view parameter and replay the same ordered spans. The embedded camera image moves with the page. Its 3D viewpoint stays fixed.",
+          "This assumes unchanged zoom, no new content and no viewport-driven layout. The prototype still resubmits all 2D draws.",
+        ],
+        [
+          "Orbit 3D",
+          "view route cam scene present",
+          "Move the eye around the cable",
+          "Update camera data, visibility and any order-dependent draws. Static meshes and the surrounding 2D view keep their existing resources.",
+          "The experimental worker supports one axis-aligned 3D embed. Multiple cameras still need independent visibility and ordering.",
+        ],
+        [
+          "Edit path",
+          "edit graph route shape paint present",
+          "Reshape one curve",
+          "Update affected path geometry and bounds. Replay damaged 2D content and compose it with the existing 3D image.",
+          "Clips, overlapping effects or shared templates can widen the affected region. A single path rebuild is a goal for independent geometry.",
+        ],
+        [
+          "Idle",
+          "",
+          "Nothing has changed",
+          "A static view with no due producer, input, exposure or pending work can sleep. Retained resources remain available.",
+          "Zero scheduled rendering work is the design target. The benchmark worker itself still ticks on requestAnimationFrame.",
+        ],
+      ];
+      let which = 0;
+      function frame() {
+        const [label, ids, title, body, note] = cases[which],
+          active = new Set(ids.split(" "));
+        const pos = ["1", "2", "3", "1 / 3", "1 / 4", "1", "2", "3", "1", "2 / 4", "1 / 4"];
+        const color = (i) => (i < 4 ? "blue" : "teal");
+        main.innerHTML =
+          '<h1>What wakes up for one frame?</h1><p class="sub">Iron’s graph decides which values changed. The renderer decides which buffers, views and pixels need work. Choose an event, then inspect a box in the proposed pipeline.</p><div class="row controls">' +
+          cases.map(([l], i) => '<button aria-pressed="' + (which === i) + '">' + l + "</button>").join("") +
+          "</div>" +
+          legend +
+          '<div class="map"><svg class="wires" aria-hidden="true"></svg>' +
+          nodes
+            .map(
+              ([id, name, hint], i) =>
+                '<button class="node ' +
+                (active.has(id) ? "on" : "") +
+                '" style="grid-column:' +
+                pos[i] +
+                ";--c:var(--" +
+                color(i) +
+                ')" id="' +
+                id +
+                '"><strong>' +
+                name +
+                "</strong><small>" +
+                hint +
+                "</small></button>",
+            )
+            .join("") +
+          '</div><div class="explain" aria-live="polite"></div><div class="note"><b>Implementation status</b> · ' +
+          note +
+          "</div><details><summary>Where this lives in Iron</summary><p><code>Store::take_changes → ChangeInbox::pull → sync_document</code> already carries document changes. The proposed extension preserves their meaning through extraction, GPU updates and per-view wakeups.</p><p>Each view acknowledges work only after its result is valid. A hidden view may release its image while another still uses the mesh. GPU allocations must stay alive until submitted draws finish.</p><p>Bevy currently hosts the editor. The experimental standalone worker bypasses Bevy. Both use wgpu. The standalone forward shader currently requires WebGPU.</p></details>";
+        const detail = (name, desc) =>
+          ($(".explain").innerHTML = "<strong>" + name + "</strong><p>" + desc + "</p>");
+        detail(title, body);
+        main.querySelectorAll(".controls button").forEach(
+          (b, i) =>
+            (b.onclick = () => {
+              which = i;
+              frame();
+              main.querySelectorAll(".controls button")[i].focus({ preventScroll: true });
+            }),
+        );
+        nodes.forEach(
+          ([id, name, , desc]) =>
+            ($("#" + id).onclick = () => {
+              main.querySelectorAll(".node").forEach((b) => b.removeAttribute("aria-current"));
+              $("#" + id).setAttribute("aria-current", "true");
+              detail(name + " · " + (active.has(id) ? "active" : "skipped") + " for " + label, desc);
+            }),
+        );
+        resize = () =>
+          wire(
+            $(".map"),
+            edges.map((e) => {
+              const [a, b] = e.split("-");
+              return [
+                a,
+                b,
+                active.has(a) && active.has(b) ? color(nodes.findIndex((n) => n[0] === b)) : null,
+              ];
+            }),
+          );
+        resize();
+      }
+      const inks = ["#297cca", "#d57b24", "#218a7a"],
+        names = ["Blue", "Copper", "Jade"];
+      function cable(value) {
+        return (
+          '<svg class="cable" viewBox="0 0 230 68" role="img" aria-label="' +
+          names[value] +
+          ' cable"><path fill="#bd722f" d="M60 28h156v12H60z"/><ellipse cx="216" cy="34" rx="4" ry="6" fill="#f4af65"/><path fill="#b6c8d4" d="M55 19h125v30H55z"/><ellipse cx="180" cy="34" rx="8" ry="15" fill="#e0e9ef"/><path fill="#cc8540" d="M180 28h35v12h-35a3 6 0 0 1 0-12"/><path fill="' +
+          inks[value] +
+          '" d="M20 10H134v48H20a13 24 0 0 1 0-48"/><path fill="#fff" opacity=".24" d="M17 16h117v7H13z"/><path opacity=".16" d="M13 45h121v10H19z"/><ellipse cx="134" cy="34" rx="13" ry="24" fill="' +
+          inks[value] +
+          '"/><ellipse cx="134" cy="34" rx="13" ry="24" opacity=".35"/><path fill="#b6c8d4" d="M134 19h42v30H134a8 15 0 0 1 0-30"/></svg>'
+        );
+      }
+      let source = 0,
+        tones = [0, 0],
+        revision = 1,
+        second = 1,
+        sleep = true,
+        last =
+          "Both sources start blue. Switch the binding to B. The dependency changes while the pixels stay the same.",
+        cached = 0,
+        changes = 0;
+      function graph() {
+        const current = tones[source];
+        main.innerHTML =
+          '<h1>Which reads still matter?</h1><p class="sub">Demand flows up from visible views. Changed values flow down the arrows. In this proposed design, two views share a mesh and material. Each tracks its own last displayed result.</p>' +
+          '<div class="controls row"><button id="switch" class="primary">Bind to ' +
+          (source ? "A" : "B") +
+          '</button><button id="a">Edit A</button><button id="b">Edit B</button><button id="reset" class="reset">Reset</button></div>' +
+          '<div class="map" style="grid-template-columns:1fr 1fr"><svg class="wires" aria-hidden="true"></svg>' +
+          tones
+            .map(
+              (t, i) =>
+                '<div id="s' +
+                i +
+                '" class="node ' +
+                (source === i ? "on" : "") +
+                '" style="--c:var(--blue)"><strong><i class="swatch" style="background:' +
+                inks[t] +
+                '"></i>Source ' +
+                (i ? "B" : "A") +
+                " · " +
+                names[t] +
+                "</strong><small>" +
+                (source === i ? "Current read" : "No active edge") +
+                "</small></div>",
+            )
+            .join("") +
+          '<div id="rule" class="node on" style="grid-column:span 2;--c:var(--blue);text-align:center"><strong>Jacket color ← ' +
+          (source ? "B" : "A") +
+          "</strong><small>Iron records the active read and compares the resolved value</small></div>" +
+          '<div id="material" class="node on" style="grid-column:span 2;--c:var(--teal);text-align:center"><strong>Shared material · revision ' +
+          revision +
+          "</strong><small>" +
+          changes +
+          " material updates · 0 geometry rebuilds</small></div>" +
+          [0, 1]
+            .map(
+              (i) =>
+                '<div class="panel" id="v' +
+                i +
+                '"><div class="cap">View ' +
+                (i + 1) +
+                "</div><b>" +
+                (i && sleep ? "Asleep" : "Visible") +
+                "</b>" +
+                cable(i ? cached : current) +
+                "<small>" +
+                (i && sleep ? "Last shown" : "Displayed") +
+                " · revision " +
+                (i ? second : revision) +
+                "</small><div>" +
+                (i && second !== revision
+                  ? '<span style="color:var(--amber)">Update pending</span>'
+                  : "Up to date") +
+                "</div></div>",
+            )
+            .join("") +
+          "</div>" +
+          '<div class="row"><button id="pause">' +
+          (sleep ? "Wake" : "Hide") +
+          ' view 2</button><small>View 1 stays visible</small></div><div class="explain" role="status">' +
+          last +
+          "</div>" +
+          "<details><summary>Why Aardvark matters here</summary><p>Each adaptive collection reader can advance independently. Iron already records reads and merges Store changes for consumers. Extend this behavior to each destination. A sleeping view can keep one pending flag and fetch current state when it wakes.</p><p>These revision numbers illustrate the proposed contract. Real material, binding and device lifetimes can differ. The example assumes both sources have no other readers.</p></details>";
+        resize = () =>
+          wire($(".map"), [
+            ["s0", "rule", source === 0 ? "blue" : null],
+            ["s1", "rule", source === 1 ? "blue" : null],
+            ["rule", "material", "teal"],
+            ["material", "v0", "teal"],
+            ["material", "v1", sleep ? null : "teal"],
+          ]);
+        resize();
+        function update(id, fn) {
+          fn();
+          if (tones[source] !== current) {
+            revision++;
+            changes++;
+            if (!sleep) {
+              cached = tones[source];
+              second = revision;
+            }
+            last =
+              "The resolved color changed. Update the material once and redraw " +
+              (sleep
+                ? "view 1. View 2 keeps its old display until it wakes."
+                : "both views. The geometry stays shared.");
+          } else
+            last =
+              id === "switch"
+                ? "The output is still " +
+                  names[current].toLowerCase() +
+                  ". Replace the dependency edge so future edits follow " +
+                  (source ? "B" : "A") +
+                  ". No material upload or redraw."
+                : "That source is outside the active branch. Its edit is saved, but the jacket has no work to do.";
+          graph();
+          $("#" + id).focus({ preventScroll: true });
+        }
+        $("#switch").onclick = () => update("switch", () => (source = 1 - source));
+        tones.forEach(
+          (v, i) =>
+            ($("#" + (i ? "b" : "a")).onclick = () => update(i ? "b" : "a", () => (tones[i] = (v + 1) % 3))),
+        );
+        $("#pause").onclick = () => {
+          sleep = !sleep;
+          last = sleep
+            ? "View 2 stops consuming updates. Its last displayed revision stays here for comparison."
+            : second === revision
+              ? "View 2 already has current content. Reuse it on exposure."
+              : "View 2 reads the latest revision directly. It can skip all intermediate frames.";
+          if (!sleep) {
+            cached = current;
+            second = revision;
+          }
+          graph();
+          $("#pause").focus({ preventScroll: true });
+        };
+        $("#reset").onclick = () => {
+          source = 0;
+          tones = [0, 0];
+          revision = second = 1;
+          sleep = true;
+          cached = changes = 0;
+          last = "Both inputs are blue again. Try binding to B, editing A and then editing B.";
+          graph();
+          $("#reset").focus({ preventScroll: true });
+        };
+      }
+      let chamber = true,
+        gauge = true,
+        amount = 160,
+        tick = 0;
+      function sim() {
+        const awake = chamber || gauge,
+          bytes = chamber ? amount * 8 : 0;
+        const controls =
+          '<div class="row controls"><button aria-pressed="' +
+          chamber +
+          '" id="chamber">Chamber ' +
+          (chamber ? "on" : "off") +
+          '</button><button aria-pressed="' +
+          gauge +
+          '" id="gauge">Gauge ' +
+          (gauge ? "on" : "off") +
+          '</button><select aria-label="Particle count" id="count">' +
+          [160, 10000, 100000]
+            .map(
+              (n) =>
+                '<option value="' +
+                n +
+                '" ' +
+                (amount === n ? "selected" : "") +
+                ">" +
+                n.toLocaleString("en-US") +
+                " particles</option>",
+            )
+            .join("") +
+          "</select></div>";
+        const box = (id, title, sub, on, span, color) =>
+          '<div id="' +
+          id +
+          '" class="node ' +
+          (on ? "on" : "") +
+          '" style="grid-column:span ' +
+          span +
+          ";--c:var(--" +
+          color +
+          ')"><strong>' +
+          title +
+          "</strong><small>" +
+          sub +
+          "</small></div>";
+        main.innerHTML =
+          '<h1>One producer, two kinds of output</h1><p class="sub">Proposed piston example. Toggle the views to change demand. The diagram assumes no other subscribers and a paused clock when both views are hidden.</p>' +
+          controls +
+          '<div class="map" style="grid-template-columns:1fr 1fr"><svg class="wires" aria-hidden="true"></svg>' +
+          box(
+            "inputs",
+            "Iron graph · piston pose and temperature",
+            "Typed ports · authored inputs and gesture previews",
+            awake,
+            2,
+            "blue",
+          ) +
+          box(
+            "batch",
+            awake ? "JS worker · one fixed step" : "Producer asleep",
+            awake
+              ? "Dense arrays of positions and velocities · " +
+                  amount.toLocaleString("en-US") +
+                  " active rows"
+              : "No requested result · no job or message",
+            awake,
+            2,
+            "blue",
+          ) +
+          box(
+            "stream",
+            "Position buffer",
+            chamber ? bytes.toLocaleString("en-US") + " bytes / full XY update" : "No positions sent",
+            chamber,
+            1,
+            "teal",
+          ) +
+          box(
+            "signal",
+            "Pressure signal",
+            gauge ? "One value into the graph" : "No gauge subscription",
+            gauge,
+            1,
+            "blue",
+          ) +
+          '<div class="panel" id="dots"><div class="cap">Instanced draw</div><svg class="diagram" viewBox="0 0 270 96" role="img" aria-label="Schematic chamber"></svg><small>' +
+          (chamber ? "Sample of the particle batch" : "Chamber hidden") +
+          "</small></div>" +
+          '<div class="panel" id="dial"><div class="cap">Bound gauge</div><svg class="diagram" viewBox="0 0 200 96" role="img" aria-label="Illustrative pressure gauge"></svg><small>' +
+          (gauge ? "A regular graph consumer" : "Gauge hidden") +
+          "</small></div></div>" +
+          '<div class="row"><button id="step" class="primary" ' +
+          (awake ? "" : "disabled") +
+          '>Advance one step</button><small id="epoch"></small></div>' +
+          '<div class="explain" role="status">' +
+          (!awake
+            ? "Neither view needs a result. Keep the last state and stop stepping until demand returns."
+            : chamber && gauge
+              ? "Both views read the same accepted step. The graph tracks pressure. The renderer uses packed positions without creating a document node for every particle."
+              : gauge
+                ? "The gauge still needs pressure, so the producer must simulate the particles. It can skip transferring positions and drawing the chamber."
+                : "Only the chamber needs output. Draw the instances and skip the gauge update.") +
+          "</div>" +
+          "<details><summary>Existing mechanism and proposed extension</summary><p>Iron’s gas demo already updates particles in Rust and publishes pressure through a Store producer. The proposed JS route would transfer a typed snapshot beside a scalar result, validate both against the same generation and sequence, then expose them together.</p><p>The diagrams use illustrative motion. The byte count assumes two Float32 coordinates per particle and excludes headers, keys and upload copies. A 3D XYZ stream uses 12 bytes per row. Simulation ticks stay outside undo history. A deliberate freeze uses a document transaction.</p></details>";
+        function draw() {
+          $("#epoch").textContent = "Illustrative step " + tick;
+          $("#dots svg").innerHTML = chamber
+            ? '<rect x="5" y="5" width="260" height="86" rx="8" fill="var(--soft)" stroke="var(--line)"/>' +
+              Array.from(
+                { length: amount === 160 ? 24 : amount === 10000 ? 50 : 95 },
+                (_, i) =>
+                  '<circle cx="' +
+                  (18 + Math.abs(((i * 97 + tick * ((i % 7) + 3)) % 460) - 230)) +
+                  '" cy="' +
+                  (15 + Math.abs(((i * 43 + tick * ((i % 5) + 2)) % 130) - 65)) +
+                  '" r="3" fill="var(--teal)"/>',
+              ).join("")
+            : "";
+          $("#dial svg").innerHTML = gauge
+            ? '<path d="M35 82A65 65 0 0 1 165 82" fill="none" stroke="var(--soft)" stroke-width="14"/><path d="M35 82A65 65 0 0 1 165 82" fill="none" stroke="var(--blue)" stroke-width="14" pathLength="100" stroke-dasharray="' +
+              (55 + 23 * Math.sin(tick * 0.7)) +
+              ' 100"/><path d="M100 82V29" transform="rotate(' +
+              (9 + 41.4 * Math.sin(tick * 0.7)) +
+              ' 100 82)" stroke="var(--ink)" stroke-width="3"/><circle cx="100" cy="82" r="5" fill="var(--ink)"/>'
+            : "";
+        }
+        draw();
+        $("#step").onclick = () => {
+          if (awake) {
+            tick++;
+            draw();
+          }
+        };
+        for (const id of ["gauge", "chamber"])
+          $("#" + id).onclick = () => {
+            if (id === "gauge") gauge = !gauge;
+            else chamber = !chamber;
+            sim();
+            $("#" + id).focus({ preventScroll: true });
+          };
+        $("#count").onchange = (e) => {
+          amount = +e.target.value;
+          tick = 0;
+          sim();
+          $("#count").focus({ preventScroll: true });
+        };
+        resize = () =>
+          wire($(".map"), [
+            ["inputs", "batch", awake ? "blue" : null],
+            ["batch", "signal", gauge ? "blue" : null],
+            ["batch", "stream", chamber ? "teal" : null],
+            ["stream", "dots", chamber ? "teal" : null],
+            ["signal", "dial", gauge ? "blue" : null],
+          ]);
+        resize();
+      }
+      show(0);
+    })();
+  </script>
+</html>

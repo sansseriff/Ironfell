@@ -1,4 +1,5 @@
 // Typing on the canvas with a real keyboard and pointer (plans/specs/text.md §7).
+import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
 const dpr=Number(process.env.DPR||1);
@@ -21,7 +22,7 @@ try {
   const xml=()=>page.evaluate(()=>window.__iron.view({fidelity:"full"}));
   const texts=async()=>(await xml()).split("\n").filter(l=>l.includes("<text"));
   const field=()=>page.evaluate(()=>{const t=document.querySelector('textarea[aria-label="Text"]');return document.activeElement!==t?null:{focused:true,value:t.value,range:[t.selectionStart,t.selectionEnd]}});
-  const shot=(w=400,h=120,x=280,y=180)=>page.screenshot({clip:{x:r.x+x,y:r.y+y,width:w,height:h}});
+  const shot=(w=400,h=120,x=280,y=180)=>settled(page).then(()=>page.screenshot({clip:{x:r.x+x,y:r.y+y,width:w,height:h}}));
   const step=n=>process.env.VERBOSE&&console.log(n);
 
   step("click and type");

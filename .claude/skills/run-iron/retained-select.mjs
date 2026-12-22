@@ -1,4 +1,5 @@
 // Selecting with a real pointer and keyboard, and what commands do to it.
+import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
 const dpr=Number(process.env.DPR||1);
@@ -29,7 +30,7 @@ try {
   const num=async(n,k)=>Number((await line(n))?.match(new RegExp(` ${k}="([^"]*)"`))?.[1]);
   const names=async()=>{const x=await xml();return (await page.evaluate(()=>window.__iron.rawDocumentCall("selection",[]))).map(s=>x.match(new RegExp(`id="${s.node}" name="([^"]*)"`))?.[1]??s.type).sort().join(" ")};
   const step=n=>process.env.VERBOSE&&console.log(n);
-  const shot=()=>page.screenshot({clip:{x:r.x+60,y:r.y+60,width:640,height:420}});
+  const shot=()=>settled(page).then(()=>page.screenshot({clip:{x:r.x+60,y:r.y+60,width:640,height:420}}));
   const ok=async x=>{const o=await page.evaluate(x=>window.__iron.edit(x),x);assert(o.ok,JSON.stringify(o));await wait()};
   const root=(await xml()).match(/<composition id="([^"]+)"/)[1];
   await ok(`<edit><rect in="${root}" name="a" x="100" y="100" w="60" h="60" color="#3366cc"/><rect in="${root}" name="b" x="220" y="100" w="60" h="60" color="#3366cc"/><rect in="${root}" name="c" x="340" y="100" w="60" h="60" color="#3366cc"/>

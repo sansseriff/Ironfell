@@ -47,8 +47,10 @@ try {
       return Array.from(g.getImageData(1,1,1,1).data).slice(0,3);
     },"data:image/png;base64,"+shot.toString("base64"));
   };
-  const red=async(x,y)=>{const rgb=await pixel(x,y);assert.ok(rgb[0]>220 && rgb[2]<30,JSON.stringify({x,y,rgb}))};
-  const blue=async(x,y)=>{const rgb=await pixel(x,y);assert.ok(rgb[2]>220 && rgb[0]<30,JSON.stringify({x,y,rgb}))};
+  // A decoder may take a while longer than the node.
+  const until=async(x,y,ok)=>{let rgb;for(let i=0;i<30&&!ok(rgb=await pixel(x,y));i++)await wait(50);return rgb};
+  const red=async(x,y)=>{const rgb=await until(x,y,c=>c[0]>220&&c[2]<30);assert.ok(rgb[0]>220 && rgb[2]<30,JSON.stringify({x,y,rgb}))};
+  const blue=async(x,y)=>{const rgb=await until(x,y,c=>c[2]>220&&c[0]<30);assert.ok(rgb[2]>220 && rgb[0]<30,JSON.stringify({x,y,rgb}))};
   const drag=async(x,u)=>{await move(x,300);await page.mouse.down();await move(u,300);await wait();await page.mouse.up();await wait()};
   const first=(await stats()).raster_bytes;
   await drop("png",samples[0]);

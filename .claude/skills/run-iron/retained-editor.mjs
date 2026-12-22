@@ -1,4 +1,5 @@
 // Run against the ordinary retained dev server. No benchmark worker or fixture.
+import { settled } from "./settled.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
@@ -31,7 +32,7 @@ try {
   const counters = () => cmd({ op:"frame_stats" });
   await page.waitForTimeout(900);
   const initial = await counters();
-  const cropViewer = () => page.screenshot({clip:{x:380,y:150,width:810,height:480}});
+  const cropViewer = () => settled(page).then(() => page.screenshot({clip:{x:380,y:150,width:810,height:480}}));
   const original = await cropViewer();
   const set = await cmd({ op: "inspect_set", node, leaf: "transform2d.x", text: "551" });
   assert.ok(set.ok, JSON.stringify(set));
@@ -58,7 +59,7 @@ try {
   assert.equal(left.dims, "2d");
   assert.equal(right.dims, "3d");
   const startPan = await counters();
-  const leftPixels = () => page.screenshot({clip:{x:360,y:90,width:450,height:550}});
+  const leftPixels = () => settled(page).then(() => page.screenshot({clip:{x:360,y:90,width:450,height:550}}));
   const fresh = await leftPixels();
   await page.mouse.move(500, 280);
   await page.mouse.wheel(30, 40);
@@ -86,8 +87,10 @@ try {
   await page.waitForTimeout(150);
   assert.notEqual((await camera("spatial")).orbit, right.orbit);
   assert.deepEqual(await camera("viewer"), moved);
-  // The card standing there is drawn finer as it comes closer: its row alone.
-  assert.ok((await counters()).work.object_rows - zoomed.work.object_rows <= 1, "orbit scanned object rows");
+  // The card standing there is drawn larger as it comes closer, then finely:
+  // its row alone, not both in each of the eight or more camera frames.
+  const turned = await counters();
+  assert.ok(turned.work.cameras - zoomed.work.cameras >= 8 && turned.work.object_rows - zoomed.work.object_rows <= 3, "orbit scanned object rows");
   assert.equal((await counters()).views.viewer,zoomed.views.viewer);
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.waitForTimeout(400);
@@ -141,7 +144,7 @@ try {
   </edit>`),result.returned);
   assert.ok(clipped.ok, JSON.stringify(clipped));
   await page.waitForTimeout(500);
-  const clipPixels = () => page.screenshot({clip:{x:390,y:90,width:260,height:190}});
+  const clipPixels = () => settled(page).then(() => page.screenshot({clip:{x:390,y:90,width:260,height:190}}));
   const still = await clipPixels();
   const area = await page.evaluate(async data=>{
     const image = await createImageBitmap(await (await fetch("data:image/png;base64,"+data)).blob());
@@ -150,8 +153,8 @@ try {
     const p=c.getImageData(0,0,image.width,image.height).data;
     let red=0, blue=0;
     for(let i=0;i<p.length;i+=4){
-      if(p[i]>245 && p[i+1]<10 && p[i+2]<10) red++;
-      if(p[i]<10 && p[i+1]<10 && p[i+2]>245) blue++;
+      if(p[i]>128 && p[i+1]<10 && p[i+2]<=128) red++;
+      if(p[i]<=128 && p[i+1]<10 && p[i+2]>128) blue++;
     }
     return [red,blue].map(n=>n/devicePixelRatio**2);
   },still.toString("base64"));

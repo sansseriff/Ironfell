@@ -1,5 +1,6 @@
 // A page too large to redraw per frame: pans, zooms and edits reuse the kept
 // drawing, and must leave the pixels a full redraw would.
+import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({
@@ -67,6 +68,7 @@ const channel=new BroadcastChannel("gpu-count");channel.onmessage=()=>channel.po
   };
   const picture = async () => {
     await page.waitForTimeout(350);
+    await settled(page);
     return page.screenshot({ clip: { x: r.x + 5, y: r.y + 60, width: 850, height: 560 } });
   };
   // A theme change reprojects and redraws everything, then back.

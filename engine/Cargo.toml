@@ -34,3 +34,10 @@ iron_svg = { path = "../core/iron_svg" }
 
 [features]
 coax-probe = []
+
+[dev-dependencies]
+# The reference edges are measured against, and a GPU to draw ours with.
+vello_cpu = { version = "=0.1.0", default-features = false, features = ["std", "u8_pipeline"] }
+pollster = "0.4"
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+wgpu = { version = "30", default-features = false, features = ["metal"] }

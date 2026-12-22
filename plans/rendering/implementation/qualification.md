@@ -478,8 +478,9 @@ Order:
    to the nearest in each camera, glass included; they went in document order. One that
    crosses another is still sorted as a whole. Pixels are filtered without mipmaps, so a
    detailed image seen from far away shimmers, as in the frozen engine. ✅ **Editing in 3D**
-   is back ([how](#editing-in-3d)). Next **edge quality**.
-7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
+   is back ([how](#editing-in-3d)).
+7. ✅ **Edge quality** ([measurements](#edge-quality)): what has stopped moving is drawn once
+   more with 36 samples a pixel, and 3D is smoothed at all times. Next **rooms**.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
 
 ### One answer per group
@@ -534,3 +535,38 @@ in `engine/tests/stage.rs`.
 Not brought back: crop handles on an image plane in 3D (the inspector crops it), and mipmaps, so
 a plane seen from far away shimmers. The text caret's input-method popup is placed as if a plane
 were flat.
+
+## Edge quality
+
+22 December 2026, `iron_engine`. The reference is `vello_cpu` 0.1, which computes the exact
+area of a pixel that a shape covers, fed finely flattened outlines because Vello bends curves
+by up to a quarter pixel itself. `engine/tests/edges.rs` draws the same shapes on Metal and
+compares every pixel an edge crosses. Differences are of 255.
+
+| | 4 samples, root mean square / worst | 36 samples |
+|---|---:|---:|
+| Lines 0.25 to 1.5 px wide | 28.3 / 145 | 5.5 / 25 |
+| Circles, turned boxes, stars | 23.3 / 81 | 5.8 / 26 |
+| Inter at 9 to 20 px | 24.2 / 127 | 6.8 / 61 |
+
+- **In motion, 4 samples**, as before, so nothing that moves costs more. 3D views had no
+  smoothing at all and now have the same 4.
+- **At rest, 36.** 120 ms after the last change a panel is drawn at three times its size, in
+  nine tiles of its own size, and each 3 x 3 block averaged (`core/render/gather.rs`). It needs
+  one more target rather than nine times the memory, no new geometry, and it works for
+  everything alike: text, clips, layers, images and 3D. Agents' pictures are always drawn so.
+- **Pixel-aligned edges stay exactly as they were.** Moving the samples about instead would
+  have blurred them, and shapes that meet show no seam, which computed coverage would add.
+- **One tile a frame.** On the 14,407-node coat of arms at 2x the whole of it took the GPU up
+  to 82 ms at once. Spread out, one frame takes about 25 ms for the layers and the rest about
+  5 ms. A 50,326-node map stays under 13 ms a frame. The picture is swapped in when complete,
+  and any change drops it.
+- Curves are flattened to 0.06 px instead of 0.12, which was the larger error at 36 samples.
+
+Computed coverage for thin strokes (Rive's fade) was not needed at rest. A stroke under a pixel
+that is animated slowly can still shimmer. Handles and selection outlines are still drawn with
+4 samples. Drawing in tiles moves the viewport outside the target, which WebGPU allows. It was
+checked in Chrome only.
+
+`frame_stats` says `settled` once nothing more will be drawn. Tests that compare pictures wait
+for it (`settled.mjs`).

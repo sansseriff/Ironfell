@@ -5,6 +5,10 @@ Reference sources: `~/Documents/PROGRAM_LOCAL/iron-renderer-references`. A
 source read rather than measured: every claim about speed below is a hypothesis
 for the checks in §6.
 
+> **Since 22 December 2026** the web engine draws what is at rest with 36 samples and smooths
+> 3D ([edge quality](../implementation/qualification.md#edge-quality)). This note records what
+> was true before.
+
 ## 1. What Iron does today
 
 | Path | Coverage | Precision |

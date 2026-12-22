@@ -54,11 +54,13 @@ fn unstable(doc: &Store, node: NodeId, mover: NodeId) -> bool {
 }
 
 impl Snap {
-    pub fn begin(doc: &Store, boxes: &Boxes, v: &View, id: NodeId, at: Point) -> Option<Self> {
+    pub fn begin(doc: &Store, boxes: &Boxes, v: &View, ids: &[NodeId], at: Point) -> Option<Self> {
         let tree = doc.tree();
+        let id = *ids.first()?;
         let parent = tree.parent_of(id)?;
         let world = Affine::new(doc.world_affine(id).0);
-        let start = world.transform_rect_bbox(boxes.get(doc, id)?);
+        let covers = |&n: &NodeId| Some(Affine::new(doc.world_affine(n).0).transform_rect_bbox(boxes.get(doc, n)?));
+        let start = ids.iter().filter_map(covers).reduce(|a, b| a.union(b))?;
         let resolver = doc.resolver();
         let positive = |g: &f64| g.is_finite() && *g > 0.;
         let grid = v
@@ -81,16 +83,16 @@ impl Snap {
         let mut targets = Targets::default();
         let mut chain = contexts::chain_of(tree, id);
         let index = chain.len().checked_sub(1)?;
-        if grid.is_none() && !chain[..index].iter().any(|&n| unstable(doc, n, id)) {
+        if grid.is_none() && !chain[..index].iter().any(|&n| ids.iter().any(|&id| unstable(doc, n, id))) {
             let panel = Rect::new(0., 0., v.rect[2] as f64, v.rect[3] as f64);
             let visible = v.transform.inverse().transform_rect_bbox(panel);
             targets = Targets::new(tree.children(parent).iter().filter_map(|&n| {
                 chain[index] = n;
-                if n == id || !resolver.values(&chain, index).is(Field::SNAP_TARGET, "yes") {
+                if ids.contains(&n) || !resolver.values(&chain, index).is(Field::SNAP_TARGET, "yes") {
                     return None;
                 }
                 let b = Affine::new(doc.world_affine(n).0).transform_rect_bbox(boxes.get(doc, n)?);
-                (visible.overlaps(b) && !unstable(doc, n, id)).then_some(b)
+                (visible.overlaps(b) && !ids.iter().any(|&id| unstable(doc, n, id))).then_some(b)
             }));
         }
         Some(Self {

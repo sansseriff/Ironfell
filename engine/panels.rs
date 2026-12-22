@@ -68,7 +68,8 @@ struct Panel {
     output: Option<TextureView>,
     rect: [u32; 4],
     stamp: Option<(NodeId, [u32; 2], Affine, f32, f64)>,
-    mark: Option<NodeId>,
+    /// The selected nodes this page draws.
+    mark: Vec<NodeId>,
     chrome: Option<Chrome>,
     embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
     binding: Option<(TextureView, BindGroup)>,
@@ -814,7 +815,7 @@ impl Panels {
         photos: &mut photos::Bin,
         doc: &Store,
         views: &[super::View],
-        selected: Option<NodeId>,
+        selected: &[NodeId],
         overlay: Option<&(&str, tools::Overlay)>,
         hovered: Option<(&str, NodeId)>,
         lit: &[NodeId],
@@ -977,13 +978,14 @@ impl Panels {
                 }))
             };
             gpu.work.project_ms += now_ms() - start;
-            let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
+            let marked = |id: &&NodeId| page.is_some_and(|p| p.reads.contains(id));
+            let mark: Vec<NodeId> = selected.iter().filter(marked).copied().collect();
             let stamp = (view.page, size, view.transform, view.orbit, view.dpr);
             let preview = overlay.filter(|(id, _)| *id == view.id).map(|(_, o)| o);
             let mut hover: Vec<NodeId> = hovered
                 .filter(|(id, node)| {
                     *id == view.id
-                        && Some(*node) != mark
+                        && !mark.contains(node)
                         && preview.is_none()
                         && !view.policy.is(iron_document::contexts::Field::HOVER, "off")
                 })
@@ -1006,6 +1008,7 @@ impl Panels {
                 || panel.hover != hover
                 || panel.guides != paths
                 || panel.policy != view.policy;
+            let selecting = !mark.is_empty();
             panel.mark = mark;
             panel.hover = hover;
             panel.guides = paths;
@@ -1136,7 +1139,7 @@ impl Panels {
                 let old = panel.chrome.take();
                 let had = old.is_some();
                 if let Some(page) = page
-                    && (mark.is_some()
+                    && (selecting
                         || !panel.hover.is_empty()
                         || preview.is_some()
                         || !panel.guides.elements().is_empty())
@@ -1391,7 +1394,7 @@ impl Painter<'_> {
         pipeline: &RenderPipeline,
     ) -> Option<Chrome> {
         let doc = self.doc;
-        let selected = panel.mark;
+        let selected = &panel.mark;
         use iron_document::contexts::{self, Field};
         let lighting = |id, selected| {
             let chain = contexts::chain_of(doc.tree(), id);
@@ -1440,8 +1443,17 @@ impl Painter<'_> {
             }
         }
         let mut frame = tools::Overlay::default();
-        if panel.overlay.is_none()
-            && let Some(id) = selected.filter(|&id| shown(id).next().is_some())
+        // A tool's overlay replaces the selection's. A marquee goes over it.
+        let tool = panel.overlay.as_ref().filter(|o| o.marquee.is_none());
+        if tool.is_none() && selected.len() > 1 {
+            let boxed: Vec<_> = selected
+                .iter()
+                .copied()
+                .filter(|&id| lighting(id, true) != "none" && shown(id).next().is_some())
+                .collect();
+            frame.outline = view.transform * select::outline(doc, self.boxes, &boxed, view.page);
+        } else if tool.is_none()
+            && let Some(id) = selected.first().copied().filter(|&id| shown(id).next().is_some())
         {
             if !doc.writes_frozen() {
                 transform::overlay(doc, self.boxes, id, view, kurbo::Point::ORIGIN, &mut frame);
@@ -1452,7 +1464,7 @@ impl Painter<'_> {
                 frame.outline = r.unwrap_or_default().to_path(0.1);
             }
         }
-        let overlay = panel.overlay.as_ref().unwrap_or(&frame);
+        let overlay = tool.unwrap_or(&frame);
         let k = view.dpr;
         let hex = view.policy.get(Field::ACCENT).trim_start_matches('#');
         let byte = |i| {
@@ -1501,13 +1513,17 @@ impl Painter<'_> {
                 };
                 b.stroke(Affine::IDENTITY, thin.clone(), ink, line);
             }
+            if let Some(r) = panel.overlay.as_ref().and_then(|o| o.marquee) {
+                b.fill(Affine::IDENTITY, blue.with_alpha(0.08), r);
+                b.stroke(Affine::IDENTITY, thin.clone(), blue, r);
+            }
             for &p in &overlay.radii {
                 let shape = kurbo::Circle::new(p, 5. * k).to_path(0.1);
                 b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
                 b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
             }
             for &p in &overlay.anchors {
-                let shape = if panel.overlay.is_some() || view.policy.is(Field::GRIP_SHAPE, "round")
+                let shape = if tool.is_some() || view.policy.is(Field::GRIP_SHAPE, "round")
                 {
                     kurbo::Circle::new(p, grip_size / 2.).to_path(0.1)
                 } else {

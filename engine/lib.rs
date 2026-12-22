@@ -21,6 +21,7 @@ mod retained_buffer;
 mod shapes;
 mod snap;
 mod boxes;
+mod select;
 mod motion;
 mod text;
 mod timeline;

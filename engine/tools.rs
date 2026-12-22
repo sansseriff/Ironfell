@@ -44,6 +44,8 @@ pub struct Overlay {
     /// Selected characters, tinted.
     pub highlight: BezPath,
     pub caret: Option<kurbo::Line>,
+    /// Drawn with the selection's boxes, not in place of them.
+    pub marquee: Option<kurbo::Rect>,
 }
 
 pub struct Press {

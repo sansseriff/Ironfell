@@ -396,4 +396,42 @@ drawing was reused for view changes and split into segments for edits:
 `retained-large.mjs` compares the kept drawing with a full redraw, pixel for pixel, after
 a pan, zoom, drag and undo at 1× and 2×. Timings cover the engine's CPU work, not GPU time.
 Import is unchanged at ~7 s, mostly first tessellation. Next move that off the first frame.
-Raster tiles stay out until a real document shows GPU time over budget.
+The next section covers frame delivery and the raster tile decision.
+
+### Frame delivery and implementation order
+
+21 December 2026. `requestAnimationFrame`-paced wheel input, 2.5 s per row, headless Chrome,
+single runs, private files. GPU is submit to `onSubmittedWorkDone`, p50, so it includes queueing.
+
+| Fitted pan | Passes per frame | GPU | Presents/s |
+| --- | --- | --- | --- |
+| Paris, 1× | 1,921 | 376 ms | 11 |
+| Paris, 2× | 595 | 129 ms | 30 |
+| Paris with opacity folded into color, 1× | 2 | 8.6 ms | 44 |
+| Paris with opacity folded into color, 2× | 2 | 8.6 ms | 47 |
+| Prussia, 2× | 50 | 9.7 ms | 60 |
+| Tumskaya, 50,855 paths, 2× | 3 | 4.7 ms | 60 |
+
+The 1× and 2× fitted views show different areas, so compare rows at one density only.
+Paris has 2,437 single paths with `opacity`. Each becomes an isolated layer with a new
+texture and render pass every frame. Path count is not the limit. After folding, Paris still
+misses 60 with 0–0.3 ms of compose, cause unknown. Köppen-Geiger (117,315 clip
+references) exceeded the 15 s request limit during import.
+
+Order:
+
+1. **Fold opacity** into the color of an item that paints one fill or one stroke. Keep the
+   layer when a fill and stroke overlap. Reuse layer textures between frames, and draw
+   small layers that do not overlap into one shared pass.
+2. **Trace the remaining Paris gap** to 60 with real wheel input in a visible window.
+3. **Keep finished layer pixels** across pans for blur, shadow and real opacity groups, and
+   split edits inside a layer that wraps the page.
+4. **Raster tile decision.** Build tiles only if a real file still misses 60 on GPU time.
+   Take exact scale at rest, stretch in motion, fallback squares and a byte budget from
+   [render cache](../../specs/render-cache.md), not its Vello encoding heuristics.
+5. **Import** off the first frame, drawing in as geometry is ready. Include Köppen's clips.
+6. **Text editing on the canvas**, then **3D spatial queries**, then image planes.
+7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
+8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
+
+Port each old script with the feature it covers. Give the four without a verdict one in step 2.

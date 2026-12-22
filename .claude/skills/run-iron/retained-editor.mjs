@@ -165,7 +165,11 @@ try {
   assert.ok(still.equals(await clipPixels()));
   assert.equal((await counters()).work.pan_replays-prior.work.pan_replays,2);
   // Move two clip scopes together, including a visibility transition.
-  // A structural edit outside the crop forces a cold projection for comparison.
+  // A theme change and back forces a cold projection for comparison.
+  const cold=async()=>{
+    for(const colorScheme of ["dark","light"]) {await page.emulateMedia({colorScheme});await page.waitForTimeout(200)}
+    return clipPixels();
+  };
   const { $outer, $inner, $blue } = clipped.aliases;
   const change = async ops => {
     const res = await page.evaluate(ops=>window.__iron.edit("<edit>"+ops+"</edit>"),ops);
@@ -180,7 +184,7 @@ try {
   assert.ok(!hidden.equals(movedClip));
   assert.ok(movedClip.equals(await change(`<set id="${$blue}" appearance.opacity="1"/>`)));
   assert.equal((await counters()).work.projections,warm.work.projections);
-  assert.ok(movedClip.equals(await change(`<group in="${result.returned}" name="cold projection"/>`)));
+  assert.ok(movedClip.equals(await cold()));
   assert.ok((await counters()).work.projections>warm.work.projections);
   assert.ok(still.equals(await change(`<set id="${$outer}" x="120"/><set id="${$inner}" x="10"/>`)));
   // Keyed items overlap so a reorder with unchanged geometry must change pixels.
@@ -226,10 +230,10 @@ try {
   assert.ok(firstOrder.equals(await order("'red','blue'")));
   const orderAfter=await counters();
   assert.equal(orderAfter.work.projections,orderBefore.work.projections);
-  assert.equal(orderAfter.work.row_inserts-orderBefore.work.row_inserts,2);
-  assert.equal(orderAfter.work.row_removals-orderBefore.work.row_removals,2);
-  assert.ok(orderAfter.work.row_reuses-orderBefore.work.row_reuses>=2);
-  assert.ok(firstOrder.equals(await change(`<group in="${result.returned}" name="cold order"/>`)));
+  assert.equal(orderAfter.work.inserted-orderBefore.work.inserted,2);
+  assert.equal(orderAfter.work.removed-orderBefore.work.removed,2);
+  assert.ok(orderAfter.work.kept-orderBefore.work.kept>=1);
+  assert.ok(firstOrder.equals(await cold()));
   console.log("PASS iron_engine keyed reorder, empty, refill and cold comparison");
   // Independent pixel checks for isolated opacity, gradients and a packed raster.
   const sample = await page.evaluate(id => window.__iron.edit(`<edit>

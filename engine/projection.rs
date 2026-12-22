@@ -8,7 +8,11 @@ use iron_document::{
 use kurbo::{Affine, Cap, Ellipse, Join, ParamCurveArclen, Rect, Shape as _, Stroke};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 
-use std::{rc::Rc, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 #[derive(Clone)]
 pub struct Clip {
@@ -100,69 +104,29 @@ fn is_mask(doc: &Store, id: NodeId) -> bool {
             .unwrap_or(true)
 }
 
-// The start is recorded even when there are no rows. Keep separate anchors
-// for adjacent empty repeats. The path is per occurrence, not per definition.
-pub struct Collection {
-    pub owner: NodeId,
-    pub start: usize,
-    pub rows: Vec<(NodeId, usize)>,
-    pub path: Vec<NodeId>,
-    depth: usize,
-}
-impl Collection {
-    pub fn is_empty(&self) -> bool {
-        self.rows.iter().all(|r| r.1 == 0)
-    }
-    pub fn prepare(
-        &self,
-        doc: &Store,
-        reads: &mut std::collections::HashSet<NodeId>,
-        added: &[NodeId],
-        base: Affine,
-    ) -> Option<Vec<Vec<Item>>> {
-        // A boundary can live on the first or last old leaf, or on another
-        // sibling of a mask. Rebuild those balanced layers.
-        if self.path.iter().any(|&id| {
-            doc.tree().ty_of(id).is_some_and(|t| t.name() == "embed")
-                || wraps(doc, id)
-                || beside_mask(doc, id)
-        }) {
-            return None;
-        }
-        let mut scene = Scene::empty(doc, reads);
-        let world = scene.enter(&self.path, base)?;
-        added
-            .iter()
-            .map(|&id| {
-                if is_mask(doc, id) {
-                    return None;
-                }
-                scene.visit(id, world, self.depth);
-                if !scene.collections.is_empty()
-                    || scene.items.iter().any(|item| {
-                        item.embed
-                            || item
-                                .commands
-                                .iter()
-                                .any(|c| matches!(c, DrawCmd::Texture { .. }))
-                    })
-                {
-                    return None;
-                }
-                Some(std::mem::take(&mut scene.items))
-            })
-            .collect()
-    }
+/// What a projection visited.
+#[derive(Default)]
+pub struct Seen {
+    pub nodes: HashSet<NodeId>,
+    /// Parents one of whose children masks the ones after it.
+    pub masked: HashSet<NodeId>,
 }
 
-pub fn project_tracked(
-    doc: &Store,
-    page: NodeId,
-    reads: &mut std::collections::HashSet<NodeId>,
-) -> (Vec<Item>, Vec<Collection>) {
-    let mut scene = Scene::empty(doc, reads);
+/// Every drawing item of a page, in painter order.
+pub fn project_page(doc: &Store, page: NodeId, seen: &mut Seen) -> Vec<Item> {
+    let mut scene = Scene::empty(doc, seen);
     scene.children(page, Affine::IDENTITY, 0);
-    (scene.items, scene.collections)
+    scene.items
+}
+
+/// The children of a node that draw. A repeat draws its rows, never the
+/// prototypes they are made from.
+pub fn drawn_children(doc: &Store, parent: NodeId) -> Vec<NodeId> {
+    let tree = doc.tree();
+    let repeated = expand::is_item_owner(tree, parent);
+    let children = tree.children(parent);
+    let rows = children.iter().filter(|id| !repeated || id.item_of(parent).is_some());
+    rows.copied().collect()
 }
 
 /// Whether changing this facet of a node changes how it encloses the nodes
@@ -193,43 +157,49 @@ fn wraps(doc: &Store, id: NodeId) -> bool {
     paint.num("blur.radius", 0.) > 0. || paint.num("appearance.opacity", 1.) < 1.
 }
 
-/// Whether a node masks, or may be masked by, the ones beside it.
-fn beside_mask(doc: &Store, id: NodeId) -> bool {
-    let tree = doc.tree();
-    let masks = |n| tree.has(n, iron_document::FacetKind::Mask);
-    masks(id) || tree.parent_of(id).is_some_and(|p| tree.children(p).iter().any(|&n| masks(n)))
+/// Whether a parent has, or had when it was projected, a child that masks the
+/// ones after it. `known` keeps the answers.
+pub fn masked(doc: &Store, seen: &Seen, parent: NodeId, known: &mut HashMap<NodeId, bool>) -> bool {
+    *known.entry(parent).or_insert_with(|| {
+        let tree = doc.tree();
+        let mask = |&n: &NodeId| tree.has(n, iron_document::FacetKind::Mask);
+        seen.masked.contains(&parent) || tree.children(parent).iter().any(mask)
+    })
 }
 
-/// How much of a drawing path to project again when its last node changed:
-/// up to the outermost layer around it, since a layer opens on its first shape
-/// and closes on its last. None is the whole page. `masked` keeps what was
-/// found under each parent.
-pub fn part_of(
+/// The outermost layer around the last node of a drawing path, itself
+/// included, as a length of the path. A layer opens on its first shape and
+/// closes on its last, so an edit inside it projects all of it again. None
+/// when no layer does, and an error when the whole page is one.
+pub fn layer_of(
     doc: &Store,
     path: &[NodeId],
-    masked: &mut std::collections::HashMap<Option<NodeId>, bool>,
-) -> Option<usize> {
+    seen: &Seen,
+    known: &mut HashMap<NodeId, bool>,
+) -> Result<Option<usize>, ()> {
     for (i, &id) in path.iter().enumerate() {
-        if *masked.entry(doc.tree().parent_of(id)).or_insert_with(|| beside_mask(doc, id)) {
-            return (i > 0).then_some(i);
+        if doc.tree().parent_of(id).is_some_and(|p| masked(doc, seen, p, known)) {
+            return if i > 0 { Ok(Some(i)) } else { Err(()) };
         }
         if wraps(doc, id) {
-            return Some(i + 1);
+            return Ok(Some(i + 1));
         }
     }
-    (!path.is_empty()).then_some(path.len())
+    Ok(None)
 }
 
 /// Project one occurrence of one node: the last of `path`, whose other nodes
-/// enclose it without making layers (`part_of`). `base` is the page's space.
+/// enclose it without making layers (`layer_of`). `base` is the page's space.
 pub fn project_part(
     doc: &Store,
     path: &[NodeId],
     base: Affine,
-    reads: &mut std::collections::HashSet<NodeId>,
-) -> Option<(Vec<Item>, Vec<Collection>)> {
-    let (&id, around) = path.split_last()?;
-    let mut scene = Scene::empty(doc, reads);
+    seen: &mut Seen,
+) -> Vec<Item> {
+    let Some((&id, around)) = path.split_last() else {
+        return vec![];
+    };
+    let mut scene = Scene::empty(doc, seen);
     // Nothing draws under a placement that has collapsed.
     if let Some(world) = scene.enter(around, base) {
         let tree = doc.tree();
@@ -240,7 +210,7 @@ pub fn project_part(
         let depth = sources.count();
         scene.visit(id, world, depth);
     }
-    Some((scene.items, scene.collections))
+    scene.items
 }
 
 impl Item {
@@ -338,8 +308,8 @@ impl Item {
     // gives the page space to measure them again in (`motion.rs`).
     pub fn refresh(&self, doc: &Store, moved_group: Option<Affine>) -> Option<Self> {
         let mut base = self.inherited?;
-        let mut reads = Default::default();
-        let mut scene = Scene::empty(doc, &mut reads);
+        let mut seen = Seen::default();
+        let mut scene = Scene::empty(doc, &mut seen);
         if let Some(page) = moved_group {
             // Inherited filter bases require a new projection.
             if self.scope.path.iter().any(|&id| (Paint { doc, id }).num("blur.radius", 0.) > 0.) {
@@ -384,23 +354,21 @@ impl Item {
 }
 
 struct Scene<'a> {
-    collections: Vec<Collection>,
     doc: &'a Store,
-    reads: &'a mut std::collections::HashSet<NodeId>,
+    seen: &'a mut Seen,
     items: Vec<Item>,
     scope: Rc<Scope>,
     clips: Vec<Clip>,
 }
 
 impl<'a> Scene<'a> {
-    fn empty(doc: &'a Store, reads: &'a mut std::collections::HashSet<NodeId>) -> Self {
+    fn empty(doc: &'a Store, seen: &'a mut Seen) -> Self {
         Self {
             doc,
-            reads,
+            seen,
             items: vec![],
             clips: vec![],
             scope: Default::default(),
-            collections: vec![],
         }
     }
 
@@ -441,49 +409,18 @@ impl<'a> Scene<'a> {
 
     fn children(&mut self, parent: NodeId, base: Affine, depth: usize) {
         let doc = self.doc;
-        let tree = doc.tree();
-        self.reads.insert(parent);
-        let repeated = expand::is_item_owner(tree, parent);
-        let start = self.items.len();
-        let index = self.collections.len();
-        let mut rows = Vec::new();
+        self.seen.nodes.insert(parent);
         let mut masks = Vec::new();
-        for &id in tree.children(parent).iter() {
-            // Only the generated items draw, never their prototypes.
-            if repeated && id.item_of(parent).is_none() {
-                continue;
-            }
+        for id in drawn_children(doc, parent) {
             let first = self.items.len();
             self.visit(id, base, depth);
-            if repeated {
-                rows.push((id, self.items.len() - first));
-            }
             if is_mask(doc, id) {
+                self.seen.masked.insert(parent);
                 if let Some(item) = self.items.get_mut(first).filter(|item| item.id == id) {
                     item.mask = true;
                 }
                 masks.push((first, self.items.len()));
             }
-        }
-        // Mask compositing can truncate its whole source, including
-        // recorded ranges. Never keep a dangling anchor in that source.
-        if !masks.is_empty() {
-            self.collections.truncate(index);
-        }
-        // Nested collections are updated at the inner boundary only.
-        // A missing outer anchor forces full projection on an outer edit.
-        if repeated
-            && masks.is_empty()
-            && index == self.collections.len()
-            && self.scope.path.last() == Some(&parent)
-        {
-            self.collections.push(Collection {
-                owner: parent,
-                start,
-                rows,
-                path: self.scope.path.clone(),
-                depth,
-            });
         }
         // The mask is the isolated backdrop. Composite all following siblings
         // as one source against its alpha. A later mask nests inside that source.
@@ -574,7 +511,7 @@ impl<'a> Scene<'a> {
         let tree = doc.tree();
         let Some(node) = tree.live(id) else { return };
         let ty = node.ty.name();
-        self.reads.insert(id);
+        self.seen.nodes.insert(id);
         let world = base * Affine::new(doc.local_affine(id).0);
         if !world.is_finite() || world.determinant() == 0.0 {
             return;

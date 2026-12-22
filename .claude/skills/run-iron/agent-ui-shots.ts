@@ -84,6 +84,7 @@ const CASES: Case[] = [
   { name: 'chat-error', path: APP, providers: ready, threads: [chat([ask], [{ id: 't2', status: 'failed', startedAt: now, endedAt: now, reason: 'usage_limit', error: 'Your limit resets at 3 pm.' }])] },
   { name: 'chat-provider-menu', path: APP, providers: ready, threads: [chat(story)], act: p => p.getByRole('button', { name: /^Agent and model/ }).click() },
   { name: 'chat-mode-menu', path: APP, providers: ready, threads: [chat(story)], act: p => p.getByRole('button', { name: /^Permission mode/ }).last().click() },
+  { name: 'chat-native-size', path: APP, providers: ready, size: [1280, 850], threads: [chat(story)] },
   { name: 'chat-wide', path: APP, providers: ready, size: [2200, 1200], threads: [chat(story)] },
   { name: 'settings-agents', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.waitForTimeout(300); } },
   { name: 'settings-options', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.getByRole('button', { name: 'More for Claude Code' }).click(); await p.getByRole('menuitem', { name: 'Options' }).click(); } },

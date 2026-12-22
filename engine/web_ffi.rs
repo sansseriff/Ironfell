@@ -30,6 +30,8 @@ pub struct View {
     pub orbit: f32,
     pub dpr: f64,
     pub policy: Values,
+    /// What a pan has yet to move, under half a pixel.
+    pub rest: kurbo::Vec2,
 }
 
 pub struct Editor {
@@ -48,7 +50,11 @@ pub struct Editor {
     pointer: Point,
     drawing: Drawing,
     points: Option<tools::Points>,
+    boxes: boxes::Boxes,
     crop: Option<(String, crop::Crop)>,
+    text: Option<text::TextEdit>,
+    /// The text edit as the page last heard it.
+    text_sent: Option<Value>,
     photos: photos::Bin,
     hovered: Option<NodeId>,
     /// Nodes an HTML panel points at, wherever they are drawn.
@@ -161,6 +167,8 @@ enum Gesture {
     Crop,
     Draw(tools::Press),
     Grip(tools::Grip),
+    /// Selecting characters in the text edit.
+    Text,
     Control(interaction::Control, Affine, Point),
     Pan,
     Orbit,
@@ -195,6 +203,14 @@ fn queries(requests: Vec<query::Request>, work: &mut Work) {
     emit(json!({"ty":"queries","requests":jobs,"reset":false}));
 }
 impl View {
+    /// Move by whole device pixels, carrying the rest to the next move, so
+    /// kept layers and edges stay on the pixel grid they were drawn on.
+    fn pan(&mut self, by: kurbo::Vec2) {
+        let by = by + self.rest;
+        let whole = kurbo::Vec2::new(by.x.round(), by.y.round());
+        self.rest = by - whole;
+        self.transform = Affine::translate(whole) * self.transform;
+    }
     pub(crate) fn reach(&self) -> f64 {
         self.policy
             .get(Field::HIT)
@@ -240,7 +256,10 @@ impl Editor {
             pointer: Point::ZERO,
             drawing: Drawing::default(),
             points: None,
+            boxes: Default::default(),
             crop: None,
+            text: None,
+            text_sent: None,
             photos: Default::default(),
             hovered: None,
             probe: vec![],
@@ -304,6 +323,7 @@ impl Editor {
                     orbit: 0.,
                     dpr: self.dpr,
                     policy: Values::default(),
+                    rest: Default::default(),
                 }
             };
             v.dpr = self.dpr;
@@ -342,6 +362,9 @@ impl Editor {
         let mut states = Vec::new();
         if self.editing_panel.as_ref() == Some(&v.id) {
             states.push("editing-points");
+        }
+        if self.text.as_ref().is_some_and(|e| e.panel == v.id) {
+            states.push("editing-text");
         }
         if tree
             .children(v.page)
@@ -453,8 +476,16 @@ impl Editor {
                 Some((_, Gesture::Pan | Gesture::Drag(..))) => return Some("grabbing".into()),
                 _ => {}
             }
+            if self
+                .text
+                .as_ref()
+                .is_some_and(|e| e.panel == v.id && e.contains(&self.doc, at))
+            {
+                return Some("text".into());
+            }
             match self.drawing.tool {
                 Tool::Rect | Tool::Ellipse => return Some("crosshair".into()),
+                Tool::Text => return Some("text".into()),
                 Tool::Pen => {
                     return Some(
                         self.drawing
@@ -472,7 +503,7 @@ impl Editor {
             } else if let Some(&id) = self.selection.first()
                 && !self.doc.writes_frozen()
                 && let Some(grip) =
-                    transform::overlay(&self.doc, id, v, at, &mut tools::Overlay::default())
+                    transform::overlay(&self.doc, &self.boxes, id, v, at, &mut tools::Overlay::default())
             {
                 return Some(grip.cursor().into());
             }
@@ -502,6 +533,13 @@ impl Editor {
                 })
         }) {
             self.finish_crop(true);
+        }
+        if self.text.as_ref().is_some_and(|e| {
+            !self.selection.contains(&e.id)
+                || !self.doc.tree().is_live(e.id)
+                || !self.views.iter().any(|v| v.id == e.panel)
+        }) {
+            self.finish_text(false);
         }
         let start = now_ms();
         self.ticks += 1;
@@ -556,6 +594,12 @@ impl Editor {
             queries(requests, &mut self.work);
         }
         let delta = self.doc.take_changes();
+        // Fonts and loads change boxes without changing a node.
+        if self.reset || self.refresh {
+            self.boxes.clear();
+        } else {
+            self.boxes.changed(&self.doc, &delta.geometry);
+        }
         self.work.graph_ms += now_ms() - settled;
         let version = self.doc.authored().version().0;
         let session = self.doc.session_version();
@@ -652,6 +696,11 @@ impl Editor {
                         .iter()
                         .find(|v| v.id == *panel)
                         .map(|v| (v.id.as_str(), c.overlay(&self.doc, v)))
+                } else if let Some(edit) = &self.text {
+                    self.views
+                        .iter()
+                        .find(|v| v.id == edit.panel)
+                        .map(|v| (v.id.as_str(), edit.overlay(&self.doc, v)))
                 } else if let Some(edit) = &self.points {
                     self.views
                         .iter()
@@ -690,6 +739,7 @@ impl Editor {
                         _ => None,
                     }),
                     &delta,
+                    &self.boxes,
                     self.refresh || reset,
                     &mut self.work,
                     &mut self.counts,
@@ -721,6 +771,7 @@ impl Editor {
         if input_changed || self.changed {
             self.update_cursor();
         }
+        self.publish_text();
         let fonts: Vec<_> = iron_text::engine()
             .take_wanted()
             .into_iter()
@@ -964,12 +1015,25 @@ impl Editor {
                     .ok_or("expected enabled")?;
                 json!({"enabled":self.snapping,"guides":[]})
             }
+            // Characters selected in the text edit take a style before the node.
+            "text_style" if self.text.is_some() && self.style_range(args) => {
+                json!({"ok":true,"range":true})
+            }
             _ => {
+                if matches!(name, "undo" | "redo") {
+                    self.finish_text(false);
+                }
                 let version = self.doc.authored().version();
                 if let Some(reply) = ops::call(&mut self.doc, name, args) {
                     if self.doc.authored().version() != version {
                         self.changed = true;
                         self.selection.retain(|&id| self.doc.tree().is_live(id));
+                        if name == "text_style"
+                            && let Some((id, patch)) = text_patch(args)
+                            && let Some(edit) = self.text.as_mut().filter(|e| e.id == id)
+                        {
+                            edit.restyled(&mut self.doc, &patch);
+                        }
                     }
                     return reply;
                 }
@@ -989,6 +1053,15 @@ impl Editor {
             }
         };
         Ok(text.to_string())
+    }
+    fn style_range(&mut self, args: &[Value]) -> bool {
+        let Some((id, patch)) = text_patch(args) else {
+            return false;
+        };
+        let edit = self.text.as_mut().filter(|e| e.id == id);
+        let styled = edit.is_some_and(|e| e.style(&mut self.doc, &patch));
+        self.changed |= styled;
+        styled
     }
     fn select_one(&mut self, id: Option<NodeId>) {
         self.selection = id.into_iter().collect();
@@ -1042,7 +1115,71 @@ impl Editor {
             emit(json!({"ty":"scopeReady"}));
         }
     }
+    /// Edit a text node's words in a panel, with the word at `at` (in the
+    /// view's page) or everything selected.
+    fn begin_text(
+        &mut self,
+        panel: String,
+        id: NodeId,
+        into_page: Affine,
+        at: Option<Point>,
+        created: Option<iron_document::Version>,
+    ) -> bool {
+        self.finish_text(false);
+        let unkeyed = self
+            .views
+            .iter()
+            .any(|v| v.id == panel && v.policy.is(Field::ANIMATE_KEYS, "off"));
+        let Some(edit) = text::TextEdit::begin(&mut self.doc, panel, id, into_page, at, created)
+        else {
+            return false;
+        };
+        if unkeyed {
+            self.doc.unkeyed_gesture();
+        }
+        self.select_one(Some(id));
+        self.points = None;
+        self.last_press = None;
+        self.text = Some(edit);
+        self.publish_focus();
+        true
+    }
+    fn finish_text(&mut self, cancel: bool) {
+        let Some(edit) = self.text.take() else {
+            return;
+        };
+        if matches!(self.gesture, Some((_, Gesture::Text))) {
+            self.gesture = None;
+        }
+        let id = edit.id;
+        match edit.finish(&mut self.doc, cancel, js_sys::Date::now() as u64) {
+            text::End::Kept => {}
+            text::End::Removed if self.selection.contains(&id) => self.select_one(None),
+            text::End::Removed => {}
+            text::End::Failed(reason) => {
+                emit(json!({"ty":"commandFailed","id":"text","reason":reason}))
+            }
+        }
+        self.changed = true;
+        self.hover_dirty = true;
+        self.publish_focus();
+        emit(json!({"ty":"scopeReady"}));
+    }
+    /// Tell the page's textarea what the edit is now.
+    fn publish_text(&mut self) {
+        let now = self.text.as_ref().and_then(|e| {
+            let view = self.views.iter().find(|v| v.id == e.panel)?;
+            Some(e.event(&self.doc, view))
+        });
+        if now != self.text_sent {
+            emit(now.clone().unwrap_or_else(|| {
+                json!({"ty":"textEdit","active":false,"node":"","text":"","anchor":0,"focus":0,"caret":[0,0,0],"seq":0})
+            }));
+            self.text_sent = now;
+        }
+    }
     fn switch_tool(&mut self, tool: Tool) {
+        self.finish_text(false);
         self.finish_crop(false);
         self.last_press = None;
         self.points = None;
@@ -1061,6 +1198,7 @@ impl Editor {
     }
     pub(super) fn reset_input(&mut self) {
         self.crop = None;
+        self.text = None;
         self.photos.clear();
         self.gesture = None;
         self.last_press = None;
@@ -1085,6 +1223,7 @@ impl Editor {
             Some("rect") => Tool::Rect,
             Some("ellipse") => Tool::Ellipse,
             Some("pen") => Tool::Pen,
+            Some("text") => Tool::Text,
             Some("select") => Tool::Select,
             _ => return,
         };
@@ -1129,7 +1268,7 @@ impl Editor {
         };
         drag.snap = (self.snapping
             && composition::composition_of(self.doc.tree(), target) == Some(view.page))
-        .then(|| snap::Snap::begin(&self.doc, view, target, view.world(self.press_origin)))
+        .then(|| snap::Snap::begin(&self.doc, &self.boxes, view, target, view.world(self.press_origin)))
         .flatten();
         self.doc.begin_gesture(&[target]);
         if view.policy.is(Field::ANIMATE_KEYS, "off") {
@@ -1171,6 +1310,11 @@ impl Editor {
                     c.motion(&mut self.doc, v.world(at));
                 }
             }
+            Gesture::Text => {
+                if let Some(edit) = &mut self.text {
+                    edit.press(&self.doc, v.world(at), false, true);
+                }
+            }
             Gesture::Grip(g) => g.update(&mut self.doc, v.world(at), self.modifiers),
             Gesture::Draw(_) => {}
             Gesture::Control(drive, into_page, start) => drive.update(
@@ -1192,7 +1336,7 @@ impl Editor {
                     0.,
                 );
             }
-            Gesture::Pan => v.transform = Affine::translate(delta) * v.transform,
+            Gesture::Pan => v.pan(delta),
             Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
             Gesture::Transform(g, ..) => g.update(&mut self.doc, v.world(at), self.modifiers),
             Gesture::Drag(MoveDrag {
@@ -1211,9 +1355,38 @@ impl Editor {
         }
         self.changed = true;
     }
+    fn press_text(&mut self) -> bool {
+        let (Some(edit), Some(v)) = (
+            &mut self.text,
+            self.views.iter().find(|v| v.contains(self.pointer)),
+        ) else {
+            return false;
+        };
+        let at = v.world(self.pointer);
+        if v.id != edit.panel || !edit.contains(&self.doc, at) {
+            return false;
+        }
+        let word = double_press(self.last_press, self.pointer, v);
+        edit.press(&self.doc, at, word, self.modifiers & 1 != 0);
+        self.press_origin = self.pointer;
+        self.last_press = Some((self.pointer, now_ms()));
+        if !word {
+            self.gesture = Some((v.id.clone(), Gesture::Text));
+        }
+        self.changed = true;
+        true
+    }
     fn down(&mut self, pan: bool) {
         if self.gesture.is_some() {
             return;
+        }
+        // A press in the edited text moves its caret. Any other ends the edit
+        // and then means what it would have.
+        if !pan && self.text.is_some() {
+            if self.press_text() {
+                return;
+            }
+            self.finish_text(false);
         }
         let Some(v) = self.views.iter().find(|v| v.contains(self.pointer)) else {
             return;
@@ -1280,6 +1453,11 @@ impl Editor {
             && let Some(l) = hit
         {
             let into_page = Affine::new(self.doc.world_affine(l.id).0) * l.world.inverse();
+            // A one-line field is typed over: all its words are selected.
+            if let Some(id) = text::entry(&self.doc, l.id) {
+                self.begin_text(panel, id, into_page, None, None);
+                return;
+            }
             if let Some(drive) = interaction::Control::begin(&mut self.doc, l.id, into_page * world)
             {
                 self.gesture = Some((panel, Gesture::Control(drive, into_page, self.pointer)));
@@ -1287,12 +1465,8 @@ impl Editor {
                 return;
             }
         }
-        let now = now_ms();
-        let dbl = self.last_press.is_some_and(|(p, t)| {
-            now - t < v.policy.get(Field::DOUBLE_CLICK).parse().unwrap_or(400.)
-                && p.distance(self.pointer) <= v.slop().max(4. * self.dpr)
-        });
-        self.last_press = Some((self.pointer, now));
+        let dbl = double_press(self.last_press, self.pointer, v);
+        self.last_press = Some((self.pointer, now_ms()));
         let picked = hit.and_then(|l| {
             let id = interaction::target(
                 &self.doc,
@@ -1350,6 +1524,15 @@ impl Editor {
         if dbl
             && !session
             && let Some((id, into_page, _)) = picked
+            && (self.selection.contains(&id) || text::enters(&self.doc, id))
+            && text::editable(&self.doc, id)
+        {
+            self.begin_text(panel, id, into_page, Some(world), None);
+            return;
+        }
+        if dbl
+            && !session
+            && let Some((id, into_page, _)) = picked
             && self.can_edit(id)
         {
             self.enter_points(panel, id, into_page);
@@ -1360,7 +1543,7 @@ impl Editor {
             && !self.doc.writes_frozen()
             && let Some(&id) = self.selection.first()
             && let Some(mut grip) =
-                transform::overlay(&self.doc, id, v, world, &mut tools::Overlay::default())
+                transform::overlay(&self.doc, &self.boxes, id, v, world, &mut tools::Overlay::default())
         {
             grip.start(&mut self.doc);
             self.gesture = Some((panel, Gesture::Transform(grip, picked.map(|p| p.0))));
@@ -1376,7 +1559,7 @@ impl Editor {
                 && !session
                 && !embed
                 && composition::composition_of(self.doc.tree(), id) == Some(v.page))
-            .then(|| snap::Snap::begin(&self.doc, v, id, world))
+            .then(|| snap::Snap::begin(&self.doc, &self.boxes, v, id, world))
             .flatten()
         });
         let unkeyed = v.policy.is(Field::ANIMATE_KEYS, "off");
@@ -1468,6 +1651,7 @@ impl Editor {
         let (panel, gesture) = self.gesture.as_ref()?;
         let (kind, id, path) = match gesture {
             Gesture::Crop => ("crop", self.selection.first().copied(), None),
+            Gesture::Text => ("select text", self.selection.first().copied(), None),
             Gesture::Grip(_) => ("edit point", self.selection.first().copied(), None),
             Gesture::Draw(_) => (self.drawing.tool.name(), None, None),
             Gesture::Pan => ("pan", None, None),
@@ -1526,10 +1710,15 @@ impl Editor {
                 self.changed = true;
                 return;
             }
+            Gesture::Text => {
+                self.changed = true;
+                return;
+            }
             Gesture::Grip(g) => g.finish(&mut self.doc, cancel, js_sys::Date::now() as u64),
             Gesture::Draw(press) => {
                 if !cancel && let Some(v) = self.views.iter().find(|v| v.id == panel) {
                     let clicked = press.screen.distance(self.pointer) <= v.slop();
+                    let (parent, local) = (press.dest.parent, press.dest.local);
                     match self.drawing.release(
                         &mut self.doc,
                         press,
@@ -1538,6 +1727,13 @@ impl Editor {
                         clicked,
                         js_sys::Date::now() as u64,
                     ) {
+                        Ok(id) if self.drawing.tool == Tool::Text => {
+                            let version = self.doc.authored().version();
+                            let into_page = Affine::new(self.doc.world_affine(parent).0) * local;
+                            self.switch_tool(Tool::Select);
+                            self.begin_text(panel, id, into_page, None, Some(version));
+                            return;
+                        }
                         Ok(id) => self.select_one(Some(id)),
                         Err(e) => emit(
                             json!({"ty":"commandFailed","id":self.drawing.tool.name(),"reason":e}),
@@ -1730,10 +1926,7 @@ impl Editor {
                                     * Affine::translate(-at)
                                     * v.transform;
                             } else {
-                                v.transform = Affine::translate((
-                                    -dx as f64 * self.dpr * unit,
-                                    -dy as f64 * self.dpr * unit,
-                                )) * v.transform;
+                                v.pan(kurbo::Vec2::new(-dx as f64, -dy as f64) * self.dpr * unit);
                             }
                             self.changed = true;
                         }
@@ -1753,17 +1946,49 @@ impl Editor {
                             }
                         }
                     }
+                    TextInput {
+                        text,
+                        anchor,
+                        focus,
+                        seq,
+                    } => {
+                        if let Some(edit) = &mut self.text {
+                            let done = edit.replace(&mut self.doc, text, anchor, focus, seq);
+                            self.changed = true;
+                            if done {
+                                self.finish_text(false);
+                            }
+                        }
+                    }
+                    TextMotion { motion, extend } => {
+                        if let Some(edit) = &mut self.text {
+                            edit.motion(&self.doc, &motion, extend);
+                            self.changed = true;
+                        }
+                    }
+                    TextToggle { what } => {
+                        if let Some(edit) = &mut self.text {
+                            edit.toggle(&mut self.doc, &what);
+                            self.changed = true;
+                        }
+                    }
                     Command { id } if id == "copy" => self.copy_shapes(),
                     Paste { text, x, y } => self.paste_shapes(&text, x.zip(y)),
                     Command { id } if id == "undo" || id == "redo" => {
                         self.finish(true);
                         self.finish_crop(true);
+                        // Typed words are the first step taken back.
+                        self.finish_text(false);
                         let _ = self.call(&id, &[]);
                     }
                     ToolKey { key, .. } | Keydown { key }
                         if key == "Escape" || key == "escape" || key == "enter" =>
                     {
-                        if self.gesture.is_some() {
+                        if self.text.is_some() {
+                            if key != "enter" {
+                                self.finish_text(false);
+                            }
+                        } else if self.gesture.is_some() {
                             self.finish(true);
                         } else if self.crop.is_some() {
                             self.finish_crop(key != "enter");
@@ -1783,6 +2008,21 @@ impl Editor {
                             self.drawing.pen.path = None;
                             self.drawing.destination = None;
                             self.changed = true;
+                        } else if key == "enter"
+                            && self.drawing.tool == Tool::Select
+                            && let &[id] = &self.selection[..]
+                            && text::editable(&self.doc, id)
+                            && let Some(view) = self
+                                .views
+                                .iter()
+                                .filter(|v| {
+                                    !v.page.is_session()
+                                        && composition::composition_of(self.doc.tree(), id)
+                                            == Some(v.page)
+                                })
+                                .max_by_key(|v| v.contains(self.pointer))
+                        {
+                            self.begin_text(view.id.clone(), id, Affine::IDENTITY, None, None);
                         } else if key == "enter"
                             && self.drawing.tool == Tool::Select
                             && let Some(&id) = self.selection.first()
@@ -1824,6 +2064,22 @@ impl Editor {
         out["ack"] = json!("completed");
         out
     }
+}
+/// A `text_style` call for one node.
+fn text_patch(args: &[Value]) -> Option<(NodeId, iron_text::RunStyle)> {
+    let options: Value = serde_json::from_str(args.get(1)?.as_str()?).ok()?;
+    let many = options.get("nodes").and_then(Value::as_array);
+    if many.is_some_and(|n| n.len() > 1) {
+        return None;
+    }
+    let id = args.first()?.as_str()?.parse().ok()?;
+    Some((id, serde_json::from_value(options).ok()?))
+}
+fn double_press(last: Option<(Point, f64)>, at: Point, v: &View) -> bool {
+    last.is_some_and(|(p, t)| {
+        now_ms() - t < v.policy.get(Field::DOUBLE_CLICK).parse().unwrap_or(400.)
+            && p.distance(at) <= v.slop().max(4. * v.dpr)
+    })
 }
 thread_local! {
  static APPS:RefCell<BTreeMap<u64,Editor>>=const{RefCell::new(BTreeMap::new())};

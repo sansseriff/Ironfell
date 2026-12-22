@@ -22,7 +22,7 @@ pub fn pickable(doc: &Store, hit: NodeId) -> bool {
         }
         selectable &= fields.source(Field::SELECT).is_none() || !fields.is(Field::SELECT, "none");
         control |= matches!(fields.get(Field::DRAG), "track" | "ring")
-            || matches!(fields.get(Field::ACTIVATE), "step" | "toggle" | "cycle");
+            || matches!(fields.get(Field::ACTIVATE), "step" | "toggle" | "cycle" | "edit");
     }
     selectable || control || doc.listens_for(hit, "drag").is_some()
 }

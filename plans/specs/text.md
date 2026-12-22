@@ -232,11 +232,14 @@ internally through `iron_text`.
 
 ## 7. Editing
 
-`src/bevy_app/text_tool.rs` and `src-ui/runtime/text_input.ts`.
+`engine/text.rs` and `src-ui/runtime/text_input.ts`. The frozen engine's is
+`engine-bevy/src/bevy_app/text_tool.rs`.
 
 - **Making text.** T arms the tool; a click makes `auto_width` text and a drag
   makes `fixed` text. The new node is edited at once. Leaving it empty removes it
   with an undo, so no trace stays in history.
+- **Color.** New and pasted text takes the theme's `@ink`, so it is readable in both
+  themes. On a page with its own background it is black or white (`text::ink`).
 - **Starting an edit.** Double-click a selected text node (selects the word under
   the pointer), or press Enter with one text node selected (selects everything).
   Text whose content is bound or driven by a signal is not editable.
@@ -249,7 +252,8 @@ internally through `iron_text`.
 - **Keystrokes.** The engine sends the draft, the selection (UTF-16 offsets) and the
   caret's window position (`EngineEvent::TextEdit`). The host keeps a hidden
   textarea under the caret holding the same text and sends every change back whole
-  (`text_input`). Up and Down go to the engine (`text_motion`), because only the
+  (`text_input`), numbered. The engine echoes the number, and the textarea ignores an
+  echo older than its last change, so fast typing is never taken back. Up and Down go to the engine (`text_motion`), because only the
   canvas layout knows where wrapped lines break.
 - **Resizing and rotating.** A selected text node has the box, resize grips and
   rotation of a rect (`select.rs`, `Kind::Text`). A resize also changes the
@@ -260,8 +264,8 @@ internally through `iron_text`.
 - **Pasting.** Plain text pasted on the canvas (not inside a field) becomes an
   auto-width text node centred in the view under the pointer, through the
   ordinary paste path (`text::fragment`, "paste text").
-- **Feedback.** The caret, selection and box are drawn in their own overlay view
-  (`draw_text_overlay`), above the select overlay.
+- **Feedback.** The caret, selection and box are drawn in the panel's overlay
+  (`TextEdit::overlay`).
 
 ## 8. Inspector
 

@@ -52,4 +52,5 @@ Still answered "unknown document operation", or refused:
 | Images | import_image_plane |
 | Producers and diagnostics | producer, signals, meters, stress, engine_log, engine_log_clear, latency, render_inspector, render_inspector_options, spatial, timings |
 
-The text tool cannot edit text on the canvas yet, so a text style applies to the whole node.
+Text is edited on the canvas (21 December), and a style applies to the selected characters.
+`retained-text.mjs` checks it.

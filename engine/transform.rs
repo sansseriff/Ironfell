@@ -1,6 +1,6 @@
 //! Single-selection box. Hit distances are in CSS pixels. The frozen press
 //! pose maps page motion into local axes even while the preview changes.
-use crate::{View, tools::Overlay};
+use crate::{View, boxes::Boxes, tools::Overlay};
 use iron_document::{
     Actor, GestureId, Handle, NodeId, Store, Value, composition,
     contexts::{self, Field},
@@ -16,28 +16,6 @@ const CORNERS: [Point; 4] = [
 
 fn num(doc: &Store, id: NodeId, key: &str) -> Option<f64> {
     doc.resolved(id, key.parse().unwrap())?.as_f64()
-}
-
-fn bounds(doc: &Store, id: NodeId) -> Option<Rect> {
-    match doc.tree().ty_of(id)?.name() {
-        "ellipse" => {
-            let (x, y) = (num(doc, id, "radius.rx")?, num(doc, id, "radius.ry")?);
-            Some(Rect::new(-x, -y, x, y))
-        }
-        "group" | "use" => {
-            if let (Some(w), Some(h)) = (num(doc, id, "size.w"), num(doc, id, "size.h")) {
-                return Some(Rect::new(0., 0., w, h));
-            }
-            doc.tree()
-                .children(id)
-                .iter()
-                .filter_map(|&child| {
-                    Some(Affine::new(doc.local_affine(child).0).transform_rect_bbox(bounds(doc, child)?))
-                })
-                .reduce(|a, b| a.union(b))
-        }
-        _ => Some(doc.local_bounds(id)?.geometry),
-    }
 }
 
 const RADII: [&str; 4] = ["corners.tl", "corners.tr", "corners.br", "corners.bl"];
@@ -71,7 +49,7 @@ pub struct Grip {
     scale: Vec2,
 }
 
-pub fn overlay(doc: &Store, id: NodeId, v: &View, at: Point, o: &mut Overlay) -> Option<Grip> {
+pub fn overlay(doc: &Store, boxes: &Boxes, id: NodeId, v: &View, at: Point, o: &mut Overlay) -> Option<Grip> {
     let tree = doc.tree();
     let source = composition::composition_of(tree, id)?;
     let mut chain = contexts::chain_of(tree, id);
@@ -92,7 +70,7 @@ pub fn overlay(doc: &Store, id: NodeId, v: &View, at: Point, o: &mut Overlay) ->
     if !show_box && !show_radius {
         return None;
     }
-    let rect = bounds(doc, id)?;
+    let rect = boxes.get(doc, id)?;
     let frame = v.transform
         * world
         * Affine::translate(rect.origin().to_vec2())
@@ -234,7 +212,7 @@ impl Grip {
         let id = self.id;
         let ty = doc.tree().ty_of(id).ok_or("selection removed")?.name();
         if let Action::Radius(i) = self.action {
-            let rect = bounds(doc, id).ok_or("missing rectangle bounds")?;
+            let rect = Boxes::default().get(doc, id).ok_or("missing rectangle bounds")?;
             let (corner, inward) = corner(rect, i);
             let delta = self.inverse * at - corner;
             let r = (delta.dot(inward) * 0.5).clamp(0., rect.width().min(rect.height()) * 0.5);

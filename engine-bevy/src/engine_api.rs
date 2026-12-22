@@ -4298,8 +4298,9 @@ pub fn font_previews(names: Vec<String>) -> String {
 }
 
 /// The host's textarea changed (`bevy_app::text_tool::TextInput::Replace`).
-pub fn text_input(app: &mut WorkerApp, text: String, anchor: u32, focus: u32) {
+pub fn text_input(app: &mut WorkerApp, text: String, anchor: u32, focus: u32, seq: u32) {
     if let Some(mut t) = app.world_mut().get_resource_mut::<crate::bevy_app::text_tool::TextTool>() {
+        t.seq = seq;
         t.inputs.push(crate::bevy_app::text_tool::TextInput::Replace { text, anchor, focus });
     }
     if let Some(mut active_info) = app.world_mut().get_resource_mut::<ActivityControl>() {

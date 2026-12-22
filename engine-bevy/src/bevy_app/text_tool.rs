@@ -107,6 +107,8 @@ pub struct TextTool {
     /// Its container's space → the panel's document px.
     made: Option<(NodeId, String, Affine)>,
     pub inputs: Vec<TextInput>,
+    /// The page's last message, echoed so it can drop answers to older ones.
+    pub seq: u32,
     /// What the host was last told, so it hears only of changes.
     sent: Option<(String, usize, usize, [i32; 3])>,
     last_press: Option<(f64, Point)>,
@@ -324,7 +326,7 @@ pub fn text_tool_system(
 
     let Some(edit) = text.edit.as_mut() else {
         if text.sent.take().is_some() {
-            events.push(EngineEvent::TextEdit { active: false, node: String::new(), text: String::new(), anchor: 0, focus: 0, caret: [0.0; 3] });
+            events.push(EngineEvent::TextEdit { active: false, node: String::new(), text: String::new(), anchor: 0, focus: 0, caret: [0.0; 3], seq: 0 });
         }
         if *active == ActiveTool::Text {
             arm(text, &pointer, &hits, &views, &store.0, &drawables, &spatial, &mut pending, screen);
@@ -450,6 +452,7 @@ pub fn text_tool_system(
             anchor: utf16_of(&edit.draft, edit.anchor),
             focus: utf16_of(&edit.draft, edit.focus),
             caret: [caret.x0 as f32, caret.y0 as f32, caret.height() as f32],
+            seq: text.seq,
         });
         text.sent = Some(state);
     }
@@ -525,7 +528,7 @@ fn arm(
 fn finish_edit(text: &mut TextTool, store: &mut iron_document::Store, gestures: &mut GestureRequests, history: &mut HistoryRequests, sel: &mut crate::SelectionState, events: &HostEvents) {
     let Some(edit) = text.edit.take() else { return };
     text.sent = None;
-    events.push(EngineEvent::TextEdit { active: false, node: String::new(), text: String::new(), anchor: 0, focus: 0, caret: [0.0; 3] });
+    events.push(EngineEvent::TextEdit { active: false, node: String::new(), text: String::new(), anchor: 0, focus: 0, caret: [0.0; 3], seq: 0 });
     if edit.draft.is_empty()
         && let Some(v) = edit.created
     {

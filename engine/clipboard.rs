@@ -58,6 +58,11 @@ impl Editor {
             self.import_svg(text, true, at).map(|_| ())
         } else if Fragment::is_fragment_text(text) {
             Fragment::from_text(text).and_then(|f| self.insert_fragment(f, at, "Paste"))
+        } else if !text.trim().is_empty() {
+            self.paste_view(at)
+                .map(|(view, _)| iron_document::text::ink(&self.doc, view.page))
+                .and_then(|ink| iron_document::text::fragment(text, [0., 0.], ink))
+                .and_then(|f| self.insert_fragment(f, at, "Paste text"))
         } else {
             return;
         };
@@ -83,22 +88,13 @@ impl Editor {
         )
     }
 
-    fn insert_fragment(
-        &mut self,
-        fragment: Fragment,
-        at: Option<(f32, f32)>,
-        label: &str,
-    ) -> Result<(), String> {
-        if self.doc.writes_frozen() || self.gesture.is_some() || self.doc.active_gesture().is_some()
-        {
-            return Err("Cannot paste while read-only or dragging".into());
-        }
+    /// The 2D view a paste goes into, and where in it.
+    fn paste_view(&self, at: Option<(f32, f32)>) -> Result<(&View, Point), String> {
         let pointer = at
             .map(|(x, y)| Point::new(x as f64 * self.dpr, y as f64 * self.dpr))
             .unwrap_or(self.pointer);
         let tree = self.doc.tree();
-        let selected = self.selection.last().copied().filter(|n| !n.is_expanded());
-        let page = selected.and_then(|id| composition::composition_of(tree, id));
+        let page = self.pasted_beside().and_then(|id| composition::composition_of(tree, id));
         let views = self
             .views
             .iter()
@@ -109,6 +105,26 @@ impl Editor {
             .or_else(|| views.clone().find(|v| Some(v.page) == page))
             .or_else(|| views.into_iter().next())
             .ok_or("No 2D view to paste into")?;
+        Ok((view, pointer))
+    }
+    fn pasted_beside(&self) -> Option<NodeId> {
+        self.selection.last().copied().filter(|n| !n.is_expanded())
+    }
+
+    fn insert_fragment(
+        &mut self,
+        fragment: Fragment,
+        at: Option<(f32, f32)>,
+        label: &str,
+    ) -> Result<(), String> {
+        if self.doc.writes_frozen() || self.gesture.is_some() || self.doc.active_gesture().is_some()
+        {
+            return Err("Cannot paste while read-only or dragging".into());
+        }
+        let (view, pointer) = self.paste_view(at)?;
+        let tree = self.doc.tree();
+        let selected = self.pasted_beside();
+        let page = selected.and_then(|id| composition::composition_of(tree, id));
 
         let mut parent = view.page;
         let mut local = Affine::IDENTITY;

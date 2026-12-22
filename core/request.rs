@@ -64,6 +64,7 @@ pub enum Request {
         text: String,
         anchor: u32,
         focus: u32,
+        seq: u32,
     },
     TextMotion {
         motion: String,

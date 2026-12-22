@@ -344,6 +344,12 @@ impl Effect {
         }
     }
 }
+/// The distinct frames drawn inside a layer, and where each is.
+fn seen(inside: &mut Vec<u32>, frames: &[Affine]) -> Vec<(u32, Affine)> {
+    inside.sort_unstable();
+    inside.dedup();
+    inside.iter().map(|&f| (f, frames[f as usize])).collect()
+}
 /// How `Scene::place` reused a display list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Placed {
@@ -372,6 +378,8 @@ struct Draw {
     m: Affine,
     paint: Paint,
     mode: Mode,
+    // Set as the list is drawn, from the frame it is in.
+    frame: u32,
 }
 // Sibling masks and COLRv1 isolate the backdrop in an outer source-over
 // group, then nest the source as its last child. Only fuse this pair.
@@ -450,6 +458,8 @@ fn effect_rect(effect: Effect, draws: &[Draw], size: Extent3d) -> Rect {
 }
 
 enum Op {
+    /// What follows moves with this frame (`FIXED`, `PAGE`, or a moving group).
+    Frame(u32),
     Local(Arc<Triangles>, Affine),
     Draw(Draw),
     Begin(Effect),
@@ -462,6 +472,11 @@ pub(super) struct Scene {
     // The view the ops were built for, and how far the view has moved since.
     anchor: Option<Affine>,
     shift: Affine,
+    // How far each moving group has gone since its ops were built, in page
+    // space, and the scale its curves were flattened for.
+    groups: Vec<Affine>,
+    details: Vec<f64>,
+    frame: Option<u32>,
     // Finished outermost layers, by the op that begins them.
     kept: std::collections::BTreeMap<usize, Kept>,
     batches: Vec<Batch>,
@@ -483,10 +498,17 @@ fn append_distinct<const N: usize>(dst: &mut Vec<f32>, row: [f32; N]) -> u64 {
     ((dst.len() - N) * 4) as u64
 }
 
+/// The viewport's background, which nothing moves.
+const FIXED: u32 = 0;
+/// Everything else on the page. Moving group `k` is frame `GROUPS + k`.
+pub(super) const PAGE: u32 = 1;
+pub(super) const GROUPS: u32 = 2;
+const FRAME_BYTES: u64 = 24;
+
 // A bundle references one scene's placements and immutable mesh buffers.
-// First 8 bytes stay zero for the viewport background, last 8 move the page.
+// One affine per frame moves them.
 struct Pan {
-    camera: Buffer,
+    frames: Buffer,
     stencil: bool,
     bundle: Option<Vec<(u32, RenderBundle)>>,
 }
@@ -494,7 +516,8 @@ struct Pan {
 struct Kept {
     // A shadow and its shape are two.
     draws: Vec<Draw>,
-    shift: Affine,
+    // The frames drawn inside, and where each was.
+    frames: Vec<(u32, Affine)>,
     end: usize,
     texels: u64,
 }
@@ -503,17 +526,33 @@ const KEPT_TEXELS: u64 = 16 << 20;
 impl Kept {
     /// The composite for another view: exact for whole-pixel pans, stretched
     /// while a rough zoom is showing scaled geometry anyway.
-    fn placed(&self, shift: Affine) -> Option<impl Iterator<Item = Draw> + '_> {
-        let moved = shift * self.shift.inverse();
-        let [a, b, c, d, x, y] = moved.as_coeffs();
+    fn placed(&self, frames: &[Affine]) -> Option<impl Iterator<Item = Draw> + '_> {
+        let still = |m: Affine| {
+            let [a, b, c, d, ..] = m.as_coeffs();
+            (a - 1.).abs().max(b.abs()).max(c.abs()).max((d - 1.).abs()) <= 1e-9
+        };
+        let (frame, then) = self.frames[0];
+        let moved = shift(then, frames[frame as usize])?;
+        let [.., x, y] = moved.as_coeffs();
         let whole = |v: f64| (v - v.round()).abs() < 1e-3;
-        let moved = if (a - 1.).abs().max(b.abs()).max(c.abs()).max((d - 1.).abs()) > 1e-9 {
+        let moved = if !still(moved) {
+            // Only a rough zoom may stretch pixels. A turning group may not.
+            if still(frames[PAGE as usize]) {
+                return None;
+            }
             moved
         } else if whole(x) && whole(y) {
             Affine::translate((x.round(), y.round()))
         } else {
             return None;
         };
+        // Something inside moved on its own.
+        if self.frames[1..].iter().any(|&(k, then)| {
+            let (now, kept) = (frames[k as usize].as_coeffs(), (moved * then).as_coeffs());
+            now.iter().zip(kept).any(|(a, b)| (a - b).abs() > 2e-3)
+        }) {
+            return None;
+        }
         Some(self.draws.iter().map(move |draw| Draw {
             m: moved * draw.m,
             ..draw.clone()
@@ -524,7 +563,7 @@ fn keep_layer(
     kept: &mut std::collections::BTreeMap<usize, Kept>,
     begin: usize,
     end: usize,
-    shift: Affine,
+    frames: Vec<(u32, Affine)>,
     draws: &[Draw],
     size: Extent3d,
 ) {
@@ -540,7 +579,7 @@ fn keep_layer(
             begin,
             Kept {
                 draws,
-                shift,
+                frames,
                 end,
                 texels,
             },
@@ -760,6 +799,7 @@ fn pack_run(
                 m: camera,
                 paint: Paint::Solid,
                 mode: Mode::Over,
+                frame: PAGE,
             }));
             batches.push(Batch { sources, mesh });
         }
@@ -768,6 +808,60 @@ fn pack_run(
 }
 
 impl Scene {
+    /// Record what follows into a frame. A scene that uses frames names one
+    /// before its first item, since a patched part keeps no memory of others.
+    pub fn frame(&mut self, frame: u32) {
+        if self.frame != Some(frame) {
+            self.frame = Some(frame);
+            self.ops.push(Op::Frame(frame));
+        }
+    }
+    /// Where the page's moving groups are now. Call `place` to show it.
+    pub fn carry(&mut self, groups: impl Iterator<Item = Affine>) {
+        self.groups.clear();
+        self.groups.extend(groups);
+        for m in &self.groups[self.details.len().min(self.groups.len())..] {
+            self.details.push(stretch(*m));
+        }
+    }
+    /// How far the most enlarged group is past the scale its curves suit.
+    pub fn strain(&self) -> f64 {
+        let ratio = |(m, detail): (&Affine, &f64)| stretch(*m) / detail;
+        self.groups.iter().zip(&self.details).map(ratio).fold(1., f64::max)
+    }
+    /// An empty scene for part of this one.
+    pub fn part(&self) -> Scene {
+        Scene {
+            details: self.details.clone(),
+            ..Default::default()
+        }
+    }
+    /// The extra scale of the frame being recorded.
+    fn detail(&self) -> f64 {
+        self.frame
+            .and_then(|f| self.details.get(f.checked_sub(GROUPS)? as usize))
+            .copied()
+            .unwrap_or(1.)
+    }
+    /// Device-space matrices from where ops were built to where they show.
+    fn frames(&self) -> Vec<Affine> {
+        let mut out = vec![Affine::IDENTITY, self.shift];
+        if let Some(anchor) = self.anchor {
+            let back = anchor.inverse();
+            out.extend(self.groups.iter().map(|m| self.shift * anchor * *m * back));
+        }
+        out
+    }
+    fn write_frames(&self, q: &Queue) {
+        if let Some(pan) = &self.pan {
+            let words: Vec<f32> = self
+                .frames()
+                .iter()
+                .flat_map(|m| m.as_coeffs().map(|v| v as f32))
+                .collect();
+            q.write_buffer(&pan.frames, 0, bytemuck::cast_slice(&words));
+        }
+    }
     pub fn has_bundle(&self) -> bool {
         self.pan.as_ref().is_some_and(|p| p.bundle.is_some())
     }
@@ -878,25 +972,26 @@ impl Scene {
 
     /// Keep this display list for later views of the same content (`place`).
     /// The first op is the viewport's background, which never moves.
-    pub fn retain(&mut self, d: &Device, view: Affine) {
+    pub fn retain(&mut self, d: &Device, q: &Queue, view: Affine) {
         self.anchor = Some(view);
         // Isolated layer extents depend on the viewport, so only a flat page
         // becomes a bundle. Stencil references are pass state: split at
         // depth boundaries during recording.
-        if self.ops.len() > 1 && self.ops.iter().all(|op| matches!(op, Op::Draw(_))) {
+        if self.ops.len() > 1 && self.ops.iter().all(|op| matches!(op, Op::Draw(_) | Op::Frame(_))) {
             self.pan = Some(Pan {
                 stencil: self
                     .ops
                     .iter()
                     .any(|op| matches!(op,Op::Draw(draw) if draw.mode!=Mode::Over)),
                 bundle: None,
-                camera: d.create_buffer(&BufferDescriptor {
-                    label: Some("Iron page translation"),
-                    size: 16,
+                frames: d.create_buffer(&BufferDescriptor {
+                    label: Some("Iron page frames"),
+                    size: FRAME_BYTES * (GROUPS as u64 + self.groups.len() as u64),
                     usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
             });
+            self.write_frames(q);
         }
     }
     /// Show the kept display list at another view without visiting the page.
@@ -906,14 +1001,7 @@ impl Scene {
         let shift = shift(self.anchor?, view)?;
         if shift.as_coeffs()[..4] == [1., 0., 0., 1.] {
             self.shift = shift;
-            let v = shift.translation();
-            if let Some(pan) = &self.pan {
-                q.write_buffer(
-                    &pan.camera,
-                    8,
-                    bytemuck::cast_slice(&[v.x as f32, v.y as f32]),
-                );
-            }
+            self.write_frames(q);
             return Some(Placed::Exact);
         }
         // Point markers were uploaded at their screen scale.
@@ -921,15 +1009,17 @@ impl Scene {
         if !rough || !(0.5..=2.).contains(&stretch(shift)) || self.ops.iter().any(points) {
             return None;
         }
-        // The bundle's placements are about to be overwritten.
-        self.pan = None;
         self.shift = shift;
+        self.write_frames(q);
         Some(Placed::Rough)
     }
     pub fn reset(&mut self) {
         self.pan = None;
         self.anchor = None;
         self.shift = Affine::IDENTITY;
+        self.groups.clear();
+        self.details.clear();
+        self.frame = None;
         self.kept.clear();
         self.ops.clear();
         self.segments.clear();
@@ -960,6 +1050,7 @@ impl Scene {
             m,
             paint: Paint::Solid,
             mode: Mode::Enter,
+            frame: PAGE,
         };
         self.stack.push(Some(draw.clone()));
         self.ops.push(Op::Draw(draw));
@@ -997,6 +1088,7 @@ impl Scene {
                 Paint::Image(id, source * quad, nearest)
             },
             mode: if erase { Mode::Erase } else { Mode::Over },
+            frame: PAGE,
         }));
     }
 }
@@ -1064,7 +1156,7 @@ impl Geometry {
             if stream.publish(d, q, s, &mut self.point_stats, &mut self.point_scratch) {
                 stream.owner = Arc::downgrade(list);
                 let m = base * *transform;
-                let scale = stretch(m).max(1.).log2().ceil().exp2();
+                let scale = (stretch(m) * scene.detail()).max(1.).log2().ceil().exp2();
                 if stream
                     .marker
                     .as_ref()
@@ -1098,6 +1190,7 @@ impl Geometry {
                         ),
                         m,
                         mode: Mode::Over,
+                        frame: PAGE,
                     }));
                     self.point_stats.draws += 1;
                     self.point_stats.instances += count as u64;
@@ -1143,7 +1236,7 @@ impl Geometry {
             return start + 1;
         }
         let key = Arc::as_ptr(list) as usize;
-        let scale = stretch(base).max(1.).log2().ceil().exp2();
+        let scale = (stretch(base) * scene.detail()).max(1.).log2().ceil().exp2();
         let entry = self.lists.entry(key).or_insert_with(|| Entry {
             owner: Arc::downgrade(list),
             scale,
@@ -1250,6 +1343,7 @@ impl Geometry {
                 m: base,
                 paint: run.paint.clone(),
                 mode: Mode::Over,
+                frame: PAGE,
             }));
         }
         run.end
@@ -1525,7 +1619,7 @@ impl Renderer {
                     pan.then_some(VertexBufferLayout {
                         array_stride: 0,
                         step_mode: VertexStepMode::Instance,
-                        attributes: &vertex_attr_array![8=>Float32x2],
+                        attributes: &vertex_attr_array![8=>Float32x4,9=>Float32x2],
                     }),
                 ],
             },
@@ -1644,12 +1738,11 @@ impl Renderer {
         }
         let mut layers = vec![];
         let mut draws = vec![];
-        // A fresh bundle records its placements unmoved; its camera moves them.
-        let shift = if scene.pan.is_some() {
-            Affine::IDENTITY
-        } else {
-            scene.shift
-        };
+        // A fresh bundle records its placements unmoved; its frames move them.
+        let bundled = scene.pan.is_some();
+        let frames = scene.frames();
+        let mut frame = PAGE;
+        let mut inside = Vec::new();
         let mut pass_index = 0;
         let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw]| {
             if pass_index == scene.placements.len() {
@@ -1676,10 +1769,15 @@ impl Renderer {
         while let Some((at, op)) = ops.next() {
             match op {
                 Op::Local(..) => unreachable!("pack page before rendering"),
+                Op::Frame(f) => {
+                    frame = *f;
+                    inside.push(frame);
+                }
                 Op::Draw(draw) => {
                     let mut draw = draw.clone();
-                    if !std::mem::take(&mut background) {
-                        draw.m = shift * draw.m;
+                    draw.frame = if std::mem::take(&mut background) { FIXED } else { frame };
+                    if !bundled && draw.frame != FIXED {
+                        draw.m = frames[frame as usize] * draw.m;
                     }
                     live |= matches!(draw.paint, Paint::Image(..));
                     draws.push(draw);
@@ -1687,17 +1785,22 @@ impl Renderer {
                 Op::Begin(effect) => {
                     if layers.is_empty()
                         && let Some(kept) = scene.kept.get(&at)
-                        && let Some(placed) = kept.placed(shift)
+                        && let Some(placed) = kept.placed(&frames)
                     {
                         draws.extend(placed);
-                        while ops.next_if(|(i, _)| *i <= kept.end).is_some() {}
+                        while let Some((_, op)) = ops.next_if(|(i, _)| *i <= kept.end) {
+                            if let Op::Frame(f) = op {
+                                frame = *f;
+                            }
+                        }
                         continue;
                     }
                     if layers.is_empty() {
                         outermost = at;
                         live = false;
+                        inside = vec![frame];
                     }
-                    layers.push((effect.shifted(shift), draws.len()));
+                    layers.push((effect.shifted(frames[frame as usize]), draws.len()));
                 }
                 Op::End => {
                     let (effect, n) = layers.pop().unwrap();
@@ -1735,9 +1838,10 @@ impl Renderer {
                                 * Affine::scale_non_uniform(r.width(), r.height()),
                             paint: Paint::Composite(src, back, kind),
                             mode: Mode::Over,
+                            frame: FIXED,
                         });
                         if keep {
-                            keep_layer(&mut scene.kept, outermost, at + 1, shift, &draws[start..], extent);
+                            keep_layer(&mut scene.kept, outermost, at + 1, seen(&mut inside, &frames), &draws[start..], extent);
                         }
                         continue;
                     }
@@ -1769,6 +1873,7 @@ impl Renderer {
                         m,
                         paint: Paint::Layer(tex, a, b),
                         mode,
+                        frame: FIXED,
                     };
                     let mut mode = Mode::Over;
                     let mut alpha = 1.;
@@ -1799,7 +1904,7 @@ impl Renderer {
                             } else {
                                 draws.push(layer(placed, temp, mode, [7., s, 0., 0.], [0.; 4]));
                                 if keep {
-                                    keep_layer(&mut scene.kept, outermost, at, shift, &draws[n..], extent);
+                                    keep_layer(&mut scene.kept, outermost, at, seen(&mut inside, &frames), &draws[n..], extent);
                                 }
                                 continue;
                             }
@@ -1807,7 +1912,7 @@ impl Renderer {
                     }
                     draws.push(layer(placed, src, mode, [5., alpha, 0., 0.], [0.; 4]));
                     if keep {
-                        keep_layer(&mut scene.kept, outermost, at, shift, &draws[n..], extent);
+                        keep_layer(&mut scene.kept, outermost, at, seen(&mut inside, &frames), &draws[n..], extent);
                     }
                 }
             }
@@ -2084,15 +2189,17 @@ impl Renderer {
                             sample_count: 4,
                             multiview: None,
                         });
-                    macro_rules! camera {
+                    let mut at = None;
+                    macro_rules! place {
                         ($i:ident,$draw:ident) => {
-                            if $i == first || $i == 1 {
-                                let offset = if $i == 0 { 0 } else { 8 };
-                                bundle.set_vertex_buffer(3, pan.camera.slice(offset..));
+                            if at != Some($draw.frame) {
+                                at = Some($draw.frame);
+                                let offset = $draw.frame as u64 * FRAME_BYTES;
+                                bundle.set_vertex_buffer(3, pan.frames.slice(offset..));
                             }
                         };
                     }
-                    encode!(bundle, camera, first..=i);
+                    encode!(bundle, place, first..=i);
                     groups_by_depth.push((depth, bundle.finish(&Default::default())));
                     depth = next;
                     first = i + 1;
@@ -2262,6 +2369,7 @@ mod tests {
             m: Affine::translate((x, 5.25)) * Affine::scale_non_uniform(8.5, 10.),
             paint: Paint::Solid,
             mode: Mode::Over,
+            frame: PAGE,
         };
         let size = Extent3d {
             width: 32,

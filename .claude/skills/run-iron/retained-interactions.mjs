@@ -1,4 +1,5 @@
 // Exercise real pointer routing through the normal iron_engine worker.
+import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({
@@ -70,7 +71,7 @@ try {
   const wavelength=async()=> (await xml()).match(/<slider[^>]*name="wavelength slider"[^>]*>/)[0];
   const before=await wavelength();
   assert.match(before,/value="633"/);
-  const crop=()=>page.screenshot({clip:{x:r.x+30,y:r.y+60,width:700,height:475}});
+  const crop=()=>settled(page).then(()=>page.screenshot({clip:{x:r.x+30,y:r.y+60,width:700,height:475}}));
   const image=await crop();
   await drag(r,195,596,110);
   assert.match(await wavelength(),/x="40" y="584".*value="505"/);
@@ -80,6 +81,7 @@ try {
   assert.equal(await wavelength(),before);
   await drag(r,195,596,85,true);
   assert.equal(await wavelength(),before);
+  await settled(page);
   const idle=await stats();
   await page.waitForTimeout(350);
   assert.equal((await stats()).work.presents,idle.work.presents);

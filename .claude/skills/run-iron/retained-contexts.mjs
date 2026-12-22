@@ -1,4 +1,5 @@
 // Real keyboard and pointer input against the retained editor in a disposable document.
+import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
 const browser=await chromium.launch({executablePath:process.env.CHROME||"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",args:["--use-angle=metal","--enable-gpu"]});
@@ -19,7 +20,7 @@ try {
   const drag=async(x,y,u,v,preview)=>{await move(x,y);await page.mouse.down();await move(u,v);await wait();if(preview)await preview();await page.mouse.up();await wait()};
   const xml=()=>page.evaluate(()=>window.__iron.view({fidelity:"full"}));
   const selected=()=>page.evaluate(()=>window.__iron.rawDocumentCall("selection",[]));
-  const shot=()=>page.screenshot({clip:{x:r.x+600,y:r.y+150,width:320,height:320}});
+  const shot=()=>settled(page).then(()=>page.screenshot({clip:{x:r.x+600,y:r.y+150,width:320,height:320}}));
   const cursor=async(x,y)=>{await move(x,y);await wait();return page.evaluate(()=>document.querySelector("canvas").dataset.cursor)};
   const pixels=async color=>page.evaluate(async({src,color})=>{
     const img=new Image();img.src=src;await img.decode();

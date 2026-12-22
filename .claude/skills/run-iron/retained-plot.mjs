@@ -1,3 +1,4 @@
+import { settled } from "./settled.mjs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({executablePath:process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", args:["--use-angle=metal","--enable-gpu"]});
@@ -11,7 +12,7 @@ try {
   await p.waitForTimeout(1500);
   const r=await p.locator('[data-panel-id="oscillator"]').boundingBox();
   // Compare document pixels with identical hover feedback.
-  const shot = async () => {await p.mouse.move(r.x+10,r.y+10);await p.waitForTimeout(100);return p.screenshot({clip:{x:r.x+540,y:r.y+340,width:460,height:320}});};
+  const shot = async () => {await p.mouse.move(r.x+10,r.y+10);await p.waitForTimeout(100);await settled(p);return p.screenshot({clip:{x:r.x+540,y:r.y+340,width:460,height:320}});};
   const trace = a => p.evaluate(a=>window.__iron.rawDocumentCall("frame_trace",[a,"drag"]),a);
   async function drag(x,y,action) {
     await trace("start");

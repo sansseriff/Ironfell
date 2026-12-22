@@ -14,6 +14,10 @@ use std::{
 };
 use wgpu::{util::DeviceExt, *};
 
+#[path = "gather.rs"]
+mod gather;
+use gather::Gather;
+
 #[derive(Copy, Clone, Eq, PartialEq, Hash)]
 pub(super) struct TextureId(pub u64);
 pub(super) type TextureBindings = HashMap<TextureId, TextureView>;
@@ -59,7 +63,7 @@ fn fill(
         out.indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
         return;
     }
-    let tol = (0.12 / (scale * stretch(m)).max(0.0001)).clamp(1e-6, 1.);
+    let tol = (0.06 / (scale * stretch(m)).max(0.0001)).clamp(1e-6, 1.);
     if style.is_none()
         && let Shape::Path(p) = shape
     {
@@ -479,6 +483,8 @@ pub(super) struct Scene {
     frame: Option<u32>,
     // Finished outermost layers, by the op that begins them.
     kept: std::collections::BTreeMap<usize, Kept>,
+    // Every outermost layer, while the page is drawn finely a tile at a time.
+    held: std::collections::BTreeMap<usize, Kept>,
     batches: Vec<Batch>,
     segments: Vec<Segment>,
     stack: Vec<Option<Draw>>,
@@ -520,6 +526,7 @@ struct Kept {
     frames: Vec<(u32, Affine)>,
     end: usize,
     texels: u64,
+    fine: u32,
 }
 /// Texels one scene keeps in finished layers, 64 MB.
 const KEPT_TEXELS: u64 = 16 << 20;
@@ -559,6 +566,10 @@ impl Kept {
         }))
     }
 }
+/// How many tiles a target of this size takes.
+pub(super) fn tiles(d: &Device, size: [u32; 2], fine: u32) -> u32 {
+    Gather::most(d, size, fine).pow(2)
+}
 fn keep_layer(
     kept: &mut std::collections::BTreeMap<usize, Kept>,
     begin: usize,
@@ -566,6 +577,8 @@ fn keep_layer(
     frames: Vec<(u32, Affine)>,
     draws: &[Draw],
     size: Extent3d,
+    fine: u32,
+    most: u64,
 ) {
     kept.remove(&begin);
     let textures: u64 = draws
@@ -573,7 +586,7 @@ fn keep_layer(
         .map(|d| if matches!(d.paint, Paint::Composite(..)) { 2 } else { 1 })
         .sum();
     let texels = size.width as u64 * size.height as u64 * textures;
-    if kept.values().map(|k| k.texels).sum::<u64>() + texels <= KEPT_TEXELS {
+    if kept.values().map(|k| k.texels).sum::<u64>() + texels <= most {
         let draws = draws.to_vec();
         kept.insert(
             begin,
@@ -582,6 +595,7 @@ fn keep_layer(
                 frames,
                 end,
                 texels,
+                fine,
             },
         );
     }
@@ -1541,6 +1555,12 @@ fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32)
     .create_view(&Default::default())
 }
 pub(super) struct Renderer {
+    /// Times larger each way to draw, then average (`gather.rs`).
+    pub fine: u32,
+    /// Draw this tile of the target alone, so a large page takes several frames.
+    /// Layers are drawn with the first and held for the others.
+    pub only: Option<u32>,
+    gather: HashMap<u32, RenderPipeline>,
     point_pipelines: [Option<(RenderPipeline, BindGroup)>; 4],
     pan_pipeline: [Option<(RenderPipeline, BindGroup)>; PIPELINES],
     pipelines: [RenderPipeline; PIPELINES],
@@ -1583,12 +1603,11 @@ fn bind(
 // Atlas tiles, isolated effects and series coverage already carry edge coverage.
 // Integer-aligned textured quads need neither a multisample resolve nor stencil.
 fn resolved(draw: &Draw) -> bool {
+    draw.mode == Mode::Over && upright(draw)
+}
+fn upright(draw: &Draw) -> bool {
     let [a, b, c, d, x, y] = draw.m.as_coeffs();
-    draw.mode == Mode::Over
-        && draw.mesh.is_none()
-        && b == 0.
-        && c == 0.
-        && [a, d, x, y].iter().all(|v| v.fract() == 0.)
+    draw.mesh.is_none() && b == 0. && c == 0. && [a, d, x, y].iter().all(|v| v.fract() == 0.)
 }
 // Plain source-over draws need no stencil. Other passes use the full
 // pipeline set so clips and destination operations keep painter order.
@@ -1739,6 +1758,9 @@ impl Renderer {
         )
         .unwrap();
         Self {
+            fine: 1,
+            only: None,
+            gather: HashMap::new(),
             point_pipelines: [None, None, None, None],
             pan_pipeline: std::array::from_fn(|_| None),
             pipelines,
@@ -1785,6 +1807,10 @@ impl Renderer {
                 scene.pan.as_mut(),
             );
             return;
+        }
+        let only = self.only.take();
+        if only.is_none_or(|i| i == 0) {
+            scene.held.clear();
         }
         let mut layers = vec![];
         let mut draws = vec![];
@@ -1834,7 +1860,8 @@ impl Renderer {
                 }
                 Op::Begin(effect) => {
                     if layers.is_empty()
-                        && let Some(kept) = scene.kept.get(&at)
+                        && let Some(kept) =
+                            scene.held.get(&at).or_else(|| scene.kept.get(&at)).filter(|k| k.fine >= self.fine)
                         && let Some(placed) = kept.placed(&frames)
                     {
                         draws.extend(placed);
@@ -1863,7 +1890,8 @@ impl Renderer {
                         // A flag occupies only its local bounds, even on a 5K
                         // target. Integer offsets preserve the sample grid.
                         let r = composite_rect(&draws[start..], size);
-                        let keep = layers.is_empty() && !live && whole(r, size);
+                        let outer = layers.is_empty();
+                    let keep = outer && !live && whole(r, size);
                         if r.is_zero_area() {
                             draws.truncate(start);
                             continue;
@@ -1890,15 +1918,20 @@ impl Renderer {
                             mode: Mode::Over,
                             frame: FIXED,
                         });
+                        let inside = seen(&mut inside, &frames);
                         if keep {
-                            keep_layer(&mut scene.kept, outermost, at + 1, seen(&mut inside, &frames), &draws[start..], extent);
+                            keep_layer(&mut scene.kept, outermost, at + 1, inside.clone(), &draws[start..], extent, self.fine, KEPT_TEXELS);
+                        }
+                        if only.is_some() && outer {
+                            keep_layer(&mut scene.held, outermost, at + 1, inside, &draws[start..], extent, self.fine, u64::MAX);
                         }
                         continue;
                     }
                     // Keep all overlapping children in one group. The integer
                     // offset preserves the sample grid. Filters require outsets.
                     let r = effect_rect(effect, &draws[n..], size);
-                    let keep = layers.is_empty() && !live && whole(r, size);
+                    let outer = layers.is_empty();
+                    let keep = outer && !live && whole(r, size);
                     if r.is_zero_area() {
                         draws.truncate(n);
                         continue;
@@ -1953,22 +1986,34 @@ impl Renderer {
                                 ));
                             } else {
                                 draws.push(layer(placed, temp, mode, [7., s, 0., 0.], [0.; 4]));
+                                let inside = seen(&mut inside, &frames);
                                 if keep {
-                                    keep_layer(&mut scene.kept, outermost, at, seen(&mut inside, &frames), &draws[n..], extent);
+                                    keep_layer(&mut scene.kept, outermost, at, inside.clone(), &draws[n..], extent, self.fine, KEPT_TEXELS);
+                                }
+                                if only.is_some() && outer {
+                                    keep_layer(&mut scene.held, outermost, at, inside, &draws[n..], extent, self.fine, u64::MAX);
                                 }
                                 continue;
                             }
                         }
                     }
                     draws.push(layer(placed, src, mode, [5., alpha, 0., 0.], [0.; 4]));
+                    let inside = seen(&mut inside, &frames);
                     if keep {
-                        keep_layer(&mut scene.kept, outermost, at, seen(&mut inside, &frames), &draws[n..], extent);
+                        keep_layer(&mut scene.kept, outermost, at, inside.clone(), &draws[n..], extent, self.fine, KEPT_TEXELS);
+                    }
+                    if only.is_some() && outer {
+                        keep_layer(&mut scene.held, outermost, at, inside, &draws[n..], extent, self.fine, u64::MAX);
                     }
                 }
             }
         }
+        self.only = only;
         record(self, dst, &draws);
         scene.placements.truncate(pass_index);
+        if only.is_none_or(|i| i + 1 == tiles(d, [size.width, size.height], self.fine)) {
+            scene.held.clear();
+        }
     }
     fn pass(
         &mut self,
@@ -1990,18 +2035,21 @@ impl Renderer {
         };
         let direct = common == Some(DIRECT);
         let index = |draw: &Draw| common.unwrap_or(draw.mode as usize);
+        let fine = if direct { 1 } else { Gather::most(d, [size.width, size.height], self.fine) };
+        let [width, height] = Gather::area([size.width, size.height], fine);
+        let area = Extent3d { width, height, depth_or_array_layers: 1 };
         let attachments = if direct {
             None
         } else {
             let slot = self
                 .scratch
                 .iter()
-                .position(|(v, _)| v.texture().size() == size);
+                .position(|(v, _)| v.texture().size() == area);
             let mut pair = slot
                 .map(|i| self.scratch.swap_remove(i))
-                .unwrap_or_else(|| (surface(d, size, COLOR, 4), None));
+                .unwrap_or_else(|| (surface(d, area, COLOR, 4), None));
             if common.is_none() {
-                pair.1.get_or_insert_with(|| surface(d, size, STENCIL, 4));
+                pair.1.get_or_insert_with(|| surface(d, area, STENCIL, 4));
             }
             self.scratch.push(pair);
             let texels = self.scratch.iter().map(|(v, _)| {
@@ -2013,6 +2061,7 @@ impl Renderer {
             }
             self.scratch.last()
         };
+        let tiles = (fine > 1).then(|| Gather::new(d, [size.width, size.height], fine, COLOR));
         let stencil = attachments
             .and_then(|(_, v)| v.as_ref())
             .filter(|_| common.is_none());
@@ -2049,6 +2098,9 @@ impl Renderer {
             let view = match &draw.paint {
                 Paint::Composite(src, back, kind) => {
                     backdrop = Some(back);
+                    if upright(draw) {
+                        sampler = &self.nearest;
+                    }
                     attrs[6] = match kind {
                         Composite::SourceIn => 9.,
                         Composite::SoftLight => 10.,
@@ -2089,6 +2141,11 @@ impl Renderer {
                     Some(v.as_ref())
                 }
                 Paint::Layer(v, p, r) => {
+                    // Pixels that already are this target's, read as they are
+                    // from anywhere in one.
+                    if p[0] == 5. && upright(draw) {
+                        sampler = &self.nearest;
+                    }
                     attrs[6..10].copy_from_slice(p);
                     attrs[10..14].copy_from_slice(r);
                     Some(v)
@@ -2145,11 +2202,16 @@ impl Renderer {
             placements.write(q, &mut self.words);
             placements.buffer()
         });
+        if fine > 1 {
+            self.gather.entry(fine).or_insert_with(|| gather::pipeline(d, COLOR, fine));
+        }
+        let mut pan = pan;
+        for at in self.only.map_or(0..fine * fine, |i| i..i + 1) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Iron retained 2D"),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: attachments.map_or(dst, |(v, _)| v),
-                resolve_target: attachments.map(|_| dst),
+                resolve_target: attachments.map(|_| tiles.as_ref().map_or(dst, |t| &t.tile)),
                 depth_slice: None,
                 ops: Operations {
                     load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
@@ -2170,6 +2232,9 @@ impl Renderer {
             }),
             ..Default::default()
         });
+        if let Some(tiles) = &tiles {
+            tiles.look(&mut pass, at);
+        }
         // Both encoders use the same paint order, offsets and point instances.
         macro_rules! encode {
             ($out:ident, $before:ident,$range:expr) => {{
@@ -2215,7 +2280,7 @@ impl Renderer {
                 }
             }};
         }
-        if let Some(pan) = pan {
+        if let Some(pan) = &mut pan {
             let bundles = pan.bundle.get_or_insert_with(|| {
                 let mut groups_by_depth = Vec::new();
                 let mut depth = 0u32;
@@ -2277,6 +2342,11 @@ impl Renderer {
                 }};
             }
             encode!(pass, clip, 0..draws.len());
+        }
+        drop(pass);
+        if let Some(tiles) = &tiles {
+            tiles.put(d, encoder, &self.gather[&fine], dst, at);
+        }
         }
     }
 }

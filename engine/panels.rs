@@ -120,6 +120,10 @@ struct Panel {
     scene: mesh::Scene,
     // When a zoom last reused `scene` at a scale it was not flattened for.
     rough: Option<f64>,
+    /// When it was last drawn with the few samples that keep up with motion.
+    coarse: Option<f64>,
+    /// The finer picture on its way, and how many of its tiles are drawn.
+    finer: Option<(TextureView, u32)>,
     // Page items drawn so far. A large new page fills in over several frames.
     drawn: usize,
     loading: bool,
@@ -131,6 +135,8 @@ struct Panel {
 /// redraw exactly on every zoom frame.
 const ROUGH_ITEMS: usize = 2_000;
 const SHARPEN_MS: f64 = 120.;
+/// How finely what has stopped moving is drawn once more: 36 samples a pixel.
+const FINE: u32 = 3;
 /// A page that gained this many items draws them as their geometry is built,
 /// `SLICE_MS` at a time, so input and other panels keep running.
 const LOADING_ITEMS: usize = 1_000;
@@ -138,6 +144,9 @@ const SLICE_MS: f64 = 40.;
 impl Panel {
     fn sharpen_due(&self) -> bool {
         self.rough.is_some_and(|t| now_ms() - t >= SHARPEN_MS)
+    }
+    fn refine_due(&self) -> bool {
+        self.coarse.is_some_and(|t| now_ms() - t >= SHARPEN_MS)
     }
 }
 
@@ -953,7 +962,7 @@ impl Page {
 }
 
 struct Camera {
-    stamp: (NodeId, [f32; 28]),
+    stamp: (NodeId, [f32; 28], u32),
     renderer: Forward,
     target: TextureView,
     image: TextureView,
@@ -1036,10 +1045,10 @@ pub struct Hit {
 impl Panels {
     /// A panel needs a later frame: it shows scaled geometry, or part of a page.
     pub fn unfinished(&self) -> bool {
-        self.panels.values().any(|p| p.rough.is_some() || p.loading) || self.worlds.values().any(|w| w.arrived)
+        self.panels.values().any(|p| p.rough.is_some() || p.coarse.is_some() || p.loading) || self.worlds.values().any(|w| w.arrived)
     }
     pub fn finish_due(&self) -> bool {
-        self.panels.values().any(|p| p.sharpen_due() || p.loading) || self.worlds.values().any(|w| w.arrived)
+        self.panels.values().any(|p| p.sharpen_due() || p.refine_due() || p.loading) || self.worlds.values().any(|w| w.arrived)
     }
     pub fn hit_changed(&self, view: &View, point: kurbo::Point) -> bool {
         let page = view.page;
@@ -1305,6 +1314,7 @@ impl Panels {
             worlds: &mut self.worlds,
             planes: &mut planes,
             clock: self.clock,
+            fine: FINE,
             work: &mut work,
         };
         for (embed, source) in standing {
@@ -1417,10 +1427,12 @@ impl Panels {
             worlds: &mut self.worlds,
             planes: &mut self.planes,
             clock: self.clock,
+            fine: 1,
             work,
         };
         let mut collect = false;
         let mut trim = false;
+        let mut refining = false;
         // What stands in a 3D page is drawn before the page, the innermost first.
         let (standing, flat): (Vec<_>, Vec<_>) = views.iter().partition(|v| v.plane.is_some());
         for view in standing.into_iter().chain(flat) {
@@ -1594,10 +1606,18 @@ impl Panels {
                     }
                 }
             }
+            let refine = !redraw && panel.refine_due();
             let rect = [x, y, size[0], size[1]];
             changed |= panel.rect != rect;
             panel.rect = rect;
+            refining |= refine;
+            if refine {
+                gpu.work.note(|| format!("Refine {}", view.id));
+                gpu.fine = FINE;
+            }
             if redraw {
+                panel.finer = None;
+                panel.coarse = Some(now_ms());
                 changed = true;
                 *counts.entry(view.id.clone()).or_default() += 1;
                 collect |= rebuild || more || patched.is_some_and(|n| n > 0);
@@ -1625,7 +1645,14 @@ impl Panels {
                         }
                     )
                 });
+            }
+            if redraw || refine {
                 let image = gpu.paint(&mut panel, view, size, rebuild, patch, page, true);
+                gpu.fine = 1;
+                if refine && panel.finer.is_none() {
+                    panel.coarse = None;
+                    changed = true;
+                }
                 if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
                     let group = self.d.create_bind_group(&BindGroupDescriptor {
                         label: None,
@@ -1646,7 +1673,7 @@ impl Panels {
                     &self.present,
                 ));
             }
-            let mut stacked = redraw;
+            let mut stacked = redraw || refine && panel.coarse.is_none();
             if chrome_dirty {
                 let old = panel.chrome.take();
                 let had = old.is_some();
@@ -1731,6 +1758,10 @@ impl Panels {
         work.point_instances = stats.instances;
         let started = now_ms();
         if !changed {
+            // Part of a finer picture has nothing to show yet.
+            if refining {
+                self.q.submit([enc.finish()]);
+            }
             return true;
         }
         let frame = match self.surface.get_current_texture() {
@@ -1889,6 +1920,8 @@ struct Painter<'a> {
     worlds: &'a mut HashMap<NodeId, World>,
     planes: &'a mut Planes,
     clock: f64,
+    /// Times larger each way to draw, then average.
+    fine: u32,
     work: &'a mut Work,
 }
 
@@ -2288,6 +2321,7 @@ impl Painter<'_> {
         replay((self.d, self.q), &mut geometry, &mut scene, &list, None, m, None);
         scene.pack(self.d, kurbo::Vec2::ZERO);
         self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
+        self.renderer.fine = 1;
         self.renderer.render(
             &mut scene,
             self.d,
@@ -2317,6 +2351,7 @@ impl Painter<'_> {
             output,
             drawn,
             loading,
+            finer,
             ..
         } = panel;
         if page.is_none() {
@@ -2400,7 +2435,7 @@ impl Painter<'_> {
             }
         }
         for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
-            let tex = if rebuild || self.worlds.get(&page).is_none_or(|w| w.dirty) {
+            let tex = if rebuild || self.fine > 1 || self.worlds.get(&page).is_none_or(|w| w.dirty) {
                 self.spatial(cameras, i, pixels, page, cam, Some(id), view)
             } else {
                 cameras[i].image.clone()
@@ -2411,6 +2446,22 @@ impl Painter<'_> {
             *output = Some(
                 texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
             );
+        }
+        self.renderer.fine = self.fine;
+        let count = mesh::tiles(self.d, size, self.fine);
+        // An agent's picture is wanted at once.
+        if count > 1 && backdrop {
+            let (next, at) = finer.get_or_insert_with(|| {
+                (texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()), 0)
+            });
+            self.renderer.only = Some(*at);
+            self.renderer.render(scene, self.d, self.q, self.enc, next, &textures);
+            self.renderer.only = None;
+            *at += 1;
+            if *at == count {
+                *output = finer.take().map(|f| f.0);
+            }
+            return output.clone().unwrap();
         }
         let dst = output.as_ref().unwrap();
         self.renderer
@@ -2615,10 +2666,12 @@ impl Painter<'_> {
         frame.camera[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
         frame.camera[20..].copy_from_slice(&[8., 9., 16., 7_000_000., -8., 9., -10., 2_000_000.]);
         self.work.camera_ms += now_ms() - camera_start;
-        let stamp = (page, frame.camera);
+        let stamp = (page, frame.camera, self.fine);
         if let Some(c) = cameras.get(i)
             && c.renderer.has_revision(revision)
-            && c.stamp == stamp
+            && (c.stamp.0, c.stamp.1) == (stamp.0, stamp.1)
+            // One drawn finely serves either way.
+            && c.stamp.2 >= stamp.2
             && extent(&c.target) == size
         {
             self.work.spatial_ms += now_ms() - started;
@@ -2655,7 +2708,7 @@ impl Painter<'_> {
             } else {
                 cameras.push(Camera {
                     stamp,
-                    renderer: Forward::new(self.d, &tex, 1),
+                    renderer: Forward::new(self.d, &tex, 4),
                     target,
                     image,
                 });
@@ -2663,6 +2716,7 @@ impl Painter<'_> {
         }
         let camera = &mut cameras[i];
         camera.stamp = stamp;
+        camera.renderer.fine = self.fine;
         self.work.bytes += camera.renderer.record_shared(
             self.d,
             self.q,

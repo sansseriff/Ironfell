@@ -1,6 +1,7 @@
 // Editing one part of a large page projects that part alone, and leaves the
 // pixels a full projection would.
 // BASE=http://localhost:5379/Ironfell/ DPR=1 bun .claude/skills/run-iron/retained-parts.mjs
+import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({
@@ -58,6 +59,7 @@ try {
   });
   const picture = async () => {
     await page.waitForTimeout(300);
+    await settled(page);
     return page.screenshot({ clip: { x: box.x + 5, y: box.y + 60, width: 900, height: 560 } });
   };
   // A theme change projects and draws everything again, then back.

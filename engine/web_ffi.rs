@@ -1206,7 +1206,9 @@ impl Editor {
                 if name == "build_info" {
                     build
                 } else {
-                    json!({"t":t,"work":self.work,"ticks":self.ticks,"views":self.counts,"canvas":self.size,"build":build,"tick_fps":self.ticks as f64/t.max(0.001)})
+                    // Nothing more will be drawn unless something changes.
+                    let settled = !self.restless();
+                    json!({"t":t,"settled":settled,"work":self.work,"ticks":self.ticks,"views":self.counts,"canvas":self.size,"build":build,"tick_fps":self.ticks as f64/t.max(0.001)})
                 }
             }
             "snapping" => {
@@ -1263,6 +1265,20 @@ impl Editor {
         let styled = edit.is_some_and(|e| e.style(&mut self.doc, &patch));
         self.changed |= styled;
         styled
+    }
+    /// Whether the next frame may differ from this one.
+    fn restless(&self) -> bool {
+        self.reset
+            || self.changed
+            || self.hover_dirty && self.gesture.is_none()
+            || self.continuous
+            || matches!(self.gesture, Some((_, Gesture::Wheel(..))))
+            || self.captures.waiting()
+            || self.gpu.as_ref().is_some_and(panels::Panels::unfinished)
+            || self.doc.changes_pending()
+            || self.doc.query_tick_due()
+            || self.doc.authored().version().0 != self.version
+            || self.doc.session_version() != self.session
     }
     fn select_one(&mut self, id: Option<NodeId>) {
         self.select(id.into_iter().collect());
@@ -2791,17 +2807,5 @@ pub fn document_call(id: u64, name: &str, args_json: &str) -> Result<String, JsV
 
 #[wasm_bindgen]
 pub fn needs_frame(id: u64) -> bool {
-    with(id, |e| {
-        e.reset
-            || e.changed
-            || e.hover_dirty && e.gesture.is_none()
-            || e.continuous
-            || matches!(e.gesture, Some((_, Gesture::Wheel(..))))
-            || e.captures.waiting()
-            || e.gpu.as_ref().is_some_and(panels::Panels::unfinished)
-            || e.doc.changes_pending()
-            || e.doc.query_tick_due()
-            || e.doc.authored().version().0 != e.version
-            || e.doc.session_version() != e.session
-    })
+    with(id, |e| e.restless())
 }

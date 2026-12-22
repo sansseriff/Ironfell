@@ -1,4 +1,7 @@
 //! Retained indexed forward pass shared by editor cameras and renderer probes.
+#[path = "../../core/render/gather.rs"]
+mod gather;
+use gather::Gather;
 use std::rc::Rc;
 use wgpu::*;
 pub struct Geometry {
@@ -113,6 +116,9 @@ pub struct Forward {
     packed: bool,
     pub coalesce: bool,
     pub writes: usize,
+    /// Times larger each way to draw, then average (`gather.rs`).
+    pub fine: u32,
+    gather: Option<(u32, RenderPipeline)>,
 }
 fn buffer(d: &Device, size: u64, usage: BufferUsages) -> Buffer {
     d.create_buffer(&BufferDescriptor {
@@ -333,6 +339,8 @@ impl Forward {
             packed: entry == "vs_tiles",
             coalesce: true,
             writes: 0,
+            fine: 1,
+            gather: None,
             seen: None,
             object_rows: 0,
             camera_data: Vec::new(),
@@ -580,6 +588,7 @@ impl Forward {
                     0..opaque,
                     false,
                     true,
+                    None,
                 );
                 self.opaque_key = Some((
                     size,
@@ -608,12 +617,40 @@ impl Forward {
                     opaque..frame.draws.len(),
                     true,
                     true,
+                    None,
                 );
             }
         } else {
             self.background = None;
             self.opaque_key = None;
-            self.pass(enc, target, size, frame, 0..frame.draws.len(), false, false);
+            let whole = target.texture().size();
+            let whole = [whole.width, whole.height];
+            let n = Gather::most(d, whole, self.fine);
+            if n == 1 {
+                self.pass(enc, target, size, frame, 0..frame.draws.len(), false, false, None);
+                return bytes;
+            }
+            let format = target.texture().format();
+            if self.gather.as_ref().is_none_or(|g| g.0 != n) {
+                self.gather = Some((n, gather::pipeline(d, format, n)));
+            }
+            // The tiles are a little larger where the target is not whole blocks.
+            let tiles = Gather::new(d, whole, n, format);
+            let own = tiles.tile.texture().size() != self.depth.texture().size();
+            let kept = own.then(|| {
+                let samples = self.depth.texture().sample_count();
+                let (tile, depth) = (tiles.tile.texture(), TextureFormat::Depth32Float);
+                let msaa = self.msaa.as_ref().map(|_| attachment(d, tile, samples, format));
+                let depth = attachment(d, tile, samples, depth);
+                (std::mem::replace(&mut self.depth, depth), std::mem::replace(&mut self.msaa, msaa))
+            });
+            for i in 0..tiles.count() {
+                self.pass(enc, &tiles.tile, size, frame, 0..frame.draws.len(), false, false, Some((&tiles, i)));
+                tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, i);
+            }
+            if let Some(kept) = kept {
+                (self.depth, self.msaa) = kept;
+            }
         }
         bytes
     }
@@ -627,6 +664,7 @@ impl Forward {
         range: std::ops::Range<usize>,
         restore: bool,
         preserve: bool,
+        tile: Option<(&Gather, u32)>,
     ) {
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -660,7 +698,10 @@ impl Forward {
             }),
             ..Default::default()
         });
-        pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.);
+        match tile {
+            Some((tiles, i)) => tiles.look(&mut pass, i),
+            None => pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.),
+        }
         let mut bound = None;
         let mut shown = None;
         let mut run = |start: usize, end: usize, blend: bool| {

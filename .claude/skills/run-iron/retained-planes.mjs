@@ -1,5 +1,6 @@
 // Images standing in a 3D page: imported from the toolbar, cropped, shared,
 // blended in depth order whatever their order in the document, and reloaded.
+import { settled } from "./settled.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({
@@ -34,6 +35,7 @@ try {
   });
   // How many CSS pixels are of each color, and their mean x.
   const colors = async (png) => {
+    await settled(page);
     const shot = png ?? (await page.screenshot({ clip: box }));
     return page.evaluate(async ([src, dpr]) => {
       const img = await createImageBitmap(await (await fetch("data:image/png;base64," + src)).blob());
@@ -111,7 +113,7 @@ try {
   const far = await load("far", await png(`g.fillStyle="rgba(255,255,0,.9)";g.fillRect(50,0,100,100)`));
   await page.keyboard.press("Escape");
   await edit(`<set id="${near}" transform3d.pos="0,0,0.6"/><set id="${far}" transform3d.pos="0,0,0.3"/>`);
-  const shot = () => page.screenshot({ clip: box });
+  const shot = () => settled(page).then(() => page.screenshot({ clip: box }));
   const first = await shot();
   await edit(`<reparent id="${near}" in="${room}" first="true"/>`);
   const second = await shot();

@@ -77,6 +77,13 @@ pub(crate) fn dashes(text: &str) -> Vec<f64> {
 
 /// `v` rounded as [`num`] writes it.
 pub(crate) fn round4(v: f64) -> f64 {
+    // Dividing two exact integers rounds once, as reading the decimal does.
+    // Close to a tie only the exact decimal knows which way `v` goes.
+    let scaled = v * 1e4;
+    let whole = scaled.round();
+    if scaled.abs() < 1e12 && ((scaled - whole).abs() - 0.5).abs() > 1e-3 {
+        return whole / 1e4 + 0.0;
+    }
     num(v).parse().unwrap_or(0.0)
 }
 
@@ -93,6 +100,26 @@ mod tests {
         assert_eq!(num(1.0 / 3.0), "0.3333");
         assert_eq!(num(-2.25), "-2.25");
         assert_eq!(num(round4(12.345678)), num(12.345678));
+    }
+
+    #[test]
+    fn rounding_matches_the_written_number() {
+        let text = |v: f64| num(v).parse::<f64>().unwrap();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for i in 0..200_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let unit = seed as f64 / u64::MAX as f64 - 0.5;
+            let v = unit * 10f64.powi(i % 14 - 5);
+            // And its neighbour at a tie.
+            for v in [v, ((v * 1e4).floor() + 0.5) / 1e4] {
+                assert_eq!(round4(v).to_bits(), text(v).to_bits(), "{v:e}");
+            }
+        }
+        for v in [0.0, -0.0, -0.00001, 1e20, -1e300, f64::NAN, f64::INFINITY] {
+            assert_eq!(round4(v).to_bits(), text(v).to_bits(), "{v:e}");
+        }
     }
 
     #[test]

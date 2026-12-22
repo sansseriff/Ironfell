@@ -400,38 +400,56 @@ The next section covers frame delivery and the raster tile decision.
 
 ### Frame delivery and implementation order
 
-21 December 2026. `requestAnimationFrame`-paced wheel input, 2.5 s per row, headless Chrome,
-single runs, private files. GPU is submit to `onSubmittedWorkDone`, p50, so it includes queueing.
+21 December 2026. Before is headless with `requestAnimationFrame`-paced synthetic wheel events.
+After is a visible 2800×1450 window at 2× with real browser input, where a tiny document
+delivers 58–59 frames/s. Single runs, private files. GPU is submit to `onSubmittedWorkDone`,
+p50, so it includes queueing.
 
-| Fitted pan | Passes per frame | GPU | Presents/s |
-| --- | --- | --- | --- |
-| Paris, 1× | 1,921 | 376 ms | 11 |
-| Paris, 2× | 595 | 129 ms | 30 |
-| Paris with opacity folded into color, 1× | 2 | 8.6 ms | 44 |
-| Paris with opacity folded into color, 2× | 2 | 8.6 ms | 47 |
-| Prussia, 2× | 50 | 9.7 ms | 60 |
-| Tumskaya, 50,855 paths, 2× | 3 | 4.7 ms | 60 |
+| | Before | After |
+| --- | --- | --- |
+| Paris fitted pan | 11 frames/s, 376 ms GPU, 1,921 passes (1×) | 56, 8.8 ms, 2 passes |
+| Paris zoom at 100%, 2800×1450 | 52, 89 ms | 57, 13.9 ms |
+| Tumskaya fitted pan (before: 3000×1560) | 38, 100 ms, 87 Mpx of new textures a frame | 57, 8.7 ms |
+| Tumskaya zoom at 100% (before: 3000×1560) | 30, 208 ms | 60, 8.4 ms |
+| Prussia fitted pan | 60, 9.7 ms, 50 passes (1600×1000) | 56, 13.3 ms |
 
-The 1× and 2× fitted views show different areas, so compare rows at one density only.
-Paris has 2,437 single paths with `opacity`. Each becomes an isolated layer with a new
-texture and render pass every frame. Path count is not the limit. After folding, Paris still
-misses 60 with 0–0.3 ms of compose, cause unknown. Köppen-Geiger (117,315 clip
-references) exceeded the 15 s request limit during import.
+Path count was never the limit. Four causes, all of them render targets:
+
+1. **Lone opacity.** 2,437 Paris paths each had an isolated layer. `fold_opacity` moves an
+   opacity layer around one fill or stroke into its color. Paths over 1,000 elements and
+   point series keep the layer. Against the layered drawing, under 0.08% of channels
+   differ by more than 2/255.
+2. **Finished layers.** `Kept` holds the pixels of outermost layers clear of the panel's edges,
+   up to 64 MB. Whole-pixel pans reuse them exactly and rough zooms stretch them.
+   Layers crossing an edge, or sampling an embedded 3D view, redraw.
+3. **The selection outline** got a new image size every view frame. `steady` gives it a few
+   sizes, or the panel's own when it covers a quarter of it.
+4. **The page's multisampled target** alone passed the scratch limit on a large panel, so any
+   overlay evicted it. `surplus` never drops the largest target.
+
+An apparent Paris limit of 45–50 frames/s came from synthetic wheel events sent inside
+the page's frame callback, which the [frame hold](../worker-frame-hold.md) does not expect.
+Use browser input to measure delivery. Removing unused shader varyings changed nothing.
 
 Order:
 
-1. **Fold opacity** into the color of an item that paints one fill or one stroke. Keep the
-   layer when a fill and stroke overlap. Reuse layer textures between frames, and draw
-   small layers that do not overlap into one shared pass.
-2. **Trace the remaining Paris gap** to 60 with real wheel input in a visible window.
-3. **Keep finished layer pixels** across pans for blur, shadow and real opacity groups, and
-   split edits inside a layer that wraps the page.
-4. **Raster tile decision.** Build tiles only if a real file still misses 60 on GPU time.
-   Take exact scale at rest, stretch in motion, fallback squares and a byte budget from
-   [render cache](../../specs/render-cache.md), not its Vello encoding heuristics.
-5. **Import** off the first frame, drawing in as geometry is ready. Include Köppen's clips.
+1. ✅ Fold opacity and keep finished layers. A shared pass for small layers was not needed.
+2. ✅ Trace the remaining Paris gap.
+3. 🟡 Finished layers are kept. An edit inside a layer that wraps the page still revisits it all.
+4. ✅ **No raster tiles.** All three files deliver 56–60 frames/s at this size. Reopen if a real
+   file misses 60 on GPU time. Then take exact scale at rest, stretch in motion, fallback
+   squares and a byte budget from [render cache](../../specs/render-cache.md).
+5. ✅ **Import.** First picture: Paris ~7 s to 1.5 s, Prussia 1.3 s, Köppen-Geiger from past
+   the 15 s request limit to 4.1 s. 4.7 s of the Paris import was the allocator calling
+   `memory.grow` for 64 KB at a time, so `heap::reserve` makes room before a large import.
+   `round4` no longer formats text. A page that gains over 1,000 items draws them in 40 ms
+   slices (`Panel::loading`), so the app answers while Paris fills in by ~3 s, Prussia by
+   2.6 s and Köppen by 21 s. Köppen's longest stall is 1.3 s, most likely one path, which
+   cannot be split yet. Its 117,315 clip references are reported as not imported.
+   A global allocator that took spare room inside an allocation failed dlmalloc's size check
+   while seeding the demo, cause unknown. Reserve between operations, as now.
 6. **Text editing on the canvas**, then **3D spatial queries**, then image planes.
 7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
 
-Port each old script with the feature it covers. Give the four without a verdict one in step 2.
+Port each old script with the feature it covers. Four still have no verdict.

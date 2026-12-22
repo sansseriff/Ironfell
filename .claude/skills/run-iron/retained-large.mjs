@@ -171,6 +171,33 @@ const channel=new BroadcastChannel("gpu-count");channel.onmessage=()=>channel.po
   await page.keyboard.press("Meta+Shift+z");
   await wheel(null, [-7]);
   assert((await picture()).equals(moved), "redo did not restore the drawing");
+  // A flat page replays a bundle, which needs no textures. An edit does.
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty&showcase=0");
+  await page.waitForFunction(() => window.__documentOpened && window.__iron?.engine === "retained");
+  await page.evaluate((x) => window.__iron.importSvg(x), `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640">${cells(0, 3000)}</svg>`);
+  await page.waitForTimeout(400);
+  const script = async (body) => {
+    const r = await page.evaluate((s) => window.__iron.code.run(s), body);
+    assert(r.ok, JSON.stringify(r));
+    await page.waitForTimeout(400);
+  };
+  await script(`
+    const page=(await iron.index()).compositions.find(c=>c.dims==="2d").id;
+    const tx=await iron.tx();
+    tx.createCodeModel(page,{name:"Cells",inputs:{},source:"function run(_,ui){return {scene:[ui.raster({key:'cells',x:640,y:480,width:100,height:60,cols:2,rows:1,values:[0,1],palette:['#00ff00','#ff00ff']})]}}"});
+    const r=await tx.commit("Cells"); if(!r.ok)throw Error(JSON.stringify(r.errors));
+  `);
+  assert((await work()).raster_bytes >= 8, "the image was not drawn");
+  await page.mouse.move(r.x + 100, r.y + 500);
+  await wheel(null, [4, -4]);
+  const path = (await page.evaluate(() => window.__iron.view({ fidelity: "full" }))).match(/<path id="([^"]+)"/)[1];
+  const edit = await spent(async () => {
+    const r = await page.evaluate((x) => window.__iron.edit(x), `<edit><set id="${path}" x="6"/></edit>`);
+    assert(r.ok, JSON.stringify(r));
+    await page.waitForTimeout(300);
+  });
+  assert(edit.leaf_patches >= 1 && edit.placements < 600, JSON.stringify(edit));
+  await matches("edit beside an image");
   assert.deepEqual(errors, []);
   console.log("PASS retained-large", JSON.stringify({ pan: pan.compose_ms / pan.presents, zoom: zoom.compose_ms / zoom.presents, drag: drag.compose_ms / drag.presents }));
 } finally {

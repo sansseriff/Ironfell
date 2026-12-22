@@ -301,6 +301,8 @@ pub(super) struct Geometry {
     points: HashMap<NodeId, Vec<PointStream>>,
     point_scratch: Vec<[f32; 2]>,
     pub point_stats: PointStats,
+    /// Runs tessellated so far, to tell new geometry from kept.
+    pub tessellated: u64,
     lists: HashMap<usize, Entry>,
     tess: FillTessellator,
     ramps: Ramps,
@@ -555,7 +557,7 @@ struct Segment {
 }
 /// Enough items per segment that a page keeps few draws, few enough that an
 /// edit replays little.
-const SEGMENT_ITEMS: usize = 256;
+pub(super) const SEGMENT_ITEMS: usize = 256;
 // Each scene owns only its last visible sources. Slices share the original
 // buffers (at most BATCH_BYTES each), never a chain of earlier batches.
 type Source = (Arc<Triangles>, Affine);
@@ -824,6 +826,19 @@ impl Scene {
     /// The view this list was built for, which a patch must be built for too.
     pub fn anchor(&self) -> Option<Affine> {
         self.anchor
+    }
+    /// Whether every layer and clip begun so far has closed.
+    pub fn closed(&self) -> bool {
+        self.stack.is_empty()
+    }
+    /// Add the page's next `items` to a kept list. Call `retain` afterwards.
+    pub fn append(&mut self, d: &Device, items: std::ops::Range<usize>, fresh: Scene) -> usize {
+        self.segments.push(Segment {
+            items,
+            ops: 0,
+            batches: 0,
+        });
+        self.replace(d, self.segments.len() - 1, fresh)
     }
     /// Replace one segment with newly recorded ops. Call `retain` afterwards.
     pub fn replace(&mut self, d: &Device, index: usize, fresh: Scene) -> usize {
@@ -1140,6 +1155,7 @@ impl Geometry {
         }
         let is_clip = matches!(list.cmds()[start], DrawCmd::PushClip { .. });
         let run = entry.runs.entry(start).or_insert_with(|| {
+            self.tessellated += 1;
             let mut t = Triangles::new();
             let mut paint = Paint::Solid;
             let mut end = start;
@@ -1339,6 +1355,26 @@ const STENCIL: TextureFormat = TextureFormat::Stencil8;
 const DIRECT: usize = Mode::Mask as usize + 1;
 const COLOR_ONLY: usize = DIRECT + 1;
 const PIPELINES: usize = COLOR_ONLY + 1;
+/// Texels of multisampled targets kept besides the largest one.
+const SCRATCH_TEXELS: u64 = 8 << 20;
+/// Which targets to drop, oldest first in `texels`. The largest is the page,
+/// drawn on every view change, and on a 5K panel it alone passes the limit:
+/// evicting it for a small overlay would allocate both again every frame.
+fn surplus(texels: &[u64]) -> Vec<usize> {
+    let largest = (0..texels.len()).max_by_key(|&i| texels[i]);
+    let mut kept = 0;
+    let mut drop: Vec<_> = (0..texels.len())
+        .rev()
+        .filter(|&i| Some(i) != largest && i + 1 != texels.len())
+        .filter(|&i| {
+            kept += texels[i];
+            kept > SCRATCH_TEXELS
+        })
+        .collect();
+    drop.reverse();
+    drop
+}
+
 fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> TextureView {
     let mut usage = TextureUsages::RENDER_ATTACHMENT;
     if sample_count == 1 {
@@ -1813,15 +1849,12 @@ impl Renderer {
                 pair.1.get_or_insert_with(|| surface(d, size, STENCIL, 4));
             }
             self.scratch.push(pair);
-            while self.scratch.len() > 1
-                && self
-                    .scratch
-                    .iter()
-                    .map(|(v, _)| v.texture().width() as u64 * v.texture().height() as u64)
-                    .sum::<u64>()
-                    > 8_388_608
-            {
-                self.scratch.remove(0);
+            let texels = self.scratch.iter().map(|(v, _)| {
+                let t = v.texture();
+                t.width() as u64 * t.height() as u64
+            });
+            for i in surplus(&texels.collect::<Vec<_>>()).into_iter().rev() {
+                self.scratch.remove(i);
             }
             self.scratch.last()
         };
@@ -2280,6 +2313,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_page_target_survives_overlays_beside_it() {
+        const M: u64 = 1 << 20;
+        // A 5K page, then a small overlay in use now.
+        assert!(surplus(&[14 * M, M]).is_empty());
+        assert!(surplus(&[M, 14 * M]).is_empty());
+        // Older small targets go first. The page and the current one stay.
+        assert_eq!(surplus(&[4 * M, 14 * M, 6 * M, 3 * M, M]), [0, 2]);
+        assert!(surplus(&[9 * M]).is_empty());
+    }
     #[test]
     fn a_moved_view_shifts_geometry_and_scales_effects() {
         let anchor = Affine::new([1.5, 0., 0., 1.5, 40., -7.]);

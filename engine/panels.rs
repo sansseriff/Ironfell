@@ -75,6 +75,9 @@ struct Panel {
     scene: mesh::Scene,
     // When a zoom last reused `scene` at a scale it was not flattened for.
     rough: Option<f64>,
+    // Page items drawn so far. A large new page fills in over several frames.
+    drawn: usize,
+    loading: bool,
     cameras: Vec<Camera>,
 }
 
@@ -83,6 +86,10 @@ struct Panel {
 /// redraw exactly on every zoom frame.
 const ROUGH_ITEMS: usize = 2_000;
 const SHARPEN_MS: f64 = 120.;
+/// A page that gained this many items draws them as their geometry is built,
+/// `SLICE_MS` at a time, so input and other panels keep running.
+const LOADING_ITEMS: usize = 1_000;
+const SLICE_MS: f64 = 40.;
 impl Panel {
     fn sharpen_due(&self) -> bool {
         self.rough.is_some_and(|t| now_ms() - t >= SHARPEN_MS)
@@ -539,12 +546,12 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
 }
 
 impl Panels {
-    /// A panel shows scaled geometry that a later frame will redraw exactly.
-    pub fn sharpening(&self) -> bool {
-        self.panels.values().any(|p| p.rough.is_some())
+    /// A panel needs a later frame: it shows scaled geometry, or part of a page.
+    pub fn unfinished(&self) -> bool {
+        self.panels.values().any(|p| p.rough.is_some() || p.loading)
     }
-    pub fn sharpen_due(&self) -> bool {
-        self.panels.values().any(Panel::sharpen_due)
+    pub fn finish_due(&self) -> bool {
+        self.panels.values().any(|p| p.sharpen_due() || p.loading)
     }
     pub fn hit_changed(&self, view: &View, point: kurbo::Point) -> bool {
         let page = view.page;
@@ -833,6 +840,9 @@ impl Panels {
                 continue;
             }
             let mut panel = previous.remove(&view.id).unwrap_or_default();
+            if panel.stamp.is_some_and(|s| s.0 != view.page) {
+                panel.drawn = 0;
+            }
             let start = now_ms();
             let page = if composition::dims(doc.tree(), view.page) == Some(Dims::Three) {
                 None
@@ -962,10 +972,11 @@ impl Panels {
             let rebuild = (dirty && patch.is_none())
                 || (!dirty && !translated && (panel.stamp != Some(stamp) || panel.sharpen_due()));
             let patched = patch.is_some();
+            let more = panel.loading && !dirty && !rebuild;
             if rebuild {
                 panel.rough = None;
             }
-            let mut redraw = dirty || rebuild || translated;
+            let mut redraw = dirty || rebuild || translated || more;
             if page.is_none() {
                 redraw |= gpu.worlds.get(&view.page).is_none_or(|w| w.dirty);
                 if let Some(w) = gpu.worlds.get_mut(&view.page) {
@@ -987,7 +998,7 @@ impl Panels {
             if redraw {
                 changed = true;
                 *counts.entry(view.id.clone()).or_default() += 1;
-                collect |= dirty || rebuild;
+                collect |= dirty || rebuild || more;
                 panel.stamp = Some(stamp);
                 gpu.work.note(|| {
                     format!(
@@ -1001,6 +1012,8 @@ impl Panels {
                             "page patch"
                         } else if dirty {
                             "page change"
+                        } else if more {
+                            "loading"
                         } else if rebuild {
                             "view placement"
                         } else {
@@ -1492,6 +1505,8 @@ impl Painter<'_> {
             embeds,
             cameras,
             output,
+            drawn,
+            loading,
             ..
         } = panel;
         if page.is_none() {
@@ -1499,6 +1514,7 @@ impl Painter<'_> {
             embeds.clear();
             *output = None;
             cameras.truncate(1);
+            (*drawn, *loading) = (0, false);
             return self.spatial(cameras, 0, size, view.page, None, None, view);
         }
         let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
@@ -1506,7 +1522,8 @@ impl Painter<'_> {
         // Stable per-page slots, disjoint from camera indices. Only populate
         // the bindings for a fresh encode or a non-bundled page.
         let page = page.unwrap();
-        if rebuild || !scene.has_bundle() {
+        let more = *loading && !rebuild && patch.is_none();
+        if rebuild || more || patch.is_some() || !scene.has_bundle() {
             for raster in page.rasters.values() {
                 textures.insert(raster.key, (*raster.view).clone());
             }
@@ -1515,6 +1532,9 @@ impl Painter<'_> {
         let started = now_ms();
         if let Some(parts) = patch {
             self.patch(scene, page, parts, view.transform);
+        } else if more {
+            *drawn = self.append(scene, page, *drawn, view.transform);
+            *loading = *drawn < page.items.len();
         }
         if rebuild {
             scene.reset();
@@ -1535,11 +1555,29 @@ impl Painter<'_> {
                 );
             }
             scene.cut(0, true);
-            self.work.placements += page.items.len() as u64;
+            // A picture for an agent (no backdrop) and a page with 3D embeds,
+            // whose list is only good for this view, draw whole.
+            let sliced = backdrop
+                && page.items.len() > *drawn + LOADING_ITEMS
+                && !page.items.iter().any(|(item, _)| item.embed);
+            let mut built = 0.;
+            *drawn = page.items.len();
             for (i, (item, list)) in page.items.iter().enumerate() {
+                let (before, tessellated) = (now_ms(), self.geometry.tessellated);
                 complete &= self.item(scene, embeds, page, item, list, view.transform, viewport);
+                // Replaying geometry that is already built never cuts the page short.
+                if self.geometry.tessellated != tessellated {
+                    built += now_ms() - before;
+                }
+                if sliced && built > SLICE_MS && scene.closed() {
+                    *drawn = i + 1;
+                    scene.cut(i + 1, true);
+                    break;
+                }
                 scene.cut(i + 1, i + 1 == page.items.len());
             }
+            *loading = *drawn < page.items.len();
+            self.work.placements += *drawn as u64;
             cameras.truncate(embeds.len());
             self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
             self.work.prepared_draws += scene.draw_count() as u64;
@@ -1662,6 +1700,40 @@ impl Painter<'_> {
             scene.pop();
         }
         true
+    }
+
+    /// Draw the page's next items into its kept list for about `SLICE_MS`.
+    fn append(
+        &mut self,
+        scene: &mut mesh::Scene,
+        page: &Page,
+        mut next: usize,
+        view: Affine,
+    ) -> usize {
+        let anchor = scene.anchor().expect("kept list");
+        let (started, len) = (now_ms(), page.items.len());
+        let mut more = true;
+        while more && next < len {
+            let first = next;
+            let mut fresh = mesh::Scene::default();
+            loop {
+                let (item, list) = &page.items[next];
+                self.item(&mut fresh, &mut Vec::new(), page, item, list, anchor, Rect::ZERO);
+                next += 1;
+                more = now_ms() - started < SLICE_MS;
+                if next == len
+                    || fresh.closed() && (!more || next - first >= mesh::SEGMENT_ITEMS)
+                {
+                    break;
+                }
+            }
+            self.work.placements += (next - first) as u64;
+            self.work.batch_bytes += scene.append(self.d, first..next, fresh) as u64;
+        }
+        scene.retain(self.d, anchor);
+        // During a rough zoom the kept list is already placed.
+        scene.place(self.q, view, true);
+        next
     }
 
     /// Redraw only the parts of a kept page that hold the changed items.

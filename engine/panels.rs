@@ -197,21 +197,24 @@ struct Page {
     items: Vec<(projection::Item, Arc<Recorded>)>,
     motions: Vec<motion::Motion>,
 }
-/// Which of these ranks to keep so that the most of them rise. None never stays.
-fn in_order(ranks: &[Option<usize>]) -> Vec<bool> {
-    // The entry ending the lowest run of each length, and each entry's last.
-    let mut ends: Vec<usize> = vec![];
-    let mut last = vec![None; ranks.len()];
-    for (i, rank) in ranks.iter().enumerate().filter(|(_, r)| r.is_some()) {
-        let n = ends.partition_point(|&e| ranks[e] < *rank);
-        last[i] = n.checked_sub(1).map(|n| ends[n]);
-        match ends.get_mut(n) {
-            Some(end) => *end = i,
-            None => ends.push(i),
+/// Which of these children to keep so that their ranks rise and they hold the
+/// most shapes. Each is a rank and a number of shapes. No rank never stays.
+fn in_order(children: &[(Option<usize>, usize)]) -> Vec<bool> {
+    // The heaviest run ending at each rank, without those a lower rank beats.
+    let mut ends = BTreeMap::<usize, (usize, usize)>::new();
+    let mut last = vec![None; children.len()];
+    for (i, &(rank, shapes)) in children.iter().enumerate() {
+        let Some(rank) = rank else { continue };
+        let before = ends.range(..rank).next_back().map(|(_, &run)| run);
+        last[i] = before.map(|(_, i)| i);
+        let total = before.map_or(0, |(total, _)| total) + shapes;
+        while let Some((&next, _)) = ends.range(rank..).next().filter(|(_, run)| run.0 <= total) {
+            ends.remove(&next);
         }
+        ends.insert(rank, (total, i));
     }
-    let mut out = vec![false; ranks.len()];
-    let mut at = ends.last().copied();
+    let mut out = vec![false; children.len()];
+    let mut at = ends.last_key_value().map(|(_, run)| run.1);
     while let Some(i) = at {
         out[i] = true;
         at = last[i];
@@ -481,7 +484,7 @@ impl Page {
                 }
                 // The children that stay, by their new order.
                 let order = |id| rank.get(id).copied().filter(|_| !made.contains(id));
-                let stays = in_order(&runs.iter().map(|(id, _)| order(id)).collect::<Vec<_>>());
+                let stays = in_order(&runs.iter().map(|(id, r)| (order(id), r.len())).collect::<Vec<_>>());
                 let mut kept: Vec<(usize, usize)> = vec![];
                 let mut lost = HashSet::new();
                 for ((id, r), stays) in runs.into_iter().zip(stays) {

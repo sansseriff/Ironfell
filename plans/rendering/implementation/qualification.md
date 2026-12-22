@@ -404,10 +404,11 @@ added and removed rows redraw a few hundred shapes too. The same page while the 
 resizes: 175 ms to 5.5 ms a frame; when ticks come and go, 11 ms at most.
 
 Made, deleted, reordered and reparented nodes follow the same path (`Page::rearrange`):
-each changed parent keeps the longest run of children still in order, drops those that
+each changed parent keeps the children still in order (the run with
+the most shapes), drops those that
 left and projects the others at their place. Repeat rows are one case of it, which
 replaced their own splicing (`Collection`, `Changes::collection_orders`). Beside the same
-SVG, a create, reorder, delete or undo takes 8 to 15 ms instead of about 170, mostly
+SVG, a create, reorder, delete or undo takes 6 to 21 ms instead of about 170, mostly
 numbering the page's items again. Still a full projection: anything beside a mask at the
 top of the page, edits to a component's own template or an embedded composition shown on
 the page, and a changed image source. `retained-parts.mjs` checks the pixels.

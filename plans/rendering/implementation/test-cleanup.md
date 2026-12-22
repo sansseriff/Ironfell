@@ -15,14 +15,39 @@ that only the deleted vias-chat.ts replayed), renderer-sanity.html and
 core/iron_renderer_probe. The `patch.py` and `check.py` files in benchmarks/render
 have no runner now.
 
-## Port: the behaviour is wanted, iron_engine or the script is behind
+## Ported · 22 December 2026
 
-actions, canvas-grid, contexts, document-calls, fiber, keys, layers, math, menu,
-narrative, plot-view, protocol-lifecycle, pulses, query, schematic, sequence, spatial,
-tables, text, text-styles, timeline, workspace. All failed. Some failures are
-missing operations below, some are stale expectations. Triage as each feature returns.
+Run against iron_engine (WebGPU, Chrome, 1×). No command fails in actions, canvas-grid,
+contexts, fiber, keys, layers, layout, math, menu, plot-view, pulses, query (with
+model-server.ts), schematic, sequence, snapping, snapping-motion, tables, text,
+text-styles, timeline and workspace. gestures.txt matches its expected output in the
+select, pen, inspector, optics, shapes, clipboard, Components and Library parts, run
+in pieces to fit the time limit.
 
-entities, gestures, picking and regression hit the 45 s limit. No verdict.
+They exposed functions the port had dropped, now restored and asserted in
+[retained-select.mjs](../../../.claude/skills/run-iron/retained-select.mjs) and
+[retained-hands.mjs](../../../.claude/skills/run-iron/retained-hands.mjs):
+
+* Marquee and multiple selection, with every selection and view command.
+* Snapping in artboards, and for resizing, pen points and path points.
+* Resizing and turning several shapes, artboard frames, ellipse arcs. Paths keep their
+  stroke width and text boxes rewrap.
+* Path edges, bends, corners and pulled handles. The pen returns to the path it came from.
+* The Library, component pins, links and tags, plugging ports, joints, controls and pivots.
+* Table, control, port and schematic tools, clip trimming, reordering, strokes.
+* `on` actions for hover, click and the wheel, and the auto-keyframe frame.
+* A drag ends when someone else edits what it moves.
+
+Not yet: anything edited in 3D. That is selecting in a 3D view, the gizmo, orbiting that is
+saved, 2D content on a plane, and image planes. gestures (Assembly) and regression (the
+torus and card) need them. Other people's cursors and selections come with rooms.
+
+Not relevant any more: `picking.txt` and `spatial.txt` time the frozen engine's index
+through operations that measured it. entities.txt needs the showcase URL and was not judged.
+document-calls, narrative and protocol-lifecycle still fail, on expectations that predate this
+engine (a `stress` operation, the old narrative chat API, one read per selected node).
+protocol-lifecycle also crashed the engine on the main thread, because events were delivered
+while it was still running. They now wait their turn, as a worker's do.
 
 ## Keep
 

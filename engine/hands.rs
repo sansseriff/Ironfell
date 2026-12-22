@@ -13,6 +13,7 @@ impl Editor {
             selected: &self.selection,
             deep: self.modifiers & 10 != 0,
             hidden: self.controls_hidden,
+            hovered: self.hovered.filter(|_| self.hover_panel.as_ref() == Some(&v.id) && self.gesture.is_none()),
         }
     }
 
@@ -282,6 +283,7 @@ impl Editor {
     pub(super) fn marks(&mut self) -> Vec<(String, Vec<Mark>)> {
         let mut out = Vec::new();
         let busy = self.gesture.is_some();
+        let recording = iron_document::timeline_view::autokey(&self.doc);
         let mut placing = self.placing.take();
         for v in &self.views {
             if v.page.is_session() || composition::dims(self.doc.tree(), v.page) != Some(Dims::Two) {
@@ -291,7 +293,8 @@ impl Editor {
             let here = v.contains(self.pointer);
             let at = v.transform * v.world(self.pointer);
             let hot = self.hot.as_ref().filter(|(panel, _)| *panel == v.id && !busy).map(|(_, h)| h);
-            let mut marks = look.marks(hot, Some(at).filter(|_| here && !busy), busy);
+            let mut marks = if recording { wiring::recording(v) } else { vec![] };
+            marks.extend(look.marks(hot, Some(at).filter(|_| here && !busy), busy));
             match &self.gesture {
                 Some((panel, Gesture::Link(l))) if *panel == v.id => marks.extend(l.marks(&look)),
                 Some((panel, Gesture::Plug(p))) if *panel == v.id => marks.extend(p.marks(v)),

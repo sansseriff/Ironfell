@@ -103,6 +103,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/retained-agent.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine agent pictures, crops, 3D, dark theme and preview passed, then narrative, Layers, links, focus and SVG export passed. |
 | `bun .claude/skills/run-iron/retained-large.mjs` (set BASE and DPR=1 or 2) | ~20 s. Expect iron_engine PASS retained-large: a 3,000-shape page pans, zooms and drags without revisiting itself, with few passes and textures per frame, matches a full redraw pixel for pixel, and edits a flat page beside an image. |
 | `bun .claude/skills/run-iron/retained-motion.mjs` (set BASE and DPR=1 or 2) | ~20 s. Expect iron_engine group motion passed: a large group moves, turns, grows and nests without placing its shapes again, and every state matches a full redraw. |
+| `bun .claude/skills/run-iron/retained-select.mjs` (set BASE and DPR=1 or 2) | ~20 s. Expect the selection checks to pass: marquee, Shift and keys, moving several shapes, and the selection and view commands |
+| `bun .claude/skills/run-iron/retained-hands.mjs` (set BASE and DPR=1 or 2) | ~20 s. Expect iron_engine handles passed: snapping in an artboard and on a grid, resizing several shapes, a drag ended by another edit, path edges, bends and corners, the wheel on a plot, plugging a port, moving a joint, dropping from the Library, and placing and turning a control |
 | `bun .claude/skills/run-iron/retained-text.mjs` (set BASE and DPR=1 or 2, SCHEME=light or dark) | ~8 s. Writes text to the browser clipboard. Expect retained text passed: click and drag to make text, one-step undo, word and drag selection, a styled range, Up and Down, and plain-text paste. |
 | `bun .claude/skills/run-iron/retained-overlays.mjs` (set BASE and DPR=1 or 2) | ~5 s. Expect iron_engine independent selection and retained 3D image passed. |
 | `bun .claude/skills/run-iron/retained-clipboard.mjs` (set BASE and DPR=1 or 2) | ~5 s. Writes test fragments to the browser clipboard. Expect iron_engine clipboard shortcuts and one-step undo passed. |
@@ -1140,7 +1142,7 @@ point may vary). Run it with nothing else loading the machine: a `cargo check` a
 made the Thermal tab activate late, so its readings came back empty:
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 ["<rect id=\"#M\" name=\"square\" x=\"620\" y=\"340\"","<rect id=\"#U\" name=\"shadow\" x=\"720\" x.bind=\"#M.transform2d.x + 100\" y=\"340\" y.bind=\"#M.transform2d.y\""]
 DEBUG src/document_bridge/render.rs:599 redraw (document): 2 of 16 nodes changed [#M #U]; damage 500,380–740,500
 DEBUG src/document_bridge/render.rs:599 redraw (document): 2 of 16 nodes changed [#M #U]; damage 560,340–800,460
@@ -1221,7 +1223,7 @@ DEBUG src/document_bridge/mod.rs:509 loaded document v25 (293 live nodes)
 ```
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 undefined
 ["#M"]
 ["#M viewer [#o #M]"]
@@ -2120,20 +2122,20 @@ Inspect `screenshots/snapping-guides.png` (two red guides),
 screenshot, `nav` and `ready` lines:
 
 ```
-{"enabled":true,"guides":["x=520 (4)"]}
+{"enabled":true,"lined_up":true}
 "<rect id=\"#M\" name=\"square\" x=\"520\" y=\"423\""
-{"enabled":true,"guides":[]}
-{"enabled":true,"guides":[]}
+{"enabled":true,"lined_up":false}
+{"enabled":true,"lined_up":false}
 "<rect id=\"#M\" name=\"square\" x=\"523\" y=\"423\""
-{"enabled":true,"guides":["x=580 (4)","y=420 (4)","y=460 (2)","y=500 (4)"]}
+{"enabled":true,"lined_up":true}
 ["<rect id=\"#M\" name=\"square\" x=\"500\" y=\"420\"","<rect id=\"#3x\" name=\"square\" x=\"580\" y=\"420\""]
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 "<rect id=\"#M\" name=\"square\" x=\"523\" y=\"423\""
-{"enabled":true,"guides":[]}
-{"enabled":true,"guides":["y=590 (4)"]}
+{"enabled":true,"lined_up":false}
+{"enabled":true,"lined_up":true}
 "<rect id=\"#M\" name=\"square\" x=\"500\" y=\"420\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"80\" h=\"170\""
 ["<path id=\"#3z\" name=\"path\" x=\"870\" y=\"420\"","<point id=\"#41\" x=\"0\" y=\"0\"","<point id=\"#42\" x=\"120\" y=\"0\"","<point id=\"#43\" x=\"66\" y=\"77\""]
-{"enabled":true,"guides":["x=870 (2)"]}
+{"enabled":true,"lined_up":true}
 ["<point id=\"#41\" x=\"0\" y=\"0\"","<point id=\"#42\" x=\"120\" y=\"0\"","<point id=\"#43\" x=\"0\" y=\"100\""]
 applied "open demo scene" (282 ops, System) -> v1
 applied "move rect" (2 ops, Human) -> v2
@@ -2173,7 +2175,7 @@ Expected (~10 s), minus `nav`, `ready` and `{"ok":true,"t":1}` lines: the square
 x 550.006; playing, only the box's own `y=664` guide; paused, `x=550` too.
 
 ```
-{"enabled":true,"guides":[]}
+{"enabled":true,"lined_up":false}
 "<rect id=\"#M\" name=\"square\" x=\"550.006\" y=\"420\""
 "playing: {\"enabled\":true,\"guides\":[\"y=664 (4)\"]}"
 "paused: {\"enabled\":true,\"guides\":[\"x=550 (4)\",\"y=664 (4)\"]}"
@@ -2199,7 +2201,7 @@ moving; the inspector shows Auto layout; undo restores the rects. Inspect
 screenshot, `nav` and `ready` lines:
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 true
 ["name=\"title\" x=\"12\" x.by=\"#3x\" y=\"12\"","name=\"body\" x=\"12\" x.by=\"#3x\" y=\"44.19921875\"","name=\"footer\" x=\"12\" x.by=\"#3x\" y=\"69.138671875\""]
 true
@@ -2248,7 +2250,7 @@ nothing selected makes a third table and the Table tool a fourth. Inspect
 and `ready` lines:
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 1
 "slide"
 "<applied version=\"3\">\n  <table id=\"#5q\"/>\n</applied>"
@@ -2312,7 +2314,7 @@ Text tool lit). The script reads the slide composition's id from its create (the
 demo's size moves ids). Expected, minus screenshot, `nav` and `ready` lines (2026-11-09):
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 1
 "slide"
 "<applied version=\"3\">\n  <table id=\"#3y\"/>\n</applied>"
@@ -2424,7 +2426,7 @@ engine scales it to window px, so run it at `@2` too). Inspect
 `clicked` lines, and the `DEBUG …` prefix of `applied` lines (2026-11-30):
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 1
 "slide"
 true
@@ -2506,7 +2508,7 @@ to "body", Right (across the axis) stays, Alt+Down moves "body" past "footer" (o
 "reorder text"), undone in one step. Expected, minus `nav` and `ready` lines:
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 1
 "slide"
 true
@@ -2562,7 +2564,7 @@ the next Alt+Up lands at once. Inspect `screenshots/sequence-mid.png`. Expected,
 minus `nav` and `ready` lines:
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 true
 undefined
 ["title 12","body 44","footer 69"]
@@ -2611,7 +2613,7 @@ center; the computed view names the inline facet; five undos restore everything.
 Expected, minus `nav` and `ready` lines:
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 1
 "kit"
 true
@@ -2720,7 +2722,7 @@ Inspect `screenshots/chrome-grips.png`, `chrome-handle.png`, `chrome-hover.png` 
 `chrome-nohover.png`. Expected, minus `nav`, `ready` and screenshot lines:
 
 ```
-{"enabled":false,"guides":[]}
+{"enabled":false,"lined_up":false}
 true
 true
 "kit"

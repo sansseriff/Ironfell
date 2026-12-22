@@ -448,8 +448,9 @@ Order:
    cannot be split yet. Its 117,315 clip references are reported as not imported.
    A global allocator that took spare room inside an allocation failed dlmalloc's size check
    while seeding the demo, cause unknown. Reserve between operations, as now.
-6. ✅ **Text editing on the canvas** ([text](../../specs/text.md) §7). Next **3D spatial
-   queries**, then image planes.
+6. ✅ **Text editing on the canvas** ([text](../../specs/text.md) §7), then the
+   [functions the port had dropped](test-cleanup.md#ported--22-december-2026). Next **3D
+   spatial queries**, then image planes.
 7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
 

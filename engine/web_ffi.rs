@@ -2701,6 +2701,7 @@ pub fn needs_frame(id: u64) -> bool {
     with(id, |e| {
         e.reset
             || e.changed
+            || e.hover_dirty && e.gesture.is_none()
             || e.continuous
             || matches!(e.gesture, Some((_, Gesture::Wheel(..))))
             || e.captures.waiting()

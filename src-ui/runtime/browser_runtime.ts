@@ -157,7 +157,12 @@ export class BrowserRuntime {
   }
 
   private emit = (data: UiEvent): void => {
-    if (!this.disposed) this.onmessage?.({ data });
+    // An event leaves while the engine is still running. A worker's arrives
+    // later by itself. On the main thread a handler that calls the engine
+    // back would find it busy, so it waits its turn there too.
+    const deliver = () => { if (!this.disposed) this.onmessage?.({ data }); };
+    if (this.mode === 'main') queueMicrotask(deliver);
+    else deliver();
   };
 
   private attachCanvas(canvas: Canvas, dpr: number): void {

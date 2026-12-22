@@ -36,6 +36,8 @@ const JOINT: [f64; 3] = [26., 10., 8.];
 const NEAR: f64 = 52.;
 const ARM: f64 = 34.;
 
+const RED: Color = [0.9, 0.24, 0.22, 1.];
+
 /// Something drawn over a view, in its pixels, beside the selection's box.
 #[derive(Clone, PartialEq)]
 pub struct Mark {
@@ -156,6 +158,49 @@ pub struct Look<'a> {
     pub selected: &'a [NodeId],
     pub deep: bool,
     pub hidden: bool,
+    pub hovered: Option<NodeId>,
+}
+
+/// A component's tag above its box: a main's four diamonds or an instance's
+/// one, and its name.
+fn tag(out: &mut Vec<Mark>, at: Point, main: bool, name: &str, k: f64) {
+    let [size, pad, icon] = [11., 4., 9.].map(|x| x * k);
+    let (text, w) = words(name, size);
+    let high = size + 2. * pad;
+    let r = Rect::new(at.x, at.y - high - 2. * k, at.x + pad * 3. + icon + w, at.y - 2. * k);
+    out.push(filled(RoundedRect::from_rect(r, 3. * k), if main { VIOLET } else { GHOST }));
+    let c = Point::new(r.x0 + pad + icon / 2., r.y0 + high / 2.);
+    let diamond = |c: Point, r: f64| {
+        let mut p = BezPath::new();
+        p.move_to((c.x, c.y - r));
+        p.line_to((c.x + r, c.y));
+        p.line_to((c.x, c.y + r));
+        p.line_to((c.x - r, c.y));
+        p.close_path();
+        p
+    };
+    if main {
+        let r = icon * 0.22;
+        for (x, y) in [(0., -1.), (1., 0.), (0., 1.), (-1., 0.)] {
+            out.push(filled(diamond(c + Vec2::new(x, y) * (r * 1.1), r), WHITE));
+        }
+    } else {
+        out.push(drawn(diamond(c, icon * 0.45), 1.2 * k, WHITE, false));
+    }
+    out.push(filled(Affine::translate((r.x0 + pad * 2. + icon, r.y0 + pad)) * text, WHITE));
+}
+
+/// The frame a view wears while a drag there would record keys.
+pub fn recording(v: &View) -> Vec<Mark> {
+    let k = v.dpr;
+    let r = Rect::new(0., 0., v.rect[2] as f64, v.rect[3] as f64);
+    let (text, w) = words("Auto-keyframe", 11. * k);
+    let chip = Rect::from_origin_size((8. * k, 8. * k), (w + 10. * k, 21. * k));
+    vec![
+        drawn(r.inset(-1.5 * k), 3. * k, RED, false),
+        filled(RoundedRect::from_rect(chip, 4. * k), RED),
+        filled(Affine::translate((13. * k, 13. * k)) * text, WHITE),
+    ]
 }
 
 /// An instance's input shows when its author says so, or once it is connected,
@@ -290,6 +335,20 @@ impl Look<'_> {
     fn wired(&self) -> Option<NodeId> {
         let &[id] = self.selected else { return None };
         (!self.v.page.is_session() && !self.v.policy.is(Field::COMPONENT, "off")).then_some(id)
+    }
+
+    /// Whether a node is a component's main, and what to call it: a main by its
+    /// component's name, an instance by its own.
+    fn component(&self, id: NodeId) -> Option<(bool, String)> {
+        let tree = self.doc.tree();
+        let main = expand::main_definition(tree, id);
+        if let Some(def) = main {
+            return Some((true, name(self.doc, def, "component")));
+        }
+        let entity = expand::use_entity(tree, id)?;
+        let def = expand::linked_definition(tree, entity)?;
+        let other = name(self.doc, id, &name(self.doc, def, "component"));
+        Some((false, name(self.doc, entity, &other)))
     }
 
     fn controls(&self) -> Vec<(NodeId, Affine)> {
@@ -434,6 +493,31 @@ impl Look<'_> {
                 out.push(filled(RoundedRect::from_rect(tag, 3. * k), c));
                 let text = words(&name(self.doc, id, "Control"), 11. * k).0;
                 out.push(filled(Affine::translate((tag.x0 + 5. * k, tag.y0 + 4. * k)) * text, WHITE));
+            }
+        }
+        let named = !self.v.policy.is(Field::COMPONENT, "off");
+        let hovered = self.hovered.filter(|h| !self.selected.contains(h));
+        for &id in self.selected.iter().chain(&hovered).filter(|_| named) {
+            if let Some((main, name)) = self.component(id)
+                && let Some((m, r)) = self.place(id).zip(self.boxes.get(self.doc, id))
+            {
+                tag(&mut out, m.transform_rect_bbox(r).origin(), main, &name, k);
+            }
+            // A port's anchor points the way the port faces.
+            if self.doc.tree().has(id, FacetKind::Anchor)
+                && let Some(m) = self.place(id)
+            {
+                let at = m * Point::ORIGIN;
+                let way = m * Point::new(1., 0.) - at;
+                let (way, end) = (way / way.hypot().max(1e-9), 22. * k);
+                let side = Vec2::new(-way.y, way.x) * (4. * k);
+                let mut arrow = BezPath::new();
+                arrow.move_to(at);
+                arrow.line_to(at + way * end);
+                arrow.move_to(at + way * (end - 5. * k) + side);
+                arrow.line_to(at + way * end);
+                arrow.line_to(at + way * (end - 5. * k) - side);
+                out.push(drawn(arrow, 1.5 * k, TEAL, false));
             }
         }
         if let Some(owner) = self.wired().filter(|_| !busy) {

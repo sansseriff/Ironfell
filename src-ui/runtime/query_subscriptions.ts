@@ -17,11 +17,13 @@ export class QuerySubscriptions {
   private active = false;
   private epoch = 0;
   private interest = '';
+  /** The watched set may have changed since it was last sent. */
+  private stale = false;
   private contentVersion: number | undefined;
   private reads = new Map<string, number>();
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
   constructor(private request: (command: DocumentCommand) => Promise<string>, private observe: (interest: { all: boolean; compositions: boolean; nodes: string[] }) => void = () => {}) {}
-  start() { this.active = true; this.interest = ''; this.publishInterests(); this.schedule(); }
+  start() { this.active = true; this.interest = ''; this.stale = true; this.schedule(); }
   subscribe<T>(command: DocumentCommand, value: (result: T) => void, error?: (error: unknown) => void): () => void {
     const key = JSON.stringify(command);
     let query = this.queries.get(key);
@@ -32,13 +34,13 @@ export class QuerySubscriptions {
     const listener = { value, error };
     query.listeners.add(listener);
     if (query.serialized !== undefined) value(query.value as T);
-    this.publishInterests();
+    this.stale = true;
     this.schedule();
     const captured = query;
     return () => {
       captured.listeners.delete(listener);
       if (!captured.listeners.size && this.queries.get(key) === captured) {
-        captured.generation++; this.queries.delete(key); this.publishInterests();
+        captured.generation++; this.queries.delete(key); this.stale = true; this.schedule();
       }
     };
   }
@@ -97,8 +99,11 @@ export class QuerySubscriptions {
     for (const query of this.queries.values()) query.generation++;
     this.queries.clear();
   }
+  /** Sent once per batch, ahead of the batch's reads: a component mounting
+   * hundreds of queries posts one list, and nothing it reads goes unwatched. */
   private publishInterests() {
-    if (!this.active) return;
+    if (!this.stale) return;
+    this.stale = false;
     let all = false, compositions = false;
     const nodes = new Set<string>();
     for (const query of this.queries.values()) {
@@ -117,6 +122,7 @@ export class QuerySubscriptions {
     queueMicrotask(() => {
       this.scheduled = false;
       if (!this.active) return;
+      this.publishInterests();
       for (const [key, query] of this.queries) if (query.dirty && !query.inFlight) void this.refresh(key, query);
     });
   }
@@ -133,7 +139,8 @@ export class QuerySubscriptions {
         const value = query.command.op === 'view' ? serialized : JSON.parse(serialized);
         query.serialized = serialized; query.value = value;
         query.dependencies = wholeDocument(query.command) ? new Set() : new Set([...dependencies(query.command), ...references(serialized)]);
-        this.publishInterests();
+        this.stale = true;
+        this.schedule();
         for (const listener of query.listeners) listener.value(value);
       }
     } catch (error) {

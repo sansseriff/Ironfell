@@ -339,7 +339,7 @@ Before building the benchmark harness, read these existing files—almost all of
      ```
    - Writes `.agents/probe/<timestamp>/` containing `report.md`, `agent-log.jsonl`, `turn-N.png`, `turn-N-before.xml`, `turn-N-after.xml`, `turn-N-after.json`, and optional GPU composition captures (`SHOW=comp1,comp2`).
    - Supports `FIXTURE=1` (`tests/fixtures/fake-agent-runtime.ts`) for fast zero-token CI smoke testing of the harness before spending real model tokens!
-3. **[`.claude/skills/run-iron/vias-chat.ts`](../../.claude/skills/run-iron/vias-chat.ts):**
+3. **`.claude/skills/run-iron/vias-chat.ts`:**
    - Shows how to programmatically drive real Playwright mouse drags, draw redline strokes, inspect `window.__iron`, and measure drag frame timings inside Iron.
 4. **[`.claude/skills/run-iron/SKILL.md`](../../.claude/skills/run-iron/SKILL.md):**
    - Lists build commands (`BACKENDS=webgl2 .claude/skills/run-iron/build.sh` ~45s warm; `bun run wasm:fast` for release-speed WASM), typical durations, and smoke test commands.

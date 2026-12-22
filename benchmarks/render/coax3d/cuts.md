@@ -53,7 +53,7 @@ No physical 5K scanout measurement or M2 test.
   dispatches. It allows 650 ms to settle. It does not verify the first
   changed frame, pipeline compilation latency or correctness during editing.
 
-[Validation](check_cuts.py) passed for 72 CPU windows, 1,440 completion
+Validation (`check_cuts.py`, retired) passed for 72 CPU windows, 1,440 completion
 samples and 48 pinned images. The largest per-channel mean absolute
 difference from Bevy for the unlit pose was 0.224 on a 0–255 scale.
 At 4× MSAA direct output shortened completion from 7.80 to 6.70 ms

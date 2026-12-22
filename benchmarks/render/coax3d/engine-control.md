@@ -3,7 +3,7 @@
 20 December 2026 · Apple M5, Chrome WebGPU, optimized Wasm with SIMD.
 One live document, two 2D views, 2200 × 960 browser window, 100,000
 points. The [simulation](point-stream.md) integrates the moving rows
-in persistent JS arrays. The [expanded driver](../../../.claude/skills/run-iron/point-stream.mjs)
+in persistent JS arrays. The expanded driver (`point-stream.mjs`, retired)
 records actual WebGPU calls, Bevy schedule times and OS counters.
 
 ## Which engine did we replace?

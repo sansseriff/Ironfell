@@ -175,4 +175,4 @@ python3 benchmarks/render/coax3d/check_bevy.py "$MESH_DIR"
 
 [Raw timings and commands](../results/bevy-audit.jsonl) ·
 [stage instrumentation](scale.rs) ·
-[command counter](../../../.claude/skills/run-iron/mesh-audit.mjs)
+command counter (`mesh-audit.mjs`, retired)

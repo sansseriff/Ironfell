@@ -4,7 +4,7 @@
 
 ## What ran
 
-The [same driver](../../../.claude/skills/run-iron/plot.mjs) opens the private
+The same driver (`plot.mjs`, retired) opens the private
 coax project, leaves the 3D view running and adds the chart with document
 transactions. All three 1.5 px traces translate independently by fractional
 amounts. A cursor crosses the plot. Tick labels, grid, background and editor

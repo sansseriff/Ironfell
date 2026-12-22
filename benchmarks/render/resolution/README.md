@@ -29,7 +29,7 @@ affected bins. X or gap topology edits invalidate the layout. Zoom
 changes rebuild the entire level, including offscreen bins. This tests
 one retained scale at a time. It does not implement a multiscale cache.
 
-The [patcher](patch.py) changes a disposable archive. The [driver](../../../.claude/skills/run-iron/plot.mjs)
+The [patcher](patch.py) changes a disposable archive. The driver (`plot.mjs`, retired)
 uses the previous benchmark transport. All timings exclude initial
 publication. The new ninth counter totals submitted segment instances,
 including degenerate gap segments. CPU time sums all Chrome process

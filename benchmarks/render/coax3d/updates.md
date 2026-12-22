@@ -83,7 +83,7 @@ do not measure actual display refresh, dropped presentations or input latency.
   the submission test. WebGPU sums timestamp pairs on render and compute
   passes, excluding copies, CPU preparation and presentation. WebGL uses
   EXT_disjoint_timer_query_webgl2 around the draw, a different scope.
-  The [timer harness](../../../.claude/skills/run-iron/mesh-gpu.mjs) waits
+  The timer harness (`mesh-gpu.mjs`, retired) waits
   for each result. GPU clocks, quantization and serialization can affect
   samples, so their reciprocal does not predict the submission rate.
 

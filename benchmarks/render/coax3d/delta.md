@@ -50,7 +50,7 @@ arbitrary Bevy systems, materials or views are safe to skip.
 
 ## What was measured
 
-[Browser harness](../../../.claude/skills/run-iron/delta.mjs) on M5,
+Browser harness (`delta.mjs`, retired) on M5,
 Chrome 158, 1280 × 720, 1× WebGPU. Each size starts a new headed browser.
 Each nonzero update is an Iron transaction changing one input. A bound
 formula doubles it. The resulting leaf in [Changes](../../../src/iron_document/src/changes.rs#L40)

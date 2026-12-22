@@ -96,6 +96,7 @@ export type DocumentCommand =
   | { op: 'library_describe'; name: string }
   | { op: 'leaf_json'; nodes: (string)[]; leaf: string }
   | { op: 'inspect'; node: string }
+  | { op: 'inspect_nodes'; nodes: (string)[] }
   | { op: 'connections'; node: string }
   | { op: 'component'; node: string; kind: string; add: boolean }
   | { op: 'inspect_patch'; node: string; patch: string }
@@ -216,6 +217,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'library_describe': return { fn: command.op, args: [command.name] };
     case 'leaf_json': return { fn: command.op, args: [command.nodes, command.leaf] };
     case 'inspect': return { fn: command.op, args: [command.node] };
+    case 'inspect_nodes': return { fn: command.op, args: [command.nodes] };
     case 'connections': return { fn: command.op, args: [command.node] };
     case 'component': return { fn: command.op, args: [command.node, command.kind, command.add] };
     case 'inspect_patch': return { fn: command.op, args: [command.node, command.patch] };
@@ -394,6 +396,7 @@ export type AuthorReply = Authored | Refusal;
 export type MachineReply = MachineAnswer | Refusal;
 export type StateKeyReply = StateKey | Refusal;
 export type Inspection = Inspected | null;
+export type Inspections = (Inspection)[];
 export type PortCandidatesReply = PortCandidates | Refusal;
 export type ResetReply = StateReset | Refusal;
 export type Picks = (Picked)[];
@@ -605,6 +608,7 @@ export interface DocumentReplies {
   library_describe: Description;
   leaf_json: Leaves;
   inspect: Inspection;
+  inspect_nodes: Inspections;
   connections: Links;
   component: unknown;
   inspect_patch: DoneReply;

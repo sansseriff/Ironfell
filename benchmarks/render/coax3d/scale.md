@@ -48,7 +48,7 @@ cannot verify either figure.
 
 ## Experiment
 
-The [driver](../../../.claude/skills/run-iron/mesh-scale.mjs) generates one
+The driver (`mesh-scale.mjs`, retired) generates one
 indexed, rippled surface. Small has 1,024 triangles. Dense has 1,048,576
 triangles in a single mesh. Tiles splits the dense grid into 32×32 unique
 meshes of 1,024 triangles each. Boundaries duplicate vertices. Each mesh

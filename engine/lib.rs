@@ -13,6 +13,7 @@ mod interaction;
 mod mesh;
 mod pen;
 mod photos;
+mod picture;
 mod projection;
 #[path = "../core/render/retained_buffer.rs"]
 mod retained_buffer;
@@ -233,6 +234,7 @@ mod answers;
 #[path = "../core/demo/demo.rs"]
 mod demo;
 mod document;
+mod ops;
 mod panels;
 #[path = "../core/request.rs"]
 mod request;
@@ -274,6 +276,7 @@ struct Work {
     projections: u64,
     placements: u64,
     pan_replays: u64,
+    zoom_replays: u64,
     prepared_draws: u64,
     batch_bytes: u64,
     overlay_updates: u64,

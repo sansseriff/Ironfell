@@ -104,7 +104,7 @@ python3 benchmarks/render/coax3d/check_validity.py "$OUT"
 ```
 
 [1× run](../results/validity-1.json) · [2× run](../results/validity-2.json)
-· [Harness](../../../.claude/skills/run-iron/coax-cpu.mjs) · [Checks](check_validity.py)
+· Harness (`coax-cpu.mjs`, retired) · [Checks](check_validity.py)
 · [Rust observations](validity.rs) · [WebGPU observations](validity.js).
 The Wasm hash covers the binary. The JS hooks are separate wasm-bindgen
 modules in the probe build. Restore the normal WebGPU build without

@@ -138,7 +138,7 @@ changed interval, copying unchanged regions on-device for shared buffers.
 Length or gap changes can require a complete upload. This is full precision
 level selection only, with f64 columns rebased before f32 GPU conversion.
 
-The [browser check](../../.claude/skills/run-iron/retained-line.mjs) runs
+The browser check (`retained-line.mjs`, retired) runs
 with `bun .claude/skills/run-iron/retained-line.mjs` against the wasm-bench
 build at `BASE` (default port 5379). Use `GFX=webgl2` for pixel checks,
 `DENSE=1` for 16,384 samples and optional `COAX_FIXTURE` for the mixed

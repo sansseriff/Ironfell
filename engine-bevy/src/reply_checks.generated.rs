@@ -62,6 +62,7 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "machine_view" => check::<crate::ui_replies::MachineReply>(text),
         "state_key" => check::<crate::ui_replies::StateKeyReply>(text),
         "inspect" => check::<crate::ui_replies::Inspection>(text),
+        "inspect_nodes" => check::<crate::ui_replies::Inspections>(text),
         "port_candidates" => check::<crate::ui_replies::PortCandidatesReply>(text),
         "reset_state" => check::<crate::ui_replies::ResetReply>(text),
         "selection" => check::<crate::ui_replies::Picks>(text),

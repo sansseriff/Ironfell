@@ -98,7 +98,7 @@ query time. WebGPU time sums pass timestamps.
 | Three WebGPURenderer | 6.50 | 5.92 | 5.85 | 7.18 | 3.93 | 7.47 | 7.86 | 13.43 |
 
 Both Bevy builds use the default High FXAA thresholds and High SMAA.
-Three uses its stock [passes or TSL nodes](../../../.claude/skills/run-iron/mesh-post.mjs)
+Three uses its stock passes or TSL nodes (`mesh-post.mjs`, retired)
 including Medium SMAA. FXAA receives sRGB input and SMAA linear input
 on Three. These are practical configurations with different algorithms,
 intermediates and presets. We verified the sample counts, scene colors,

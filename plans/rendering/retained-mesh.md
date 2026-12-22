@@ -142,7 +142,7 @@ pass compares the packed input with its previous values and uploads the
 changed span. Resizing the layout rewrites the active prefix. A rectangular
 clip takes the shared unit quad. Empty clip scopes disappear during recording.
 
-The [browser check](../../.claude/skills/run-iron/retained-line.mjs) counts
+The browser check (`retained-line.mjs`, retired) counts
 WebGPU API calls across all views during the 60-step return drag and
 settling period. The same totals appeared with the atlas enabled and disabled.
 

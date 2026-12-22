@@ -109,6 +109,7 @@ pub fn call(app:&mut WorkerApp,name:&str,args:&[Value])->Result<String,String>{
         "library_describe" => { arity(args,1)?; crate::engine_api::library_describe(app,argument::<String>(args,0)?) },
         "leaf_json" => { arity(args,2)?; crate::engine_api::document_leaf_json(app,argument::<Vec<String>>(args,0)?,argument::<String>(args,1)?) },
         "inspect" => { arity(args,1)?; crate::engine_api::document_inspect(app,argument::<String>(args,0)?) },
+        "inspect_nodes" => { arity(args,1)?; crate::engine_api::document_inspect_nodes(app,argument::<Vec<String>>(args,0)?) },
         "connections" => { arity(args,1)?; crate::engine_api::document_connections(app,argument::<String>(args,0)?) },
         "component" => { arity(args,3)?; crate::engine_api::document_component(app,argument::<String>(args,0)?,argument::<String>(args,1)?,argument::<bool>(args,2)?) },
         "inspect_patch" => { arity(args,2)?; crate::engine_api::document_inspect_patch(app,argument::<String>(args,0)?,argument::<String>(args,1)?) },

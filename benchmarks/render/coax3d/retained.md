@@ -176,7 +176,7 @@ PROFILE=wasm-bench BACKENDS=webgpu .claude/skills/run-iron/build.sh
 ```
 
 [Probe](retained.rs) · [GPU timestamps](retained.js) ·
-[Harness](../../../.claude/skills/run-iron/coax-cpu.mjs) ·
+Harness (`coax-cpu.mjs`, retired) ·
 [Checks](check_retained.py) · [Sweep A](../results/retained-first.json) · [Sweep B](../results/retained.json).
 To reverse launch order, run the scenes in reverse and the CPU launch before
 stock in each scene. Pass the saved JSON to the checker to recheck aggregates without screenshots.

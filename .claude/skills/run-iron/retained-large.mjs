@@ -7,6 +7,7 @@ const browser = await chromium.launch({
   args: ["--use-angle=metal", "--enable-gpu"],
 });
 // 3,000 curved shapes; one stretch sits in a translucent group, one is clipped.
+// Then 200 lone translucent shapes and 12 small groups of overlapping ones.
 const cell = (i) => {
   const x = (i % 60) * 14 + 20, y = Math.floor(i / 60) * 12 + 20;
   return `<path d="M${x} ${y}C${x + 12} ${y - 4} ${x + 12} ${y + 12} ${x + 2} ${y + 10}Z" fill="#${((i * 7919) % 0xffffff).toString(16).padStart(6, "0")}"/>`;
@@ -14,6 +15,8 @@ const cell = (i) => {
 const cells = (a, b) => Array.from({ length: b - a }, (_, i) => cell(a + i)).join("");
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640"><defs><clipPath id="c"><circle cx="440" cy="420" r="150"/></clipPath></defs>
 ${cells(0, 1000)}<g opacity=".5">${cells(1000, 1400)}</g><g clip-path="url(#c)">${cells(1400, 2200)}</g>${cells(2200, 3000)}
+${Array.from({ length: 200 }, (_, i) => `<path d="M${30 + (i % 40) * 20} ${560 + Math.floor(i / 40) * 12}l14 2l-6 9z" fill="#0044cc" opacity=".5"/>`).join("")}
+${Array.from({ length: 12 }, (_, i) => `<g opacity=".6"><path d="M${60 + i * 60} 300l40 6l-20 30z" fill="#ffaa00"/><path d="M${75 + i * 60} 296l30 24l-34 12z" fill="#00aaaa"/></g>`).join("")}
 <path d="M600 60L760 80L740 200L620 180Z" fill="#dd2200"/></svg>`;
 try {
   const page = await browser.newPage({
@@ -24,6 +27,19 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => /panicked|GPUValidation/i.test(m.text()) && errors.push(m.text()));
+  // Count the worker's render passes and texture allocations.
+  await page.route(/src-ui\/worker\.ts/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()) + `
+;{const count={passes:0,textures:0,submits:0};const tap=(type,name,key)=>{const f=type.prototype[name];type.prototype[name]=function(...a){count[key]++;return f.apply(this,a)}};
+tap(GPUCommandEncoder,"beginRenderPass","passes");tap(GPUDevice,"createTexture","textures");tap(GPUQueue,"submit","submits");
+const channel=new BroadcastChannel("gpu-count");channel.onmessage=()=>channel.postMessage({...count})}` });
+  });
+  const gpu = () => page.evaluate(() => new Promise((done) => {
+    const channel = new BroadcastChannel("gpu-count");
+    channel.onmessage = (e) => (channel.close(), done(e.data));
+    channel.postMessage(0);
+  }));
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage;
     window.__sent = {};
@@ -85,6 +101,20 @@ try {
   assert((sent.setUiInterest ?? 0) <= 8, `${sent.setUiInterest} interest lists`);
   assert((sent.inspect ?? 0) + (sent.inspect_nodes ?? 0) <= 8, JSON.stringify(sent));
   await page.mouse.move(r.x + 880, r.y + 660);
+  // The import is still selected, so its outline moves with the page.
+  const cheap = async (name, f) => {
+    const a = await gpu();
+    await f();
+    const b = await gpu();
+    const frames = b.submits - a.submits;
+    assert(frames >= 4, `${name}: ${frames} frames`);
+    // Only layers crossing the panel's edge may need pixels again.
+    assert((b.passes - a.passes) / frames <= 12, `${name}: ${(b.passes - a.passes) / frames} passes a frame`);
+    assert((b.textures - a.textures) / frames <= 8, `${name}: ${(b.textures - a.textures) / frames} textures a frame`);
+  };
+  await cheap("pan", () => wheel(null, [3, 3, 3, 3, -3, -3, -3, -3]));
+  await cheap("zoom", () => wheel("Control", [-3, -3, -3, 3, 3, 3]));
+  await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 
@@ -141,6 +171,33 @@ try {
   await page.keyboard.press("Meta+Shift+z");
   await wheel(null, [-7]);
   assert((await picture()).equals(moved), "redo did not restore the drawing");
+  // A flat page replays a bundle, which needs no textures. An edit does.
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty&showcase=0");
+  await page.waitForFunction(() => window.__documentOpened && window.__iron?.engine === "retained");
+  await page.evaluate((x) => window.__iron.importSvg(x), `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640">${cells(0, 3000)}</svg>`);
+  await page.waitForTimeout(400);
+  const script = async (body) => {
+    const r = await page.evaluate((s) => window.__iron.code.run(s), body);
+    assert(r.ok, JSON.stringify(r));
+    await page.waitForTimeout(400);
+  };
+  await script(`
+    const page=(await iron.index()).compositions.find(c=>c.dims==="2d").id;
+    const tx=await iron.tx();
+    tx.createCodeModel(page,{name:"Cells",inputs:{},source:"function run(_,ui){return {scene:[ui.raster({key:'cells',x:640,y:480,width:100,height:60,cols:2,rows:1,values:[0,1],palette:['#00ff00','#ff00ff']})]}}"});
+    const r=await tx.commit("Cells"); if(!r.ok)throw Error(JSON.stringify(r.errors));
+  `);
+  assert((await work()).raster_bytes >= 8, "the image was not drawn");
+  await page.mouse.move(r.x + 100, r.y + 500);
+  await wheel(null, [4, -4]);
+  const path = (await page.evaluate(() => window.__iron.view({ fidelity: "full" }))).match(/<path id="([^"]+)"/)[1];
+  const edit = await spent(async () => {
+    const r = await page.evaluate((x) => window.__iron.edit(x), `<edit><set id="${path}" x="6"/></edit>`);
+    assert(r.ok, JSON.stringify(r));
+    await page.waitForTimeout(300);
+  });
+  assert(edit.leaf_patches >= 1 && edit.placements < 600, JSON.stringify(edit));
+  await matches("edit beside an image");
   assert.deepEqual(errors, []);
   console.log("PASS retained-large", JSON.stringify({ pan: pan.compose_ms / pan.presents, zoom: zoom.compose_ms / zoom.presents, drag: drag.compose_ms / drag.presents }));
 } finally {

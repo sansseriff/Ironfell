@@ -3,6 +3,9 @@ use super::*;
 use iron_document::copy::{self, Fragment, Placement};
 use kurbo::Rect;
 
+/// Heap reserved per byte of a large SVG. More did not import a 14 MB map faster.
+const HEAP_PER_BYTE: usize = 16;
+
 impl Editor {
     pub(super) fn copy_shapes(&self) {
         let text = match copy::fragment(&self.doc, &self.selection, &self.instance) {
@@ -69,6 +72,10 @@ impl Editor {
         share: bool,
         at: Option<(f32, f32)>,
     ) -> Result<Value, String> {
+        // The document, its drawing and the triangles take many times the text.
+        if text.len() > 1 << 20 {
+            super::heap::reserve(text.len().saturating_mul(HEAP_PER_BYTE).min(512 << 20));
+        }
         let svg = iron_svg::import_with(text, share)?;
         self.insert_fragment(svg.fragment, at, "Import SVG")?;
         Ok(

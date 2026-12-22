@@ -644,8 +644,8 @@ impl Editor {
             }
         }
         let mut retry = false;
-        let sharpen = self.gpu.as_ref().is_some_and(panels::Panels::sharpen_due);
-        if self.changed || reset || authored || !delta.is_empty() || out.changed || sharpen {
+        let finish = self.gpu.as_ref().is_some_and(panels::Panels::finish_due);
+        if self.changed || reset || authored || !delta.is_empty() || out.changed || finish {
             if let Some(gpu) = &mut self.gpu {
                 let overlay = if let Some((panel, c)) = &self.crop {
                     self.views
@@ -1936,7 +1936,7 @@ pub fn needs_frame(id: u64) -> bool {
             || e.changed
             || e.continuous
             || e.captures.waiting()
-            || e.gpu.as_ref().is_some_and(panels::Panels::sharpening)
+            || e.gpu.as_ref().is_some_and(panels::Panels::unfinished)
             || e.doc.changes_pending()
             || e.doc.query_tick_due()
             || e.doc.authored().version().0 != e.version

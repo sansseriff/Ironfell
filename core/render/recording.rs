@@ -197,6 +197,41 @@ pub enum DrawCmd {
     PopLayer,
 }
 
+/// Past this many path elements, keep the layer: refilling the path on each
+/// step of a fade costs more than compositing it.
+const FOLD_ELEMENTS: usize = 1_000;
+
+/// Move an opacity layer around a single fill or stroke into its colour. One
+/// paint covers each pixel once, so the result is the same without the
+/// layer's texture and pass. Clips between the two stay where they are.
+pub fn fold_opacity(cmds: &mut Vec<DrawCmd>) {
+    // Backwards, so nested layers fold from the inside out.
+    for i in (0..cmds.len()).rev() {
+        let DrawCmd::PushOpacity { opacity, .. } = cmds[i] else { continue };
+        let clips = cmds[i + 1..].iter().take_while(|c| matches!(c, DrawCmd::PushClip { .. })).count();
+        let at = i + 1 + clips;
+        // The clips' pops and the layer's own.
+        if !cmds.get(at + 1..at + 2 + clips).is_some_and(|c| c.iter().all(|c| matches!(c, DrawCmd::PopLayer))) {
+            continue;
+        }
+        match &mut cmds[at] {
+            DrawCmd::Fill { brush, shape, .. } | DrawCmd::Stroke { brush, shape, .. } => {
+                // A series can draw overlapping markers as separate instances.
+                if matches!(shape, Shape::Series(_)) || matches!(shape, Shape::Path(p) if p.elements().len() > FOLD_ELEMENTS) {
+                    continue;
+                }
+                match brush {
+                    Brush::Solid(c) => *c = c.multiply_alpha(opacity),
+                    Brush::Gradient(g) => *g = std::mem::take(g).multiply_alpha(opacity),
+                }
+            }
+            _ => continue,
+        }
+        cmds.remove(at + 1);
+        cmds.remove(i);
+    }
+}
+
 /// A recorded list of commands and what is derived from it, computed once
 /// when the list changes and shared from then on: by the component, by the
 /// backend's mirror, and by every view that draws the same chunk
@@ -471,5 +506,53 @@ mod tests {
         let DrawCmd::PushBlur { bounds, .. } = &cmds[0] else { panic!("{cmds:?}") };
         // σ 4 in a 2× space spreads 3σ = 24 list px.
         assert_eq!(*bounds, Rect::new(-14.0, -14.0, 44.0, 44.0));
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::*;
+
+    fn paint(alpha: f32) -> DrawCmd {
+        DrawCmd::Fill {
+            transform: Affine::IDENTITY,
+            brush: Color::new([1., 0.5, 0., alpha]).into(),
+            fill_rule: Fill::NonZero,
+            shape: Rect::new(0., 0., 4., 4.).into(),
+        }
+    }
+    fn layer(opacity: f32) -> DrawCmd {
+        DrawCmd::PushOpacity { opacity, bounds: Rect::ZERO }
+    }
+    fn clip() -> DrawCmd {
+        DrawCmd::PushClip { transform: Affine::IDENTITY, shape: Rect::new(0., 0., 2., 2.).into() }
+    }
+    fn folded(mut cmds: Vec<DrawCmd>) -> Vec<DrawCmd> {
+        fold_opacity(&mut cmds);
+        cmds
+    }
+
+    #[test]
+    fn opacity_around_one_paint_becomes_its_colour() {
+        use DrawCmd::PopLayer as Pop;
+        assert_eq!(folded(vec![layer(0.5), paint(0.5), Pop]), [paint(0.25)]);
+        assert_eq!(folded(vec![layer(0.5), layer(0.5), paint(1.), Pop, Pop]), [paint(0.25)]);
+        assert_eq!(folded(vec![layer(0.5), clip(), paint(1.), Pop, Pop]), [clip(), paint(0.5), Pop]);
+        assert_eq!(folded(vec![clip(), layer(0.5), paint(1.), Pop, Pop]), [clip(), paint(0.5), Pop]);
+    }
+
+    #[test]
+    fn overlapping_paints_and_split_layers_keep_their_layer() {
+        use DrawCmd::PopLayer as Pop;
+        for cmds in [
+            vec![layer(0.5), paint(1.), paint(1.), Pop],
+            // A layer that later items close.
+            vec![layer(0.5), paint(1.)],
+            vec![layer(0.5), clip(), paint(1.), Pop],
+            vec![layer(0.5), clip(), paint(1.), Pop, paint(1.), Pop],
+            vec![layer(0.5), DrawCmd::PushBlur { transform: Affine::IDENTITY, std_dev: 2., bounds: Rect::ZERO }, paint(1.), Pop, Pop],
+        ] {
+            assert_eq!(folded(cmds.clone()), cmds);
+        }
     }
 }

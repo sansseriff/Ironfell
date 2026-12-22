@@ -359,3 +359,19 @@ metadata. Native paste events still provide trusted browser access. The shell
 still lists tool keys and held camera keys and handles lifecycle cancellation.
 Move those lists to shared command metadata before claiming arbitrary key
 remapping. Next test nested images, low-memory wake and [large SVG replay](../research/svg-residency.md).
+
+## Large SVG import in iron_engine
+
+21 December 2026, Chrome WebGPU headless, 1×, single runs. The 11 MB Prussia coat of
+arms ended the session. kurbo 0.13.1 and 0.13.2 return NaN points when stroking some
+short straight cubics whose handles meet an endpoint, and lyon panics on NaN. Nine of
+7,987 outlines in that file were affected, none in two 50k-node maps. The renderer now
+flattens such a path before stroking, and refuses non-finite input before lyon. Drawing
+and dash picking share the helper. The file imports and draws.
+
+Paris map, 50,628 nodes: ~7 s import (4.8 s building geometry), 35 ms per pan frame with
+all ~50,000 placements revisited, 78–134 ms per zoom frame. Isolated layers disable pan
+replay for the whole page (`Scene::retain_pan`). 5,000 plain paths panned in 0.1 ms and
+dragged one shape in 2.8 ms, visiting every placement. 20,000 ungrouped paths blocked for
+about 10 s while the shell resent its growing list of watched IDs (`publishInterests`).
+Next fix those three costs, then decide on raster tiles.

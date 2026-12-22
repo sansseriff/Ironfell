@@ -503,7 +503,7 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
                         || style.end_cap != kurbo::Cap::Round
                         || style.join != kurbo::Join::Round =>
                 {
-                    kurbo::stroke(path.iter(), style, &Default::default(), 0.1).contains(p)
+                    mesh::stroke(path, style, 0.1).contains(p)
                 }
                 Shape::Path(path) => {
                     // Give fine round strokes a CSS-pixel target even under nonuniform transforms.

@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Large SVG import](rendering/implementation/qualification.md#large-svg-import-in-iron_engine) | 2026-12-21 · iron_engine no longer crashes on strokes that kurbo returns as NaN. Pan, zoom and watched-ID costs at 50k nodes measured, not fixed. [Test cleanup and 44 missing operations](rendering/implementation/test-cleanup.md) listed. |
 | [Image placement and crop](rendering/implementation/qualification.md#image-placement-and-crop-in-iron_engine) | 2026-12-21 · iron_engine verified PNG, JPEG and HEIC, one-step crop undo, texture sharing, binary export and editable SVG drop. Large SVG scaling remains open. |
 | [Independent interaction layers](rendering/implementation/qualification.md#independent-interaction-layers-in-iron_engine) | 2026-12-21 · iron_engine hover and selection skipped document and camera draws. Animated square duplication reused 3D. Chrome 1× and 2× verified radius handles, Alt-drag, Ctrl/Cmd copy and paste, cancellation and undo. Next measure hit testing and allocation at scale. |
 | [View contexts and chrome](rendering/implementation/qualification.md#view-contexts-and-chrome-in-iron_engine) | 2026-12-21 · iron_engine exposes context definitions, inspection and assignment in JS. Nested tools, hover, resize, cursor and move guides passed in Chrome at 1× and 2×. Next profile hover changes and qualify resize guides. |

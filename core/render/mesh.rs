@@ -72,11 +72,24 @@ fn fill(
         _ => shape.to_path(),
     };
     let path = if let Some(style) = style {
-        kurbo::stroke(path, style, &Default::default(), tol)
+        stroke(&path, style, tol)
     } else {
         path
     };
     triangulate(out, tess, &path, rule, m, color, tol);
+}
+
+/// A stroke's outline. kurbo 0.13 returns NaN points for some short straight
+/// cubics whose handles meet an endpoint, which Inkscape files contain. Their
+/// flattened form strokes correctly, so only those paths pay for it.
+pub(super) fn stroke(path: &BezPath, style: &kurbo::Stroke, tol: f64) -> BezPath {
+    let outline = kurbo::stroke(path.iter(), style, &Default::default(), tol);
+    if outline.is_finite() {
+        return outline;
+    }
+    let mut flat = BezPath::new();
+    kurbo::flatten(path.iter(), tol / 8., |el| flat.push(el));
+    kurbo::stroke(flat, style, &Default::default(), tol)
 }
 
 fn triangulate(
@@ -89,6 +102,11 @@ fn triangulate(
     tol: f64,
 ) {
     use kurbo::PathEl::*;
+    // lyon panics on NaN, and a panic in wasm ends the session.
+    if !path.is_finite() {
+        log::warn!("skipped a path with non-finite points");
+        return;
+    }
     let mut b = Path::builder();
     let mut open = false;
     let pt = |p: Point| point(p.x as f32, p.y as f32);
@@ -1963,9 +1981,9 @@ mod tests {
         moved[2..].copy_from_slice(&[10., 11.]);
         words.extend([5.; 18]);
         moved.extend([5.; 18]);
-        assert_eq!(super::super::changed_range(&words, &moved), 2..4);
-        assert!(super::super::changed_range(&words, &words).is_empty());
-        assert_eq!(super::super::changed_range(&words, &moved[..4]), 0..4);
+        assert_eq!(crate::retained_buffer::changed_range(&words, &moved), 2..4);
+        assert!(crate::retained_buffer::changed_range(&words, &words).is_empty());
+        assert_eq!(crate::retained_buffer::changed_range(&words, &moved[..4]), 0..4);
     }
 
     #[test]
@@ -1985,6 +2003,53 @@ mod tests {
             );
             assert_eq!(area(&t), expected);
         }
+    }
+
+    #[test]
+    fn strokes_of_degenerate_cubics_stay_finite() {
+        // From the Prussia coat of arms. The last digits decide whether kurbo fails.
+        for p in [
+            [(296.596, 481.461), (296.599, 481.461), (296.599, 481.461), (296.599, 481.461)],
+            [
+                (435.2612, 1626.8959),
+                (435.25739999999996, 1626.8919),
+                (435.26120000000003, 1626.8959),
+                (435.2574, 1626.8919),
+            ],
+        ] {
+            let mut path = BezPath::new();
+            path.move_to(p[0]);
+            path.curve_to(p[1], p[2], p[3]);
+            let style = kurbo::Stroke::new(0.1012);
+            assert!(!kurbo::stroke(path.iter(), &style, &Default::default(), 0.1).is_finite(), "kurbo fixed {p:?}");
+            let mut t = Triangles::new();
+            fill(
+                &mut t,
+                &mut FillTessellator::new(),
+                &Shape::from(path),
+                Some(&style),
+                Fill::NonZero,
+                Affine::IDENTITY,
+                Color::WHITE,
+                1.,
+            );
+            assert!(area(&t) > 0.005);
+        }
+        let mut t = Triangles::new();
+        let mut bad = BezPath::new();
+        bad.move_to((0., 0.));
+        bad.line_to((f64::NAN, 1.));
+        bad.line_to((2., 1.));
+        triangulate(
+            &mut t,
+            &mut FillTessellator::new(),
+            &bad,
+            Fill::NonZero,
+            Affine::IDENTITY,
+            Color::WHITE,
+            0.1,
+        );
+        assert!(t.indices.is_empty());
     }
 
     #[test]

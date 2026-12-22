@@ -1,10 +1,10 @@
 use super::*;
 #[path = "capture.rs"]
 mod capture;
-#[path = "probe.rs"]
-mod probe;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "probe.rs"]
+mod probe;
 use iron_document::composition::{self, Dims};
 use iron_document::contexts::{self, Field, Focus, Values};
 use kurbo::{Affine, Point};
@@ -70,7 +70,7 @@ pub struct Editor {
     pub(super) reset: bool,
     dark: bool,
     announced: Vec<NodeId>,
-    interests: Vec<NodeId>,
+    interests: std::collections::HashSet<NodeId>,
     all: bool,
     counts: BTreeMap<String, u64>,
     ticks: u64,
@@ -128,6 +128,7 @@ impl Work {
             row_reuses,
             leaf_patches,
             pan_replays,
+            zoom_replays,
             prepared_draws,
             batch_bytes,
             overlay_updates,
@@ -260,7 +261,7 @@ impl Editor {
             reset: true,
             dark: false,
             announced: vec![],
-            interests: vec![],
+            interests: Default::default(),
             all: false,
             counts: BTreeMap::new(),
             ticks: 0,
@@ -643,7 +644,8 @@ impl Editor {
             }
         }
         let mut retry = false;
-        if self.changed || reset || authored || !delta.is_empty() || out.changed {
+        let sharpen = self.gpu.as_ref().is_some_and(panels::Panels::sharpen_due);
+        if self.changed || reset || authored || !delta.is_empty() || out.changed || sharpen {
             if let Some(gpu) = &mut self.gpu {
                 let overlay = if let Some((panel, c)) = &self.crop {
                     self.views
@@ -1934,6 +1936,7 @@ pub fn needs_frame(id: u64) -> bool {
             || e.changed
             || e.continuous
             || e.captures.waiting()
+            || e.gpu.as_ref().is_some_and(panels::Panels::sharpening)
             || e.doc.changes_pending()
             || e.doc.query_tick_due()
             || e.doc.authored().version().0 != e.version

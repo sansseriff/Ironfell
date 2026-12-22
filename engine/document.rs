@@ -54,7 +54,7 @@ impl Editor {
         let expected = match name {
             "save" | "version" | "scope_info" | "demo" | "showcase" | "schema" | "commands" | "compositions" | "selection" | "entities" | "undo" | "redo"
             | "library_list" | "workspace_strip" | "contexts" | "narrative_list" | "tokens" | "problems" => 0,
-            "load" | "scope_assign" | "scope_template" | "scope_log" | "edit_plan" | "edit_math_sources" | "index" | "view" | "agent_undo" | "inspect"
+            "load" | "scope_assign" | "scope_template" | "scope_log" | "edit_plan" | "edit_math_sources" | "index" | "view" | "agent_undo" | "inspect" | "inspect_nodes"
             | "connections" | "library_describe" | "settled" | "doc_tree" | "doc_find" | "doc_changes" | "colors" | "image_assets" | "image_demand"
             | "composition_info" | "counterparts" | "spatial_query" => 1,
             "scope_freeze" | "edit_plan_math" | "tx_apply" | "tx_plan" | "layers" | "select" | "inspect_patch" | "leaf_json" | "set_run_mode"
@@ -249,6 +249,10 @@ impl Editor {
                 convert_path(store, id, arg(args, 1)?).to_string()
             }
             "inspect" => inspect(store, s(0)?),
+            "inspect_nodes" => {
+                let nodes = arg::<Vec<String>>(args, 0)?;
+                format!("[{}]", nodes.iter().map(|n| inspect(store, n)).collect::<Vec<_>>().join(","))
+            }
             "inspect_scrub" => {
                 let reply = inspect_scrub(store, s(0)?, s(1)?, s(2)?, arg(args, 3)?, arg(args, 4)?, arg(args, 5)?);
                 self.changed = true;

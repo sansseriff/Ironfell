@@ -3210,6 +3210,12 @@ pub fn document_leaf_json(app: &mut WorkerApp, nodes: Vec<String>, leaf: String)
     serde_json::Value::Object(out).to_string()
 }
 
+/// `inspect` for a whole selection in one reply, in the order asked.
+pub fn document_inspect_nodes(app: &mut WorkerApp, nodes: Vec<String>) -> String {
+    let all: Vec<_> = nodes.into_iter().map(|n| document_inspect(app, n)).collect();
+    format!("[{}]", all.join(","))
+}
+
 pub fn document_inspect(app: &mut WorkerApp, node: String) -> String {
     use iron_document::Handle;
     let Ok(id) = node.parse::<iron_document::NodeId>() else { return "null".into() };

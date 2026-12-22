@@ -323,6 +323,39 @@ pub(super) enum Effect {
     Shadow(f32, [f32; 2], Color),
     Blend(peniko::BlendMode),
 }
+impl Effect {
+    /// The same effect with its device-pixel lengths under a moved view.
+    fn shifted(self, shift: Affine) -> Self {
+        let [a, b, c, d, ..] = shift.as_coeffs();
+        let size = |s: f32| (s as f64 * stretch(shift)) as f32;
+        match self {
+            Effect::Blur(s) => Effect::Blur(size(s)),
+            Effect::Shadow(s, [x, y], color) => {
+                let (x, y) = (x as f64, y as f64);
+                Effect::Shadow(
+                    size(s),
+                    [(a * x + c * y) as f32, (b * x + d * y) as f32],
+                    color,
+                )
+            }
+            Effect::Opacity(_) | Effect::Blend(_) => self,
+        }
+    }
+}
+/// How `Scene::place` reused a display list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Placed {
+    Exact,
+    Rough,
+}
+/// The device-space move from one view to another, a plain translation (with
+/// no rounding in its linear part) whenever only the origin differs.
+fn shift(from: Affine, to: Affine) -> Option<Affine> {
+    if from.as_coeffs()[..4] == to.as_coeffs()[..4] {
+        return Some(Affine::translate(to.translation() - from.translation()));
+    }
+    (from.determinant() != 0.).then(|| to * from.inverse())
+}
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Over,
@@ -418,8 +451,11 @@ enum Op {
 pub(super) struct Scene {
     ops: Vec<Op>,
     pan: Option<Pan>,
+    // The view the ops were built for, and how far the view has moved since.
+    anchor: Option<Affine>,
+    shift: Affine,
     batches: Vec<Batch>,
-
+    segments: Vec<Segment>,
     stack: Vec<Option<Draw>>,
     // One independent allocation per pass. Queue writes precede the
     // submission, so neither a sibling view nor a filter can alias it.
@@ -443,8 +479,18 @@ struct Pan {
     camera: Buffer,
     stencil: bool,
     bundle: Option<Vec<(u32, RenderBundle)>>,
-    anchor: kurbo::Vec2,
 }
+// Consecutive page items whose layers and clips all close, so an edit can
+// replace their ops and batches alone. `ops` is an end index until `pack`
+// turns it into a count.
+struct Segment {
+    items: std::ops::Range<usize>,
+    ops: usize,
+    batches: usize,
+}
+/// Enough items per segment that a page keeps few draws, few enough that an
+/// edit replays little.
+const SEGMENT_ITEMS: usize = 256;
 // Each scene owns only its last visible sources. Slices share the original
 // buffers (at most BATCH_BYTES each), never a chain of earlier batches.
 type Source = (Arc<Triangles>, Affine);
@@ -475,6 +521,13 @@ struct Locations {
     entries: Vec<((usize, u32), Option<usize>)>,
 }
 impl Locations {
+    fn of(old: &[Batch]) -> Self {
+        let mut lookup = Self::default();
+        for (i, batch) in old.iter().enumerate().rev() {
+            lookup.prepend(i, batch.mesh.range.end, &batch.sources);
+        }
+        lookup
+    }
     fn prepend(&mut self, batch: usize, mut end: u32, sources: &[Source]) {
         for source in sources.iter().rev() {
             end -= source.0.indices.len() as u32;
@@ -575,77 +628,157 @@ impl Batch {
     }
 }
 
+fn pack_run(
+    d: &Device,
+    ops: Vec<Op>,
+    translation: kurbo::Vec2,
+    old: &[Batch],
+    lookup: &mut Locations,
+) -> (Vec<Op>, Vec<Batch>, usize) {
+    // A document edit following a pan must not relocate every block.
+    let camera = Affine::translate(translation);
+    let local = Affine::translate(-translation);
+    let mut packed = Vec::new();
+    let mut batches = Vec::new();
+    // Independent leaves repeat their enclosing clips. Adjacent identical
+    // stencil leave/enter pairs cancel, including nested rectangles.
+    let mut ordered = Vec::with_capacity(ops.len());
+    for op in ops {
+        if let (Some(Op::Draw(a)), Op::Draw(b)) = (ordered.last(), &op)
+            && a.mode == Mode::Leave
+            && b.mode == Mode::Enter
+            && a.m == b.m
+            && match (&a.mesh, &b.mesh) {
+                (None, None) => true,
+                (Some(x), Some(y)) => Arc::ptr_eq(x, y),
+                _ => false,
+            }
+        {
+            ordered.pop();
+        } else {
+            ordered.push(op);
+        }
+    }
+    let mut ops = ordered.into_iter().peekable();
+    let mut uploads = 0;
+    while let Some(op) = ops.next() {
+        let Op::Local(t, m) = op else {
+            packed.push(op);
+            continue;
+        };
+        let mut run = vec![(t, local * m)];
+        while let Some(Op::Local(t, m)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
+            run.push((t, local * m));
+        }
+        let plan = pieces(&run, lookup);
+        let mut run = run.into_iter();
+        for piece in plan {
+            let sources: Vec<_> = run.by_ref().take(piece.len).collect();
+            let mesh = if let Some((i, first)) = piece.reuse {
+                old[i].slice(first, &sources)
+            } else {
+                let mut combined = Triangles::new();
+                for source in &sources {
+                    let base = combined.vertices.len() as u32;
+                    combined.vertices.extend(placed_vertices(source));
+                    combined
+                        .indices
+                        .extend(source.0.indices.iter().map(|i| base + i));
+                }
+                uploads += piece.bytes;
+                upload(d, &combined).unwrap()
+            };
+            packed.push(Op::Draw(Draw {
+                mesh: Some(mesh.clone()),
+                m: camera,
+                paint: Paint::Solid,
+                mode: Mode::Over,
+            }));
+            batches.push(Batch { sources, mesh });
+        }
+    }
+    (packed, batches, uploads)
+}
+
 impl Scene {
     pub fn has_bundle(&self) -> bool {
         self.pan.as_ref().is_some_and(|p| p.bundle.is_some())
     }
+    /// A place where an edit may split the page: before item `end`, with every
+    /// earlier layer and clip closed. `last` closes the page whatever its size.
+    pub fn cut(&mut self, end: usize, last: bool) {
+        let first = self.segments.last().map_or(0, |s| s.items.end);
+        if self.stack.is_empty() && (last || end - first >= SEGMENT_ITEMS) {
+            self.segments.push(Segment {
+                items: first..end,
+                ops: self.ops.len(),
+                batches: 0,
+            });
+        }
+    }
     pub fn pack(&mut self, d: &Device, translation: kurbo::Vec2) -> usize {
-        // A document edit following a pan must not relocate every block.
-        let camera = Affine::translate(translation);
-        let local = Affine::translate(-translation);
         let old = std::mem::take(&mut self.batches);
-        let mut lookup = Locations::default();
-        for (i, batch) in old.iter().enumerate().rev() {
-            lookup.prepend(i, batch.mesh.range.end, &batch.sources);
+        let mut lookup = Locations::of(&old);
+        let ops = std::mem::take(&mut self.ops);
+        if self.segments.last().is_none_or(|s| s.ops < ops.len()) {
+            self.segments.push(Segment {
+                items: 0..0,
+                ops: ops.len(),
+                batches: 0,
+            });
         }
-        // Independent leaves repeat their enclosing clips. Adjacent identical
-        // stencil leave/enter pairs cancel, including nested rectangles.
-        let mut ordered = Vec::with_capacity(self.ops.len());
-        for op in self.ops.drain(..) {
-            if let (Some(Op::Draw(a)), Op::Draw(b)) = (ordered.last(), &op)
-                && a.mode == Mode::Leave
-                && b.mode == Mode::Enter
-                && a.m == b.m
-                && match (&a.mesh, &b.mesh) {
-                    (None, None) => true,
-                    (Some(x), Some(y)) => Arc::ptr_eq(x, y),
-                    _ => false,
-                }
-            {
-                ordered.pop();
-            } else {
-                ordered.push(op);
-            }
-        }
-        let mut ops = ordered.into_iter().peekable();
+        let mut ops = ops.into_iter();
+        let mut start = 0;
         let mut uploads = 0;
-        while let Some(op) = ops.next() {
-            let Op::Local(t, m) = op else {
-                self.ops.push(op);
-                continue;
-            };
-            let mut run = vec![(t, local * m)];
-            while let Some(Op::Local(t, m)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
-                run.push((t, local * m));
-            }
-            let plan = pieces(&run, &mut lookup);
-            let mut run = run.into_iter();
-            for piece in plan {
-                let sources: Vec<_> = run.by_ref().take(piece.len).collect();
-                let mesh = if let Some((i, first)) = piece.reuse {
-                    old[i].slice(first, &sources)
-                } else {
-                    let mut combined = Triangles::new();
-                    for source in &sources {
-                        let base = combined.vertices.len() as u32;
-                        combined.vertices.extend(placed_vertices(source));
-                        combined
-                            .indices
-                            .extend(source.0.indices.iter().map(|i| base + i));
-                    }
-                    uploads += piece.bytes;
-                    upload(d, &combined).unwrap()
-                };
-                self.ops.push(Op::Draw(Draw {
-                    mesh: Some(mesh.clone()),
-                    m: camera,
-                    paint: Paint::Solid,
-                    mode: Mode::Over,
-                }));
-                self.batches.push(Batch { sources, mesh });
-            }
+        for segment in &mut self.segments {
+            let end = std::mem::replace(&mut segment.ops, 0);
+            let run = ops.by_ref().take(end - start).collect();
+            start = end;
+            let (packed, batches, bytes) = pack_run(d, run, translation, &old, &mut lookup);
+            segment.ops = packed.len();
+            segment.batches = batches.len();
+            self.ops.extend(packed);
+            self.batches.extend(batches);
+            uploads += bytes;
         }
         uploads
+    }
+    /// The segments drawing `items`, when the kept list can be patched.
+    pub fn segments_of(&self, items: &[usize]) -> Option<Vec<(usize, std::ops::Range<usize>)>> {
+        self.anchor?;
+        if self.segments.len() < 2 {
+            return None;
+        }
+        let mut found = std::collections::BTreeMap::new();
+        for &item in items {
+            let i = self.segments.partition_point(|s| s.items.end <= item);
+            found.insert(i, self.segments.get(i)?.items.clone());
+        }
+        Some(found.into_iter().collect())
+    }
+    /// The view this list was built for, which a patch must be built for too.
+    pub fn anchor(&self) -> Option<Affine> {
+        self.anchor
+    }
+    /// Replace one segment with newly recorded ops. Call `retain` afterwards.
+    pub fn replace(&mut self, d: &Device, index: usize, fresh: Scene) -> usize {
+        let translation = self.anchor.expect("kept list").translation();
+        let before = &self.segments[..index];
+        let first = before.iter().map(|s| s.ops).sum::<usize>();
+        let batch = before.iter().map(|s| s.batches).sum::<usize>();
+        let segment = &mut self.segments[index];
+        let old: Vec<_> = self
+            .batches
+            .splice(batch..batch + segment.batches, [])
+            .collect();
+        let mut lookup = Locations::of(&old);
+        let (ops, batches, bytes) = pack_run(d, fresh.ops, translation, &old, &mut lookup);
+        let range = first..first + segment.ops;
+        segment.ops = ops.len();
+        segment.batches = batches.len();
+        self.ops.splice(range, ops);
+        self.batches.splice(batch..batch, batches);
+        bytes
     }
     pub fn draw_count(&self) -> usize {
         self.ops
@@ -654,12 +787,15 @@ impl Scene {
             .count()
     }
 
-    pub fn retain_pan(&mut self, d: &Device, anchor: kurbo::Vec2) {
-        // Isolated layer extents depend on the viewport. Stencil references
-        // are pass state, so split at depth boundaries during recording.
+    /// Keep this display list for later views of the same content (`place`).
+    /// The first op is the viewport's background, which never moves.
+    pub fn retain(&mut self, d: &Device, view: Affine) {
+        self.anchor = Some(view);
+        // Isolated layer extents depend on the viewport, so only a flat page
+        // becomes a bundle. Stencil references are pass state: split at
+        // depth boundaries during recording.
         if self.ops.len() > 1 && self.ops.iter().all(|op| matches!(op, Op::Draw(_))) {
             self.pan = Some(Pan {
-                anchor,
                 stencil: self
                     .ops
                     .iter()
@@ -674,21 +810,39 @@ impl Scene {
             });
         }
     }
-    pub fn translate(&self, q: &Queue, offset: kurbo::Vec2) -> bool {
-        let Some(pan) = &self.pan else {
-            return false;
-        };
-        let v = offset - pan.anchor;
-        q.write_buffer(
-            &pan.camera,
-            8,
-            bytemuck::cast_slice(&[v.x as f32, v.y as f32]),
-        );
-        true
+    /// Show the kept display list at another view without visiting the page.
+    /// A pan is exact. A zoom, only when `rough`, scales geometry whose curves
+    /// were flattened for the old scale: rebuild once the zoom settles.
+    pub fn place(&mut self, q: &Queue, view: Affine, rough: bool) -> Option<Placed> {
+        let shift = shift(self.anchor?, view)?;
+        if shift.as_coeffs()[..4] == [1., 0., 0., 1.] {
+            self.shift = shift;
+            let v = shift.translation();
+            if let Some(pan) = &self.pan {
+                q.write_buffer(
+                    &pan.camera,
+                    8,
+                    bytemuck::cast_slice(&[v.x as f32, v.y as f32]),
+                );
+            }
+            return Some(Placed::Exact);
+        }
+        // Point markers were uploaded at their screen scale.
+        let points = |op: &Op| matches!(op, Op::Draw(d) if matches!(d.paint, Paint::Points(..)));
+        if !rough || !(0.5..=2.).contains(&stretch(shift)) || self.ops.iter().any(points) {
+            return None;
+        }
+        // The bundle's placements are about to be overwritten.
+        self.pan = None;
+        self.shift = shift;
+        Some(Placed::Rough)
     }
     pub fn reset(&mut self) {
         self.pan = None;
+        self.anchor = None;
+        self.shift = Affine::IDENTITY;
         self.ops.clear();
+        self.segments.clear();
         self.stack.clear();
     }
     pub fn begin(&mut self, e: Effect) {
@@ -1379,6 +1533,12 @@ impl Renderer {
         }
         let mut layers = vec![];
         let mut draws = vec![];
+        // A fresh bundle records its placements unmoved; its camera moves them.
+        let shift = if scene.pan.is_some() {
+            Affine::IDENTITY
+        } else {
+            scene.shift
+        };
         let mut pass_index = 0;
         let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw]| {
             if pass_index == scene.placements.len() {
@@ -1396,12 +1556,19 @@ impl Renderer {
             );
             pass_index += 1;
         };
+        let mut background = true;
         let mut ops = scene.ops.iter().peekable();
         while let Some(op) = ops.next() {
             match op {
                 Op::Local(..) => unreachable!("pack page before rendering"),
-                Op::Draw(draw) => draws.push(draw.clone()),
-                Op::Begin(effect) => layers.push((*effect, draws.len())),
+                Op::Draw(draw) => {
+                    let mut draw = draw.clone();
+                    if !std::mem::take(&mut background) {
+                        draw.m = shift * draw.m;
+                    }
+                    draws.push(draw);
+                }
+                Op::Begin(effect) => layers.push((effect.shifted(shift), draws.len())),
                 Op::End => {
                     let (effect, n) = layers.pop().unwrap();
                     if matches!(ops.peek(), Some(Op::End))
@@ -1983,7 +2150,10 @@ mod tests {
         moved.extend([5.; 18]);
         assert_eq!(crate::retained_buffer::changed_range(&words, &moved), 2..4);
         assert!(crate::retained_buffer::changed_range(&words, &words).is_empty());
-        assert_eq!(crate::retained_buffer::changed_range(&words, &moved[..4]), 0..4);
+        assert_eq!(
+            crate::retained_buffer::changed_range(&words, &moved[..4]),
+            0..4
+        );
     }
 
     #[test]
@@ -2006,10 +2176,33 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_view_shifts_geometry_and_scales_effects() {
+        let anchor = Affine::new([1.5, 0., 0., 1.5, 40., -7.]);
+        let pan = Affine::new([1.5, 0., 0., 1.5, 41.25, 9.]);
+        let moved = shift(anchor, pan).unwrap();
+        assert_eq!(moved.as_coeffs(), [1., 0., 0., 1., 1.25, 16.]);
+        let zoom = Affine::new([3., 0., 0., 3., -20., 5.]);
+        let p = Point::new(12., 34.);
+        let scaled = shift(anchor, zoom).unwrap();
+        assert!((scaled * (anchor * p) - zoom * p).hypot() < 1e-9);
+        let Effect::Shadow(blur, offset, _) =
+            Effect::Shadow(4., [3., -2.], Color::BLACK).shifted(scaled)
+        else {
+            unreachable!()
+        };
+        assert_eq!((blur, offset), (8., [6., -4.]));
+        assert!(shift(Affine::scale(0.), zoom).is_none());
+    }
+    #[test]
     fn strokes_of_degenerate_cubics_stay_finite() {
         // From the Prussia coat of arms. The last digits decide whether kurbo fails.
         for p in [
-            [(296.596, 481.461), (296.599, 481.461), (296.599, 481.461), (296.599, 481.461)],
+            [
+                (296.596, 481.461),
+                (296.599, 481.461),
+                (296.599, 481.461),
+                (296.599, 481.461),
+            ],
             [
                 (435.2612, 1626.8959),
                 (435.25739999999996, 1626.8919),
@@ -2021,7 +2214,10 @@ mod tests {
             path.move_to(p[0]);
             path.curve_to(p[1], p[2], p[3]);
             let style = kurbo::Stroke::new(0.1012);
-            assert!(!kurbo::stroke(path.iter(), &style, &Default::default(), 0.1).is_finite(), "kurbo fixed {p:?}");
+            assert!(
+                !kurbo::stroke(path.iter(), &style, &Default::default(), 0.1).is_finite(),
+                "kurbo fixed {p:?}"
+            );
             let mut t = Triangles::new();
             fill(
                 &mut t,

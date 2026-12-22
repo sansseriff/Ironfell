@@ -104,58 +104,41 @@
    *  query's status). */
   type EntityState = { node: string; name: string | null; kind: "accumulate" | "trace" | "query"; text: string | null; detail: string | null };
   type Inspected = { node: string; type: string; name: string | null; components: { kind: string; fields: Field[] }[]; addable: string[]; removable: string[]; component: { entity: string; name: string | null; def: string | null; linked: boolean; inputs: Field[]; context: { name: string; from: string | null; provider: string | null; text: string | null }[]; ports?: EntityPort[]; pictures?: { page: string; name: string | null; figure: string }[]; state?: EntityState[]; awake?: boolean; def_id?: string } | null; main: MainInfo | null; port: PortInfo | null; table: string | null; sections: string[]; constraints?: { node: string; horizontal: string; vertical: string } | null; problems?: string[] };
-  let inspected: Inspected | null = $state(null);
+  // Replaced whole on every read, never edited in place: a large selection
+  // must not become thousands of deep proxies.
+  let inspected: Inspected | null = $state.raw(null);
   let setError = $state("");
   let generation = 0;
   let separateCorners = $state(false);
   let strokeAnchor: HTMLDivElement | undefined = $state();
-  let inspections: Inspected[] = $state([]);
+  let inspections: Inspected[] = $state.raw([]);
+  // Colour rows built so far. Artwork can hold thousands of colours, and each row is a full paint editor.
+  const COLOR_ROWS = 8;
+  let colorRows = $state(COLOR_ROWS);
   const colors = $derived(selectionColors(inspections));
+  // One read for the whole selection: its nodes always answer together, so a
+  // scrub never shows a half-updated Mixed state, and a large selection
+  // is one message rather than one per node.
+  function show(results: (Inspected | null)[]) {
+    inspections = results.filter((r) => r !== null);
+    inspected = selectionProperties(inspections);
+  }
   async function refresh() {
     const nodes = [...doc.selection];
     const request = ++generation, session = doc.generation;
-    if (!nodes.length) { inspections = []; inspected = null; return; }
+    if (!nodes.length) { show([]); return; }
     try {
-      const results = await Promise.all(nodes.map(node => doc.command({ op: 'inspect', node })));
-      if (request === generation && session === doc.generation && nodes.join() === doc.selection.join()) {
-        inspections = results.filter((r) => r !== null); inspected = selectionProperties(inspections);
-      }
+      const results = await doc.command({ op: 'inspect_nodes', nodes });
+      if (request === generation && session === doc.generation && nodes.join() === doc.selection.join()) show(results);
     } catch (e) { if (request === generation && session === doc.generation) setError = String(e); }
   }
   $effect(() => {
     void doc.generation;
     const nodes = [...doc.selection];
     generation++;
-    separateCorners = false; inspected = null; inspections = []; setError = "";
+    separateCorners = false; colorRows = COLOR_ROWS; inspected = null; inspections = []; setError = "";
     if (!nodes.length || !active()) return;
-    const results = new Map<string, Inspected>();
-    // One node's inspection alone can arrive mid-scrub, ahead of the
-    // others': merged, the selection would read Mixed for a moment, and
-    // the Fill row (with its open picker) would give way to the mixed
-    // state. So a multi-selection rereads every node in one batch and
-    // applies them together.
-    let live = true, reading = false, again = false;
-    const readAll = async () => {
-      if (reading) { again = true; return; }
-      reading = true;
-      try {
-        do {
-          again = false;
-          const all = await Promise.all(nodes.map(node => doc.command({ op: 'inspect', node })));
-          if (!live || again) continue;
-          inspections = all.filter((r) => r !== null);
-          inspected = selectionProperties(inspections);
-        } while (live && again);
-      } catch (e) { if (live) setError = String(e); }
-      finally { reading = false; }
-    };
-    const stops = nodes.map(node => doc.subscribe<Inspected>({ op: 'inspect', node }, r => {
-      results.set(node, r);
-      if (results.size < nodes.length) return;
-      if (nodes.length === 1) { inspections = [r].filter(Boolean); inspected = selectionProperties(inspections); }
-      else void readAll();
-    }, e => { setError = String(e); }));
-    return () => { live = false; for (const stop of stops) stop(); };
+    return doc.subscribe<(Inspected | null)[]>({ op: 'inspect_nodes', nodes }, show, e => { setError = String(e); });
   });
   // Timing (a key, a clip) is not a picture: no picture actions in the title.
   const TIMED = ["key", "clip"];
@@ -841,9 +824,13 @@
       {#if inspections.length === 1}<ConnectionsSection node={inspected.node} />{/if}
       {#if colors.length}
         <Section title="Selection colors" class="property-section" data-section="selection-colors">
-          {#each colors as color (`${color.leaf}:${color.nodes!.join()}`)}
+          {#each colors.slice(0, colorRows) as color (`${color.leaf}:${color.nodes!.join()}`)}
             <PaintRow node={color.nodes![0]} label={`${titles[color.leaf.split(".")[0]] ?? color.field} ${color.text!.slice(0, 7).toUpperCase()}`} {color} onSet={set} onRefresh={refresh} onError={(e) => setError = e} />
           {/each}
+          {#if colors.length > colorRows}
+            {@const more = Math.min(colors.length - colorRows, 24)}
+            <div class="inline-row"><Button small variant="outline" onclick={() => { colorRows += more; }}>Show {more} more</Button><span class="hint">{colorRows} of {colors.length} colors</span></div>
+          {/if}
         </Section>
       {/if}
     </div>

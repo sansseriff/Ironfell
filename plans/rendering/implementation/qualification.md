@@ -369,9 +369,31 @@ short straight cubics whose handles meet an endpoint, and lyon panics on NaN. Ni
 flattens such a path before stroking, and refuses non-finite input before lyon. Drawing
 and dash picking share the helper. The file imports and draws.
 
-Paris map, 50,628 nodes: ~7 s import (4.8 s building geometry), 35 ms per pan frame with
-all ~50,000 placements revisited, 78–134 ms per zoom frame. Isolated layers disable pan
-replay for the whole page (`Scene::retain_pan`). 5,000 plain paths panned in 0.1 ms and
-dragged one shape in 2.8 ms, visiting every placement. 20,000 ungrouped paths blocked for
-about 10 s while the shell resent its growing list of watched IDs (`publishInterests`).
-Next fix those three costs, then decide on raster tiles.
+CPU cost per drawn frame on the Paris map (50,628 nodes), before and after the kept
+drawing was reused for view changes and split into segments for edits:
+
+| | Before | After | Page items visited after |
+| --- | --- | --- | --- |
+| Pan | 35 ms | 8.7 ms zoomed out, 4.0 ms at 100% | 0 |
+| Zoom | 78–134 ms | 7.4 ms, then one exact redraw | 0 until it settles |
+| Drag one shape | 29.4 ms | 4.5 ms | 256 |
+
+- **View changes.** `Scene::place` draws the kept ops through the move since they were
+  built. A flat page still replays its bundle. A page with isolated layers recomputes
+  their extents from the kept draws. Pages over 2,000 items zoom by scaling kept
+  geometry between 0.5× and 2×, and redraw exactly 120 ms after the last zoom step.
+  Smaller pages redraw exactly every zoom frame. Point plots always do.
+- **Edits.** `Scene::cut` splits a page every 256 items wherever all layers and clips are
+  closed, and `Scene::replace` swaps one segment. A layer around the whole page leaves
+  one segment, so its edits still revisit everything. So do pages with 3D embeds,
+  structural edits and edits made before a zoom settles.
+- **Watched IDs.** Importing 5,000 paths sent 6,022 lists (119 MB). `QuerySubscriptions`
+  now sends one per batch, 2 in all. The inspector reads a selection with one
+  `inspect_nodes` call and lists 8 colors at a time. It used to fail above 1,024
+  nodes and build 61,063 elements for 5,000 colors. The inspector now appears 1.0 s
+  after importing 5,000 paths and 3.7 s after 20,000.
+
+`retained-large.mjs` compares the kept drawing with a full redraw, pixel for pixel, after
+a pan, zoom, drag and undo at 1× and 2×. Timings cover the engine's CPU work, not GPU time.
+Import is unchanged at ~7 s, mostly first tessellation. Next move that off the first frame.
+Raster tiles stay out until a real document shows GPU time over budget.

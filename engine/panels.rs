@@ -73,7 +73,20 @@ struct Panel {
     embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
     binding: Option<(TextureView, BindGroup)>,
     scene: mesh::Scene,
+    // When a zoom last reused `scene` at a scale it was not flattened for.
+    rough: Option<f64>,
     cameras: Vec<Camera>,
+}
+
+/// Pages this large zoom by scaling their kept geometry until the zoom has
+/// paused for `SHARPEN_MS`, then redraw at the exact scale. Smaller pages
+/// redraw exactly on every zoom frame.
+const ROUGH_ITEMS: usize = 2_000;
+const SHARPEN_MS: f64 = 120.;
+impl Panel {
+    fn sharpen_due(&self) -> bool {
+        self.rough.is_some_and(|t| now_ms() - t >= SHARPEN_MS)
+    }
 }
 
 struct Chrome {
@@ -92,6 +105,8 @@ struct Page {
     collections: Vec<projection::Collection>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
+    /// The items an edit replaced in place, when nothing else changed.
+    patched: Option<Vec<usize>>,
     damage: Option<Rect>,
     occurrences: HashMap<NodeId, Vec<usize>>,
     // A group may appear through multiple instances. Store compact painting
@@ -330,6 +345,7 @@ impl Page {
             groups,
             dirty: true,
             damage: None,
+            patched: None,
         }
     }
 
@@ -356,6 +372,7 @@ impl Page {
         work: &mut Work,
     ) -> Result<(), (NodeId, &'static str)> {
         self.damage = None;
+        self.patched = None;
         self.dirty = delta.intersects(&self.reads);
         if !self.dirty {
             return Ok(());
@@ -428,6 +445,7 @@ impl Page {
             edits.push((i, item));
         }
         self.dirty = !edits.is_empty();
+        self.patched = Some(edits.iter().map(|(i, _)| *i).collect());
         work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let (old, list) = &mut self.items[i];
@@ -521,6 +539,13 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
 }
 
 impl Panels {
+    /// A panel shows scaled geometry that a later frame will redraw exactly.
+    pub fn sharpening(&self) -> bool {
+        self.panels.values().any(|p| p.rough.is_some())
+    }
+    pub fn sharpen_due(&self) -> bool {
+        self.panels.values().any(Panel::sharpen_due)
+    }
     pub fn hit_changed(&self, view: &View, point: kurbo::Point) -> bool {
         let page = view.page;
         self.pages.get(&page).is_some_and(|p| {
@@ -666,7 +691,7 @@ impl Panels {
             gpu.spatial(&mut panel.cameras, 0, size, view.page, camera, None, view)
         } else {
             let page = Page::project(doc, view.page, None, &mut gpu);
-            gpu.paint(&mut panel, view, size, true, Some(&page), false)
+            gpu.paint(&mut panel, view, size, true, None, Some(&page), false)
         };
         let stride = (size[0] * 4).next_multiple_of(256);
         let buffer = self.d.create_buffer(&BufferDescriptor {
@@ -844,6 +869,7 @@ impl Panels {
                             Ok(()) => {
                                 if spliced {
                                     p.damage = None;
+                                    p.patched = None;
                                 }
                                 p.dirty |= spliced;
                                 return old.unwrap();
@@ -906,14 +932,40 @@ impl Panels {
                 && panel.stamp.is_some_and(|(id, extent, m, orbit, dpr)| {
                     (id, extent, orbit, dpr) == (view.page, size, view.orbit, view.dpr)
                         && m != view.transform
-                        && m.as_coeffs()[..4] == view.transform.as_coeffs()[..4]
                 })
-                && panel.scene.translate(gpu.q, view.transform.translation());
-            if translated {
-                gpu.work.pan_replays += 1;
+                && match panel.scene.place(
+                    gpu.q,
+                    view.transform,
+                    page.is_some_and(|p| p.items.len() > ROUGH_ITEMS),
+                ) {
+                    Some(mesh::Placed::Exact) => {
+                        gpu.work.pan_replays += 1;
+                        panel.rough = None;
+                        true
+                    }
+                    Some(mesh::Placed::Rough) => {
+                        gpu.work.zoom_replays += 1;
+                        panel.rough = Some(now_ms());
+                        true
+                    }
+                    None => false,
+                };
+            // Edits that kept every item in place redraw their segments alone.
+            let patch = page
+                .filter(|_| {
+                    dirty
+                        && panel.stamp == Some(stamp)
+                        && panel.rough.is_none()
+                        && panel.embeds.is_empty()
+                })
+                .and_then(|p| panel.scene.segments_of(p.patched.as_ref()?));
+            let rebuild = (dirty && patch.is_none())
+                || (!dirty && !translated && (panel.stamp != Some(stamp) || panel.sharpen_due()));
+            let patched = patch.is_some();
+            if rebuild {
+                panel.rough = None;
             }
-            let rebuild = dirty || (!translated && panel.stamp != Some(stamp));
-            let mut redraw = rebuild || translated;
+            let mut redraw = dirty || rebuild || translated;
             if page.is_none() {
                 redraw |= gpu.worlds.get(&view.page).is_none_or(|w| w.dirty);
                 if let Some(w) = gpu.worlds.get_mut(&view.page) {
@@ -935,7 +987,7 @@ impl Panels {
             if redraw {
                 changed = true;
                 *counts.entry(view.id.clone()).or_default() += 1;
-                collect |= rebuild;
+                collect |= dirty || rebuild;
                 panel.stamp = Some(stamp);
                 gpu.work.note(|| {
                     format!(
@@ -944,7 +996,9 @@ impl Panels {
                         if page.is_none() {
                             "3D"
                         } else if translated {
-                            "pan replay"
+                            "view replay"
+                        } else if patched {
+                            "page patch"
                         } else if dirty {
                             "page change"
                         } else if rebuild {
@@ -954,7 +1008,7 @@ impl Panels {
                         }
                     )
                 });
-                let image = gpu.paint(&mut panel, view, size, rebuild, page, true);
+                let image = gpu.paint(&mut panel, view, size, rebuild, patch, page, true);
                 if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
                     let group = self.d.create_bind_group(&BindGroupDescriptor {
                         label: None,
@@ -1081,6 +1135,57 @@ impl Panels {
         work.submit_ms += now_ms() - started;
         work.presents += 1;
         true
+    }
+}
+
+/// Record one retained drawing into a scene at `m`, filling its image slot.
+fn replay(
+    (device, queue): (&Device, &Queue),
+    geometry: &mut mesh::Geometry,
+    scene: &mut mesh::Scene,
+    list: &Arc<Recorded>,
+    owner: Option<NodeId>,
+    m: Affine,
+    embed: Option<(mesh::TextureId, Rect, Affine, bool)>,
+) {
+    let mut i = 0;
+    while i < list.cmds().len() {
+        use mesh::Effect;
+        match &list.cmds()[i] {
+            DrawCmd::Texture { .. } => {
+                if let Some((key, r, src, nearest)) = embed {
+                    scene.image(key, m, r, src, nearest, false);
+                }
+            }
+            DrawCmd::PopLayer => scene.pop(),
+            DrawCmd::PushBlend { mode } => scene.begin(Effect::Blend(*mode)),
+            DrawCmd::PushOpacity { opacity, .. } => scene.begin(Effect::Opacity(*opacity)),
+            DrawCmd::PushBlur {
+                transform, std_dev, ..
+            } => scene.begin(Effect::Blur(
+                (std_dev * mesh::stretch(m * *transform)) as f32,
+            )),
+            DrawCmd::PushShadow {
+                transform,
+                offset,
+                color,
+                std_dev,
+                ..
+            } => {
+                let t = m * *transform;
+                let v = t * offset.to_point() - t * kurbo::Point::ORIGIN;
+                scene.begin(Effect::Shadow(
+                    (std_dev * mesh::stretch(t)) as f32,
+                    [v.x as f32, v.y as f32],
+                    *color,
+                ));
+            }
+            _ => {
+                i = geometry.run_item(device, queue, scene, list, i, m, owner);
+                continue;
+            }
+        }
+        i += 1;
     }
 }
 
@@ -1358,6 +1463,7 @@ impl Painter<'_> {
         view: &super::View,
         size: [u32; 2],
         rebuild: bool,
+        patch: Option<Vec<(usize, std::ops::Range<usize>)>>,
         page: Option<&Page>,
         backdrop: bool,
     ) -> TextureView {
@@ -1388,65 +1494,19 @@ impl Painter<'_> {
         }
         let spatial_start = self.work.spatial_ms;
         let started = now_ms();
+        if let Some(parts) = patch {
+            self.patch(scene, page, parts, view.transform);
+        }
         if rebuild {
             scene.reset();
             embeds.clear();
-            let (device, queue) = (self.d, self.q);
-            let replay =
-                |geometry: &mut mesh::Geometry,
-                 scene: &mut mesh::Scene,
-                 list: &Arc<Recorded>,
-                 owner: Option<NodeId>,
-                 m: Affine,
-                 embed: Option<(mesh::TextureId, Rect, Affine, bool)>| {
-                    let mut i = 0;
-                    while i < list.cmds().len() {
-                        use mesh::Effect;
-                        match &list.cmds()[i] {
-                            DrawCmd::Texture { .. } => {
-                                if let Some((key, r, src, nearest)) = embed {
-                                    scene.image(key, m, r, src, nearest, false);
-                                }
-                            }
-                            DrawCmd::PopLayer => scene.pop(),
-                            DrawCmd::PushBlend { mode } => scene.begin(Effect::Blend(*mode)),
-                            DrawCmd::PushOpacity { opacity, .. } => {
-                                scene.begin(Effect::Opacity(*opacity))
-                            }
-                            DrawCmd::PushBlur {
-                                transform, std_dev, ..
-                            } => scene.begin(Effect::Blur(
-                                (std_dev * mesh::stretch(m * *transform)) as f32,
-                            )),
-                            DrawCmd::PushShadow {
-                                transform,
-                                offset,
-                                color,
-                                std_dev,
-                                ..
-                            } => {
-                                let t = m * *transform;
-                                let v = t * offset.to_point() - t * kurbo::Point::ORIGIN;
-                                scene.begin(Effect::Shadow(
-                                    (std_dev * mesh::stretch(t)) as f32,
-                                    [v.x as f32, v.y as f32],
-                                    *color,
-                                ));
-                            }
-                            _ => {
-                                i = geometry.run_item(device, queue, scene, list, i, m, owner);
-                                continue;
-                            }
-                        }
-                        i += 1;
-                    }
-                };
             let mut complete = true;
             let bg = background(doc, view.page);
             let base =
                 Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
             if backdrop {
                 replay(
+                    (self.d, self.q),
                     self.geometry,
                     scene,
                     &Arc::new(base),
@@ -1455,79 +1515,17 @@ impl Painter<'_> {
                     None,
                 );
             }
+            scene.cut(0, true);
             self.work.placements += page.items.len() as u64;
-            for (item, list) in &page.items {
-                let m = view.transform * item.world;
-                let r = m.transform_rect_bbox(item.bounds);
-                let mut image = page.rasters.get(&item.id).map(|raster| {
-                    let [w, h] = extent(&raster.view);
-                    let r = Rect::new(
-                        0.,
-                        0.,
-                        number(doc, item.id, "size.w", 100.) as f64,
-                        number(doc, item.id, "size.h", 100.) as f64,
-                    );
-                    let cell_grid = !raster.pixels.is_empty();
-                    let source = if cell_grid {
-                        Rect::new(0., 0., w as f64, h as f64)
-                    } else {
-                        let n = |key, d| number(doc, item.id, key, d) as f64;
-                        Rect::new(
-                            n("frame.x0", 0.),
-                            n("frame.y0", 0.),
-                            n("frame.x1", w as f32),
-                            n("frame.y1", h as f32),
-                        )
-                    };
-                    (
-                        raster.key,
-                        r,
-                        Affine::translate(source.origin().to_vec2())
-                            * Affine::scale_non_uniform(
-                                source.width() / r.width(),
-                                source.height() / r.height(),
-                            ),
-                        cell_grid,
-                    )
-                });
-                if item.embed
-                    && let Some((page, cam, w, h)) = composition::embed_3d_extent(doc, item.id)
-                {
-                    if r.intersect(viewport).is_zero_area() || !(w > 0. && h > 0.) {
-                        complete = false;
-                        replay(self.geometry, scene, list, Some(item.id), m, None);
-                        continue;
-                    }
-                    let [a, b, c, d, _, _] = m.as_coeffs();
-                    let dims = [a.hypot(b) * w, c.hypot(d) * h];
-                    let scale = 4096. / dims[0].max(dims[1]).max(4096.);
-                    let pixels = dims.map(|s| (s * scale).round().max(1.) as u32);
-                    let i = embeds.len();
-                    let key = mesh::TextureId(i as u64);
-                    embeds.push((page, cam, item.id, pixels));
-                    let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
-                    image = Some((key, item.bounds, src, false));
-                }
-                for clip in item.clips() {
-                    self.geometry.run(
-                        device,
-                        queue,
-                        scene,
-                        &clip.recording,
-                        0,
-                        view.transform * clip.world,
-                    );
-                }
-                replay(self.geometry, scene, list, Some(item.id), m, image);
-                for _ in item.clips() {
-                    scene.pop();
-                }
+            for (i, (item, list)) in page.items.iter().enumerate() {
+                complete &= self.item(scene, embeds, page, item, list, view.transform, viewport);
+                scene.cut(i + 1, i + 1 == page.items.len());
             }
             cameras.truncate(embeds.len());
             self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
             self.work.prepared_draws += scene.draw_count() as u64;
             if complete {
-                scene.retain_pan(self.d, view.transform.translation());
+                scene.retain(self.d, view.transform);
             }
         }
         for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
@@ -1549,6 +1547,131 @@ impl Painter<'_> {
         self.work.compositions += 1;
         self.work.compose_ms += now_ms() - started - (self.work.spatial_ms - spatial_start);
         dst.clone()
+    }
+
+    /// Place one page item in the scene. False when it was culled, so the
+    /// scene is only good for this view.
+    fn item(
+        &mut self,
+        scene: &mut mesh::Scene,
+        embeds: &mut Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
+        page: &Page,
+        item: &projection::Item,
+        list: &Arc<Recorded>,
+        transform: Affine,
+        viewport: Rect,
+    ) -> bool {
+        let doc = self.doc;
+        let m = transform * item.world;
+        let r = m.transform_rect_bbox(item.bounds);
+        let mut image = page.rasters.get(&item.id).map(|raster| {
+            let [w, h] = extent(&raster.view);
+            let r = Rect::new(
+                0.,
+                0.,
+                number(doc, item.id, "size.w", 100.) as f64,
+                number(doc, item.id, "size.h", 100.) as f64,
+            );
+            let cell_grid = !raster.pixels.is_empty();
+            let source = if cell_grid {
+                Rect::new(0., 0., w as f64, h as f64)
+            } else {
+                let n = |key, d| number(doc, item.id, key, d) as f64;
+                Rect::new(
+                    n("frame.x0", 0.),
+                    n("frame.y0", 0.),
+                    n("frame.x1", w as f32),
+                    n("frame.y1", h as f32),
+                )
+            };
+            (
+                raster.key,
+                r,
+                Affine::translate(source.origin().to_vec2())
+                    * Affine::scale_non_uniform(
+                        source.width() / r.width(),
+                        source.height() / r.height(),
+                    ),
+                cell_grid,
+            )
+        });
+        if item.embed
+            && let Some((page, cam, w, h)) = composition::embed_3d_extent(doc, item.id)
+        {
+            if r.intersect(viewport).is_zero_area() || !(w > 0. && h > 0.) {
+                replay(
+                    (self.d, self.q),
+                    self.geometry,
+                    scene,
+                    list,
+                    Some(item.id),
+                    m,
+                    None,
+                );
+                return false;
+            }
+            let [a, b, c, d, _, _] = m.as_coeffs();
+            let dims = [a.hypot(b) * w, c.hypot(d) * h];
+            let scale = 4096. / dims[0].max(dims[1]).max(4096.);
+            let pixels = dims.map(|s| (s * scale).round().max(1.) as u32);
+            let i = embeds.len();
+            let key = mesh::TextureId(i as u64);
+            embeds.push((page, cam, item.id, pixels));
+            let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
+            image = Some((key, item.bounds, src, false));
+        }
+        for clip in item.clips() {
+            self.geometry.run(
+                self.d,
+                self.q,
+                scene,
+                &clip.recording,
+                0,
+                transform * clip.world,
+            );
+        }
+        replay(
+            (self.d, self.q),
+            self.geometry,
+            scene,
+            list,
+            Some(item.id),
+            m,
+            image,
+        );
+        for _ in item.clips() {
+            scene.pop();
+        }
+        true
+    }
+
+    /// Redraw only the parts of a kept page that hold the changed items.
+    fn patch(
+        &mut self,
+        scene: &mut mesh::Scene,
+        page: &Page,
+        parts: Vec<(usize, std::ops::Range<usize>)>,
+        view: Affine,
+    ) {
+        let anchor = scene.anchor().expect("kept list");
+        for (index, items) in parts {
+            let mut fresh = mesh::Scene::default();
+            self.work.placements += items.len() as u64;
+            for (item, list) in &page.items[items] {
+                self.item(
+                    &mut fresh,
+                    &mut Vec::new(),
+                    page,
+                    item,
+                    list,
+                    anchor,
+                    Rect::ZERO,
+                );
+            }
+            self.work.batch_bytes += scene.replace(self.d, index, fresh) as u64;
+        }
+        scene.retain(self.d, anchor);
+        scene.place(self.q, view, false);
     }
 
     fn spatial(
@@ -1654,7 +1777,9 @@ impl Painter<'_> {
                 view_formats: &[TextureFormat::Rgba8Unorm],
                 mip_level_count: 1,
                 sample_count: 1,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
+                usage: TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_SRC,
             });
             let target = tex.create_view(&Default::default());
             let image = tex.create_view(&TextureViewDescriptor {

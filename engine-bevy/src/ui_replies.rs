@@ -474,6 +474,9 @@ pub struct Inspected {
 // replies: inspect
 pub type Inspection = Option<Inspected>;
 
+// replies: inspect_nodes
+pub type Inspections = Vec<Inspection>;
+
 #[derive(serde::Deserialize)]
 pub struct PortCandidate {
     pub port: String,

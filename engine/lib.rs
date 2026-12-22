@@ -276,6 +276,7 @@ struct Work {
     projections: u64,
     placements: u64,
     pan_replays: u64,
+    zoom_replays: u64,
     prepared_draws: u64,
     batch_bytes: u64,
     overlay_updates: u64,

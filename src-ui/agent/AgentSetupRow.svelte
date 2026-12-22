@@ -80,8 +80,14 @@
     return [provider.auth.detail, provider.version && `v${provider.version}`].filter(Boolean).join(' · ');
   });
 
-  function start() {
+  /** Set this one up now, and end a sign-in left open on another. */
+  function begin() {
+    const other = agents.setup.authFlow;
+    if (other && other.provider !== id && ['starting', 'waiting', 'verifying'].includes(other.status)) agents.cancelLogin(other.provider);
     onOpen();
+  }
+  function start() {
+    begin();
     begun = false;
     error = '';
     if (install && !installing) agents.installProvider(id);
@@ -154,7 +160,7 @@
     <div class="end">
       {#if open}<Button small variant="outline" onclick={cancel}>Cancel</Button>
       {:else if provider.checking}<LoaderCircle class="spin" size={14} strokeWidth={1.75} />
-      {:else if ready}{#if registry || provider.auth?.status === 'signed-in'}<span class="ready"><Check size={14} strokeWidth={2} />Ready</span>{:else}<Button small variant="outline" onclick={() => { onOpen(); if (methods.length) signIn(methods[0].id); }}>Sign in</Button>{/if}
+      {:else if ready}{#if registry || provider.auth?.status === 'signed-in'}<span class="ready"><Check size={14} strokeWidth={2} />Ready</span>{:else}<Button small variant="outline" onclick={() => { begin(); if (methods.length) signIn(methods[0].id); }}>Sign in</Button>{/if}
       {:else if badProgram}<Button small variant="outline" onclick={useDefault}>Use default</Button>
       {:else if !registry}<Button small variant={primary ? 'primary' : 'outline'} disabled={provider.runtimeSupported === false || installerBusy} title={installerBusy ? 'Another agent is being installed' : undefined} onclick={start}>{installing ? 'Installing…' : provider.compatibility?.status === 'broken' ? 'Update' : install ? 'Install' : 'Sign in'}</Button>{/if}
       {@render actions?.()}
@@ -190,7 +196,7 @@
         {@render marker(1)}
         <div class="step">
           {#if step === 2}
-            <h4>{host} opened <button type="button" class="link" onclick={openPage}>Open again</button></h4>
+            <h4>Sign in at {host} <button type="button" class="link" onclick={openPage}>Open again</button></h4>
           {:else if step < 1}
             <h4>Sign in with your account</h4>
           {:else if flow?.status === 'waiting' && flow.userCode}
@@ -228,7 +234,7 @@
           {/if}
           {#if error && flow?.url}
             <p class="error" role="alert">{error}</p>
-            <div class="command"><code>{flow.url}</code><IconButton icon={copied === 'url' ? Check : Copy} size={13} label="Copy link" onclick={() => { opened = true; void copy(flow!.url!, 'url'); }} /></div>
+            <div class="command"><code>{flow.url}</code><IconButton icon={copied === 'url' ? Check : Copy} size={13} label="Copy link" onclick={async () => { if (await copy(flow!.url!, 'url')) { opened = true; error = ''; } }} /></div>
           {/if}
         </div>
       </li>

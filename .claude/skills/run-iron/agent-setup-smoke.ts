@@ -117,7 +117,7 @@ try {
   await page.evaluate(() => { (window as any).realOpen = window.open; window.open = () => { throw new Error('blocked'); }; });
   await button('antigravity', 'Open accounts.google.com').click();
   await row('antigravity').getByText('Could not open your browser').waitFor();
-  if (await row('antigravity').getByText('accounts.google.com opened').count()) throw new Error('a page that did not open is ticked');
+  if (await row('antigravity').getByRole('button', { name: 'Open again' }).count()) throw new Error('a page that did not open is ticked');
   await button('antigravity', 'Copy link').click();
   await row('antigravity').getByLabel('One-time sign-in code').fill('4/good');
   await button('antigravity', 'Finish').click();

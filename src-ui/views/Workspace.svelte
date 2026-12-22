@@ -296,7 +296,4 @@
     font-size: var(--text-md);
     margin: 0;
   }
-  .dock :global(.html-view p) {
-    margin: 0;
-  }
 </style>

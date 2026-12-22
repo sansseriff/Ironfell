@@ -39,6 +39,17 @@
     (forced || (!!agents && agents.helloReceived && !agents.setup.welcomeDone)),
   );
 
+  // On a computer that has not been set up before, the page under this one
+  // waits for the agent host's first word, so it never shows and then goes.
+  const SEEN = 'iron.welcome.done';
+  let seen = $state(false);
+  try { seen = localStorage.getItem(SEEN) === '1'; } catch { /* storage may be blocked */ }
+  $effect(() => {
+    if (!agents?.helloReceived || !agents.setup.welcomeDone) return;
+    try { localStorage.setItem(SEEN, '1'); } catch { /* storage may be blocked */ }
+  });
+  const holding = $derived(!!agents && !seen && !suppressed && !dismissedLocal && !agents.helloReceived && agents.connection.status === 'connecting');
+
   function finish() {
     dismissedLocal = true;
     agents?.dismissWelcome(true);
@@ -47,6 +58,7 @@
   let page = $state<HTMLElement | null>(null);
 </script>
 
+{#if holding && !open}<div class="welcome-wait" data-window-drag></div>{/if}
 {#if open && agents}
   <Dialog.Root open={true} onOpenChange={(next) => { if (!next) finish(); }}>
     <Dialog.Portal>
@@ -59,7 +71,7 @@
               {#if ready}{setting ? 'Add another agent.' : 'You’re set.'} <span>{whoIsReady}</span>
               {:else}Welcome to Iron. <span>Set up an agent to draw and build with you.</span>{/if}
             </Dialog.Title>
-            <Dialog.Description class="welcome-sub">{ready && !setting ? 'Ask for a drawing, a model or an explanation in the chat beside your document. Settings has these agents when you want to change them.' : 'Iron works with the coding agents on this computer, through your own accounts. One is enough, and you can add more later.'}</Dialog.Description>
+            <Dialog.Description class="welcome-sub">{ready && !setting ? 'Ask for a drawing, a model or an explanation in the chat beside your document. You can change agents later in Settings.' : 'Iron works with the coding agents on this computer, through your own accounts. One is enough, and you can add more later.'}</Dialog.Description>
           </header>
 
           <section class="agents" aria-label="Agents">
@@ -84,8 +96,9 @@
 
 <style>
   /* A page, not a box over one: it covers the window, under its buttons. */
-  :global(.welcome) { position: fixed; inset: 0; z-index: 1020; overflow-y: auto; background: var(--bg); color: var(--fg); outline: none; animation: ui-fade-in 200ms ease-out; }
-  .column { display: flex; flex-direction: column; width: min(100%, 688px); min-height: 100%; margin: 0 auto; padding: clamp(56px, 17vh, 176px) 24px 40px; }
+  :global(.welcome) { position: fixed; inset: 0; z-index: 1020; overflow-y: auto; background: var(--bg); color: var(--fg); outline: none; }
+  .welcome-wait { position: fixed; inset: 0; z-index: 1019; background: var(--bg); }
+  .column { animation: ui-fade-in 200ms ease-out; display: flex; flex-direction: column; width: min(100%, 688px); min-height: 100%; margin: 0 auto; padding: clamp(56px, 17vh, 176px) 24px 40px; }
   :global(.welcome-title) { margin: 0; font-size: var(--text-2xl); line-height: 1.25; font-weight: 600; letter-spacing: -0.022em; text-wrap: balance; }
   :global(.welcome-title span) { color: var(--fg-muted); }
   :global(.welcome-sub) { max-width: 54ch; margin: 10px 0 0; color: var(--fg-muted); font-size: 14px; line-height: 1.55; text-wrap: pretty; }

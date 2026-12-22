@@ -75,6 +75,12 @@ export class InstallManager {
     const job: InstallJobState = { provider, command, status: 'running', output: `$ ${command}\n` };
     this.emit(job);
 
+    // A stopped installer still ending would write the same files.
+    if (!this.terminating.size) { this.run(provider, command, runId, job, env); return; }
+    void Promise.allSettled([...this.terminating]).then(() => { if (this.activeRunId === runId) this.run(provider, command, runId, job, env); });
+  }
+
+  private run(provider: BuiltinDriver, command: string, runId: number, job: InstallJobState, env: Record<string, string | undefined>): void {
     const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/bash';
     const args = process.platform === 'win32' ? ['-NoProfile', '-Command', command] : ['-o', 'pipefail', '-c', command]; // `curl … | bash` fails when curl does
     const child = spawn(shell, args, {

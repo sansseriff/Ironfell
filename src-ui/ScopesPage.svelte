@@ -179,7 +179,7 @@
   {/if}
 
   {#if storage && rows.length}
-    <p class="storage">{bytes(storage.usage)} used of {bytes(storage.quota)} available to this site</p>
+    <p class="storage">{bytes(storage.usage)} used of {bytes(storage.quota)} available</p>
   {/if}
   <input type="file" accept=".iron,.json,application/json" bind:this={fileInput} hidden onchange={onFile} />
 </main>

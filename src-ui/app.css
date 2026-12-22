@@ -76,8 +76,8 @@
   --control-h-sm: 24px; /* compact buttons, icon buttons, quiet triggers */
   --panel-pad: 16px;    /* a panel's and a section's side inset */
   --panel-header-h: 36px; /* the dock's tab strip too: one top edge */
-  /* Frosted glass, only for HTML that floats over HTML: menus, the composer
-     over its transcript, a dialog's backdrop. Never for something standing
+  /* Frosted glass, only for HTML that floats over HTML: menus and a
+     dialog's backdrop. Never for something standing
      over a canvas: natively the canvas is not in the page, so nothing would
      blur, and on the web it would re-blur every frame. */
   --glass-blur: blur(18px) saturate(1.3);

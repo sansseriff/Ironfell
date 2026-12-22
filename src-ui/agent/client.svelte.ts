@@ -38,7 +38,9 @@ export async function openExternalUrl(url: string): Promise<void> {
     await (window as any).__TAURI__.core.invoke('open_external', { url });
     return;
   }
-  window.open(url, '_blank', 'noopener,noreferrer');
+  const page = window.open(url, '_blank');
+  if (!page) throw new Error('The browser blocked the page.');
+  page.opener = null;
 }
 
 export class AgentClient {
@@ -167,6 +169,7 @@ export class AgentClient {
         return;
       case 'setup':
         this.setup = message.setup;
+        this.loginAsked = false;
         return;
       case 'thread': {
         const found = this.snapshot(message.thread.id);
@@ -201,7 +204,11 @@ export class AgentClient {
         void this.executeToolCall(message.callId, message.tool, message.args, message.documentId);
         return;
       case 'error':
-        this.lastError = message.error;
+        // The sign-in just asked for could not start: its row says so, and offers it again.
+        if (this.loginAsked && this.setup.authFlow) {
+          this.loginAsked = false;
+          this.setup = { ...this.setup, authFlow: { ...this.setup.authFlow, status: 'failed', error: message.error } };
+        } else this.lastError = message.error;
         this.settleAck(message.requestId, message.error);
         return;
     }
@@ -268,10 +275,12 @@ export class AgentClient {
     return id;
   }
 
-  send(text: string, provider?: ProviderId) {
+  /** Whether the message went to the host. */
+  send(text: string, provider?: ProviderId): boolean {
+    if (this.connection.status !== 'connected') { this.lastError = 'The agent host is not connected.'; return false; }
     const id = this.current ? this.currentId : this.create(provider);
     const documentId = currentDocumentId();
-    this.post({ type: 'send', threadId: id, text, ...(documentId ? { documentId } : {}) });
+    return this.post({ type: 'send', threadId: id, text, ...(documentId ? { documentId } : {}) });
   }
 
   interrupt() { if (this.currentId) this.post({ type: 'interrupt', threadId: this.currentId }); }
@@ -299,9 +308,13 @@ export class AgentClient {
   installAcpAgent(agentId: string): Promise<void> {
     return this.postWithAck(requestId => ({ type: 'install_acp_registry_agent', agentId, requestId }), 600_000);
   }
+  /** A sign-in was asked for and the host has not answered yet. */
+  private loginAsked = false;
   startLogin(provider: ProviderId, methodId: string) {
     // Starting from the press, not from the host's answer, so nothing reads the last sign-in's end as this one's.
-    if (this.post({ type: 'start_login', provider, methodId })) this.setup = { ...this.setup, authFlow: { provider, methodId, status: 'starting' } };
+    if (!this.post({ type: 'start_login', provider, methodId })) return;
+    this.setup = { ...this.setup, authFlow: { provider, methodId, status: 'starting' } };
+    this.loginAsked = true;
   }
   submitLogin(provider: ProviderId, value: string) { this.post({ type: 'submit_login', provider, value }); }
   cancelLogin(provider: ProviderId) { this.post({ type: 'cancel_login', provider }); }

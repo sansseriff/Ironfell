@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_PROTOCOL, type HostMessage, type ProviderStatus, type SetupState } from '../src-ui/agent/protocol';
@@ -233,6 +233,20 @@ describe('NA-4 exit flow: machine without codex installs and signs in from Iron'
     while (Date.now() < deadline && offline.current?.status === 'running') await new Promise(r => setTimeout(r, 25));
     expect(offline.current?.status).toBe('failed');
     expect(offline.current?.error).toContain('Could not download the installer');
+
+    // A stopped installer has ended before the next one starts.
+    const log = join(tmpdir(), `iron-installers-${Date.now()}`);
+    const turns = new InstallManager(() => {}, async () => null, {
+      claude: `trap 'sleep 0.3; echo first-ended >> ${log}; exit 1' TERM; while :; do sleep 0.05; done`,
+      codex: `echo second-started >> ${log}`,
+    });
+    turns.start('claude', process.env);
+    await new Promise(r => setTimeout(r, 200));
+    void turns.cancel('claude');
+    turns.start('codex', process.env);
+    while (Date.now() < deadline && turns.current?.status === 'running') await new Promise(r => setTimeout(r, 25));
+    expect((await readFile(log, 'utf8')).trim().split('\n')).toEqual(['first-ended', 'second-started']);
+    await rm(log);
 
     // AuthManager handles missing Claude binary (async ENOENT) without crashing host.
     const authStates: any[] = [];

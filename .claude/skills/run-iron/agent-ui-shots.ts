@@ -85,6 +85,7 @@ const CASES: Case[] = [
   { name: 'chat-provider-menu', path: APP, providers: ready, threads: [chat(story)], act: p => p.getByRole('button', { name: /^Agent and model/ }).click() },
   { name: 'chat-mode-menu', path: APP, providers: ready, threads: [chat(story)], act: p => p.getByRole('button', { name: /^Permission mode/ }).last().click() },
   { name: 'chat-native-size', path: APP, providers: ready, size: [1280, 850], threads: [chat(story)] },
+  { name: 'chat-prose', path: APP, providers: ready, threads: [chat([{ ...ask, turnId: 't1', text: 'Why does the spot shrink?' }, { kind: 'assistant', id: 's3', turnId: 't1', text: 'A collimated beam spreads less when it starts wider, so expanding it first makes a smaller spot far away.\n\nAt **1 m** the two effects trade places. A 1 mm beam has already doubled by diffraction, while a 3 mm beam has barely changed.\n\n### What to try\n\nMove `L2` by a few millimetres. The output stops being collimated and the plot shows a focus instead.\n\n1. Set the spacing to 200 mm\n2. Lower it slowly to 190 mm\n3. Watch the spot grow' }])] },
   { name: 'chat-wide', path: APP, providers: ready, size: [2200, 1200], threads: [chat(story)] },
   { name: 'settings-agents', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.waitForTimeout(300); } },
   { name: 'settings-options', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.getByRole('button', { name: 'More for Claude Code' }).click(); await p.getByRole('menuitem', { name: 'Options' }).click(); } },
@@ -126,7 +127,10 @@ try {
         await page.waitForFunction(() => !!(globalThis as any).__documentOpened && !document.querySelector('.loading'), null, { timeout: 40_000 });
         await page.getByRole('button', { name: 'Model (the agent)', exact: true }).first().click({ timeout: 20_000 });
         await page.locator('.agent-panel[data-connection=connected]').first().waitFor({ timeout: 10_000 });
-      } else await page.waitForTimeout(900);
+      } else {
+        if (c.path === WELCOME) await page.locator('.welcome .agent').nth(2).waitFor({ timeout: 10_000 });
+        await page.waitForTimeout(900);
+      }
       await c.act?.(page);
       await page.waitForTimeout(500);
       await page.screenshot({ path: `${out}/${c.name}-${scheme}.png` });

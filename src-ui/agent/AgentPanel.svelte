@@ -1,7 +1,7 @@
 <script lang="ts">
   // The agent panel (plans/specs/native-agents.md): chats with a CLI agent
   // that runs natively through the agent host. The header picks the chat; the
-  // composer floats over the transcript's foot (frosted, after T3 Code) and
+  // composer stands over the transcript's foot, which fades out above it, and
   // sends, stops, and picks the agent, model, permission mode and folder.
   // `compact` is the composer alone, under a document.
   import { AlertDialog, DropdownMenu, Popover } from 'bits-ui';
@@ -63,7 +63,9 @@
   /** No agent can chat yet: setting one up is the only thing to do. */
   const noneReady = $derived(unready && runnable.every(needsSetup));
   const newHere = $derived(!compact && !current?.items.length);
-  const prompt = $derived(unready ? (activeProvider && needsInstall(activeProvider) ? 'Set up an agent to chat' : `Sign in to ${providerLabel} to chat`)
+  /** This chat's agent was removed in Settings. */
+  const gone = $derived(connected && !!current && !!agents.providers.length && !activeProvider);
+  const prompt = $derived(gone ? 'Choose an agent to go on' : unready ? (activeProvider && needsInstall(activeProvider) ? 'Set up an agent to chat' : `Sign in to ${providerLabel} to chat`)
     : busy ? 'Draft your next message' : current?.items.length ? 'Ask for a follow-up' : 'Ask for anything');
 
   const threadItems = $derived(agents.listed.map(t => ({ value: t.thread.id, label: t.thread.title, hint: ago(t.thread.updatedAt) })));
@@ -88,16 +90,17 @@
   }
   function newChat() {
     // An empty chat is already new, and keeps what is typed in it.
-    if (current?.items.length) agents.create(activeProviderId);
+    if (current?.items.length) agents.create(activeProvider ? activeProviderId : defaultProviderId);
     void tick().then(() => field?.focus());
   }
   function send() {
     if (!canSend) return;
     const text = draft.trim();
     const note = contextPrefix?.().trim();
-    drafts[draftKey] = '';
+    const key = draftKey;
+    if (!agents.send(note ? `${text}\n\n${note}` : text, activeProviderId)) return;
+    drafts[key] = '';
     pinned = true;
-    agents.send(note ? `${text}\n\n${note}` : text, activeProviderId);
   }
   function choose(provider: ProviderId, chosenModel: string) {
     if (current?.thread.provider === provider) { agents.configure({ model: chosenModel }); return; }
@@ -195,7 +198,7 @@
       <Select variant="quiet" class="thread-select" label="Chats" value={agents.currentId} items={threadItems} onChange={(id) => agents.open(id)} />
     {:else}<span class="title">New chat</span>{/if}
     <span class="spacer"></span>
-    <IconButton icon={SquarePen} label="New chat" disabled={!connected} onclick={newChat} />
+    <IconButton icon={SquarePen} label="New chat" disabled={!connected || noneReady} onclick={newChat} />
     <DropdownMenu.Root>
       <DropdownMenu.Trigger class="ui-icon-button" aria-label="Chat options" title="Chat options"><Ellipsis size={15} strokeWidth={1.75} /></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -217,7 +220,7 @@
           <h2>{agents.connection.status === 'connecting' ? 'Connecting…' : 'Agents are not running'}</h2>
           {#if agents.connection.status === 'unavailable'}<p>{agents.connection.reason}</p>{/if}
         {:else if unready && activeProvider}
-          <div class="marks">{#each noneReady ? runnable.filter(p => p.driver !== 'acp-registry').slice(0, 3) : [activeProvider] as p (p.id)}<ProviderIcon driver={p.driver} size={26} />{/each}</div>
+          <div class="marks">{#each needsInstall(activeProvider) ? runnable.filter(p => p.driver !== 'acp-registry').slice(0, 3) : [activeProvider] as p (p.id)}<ProviderIcon driver={p.driver} size={26} />{/each}</div>
           <h2>{needsInstall(activeProvider) ? 'Set up an agent' : `Sign in to ${providerLabel}`}</h2>
           <p>{needsInstall(activeProvider) ? 'Claude Code, Codex and Antigravity can draw, edit and explain what is in your document.' : 'It is installed. Sign in with your own account to start chatting.'}</p>
           <Button variant="primary" onclick={() => openSettings('agents')}>{needsInstall(activeProvider) ? 'Set up agents' : 'Sign in'}</Button>
@@ -273,6 +276,8 @@
       {/if}
       {#if agents.lastError}
         <div class="banner is-error" role="alert"><CircleAlert size={14} strokeWidth={1.75} /><span>{agents.lastError}</span><IconButton icon={X} size={13} label="Dismiss" type="button" onclick={() => agents.dismissError()} /></div>
+      {:else if gone}
+        <div class="banner"><span>This chat’s agent was removed. Choose another below to start a new chat.</span></div>
       {:else if unready && (compact || current?.items.length)}
         <div class="banner"><span>{providerLabel} {activeProvider && needsInstall(activeProvider) ? 'is not set up' : 'is signed out'}</span>{@render setupAction()}</div>
       {/if}
@@ -353,11 +358,14 @@
   .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; width: min(100%, 400px); margin: 0 auto; padding: 24px 0 4px; text-align: center; }
   .hero h2 { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -0.015em; text-wrap: balance; }
   .marks { display: flex; gap: 14px; margin-bottom: 16px; }
-  .greeting { display: flex; flex: 1; flex-direction: column; justify-content: center; }
+  .greeting { display: flex; flex: 1; flex-direction: column; }
+  .greeting::before { content: ''; flex: 3; }
+  .greeting::after { content: ''; flex: 2; }
   .hero p { margin: 10px 0 0; color: var(--fg-muted); font-size: var(--text-lg); line-height: 1.5; text-wrap: pretty; }
   .hero > :global(.ui-button) { margin-top: 18px; }
-  .starters { display: grid; gap: 6px; width: 100%; }
-  .starters button { width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); text-align: left; background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--text-md); line-height: 1.4; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+  /* As wide as the composer under them. */
+  .starters { display: grid; gap: 4px; width: calc(100% + 8px); }
+  .starters button { width: 100%; padding: 8px 14px; border: 0; border-radius: var(--radius-lg); text-align: left; background: var(--bg-sunken); color: var(--fg-muted); font: inherit; font-size: var(--text-md); line-height: 1.4; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
   .starters button:hover { background: var(--hover); color: var(--fg); }
 
   .turn-note { margin: 12px 0; font-size: var(--text-md); color: var(--fg-faint); }
@@ -369,13 +377,13 @@
   /* The composer stands over the transcript, which scrolls on beneath it. */
   .composer { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px 8px; background: var(--bg); pointer-events: none; }
   /* Text goes out of sight before the box, never through its edge. At the end of the chat there is nothing beneath. */
-  .composer::before { content: ''; position: absolute; inset: auto 0 100%; height: 48px; background: linear-gradient(transparent, var(--bg) 92%); opacity: 0; transition: opacity 160ms ease; }
+  .composer::before { content: ''; position: absolute; inset: auto 0 100%; height: 60px; background: linear-gradient(transparent, var(--bg) 76%); opacity: 0; transition: opacity 160ms ease; }
   .composer.under::before { opacity: 1; }
   .compact .composer::before { content: none; }
   .compact .composer { position: static; padding-top: 4px; background: none; }
   .lane { position: relative; width: min(100%, 744px); margin: 0 auto; }
   .lane > :global(*) { pointer-events: auto; }
-  .surface { border: 1px solid var(--edge); border-radius: var(--radius-xl); background: var(--glass); background-clip: padding-box; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--composer-shadow); transition: border-color 150ms ease; }
+  .surface { border: 1px solid var(--edge); border-radius: var(--radius-xl); background: var(--bg-input); background-clip: padding-box; box-shadow: var(--composer-shadow); transition: border-color 150ms ease; }
   .surface:focus-within { border-color: color-mix(in srgb, var(--fg) 28%, transparent); }
   .surface :global(textarea.ui-input) {
     display: block; width: 100%; box-sizing: border-box; border: 0; border-radius: 0; box-shadow: none; outline: none; background: transparent; resize: none;
@@ -387,7 +395,7 @@
   .footer :global(.ui-quiet-trigger > svg:first-child), .footer :global(.ui-quiet-trigger > .mark) { flex: none; }
   .footer :global(.mode) { flex-shrink: 0; }
   .footer :global(.ui-quiet-trigger:disabled) { opacity: 0.6; }
-  @container (max-width: 250px) { .mode-label { display: none; } }
+  @container (max-width: 300px) { .mode-label { display: none; } }
   .footer :global(.round) { border-radius: 50%; }
   .footer :global(.round.send) { background: var(--accent); color: var(--accent-fg); box-shadow: var(--button-highlight); transition: background-color 120ms ease, color 120ms ease; }
   .footer :global(.round.send:hover:not(:disabled)) { background: var(--accent); color: var(--accent-fg); filter: brightness(1.1); }
@@ -399,7 +407,7 @@
   .lane :global(.folder:disabled) { opacity: 0.6; }
   .lane :global(.folder > svg) { flex: none; color: var(--fg-faint); }
 
-  .banner { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 6px 6px 12px; border: 1px solid var(--edge); border-radius: var(--radius-lg); background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); font-size: var(--text-md); color: var(--fg-muted); line-height: 1.4; }
+  .banner { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 6px 6px 12px; border: 1px solid var(--edge); border-radius: var(--radius-lg); background: var(--bg-input); font-size: var(--text-md); color: var(--fg-muted); line-height: 1.4; }
   .banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .banner > :global(svg) { flex: none; }
   .banner.is-error, .banner.is-error > :global(svg) { color: var(--danger); }

@@ -18,8 +18,13 @@ pub struct Shape {
 pub struct Model {
     pub asset: String,
     pub data: Option<Value>,
+    /// The hash of the image it shows.
+    pub photo: Option<String>,
     pub shape: Rc<Shape>,
 }
+
+/// The longest side of an image, px.
+pub const MAX_SIDE: u32 = 4096;
 
 fn get(doc: &Store, id: NodeId, key: &str) -> Option<Value> {
     doc.resolved(id, key.parse().unwrap())
@@ -43,17 +48,24 @@ impl Model {
         let data = match asset.as_str() {
             "indexed" => get(doc, id, "mesh.geometry"),
             "line3" => get(doc, id, "line3.points"),
+            "image" => Some(plane(doc, id)?),
             _ => None,
         };
+        let photo = (asset == "image")
+            .then(|| {
+                let hash = get(doc, id, "mesh.image").and_then(|v| v.as_asset()?.hash().map(str::to_owned));
+                hash.ok_or_else(|| format!("{id}.mesh.image is not a valid image asset"))
+            })
+            .transpose()?;
         if let Some(old) = old.filter(|old| old.asset == asset && old.data == data) {
-            return Ok(old);
+            return Ok(Self { photo, ..old });
         }
         let shape = match asset.as_str() {
             "indexed" => {
                 let made = data.as_ref().ok_or("missing mesh.geometry".to_owned()).and_then(indexed);
                 Shape::new(made.map_err(|e| format!("invalid indexed geometry: {id}: {e}"))?)?
             }
-            "image" => return Err(format!("image planes are not in this engine yet: {id}")),
+            "image" => Shape::new(card(data.as_ref().unwrap()))?,
             "line3" => Shape::new(line(data.as_ref()).ok_or("a 3D line needs two points")?)?,
             _ => match primitives.get(&asset) {
                 Some(shape) => shape.clone(),
@@ -65,7 +77,41 @@ impl Model {
                 }
             },
         };
-        Ok(Self { asset, data, shape })
+        Ok(Self { asset, data, photo, shape })
+    }
+}
+
+/// An image's width and height, px, and its crop: left, top, right and bottom
+/// as parts of the whole.
+fn plane(doc: &Store, id: NodeId) -> Result<Value, String> {
+    let side = |key: &str| {
+        let n = get(doc, id, key).and_then(|v| v.as_f64());
+        let whole = |n: &f64| n.fract() == 0. && (1. ..=MAX_SIDE as f64).contains(n);
+        n.filter(whole).ok_or_else(|| format!("{id}.{key} is not an image size"))
+    };
+    let size = [side("mesh.image_width")?, side("mesh.image_height")?];
+    let crop = iron_document::crop::crop_of(doc, id)?;
+    Ok(Value::List(size.into_iter().chain(crop).map(Value::Number).collect()))
+}
+
+/// A picture on the XY plane, facing +Z, centred on the origin. The whole
+/// image is 2 units on its longer side. A crop keeps its scale. A vertex's
+/// place in the picture stands where a lit solid has its normal.
+fn card(data: &Value) -> Geometry {
+    let Value::List(n) = data else { unreachable!("made by plane") };
+    let n: Vec<f64> = n.iter().filter_map(Value::as_f64).collect();
+    let [w, h, l, t, r, b] = n[..] else { unreachable!("made by plane") };
+    let unit = 2. / w.max(h);
+    let half = [(r - l) * w * unit / 2., (b - t) * h * unit / 2.];
+    let corner = |x: f64, y: f64| {
+        let u = if x < 0. { l } else { r };
+        let v = if y > 0. { t } else { b };
+        [x * half[0], y * half[1], 0., u, v, 0., 1., 1., 1., 1.].map(|n| n as f32)
+    };
+    Geometry {
+        vertices: vec![corner(-1., 1.), corner(1., 1.), corner(1., -1.), corner(-1., -1.)],
+        indices: vec![1, 0, 3, 1, 3, 2],
+        lines: false,
     }
 }
 

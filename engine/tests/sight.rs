@@ -85,7 +85,24 @@ fn a_camera_projects_picks_and_says_what_hides_what() {
     assert_eq!(sees("$away")["reason"], json!("off-screen"));
     assert_eq!(sees("$behind")["reason"], json!("behind-near-plane"));
     let why = look(json!({"visibility": id("$photo")})).unwrap_err();
-    assert!(why.contains("image planes"), "{why}");
+    assert!(why.contains("image size"), "{why}");
+}
+
+/// 400 by 200 px is 2 by 1 units, and a crop keeps the scale.
+#[test]
+fn an_image_plane_is_as_large_as_its_crop() {
+    let hash = "ab".repeat(32);
+    let markup = format!(
+        r#"<mesh id="$p" asset="image" image="{hash}" image_width="400" image_height="200" crop_left="0.5" crop_top="0.5"/>"#
+    );
+    let (doc, id) = scene(&markup);
+    let all = ask(&doc, id("$c"), json!({})).unwrap();
+    assert!(near(&all[0]["min"], &[-0.5, -0.25, 0.]) && near(&all[0]["max"], &[0.5, 0.25, 0.]));
+    for z in [3., -3.] {
+        let hits = |x: f64| ask(&doc, id("$c"), json!({"ray":{"origin":[x, 0.2, z],"direction":[0, 0, -z]}})).unwrap();
+        assert_eq!(hits(0.49)[0]["id"], json!(id("$p")));
+        assert_eq!(hits(0.51), json!([]));
+    }
 }
 
 #[test]

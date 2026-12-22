@@ -39,7 +39,7 @@ They exposed functions the port had dropped, now restored and asserted in
 * A drag ends when someone else edits what it moves.
 
 Not yet: anything edited in 3D. That is selecting in a 3D view, the gizmo, orbiting that is
-saved, 2D content on a plane, and image planes. gestures (Assembly) and regression (the
+saved, and 2D content on a plane. gestures (Assembly) and regression (the
 torus and card) need them. Other people's cursors and selections come with rooms.
 
 Not relevant any more: `picking.txt` and `spatial.txt` time the frozen engine's index
@@ -73,7 +73,6 @@ Still answered "unknown document operation", or refused:
 | Area | Operations |
 |---|---|
 | Rooms | room_open, room_exchange, follow_peer, clear_peers |
-| Images | import_image_plane |
 | Producers and diagnostics | producer, signals, meters, stress, engine_log, engine_log_clear, latency, render_inspector, render_inspector_options, spatial, timings |
 
 3D questions (iron.scene3d, raycast, pick, project, unproject and visibility) are answered since

@@ -74,6 +74,7 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
         geometry: std::rc::Rc::new(geometry),
         object,
         double_sided: false,
+        picture: None,
     })
 }
 
@@ -127,6 +128,7 @@ fn pulse() -> Draw {
     Draw {
         object,
         double_sided: false,
+        picture: None,
         geometry: std::rc::Rc::new(solids::cylinder()),
     }
 }

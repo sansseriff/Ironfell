@@ -1,6 +1,7 @@
 //! Scope storage owns the binary. The worker keeps verified PNGs for this
 //! document. Live pages hold the GPU references, including across duplicates.
 use super::*;
+use crate::solids::MAX_SIDE;
 use base64::Engine;
 use iron_document::{
     AssetRef, LeafStruct, Op, OrderKey, Slot, TypeId, Value as V,
@@ -14,6 +15,7 @@ pub struct Photo {
     png: Vec<u8>,
     pub size: UVec2,
     pub view: Weak<TextureView>,
+    pub see_through: bool,
     first: Option<Vec<u8>>,
 }
 impl Photo {
@@ -43,6 +45,7 @@ pub fn supply(bin: &mut Bin, hash: &str, png: &str) -> Result<UVec2, String> {
             png: bytes,
             size,
             view: Weak::new(),
+            see_through: pixels.chunks_exact(4).any(|p| p[3] < 255),
             first: Some(pixels),
         },
     );
@@ -120,8 +123,27 @@ pub fn place(
     Ok(id)
 }
 
+/// A new image plane at the origin of a 3D composition.
+pub fn stand(doc: &mut Store, page: &str, hash: &str, name: &str, size: UVec2) -> Result<serde_json::Value, String> {
+    use iron_document::composition::{Dims, dims};
+    let parent: NodeId = page.parse().map_err(|_| "Invalid composition")?;
+    if parent.is_session() || dims(doc.tree(), parent) != Some(Dims::Three) {
+        return Err("Import an image into a 3D composition".into());
+    }
+    let plan = iron_document::edit::plan_intents(doc, &serde_json::json!([{
+        "op": "create", "type": "mesh", "in": page, "id": "$image", "props": {
+            "name": name.chars().take(240).collect::<String>(),
+            "mesh.asset": "image", "mesh.look": "unlit", "mesh.image": hash,
+            "mesh.image_width": size.x, "mesh.image_height": size.y,
+        }
+    }]))
+    .map_err(|e| e.message())?;
+    let id = plan.aliases["$image"];
+    let version = crate::document::commit_human(doc, "Import image".into(), plan.ops)?;
+    Ok(serde_json::json!({"ok": true, "id": id.to_string(), "version": version}))
+}
+
 const MAX_PNG_BYTES: usize = 4 * 1024 * 1024;
-const MAX_SIDE: u32 = 4096;
 const MAX_PIXELS: u64 = 8_000_000;
 fn header_size_bytes(bytes: &[u8]) -> Option<UVec2> {
     if bytes.len() > MAX_PNG_BYTES || bytes.len() < 33 {

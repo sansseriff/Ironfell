@@ -472,7 +472,12 @@ Order:
    [functions the port had dropped](test-cleanup.md#ported--22-december-2026). ✅ **3D
    spatial queries**: `engine/solids.rs` holds the triangles a page draws and a tree over
    each geometry, `engine/sight.rs` answers. On 320,000 triangles the tree takes 57 ms once
-   and a pick then takes 0.1 ms (Chrome, single run). Next **image planes**, then editing in 3D.
+   and a pick then takes 0.1 ms (Chrome, single run). ✅ **Image planes** are
+   solids too: a card sized to its crop, unlit, sharing its pixels on the GPU with 2D pages
+   and with every other plane of the same image. Draws that blend now go from the farthest
+   to the nearest in each camera, glass included; they went in document order. One that
+   crosses another is still sorted as a whole. Pixels are filtered without mipmaps, so a
+   detailed image seen from far away shimmers, as in the frozen engine. Next **editing in 3D**.
 7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
 

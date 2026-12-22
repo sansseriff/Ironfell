@@ -44,7 +44,7 @@ a 2D embed maps the pointer back through that occurrence before dragging.
   benchmark ignored. Frontend checks passed with 11 warnings.
 
 This milestone establishes a usable subset. Fixed lights, bounds-based picks,
-missing image planes and partial tools still limit parity. A changed frame
+and partial tools still limit parity. A changed frame
 can rebuild projections for all visible panels. SDK inspection currently
 builds a spatial index per request. The whole-app goal of at least 50% less
 CPU per frame on animated Coax remains unverified.

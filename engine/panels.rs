@@ -690,21 +690,7 @@ impl Page {
             get(doc, id, "raster.values")
         {
             asset.hash().and_then(|hash| {
-                let Some(photo) = gpu.photos.get_mut(hash) else {
-                    if self.missing.insert(hash.to_owned()) {
-                        super::web_ffi::emit(json!({"ty":"imageNeeded","hash":hash}));
-                    }
-                    return None;
-                };
-                let view = if let Some(view) = photo.view.upgrade() {
-                    view
-                } else {
-                    let size = photo.size;
-                    let pixels = photo.pixels();
-                    let view = gpu.upload(size.x, size.y, pixels, None).view;
-                    gpu.photos.get_mut(hash).unwrap().view = Rc::downgrade(&view);
-                    view
-                };
+                let view = gpu.photo(hash, &mut self.missing)?.0;
                 Some(Raster {
                     key: mesh::TextureId(0),
                     view,
@@ -1218,7 +1204,14 @@ impl Panels {
     pub fn arrived(&mut self, hash: &str) -> bool {
         let n = self.pages.len();
         self.pages.retain(|_, p| !p.missing.contains(hash));
-        n != self.pages.len()
+        let mut found = n != self.pages.len();
+        for world in self.worlds.values_mut() {
+            if world.missing.remove(hash) {
+                world.arrived = true;
+                found = true;
+            }
+        }
+        found
     }
     pub fn render(
         &mut self,
@@ -1734,6 +1727,52 @@ fn extent(v: &TextureView) -> [u32; 2] {
 }
 
 impl Painter<'_> {
+    /// An image's pixels on the GPU, shared by all that show it, and whether
+    /// any of it is see-through. Asks for one that has not arrived, once.
+    fn photo(&mut self, hash: &str, missing: &mut HashSet<String>) -> Option<(Rc<TextureView>, bool)> {
+        let Some(photo) = self.photos.get_mut(hash) else {
+            if missing.insert(hash.to_owned()) {
+                super::web_ffi::emit(json!({"ty":"imageNeeded","hash":hash}));
+            }
+            return None;
+        };
+        let see_through = photo.see_through;
+        if let Some(view) = photo.view.upgrade() {
+            return Some((view, see_through));
+        }
+        let size = photo.size;
+        let pixels = photo.pixels();
+        let view = self.upload(size.x, size.y, pixels, None).view;
+        self.photos.get_mut(hash)?.view = Rc::downgrade(&view);
+        Some((view, see_through))
+    }
+
+    /// Give a 3D page's image planes the pictures that are here.
+    fn hang(&mut self, page: NodeId) {
+        let Some(world) = self.worlds.get_mut(&page) else { return };
+        if world.waiting.is_empty() {
+            world.held.clear();
+            return;
+        }
+        let waiting = std::mem::take(&mut world.waiting);
+        let mut missing = std::mem::take(&mut world.missing);
+        let found: Vec<_> = waiting.iter().map(|(_, hash)| self.photo(hash, &mut missing)).collect();
+        let world = self.worlds.get_mut(&page).unwrap();
+        world.missing = missing;
+        let mut hung = vec![];
+        for ((i, hash), found) in waiting.into_iter().zip(found) {
+            if let Some((view, see_through)) = found {
+                world.frame.draws[i].picture = Some(forward::Picture { view: Some(view), see_through });
+                hung.push(i);
+            } else {
+                world.waiting.push((i, hash));
+            }
+        }
+        world.revision.advance(hung);
+        // The pictures of a page made again are held until here.
+        world.held.clear();
+    }
+
     fn upload(&mut self, w: u32, h: u32, mut pixels: Vec<u8>, prior: Option<Raster>) -> Raster {
         for p in pixels.chunks_exact_mut(4) {
             let a = p[3] as u16;
@@ -2322,6 +2361,8 @@ impl Painter<'_> {
             World::build(doc, page, HashMap::new())
         });
         world.used = true;
+        self.hang(page);
+        let world = self.worlds.get_mut(&page).unwrap();
         let revision = &world.revision;
         let buffers = &mut world.buffers;
         let frame = &mut world.frame;
@@ -2497,6 +2538,13 @@ struct World {
     extent: Option<(Vec3, Vec3)>,
     dirty: bool,
     used: bool,
+    /// Image planes without their picture, by draw, and its hash.
+    waiting: Vec<(usize, String)>,
+    /// Images asked for that have not come.
+    missing: HashSet<String>,
+    arrived: bool,
+    /// What the page showed before it was made again.
+    held: Vec<Rc<TextureView>>,
 }
 fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> {
     let ty = doc.tree().live(id)?.ty.name();
@@ -2523,7 +2571,9 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
     let look = get(doc, id, "mesh.look");
     let look = look.as_ref().and_then(DocValue::as_str);
     let glass = look == Some("glass");
-    let a = if glass && a >= 1. { 0.28 } else { a };
+    // A picture keeps its own colors.
+    let pictured = model.photo.is_some();
+    let a = if pictured { 1. } else if glass && a >= 1. { 0.28 } else { a };
     object[32..36].copy_from_slice(&[
         linear(r),
         linear(g),
@@ -2532,7 +2582,11 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
     ]);
     object[36] = number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.7 }).clamp(0., 1.);
     object[37] = number(doc, id, "mesh.metallic", 0.).clamp(0., 1.);
-    object[38] = (ty == "line3" || look == Some("unlit")) as u8 as f32;
+    object[38] = if pictured {
+        forward::PICTURED
+    } else {
+        (ty == "line3" || look == Some("unlit")) as u8 as f32
+    };
     object[39] = if glass { 0.9 } else { 0.5 };
     Some((
         center - half,
@@ -2540,7 +2594,8 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
         Draw {
             geometry: model.shape.geometry.clone(),
             object,
-            double_sided: glass,
+            double_sided: glass || pictured,
+            picture: pictured.then(Default::default),
         },
     ))
 }
@@ -2606,8 +2661,12 @@ impl World {
         }
         entries.sort_by_key(|e| e.3.object[35] < 1.);
         let mut slots = HashMap::new();
+        let mut waiting = Vec::new();
         let mut bounds = Vec::new();
         for (id, lo, hi, draw) in entries {
+            if let Some(hash) = &models[&id].photo {
+                waiting.push((frame.draws.len(), hash.clone()));
+            }
             slots.insert(id, frame.draws.len());
             bounds.push((lo, hi));
             frame.draws.push(draw);
@@ -2623,6 +2682,10 @@ impl World {
             extent: None,
             dirty: true,
             used: true,
+            waiting,
+            missing: Default::default(),
+            arrived: false,
+            held: vec![],
         }
     }
 
@@ -2636,7 +2699,7 @@ impl World {
     ) {
         use iron_document::FacetKind as F;
         self.used = false;
-        self.dirty = false;
+        self.dirty = std::mem::take(&mut self.arrived);
         let mut rebuild = reset;
         let mut changed = BTreeSet::new();
         for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
@@ -2678,7 +2741,7 @@ impl World {
         let mut slots = Vec::new();
         if !rebuild {
             for (id, i) in changed {
-                let Some((lo, hi, draw)) = object(doc, id, &self.models[&id]) else {
+                let Some((lo, hi, mut draw)) = object(doc, id, &self.models[&id]) else {
                     rebuild = true;
                     break;
                 };
@@ -2687,6 +2750,7 @@ impl World {
                     rebuild = true;
                     break;
                 }
+                draw.picture = old.picture.clone();
                 if draw.object != old.object || draw.double_sided != old.double_sided {
                     *old = draw;
                     if self.bounds[i] != (lo, hi) {
@@ -2701,8 +2765,13 @@ impl World {
         }
         if rebuild {
             let buffers = std::mem::take(&mut self.buffers);
+            let missing = std::mem::take(&mut self.missing);
+            let pictures = self.frame.draws.iter_mut().filter_map(|d| d.picture.take()?.view);
+            let held = pictures.chain(std::mem::take(&mut self.held)).collect();
             *self = Self::build(doc, page, std::mem::take(&mut self.models));
             self.buffers = buffers;
+            self.missing = missing;
+            self.held = held;
             self.used = false;
             work.rebuilds += 1;
         } else {

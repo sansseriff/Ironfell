@@ -17,7 +17,7 @@ pub struct Motion {
     /// From the page the items were projected on to the page now. It includes
     /// the motion of any group around this one.
     pub m: Affine,
-    path: Vec<NodeId>,
+    pub path: Vec<NodeId>,
     rest: Affine,
     /// What the items cover, where they were projected.
     pub bounds: Rect,

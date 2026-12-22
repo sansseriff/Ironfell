@@ -157,6 +157,7 @@ impl Work {
             row_removals,
             row_reuses,
             leaf_patches,
+            parts,
             pan_replays,
             zoom_replays,
             prepared_draws,

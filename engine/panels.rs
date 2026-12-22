@@ -111,13 +111,56 @@ struct Raster {
     view: Rc<TextureView>,
     pixels: Vec<u8>,
 }
+/// `len` items now stand where `old` were. A layer is still open after each
+/// number of them in `open`.
+struct Splice {
+    old: std::ops::Range<usize>,
+    len: usize,
+    open: Vec<usize>,
+}
+impl Splice {
+    fn new(old: std::ops::Range<usize>, new: &[(projection::Item, Arc<Recorded>)]) -> Self {
+        let mut depth = 0isize;
+        let mut open = vec![];
+        for (i, (_, list)) in new.iter().enumerate() {
+            for cmd in list.cmds() {
+                depth += match cmd {
+                    DrawCmd::PopLayer => -1,
+                    DrawCmd::PushClip { .. }
+                    | DrawCmd::PushBlend { .. }
+                    | DrawCmd::PushOpacity { .. }
+                    | DrawCmd::PushBlur { .. }
+                    | DrawCmd::PushShadow { .. } => 1,
+                    _ => 0,
+                };
+            }
+            if depth != 0 {
+                open.push(i + 1);
+            }
+        }
+        Self { old, len: new.len(), open }
+    }
+    /// Where an item before the edit is after it, unless it was replaced.
+    fn follow(&self, i: usize) -> Option<usize> {
+        if i < self.old.start {
+            Some(i)
+        } else {
+            (i >= self.old.end).then(|| i - self.old.len() + self.len)
+        }
+    }
+}
 struct Page {
     missing: std::collections::HashSet<String>,
     collections: Vec<projection::Collection>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
-    /// The items an edit replaced in place, when nothing else changed.
+    /// The items an edit redrew, when the rest of the page kept its drawing.
     patched: Option<Vec<usize>>,
+    /// The edits this frame that gave a stretch of items another length or
+    /// other layers, in the order they were made.
+    splices: Vec<Splice>,
+    /// A motion ended this frame, so shapes are in other frames than drawn.
+    renumbered: bool,
     damage: Option<Rect>,
     occurrences: HashMap<NodeId, Vec<usize>>,
     // A group may appear through multiple instances. Store compact painting
@@ -128,11 +171,35 @@ struct Page {
     items: Vec<(projection::Item, Arc<Recorded>)>,
     motions: Vec<motion::Motion>,
 }
-/// Whether a group holds only groups, all the way down.
-fn draws_nothing(tree: iron_document::Tree<'_>, id: NodeId) -> bool {
-    tree.children(id).iter().all(|&n| {
-        tree.ty_of(n).is_some_and(|t| t.name() == "group") && draws_nothing(tree, n)
-    })
+/// The innermost motion that carries the nodes at a drawing path.
+fn around<'a>(motions: &'a [motion::Motion], path: &[NodeId]) -> Option<&'a motion::Motion> {
+    let held = motions.iter().filter(|m| path.starts_with(&m.path));
+    held.max_by_key(|m| m.path.len())
+}
+/// Keep each motion around its own items after an edit under `path`. True when
+/// one ended, which renumbers the frames of the others.
+fn carry_motions(
+    motions: &mut Vec<motion::Motion>,
+    splice: &Splice,
+    path: &[NodeId],
+    next: &[(projection::Item, Arc<Recorded>)],
+) -> bool {
+    let (old, len, count) = (&splice.old, splice.len, motions.len());
+    // New items are already where such a group has gone.
+    motions.retain(|m| {
+        path.starts_with(&m.path) || m.range.start < old.start || m.range.end > old.end
+    });
+    for m in motions.iter_mut() {
+        if path.starts_with(&m.path) {
+            m.range.end = m.range.end - old.len() + len;
+            for (item, _) in next {
+                m.bounds = m.bounds.union(item.world.transform_rect_bbox(item.bounds));
+            }
+        } else if m.range.start >= old.end {
+            m.range = m.range.start - old.len() + len..m.range.end - old.len() + len;
+        }
+    }
+    motions.len() != count
 }
 fn index_item(
     groups: &mut HashMap<NodeId, Vec<std::ops::Range<usize>>>,
@@ -178,9 +245,8 @@ impl Page {
         {
             return None;
         }
-        // Texture keys still depend on the page offset.
-        if !self.rasters.is_empty() || !self.motions.is_empty() {
-            return None;
+        for m in &mut self.motions {
+            m.follow(doc)?;
         }
         // Validate all boundaries before changing any indices. A later
         // unsupported scope can still reuse the old page for cold projection.
@@ -209,7 +275,12 @@ impl Page {
                 .copied()
                 .filter(|id| !keys.contains(id))
                 .collect();
-            let fresh = c.prepare(doc, &mut self.reads, &added)?;
+            let base = around(&self.motions, &c.path).map_or(Affine::IDENTITY, |m| m.m.inverse());
+            // Rows that stay may hold groups that have moved since.
+            if self.motions.iter().any(|m| m.path.len() > c.path.len() && m.path.starts_with(&c.path)) {
+                return None;
+            }
+            let fresh = c.prepare(doc, &mut self.reads, &added, base)?;
             edits.push((i, prefix, suffix, middle, fresh));
         }
         if edits.is_empty() {
@@ -265,7 +336,10 @@ impl Page {
                 )
             });
             shift += next.len() as isize - old_len as isize;
+            let splice = Splice::new(start..start + old_len, &next);
+            self.renumbered |= carry_motions(&mut self.motions, &splice, &c.path, &next);
             self.items.splice(start..start + replace, next);
+            self.splices.push(splice);
             c.rows.splice(prefix..end, rows);
         }
         for &(id, _) in &delta.removed {
@@ -273,10 +347,221 @@ impl Page {
                 self.reads.remove(&id);
             }
         }
+        self.index();
+        Some(())
+    }
+
+    fn index(&mut self) {
         self.occurrences.clear();
         self.groups.clear();
         for (i, (item, _)) in self.items.iter().enumerate() {
             index_item(&mut self.groups, &mut self.occurrences, i, item);
+        }
+    }
+
+    /// One occurrence of a node, around an item in it: the items its drawing
+    /// path covers.
+    fn covers(&self, path: &[NodeId], seed: usize) -> std::ops::Range<usize> {
+        let mut r = seed..seed;
+        while r.end < self.items.len() && self.items[r.end].0.within(path) {
+            r.end += 1;
+        }
+        while r.start > 0 && self.items[r.start - 1].0.within(path) {
+            r.start -= 1;
+        }
+        r
+    }
+
+    /// The occurrences of a node that encloses others, as drawing paths and an
+    /// item in each. Neighbouring instances share one stretch in `groups`.
+    fn parts(&self, id: NodeId) -> Vec<(Vec<NodeId>, usize)> {
+        let mut out = vec![];
+        for r in self.groups.get(&id).into_iter().flatten() {
+            let mut i = r.start;
+            while i < r.end {
+                let around = self.items[i].0.ancestors();
+                let k = around.iter().position(|&n| n == id).unwrap();
+                let path = around[..=k].to_vec();
+                let end = self.covers(&path, i).end;
+                out.push((path, i));
+                i = end;
+            }
+        }
+        out
+    }
+
+    /// Where a node that has drawn nothing so far would draw: its drawing
+    /// paths, and the item it would come before.
+    fn vacancies(&self, doc: &Store, page: NodeId, mut id: NodeId) -> Option<Vec<(Vec<NodeId>, usize)>> {
+        let tree = doc.tree();
+        let holders = loop {
+            let parent = tree.parent_of(id)?;
+            if parent == page {
+                break vec![(vec![], 0..self.items.len())];
+            }
+            let parts = self.parts(parent);
+            if !parts.is_empty() {
+                let ranged = |(path, seed): (Vec<_>, _)| {
+                    let r = self.covers(&path, seed);
+                    (path, r)
+                };
+                break parts.into_iter().map(ranged).collect();
+            }
+            // A shape drawn on its own holds what is under it.
+            if let Some(items) = self.occurrences.get(&parent) {
+                break items.iter().map(|&i| (self.items[i].0.path(), i..i + 1)).collect();
+            }
+            if !self.reads.contains(&parent) {
+                return None;
+            }
+            id = parent;
+        };
+        let siblings = tree.children(tree.parent_of(id)?);
+        let after = siblings.iter().position(|&n| n == id)? + 1;
+        let first = |n: &NodeId, r: &std::ops::Range<usize>| {
+            let own = self.occurrences.get(n).into_iter().flatten().copied();
+            let held = self.groups.get(n).into_iter().flatten().map(|g| g.start);
+            own.chain(held).filter(|i| r.contains(i)).min()
+        };
+        let place = |(mut path, r): (Vec<NodeId>, std::ops::Range<usize>)| {
+            let next = siblings[after..].iter().find_map(|n| first(n, &r));
+            path.push(id);
+            (path, next.unwrap_or(r.end))
+        };
+        Some(holders.into_iter().map(place).collect())
+    }
+
+    /// Project the changed parts of the page again and put them where their
+    /// old items were. `roots` are drawing paths, each with an item in it.
+    fn respan(
+        &mut self,
+        doc: &Store,
+        roots: std::collections::BTreeMap<Vec<NodeId>, usize>,
+        patched: &mut Vec<usize>,
+        work: &mut Work,
+    ) -> Option<()> {
+        // A layer's part covers any part inside it. Paths sort before the
+        // paths they start.
+        let mut parts = std::collections::BTreeMap::new();
+        let mut masked = HashMap::new();
+        for (path, seed) in roots {
+            let n = projection::part_of(doc, &path, &mut masked)?;
+            parts.entry(path[..n].to_vec()).or_insert(seed);
+        }
+        let mut outer: Vec<(Vec<NodeId>, usize)> = vec![];
+        for (path, seed) in parts {
+            if outer.last().is_none_or(|(p, _)| !path.starts_with(p)) {
+                outer.push((path, seed));
+            }
+        }
+        let mut fresh = Vec::with_capacity(outer.len());
+        for (path, seed) in outer {
+            let old = self.covers(&path, seed);
+            let base = around(&self.motions, &path[..path.len() - 1])
+                .map_or(Affine::IDENTITY, |m| m.m.inverse());
+            let (items, collections) = projection::project_part(doc, &path, base, &mut self.reads)?;
+            // Nothing tells which side of an empty repeat this lands on.
+            if old.is_empty()
+                && !items.is_empty()
+                && self.collections.iter().any(|c| {
+                    c.start == old.start && c.is_empty() && !path.starts_with(&c.path)
+                })
+            {
+                return None;
+            }
+            let mut next = Vec::with_capacity(items.len());
+            for (k, mut item) in items.into_iter().enumerate() {
+                let cmds = item.take_commands();
+                let picture = |c: &DrawCmd| {
+                    matches!(c, DrawCmd::Texture { kind: display_list::TextureKind::Raster, .. })
+                };
+                if !self.rasters.contains_key(&item.id) && cmds.iter().any(picture) {
+                    return None;
+                }
+                let same = |i: &usize| {
+                    old.contains(i) && self.items[*i].0.id == item.id && self.items[*i].1.cmds() == cmds
+                };
+                let kept = Some(old.start + k).filter(same).or_else(|| {
+                    self.occurrences.get(&item.id)?.iter().copied().find(same)
+                });
+                let list = kept.map(|i| self.items[i].1.clone()).unwrap_or_else(|| {
+                    work.recordings += 1;
+                    Arc::new(Recorded::of(cmds))
+                });
+                next.push((item, list));
+            }
+            fresh.push((path, old, next, collections));
+        }
+        // The last part first, so earlier places stay put.
+        fresh.sort_by_key(|(_, old, ..)| std::cmp::Reverse((old.start, old.end)));
+        let mut reorder = false;
+        for (path, old, next, collections) in fresh {
+            work.parts += 1;
+            work.note(|| {
+                let id = path.last().unwrap();
+                format!("Part {id} · {} shapes, now {}", old.len(), next.len())
+            });
+            let splice = Splice::new(old.clone(), &next);
+            let was = &self.items[old.clone()];
+            let aligned = was.len() == next.len()
+                && was.iter().zip(&next).all(|((a, _), (b, _))| {
+                    a.id == b.id && a.ancestors() == b.ancestors()
+                });
+            let mut touched: Vec<usize> = (0..next.len()).collect();
+            if aligned {
+                touched.retain(|&k| {
+                    let ((a, x), (b, y)) = (&was[k], &next[k]);
+                    !Arc::ptr_eq(x, y) || !b.same_place(a)
+                });
+            }
+            let page = around(&self.motions, &path).map_or(Affine::IDENTITY, |m| m.m);
+            let places = |(item, _): &(projection::Item, _)| {
+                page.transform_rect_bbox(item.world.transform_rect_bbox(item.bounds))
+            };
+            if !touched.is_empty() || !aligned {
+                for r in was.iter().chain(&next).map(places) {
+                    self.damage = Some(self.damage.map_or(r, |d| d.union(r)));
+                }
+            }
+            reorder |= !aligned;
+            // Keep each repeat's place and the lengths of its rows.
+            let nests = !collections.is_empty();
+            self.collections.retain_mut(|c| {
+                if !path.starts_with(&c.path) {
+                    return !c.path.starts_with(&path);
+                }
+                let row = path.get(c.path.len()).and_then(|id| c.rows.iter_mut().find(|r| r.0 == *id));
+                let Some(row) = row.filter(|_| !nests) else {
+                    return false;
+                };
+                row.1 = row.1 - old.len() + next.len();
+                true
+            });
+            let before = |c: &projection::Collection| {
+                c.start < old.start
+                    || c.start == old.start && (path.starts_with(&c.path) || c.is_empty())
+            };
+            let at = self.collections.partition_point(before);
+            for c in &mut self.collections[at..] {
+                c.start = c.start - old.len() + next.len();
+            }
+            self.collections.splice(
+                at..at,
+                collections.into_iter().map(|mut c| {
+                    c.start += old.start;
+                    c
+                }),
+            );
+            self.renumbered |= carry_motions(&mut self.motions, &splice, &path[..path.len() - 1], &next);
+            *patched = patched.iter().filter_map(|&i| splice.follow(i)).collect();
+            patched.extend(touched.into_iter().map(|k| old.start + k));
+            self.items.splice(old, next);
+            if !aligned || !splice.open.is_empty() {
+                self.splices.push(splice);
+            }
+        }
+        if reorder {
+            self.index();
         }
         Some(())
     }
@@ -377,6 +662,8 @@ impl Page {
             dirty: true,
             damage: None,
             patched: None,
+            splices: Vec::new(),
+            renumbered: false,
             motions: Vec::new(),
         }
     }
@@ -428,53 +715,68 @@ impl Page {
                 | FacetKind::Port => continue,
                 facet => {
                     let state = ids.entry(&leaf.node).or_insert((true, false));
-                    state.0 &= matches!(facet, FacetKind::Transform2d | FacetKind::Appearance);
+                    state.0 &= !projection::encloses(facet) || facet == FacetKind::Appearance;
                     state.1 |= facet == FacetKind::Appearance;
                 }
             }
         }
         for id in delta.geometry.local.iter().chain(&delta.geometry.placement) {
             if self.reads.contains(id) {
-                ids.entry(id)
-                    .or_insert((delta.geometry.placement.contains(id), false));
+                ids.entry(id).or_insert((true, false));
             }
         }
         let mut affected = std::collections::BTreeSet::new();
         let mut moved = std::collections::BTreeSet::new();
         let mut large = Vec::new();
+        // What a patch cannot follow is projected again, by drawing path.
+        let mut roots = std::collections::BTreeMap::new();
         let tree = doc.tree();
         for (id, (pose, opacity)) in ids {
             if let Some(indices) = self.occurrences.get(id) {
                 affected.extend(indices.iter().copied());
                 continue;
             }
-            let Some(node) = tree.live(*id) else {
+            if !tree.is_live(*id) {
                 return Err((*id, "removed node"));
-            };
-            if tree.has(*id, iron_document::FacetKind::Mask) {
-                return Err((*id, "mask membership"));
             }
-            match node.ty.name() {
-                "let" | "port" | "trace" if tree.children(*id).is_empty() => continue,
-                "group" | "empty" | "use" if pose => {
-                    let Some(ranges) = self.groups.get(id) else {
-                        if !opacity && draws_nothing(tree, *id) {
-                            continue;
-                        }
-                        return Err((*id, "unprojected group"));
+            let Some(ranges) = self.groups.get(id) else {
+                if projection::can_draw(doc, *id) {
+                    let Some(places) = self.vacancies(doc, page, *id) else {
+                        return Err((*id, "shape drawn from elsewhere"));
                     };
-                    for range in ranges {
-                        if opacity && !self.items[range.start].0.opens_opacity(*id) {
-                            return Err((*id, "new group opacity layer"));
+                    roots.extend(places);
+                } else {
+                    // A row or a point is part of the shape around it.
+                    let mut at = tree.parent_of(*id);
+                    while let Some(n) = at.filter(|n| *n != page && !self.groups.contains_key(n)) {
+                        if let Some(indices) = self.occurrences.get(&n) {
+                            affected.extend(indices.iter().copied());
+                            break;
                         }
-                        if !opacity && range.len() >= motion::LARGE {
-                            large.push((*id, range.clone()));
-                        } else {
-                            moved.extend(range.clone());
-                        }
+                        at = tree.parent_of(n);
                     }
                 }
-                _ => return Err((*id, "non-leaf or hidden occurrence")),
+                continue;
+            };
+            // A group's own layer is on its first and last shapes.
+            let layered = |r: &std::ops::Range<usize>| self.items[r.start].0.opens_opacity(*id);
+            let see_through = || number(doc, *id, "appearance.opacity", 1.);
+            if !pose
+                || opacity
+                    && !(ranges.iter().all(layered) && (0. ..1.).contains(&see_through()) && see_through() > 0.)
+            {
+                roots.extend(self.parts(*id));
+                continue;
+            }
+            if !(opacity || delta.geometry.placement.contains(id)) {
+                continue;
+            }
+            for range in ranges {
+                if !opacity && range.len() >= motion::LARGE {
+                    large.push((*id, range.clone()));
+                } else {
+                    moved.extend(range.clone());
+                }
             }
         }
         let mut marks = Vec::new();
@@ -508,13 +810,13 @@ impl Page {
         for i in affected {
             let page = moved.contains(&i).then(|| self.moved(i).inverse());
             let Some(item) = self.items[i].0.refresh(doc, page) else {
-                return Err((self.items[i].0.id, "clip, visibility or layer boundary"));
+                roots.insert(self.items[i].0.path(), i);
+                continue;
             };
             edits.push((i, item));
         }
-        self.dirty = carried || !edits.is_empty();
+        self.dirty = carried || !edits.is_empty() || !roots.is_empty();
         marks.extend(edits.iter().map(|(i, _)| *i));
-        self.patched = Some(marks);
         work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let moved = self.moved(i);
@@ -535,6 +837,10 @@ impl Page {
             }
             *old = item;
         }
+        if !roots.is_empty() && self.respan(doc, roots, &mut marks, work).is_none() {
+            return Err((page, "layer, mask or picture across the page"));
+        }
+        self.patched = (!self.renumbered).then_some(marks);
         Ok(())
     }
 }
@@ -949,6 +1255,10 @@ impl Panels {
                     let mut old = pages.remove(&view.page);
                     let structural =
                         reset && old.as_ref().is_none_or(|p| p.structure_changed(doc, delta));
+                    if let Some(p) = &mut old {
+                        p.splices.clear();
+                        p.renumbered = false;
+                    }
                     let spliced = structural
                         && !refresh
                         && old
@@ -977,7 +1287,6 @@ impl Panels {
                             Ok(()) => {
                                 if spliced {
                                     p.damage = None;
-                                    p.patched = None;
                                 }
                                 p.dirty |= spliced;
                                 return old.unwrap();
@@ -1083,9 +1392,20 @@ impl Panels {
                         && !panel.sharpen_due()
                         && panel.embeds.is_empty()
                 })
-                .and_then(|p| match p.patched.as_deref()? {
-                    [] => panel.scene.anchor().map(|_| Vec::new()),
-                    items => panel.scene.segments_of(items),
+                .and_then(|p| {
+                    let items = p.patched.as_deref()?;
+                    if panel.loading && !p.splices.is_empty() {
+                        return None;
+                    }
+                    let mut parts = std::collections::BTreeSet::new();
+                    for s in &p.splices {
+                        parts.extend(panel.scene.splice(&s.old, s.len, &s.open)?);
+                    }
+                    if !items.is_empty() {
+                        parts.extend(panel.scene.segments_of(items)?);
+                    }
+                    panel.scene.anchor()?;
+                    Some(parts.into_iter().map(|i| (i, panel.scene.segment(i))).collect::<Vec<_>>())
                 });
             let rebuild = (dirty && patch.is_none())
                 || (!dirty && !translated && (panel.stamp != Some(stamp) || panel.sharpen_due()));

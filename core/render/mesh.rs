@@ -586,6 +586,38 @@ fn keep_layer(
         );
     }
 }
+/// Move segment boundaries with their items. The first segment is the
+/// background and holds none.
+fn splice_segments(
+    segments: &mut [&mut std::ops::Range<usize>],
+    old: &std::ops::Range<usize>,
+    len: usize,
+    open: &[usize],
+) -> Option<std::ops::Range<usize>> {
+    let last = segments.len().checked_sub(1).filter(|&n| n > 0)?;
+    let first = segments.partition_point(|s| s.end <= old.start).min(last);
+    let mut touched = first..first + 1;
+    let mut start = segments[first].start;
+    for (i, s) in segments.iter_mut().enumerate().skip(first) {
+        if s.start < old.end {
+            touched.end = i + 1;
+        }
+        let end = if s.end >= old.end {
+            s.end - old.len() + len
+        } else {
+            s.end.min(old.start + len)
+        };
+        if (old.start + 1..old.start + len).contains(&end) && open.contains(&(end - old.start)) {
+            return None;
+        }
+        **s = start..end;
+        start = end;
+        if len > old.len() && touched.contains(&i) && s.len() > 4 * SEGMENT_ITEMS {
+            return None;
+        }
+    }
+    Some(touched)
+}
 // Consecutive page items whose layers and clips all close, so an edit can
 // replace their ops and batches alone. `ops` is an end index until `pack`
 // turns it into a count.
@@ -905,17 +937,34 @@ impl Scene {
         uploads
     }
     /// The segments drawing `items`, when the kept list can be patched.
-    pub fn segments_of(&self, items: &[usize]) -> Option<Vec<(usize, std::ops::Range<usize>)>> {
+    pub fn segments_of(&self, items: &[usize]) -> Option<std::collections::BTreeSet<usize>> {
         self.anchor?;
         if self.segments.len() < 2 {
             return None;
         }
-        let mut found = std::collections::BTreeMap::new();
-        for &item in items {
+        let segment = |&item: &usize| {
             let i = self.segments.partition_point(|s| s.items.end <= item);
-            found.insert(i, self.segments.get(i)?.items.clone());
-        }
-        Some(found.into_iter().collect())
+            (i < self.segments.len()).then_some(i)
+        };
+        items.iter().map(segment).collect()
+    }
+    /// Follow an edit that put `len` items where `old` were, and return the
+    /// segments to draw again. `open` counts the new items after which a layer
+    /// is still open. None when a segment would end inside a layer, or grow
+    /// too large.
+    pub fn splice(
+        &mut self,
+        old: &std::ops::Range<usize>,
+        len: usize,
+        open: &[usize],
+    ) -> Option<std::ops::Range<usize>> {
+        self.anchor?;
+        let mut items: Vec<_> = self.segments.iter_mut().map(|s| &mut s.items).collect();
+        splice_segments(&mut items, old, len, open)
+    }
+    /// The items a segment draws.
+    pub fn segment(&self, index: usize) -> std::ops::Range<usize> {
+        self.segments[index].items.clone()
     }
     /// The view this list was built for, which a patch must be built for too.
     pub fn anchor(&self) -> Option<Affine> {
@@ -976,7 +1025,8 @@ impl Scene {
         self.anchor = Some(view);
         // Isolated layer extents depend on the viewport, so only a flat page
         // becomes a bundle. Stencil references are pass state: split at
-        // depth boundaries during recording.
+        // depth boundaries during recording. An edit can add the first layer.
+        self.pan = None;
         if self.ops.len() > 1 && self.ops.iter().all(|op| matches!(op, Op::Draw(_) | Op::Frame(_))) {
             self.pan = Some(Pan {
                 stencil: self
@@ -2552,5 +2602,24 @@ mod tests {
             clip.mode = Mode::Enter;
             assert_eq!(common_pipeline(&[d.clone(), clip]), None);
         }
+    }
+
+    #[test]
+    fn segments_follow_the_items_they_draw() {
+        let splice = |old: std::ops::Range<usize>, len, open: &[usize]| {
+            let mut all = [0..0, 0..10, 10..20, 20..30];
+            let touched = splice_segments(&mut all.iter_mut().collect::<Vec<_>>(), &old, len, open);
+            touched.map(|t| (t, all[1..].to_vec()))
+        };
+        assert_eq!(splice(3..4, 3, &[]), Some((1..2, vec![0..12, 12..22, 22..32])));
+        assert_eq!(splice(8..23, 1, &[]), Some((1..4, vec![0..9, 9..9, 9..16])));
+        // Between two segments, at the start and at the end.
+        assert_eq!(splice(10..10, 2, &[]), Some((2..3, vec![0..10, 10..22, 22..32])));
+        assert_eq!(splice(0..0, 1, &[]), Some((1..2, vec![0..11, 11..21, 21..31])));
+        assert_eq!(splice(30..30, 1, &[]), Some((3..4, vec![0..10, 10..20, 20..31])));
+        // A new layer may not cross a boundary, but may end on one.
+        assert_eq!(splice(8..12, 4, &[1, 2, 3]), None);
+        assert!(splice(8..12, 4, &[1, 3]).is_some());
+        assert_eq!(splice(3..4, 5000, &[]), None);
     }
 }

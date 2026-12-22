@@ -210,6 +210,8 @@ struct Work {
     row_removals: u64,
     row_reuses: u64,
     leaf_patches: u64,
+    /// Parts of a page projected again without the rest.
+    parts: u64,
     bytes: u64,
     presents: u64,
 }

@@ -106,53 +106,31 @@ pub struct Collection {
     pub owner: NodeId,
     pub start: usize,
     pub rows: Vec<(NodeId, usize)>,
-    path: Vec<NodeId>,
+    pub path: Vec<NodeId>,
     depth: usize,
 }
 impl Collection {
+    pub fn is_empty(&self) -> bool {
+        self.rows.iter().all(|r| r.1 == 0)
+    }
     pub fn prepare(
         &self,
         doc: &Store,
         reads: &mut std::collections::HashSet<NodeId>,
         added: &[NodeId],
+        base: Affine,
     ) -> Option<Vec<Vec<Item>>> {
-        let mut scene = Scene {
-            doc,
-            reads,
-            items: vec![],
-            clips: vec![],
-            scope: Default::default(),
-            collections: vec![],
-        };
-        let mut world = Affine::IDENTITY;
-        let mut placed = vec![];
-        for &id in &self.path {
-            let paint = Paint { doc, id };
-            // A boundary can live on the first or last old leaf, or on
-            // another sibling of a mask. Rebuild those balanced layers.
-            if doc.tree().live(id)?.ty.name() == "embed"
-                || paint.num("blur.radius", 0.) > 0.
-                || paint.num("appearance.opacity", 1.) < 1.
-                || is_mask(doc, id)
-                || doc
-                    .tree()
-                    .parent_of(id)
-                    .is_some_and(|p| doc.tree().children(p).iter().any(|&n| is_mask(doc, n)))
-            {
-                return None;
-            }
-            world *= Affine::new(doc.local_affine(id).0);
-            if !world.is_finite() || world.determinant() == 0. {
-                return None;
-            }
-            placed.push((world, scene.clips.len()));
-            scene.clip(id, world);
+        // A boundary can live on the first or last old leaf, or on another
+        // sibling of a mask. Rebuild those balanced layers.
+        if self.path.iter().any(|&id| {
+            doc.tree().ty_of(id).is_some_and(|t| t.name() == "embed")
+                || wraps(doc, id)
+                || beside_mask(doc, id)
+        }) {
+            return None;
         }
-        scene.scope = Rc::new(Scope {
-            path: self.path.clone(),
-            placed,
-            clips: scene.clips.clone(),
-        });
+        let mut scene = Scene::empty(doc, reads);
+        let world = scene.enter(&self.path, base)?;
         added
             .iter()
             .map(|&id| {
@@ -182,19 +160,110 @@ pub fn project_tracked(
     page: NodeId,
     reads: &mut std::collections::HashSet<NodeId>,
 ) -> (Vec<Item>, Vec<Collection>) {
-    let mut scene = Scene {
-        collections: vec![],
-        reads,
-        doc,
-        items: Vec::new(),
-        clips: Vec::new(),
-        scope: Default::default(),
-    };
+    let mut scene = Scene::empty(doc, reads);
     scene.children(page, Affine::IDENTITY, 0);
     (scene.items, scene.collections)
 }
 
+/// Whether changing this facet of a node changes how it encloses the nodes
+/// under it, besides where it places them. Keep in step with `Scene::visit`.
+pub fn encloses(facet: iron_document::FacetKind) -> bool {
+    use iron_document::FacetKind::*;
+    matches!(
+        facet,
+        Appearance | Blur | GroupClip | Mask | Frame | Embed | Composition | Instance | Use | Template
+    )
+}
+
+/// Whether a node, or anything under it, can draw.
+pub fn can_draw(doc: &Store, id: NodeId) -> bool {
+    let tree = doc.tree();
+    tree.ty_of(id).is_some_and(|t| {
+        matches!(
+            t.name(),
+            "rect" | "ellipse" | "path" | "text" | "slider" | "table" | "raster" | "embed"
+        )
+    }) || expand::reference_template(tree, id).is_some()
+        || tree.children(id).iter().any(|&n| can_draw(doc, n))
+}
+
+/// Whether a node draws the ones under it as one layer.
+fn wraps(doc: &Store, id: NodeId) -> bool {
+    let paint = Paint { doc, id };
+    paint.num("blur.radius", 0.) > 0. || paint.num("appearance.opacity", 1.) < 1.
+}
+
+/// Whether a node masks, or may be masked by, the ones beside it.
+fn beside_mask(doc: &Store, id: NodeId) -> bool {
+    let tree = doc.tree();
+    let masks = |n| tree.has(n, iron_document::FacetKind::Mask);
+    masks(id) || tree.parent_of(id).is_some_and(|p| tree.children(p).iter().any(|&n| masks(n)))
+}
+
+/// How much of a drawing path to project again when its last node changed:
+/// up to the outermost layer around it, since a layer opens on its first shape
+/// and closes on its last. None is the whole page. `masked` keeps what was
+/// found under each parent.
+pub fn part_of(
+    doc: &Store,
+    path: &[NodeId],
+    masked: &mut std::collections::HashMap<Option<NodeId>, bool>,
+) -> Option<usize> {
+    for (i, &id) in path.iter().enumerate() {
+        if *masked.entry(doc.tree().parent_of(id)).or_insert_with(|| beside_mask(doc, id)) {
+            return (i > 0).then_some(i);
+        }
+        if wraps(doc, id) {
+            return Some(i + 1);
+        }
+    }
+    (!path.is_empty()).then_some(path.len())
+}
+
+/// Project one occurrence of one node: the last of `path`, whose other nodes
+/// enclose it without making layers (`part_of`). `base` is the page's space.
+pub fn project_part(
+    doc: &Store,
+    path: &[NodeId],
+    base: Affine,
+    reads: &mut std::collections::HashSet<NodeId>,
+) -> Option<(Vec<Item>, Vec<Collection>)> {
+    let (&id, around) = path.split_last()?;
+    let mut scene = Scene::empty(doc, reads);
+    // Nothing draws under a placement that has collapsed.
+    if let Some(world) = scene.enter(around, base) {
+        let tree = doc.tree();
+        let sources = around.iter().filter(|&&n| {
+            tree.ty_of(n).is_some_and(|t| t.name() == "embed")
+                || expand::reference_template(tree, n).is_some()
+        });
+        let depth = sources.count();
+        scene.visit(id, world, depth);
+    }
+    Some((scene.items, scene.collections))
+}
+
 impl Item {
+    /// Whether this is the node at the end of a drawing path, or under it.
+    pub fn within(&self, path: &[NodeId]) -> bool {
+        let around = self.ancestors();
+        around.starts_with(path)
+            || path.split_last().is_some_and(|(id, rest)| *id == self.id && rest == around)
+    }
+    /// The drawing path of this item.
+    pub fn path(&self) -> Vec<NodeId> {
+        [self.ancestors(), &[self.id]].concat()
+    }
+    /// Whether this draws in the same place under the same clips as `old`.
+    pub fn same_place(&self, old: &Self) -> bool {
+        self.world == old.world
+            && self.bounds == old.bounds
+            && self.hidden == old.hidden
+            && self.clips().len() == old.clips().len()
+            && self.clips().iter().zip(old.clips()).all(|(a, b)| {
+                a.world == b.world && a.recording.cmds() == b.recording.cmds()
+            })
+    }
     // When clips are outermost, keep their meshes in ancestor space.
     // Filters or masks can straddle leaves, so leave their order untouched.
     pub fn take_commands(&mut self) -> Vec<DrawCmd> {
@@ -269,37 +338,17 @@ impl Item {
     // gives the page space to measure them again in (`motion.rs`).
     pub fn refresh(&self, doc: &Store, moved_group: Option<Affine>) -> Option<Self> {
         let mut base = self.inherited?;
-        let mut scene = Scene {
-            collections: vec![],
-            doc,
-            reads: &mut Default::default(),
-            items: Vec::new(),
-            clips: self.scope.clips.clone(),
-            scope: self.scope.clone(),
-        };
+        let mut reads = Default::default();
+        let mut scene = Scene::empty(doc, &mut reads);
         if let Some(page) = moved_group {
-            base = page;
-            let mut placed = vec![];
-            scene.clips.clear();
-            for &id in &self.scope.path {
-                // Embed frames and inherited filter bases require full traversal.
-                if doc.tree().live(id)?.ty.name() == "embed"
-                    || (Paint { doc, id }).num("blur.radius", 0.) > 0.
-                {
-                    return None;
-                }
-                base *= Affine::new(doc.local_affine(id).0);
-                if !base.is_finite() || base.determinant() == 0. {
-                    return None;
-                }
-                placed.push((base, scene.clips.len()));
-                scene.clip(id, base);
+            // Inherited filter bases require a new projection.
+            if self.scope.path.iter().any(|&id| (Paint { doc, id }).num("blur.radius", 0.) > 0.) {
+                return None;
             }
-            scene.scope = Rc::new(Scope {
-                path: self.scope.path.clone(),
-                placed,
-                clips: scene.clips.clone(),
-            });
+            base = scene.enter(&self.scope.path, page)?;
+        } else {
+            scene.clips = self.scope.clips.clone();
+            scene.scope = self.scope.clone();
         }
         scene.visit(self.id, base, 0);
         let mut item = scene.items.pop()?;
@@ -343,7 +392,53 @@ struct Scene<'a> {
     clips: Vec<Clip>,
 }
 
-impl Scene<'_> {
+impl<'a> Scene<'a> {
+    fn empty(doc: &'a Store, reads: &'a mut std::collections::HashSet<NodeId>) -> Self {
+        Self {
+            doc,
+            reads,
+            items: vec![],
+            clips: vec![],
+            scope: Default::default(),
+            collections: vec![],
+        }
+    }
+
+    /// Stand where a drawing path leads: its clips, and the placement of its
+    /// last node, from `base`. None when nothing there can draw.
+    fn enter(&mut self, path: &[NodeId], base: Affine) -> Option<Affine> {
+        let mut world = base;
+        let mut placed = vec![];
+        for &id in path {
+            self.doc.tree().live(id)?;
+            world *= Affine::new(self.doc.local_affine(id).0);
+            if !world.is_finite() || world.determinant() == 0. {
+                return None;
+            }
+            placed.push((world, self.clips.len()));
+            self.clip(id, world);
+            self.window(id, world);
+        }
+        self.scope = Rc::new(Scope {
+            path: path.to_vec(),
+            placed,
+            clips: self.clips.clone(),
+        });
+        Some(world)
+    }
+
+    /// An embed shows the part of its composition inside its frame.
+    fn window(&mut self, id: NodeId, world: Affine) {
+        let tree = self.doc.tree();
+        if tree.ty_of(id).is_some_and(|t| t.name() == "embed")
+            && let Some(frame) = tree.get::<Frame>(id)
+        {
+            let n = |v: &iron_document::Slot| v.constant().and_then(Value::as_f64).unwrap_or(0.);
+            let r = Rect::new(n(&frame.x0), n(&frame.y0), n(&frame.x1), n(&frame.y1));
+            self.clips.push(Clip::new(world, r.into()));
+        }
+    }
+
     fn children(&mut self, parent: NodeId, base: Affine, depth: usize) {
         let doc = self.doc;
         let tree = doc.tree();
@@ -523,13 +618,7 @@ impl Scene<'_> {
             } else if depth < 32
                 && let Some(source) = composition::embedded(tree, id)
             {
-                if let Some(frame) = tree.get::<Frame>(id) {
-                    let n = |v: &iron_document::Slot| {
-                        v.constant().and_then(Value::as_f64).unwrap_or(0.)
-                    };
-                    let r = Rect::new(n(&frame.x0), n(&frame.y0), n(&frame.x1), n(&frame.y1));
-                    self.clips.push(Clip::new(world, r.into()));
-                }
+                self.window(id, world);
                 self.descend(id, source, world, outer, depth + 1);
             }
         } else if ty == "raster" {

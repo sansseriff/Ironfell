@@ -48,7 +48,7 @@
     if (!agents?.helloReceived || !agents.setup.welcomeDone) return;
     try { localStorage.setItem(SEEN, '1'); } catch { /* storage may be blocked */ }
   });
-  const holding = $derived(!!agents && !seen && !suppressed && !dismissedLocal && !agents.helloReceived && agents.connection.status === 'connecting');
+  const holding = $derived(!!agents && !seen && !suppressed && !dismissedLocal && !agents.helloReceived && agents.connection.status !== 'unavailable');
 
   function finish() {
     dismissedLocal = true;

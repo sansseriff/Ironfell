@@ -51,6 +51,17 @@ try {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(String(e)));
+  // A slow host: the page under setup never shows first, on a computer not set up before.
+  const slow = await (await browser.newContext()).newPage();
+  await slow.routeWebSocket(/:4319/, ws => { const server = ws.connectToServer(); server.onMessage(m => { setTimeout(() => ws.send(m), 800); }); });
+  await slow.goto(`${url}?agents`);
+  await slow.locator('.scopes-page').waitFor();
+  const top = () => slow.evaluate(() => document.elementFromPoint(innerWidth / 2, 200)?.closest('.welcome, .welcome-wait, .scopes-page')?.className.split(' ')[0]);
+  const seen = new Set<string | undefined>();
+  while (!seen.has('welcome')) { seen.add(await top()); await slow.waitForTimeout(20); }
+  if (!seen.has('welcome-wait') || seen.has('scopes-page')) throw new Error(`first launch showed ${[...seen].join(', ')}`);
+  await slow.context().close();
+
   await page.goto(`${url}?agents`);
   const row = (id: string) => page.locator(`.agent[data-provider=${id}]`);
   const button = (id: string, name: string | RegExp) => row(id).getByRole('button', { name });
@@ -126,7 +137,7 @@ try {
   if (!saved.welcomeDone || saved.providers.claude.binaryPath) throw new Error(`bad setup.json ${JSON.stringify(saved)}`);
   if (errors.length) throw new Error(errors.join('\n'));
   ok = true;
-  console.log('PASS agent setup: install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out, unreadable login, browser that will not open; no page errors');
+  console.log('PASS agent setup: slow first launch, install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out, unreadable login, browser that will not open; no page errors');
 } catch (error) {
   console.error(error);
   const page = browser.contexts()[0]?.pages().at(-1);

@@ -10,6 +10,29 @@ pub struct Draw {
     pub geometry: Rc<Geometry>,
     pub object: [f32; 40],
     pub double_sided: bool,
+    pub picture: Option<Picture>,
+}
+/// What an image plane shows. Without a view its pixels have not arrived, and
+/// it is not drawn.
+#[derive(Clone, Default)]
+pub struct Picture {
+    pub view: Option<Rc<TextureView>>,
+    pub see_through: bool,
+}
+/// `object[38]` of an image plane (forward.wgsl).
+pub const PICTURED: f32 = 1.25;
+impl Draw {
+    fn view(&self) -> *const TextureView {
+        let view = self.picture.as_ref().and_then(|p| p.view.as_ref());
+        view.map_or(std::ptr::null(), Rc::as_ptr)
+    }
+    fn waits(&self) -> bool {
+        self.picture.as_ref().is_some_and(|p| p.view.is_none())
+    }
+    /// Whether it blends with what is behind it, as far as the draw can tell.
+    fn blends(&self) -> bool {
+        self.object[35] < 1. || self.picture.as_ref().is_some_and(|p| p.see_through)
+    }
 }
 pub struct Frame {
     pub scalars: Vec<f32>,
@@ -74,13 +97,19 @@ pub struct Forward {
     pub builds: usize,
     // The paired depth lives in self.depth. A full pass destroys its validity.
     background: Option<TextureView>,
-    opaque_key: Option<([u32; 2], Color, Vec<bool>)>,
+    opaque_key: Option<([u32; 2], Color, Vec<(bool, *const TextureView)>)>,
 
     depth: TextureView,
     msaa: Option<TextureView>,
     slots: Vec<Rc<Slot>>,
 
-    has_vertex_alpha: bool,
+    /// The draws that blend, in document order.
+    blended: Vec<usize>,
+    picture_layout: BindGroupLayout,
+    sampler: Sampler,
+    /// Bound by every draw that shows no picture.
+    blank: BindGroup,
+    pictures: std::collections::HashMap<*const TextureView, (Rc<TextureView>, BindGroup)>,
     packed: bool,
     pub coalesce: bool,
     pub writes: usize,
@@ -190,9 +219,46 @@ impl Forward {
                 count: None,
             }),
         });
+        let picture_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("image plane"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = d.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let blank = d.create_texture(&TextureDescriptor {
+            label: Some("no picture"),
+            size: Extent3d::default(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let blank = bind_picture(d, &picture_layout, &sampler, &blank.create_view(&Default::default()));
         let layout = d.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[Some(&bind_layout)],
+            bind_group_layouts: &[Some(&bind_layout), Some(&picture_layout)],
             immediate_size: 0,
         });
         let pipes = (0..8)
@@ -259,7 +325,11 @@ impl Forward {
             msaa: (samples > 1).then(|| attachment(d, target, samples, target.format())),
             slots: vec![],
 
-            has_vertex_alpha: false,
+            blended: vec![],
+            picture_layout,
+            sampler,
+            blank,
+            pictures: Default::default(),
             packed: entry == "vs_tiles",
             coalesce: true,
             writes: 0,
@@ -347,7 +417,7 @@ impl Forward {
             frame
                 .draws
                 .iter()
-                .take_while(|draw| draw.object[35] >= 1.)
+                .take_while(|draw| !draw.blends())
                 .count()
         } else {
             0
@@ -357,9 +427,7 @@ impl Forward {
             && self.msaa.is_none()
             && target.texture().usage().contains(TextureUsages::COPY_DST)
             && opaque > 0
-            && frame.draws[opaque..]
-                .iter()
-                .all(|draw| draw.object[35] < 1.);
+            && frame.draws[opaque..].iter().all(Draw::blends);
         let reuse = eligible
             && bytes == 0
             && self
@@ -370,7 +438,7 @@ impl Forward {
                         && *clear == frame.clear
                         && sides.len() == opaque
                         && frame.draws[..opaque].iter().enumerate().all(|(i, draw)| {
-                            draw.double_sided == sides[i]
+                            (draw.double_sided, draw.view()) == sides[i]
                                 && self.pages[i / self.page_len].last.get(i % self.page_len)
                                     == Some(&draw.object)
                                 && Rc::ptr_eq(&self.slots[i].data, &draw.geometry)
@@ -461,7 +529,6 @@ impl Forward {
                 cache.0.insert(key, Rc::downgrade(&slot));
                 self.slots.push(slot);
             }
-            self.has_vertex_alpha = self.slots.iter().any(|slot| slot.tinted_alpha);
             drop(retired);
             cache.0.retain(|_, slot| slot.strong_count() > 0);
             if cache.0.capacity() > 4 * cache.0.len().max(16) {
@@ -469,6 +536,19 @@ impl Forward {
             }
             if self.slots.capacity() > 4 * self.slots.len().max(16) {
                 self.slots.shrink_to_fit();
+            }
+        }
+        if !self.packed && changed.is_none_or(|slots| !slots.is_empty()) {
+            let blends = |&i: &usize| frame.draws[i].blends() || self.slots[i].tinted_alpha;
+            self.blended = (0..count).filter(blends).collect();
+            let mut old = std::mem::take(&mut self.pictures);
+            for view in frame.draws.iter().filter_map(|d| d.picture.as_ref()?.view.as_ref()) {
+                let key = Rc::as_ptr(view);
+                self.pictures.entry(key).or_insert_with(|| {
+                    old.remove(&key).unwrap_or_else(|| {
+                        (view.clone(), bind_picture(d, &self.picture_layout, &self.sampler, view))
+                    })
+                });
             }
         }
         let eligible = eligible
@@ -506,7 +586,7 @@ impl Forward {
                     frame.clear,
                     frame.draws[..opaque]
                         .iter()
-                        .map(|x| x.double_sided)
+                        .map(|x| (x.double_sided, x.view()))
                         .collect(),
                 ));
             } else {
@@ -581,54 +661,99 @@ impl Forward {
             ..Default::default()
         });
         pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.);
-        // Vertex tint can move an otherwise opaque instance into the blend
-        // phase. Finish all depth writers before blending in document order.
         let mut bound = None;
-        for phase in 0..=u8::from(self.has_vertex_alpha) {
-            let mut i = range.start;
-            while i < range.end {
-                let (slot, draw) = (&self.slots[i], &frame.draws[i]);
-                let blend = draw.object[35] < 1. || slot.tinted_alpha;
-                if self.has_vertex_alpha && u8::from(blend) != phase {
-                    if self.packed {
-                        break;
-                    }
-                    i += 1;
-                    continue;
-                }
-                let page = i / self.page_len;
-                if bound != Some(page) {
-                    pass.set_bind_group(0, &self.pages[page].bind, &[]);
-                    bound = Some(page);
-                }
-                let k = usize::from(slot.data.lines)
-                    + 2 * usize::from(draw.double_sided)
-                    + 4 * usize::from(blend);
-                pass.set_pipeline(&self.pipes[k]);
-                pass.set_vertex_buffer(0, slot.vertices.slice(..));
-                pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+        let mut shown = None;
+        let mut run = |start: usize, end: usize, blend: bool| {
+            let (slot, draw) = (&self.slots[start], &frame.draws[start]);
+            let page = start / self.page_len;
+            if bound != Some(page) {
+                pass.set_bind_group(0, &self.pages[page].bind, &[]);
+                bound = Some(page);
+            }
+            let view = draw.view();
+            if shown != Some(view) {
+                let bind = self.pictures.get(&view).map_or(&self.blank, |p| &p.1);
+                pass.set_bind_group(1, bind, &[]);
+                shown = Some(view);
+            }
+            let k = usize::from(slot.data.lines)
+                + 2 * usize::from(draw.double_sided)
+                + 4 * usize::from(blend);
+            pass.set_pipeline(&self.pipes[k]);
+            pass.set_vertex_buffer(0, slot.vertices.slice(..));
+            pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(
+                0..slot.data.indices.len() as u32,
+                0,
+                (start % self.page_len) as u32..(end - page * self.page_len) as u32,
+            );
+        };
+        if self.packed {
+            if !range.is_empty() {
+                let blend = frame.draws[0].blends() || self.slots[0].tinted_alpha;
+                run(range.start, range.start + 1, blend);
+            }
+            return;
+        }
+        // Whether one call can draw both.
+        let alike = |i: usize, j: usize| {
+            let (a, b) = (&frame.draws[i], &frame.draws[j]);
+            i / self.page_len == j / self.page_len
+                && Rc::ptr_eq(&a.geometry, &b.geometry)
+                && a.double_sided == b.double_sided
+                && a.view() == b.view()
+                && !b.waits()
+        };
+        // Every depth writer first, between the draws that blend.
+        let blended = {
+            let at = |n| self.blended.partition_point(|&i| i < n);
+            &self.blended[at(range.start)..at(range.end)]
+        };
+        let mut i = range.start;
+        for stop in blended.iter().copied().chain([range.end]) {
+            while i < stop {
                 let mut end = i + 1;
-                while !self.packed
-                    && end < range.end
-                    && end / self.page_len == page
-                    && Rc::ptr_eq(&draw.geometry, &frame.draws[end].geometry)
-                    && draw.double_sided == frame.draws[end].double_sided
-                    && blend == (slot.tinted_alpha || frame.draws[end].object[35] < 1.)
-                {
+                while end < stop && alike(i, end) {
                     end += 1;
                 }
-                pass.draw_indexed(
-                    0..slot.data.indices.len() as u32,
-                    0,
-                    (i % self.page_len) as u32..(end - page * self.page_len) as u32,
-                );
-                if self.packed {
-                    break;
+                if !frame.draws[i].waits() {
+                    run(i, end, false);
                 }
                 i = end;
             }
+            i = stop + 1;
+        }
+        // Then the rest, the farthest first. Equals keep document order.
+        let far = |i: usize| {
+            let (c, o) = (&frame.camera, &frame.draws[i].object);
+            c[3] * o[12] + c[7] * o[13] + c[11] * o[14] + c[15]
+        };
+        let mut order: Vec<_> = blended.iter().map(|&i| (far(i), i)).collect();
+        order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut rest = &order[..];
+        while let Some((&(_, start), more)) = rest.split_first() {
+            rest = more;
+            let mut end = start + 1;
+            while rest.first().is_some_and(|n| n.1 == end) && alike(start, end) {
+                end += 1;
+                rest = &rest[1..];
+            }
+            if !frame.draws[start].waits() {
+                run(start, end, true);
+            }
         }
     }
+}
+
+fn bind_picture(d: &Device, layout: &BindGroupLayout, sampler: &Sampler, view: &TextureView) -> BindGroup {
+    d.create_bind_group(&BindGroupDescriptor {
+        label: Some("image plane"),
+        layout,
+        entries: &[
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(view) },
+            BindGroupEntry { binding: 1, resource: BindingResource::Sampler(sampler) },
+        ],
+    })
 }
 
 fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat) -> TextureView {
@@ -702,6 +827,7 @@ fn forward_pages_rebind_patch_and_retire() {
         geometry: geo.clone(),
         object,
         double_sided: false,
+        picture: None,
     };
     frame.draws.push(make());
     assert_eq!(run(&mut p, &frame), 112 + 164 + 132);

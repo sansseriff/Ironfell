@@ -12,6 +12,10 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage,read> objects: array<Instance>;
 @group(0) @binding(2) var<storage,read> scalars: array<f32>;
+@group(1) @binding(0) var picture: texture_2d<f32>;
+@group(1) @binding(1) var smooth_edge: sampler;
+// An image plane: unlit, with its texture place in the vertex normal.
+fn pictured(obj: Instance) -> bool { return obj.finish.z > 1.1 && obj.finish.z < 1.5; }
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) world: vec3f,
@@ -29,7 +33,8 @@ struct Vertex {
 fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
     let obj = objects[id];
     let world = obj.model * vec4f(p,1);
-    return Vertex(camera.clip * world, world.xyz, (obj.normal * vec4f(n,0)).xyz, tint, id);
+    let normal = select((obj.normal * vec4f(n,0)).xyz, n, pictured(obj));
+    return Vertex(camera.clip * world, world.xyz, normal, tint, id);
 }
 // Degenerate faces, a coincident light, or opposite view/light vectors
 // must not inject NaNs into the accumulated colour.
@@ -37,7 +42,15 @@ fn direction(v: vec3f) -> vec3f {
     return v * inverseSqrt(max(dot(v, v), 1e-20));
 }
 @fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    // Outside any branch, where the sampler can tell how fast it moves.
+    let texel = textureSample(picture, smooth_edge, v.normal.xy);
     let obj = objects[v.id];
+    if pictured(obj) {
+        // Shared with 2D pages: display values times alpha. This target is linear.
+        let c = texel.rgb / max(texel.a, 1e-4);
+        let linear = select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+        return vec4f(linear, texel.a * obj.color.a);
+    }
     let base = obj.color.rgb * v.tint.rgb;
     if obj.finish.z > 1.5 {
         let s = scalars[v.id];

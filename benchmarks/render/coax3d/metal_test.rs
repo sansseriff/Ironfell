@@ -31,6 +31,7 @@ fn forward_reuses_geometry_and_respects_depth() {
             geometry: triangle.clone(),
             object: instance,
             double_sided: false,
+            picture: None,
         }
     };
     for samples in [1, 4] {
@@ -91,6 +92,7 @@ fn forward_coalesces_only_adjacent_records() {
                 geometry: geo.clone(),
                 object: [1.; 40],
                 double_sided: false,
+                picture: None,
             })
             .collect(),
     };
@@ -137,6 +139,7 @@ fn forward_restores_color_and_depth_and_invalidates() {
             geometry: geo.clone(),
             object,
             double_sided: false,
+            picture: None,
         }
     };
     for samples in [1, 4] {

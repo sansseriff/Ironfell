@@ -64,6 +64,7 @@ pub fn sequence(name: &str) -> Vec<Frame> {
                         geometry: geometry.clone(),
                         object,
                         double_sided: true,
+                        picture: None,
                     }
                 })
                 .collect();

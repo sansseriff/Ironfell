@@ -1048,6 +1048,14 @@ impl Editor {
                 self.changed |= self.gpu.as_mut().is_some_and(|g| g.arrived(hash));
                 json!({"ok":true,"hash":hash,"width":size.x,"height":size.y})
             }
+            "import_image_plane" => {
+                let [Value::String(page), Value::String(name), Value::String(hash)] = args else {
+                    return Err("Expected a composition, name and hash".into());
+                };
+                let size = self.photos.get(hash).ok_or("Image asset is not loaded")?.size;
+                photos::stand(&mut self.doc, page, hash, name, size)
+                    .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
             "picture" => {
                 let (source, region, density, panel): (String, _, _, _) =
                     serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;

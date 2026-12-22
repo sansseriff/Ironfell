@@ -9,23 +9,31 @@ use iron_document::{
 };
 use kurbo::{Affine, BezPath, Point, Rect, Shape};
 
-/// A node's space to a page's: its own page, or the first artboard on `page`
-/// showing it.
-pub fn placed(doc: &Store, id: NodeId, page: NodeId) -> Option<Affine> {
+/// The first artboard on `page` showing the composition `source`.
+pub fn artboard(doc: &Store, source: NodeId, page: NodeId) -> Option<NodeId> {
     let tree = doc.tree();
-    let world = Affine::new(doc.world_affine(id).0);
-    let source = composition::composition_of(tree, id)?;
-    if source == page {
-        return Some(world);
-    }
-    let embed = composition::embeds_in(tree, page)
+    composition::embeds_in(tree, page)
         .into_iter()
-        .find(|&e| composition::embedded(tree, e) == Some(source))?;
-    Some(Affine::new(doc.world_affine(embed).0) * world)
+        .find(|&e| composition::embedded(tree, e) == Some(source))
+}
+
+/// A composition's space to a page's: the page itself, or as the first
+/// artboard on `page` shows it.
+pub fn space(doc: &Store, source: NodeId, page: NodeId) -> Option<Affine> {
+    if source == page {
+        return Some(Affine::IDENTITY);
+    }
+    Some(Affine::new(doc.world_affine(artboard(doc, source, page)?).0))
+}
+
+/// A node's space to a page's.
+pub fn placed(doc: &Store, id: NodeId, page: NodeId) -> Option<Affine> {
+    let source = composition::composition_of(doc.tree(), id)?;
+    Some(space(doc, source, page)? * Affine::new(doc.world_affine(id).0))
 }
 
 /// A node's box in its own space. An artboard's is its frame, or its content.
-fn own(doc: &Store, boxes: &Boxes, id: NodeId) -> Option<Rect> {
+pub fn own(doc: &Store, boxes: &Boxes, id: NodeId) -> Option<Rect> {
     boxes.get(doc, id).or_else(|| {
         let tree = doc.tree();
         let source = composition::embedded(tree, id)?;

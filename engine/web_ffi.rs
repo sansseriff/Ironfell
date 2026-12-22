@@ -76,6 +76,8 @@ pub struct Editor {
     hover_panel: Option<String>,
     cursor: String,
     snapping: bool,
+    /// What the gesture under way lines up with.
+    snap: Option<snap::Snap>,
     press_origin: Point,
     editing_panel: Option<String>,
     hover_dirty: bool,
@@ -173,7 +175,6 @@ struct MoveDrag {
     /// Every selected node moves with the first, the one pressed.
     handles: Vec<iron_document::DragHandle>,
     into_page: Affine,
-    snap: Option<snap::Snap>,
     duplicate: Option<(iron_document::Version, Vec<NodeId>)>,
     click: Click,
 }
@@ -196,6 +197,9 @@ enum Gesture {
     Transform(transform::Grip, Option<NodeId>),
     Drag(MoveDrag),
     Marquee(select::Marquee),
+    /// Notches of the wheel on something that listens for it: one step once it
+    /// has rested. When it last turned, and what the step is called.
+    Wheel(f64, String),
     /// Over the points of the path being edited, added to those given.
     PointMarquee(Point, Vec<NodeId>),
     Ends(drags::Ends),
@@ -300,6 +304,7 @@ impl Editor {
             hover_panel: None,
             cursor: String::new(),
             snapping: true,
+            snap: None,
             press_origin: Point::ORIGIN,
             editing_panel: None,
             hover_dirty: false,
@@ -616,6 +621,9 @@ impl Editor {
         }
         let start = now_ms();
         self.ticks += 1;
+        if matches!(self.gesture, Some((_, Gesture::Wheel(at, _))) if start - at > 300.) {
+            self.finish(false);
+        }
         if self.reset {
             if let Some(t) = &self.trace {
                 self.doc.set_frame_trace(t.detailed);
@@ -772,6 +780,15 @@ impl Editor {
         let finish = self.gpu.as_ref().is_some_and(panels::Panels::finish_due);
         if self.changed || reset || authored || !delta.is_empty() || out.changed || finish {
             if let Some(gpu) = &mut self.gpu {
+                // The pen's next point, before it is pressed.
+                let hovering = self.snapping && self.gesture.is_none();
+                let pen = self.views.iter().filter(|_| hovering).find_map(|v| {
+                    v.contains(self.pointer).then_some(())?;
+                    let (to, guides) = self.drawing.align(&self.doc, v, v.world(self.pointer), self.modifiers)?;
+                    Some((v.id.as_str(), to, guides))
+                });
+                let aim = pen.as_ref().map(|p| p.1);
+                let aligned = pen.map(|(id, _, guides)| (id, guides));
                 let overlay = if let Some((panel, c)) = &self.crop {
                     self.views
                         .iter()
@@ -814,7 +831,7 @@ impl Editor {
                                 &self.doc,
                                 view,
                                 press,
-                                view.world(self.pointer),
+                                aim.unwrap_or_else(|| view.world(self.pointer)),
                                 self.modifiers,
                             )
                             .map(|o| (id.as_str(), o))
@@ -828,11 +845,9 @@ impl Editor {
                     overlay.as_ref(),
                     self.hover_panel.as_deref().zip(self.hovered),
                     &[&self.probe[..], &self.marked[..]].concat(),
-                    self.gesture.as_ref().and_then(|(panel, g)| match g {
-                        Gesture::Drag(MoveDrag { snap: Some(s), .. }) => {
-                            Some((panel.as_str(), s.guides()))
-                        }
-                        _ => None,
+                    aligned.or_else(|| {
+                        let (panel, _) = self.gesture.as_ref()?;
+                        Some((panel.as_str(), self.snap.as_ref()?.guides()))
                     }),
                     &delta,
                     &self.boxes,
@@ -1109,7 +1124,7 @@ impl Editor {
                     .first()
                     .and_then(Value::as_bool)
                     .ok_or("expected enabled")?;
-                json!({"enabled":self.snapping,"guides":[]})
+                json!({"enabled":self.snapping,"lined_up":self.snap.as_ref().is_some_and(|s| !s.guides().is_empty())})
             }
             // Characters selected in the text edit take a style before the node.
             "text_style" if self.text.is_some() && self.style_range(args) => {
@@ -1354,10 +1369,8 @@ impl Editor {
             copy.roots
         };
         drag.click = Click::Keep;
-        drag.snap = (self.snapping
-            && composition::composition_of(self.doc.tree(), targets[0]) == Some(view.page))
-        .then(|| snap::Snap::begin(&self.doc, &self.boxes, view, &targets, view.world(self.press_origin)))
-        .flatten();
+        let (space, from) = (drag.into_page.inverse(), view.world(self.press_origin));
+        self.snap = snap::Snap::begin(&self.doc, &self.boxes, view, space, &targets, from, self.snapping);
         self.doc.begin_gesture(&targets);
         if view.policy.is(Field::ANIMATE_KEYS, "off") {
             self.doc.unkeyed_gesture()
@@ -1406,8 +1419,12 @@ impl Editor {
                     edit.press(&self.doc, v.world(at), false, true);
                 }
             }
-            Gesture::Grip(g) => g.update(&mut self.doc, v.world(at), self.modifiers),
-            Gesture::Draw(_) => {}
+            Gesture::Grip(g) => {
+                let to = v.world(at);
+                let to = self.snap.as_mut().map_or(to, |s| s.update(v, to, self.modifiers));
+                g.update(&mut self.doc, to, self.modifiers)
+            }
+            Gesture::Draw(_) | Gesture::Wheel(..) => {}
             Gesture::Control(drive, into_page, start) => drive.update(
                 &mut self.doc,
                 *into_page * v.world(at),
@@ -1429,7 +1446,13 @@ impl Editor {
             }
             Gesture::Pan => v.pan(delta),
             Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
-            Gesture::Transform(g, ..) => g.update(&mut self.doc, v.world(at), self.modifiers),
+            Gesture::Transform(g, ..) => {
+                let mut to = v.world(at);
+                if let Some((s, (frame, grip, stays))) = self.snap.as_mut().zip(g.edges(self.modifiers)) {
+                    to = s.resize(v, frame, grip, stays, to, self.modifiers);
+                }
+                g.update(&mut self.doc, to, self.modifiers)
+            }
             Gesture::PointMarquee(from, base) => {
                 if let Some(edit) = &mut self.points {
                     let r = Rect::from_points(*from, v.world(at));
@@ -1454,12 +1477,12 @@ impl Editor {
             Gesture::Drag(MoveDrag {
                 handles,
                 into_page,
-                snap,
                 ..
             }) => {
                 let point = v.world(at);
                 let p = *into_page
-                    * snap
+                    * self
+                        .snap
                         .as_mut()
                         .map_or(point, |s| s.update(v, point, self.modifiers));
                 for h in handles {
@@ -1490,7 +1513,51 @@ impl Editor {
         self.changed = true;
         true
     }
+    /// Give a turn of the wheel to what is under the pointer, if it listens.
+    /// With Ctrl or Command it is the view's.
+    fn turn(&mut self, delta: f64) -> bool {
+        let idle = matches!(self.gesture, None | Some((_, Gesture::Wheel(..))));
+        if !idle || self.modifiers & 10 != 0 || self.doc.writes_frozen() {
+            return false;
+        }
+        let Some(v) = self.views.iter().find(|v| v.contains(self.pointer)) else {
+            return false;
+        };
+        let world = v.world(self.pointer);
+        let hit = self.gpu.as_ref().and_then(|gpu| gpu.hit(&self.doc, v, world));
+        let Some((hit, node)) = hit.and_then(|h| Some((h, self.doc.listens_for(h.id, "wheel")?))) else {
+            return false;
+        };
+        let into_page = Affine::new(self.doc.world_affine(hit.id).0) * hit.world.inverse();
+        let local = Affine::new(self.doc.world_affine(node).0).inverse() * into_page * world;
+        if !local.is_finite() {
+            return false;
+        }
+        let panel = v.id.clone();
+        if self.gesture.is_none() {
+            self.doc.begin_gesture(&[node]);
+        }
+        match self.doc.pointer_action(node, "wheel", [0., 0., local.x, local.y, delta]) {
+            Ok(Some(label)) => {
+                self.gesture = Some((panel, Gesture::Wheel(now_ms(), label)));
+                self.changed = true;
+                true
+            }
+            other => {
+                if let Err(why) = other {
+                    log::warn!("wheel on {node}: {why}");
+                }
+                if self.gesture.is_none() {
+                    self.doc.cancel_gesture();
+                }
+                false
+            }
+        }
+    }
     fn down(&mut self, pan: bool) {
+        if matches!(self.gesture, Some((_, Gesture::Wheel(..)))) {
+            self.finish(false);
+        }
         if self.gesture.is_some() {
             return;
         }
@@ -1507,6 +1574,7 @@ impl Editor {
         };
         let panel = v.id.clone();
         self.press_origin = self.pointer;
+        self.snap = None;
         if pan || self.space {
             self.gesture = Some((panel, Gesture::Pan));
             return;
@@ -1553,6 +1621,10 @@ impl Editor {
                 self.changed = true;
                 return;
             }
+            let world = match self.drawing.align(&self.doc, v, world, self.modifiers) {
+                Some((to, _)) if self.snapping => to,
+                _ => world,
+            };
             if let Some(press) = self.drawing.press(&self.doc, v, world, self.pointer)
             {
                 self.gesture = Some((panel, Gesture::Draw(press)));
@@ -1589,6 +1661,7 @@ impl Editor {
                         }
                     }
                 }
+                self.snap = self.snapping.then(|| edit.snap(&self.doc, &grip, world)).flatten();
                 grip.start(&mut self.doc, &edit.selected);
                 self.points = Some(edit);
                 self.gesture = Some((panel, Gesture::Grip(grip)));
@@ -1738,6 +1811,11 @@ impl Editor {
             && let Some(mut grip) =
                 transform::overlay(&self.doc, &self.boxes, id, v, world, &mut tools::Overlay::default())
         {
+            let home = composition::composition_of(self.doc.tree(), id);
+            self.snap = home
+                .filter(|_| grip.edges(0).is_some())
+                .and_then(|c| select::space(&self.doc, c, v.page))
+                .and_then(|space| snap::Snap::begin(&self.doc, &self.boxes, v, space, &[id], world, self.snapping));
             grip.start(&mut self.doc);
             self.gesture = Some((panel, Gesture::Transform(grip, picked.map(|p| p.0))));
             self.changed = true;
@@ -1799,11 +1877,16 @@ impl Editor {
             self.gesture = Some((panel, Gesture::Sequence(s, click)));
             return;
         }
-        let snap = (self.snapping
-            && !page.is_session()
-            && composition::composition_of(self.doc.tree(), first) == Some(page))
-        .then(|| snap::Snap::begin(&self.doc, &self.boxes, v, &ids, world))
-        .flatten();
+        // A drag from beside the shapes has no hit to say how the page shows them.
+        let into_page = match lead {
+            Some(_) => into_page,
+            None => composition::composition_of(self.doc.tree(), first)
+                .and_then(|c| select::space(&self.doc, c, page))
+                .map_or(into_page, |m| m.inverse()),
+        };
+        self.snap = (!page.is_session())
+            .then(|| snap::Snap::begin(&self.doc, &self.boxes, v, into_page.inverse(), &ids, world, self.snapping))
+            .flatten();
         let unkeyed = page.is_session() || v.policy.is(Field::ANIMATE_KEYS, "off");
         self.doc.begin_gesture(&ids);
         if unkeyed {
@@ -1819,7 +1902,6 @@ impl Editor {
             Gesture::Drag(MoveDrag {
                 handles,
                 into_page,
-                snap,
                 duplicate: None,
                 click,
             }),
@@ -1907,6 +1989,7 @@ impl Editor {
             Gesture::Ends(_) => ("trim", self.selection.first().copied(), None),
             Gesture::Sequence(..) => ("reorder", self.selection.first().copied(), None),
             Gesture::Stroke(_) => ("stroke", None, None),
+            Gesture::Wheel(_, label) => (label.as_str(), None, None),
             Gesture::Pan => ("pan", None, None),
             Gesture::Orbit => ("orbit", None, None),
             Gesture::Transform(..) => ("transform", self.selection.first().copied(), None),
@@ -1971,6 +2054,13 @@ impl Editor {
                 }
                 self.changed = true;
                 return;
+            }
+            Gesture::Wheel(_, label) => {
+                if cancel {
+                    self.doc.cancel_gesture();
+                } else if let Some(Err(e)) = self.doc.commit_gesture(label, iron_document::Actor::Human, ts) {
+                    log::warn!("Cannot commit wheel: {e:?}");
+                }
             }
             Gesture::Ends(e) => {
                 let label = e.label(&self.doc);
@@ -2201,6 +2291,7 @@ impl Editor {
                             );
                         }
                     }
+                    MouseWheel { dy, mode, .. } if self.turn(dy as f64 * if mode == 0 { 1. } else { 16. }) => {}
                     MouseWheel { dx, dy, mode } => {
                         if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
                             self.work
@@ -2514,6 +2605,7 @@ pub fn needs_frame(id: u64) -> bool {
         e.reset
             || e.changed
             || e.continuous
+            || matches!(e.gesture, Some((_, Gesture::Wheel(..))))
             || e.captures.waiting()
             || e.gpu.as_ref().is_some_and(panels::Panels::unfinished)
             || e.doc.changes_pending()

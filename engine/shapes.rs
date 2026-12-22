@@ -15,6 +15,17 @@ pub struct Destination {
     pub(crate) grid: Option<f64>,
 }
 
+/// A page's own grid, while it is shown and things land on it.
+pub fn page_grid(doc: &Store, page: NodeId) -> Option<f64> {
+    let get = |p: &str| doc.resolved(page, p.parse().unwrap());
+    if get("composition.grid")?.as_str()? == "off" || get("composition.grid_snap")? != Value::Bool(true) {
+        return None;
+    }
+    get("composition.grid_spacing")?
+        .as_f64()
+        .filter(|g| g.is_finite() && *g > 0.)
+}
+
 fn grid(doc: &Store, page: NodeId) -> Option<f64> {
     let focus = Focus {
         world: Some(page),
@@ -23,13 +34,12 @@ fn grid(doc: &Store, page: NodeId) -> Option<f64> {
     let resolver = Resolver::new(doc.tree(), doc.contexts());
     let values = resolver.view_values(&focus);
     let positive = |g: &f64| g.is_finite() && *g > 0.;
-    values.get(Field::GRID).parse().ok().filter(positive).or_else(|| {
-        let get = |p: &str| doc.resolved(page, p.parse().unwrap());
-        if get("composition.grid")?.as_str()? == "off" || get("composition.grid_snap")? != Value::Bool(true) {
-            return None;
-        }
-        get("composition.grid_spacing")?.as_f64().filter(positive)
-    })
+    values
+        .get(Field::GRID)
+        .parse()
+        .ok()
+        .filter(positive)
+        .or_else(|| page_grid(doc, page))
 }
 
 // Without an explicit frame, the artboard spans the source's painted content.

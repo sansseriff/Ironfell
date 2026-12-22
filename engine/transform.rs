@@ -194,6 +194,18 @@ impl Grip {
         self.cursor
     }
 
+    /// The box at the press on the view's page, the part of it a resize holds
+    /// and the part that stays.
+    pub fn edges(&self, mods: u8) -> Option<(Affine, Point, Point)> {
+        let Action::Resize(g) = self.action else { return None };
+        let r = self.rect;
+        let frame = self.inverse.inverse()
+            * Affine::translate(r.origin().to_vec2())
+            * Affine::scale_non_uniform(r.width(), r.height());
+        let stays = if mods & 4 != 0 { Point::new(0.5, 0.5) } else { Point::new(1. - g.x, 1. - g.y) };
+        Some((frame, g, stays))
+    }
+
     pub fn start(&mut self, doc: &mut Store) {
         self.gesture = Some(doc.begin_gesture(&[self.id]));
     }

@@ -4,6 +4,7 @@ use crate::{
     pen::Pen,
     schematic::Schematic,
     shapes::{self, Destination},
+    snap::Snap,
 };
 use iron_document::{NodeId, Store};
 use std::borrow::Cow;
@@ -113,6 +114,25 @@ impl Drawing {
             screen,
             radius: 6. * v.reach() / scale.max(1e-6),
         })
+    }
+
+    /// Where a pen click lands: level or plumb with the path's other points,
+    /// unless it would close the path or the page has a grid.
+    pub fn align(&self, doc: &Store, v: &View, at: Point, mods: u8) -> Option<(Point, BezPath)> {
+        let (panel, d) = self.destination.as_ref()?;
+        if self.tool != Tool::Pen || panel != &v.id || d.grid.is_some() {
+            return None;
+        }
+        let onto = d.local.inverse();
+        let anchors: Vec<_> = self.pen.anchors(doc).into_iter().map(|p| onto * p).collect();
+        let near = |p: &Point| (v.transform * *p).distance(v.transform * at) <= 6. * v.reach();
+        if anchors.iter().any(near) {
+            return None;
+        }
+        let mut snap = Snap::points(at, anchors.into_iter(), at);
+        // Shift is for the handles.
+        let to = snap.update(v, at, mods & !1);
+        Some((to, snap.guides()))
     }
 
     pub fn release(
@@ -264,6 +284,18 @@ impl Points {
             }
         }
         (o, grip)
+    }
+
+    /// Lines a dragged point up with those of the path that stay.
+    pub fn snap(&self, doc: &Store, grip: &Grip, at: Point) -> Option<Snap> {
+        let world = self.into_page.inverse() * Affine::new(doc.world_affine(self.path).0);
+        let stays = |id: &NodeId| *id != grip.point && !self.selected.contains(id);
+        let others = iron_document::contour::contours(doc, self.path)
+            .into_iter()
+            .flat_map(|c| c.points)
+            .filter(|(id, _)| stays(id))
+            .map(|(_, a)| world * a.at);
+        grip.anchor().then(|| Snap::points(world * grip.from, others, at))
     }
 
     /// The path's points inside a rectangle on the page.

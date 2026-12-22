@@ -84,7 +84,8 @@ try {
   assert.ok(initial.every(v=>v.dots>10000),JSON.stringify(initial));
   // Both views share XY data, but translation belongs to just one camera.
   // Beside the points: over them, the hover outline covers some.
-  await page.mouse.move(385, 300);
+  const left = await page.evaluate(() => document.querySelector('[data-panel-id="viewer"]').getBoundingClientRect().x);
+  await page.mouse.move(left + 20, 300);
   await page.mouse.wheel(12, 5);
   await wait(200);
   const shifted = await pixels();

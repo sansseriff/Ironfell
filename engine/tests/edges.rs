@@ -115,8 +115,7 @@ fn target(d: &Device) -> TextureView {
     })
     .create_view(&Default::default())
 }
-/// Every pixel, four bytes each.
-fn draw(Gpu(d, q): &Gpu, list: Recorded, fine: u32, kept: bool) -> Vec<u8> {
+fn scene(d: &Device, q: &Queue, list: Recorded) -> mesh::Scene {
     let (mut scene, mut geometry) = (mesh::Scene::default(), mesh::Geometry::default());
     let list = Arc::new(list);
     let mut i = 0;
@@ -125,6 +124,10 @@ fn draw(Gpu(d, q): &Gpu, list: Recorded, fine: u32, kept: bool) -> Vec<u8> {
         match &list.cmds()[i] {
             DrawCmd::PopLayer => scene.pop(),
             DrawCmd::PushOpacity { opacity, .. } => scene.begin(mesh::Effect::Opacity(*opacity)),
+            DrawCmd::PushBlur { std_dev, .. } => scene.begin(mesh::Effect::Blur(*std_dev as f32)),
+            DrawCmd::PushShadow { offset, color, std_dev, .. } => {
+                scene.begin(mesh::Effect::Shadow(*std_dev as f32, [offset.x as f32, offset.y as f32], *color))
+            }
             _ => {
                 i = geometry.run(d, q, &mut scene, &list, i, Affine::IDENTITY);
                 continue;
@@ -133,6 +136,11 @@ fn draw(Gpu(d, q): &Gpu, list: Recorded, fine: u32, kept: bool) -> Vec<u8> {
         i += 1;
     }
     scene.pack(d, Default::default());
+    scene
+}
+/// Every pixel, four bytes each.
+fn draw(Gpu(d, q): &Gpu, list: Recorded, fine: u32, kept: bool) -> Vec<u8> {
+    let mut scene = scene(d, q, list);
     if kept {
         scene.retain(d, q, Affine::IDENTITY);
     }
@@ -155,6 +163,9 @@ fn draw(Gpu(d, q): &Gpu, list: Recorded, fine: u32, kept: bool) -> Vec<u8> {
     } else {
         renderer.render(&mut scene, d, q, &mut enc, &view, &Default::default());
     }
+    read(d, q, enc, &view)
+}
+fn read(d: &Device, q: &Queue, mut enc: CommandEncoder, view: &TextureView) -> Vec<u8> {
     let stride = (SIZE[0] * 4).next_multiple_of(256);
     let back = d.create_buffer(&BufferDescriptor {
         label: None,
@@ -240,4 +251,56 @@ fn what_is_aligned_to_pixels_is_untouched() {
     };
     let once = draw(&g, boxes(), 1, false);
     assert!((2..=4).all(|n| draw(&g, boxes(), n, false) == once));
+}
+
+/// Shapes under every effect, all `by` to the right but the still ones.
+fn busy(by: f64) -> Recorded {
+    let all = Rect::new(0., 0., SIZE[0] as f64, SIZE[1] as f64);
+    let star = shapes().swap_remove(2).1;
+    let Ink::Fill(star) = star else { unreachable!() };
+    let red = Color::from_rgba8(210, 30, 60, 255);
+    Recorded::record(|b| {
+        b.fill(Affine::IDENTITY, Color::WHITE, all);
+        fill(b, &shapes());
+        let at = |x: f64, y: f64| Affine::translate((x + by, y)) * Affine::scale(0.5);
+        b.opacity(0.4, all, |b| {
+            b.fill(at(60., 60.), red, star.clone());
+            b.fill(at(75., 66.), Color::BLACK, star.clone());
+        });
+        b.blurred(Affine::IDENTITY, 3., |b| b.fill(at(70., 100.), red, star.clone()));
+        b.shadowed(Affine::IDENTITY, Color::BLACK, (4., 7.).into(), 2.5, all, |b| b.fill(at(60., 140.), red, star.clone()));
+        b.clipped(Affine::IDENTITY, Circle::new((75., 180.), 18.).to_path(0.1), |b| b.fill(at(70., 180.), red, star.clone()));
+        fill(b, &thin());
+    })
+}
+
+#[test]
+fn a_box_drawn_again_is_what_drawing_it_all_gives() {
+    let Some(g) = gpu() else { return };
+    let Gpu(d, q) = &g;
+    // What moved from 0 to 9, and as far as the effects carry it. Not on any
+    // tile's or layer's edge.
+    let boxes = [[23, 29, 91, 176]];
+    for fine in [1, 2, 3] {
+        let (mut was, mut now) = (scene(d, q, busy(0.)), scene(d, q, busy(9.3)));
+        let view = target(d);
+        let mut renderer = mesh::Renderer::new(d);
+        renderer.fine = fine;
+        let mut enc = d.create_command_encoder(&Default::default());
+        renderer.render(&mut was, d, q, &mut enc, &view, &Default::default());
+        q.submit([enc.finish()]);
+        let whole = draw(&g, busy(9.3), fine, false);
+        assert!(draw(&g, busy(0.), fine, false) != whole);
+        for kept in [false, true] {
+            if kept {
+                now.retain(d, q, Affine::IDENTITY);
+            }
+            let mut enc = d.create_command_encoder(&Default::default());
+            renderer.render_parts(&mut now, d, q, &mut enc, &view, &Default::default(), &boxes, fine);
+            let got = read(d, q, enc, &view);
+            let off = got.chunks(4).zip(whole.chunks(4)).enumerate().filter(|(_, (a, b))| a != b);
+            let off: Vec<_> = off.map(|(i, (a, b))| (i % SIZE[0] as usize, i / SIZE[0] as usize, a.to_vec(), b.to_vec())).collect();
+            assert!(off.is_empty(), "{fine}: {} pixels, {:?}", off.len(), &off[..off.len().min(6)]);
+        }
+    }
 }

@@ -25,6 +25,7 @@ mod select;
 mod schematic;
 mod drags;
 mod motion;
+mod damage;
 mod text;
 mod timeline;
 mod tools;
@@ -149,7 +150,8 @@ fn texture(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Text
         sample_count: 1,
         usage: TextureUsages::RENDER_ATTACHMENT
             | TextureUsages::TEXTURE_BINDING
-            | TextureUsages::COPY_SRC,
+            | TextureUsages::COPY_SRC
+            | TextureUsages::COPY_DST,
         view_formats: &[],
     })
 }
@@ -217,6 +219,8 @@ struct Work {
     leaf_patches: u64,
     /// Parts of a page projected again without the rest.
     parts: u64,
+    /// Boxes drawn over a picture that was kept.
+    boxes: u64,
     bytes: u64,
     presents: u64,
 }

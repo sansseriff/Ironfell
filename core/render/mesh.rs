@@ -17,6 +17,7 @@ use wgpu::{util::DeviceExt, *};
 #[path = "gather.rs"]
 mod gather;
 use gather::Gather;
+pub(super) use gather::Part;
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash)]
 pub(super) struct TextureId(pub u64);
@@ -407,58 +408,59 @@ fn isolated_pair(parent: Effect, source: Effect) -> Option<Composite> {
     }
 }
 
-fn composite_rect(draws: &[Draw], size: Extent3d) -> Rect {
-    let viewport = Rect::new(0., 0., size.width as f64, size.height as f64);
+/// What a draw covers, in device pixels.
+fn extent(d: &Draw) -> Rect {
+    let bounds = match &d.paint {
+        Paint::Points(_, _, _, bounds) => *bounds,
+        _ => d.mesh.as_ref().map_or(Rect::new(0., 0., 1., 1.), |m| m.bounds),
+    };
+    d.m.transform_rect_bbox(bounds)
+}
+
+/// What a layer of these covers, of the `area` that is wanted.
+fn composite_rect(draws: &[Draw], area: Rect) -> Rect {
     draws
         .iter()
         .filter(|d| !matches!(d.mode, Mode::Enter | Mode::Leave))
-        .map(|d| {
-            let bounds = match &d.paint {
-                Paint::Points(_, _, _, bounds) => *bounds,
-                _ => d
-                    .mesh
-                    .as_ref()
-                    .map_or(Rect::new(0., 0., 1., 1.), |m| m.bounds),
-            };
-            d.m.transform_rect_bbox(bounds)
-        })
+        .map(extent)
         .reduce(|a, b| a.union(b))
         .unwrap_or_default()
         .expand()
-        .intersect(viewport)
+        .intersect(area)
 }
 
-/// Whether a layer's rectangle lies clear of the viewport's edges, which
-/// would have cut it.
-fn whole(r: Rect, size: Extent3d) -> bool {
-    r.x0 > 0. && r.y0 > 0. && r.x1 < size.width as f64 && r.y1 < size.height as f64
+/// Whether a layer's rectangle lies clear of the edges of the area drawn,
+/// which would have cut it.
+fn whole(r: Rect, area: Rect) -> bool {
+    r.x0 > area.x0 && r.y0 > area.y0 && r.x1 < area.x1 && r.y1 < area.y1
 }
 
-fn effect_rect(effect: Effect, draws: &[Draw], size: Extent3d) -> Rect {
-    let viewport = Rect::new(0., 0., size.width as f64, size.height as f64);
-    // Destination operators may also affect pixels outside the source.
-    if matches!(effect, Effect::Blend(_)) {
-        return viewport;
-    }
-    let r = composite_rect(draws, size);
-    if r.is_zero_area() {
-        return r;
-    }
+/// How far an effect reaches past what is drawn in it, and where it moves it.
+/// Match mesh.wgsl's last tap, with one guard pixel for linear filtering.
+fn outset(effect: Effect) -> (f64, kurbo::Vec2) {
     let (sigma, [x, y]) = match effect {
         Effect::Blur(s) => (s, [0., 0.]),
         Effect::Shadow(s, offset, _) => (s, offset),
-        _ => return r,
+        _ => return Default::default(),
     };
-    // Match mesh.wgsl's last tap, with one guard pixel for linear filtering.
-    // Keep the unshifted horizontal pass as well as the shifted vertical one.
     let sigma = sigma.max(0.01);
     let step = (sigma * 0.25).max(1.);
-    let pad = ((3. * sigma / step).ceil() * step) as f64 + 1.;
+    (((3. * sigma / step).ceil() * step) as f64 + 1., kurbo::Vec2::new(x as f64, y as f64))
+}
+
+fn effect_rect(effect: Effect, draws: &[Draw], area: Rect) -> Rect {
+    // Destination operators may also affect pixels outside the source.
+    if matches!(effect, Effect::Blend(_)) {
+        return area;
+    }
+    let r = composite_rect(draws, area);
+    if r.is_zero_area() {
+        return r;
+    }
+    // Keep the unshifted horizontal pass as well as the shifted vertical one.
+    let (pad, by) = outset(effect);
     let padded = r.inflate(pad, pad);
-    padded
-        .union(padded + kurbo::Vec2::new(x as f64, y as f64))
-        .expand()
-        .intersect(viewport)
+    padded.union(padded + by).expand().intersect(area)
 }
 
 enum Op {
@@ -491,6 +493,8 @@ pub(super) struct Scene {
     // One independent allocation per pass. Queue writes precede the
     // submission, so neither a sibling view nor a filter can alias it.
     placements: Vec<Placements>,
+    // The same for the boxes drawn on their own (`render_parts`).
+    parts: Vec<Placements>,
 }
 // Keep the rapidly changing data together. A pan changes the translations
 // at the front, leaving linear transforms, paint coordinates and stops intact.
@@ -565,6 +569,10 @@ impl Kept {
             ..draw.clone()
         }))
     }
+}
+/// How many times larger, up to `fine`, a target of this size can be drawn.
+pub(super) fn fineness(d: &Device, size: [u32; 2], fine: u32) -> u32 {
+    Gather::most(d, size, fine)
 }
 /// How many tiles a target of this size takes.
 pub(super) fn tiles(d: &Device, size: [u32; 2], fine: u32) -> u32 {
@@ -889,6 +897,24 @@ impl Scene {
             .copied()
             .unwrap_or(1.)
     }
+    /// How far the effects round anything on the page can spread it, in all.
+    pub(super) fn reach(&self) -> f64 {
+        let frames = self.frames();
+        let (mut frame, mut open, mut most) = (PAGE, vec![0.], 0f64);
+        for op in &self.ops {
+            match op {
+                Op::Frame(f) => frame = *f,
+                Op::Begin(e) => {
+                    let (pad, by) = outset(e.shifted(frames[frame as usize]));
+                    open.push(open.last().unwrap() + pad + by.hypot());
+                    most = most.max(*open.last().unwrap());
+                }
+                Op::End => drop(open.pop()),
+                _ => {}
+            }
+        }
+        most
+    }
     /// Device-space matrices from where ops were built to where they show.
     fn frames(&self) -> Vec<Affine> {
         let mut out = vec![Affine::IDENTITY, self.shift];
@@ -1012,12 +1038,14 @@ impl Scene {
         let (ops, batches, bytes) = pack_run(d, fresh.ops, translation, &old, &mut lookup);
         let range = first..first + segment.ops;
         // Layers never cross segments, so later ones only change index.
-        for (at, mut layer) in std::mem::take(&mut self.kept) {
-            if at >= range.end {
-                layer.end = layer.end - range.len() + ops.len();
-                self.kept.insert(at - range.len() + ops.len(), layer);
-            } else if at < range.start {
-                self.kept.insert(at, layer);
+        for layers in [&mut self.kept, &mut self.held] {
+            for (at, mut layer) in std::mem::take(layers) {
+                if at >= range.end {
+                    layer.end = layer.end - range.len() + ops.len();
+                    layers.insert(at - range.len() + ops.len(), layer);
+                } else if at < range.start {
+                    layers.insert(at, layer);
+                }
             }
         }
         segment.ops = ops.len();
@@ -1560,6 +1588,8 @@ pub(super) struct Renderer {
     /// Draw this tile of the target alone, so a large page takes several frames.
     /// Layers are drawn with the first and held for the others.
     pub only: Option<u32>,
+    /// The box of the target being drawn, when it is not all of it.
+    part: Option<Part>,
     gather: HashMap<u32, RenderPipeline>,
     point_pipelines: [Option<(RenderPipeline, BindGroup)>; 4],
     pan_pipeline: [Option<(RenderPipeline, BindGroup)>; PIPELINES],
@@ -1760,6 +1790,7 @@ impl Renderer {
         Self {
             fine: 1,
             only: None,
+            part: None,
             gather: HashMap::new(),
             point_pipelines: [None, None, None, None],
             pan_pipeline: std::array::from_fn(|_| None),
@@ -1794,7 +1825,6 @@ impl Renderer {
         dst: &TextureView,
         textures: &TextureBindings,
     ) {
-        let size = dst.texture().size();
         if scene.has_bundle() {
             self.pass(
                 d,
@@ -1808,21 +1838,77 @@ impl Renderer {
             );
             return;
         }
-        let only = self.only.take();
+        let only = self.only;
         if only.is_none_or(|i| i == 0) {
             scene.held.clear();
+        }
+        let mut placements = std::mem::take(&mut scene.placements);
+        let mut used = 0;
+        self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used);
+        placements.truncate(used);
+        scene.placements = placements;
+        let size = dst.texture().size();
+        if only.is_none_or(|i| i + 1 == tiles(d, [size.width, size.height], self.fine)) {
+            scene.held.clear();
+        }
+    }
+
+    /// Draw boxes of the page again, `fine` times larger, over a picture that
+    /// already shows the rest of it. What lies outside a box costs a look at
+    /// its bounds.
+    pub fn render_parts(
+        &mut self,
+        scene: &mut Scene,
+        d: &Device,
+        q: &Queue,
+        encoder: &mut CommandEncoder,
+        dst: &TextureView,
+        textures: &TextureBindings,
+        boxes: &[Part],
+        fine: u32,
+    ) {
+        let (before, only) = (std::mem::replace(&mut self.fine, fine), self.only.take());
+        let mut placements = std::mem::take(&mut scene.parts);
+        let mut used = 0;
+        for part in boxes {
+            self.part = Some(*part);
+            self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used);
+        }
+        placements.truncate(used);
+        scene.parts = placements;
+        (self.part, self.fine, self.only) = (None, before, only);
+    }
+
+    fn compose(
+        &mut self,
+        scene: &mut Scene,
+        d: &Device,
+        q: &Queue,
+        encoder: &mut CommandEncoder,
+        dst: &TextureView,
+        textures: &TextureBindings,
+        placements: &mut Vec<Placements>,
+        used: &mut usize,
+    ) {
+        let size = dst.texture().size();
+        let (part, only) = (self.part.take(), self.only.take());
+        let mut area = Rect::new(0., 0., size.width as f64, size.height as f64);
+        if let Some([x, y, w, h]) = part {
+            // A blurred layer needs what is beside the box as well.
+            let around = scene.reach();
+            let r = Rect::from_origin_size((x as f64, y as f64), (w as f64, h as f64));
+            area = r.inflate(around, around).expand().intersect(area);
         }
         let mut layers = vec![];
         let mut draws = vec![];
         // A fresh bundle records its placements unmoved; its frames move them.
-        let bundled = scene.pan.is_some();
+        let bundled = scene.pan.is_some() && part.is_none();
         let frames = scene.frames();
         let mut frame = PAGE;
         let mut inside = Vec::new();
-        let mut pass_index = 0;
         let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw]| {
-            if pass_index == scene.placements.len() {
-                scene.placements.push(Placements::default());
+            if *used == placements.len() {
+                placements.push(Placements::default());
             }
             renderer.pass(
                 d,
@@ -1831,10 +1917,10 @@ impl Renderer {
                 dst,
                 draws,
                 textures,
-                &mut scene.placements[pass_index],
-                scene.pan.as_mut(),
+                &mut placements[*used],
+                scene.pan.as_mut().filter(|_| bundled),
             );
-            pass_index += 1;
+            *used += 1;
         };
         let mut background = true;
         // The layer being drawn onto the page, and whether it samples a
@@ -1889,9 +1975,9 @@ impl Renderer {
                         ops.next();
                         // A flag occupies only its local bounds, even on a 5K
                         // target. Integer offsets preserve the sample grid.
-                        let r = composite_rect(&draws[start..], size);
+                        let r = composite_rect(&draws[start..], area);
                         let outer = layers.is_empty();
-                    let keep = outer && !live && whole(r, size);
+                    let keep = outer && !live && whole(r, area);
                         if r.is_zero_area() {
                             draws.truncate(start);
                             continue;
@@ -1929,9 +2015,9 @@ impl Renderer {
                     }
                     // Keep all overlapping children in one group. The integer
                     // offset preserves the sample grid. Filters require outsets.
-                    let r = effect_rect(effect, &draws[n..], size);
+                    let r = effect_rect(effect, &draws[n..], area);
                     let outer = layers.is_empty();
-                    let keep = outer && !live && whole(r, size);
+                    let keep = outer && !live && whole(r, area);
                     if r.is_zero_area() {
                         draws.truncate(n);
                         continue;
@@ -2008,12 +2094,13 @@ impl Renderer {
                 }
             }
         }
-        self.only = only;
-        record(self, dst, &draws);
-        scene.placements.truncate(pass_index);
-        if only.is_none_or(|i| i + 1 == tiles(d, [size.width, size.height], self.fine)) {
-            scene.held.clear();
+        if let Some([x, y, w, h]) = part {
+            let r = Rect::from_origin_size((x as f64, y as f64), (w as f64, h as f64)).inflate(1., 1.);
+            draws.retain(|d| matches!(d.mode, Mode::Enter | Mode::Leave) || extent(d).overlaps(r));
         }
+        (self.only, self.part) = (only, part);
+        record(self, dst, &draws);
+        (self.only, self.part) = (None, None);
     }
     fn pass(
         &mut self,
@@ -2031,12 +2118,16 @@ impl Renderer {
         let common = if let Some(plan) = &pan {
             (!plan.stencil).then_some(COLOR_ONLY)
         } else {
-            common_pipeline(draws)
+            // A box goes over a picture, so it needs a target of its own.
+            common_pipeline(draws).map(|i| if self.part.is_some() { COLOR_ONLY } else { i })
         };
         let direct = common == Some(DIRECT);
         let index = |draw: &Draw| common.unwrap_or(draw.mode as usize);
         let fine = if direct { 1 } else { Gather::most(d, [size.width, size.height], self.fine) };
-        let [width, height] = Gather::area([size.width, size.height], fine);
+        let [width, height] = match self.part {
+            Some(part) => Gather::room(part, fine),
+            None => Gather::area([size.width, size.height], fine),
+        };
         let area = Extent3d { width, height, depth_or_array_layers: 1 };
         let attachments = if direct {
             None
@@ -2061,7 +2152,9 @@ impl Renderer {
             }
             self.scratch.last()
         };
-        let tiles = (fine > 1).then(|| Gather::new(d, [size.width, size.height], fine, COLOR));
+        let tiles = (fine > 1 || self.part.is_some())
+            .then(|| Gather::new(d, [size.width, size.height], [width, height], fine, COLOR));
+        let count = if self.part.is_some() { 1 } else { fine * fine };
         let stencil = attachments
             .and_then(|(_, v)| v.as_ref())
             .filter(|_| common.is_none());
@@ -2202,11 +2295,11 @@ impl Renderer {
             placements.write(q, &mut self.words);
             placements.buffer()
         });
-        if fine > 1 {
+        if tiles.is_some() {
             self.gather.entry(fine).or_insert_with(|| gather::pipeline(d, COLOR, fine));
         }
         let mut pan = pan;
-        for at in self.only.map_or(0..fine * fine, |i| i..i + 1) {
+        for at in self.only.map_or(0..count, |i| i..i + 1) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Iron retained 2D"),
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -2233,7 +2326,7 @@ impl Renderer {
             ..Default::default()
         });
         if let Some(tiles) = &tiles {
-            tiles.look(&mut pass, at);
+            tiles.look(&mut pass, self.part.unwrap_or_else(|| tiles.part(at)));
         }
         // Both encoders use the same paint order, offsets and point instances.
         macro_rules! encode {
@@ -2345,7 +2438,8 @@ impl Renderer {
         }
         drop(pass);
         if let Some(tiles) = &tiles {
-            tiles.put(d, encoder, &self.gather[&fine], dst, at);
+            let part = self.part.unwrap_or_else(|| tiles.part(at));
+            tiles.put(d, encoder, &self.gather[&fine], dst, part, self.part.is_none() && at == 0);
         }
         }
     }
@@ -2491,11 +2585,7 @@ mod tests {
             mode: Mode::Over,
             frame: PAGE,
         };
-        let size = Extent3d {
-            width: 32,
-            height: 20,
-            depth_or_array_layers: 1,
-        };
+        let size = Rect::new(0., 0., 32., 20.);
         assert_eq!(
             composite_rect(&[draw(1.25), draw(27.)], size),
             Rect::new(1., 5., 32., 16.)

@@ -3,6 +3,7 @@
 use super::*;
 use display_list::{DrawCmd, Recorded};
 use crate::solids::{Model, Shape};
+use crate::damage::{self, Damage};
 use crate::stage;
 use glam::{Mat4, Vec3};
 use iron_document::{
@@ -70,6 +71,8 @@ pub struct Panels {
     clock: f64,
     /// `present` and `chrome` for a texture rather than the canvas.
     stack: [RenderPipeline; 2],
+    /// A picture let go when its view moved, for the next move to draw into.
+    spare: Option<TextureView>,
 }
 
 /// The 2D pages standing in 3D ones: how much of each shows, and its picture.
@@ -122,8 +125,10 @@ struct Panel {
     rough: Option<f64>,
     /// When it was last drawn with the few samples that keep up with motion.
     coarse: Option<f64>,
-    /// The finer picture on its way, and how many of its tiles are drawn.
-    finer: Option<(TextureView, u32)>,
+    /// When a box of it was last drawn with few samples, over a fine rest.
+    patchy: Option<f64>,
+    /// The finer picture on its way.
+    finer: Option<Finer>,
     // Page items drawn so far. A large new page fills in over several frames.
     drawn: usize,
     loading: bool,
@@ -146,8 +151,16 @@ impl Panel {
         self.rough.is_some_and(|t| now_ms() - t >= SHARPEN_MS)
     }
     fn refine_due(&self) -> bool {
-        self.coarse.is_some_and(|t| now_ms() - t >= SHARPEN_MS)
+        [self.coarse, self.patchy].into_iter().flatten().any(|t| now_ms() - t >= SHARPEN_MS)
     }
+}
+
+/// A finer picture of a panel, drawn a tile a frame. What changes meanwhile is
+/// drawn again once it is complete.
+struct Finer {
+    image: TextureView,
+    tiles: u32,
+    stale: Damage,
 }
 
 struct Chrome {
@@ -233,7 +246,8 @@ struct Page {
     splices: Vec<Splice>,
     /// A motion ended this frame, so shapes are in other frames than drawn.
     renumbered: bool,
-    damage: Option<Rect>,
+    /// What this frame changed, before and after.
+    damage: Damage,
     occurrences: HashMap<NodeId, Vec<usize>>,
     // A group may appear through multiple instances. Store compact painting
     // ranges rather than duplicating an ancestor index per descendant.
@@ -289,7 +303,7 @@ fn carry_motions(
         if path.starts_with(&m.path) {
             m.range.end = m.range.end - old.len() + len;
             for (item, _) in next {
-                m.bounds = m.bounds.union(item.world.transform_rect_bbox(item.bounds));
+                m.bounds = m.bounds.union(item.covers());
             }
         } else if m.range.start >= old.end {
             m.range = m.range.start - old.len() + len..m.range.end - old.len() + len;
@@ -658,7 +672,7 @@ impl Page {
         }
         // The last part first, so earlier item numbers still hold.
         let mut reorder = false;
-        let mut damage = self.damage;
+        let mut damage = std::mem::take(&mut self.damage);
         for (Part { path, old, .. }, next) in fresh.iter().rev() {
             gpu.work.parts += 1;
             gpu.work.note(|| {
@@ -683,8 +697,9 @@ impl Page {
             if !touched.is_empty() || !aligned {
                 let was = old.clone().map(|i| (self.moved(i), &self.items[i]));
                 for (m, (item, _)) in was.chain(next.iter().map(|n| (page, n))) {
-                    let r = m.transform_rect_bbox(item.world.transform_rect_bbox(item.bounds));
-                    damage = Some(damage.map_or(r, |d| d.union(r)));
+                    if !item.hidden {
+                        damage.add(m.transform_rect_bbox(item.covers()));
+                    }
                 }
             }
             reorder |= !aligned;
@@ -764,7 +779,7 @@ impl Page {
             occurrences: Default::default(),
             groups: Default::default(),
             dirty: true,
-            damage: None,
+            damage: Damage::all(),
             patched: None,
             splices: Vec::new(),
             renumbered: false,
@@ -815,7 +830,7 @@ impl Page {
         delta: &iron_document::Changes,
         gpu: &mut Painter,
     ) -> Result<(), (NodeId, &'static str)> {
-        self.damage = None;
+        self.damage = Damage::default();
         self.patched = None;
         self.dirty = delta.intersects(&self.seen.nodes);
         if !self.dirty {
@@ -826,6 +841,10 @@ impl Page {
         let unsettled = self.rearrange(doc, page, delta, &mut roots, gpu.work)?;
         let mut ids = BTreeMap::new();
         for leaf in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
+            // Its background is under everything.
+            if leaf.node == page {
+                self.damage = Damage::all();
+            }
             if !self.seen.nodes.contains(&leaf.node) || !doc.tree().is_live(leaf.node) {
                 continue;
             }
@@ -910,8 +929,8 @@ impl Page {
             }
             if m.m != was {
                 carried = true;
-                let r = before.union(m.covers());
-                self.damage = Some(self.damage.map_or(r, |d| d.union(r)));
+                self.damage.add(before);
+                self.damage.add(m.covers());
             }
         }
         affected.extend(moved.iter().copied());
@@ -930,15 +949,12 @@ impl Page {
         for (i, mut item) in edits {
             let moved = self.moved(i);
             let (old, list) = &mut self.items[i];
-            let bounds = old
-                .world
-                .transform_rect_bbox(old.bounds)
-                .union(item.world.transform_rect_bbox(item.bounds));
-            for m in self.motions.iter_mut().filter(|m| m.range.contains(&i)) {
-                m.bounds = m.bounds.union(bounds);
+            for r in [&*old, &item].into_iter().filter(|i| !i.hidden).map(projection::Item::covers) {
+                for m in self.motions.iter_mut().filter(|m| m.range.contains(&i)) {
+                    m.bounds = m.bounds.union(r);
+                }
+                self.damage.add(moved.transform_rect_bbox(r));
             }
-            let bounds = moved.transform_rect_bbox(bounds);
-            self.damage = Some(self.damage.map_or(bounds, |r| r.union(bounds)));
             let cmds = item.take_commands();
             if list.cmds() != cmds {
                 gpu.work.recordings += 1;
@@ -1045,7 +1061,7 @@ pub struct Hit {
 impl Panels {
     /// A panel needs a later frame: it shows scaled geometry, or part of a page.
     pub fn unfinished(&self) -> bool {
-        self.panels.values().any(|p| p.rough.is_some() || p.coarse.is_some() || p.loading) || self.worlds.values().any(|w| w.arrived)
+        self.panels.values().any(|p| p.rough.is_some() || p.coarse.is_some() || p.patchy.is_some() || p.loading) || self.worlds.values().any(|w| w.arrived)
     }
     pub fn finish_due(&self) -> bool {
         self.panels.values().any(|p| p.sharpen_due() || p.refine_due() || p.loading) || self.worlds.values().any(|w| w.arrived)
@@ -1054,12 +1070,10 @@ impl Panels {
         let page = view.page;
         self.pages.get(&page).is_some_and(|p| {
             p.dirty
-                && p.damage.is_none_or(|r| {
-                    view.transform
-                        .transform_rect_bbox(r)
-                        .inflate(5. * view.reach(), 5. * view.reach())
-                        .contains(view.transform * point)
-                })
+                && {
+                    let reach = 5. * view.reach() / view.transform.as_coeffs()[0].abs().max(1e-9);
+                    p.damage.touches(Rect::from_center_size(point, (2. * reach, 2. * reach)))
+                }
         })
     }
 
@@ -1236,6 +1250,7 @@ impl Panels {
             pages: HashMap::new(),
             planes: Default::default(),
             clock: 0.,
+            spare: None,
             stack: [None, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)]
                 .map(|blend| pipeline(&d, PRESENT.into(), "fs", TextureFormat::Rgba8Unorm, blend)),
             canvas,
@@ -1314,6 +1329,7 @@ impl Panels {
             worlds: &mut self.worlds,
             planes: &mut planes,
             clock: self.clock,
+            spare: &mut self.spare,
             fine: FINE,
             work: &mut work,
         };
@@ -1322,7 +1338,7 @@ impl Panels {
             view.fit(gpu.planes.regions[&embed], 2.);
             let size = [view.rect[2], view.rect[3]];
             let page = Page::project(doc, source, None, &mut gpu);
-            let picture = gpu.paint(&mut Panel::default(), &view, size, true, None, Some(&page), false);
+            let picture = gpu.paint(&mut Panel::default(), &view, size, true, None, Some(&page), How::PICTURE);
             gpu.planes.pictures.insert(embed, Rc::new(picture));
         }
         let mut panel = Panel::default();
@@ -1330,7 +1346,7 @@ impl Panels {
             gpu.spatial(&mut panel.cameras, 0, size, view.page, camera, None, view)
         } else {
             let page = Page::project(doc, view.page, None, &mut gpu);
-            gpu.paint(&mut panel, view, size, true, None, Some(&page), false)
+            gpu.paint(&mut panel, view, size, true, None, Some(&page), How::PICTURE)
         };
         let stride = (size[0] * 4).next_multiple_of(256);
         let buffer = self.d.create_buffer(&BufferDescriptor {
@@ -1427,6 +1443,7 @@ impl Panels {
             worlds: &mut self.worlds,
             planes: &mut self.planes,
             clock: self.clock,
+            spare: &mut self.spare,
             fine: 1,
             work,
         };
@@ -1587,6 +1604,17 @@ impl Panels {
                 || (!dirty && !translated && (panel.stamp != Some(stamp) || panel.sharpen_due()));
             let patched = patch.as_ref().map(Vec::len);
             let more = panel.loading && !dirty && !rebuild;
+            // The picture it has is good for all that did not change.
+            let by = panel.stamp.filter(|_| same || placed).and_then(|s| pixels_moved(s.2, view.transform, size));
+            let kept = by.is_some()
+                && page.is_some()
+                && (dirty || !rebuild)
+                && (same || !rebuild)
+                && !panel.loading
+                && strain <= 1.01
+                && panel.rough.is_none()
+                && panel.output.as_ref().is_some_and(|v| extent(v) == size)
+                && panel.binding.is_some();
             if rebuild {
                 panel.rough = None;
             }
@@ -1606,18 +1634,16 @@ impl Panels {
                     }
                 }
             }
-            let refine = !redraw && panel.refine_due();
+            // What stands still is drawn finely though something else moves.
+            let refine = (kept && same || !redraw) && panel.refine_due();
             let rect = [x, y, size[0], size[1]];
             changed |= panel.rect != rect;
             panel.rect = rect;
             refining |= refine;
             if refine {
                 gpu.work.note(|| format!("Refine {}", view.id));
-                gpu.fine = FINE;
             }
             if redraw {
-                panel.finer = None;
-                panel.coarse = Some(now_ms());
                 changed = true;
                 *counts.entry(view.id.clone()).or_default() += 1;
                 collect |= rebuild || more || patched.is_some_and(|n| n > 0);
@@ -1647,12 +1673,9 @@ impl Panels {
                 });
             }
             if redraw || refine {
-                let image = gpu.paint(&mut panel, view, size, rebuild, patch, page, true);
-                gpu.fine = 1;
-                if refine && panel.finer.is_none() {
-                    panel.coarse = None;
-                    changed = true;
-                }
+                let how = How { kept: by.filter(|_| kept), redraw, refine, all: false };
+                let image = gpu.paint(&mut panel, view, size, rebuild, patch, page, how);
+                changed |= refine && panel.coarse.is_none();
                 if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
                     let group = self.d.create_bind_group(&BindGroupDescriptor {
                         label: None,
@@ -1908,6 +1931,21 @@ fn steady(r: Rect, size: [u32; 2]) -> Rect {
     Rect::new(x, y, x + w, y + h)
 }
 
+/// How to paint a panel.
+struct How {
+    /// The picture there is stays, but for what changed, moved by so many pixels.
+    kept: Option<[i32; 2]>,
+    redraw: bool,
+    /// Draw a part of the finer picture as well.
+    refine: bool,
+    /// A picture for an agent: finely and at once, with no backdrop.
+    all: bool,
+}
+
+impl How {
+    const PICTURE: Self = Self { kept: None, redraw: true, refine: false, all: true };
+}
+
 struct Painter<'a> {
     boxes: &'a boxes::Boxes,
     photos: &'a mut photos::Bin,
@@ -1920,9 +1958,29 @@ struct Painter<'a> {
     worlds: &'a mut HashMap<NodeId, World>,
     planes: &'a mut Planes,
     clock: f64,
+    spare: &'a mut Option<TextureView>,
     /// Times larger each way to draw, then average.
     fine: u32,
     work: &'a mut Work,
+}
+
+/// How far a view moved, if by whole pixels, with some of it still in view.
+fn pixels_moved(from: Affine, to: Affine, size: [u32; 2]) -> Option<[i32; 2]> {
+    let (a, b) = (from.as_coeffs(), to.as_coeffs());
+    let by = [b[4] - a[4], b[5] - a[5]];
+    let whole = by.iter().zip(size).all(|(v, long)| (v - v.round()).abs() < 1e-3 && v.abs() < long as f64);
+    (a[..4] == b[..4] && whole).then(|| by.map(|v| v.round() as i32))
+}
+
+/// Copy a picture to another of its size, `by` pixels over.
+fn shift(enc: &mut CommandEncoder, from: &TextureView, to: &TextureView, by: [i32; 2]) {
+    let [w, h] = extent(from);
+    let mut source = from.texture().as_image_copy();
+    let mut target = to.texture().as_image_copy();
+    let corner = |by: [i32; 2]| Origin3d { x: by[0].max(0) as u32, y: by[1].max(0) as u32, z: 0 };
+    (source.origin, target.origin) = (corner(by.map(|v| -v)), corner(by));
+    let copied = Extent3d { width: w - by[0].unsigned_abs(), height: h - by[1].unsigned_abs(), depth_or_array_layers: 1 };
+    enc.copy_texture_to_texture(source, target, copied);
 }
 
 fn extent(v: &TextureView) -> [u32; 2] {
@@ -2341,7 +2399,7 @@ impl Painter<'_> {
         rebuild: bool,
         patch: Option<Vec<(usize, std::ops::Range<usize>)>>,
         page: Option<&Page>,
-        backdrop: bool,
+        how: How,
     ) -> TextureView {
         let doc = self.doc;
         let Panel {
@@ -2352,15 +2410,23 @@ impl Painter<'_> {
             drawn,
             loading,
             finer,
+            coarse,
+            patchy,
             ..
         } = panel;
+        let backdrop = !how.all;
         if page.is_none() {
             *scene = Default::default();
             embeds.clear();
             *output = None;
             cameras.truncate(1);
             (*drawn, *loading) = (0, false);
-            return self.spatial(cameras, 0, size, view.page, None, None, view);
+            let fine = how.all || how.refine;
+            (*finer, *coarse, *patchy) = (None, (!fine).then(now_ms), None);
+            self.fine = if fine { FINE } else { 1 };
+            let image = self.spatial(cameras, 0, size, view.page, None, None, view);
+            self.fine = 1;
+            return image;
         }
         let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
         let mut textures = mesh::TextureBindings::default();
@@ -2368,7 +2434,7 @@ impl Painter<'_> {
         // the bindings for a fresh encode or a non-bundled page.
         let page = page.unwrap();
         let more = *loading && !rebuild && patch.is_none();
-        if rebuild || more || patch.is_some() || !scene.has_bundle() {
+        if rebuild || more || how.kept.is_some() || patch.is_some() || !scene.has_bundle() {
             for raster in page.rasters.values() {
                 textures.insert(raster.key, (*raster.view).clone());
             }
@@ -2434,38 +2500,106 @@ impl Painter<'_> {
                 scene.retain(self.d, self.q, view.transform);
             }
         }
+        let mut damage = if page.dirty { page.damage.clone() } else { Damage::default() };
+        let pages = page;
+        // Whether a 3D view was drawn with few samples.
+        let mut views = false;
         for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
-            let tex = if rebuild || self.fine > 1 || self.worlds.get(&page).is_none_or(|w| w.dirty) {
-                self.spatial(cameras, i, pixels, page, cam, Some(id), view)
+            let moving = self.worlds.get(&page).is_none_or(|w| w.dirty);
+            // One that is moving is drawn quickly though its page is refined.
+            self.fine = if how.all || how.refine && !moving { FINE } else { 1 };
+            let tex = if rebuild || moving || self.fine > 1 {
+                let drawn = self.work.cameras;
+                let tex = self.spatial(cameras, i, pixels, page, cam, Some(id), view);
+                if self.work.cameras != drawn {
+                    let at = pages.occurrences.get(&id).into_iter().flatten();
+                    at.for_each(|&i| damage.add(pages.moved(i).transform_rect_bbox(pages.items[i].0.covers())));
+                    views |= self.fine == 1;
+                }
+                tex
             } else {
                 cameras[i].image.clone()
             };
             textures.insert(mesh::TextureId(i as u64), tex);
         }
+        self.fine = 1;
         if output.as_ref().is_none_or(|v| extent(v) != size) {
             *output = Some(
                 texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
             );
         }
-        self.renderer.fine = self.fine;
-        let count = mesh::tiles(self.d, size, self.fine);
-        // An agent's picture is wanted at once.
-        if count > 1 && backdrop {
-            let (next, at) = finer.get_or_insert_with(|| {
-                (texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()), 0)
-            });
-            self.renderer.only = Some(*at);
-            self.renderer.render(scene, self.d, self.q, self.enc, next, &textures);
-            self.renderer.only = None;
-            *at += 1;
-            if *at == count {
-                *output = finer.take().map(|f| f.0);
+        let now = Some(now_ms());
+        let by = how.kept.unwrap_or_default();
+        let boxes = how.kept.and_then(|by| {
+            damage.pixels(view.transform, size, &damage::bared(size, by, scene.reach()))
+        });
+        let level = |boxes: &[_]| damage::fineness(boxes, size, mesh::fineness(self.d, size, FINE));
+        let parts = boxes.and_then(|b| Some((level(&b)?, b)));
+        if how.refine && coarse.is_none() {
+            (*coarse, *patchy) = (*patchy, None);
+        }
+        let tiles = mesh::tiles(self.d, size, FINE);
+        let whole = how.all || how.redraw && parts.is_none();
+        if whole {
+            // All of it, as quickly as can be. It is refined when it rests.
+            self.renderer.fine = if how.all { FINE } else { 1 };
+            self.renderer.render(scene, self.d, self.q, self.enc, output.as_ref().unwrap(), &textures);
+            (*finer, *coarse, *patchy) = (None, now, None);
+        } else if let Some((n, boxes)) = parts {
+            if let Some(f) = finer {
+                f.stale.join(&damage);
             }
-            return output.clone().unwrap();
+            if by != [0, 0] {
+                let old = output.take().unwrap();
+                let new = self.spare.take().filter(|v| extent(v) == size).unwrap_or_else(|| {
+                    texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default())
+                });
+                shift(self.enc, &old, &new, by);
+                (*output, *self.spare) = (Some(new), Some(old));
+                // What is to be drawn finely waits until the view rests.
+                *finer = None;
+                *coarse = coarse.and(now);
+                *patchy = patchy.and(now);
+            }
+            // The last of a finer picture takes this one's place at once.
+            let last = how.refine && finer.as_ref().map_or(0, |f| f.tiles) + 1 == tiles;
+            let boxes = if last { vec![] } else { boxes };
+            let dst = output.as_ref().unwrap();
+            self.renderer.render_parts(scene, self.d, self.q, self.enc, dst, &textures, &boxes, n);
+            self.work.boxes += boxes.len() as u64;
+            if !boxes.is_empty() && (n < FINE || views) {
+                *patchy = now;
+            }
+        }
+        if how.refine && !whole {
+            let f = finer.get_or_insert_with(|| Finer {
+                image: texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
+                tiles: 0,
+                stale: Damage::default(),
+            });
+            self.renderer.fine = FINE;
+            self.renderer.only = Some(f.tiles);
+            self.renderer.render(scene, self.d, self.q, self.enc, &f.image, &textures);
+            self.renderer.only = None;
+            f.tiles += 1;
+            if f.tiles == tiles {
+                let f = finer.take().unwrap();
+                *coarse = None;
+                // What moved while it was drawn.
+                match f.stale.pixels(view.transform, size, &[]) {
+                    Some(boxes) => {
+                        let n = level(&boxes).unwrap_or(1);
+                        self.renderer.render_parts(scene, self.d, self.q, self.enc, &f.image, &textures, &boxes, n);
+                        *output = Some(f.image);
+                        if !boxes.is_empty() && (n < FINE || views) {
+                            *patchy = now;
+                        }
+                    }
+                    None => *coarse = now,
+                }
+            }
         }
         let dst = output.as_ref().unwrap();
-        self.renderer
-            .render(scene, self.d, self.q, self.enc, dst, &textures);
         self.work.compositions += 1;
         self.work.compose_ms += now_ms() - started - (self.work.spatial_ms - spatial_start);
         dst.clone()

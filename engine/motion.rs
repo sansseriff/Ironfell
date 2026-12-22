@@ -54,7 +54,7 @@ impl Motion {
                 return None;
             }
             if !item.hidden {
-                let r = item.world.transform_rect_bbox(item.bounds);
+                let r = item.covers();
                 bounds = Some(bounds.map_or(r, |b| b.union(r)));
             }
         }

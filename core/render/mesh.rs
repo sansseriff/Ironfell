@@ -414,6 +414,12 @@ fn composite_rect(draws: &[Draw], size: Extent3d) -> Rect {
         .intersect(viewport)
 }
 
+/// Whether a layer's rectangle lies clear of the viewport's edges, which
+/// would have cut it.
+fn whole(r: Rect, size: Extent3d) -> bool {
+    r.x0 > 0. && r.y0 > 0. && r.x1 < size.width as f64 && r.y1 < size.height as f64
+}
+
 fn effect_rect(effect: Effect, draws: &[Draw], size: Extent3d) -> Rect {
     let viewport = Rect::new(0., 0., size.width as f64, size.height as f64);
     // Destination operators may also affect pixels outside the source.
@@ -454,6 +460,8 @@ pub(super) struct Scene {
     // The view the ops were built for, and how far the view has moved since.
     anchor: Option<Affine>,
     shift: Affine,
+    // Finished outermost layers, by the op that begins them.
+    kept: std::collections::BTreeMap<usize, Kept>,
     batches: Vec<Batch>,
     segments: Vec<Segment>,
     stack: Vec<Option<Draw>>,
@@ -479,6 +487,63 @@ struct Pan {
     camera: Buffer,
     stencil: bool,
     bundle: Option<Vec<(u32, RenderBundle)>>,
+}
+// A layer's composited pixels, drawn again wherever the view moves them.
+struct Kept {
+    // A shadow and its shape are two.
+    draws: Vec<Draw>,
+    shift: Affine,
+    end: usize,
+    texels: u64,
+}
+/// Texels one scene keeps in finished layers, 64 MB.
+const KEPT_TEXELS: u64 = 16 << 20;
+impl Kept {
+    /// The composite for another view: exact for whole-pixel pans, stretched
+    /// while a rough zoom is showing scaled geometry anyway.
+    fn placed(&self, shift: Affine) -> Option<impl Iterator<Item = Draw> + '_> {
+        let moved = shift * self.shift.inverse();
+        let [a, b, c, d, x, y] = moved.as_coeffs();
+        let whole = |v: f64| (v - v.round()).abs() < 1e-3;
+        let moved = if (a - 1.).abs().max(b.abs()).max(c.abs()).max((d - 1.).abs()) > 1e-9 {
+            moved
+        } else if whole(x) && whole(y) {
+            Affine::translate((x.round(), y.round()))
+        } else {
+            return None;
+        };
+        Some(self.draws.iter().map(move |draw| Draw {
+            m: moved * draw.m,
+            ..draw.clone()
+        }))
+    }
+}
+fn keep_layer(
+    kept: &mut std::collections::BTreeMap<usize, Kept>,
+    begin: usize,
+    end: usize,
+    shift: Affine,
+    draws: &[Draw],
+    size: Extent3d,
+) {
+    kept.remove(&begin);
+    let textures: u64 = draws
+        .iter()
+        .map(|d| if matches!(d.paint, Paint::Composite(..)) { 2 } else { 1 })
+        .sum();
+    let texels = size.width as u64 * size.height as u64 * textures;
+    if kept.values().map(|k| k.texels).sum::<u64>() + texels <= KEPT_TEXELS {
+        let draws = draws.to_vec();
+        kept.insert(
+            begin,
+            Kept {
+                draws,
+                shift,
+                end,
+                texels,
+            },
+        );
+    }
 }
 // Consecutive page items whose layers and clips all close, so an edit can
 // replace their ops and batches alone. `ops` is an end index until `pack`
@@ -774,6 +839,15 @@ impl Scene {
         let mut lookup = Locations::of(&old);
         let (ops, batches, bytes) = pack_run(d, fresh.ops, translation, &old, &mut lookup);
         let range = first..first + segment.ops;
+        // Layers never cross segments, so later ones only change index.
+        for (at, mut layer) in std::mem::take(&mut self.kept) {
+            if at >= range.end {
+                layer.end = layer.end - range.len() + ops.len();
+                self.kept.insert(at - range.len() + ops.len(), layer);
+            } else if at < range.start {
+                self.kept.insert(at, layer);
+            }
+        }
         segment.ops = ops.len();
         segment.batches = batches.len();
         self.ops.splice(range, ops);
@@ -841,6 +915,7 @@ impl Scene {
         self.pan = None;
         self.anchor = None;
         self.shift = Affine::IDENTITY;
+        self.kept.clear();
         self.ops.clear();
         self.segments.clear();
         self.stack.clear();
@@ -1557,8 +1632,12 @@ impl Renderer {
             pass_index += 1;
         };
         let mut background = true;
-        let mut ops = scene.ops.iter().peekable();
-        while let Some(op) = ops.next() {
+        // The layer being drawn onto the page, and whether it samples a
+        // texture that changes without the page (an embedded 3D view).
+        let mut outermost = 0;
+        let mut live = false;
+        let mut ops = scene.ops.iter().enumerate().peekable();
+        while let Some((at, op)) = ops.next() {
             match op {
                 Op::Local(..) => unreachable!("pack page before rendering"),
                 Op::Draw(draw) => {
@@ -1566,12 +1645,27 @@ impl Renderer {
                     if !std::mem::take(&mut background) {
                         draw.m = shift * draw.m;
                     }
+                    live |= matches!(draw.paint, Paint::Image(..));
                     draws.push(draw);
                 }
-                Op::Begin(effect) => layers.push((effect.shifted(shift), draws.len())),
+                Op::Begin(effect) => {
+                    if layers.is_empty()
+                        && let Some(kept) = scene.kept.get(&at)
+                        && let Some(placed) = kept.placed(shift)
+                    {
+                        draws.extend(placed);
+                        while ops.next_if(|(i, _)| *i <= kept.end).is_some() {}
+                        continue;
+                    }
+                    if layers.is_empty() {
+                        outermost = at;
+                        live = false;
+                    }
+                    layers.push((effect.shifted(shift), draws.len()));
+                }
                 Op::End => {
                     let (effect, n) = layers.pop().unwrap();
-                    if matches!(ops.peek(), Some(Op::End))
+                    if matches!(ops.peek(), Some((_, Op::End)))
                         && let Some(&(parent, start)) = layers.last()
                         && let Some(kind) = isolated_pair(parent, effect)
                     {
@@ -1580,6 +1674,7 @@ impl Renderer {
                         // A flag occupies only its local bounds, even on a 5K
                         // target. Integer offsets preserve the sample grid.
                         let r = composite_rect(&draws[start..], size);
+                        let keep = layers.is_empty() && !live && whole(r, size);
                         if r.is_zero_area() {
                             draws.truncate(start);
                             continue;
@@ -1605,11 +1700,15 @@ impl Renderer {
                             paint: Paint::Composite(src, back, kind),
                             mode: Mode::Over,
                         });
+                        if keep {
+                            keep_layer(&mut scene.kept, outermost, at + 1, shift, &draws[start..], extent);
+                        }
                         continue;
                     }
                     // Keep all overlapping children in one group. The integer
                     // offset preserves the sample grid. Filters require outsets.
                     let r = effect_rect(effect, &draws[n..], size);
+                    let keep = layers.is_empty() && !live && whole(r, size);
                     if r.is_zero_area() {
                         draws.truncate(n);
                         continue;
@@ -1663,11 +1762,17 @@ impl Renderer {
                                 ));
                             } else {
                                 draws.push(layer(placed, temp, mode, [7., s, 0., 0.], [0.; 4]));
+                                if keep {
+                                    keep_layer(&mut scene.kept, outermost, at, shift, &draws[n..], extent);
+                                }
                                 continue;
                             }
                         }
                     }
                     draws.push(layer(placed, src, mode, [5., alpha, 0., 0.], [0.; 4]));
+                    if keep {
+                        keep_layer(&mut scene.kept, outermost, at, shift, &draws[n..], extent);
+                    }
                 }
             }
         }

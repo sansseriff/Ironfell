@@ -7,6 +7,7 @@ const browser = await chromium.launch({
   args: ["--use-angle=metal", "--enable-gpu"],
 });
 // 3,000 curved shapes; one stretch sits in a translucent group, one is clipped.
+// Then 200 lone translucent shapes and 12 small groups of overlapping ones.
 const cell = (i) => {
   const x = (i % 60) * 14 + 20, y = Math.floor(i / 60) * 12 + 20;
   return `<path d="M${x} ${y}C${x + 12} ${y - 4} ${x + 12} ${y + 12} ${x + 2} ${y + 10}Z" fill="#${((i * 7919) % 0xffffff).toString(16).padStart(6, "0")}"/>`;
@@ -14,6 +15,8 @@ const cell = (i) => {
 const cells = (a, b) => Array.from({ length: b - a }, (_, i) => cell(a + i)).join("");
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640"><defs><clipPath id="c"><circle cx="440" cy="420" r="150"/></clipPath></defs>
 ${cells(0, 1000)}<g opacity=".5">${cells(1000, 1400)}</g><g clip-path="url(#c)">${cells(1400, 2200)}</g>${cells(2200, 3000)}
+${Array.from({ length: 200 }, (_, i) => `<path d="M${30 + (i % 40) * 20} ${560 + Math.floor(i / 40) * 12}l14 2l-6 9z" fill="#0044cc" opacity=".5"/>`).join("")}
+${Array.from({ length: 12 }, (_, i) => `<g opacity=".6"><path d="M${60 + i * 60} 300l40 6l-20 30z" fill="#ffaa00"/><path d="M${75 + i * 60} 296l30 24l-34 12z" fill="#00aaaa"/></g>`).join("")}
 <path d="M600 60L760 80L740 200L620 180Z" fill="#dd2200"/></svg>`;
 try {
   const page = await browser.newPage({
@@ -24,6 +27,19 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => /panicked|GPUValidation/i.test(m.text()) && errors.push(m.text()));
+  // Count the worker's render passes and texture allocations.
+  await page.route(/src-ui\/worker\.ts/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()) + `
+;{const count={passes:0,textures:0,submits:0};const tap=(type,name,key)=>{const f=type.prototype[name];type.prototype[name]=function(...a){count[key]++;return f.apply(this,a)}};
+tap(GPUCommandEncoder,"beginRenderPass","passes");tap(GPUDevice,"createTexture","textures");tap(GPUQueue,"submit","submits");
+const channel=new BroadcastChannel("gpu-count");channel.onmessage=()=>channel.postMessage({...count})}` });
+  });
+  const gpu = () => page.evaluate(() => new Promise((done) => {
+    const channel = new BroadcastChannel("gpu-count");
+    channel.onmessage = (e) => (channel.close(), done(e.data));
+    channel.postMessage(0);
+  }));
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage;
     window.__sent = {};
@@ -85,6 +101,20 @@ try {
   assert((sent.setUiInterest ?? 0) <= 8, `${sent.setUiInterest} interest lists`);
   assert((sent.inspect ?? 0) + (sent.inspect_nodes ?? 0) <= 8, JSON.stringify(sent));
   await page.mouse.move(r.x + 880, r.y + 660);
+  // The import is still selected, so its outline moves with the page.
+  const cheap = async (name, f) => {
+    const a = await gpu();
+    await f();
+    const b = await gpu();
+    const frames = b.submits - a.submits;
+    assert(frames >= 4, `${name}: ${frames} frames`);
+    // Only layers crossing the panel's edge may need pixels again.
+    assert((b.passes - a.passes) / frames <= 12, `${name}: ${(b.passes - a.passes) / frames} passes a frame`);
+    assert((b.textures - a.textures) / frames <= 8, `${name}: ${(b.textures - a.textures) / frames} textures a frame`);
+  };
+  await cheap("pan", () => wheel(null, [3, 3, 3, 3, -3, -3, -3, -3]));
+  await cheap("zoom", () => wheel("Control", [-3, -3, -3, 3, 3, 3]));
+  await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 

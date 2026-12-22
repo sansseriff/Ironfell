@@ -194,6 +194,7 @@ impl Item {
     // Filters or masks can straddle leaves, so leave their order untouched.
     pub fn take_commands(&mut self) -> Vec<DrawCmd> {
         let mut commands = std::mem::take(&mut self.commands);
+        crate::display_list::fold_opacity(&mut commands);
         let n = self.scope.clips.len();
         if n > 0
             && self.inherited.is_some()

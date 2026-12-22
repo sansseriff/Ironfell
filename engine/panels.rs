@@ -1189,6 +1189,24 @@ fn replay(
     }
 }
 
+/// Grow an overlay's rectangle to one of a few sizes, so a view that moves
+/// does not allocate targets every frame. One that covers much of the panel
+/// takes the panel's own size and shares the page's multisampled target.
+fn steady(r: Rect, size: [u32; 2]) -> Rect {
+    let [w, h] = size.map(f64::from);
+    if r.area() * 4. >= w * h {
+        return Rect::new(0., 0., w, h);
+    }
+    let axis = |at: f64, len: f64, max: f64| {
+        let step = (len.log2().ceil() - 3.).exp2().max(8.);
+        let len = ((len / step).ceil() * step).min(max);
+        (at.min(max - len), len)
+    };
+    let (x, w) = axis(r.x0, r.width(), w);
+    let (y, h) = axis(r.y0, r.height(), h);
+    Rect::new(x, y, x + w, y + h)
+}
+
 struct Painter<'a> {
     photos: &'a mut photos::Bin,
     d: &'a Device,
@@ -1406,10 +1424,11 @@ impl Painter<'_> {
             .inflate(1., 1.)
             .expand()
             .intersect(viewport);
-        let pixels = [bounds.width() as u32, bounds.height() as u32];
-        if pixels.contains(&0) {
+        if bounds.is_zero_area() {
             return None;
         }
+        let bounds = steady(bounds, size);
+        let pixels = [bounds.width() as u32, bounds.height() as u32];
         let mut layer = old
             .filter(|c| extent(&c.image) == pixels)
             .unwrap_or_else(|| {

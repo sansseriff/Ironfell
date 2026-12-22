@@ -2430,14 +2430,11 @@ impl Painter<'_> {
         }
         let viewport = Rect::new(0., 0., size[0] as f64, size[1] as f64);
         let mut textures = mesh::TextureBindings::default();
-        // Stable per-page slots, disjoint from camera indices. Only populate
-        // the bindings for a fresh encode or a non-bundled page.
+        // Stable per-page slots, disjoint from camera indices.
         let page = page.unwrap();
         let more = *loading && !rebuild && patch.is_none();
-        if rebuild || more || how.kept.is_some() || patch.is_some() || !scene.has_bundle() {
-            for raster in page.rasters.values() {
-                textures.insert(raster.key, (*raster.view).clone());
-            }
+        for raster in page.rasters.values() {
+            textures.insert(raster.key, (*raster.view).clone());
         }
         let spatial_start = self.work.spatial_ms;
         let started = now_ms();
@@ -2600,6 +2597,7 @@ impl Painter<'_> {
             }
         }
         let dst = output.as_ref().unwrap();
+        self.work.passed += std::mem::take(&mut self.renderer.passed);
         self.work.compositions += 1;
         self.work.compose_ms += now_ms() - started - (self.work.spatial_ms - spatial_start);
         dst.clone()

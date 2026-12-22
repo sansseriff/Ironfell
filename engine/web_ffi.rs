@@ -171,6 +171,7 @@ impl Work {
             leaf_patches,
             parts,
             boxes,
+            passed,
             pan_replays,
             zoom_replays,
             prepared_draws,

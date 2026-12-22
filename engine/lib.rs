@@ -221,6 +221,8 @@ struct Work {
     parts: u64,
     /// Boxes drawn over a picture that was kept.
     boxes: u64,
+    /// Runs of shapes passed over because they were out of what was drawn.
+    passed: u64,
     bytes: u64,
     presents: u64,
 }

@@ -48,7 +48,14 @@
     if (!agents?.helloReceived || !agents.setup.welcomeDone) return;
     try { localStorage.setItem(SEEN, '1'); } catch { /* storage may be blocked */ }
   });
-  const holding = $derived(!!agents && !seen && !suppressed && !dismissedLocal && !agents.helloReceived && agents.connection.status !== 'unavailable');
+  // A host that is slow or never starts does not keep Iron shut.
+  let waited = $state(false);
+  $effect(() => {
+    if (agents?.connection.status === 'unavailable') { waited = true; return; }
+    const timer = setTimeout(() => (waited = true), 3000);
+    return () => clearTimeout(timer);
+  });
+  const holding = $derived(!!agents && !waited && !seen && !suppressed && !dismissedLocal && !agents.helloReceived);
 
   function finish() {
     dismissedLocal = true;
@@ -71,7 +78,7 @@
               {#if ready}{setting ? 'Add another agent.' : 'You’re set.'} <span>{whoIsReady}</span>
               {:else}Welcome to Iron. <span>Set up an agent to draw and build with you.</span>{/if}
             </Dialog.Title>
-            <Dialog.Description class="welcome-sub">{ready && !setting ? 'Ask for a drawing, a model or an explanation in the chat beside your document. You can change agents later in Settings.' : 'Iron works with the coding agents on this computer, through your own accounts. One is enough, and you can add more later.'}</Dialog.Description>
+            <Dialog.Description class="welcome-sub">{ready && setting ? 'Each chat can use a different agent, through your own account with it.' : ready ? 'Ask for a drawing, a model or an explanation in the chat beside your document. You can change agents later in Settings.' : 'Iron works with the coding agents on this computer, through your own accounts. One is enough, and you can add more later.'}</Dialog.Description>
           </header>
 
           <section class="agents" aria-label="Agents">

@@ -515,3 +515,19 @@ in `agent-setup-smoke.ts`:
 - A CLI too slow to answer read as signed out; a login that ended without an account read
   as done; setup errors showed only in the chat; `setup.json` could be half written.
 - Agents looked ready before they were checked. The host now says `checking`.
+
+**Design council (three rounds, overall scores).**
+
+| Delegate | Round 1 | Round 2 | Round 3 |
+| --- | --- | --- | --- |
+| Claude Opus 5.6 | 8.3 | 8.5 | 9.0 |
+| GPT Astra 6.3 | 8.4 | 8.9 | 9.1 |
+| Gemini Neon 4 | 7.5 | 8.6 | 9.1 |
+
+It also found, now fixed: a failed `curl | bash` download counted as an install; two
+installers or two logins could overlap; a sign-in on an agent with an unreadable login
+closed its own row; a browser that did not open was ticked as opened; the page under
+setup showed first; messages were lost when a send failed; and an ACP agent's turn
+reached the chat only when it ended, hiding its messages, approvals and Stop.
+Small fixes after round 3 (links, spacing, copy) were not scored again.
+Declined: blocking a send when a CLI cannot report its login, since older ones never can.

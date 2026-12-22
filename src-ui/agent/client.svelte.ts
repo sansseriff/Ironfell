@@ -168,8 +168,10 @@ export class AgentClient {
         this.settleAck(message.requestId);
         return;
       case 'setup':
+        // News of the sign-in this one replaced does not take its place.
+        if (this.loginAsked && message.setup.authFlow?.provider !== this.loginAsked) { this.setup = { ...message.setup, authFlow: this.setup.authFlow }; return; }
         this.setup = message.setup;
-        this.loginAsked = false;
+        this.loginAsked = null;
         return;
       case 'thread': {
         const found = this.snapshot(message.thread.id);
@@ -206,7 +208,7 @@ export class AgentClient {
       case 'error':
         // The sign-in just asked for could not start: its row says so, and offers it again.
         if (this.loginAsked && this.setup.authFlow) {
-          this.loginAsked = false;
+          this.loginAsked = null;
           this.setup = { ...this.setup, authFlow: { ...this.setup.authFlow, status: 'failed', error: message.error } };
         } else this.lastError = message.error;
         this.settleAck(message.requestId, message.error);
@@ -309,12 +311,12 @@ export class AgentClient {
     return this.postWithAck(requestId => ({ type: 'install_acp_registry_agent', agentId, requestId }), 600_000);
   }
   /** A sign-in was asked for and the host has not answered yet. */
-  private loginAsked = false;
+  private loginAsked: ProviderId | null = null;
   startLogin(provider: ProviderId, methodId: string) {
     // Starting from the press, not from the host's answer, so nothing reads the last sign-in's end as this one's.
     if (!this.post({ type: 'start_login', provider, methodId })) return;
     this.setup = { ...this.setup, authFlow: { provider, methodId, status: 'starting' } };
-    this.loginAsked = true;
+    this.loginAsked = provider;
   }
   submitLogin(provider: ProviderId, value: string) { this.post({ type: 'submit_login', provider, value }); }
   cancelLogin(provider: ProviderId) { this.post({ type: 'cancel_login', provider }); }

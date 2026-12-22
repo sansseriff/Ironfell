@@ -612,6 +612,8 @@ export function acpSession(
       assistantItemId = null;
       reasoningItemId = null;
       lastTurnText = '';
+      // The turn is in the chat from its start: its messages and requests are shown under it.
+      emitTurn(nextTurn);
 
       void (async () => {
         try {

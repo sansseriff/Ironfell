@@ -183,7 +183,7 @@
   .setting-copy { flex: 1; min-width: 0; }
   h3 { margin: 0; color: var(--fg); font-size: 14px; line-height: 20px; font-weight: 500; }
   .setting-copy p { margin: 5px 0 0; color: var(--fg-muted); font-size: var(--text-lg); line-height: 20px; }
-  .setting :global(.ui-select-trigger) { flex: 0 0 156px; width: 156px; min-height: 32px; border: 1px solid var(--border); background: var(--bg-input); font-size: var(--text-lg); }
+  .setting :global(.ui-select-trigger) { flex: 0 0 156px; width: 156px; min-height: 32px; border: 1px solid var(--border-strong); background: var(--bg-input); font-size: var(--text-lg); }
   .setting :global(.ui-button) { flex: none; min-height: 32px; font-size: var(--text-lg); }
   .setting :global(.ui-switch) { width: 34px; height: 20px; border-radius: 10px; }
   .setting :global(.ui-switch-thumb) { width: 16px; height: 16px; }

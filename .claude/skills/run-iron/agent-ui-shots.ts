@@ -98,7 +98,7 @@ const CASES: Case[] = [
       await p.waitForFunction(() => /scope=/.test(location.search) && !document.querySelector('.loading') && !!(globalThis as any).__documentOpened, null, { timeout: 30_000 });
       await p.evaluate(async n => { await (window as any).__iron.scopes.rename(n); await (window as any).__iron.flush(); }, name);
     }
-    await p.goto(base); await p.waitForTimeout(900);
+    await p.goto(base); await p.getByText('Pendulum lesson').waitFor(); await p.waitForTimeout(300);
   } },
   { name: 'scopes', path: '', providers: ready, setup: { welcomeDone: true, authFlow: null, installJob: null }, act: p => p.getByText('No scopes yet').waitFor() },
 ];

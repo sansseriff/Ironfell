@@ -130,7 +130,7 @@
         <Button variant="outline" onclick={() => create("demo")} data-action="new-demo"><Sparkles size={14} strokeWidth={1.75} />Start from the demo</Button>
       {/snippet}
     </EmptyState>
-  {:else}
+  {:else if rows.length}
     <ul class="list" aria-label="Stored scopes">
       {#each rows as r (r.id)}
         <li class="row" data-scope={r.id}>

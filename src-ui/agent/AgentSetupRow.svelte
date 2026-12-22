@@ -65,6 +65,7 @@
   let begun = $state(false);
   let code = $state('');
   let copied = $state('');
+  let copyFailed = $state(false);
   let showCommand = $state(false);
   let showMethods = $state(false);
   let error = $state('');
@@ -80,10 +81,10 @@
     return [provider.auth.detail, provider.version && `v${provider.version}`].filter(Boolean).join(' · ');
   });
 
-  /** Set this one up now, and end a sign-in left open on another. */
+  /** Set this one up now. An install ends a sign-in left open on another; the host ends it for another sign-in. */
   function begin() {
     const other = agents.setup.authFlow;
-    if (other && other.provider !== id && ['starting', 'waiting', 'verifying'].includes(other.status)) agents.cancelLogin(other.provider);
+    if (install && other && other.provider !== id && ['starting', 'waiting', 'verifying'].includes(other.status)) agents.cancelLogin(other.provider);
     onOpen();
   }
   function start() {
@@ -104,8 +105,10 @@
   $effect(() => {
     if (open && !install && !ready && !begun && !signingIn && methods.length) signIn(methods[0].id);
   });
-  // Done, unless this is a fresh sign-in on an agent whose login could not be read.
-  $effect(() => { if (open && ready && !signingIn && flow?.status !== 'failed' && flow?.status !== 'cancelled') { begun = false; onClose(); } });
+  // Done: signed in, here or in a terminal. An agent whose login cannot be read
+  // counts as ready too, so there a sign-in that failed stays to be tried again.
+  const stopped = $derived(flow?.status === 'failed' || flow?.status === 'cancelled');
+  $effect(() => { if (open && ready && !signingIn && (!stopped || provider.auth?.status === 'signed-in')) { begun = false; onClose(); } });
 
   function stop() {
     if (signingIn) agents.cancelLogin(id);
@@ -196,15 +199,15 @@
         {@render marker(1)}
         <div class="step">
           {#if step === 2}
-            <h4>Sign in at {host} <button type="button" class="link" onclick={openPage}>Open again</button></h4>
+            <h4>Opened {host} <button type="button" class="link" onclick={openPage}>Open again</button></h4>
           {:else if step < 1}
             <h4>Sign in with your account</h4>
           {:else if flow?.status === 'waiting' && flow.userCode}
             <h4>Enter this code at {host}</h4>
             <p class="code">{flow.userCode}</p>
-            {#if opened}<p>Waiting for you to finish at {host}.</p>{/if}
+            {#if copyFailed}<p>It could not be copied. Select it and copy it yourself.</p>{:else if opened}<p>Waiting for you to finish at {host}.</p>{/if}
             <div class="step-actions">
-              <Button small variant="primary" onclick={async () => { await copy(flow!.userCode!, 'code'); await openPage(); }}>{opened ? 'Open again' : `Copy code and open ${host}`}</Button>
+              <Button small variant="primary" onclick={async () => { copyFailed = !await copy(flow!.userCode!, 'code'); await openPage(); }}>{opened ? 'Open again' : `Copy code and open ${host}`}</Button>
               {@render others()}
             </div>
           {:else if flow?.status === 'waiting' && flow.acceptsApiKey}
@@ -300,8 +303,8 @@
   .step-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
   .step-actions:empty { display: none; }
   .methods { display: flex; flex-wrap: wrap; gap: 6px; }
-  .link { padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--fg-muted); font: inherit; font-size: var(--text-md); font-weight: 400; cursor: pointer; }
-  .link:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+  .link { padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--fg-muted); font: inherit; font-size: var(--text-md); font-weight: 400; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; cursor: pointer; }
+  .link:hover { color: var(--fg); text-decoration-color: currentColor; }
   h4 .link { margin-left: 8px; }
   .entry { display: flex; gap: 8px; max-width: 400px; margin-top: 10px; }
   .entry :global(.ui-input) { flex: 1; background: var(--bg-input); }

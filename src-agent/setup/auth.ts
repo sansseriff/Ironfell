@@ -16,6 +16,7 @@ import { CodexAppServerClient } from '../codex';
 const CLAUDE_HOSTS = /(?:^|\.)(?:claude\.ai|claude\.com|anthropic\.com)$/i;
 const DEVICE_CODE_DISABLED = /device code login is not enabled|device code request failed with status 40[34]/i;
 const LOGIN_WAIT_TIMEOUT_MS = 10 * 60 * 1000;
+const CODE_CHECK_TIMEOUT_MS = 60 * 1000;
 
 export function validSignInUrl(raw: string): string | undefined {
   const text = raw.trim();
@@ -73,11 +74,16 @@ export class AuthManager {
   }
 
   cancel(provider?: ProviderId): Promise<void> {
+    return this.stop(provider, true);
+  }
+
+  /** `tell` is false when another sign-in takes over at once: what is shown goes straight to that one. */
+  private stop(provider: ProviderId | undefined, tell: boolean): Promise<void> {
     if (!this.active) {
       // Asked to stop before its CLI has even been started.
       if (this.state?.status === 'starting' && (!provider || this.state.provider === provider)) {
         this.activeId++;
-        this.emit({ ...this.state, status: 'cancelled' });
+        if (tell) this.emit({ ...this.state, status: 'cancelled' });
       }
       return provider ? Promise.resolve() : Promise.allSettled([...this.terminating]).then(() => {});
     }
@@ -88,7 +94,7 @@ export class AuthManager {
     const done = Promise.resolve(flow.cancel()).catch(() => {});
     this.terminating.add(done);
     void done.finally(() => this.terminating.delete(done));
-    if (this.state?.provider === flow.provider) {
+    if (tell && this.state?.provider === flow.provider) {
       this.emit({ ...this.state, status: 'cancelled', message: 'Sign-in cancelled.' });
     }
     return provider ? done : Promise.allSettled([...this.terminating]).then(() => {});
@@ -111,20 +117,19 @@ export class AuthManager {
   ): Promise<void> {
     // The last sign-in's CLI is gone before the next one starts, so they never
     // share a callback port. Stopping meanwhile supersedes this one.
-    const stopped = this.cancel();
+    const stopped = this.stop(undefined, false);
     const id = ++this.activeId;
     this.emit({ provider, methodId, status: 'starting' });
     await stopped;
     if (this.activeId !== id) return;
-    if (driver === 'claude') {
-      await this.startClaude(methodId, executable, env, provider);
-      return;
+    try {
+      if (driver === 'claude') await this.startClaude(methodId, executable, env, provider);
+      else if (driver === 'codex') await this.startCodex(methodId, executable, env, provider);
+      else await this.startAntigravity(methodId, executable, env, provider);
+    } catch (error) {
+      // Before its CLI ran (no room for its temporary folder, say).
+      if (this.state?.provider === provider && this.state.status === 'starting') this.emit({ provider, methodId, status: 'failed', error: `Could not start signing in: ${error instanceof Error ? error.message : String(error)}` });
     }
-    if (driver === 'codex') {
-      await this.startCodex(methodId, executable, env, provider);
-      return;
-    }
-    await this.startAntigravity(methodId, executable, env, provider);
   }
 
   async logout(provider: ProviderId, executable: string, env: Record<string, string | undefined>, driver: BuiltinDriver = provider as BuiltinDriver): Promise<void> {
@@ -231,12 +236,14 @@ export class AuthManager {
     let settled = false;
     let shown: { url: string; acceptsCode: boolean } | null = null;
     let fallback: ReturnType<typeof setTimeout> | undefined;
+    let checking: ReturnType<typeof setTimeout> | undefined;
     let poll: ReturnType<typeof setInterval> | undefined;
     const settle = () => {
       if (settled) return false;
       settled = true;
       clearTimeout(limit);
       clearTimeout(fallback);
+      clearTimeout(checking);
       clearInterval(poll);
       void rm(dir, { recursive: true, force: true });
       if (this.active === flow) this.active = null;
@@ -260,6 +267,10 @@ export class AuthManager {
         if (!code || code.length > 4096 || /\s/.test(code)) throw new Error('That does not look like the code. Copy it again and paste it here.');
         child.stdin.write(`${code}\n`);
         emit({ status: 'verifying', ...shown });
+        // A CLI that asks again after a wrong code would leave this checking for good.
+        checking = setTimeout(() => {
+          if (settle()) { void stop(); emit({ status: 'failed', error: 'The code was not accepted. Try again with a new one.' }); }
+        }, CODE_CHECK_TIMEOUT_MS);
       },
       cancel() { settle(); return stop(); },
     };

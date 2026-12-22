@@ -2,9 +2,11 @@
 use crate::{
     View,
     pen::Pen,
+    schematic::Schematic,
     shapes::{self, Destination},
 };
 use iron_document::{NodeId, Store};
+use std::borrow::Cow;
 use kurbo::{Affine, BezPath, Ellipse, Point, Shape, Vec2};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -15,17 +17,44 @@ pub enum Tool {
     Ellipse,
     Pen,
     Text,
+    Table,
+    /// A control: an `empty` other things hang from.
+    Empty,
+    Port,
+    Wire,
+    /// A schematic part, by its key.
+    Place(&'static str),
 }
 
 impl Tool {
-    pub fn name(self) -> &'static str {
-        match self {
+    /// Its id in palettes and keymaps.
+    pub fn name(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             Self::Select => "select",
             Self::Rect => "rect",
             Self::Ellipse => "ellipse",
             Self::Pen => "pen",
             Self::Text => "text",
-        }
+            Self::Table => "table",
+            Self::Empty => "empty",
+            Self::Port => "port",
+            Self::Wire => "wire",
+            Self::Place(key) => return Cow::Owned(format!("place:{key}")),
+        })
+    }
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "select" => Self::Select,
+            "rect" => Self::Rect,
+            "ellipse" => Self::Ellipse,
+            "pen" => Self::Pen,
+            "text" => Self::Text,
+            "table" => Self::Table,
+            "empty" => Self::Empty,
+            "port" => Self::Port,
+            "wire" => Self::Wire,
+            _ => Self::Place(&iron_document::parts::find(name.strip_prefix("place:")?)?.key),
+        })
     }
 }
 
@@ -34,6 +63,7 @@ pub struct Drawing {
     pub tool: Tool,
     pub pen: Pen,
     pub destination: Option<(String, Destination)>,
+    pub schematic: Schematic,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -41,6 +71,8 @@ pub struct Overlay {
     pub outline: BezPath,
     pub anchors: Vec<Point>,
     pub radii: Vec<Point>,
+    /// Those of `anchors` that are selected.
+    pub picked: Vec<Point>,
     /// Selected characters, tinted.
     pub highlight: BezPath,
     pub caret: Option<kurbo::Line>,
@@ -104,12 +136,20 @@ impl Drawing {
         } else if self.tool == Tool::Text {
             let rect = (!clicked).then(|| d.rect(press.start, at, mods, false));
             d.create_text(doc, d.snap(press.start, mods), rect, now)
+        } else if matches!(self.tool, Tool::Table | Tool::Empty | Tool::Port) {
+            d.author(doc, &self.tool.name(), d.snap(press.start, mods), now)
         } else {
-            d.create(doc, self.tool.name(), d.rect(press.start, at, mods, clicked), now)
+            d.create(doc, &self.tool.name(), d.rect(press.start, at, mods, clicked), now)
         }
     }
 
     pub fn preview(&self, doc: &Store, v: &View, press: Option<&Press>, at: Point, mods: u8) -> Option<Overlay> {
+        match self.tool {
+            Tool::Place(key) => return Some(self.schematic.preview(doc, v, Some(key), at)),
+            Tool::Wire => return Some(self.schematic.preview(doc, v, None, at)),
+            Tool::Table | Tool::Empty | Tool::Port => return None,
+            _ => {}
+        }
         let (panel, d) = self.destination.as_ref()?;
         if panel != &v.id {
             return None;
@@ -156,10 +196,14 @@ pub struct Points {
     pub panel: String,
     pub path: NodeId,
     pub into_page: Affine,
+    pub selected: Vec<NodeId>,
 }
 
 pub struct Grip {
-    point: NodeId,
+    pub point: NodeId,
+    /// Other selected points, moving by as much, from where they were.
+    others: Vec<(NodeId, Point)>,
+    from: Point,
     gesture: Option<iron_document::GestureId>,
     fields: [&'static str; 2],
     inverse: Affine,
@@ -192,11 +236,16 @@ impl Points {
                     o.outline.line_to(m * p);
                 }
                 o.anchors.push(m * p);
+                if opposite.is_none() && self.selected.contains(&id) {
+                    o.picked.push(m * p);
+                }
                 if let Some(q) = hit
                     && (m * p).distance(v.transform * q) < 7. * v.reach()
                 {
                     let start = if opposite.is_some() { (p - a.at).to_point() } else { p };
                     grip = Some(Grip {
+                        others: Vec::new(),
+                        from: p,
                         point: id,
                         gesture: None,
                         fields,
@@ -216,17 +265,65 @@ impl Points {
         }
         (o, grip)
     }
+
+    /// The path's points inside a rectangle on the page.
+    pub fn within(&self, doc: &Store, r: kurbo::Rect) -> Vec<NodeId> {
+        let world = self.into_page.inverse() * Affine::new(doc.world_affine(self.path).0);
+        iron_document::contour::contours(doc, self.path)
+            .into_iter()
+            .flat_map(|c| c.points)
+            .filter(|(_, a)| r.contains(world * a.at))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Take out the selected points, leaving two in each contour.
+    pub fn delete(&mut self, doc: &Store) -> Vec<iron_document::Op> {
+        let tree = doc.tree();
+        let mut left = std::collections::HashMap::new();
+        let mut ops = Vec::new();
+        for id in std::mem::take(&mut self.selected) {
+            let Some(contour) = tree.parent_of(id) else { continue };
+            let point = |&&n: &&NodeId| tree.ty_of(n).is_some_and(|t| t.name() == "point");
+            let n = left
+                .entry(contour)
+                .or_insert_with(|| tree.children(contour).iter().filter(point).count());
+            if *n > 2 {
+                *n -= 1;
+                ops.push(iron_document::Op::Delete { id });
+            }
+        }
+        ops
+    }
 }
 
 impl Grip {
-    pub fn start(&mut self, doc: &mut Store) {
-        self.gesture = Some(doc.begin_gesture(&[self.point]));
+    /// Whether it is a point itself, not one of its handles.
+    pub fn anchor(&self) -> bool {
+        self.opposite.is_none() && self.fields[0] == "transform2d.x"
+    }
+    pub fn start(&mut self, doc: &mut Store, selected: &[NodeId]) {
+        if self.anchor() && selected.contains(&self.point) {
+            let n = |id, key: &str| doc.resolved(id, key.parse().unwrap()).and_then(|v| v.as_f64()).unwrap_or(0.);
+            let place = |&id: &NodeId| (id, Point::new(n(id, "transform2d.x"), n(id, "transform2d.y")));
+            self.others = selected.iter().filter(|&&id| id != self.point).map(place).collect();
+        }
+        let ids: Vec<_> = std::iter::once(self.point).chain(self.others.iter().map(|o| o.0)).collect();
+        self.gesture = Some(doc.begin_gesture(&ids));
     }
     pub fn update(&self, doc: &mut Store, at: Point, mods: u8) {
         if self.gesture != doc.active_gesture() {
             return;
         }
         let p = self.inverse * at + self.offset;
+        for &(id, from) in &self.others {
+            let to = from + (p - self.from);
+            for (key, x) in [("transform2d.x", to.x), ("transform2d.y", to.y)] {
+                if let Err(e) = doc.preview_target(id, key.parse().unwrap(), iron_document::Value::Number(x)) {
+                    log::info!("{id} cannot follow: {e}");
+                }
+            }
+        }
         let (other, scale) = self
             .opposite
             .filter(|_| mods & 4 == 0)

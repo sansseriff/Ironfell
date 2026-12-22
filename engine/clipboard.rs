@@ -1,7 +1,7 @@
 //! The shell owns system clipboard access. Only an Iron fragment enters the store.
 use super::*;
 use iron_document::copy::{self, Fragment, Placement};
-use kurbo::Rect;
+
 
 /// Heap reserved per byte of a large SVG. More did not import a 14 MB map faster.
 const HEAP_PER_BYTE: usize = 16;

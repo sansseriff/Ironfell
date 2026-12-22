@@ -123,18 +123,35 @@ pub fn cell_pad(store: &dyn crate::reads::Reads, id: NodeId) -> [f64; 2] {
     }
 }
 
+/// A page's own background as black or white, whichever shows on it. None
+/// when it follows the theme.
+fn against(store: &dyn crate::reads::Reads, page: NodeId) -> Option<[f32; 4]> {
+    let get = |leaf: &str| store.resolved(page, leaf.parse().expect("declared leaf"));
+    if get("composition.background").is_none_or(|v| v.as_str() != Some("custom")) {
+        return None;
+    }
+    let [r, g, b, _] = get("composition.background_color")?.as_color()?;
+    let v = if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 { 0.0 } else { 1.0 };
+    Some([v, v, v, 1.0])
+}
+
 /// The colour new words on `page` start in. A page that follows the theme
 /// gives the theme's ink, which stays readable when the theme changes; one
-/// with its own background gives black or white, whichever shows.
+/// with its own background gives black or white.
 pub fn ink(store: &dyn crate::reads::Reads, page: NodeId) -> crate::Slot {
-    let get = |leaf: &str| store.resolved(page, leaf.parse().expect("declared leaf"));
-    if get("composition.background").is_some_and(|v| v.as_str() == Some("custom"))
-        && let Some([r, g, b, _]) = get("composition.background_color").and_then(|v| v.as_color())
-    {
-        let v = if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 { 0.0 } else { 1.0 };
-        return crate::Slot::Const(Value::Color([v, v, v, 1.0]));
+    match against(store, page) {
+        Some(c) => crate::Slot::Const(Value::Color(c)),
+        None => crate::Slot::bound(crate::Expr::parse("@ink").expect("a colour token")),
     }
-    crate::Slot::bound(crate::Expr::parse("@ink").expect("a colour token"))
+}
+
+/// The colour words with no fill of their own are drawn in, as [`ink`].
+pub fn readable(store: &dyn crate::reads::Reads, id: NodeId, dark: bool) -> [f32; 4] {
+    let page = crate::composition::composition_of(store.tree(), id);
+    page.and_then(|p| against(store, p)).unwrap_or_else(|| {
+        let (_, light, night) = crate::palette::BUILT_IN.iter().find(|t| t.0 == "ink").expect("built in");
+        crate::palette::hex(if dark { night } else { light })
+    })
 }
 
 /// Plain text pasted onto the canvas (plans/specs/text.md §7): a fragment of

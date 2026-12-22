@@ -1,13 +1,13 @@
 //! Commands (`iron_document::commands`) and the select tool's keys: what each
 //! does to the selection, and the right-click menu that offers them.
 use super::*;
-use crate::{select, transform};
+use crate::select;
 use iron_document::{
     Actor, Op, TransactionInput,
     commands::{self, Clip, Runs},
     copy, interaction::KeyAction, table,
 };
-use kurbo::{Rect, Vec2};
+use kurbo::Vec2;
 
 /// How far a view zooms, CSS px per page px.
 const ZOOM: (f64, f64) = (0.05, 64.);
@@ -284,6 +284,19 @@ impl Editor {
             && self.crop.is_none()
             && self.points.is_none()
             && self.drawing.tool == Tool::Select;
+        if matches!(key, "delete" | "backspace")
+            && self.gesture.is_none()
+            && !self.doc.writes_frozen()
+            && let Some(edit) = &mut self.points
+        {
+            let ops = edit.delete(&self.doc);
+            let label = if ops.len() == 1 { "delete point" } else { "delete points" };
+            if !ops.is_empty() {
+                self.commit("delete", step(label, ops));
+            }
+            self.changed = true;
+            return true;
+        }
         if !idle {
             return matches!(key, "delete" | "backspace" | "tab") || key.starts_with("arrow");
         }

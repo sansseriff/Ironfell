@@ -22,6 +22,8 @@ mod shapes;
 mod snap;
 mod boxes;
 mod select;
+mod schematic;
+mod drags;
 mod motion;
 mod text;
 mod timeline;

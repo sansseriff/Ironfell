@@ -746,6 +746,13 @@ impl Paint<'_> {
             }
             let m = text::measure(self.doc, self.id);
             let offset = Affine::translate(m.offset);
+            // Words given no colour are readable on their page.
+            let fill = fill.or_else(|| {
+                self.get("fill.color")
+                    .is_none()
+                    .then(|| self.ink(text::readable(self.doc, self.id, self.doc.dark())))
+                    .flatten()
+            });
             for p in m.layout.paints.iter() {
                 if let iron_text::TextPaint::Color {
                     transform,

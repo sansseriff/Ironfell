@@ -609,6 +609,14 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
     })
 }
 
+/// What is drawn under a point, and where on the page.
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub id: NodeId,
+    pub embed: bool,
+    pub world: Affine,
+}
+
 impl Panels {
     /// A panel needs a later frame: it shows scaled geometry, or part of a page.
     pub fn unfinished(&self) -> bool {
@@ -630,7 +638,7 @@ impl Panels {
         })
     }
 
-    pub fn hit(&self, doc: &Store, view: &View, point: kurbo::Point) -> Option<&projection::Item> {
+    pub fn hit(&self, doc: &Store, view: &View, point: kurbo::Point) -> Option<Hit> {
         let page = view.page;
         let reach = 5. * view.reach();
         let page = self.pages.get(&page)?;
@@ -664,7 +672,11 @@ impl Panels {
                     && interaction::pickable(doc, item.id)
                     && (!path || path_hit(list.cmds(), item.world.inverse() * point, screen, reach))
             })
-            .map(|(_, (item, _))| item)
+            .map(|(i, (item, _))| Hit {
+                id: item.id,
+                embed: item.embed,
+                world: page.world(i),
+            })
     }
 
     pub async fn new(canvas: web_sys::OffscreenCanvas) -> Result<Self, JsValue> {
@@ -1529,7 +1541,8 @@ impl Painter<'_> {
                 } else {
                     Rect::from_center_size(p, (grip_size, grip_size)).to_path(0.1)
                 };
-                b.fill(Affine::IDENTITY, peniko::Color::WHITE, shape.clone());
+                let inside = if overlay.picked.contains(&p) { blue } else { peniko::Color::WHITE };
+                b.fill(Affine::IDENTITY, inside, shape.clone());
                 b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
             }
             if !panel.guides.elements().is_empty() {

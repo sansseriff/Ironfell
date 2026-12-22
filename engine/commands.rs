@@ -204,9 +204,10 @@ impl Editor {
             .selection
             .first()
             .and_then(|&n| composition::composition_of(self.doc.tree(), n));
-        let shows = self.views.iter().find(|v| Some(v.page) == home).map(|v| v.id.clone());
+        let shows = self.views.iter().find(|v| v.plane.is_none() && Some(v.page) == home).map(|v| v.id.clone());
         let target = shows
             .filter(|_| id == "zoom-selection")
+            .or_else(|| self.panel_at().map(|i| self.views[i].id.clone()))
             .or_else(|| self.active_view().map(|v| v.id.clone()));
         let Some(v) = self.views.iter_mut().find(|v| Some(&v.id) == target.as_ref()) else {
             return;
@@ -262,7 +263,7 @@ impl Editor {
             return;
         };
         let (panel, menu) = (v.id.clone(), v.policy.get(Field::MENU).to_owned());
-        if self.gesture.is_none() && composition::dims(self.doc.tree(), v.page) == Some(Dims::Two) {
+        if self.gesture.is_none() {
             let inside = select::inside(&self.doc, &self.boxes, &self.selection, v.page, v.world(self.pointer));
             self.update_hover();
             match self.hovered {
@@ -481,6 +482,9 @@ impl Editor {
 
     /// Select what holds the selection, in the view being worked in.
     pub(super) fn climb(&mut self) {
+        if self.leave() {
+            return;
+        }
         let page = self.active_view().map(|v| v.page);
         self.select(select::up(&self.doc, &self.selection, page));
     }

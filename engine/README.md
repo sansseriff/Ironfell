@@ -43,5 +43,6 @@ still project and draw all visible panels. SDK spatial inspection constructs an 
 uses local bounds. [Demo qualification](../benchmarks/render/coax3d/retained-demo.md) covers
 group opacity, raster cells, color text, gradients and camera composition.
 Forward cameras page object storage at device limits and instance adjacent
-compatible geometry. They still use fixed lights. Image planes, exact picking, full tool and shortcut coverage,
-rooms, 3D SDK queries, WebGL2 and native hosting are outside this milestone.
+compatible geometry. They still use fixed lights. `stage.rs` is the one camera that
+drawing, pointing and the 3D handles (`gizmo.rs`) share. `space.rs` works in 3D pages and draws
+the 2D pages that stand in them. Rooms, WebGL2 and native hosting are outside this milestone.

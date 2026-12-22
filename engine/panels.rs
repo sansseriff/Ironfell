@@ -2,7 +2,8 @@
 //! camera its own forward buffers so all can be submitted together.
 use super::*;
 use display_list::{DrawCmd, Recorded};
-use crate::solids::Model;
+use crate::solids::{Model, Shape};
+use crate::stage;
 use glam::{Mat4, Vec3};
 use iron_document::{
     Value as DocValue,
@@ -62,6 +63,42 @@ pub struct Panels {
     panels: HashMap<String, Panel>,
     worlds: HashMap<NodeId, World>,
     pages: HashMap<NodeId, Page>,
+    /// What stands in 3D pages, by its embed.
+    planes: Planes,
+    /// When the 3D pages were last composed. What is asked of them before the
+    /// next frame is asked of what shows.
+    clock: f64,
+    /// `present` and `chrome` for a texture rather than the canvas.
+    stack: [RenderPipeline; 2],
+}
+
+/// The 2D pages standing in 3D ones: how much of each shows, and its picture.
+#[derive(Default)]
+struct Planes {
+    regions: HashMap<NodeId, Rect>,
+    pictures: HashMap<NodeId, Rc<TextureView>>,
+}
+
+/// How a 3D page is seen: the camera's place, and its lens.
+struct Lens {
+    eye: Mat4,
+    projection: Mat4,
+}
+
+/// The box a page's own camera frames, on its way to another.
+#[derive(Clone, Copy)]
+struct Framing {
+    from: (Vec3, Vec3),
+    to: (Vec3, Vec3),
+    start: f64,
+}
+impl Framing {
+    const TIME: f64 = 200.;
+    fn at(&self, now: f64) -> (Vec3, Vec3) {
+        let t = ((now - self.start) / Self::TIME).clamp(0., 1.) as f32;
+        let t = t * t * (3. - 2. * t);
+        (self.from.0.lerp(self.to.0, t), self.from.1.lerp(self.to.1, t))
+    }
 }
 
 #[derive(Default)]
@@ -74,7 +111,7 @@ struct Panel {
     policy: iron_document::contexts::Values,
     output: Option<TextureView>,
     rect: [u32; 4],
-    stamp: Option<(NodeId, [u32; 2], Affine, f32, f64)>,
+    stamp: Option<(NodeId, [u32; 2], Affine, [f32; 2], f64)>,
     /// The selected nodes this page draws.
     mark: Vec<NodeId>,
     chrome: Option<Chrome>,
@@ -999,10 +1036,10 @@ pub struct Hit {
 impl Panels {
     /// A panel needs a later frame: it shows scaled geometry, or part of a page.
     pub fn unfinished(&self) -> bool {
-        self.panels.values().any(|p| p.rough.is_some() || p.loading)
+        self.panels.values().any(|p| p.rough.is_some() || p.loading) || self.worlds.values().any(|w| w.arrived)
     }
     pub fn finish_due(&self) -> bool {
-        self.panels.values().any(|p| p.sharpen_due() || p.loading)
+        self.panels.values().any(|p| p.sharpen_due() || p.loading) || self.worlds.values().any(|w| w.arrived)
     }
     pub fn hit_changed(&self, view: &View, point: kurbo::Point) -> bool {
         let page = view.page;
@@ -1015,6 +1052,96 @@ impl Panels {
                         .contains(view.transform * point)
                 })
         })
+    }
+
+    /// Bring the 3D pages up to the document, and settle on what each frames,
+    /// before anything asks where things are. `hold` keeps the framing still.
+    pub fn compose(
+        &mut self,
+        doc: &Store,
+        regions: HashMap<NodeId, Rect>,
+        delta: &iron_document::Changes,
+        refresh: bool,
+        hold: bool,
+        work: &mut Work,
+    ) {
+        self.planes.regions = regions;
+        let reset = refresh || scene_structure(doc, delta);
+        let started = now_ms();
+        // World membership comes from hierarchy, poses and mesh leaves.
+        // Selection and animation links can drive those leaves but are not
+        // themselves 3D geometry. Removed subtrees report their former parents.
+        let scoped = reset
+            && !refresh
+            && !delta.geometry.everything()
+            && delta.loaded.is_empty()
+            && delta.unloaded.is_empty()
+            && (!delta.structural() || !delta.structure.is_empty());
+        let changed_pages = (scoped && !self.worlds.is_empty()).then(|| {
+            delta
+                .structure
+                .iter()
+                .chain(&delta.geometry.shaped)
+                .flatten()
+                .copied()
+                .chain(
+                    delta
+                        .removed
+                        .iter()
+                        .chain(&delta.moved)
+                        .filter_map(|(_, parent)| *parent),
+                )
+                .chain(
+                    delta
+                        .created
+                        .iter()
+                        .chain(delta.moved.iter().map(|(id, _)| id))
+                        .copied(),
+                )
+                .filter_map(|id| composition::composition_of(doc.tree(), id))
+                .collect::<HashSet<_>>()
+        });
+        for (&id, world) in &mut self.worlds {
+            let rebuild = reset
+                && changed_pages
+                    .as_ref()
+                    .is_none_or(|pages| pages.contains(&id));
+            world.update(doc, id, delta, rebuild, &self.planes.regions, work);
+        }
+        self.clock = started;
+        self.worlds.values_mut().for_each(|w| w.reframe(started, hold));
+        work.spatial_ms += now_ms() - started;
+    }
+
+    /// A 3D page as a view shows it: its own, or the one in a frame at `m`.
+    pub fn stage(&mut self, doc: &Store, view: &View, frame: Option<(NodeId, Affine)>) -> Option<stage::Stage> {
+        let whole = [view.rect[2], view.rect[3]];
+        let (page, cam, size, to_camera) = match frame {
+            None => (view.page, None, whole, Affine::IDENTITY),
+            Some((id, m)) => {
+                let (page, cam, w, h) = composition::embed_3d_extent(doc, id)?;
+                let size = frame_pixels(m, w, h);
+                let fit = Affine::scale_non_uniform(size[0] as f64 / w, size[1] as f64 / h);
+                (page, cam, size, fit * m.inverse())
+            }
+        };
+        let framed = self.worlds.get_mut(&page)?.framed(self.clock);
+        let frame = frame.map(|f| f.0);
+        let Lens { eye, projection } = lens(doc, framed, cam, frame, view, size);
+        let eye = glam::DAffine3::from_mat4(eye.as_dmat4());
+        let clip = projection.as_dmat4() * glam::DMat4::from(eye.inverse());
+        stage::Stage::new(view.id.clone(), page, frame, eye, clip, size, to_camera)
+    }
+
+    /// What a ray meets first on a 3D page, and where.
+    pub fn cast(&self, doc: &Store, page: NodeId, ray: &stage::Ray) -> Option<(NodeId, glam::DVec3)> {
+        self.worlds.get(&page)?.cast(doc, ray)
+    }
+
+    /// The middle and half the size of a solid, in its own space.
+    pub fn own_box(&self, page: NodeId, id: NodeId) -> Option<(Vec3, Vec3)> {
+        let shape = &self.worlds.get(&page)?.models.get(&id)?.shape;
+        Some((shape.center(), shape.half()))
     }
 
     /// The solids a view of a 3D page holds.
@@ -1098,6 +1225,10 @@ impl Panels {
             panels: HashMap::new(),
             worlds: HashMap::new(),
             pages: HashMap::new(),
+            planes: Default::default(),
+            clock: 0.,
+            stack: [None, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)]
+                .map(|blend| pipeline(&d, PRESENT.into(), "fs", TextureFormat::Rgba8Unorm, blend)),
             canvas,
             surface,
             config,
@@ -1152,6 +1283,16 @@ impl Panels {
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut work = Work::default();
         let boxes = &boxes::Boxes::default();
+        // What stands in the page is drawn for the picture alone, without the
+        // handles a panel may have on it.
+        let mut standing = vec![];
+        crate::web_ffi::space::standing(doc.tree(), view.page, &mut standing);
+        let mut planes = Planes::default();
+        for &(embed, _) in &standing {
+            let known = self.planes.regions.get(&embed).copied();
+            let region = known.unwrap_or_else(|| crate::web_ffi::space::region(doc, boxes, embed));
+            planes.regions.insert(embed, region);
+        }
         let mut gpu = Painter {
             boxes,
             photos,
@@ -1162,8 +1303,18 @@ impl Panels {
             geometry: &mut self.geometry,
             doc,
             worlds: &mut self.worlds,
+            planes: &mut planes,
+            clock: self.clock,
             work: &mut work,
         };
+        for (embed, source) in standing {
+            let mut view = super::View::standing(String::new(), embed, source, 1.);
+            view.fit(gpu.planes.regions[&embed], 2.);
+            let size = [view.rect[2], view.rect[3]];
+            let page = Page::project(doc, source, None, &mut gpu);
+            let picture = gpu.paint(&mut Panel::default(), &view, size, true, None, Some(&page), false);
+            gpu.planes.pictures.insert(embed, Rc::new(picture));
+        }
         let mut panel = Panel::default();
         let image = if composition::dims(doc.tree(), view.page) == Some(Dims::Three) {
             gpu.spatial(&mut panel.cameras, 0, size, view.page, camera, None, view)
@@ -1252,49 +1403,6 @@ impl Panels {
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut outputs = Vec::new();
         let mut previous = std::mem::take(&mut self.panels);
-        let reset = refresh || scene_structure(doc, delta);
-        let started = now_ms();
-        // World membership comes from hierarchy, poses and mesh leaves.
-        // Selection and animation links can drive those leaves but are not
-        // themselves 3D geometry. Removed subtrees report their former parents.
-        let scoped = reset
-            && !refresh
-            && !delta.geometry.everything()
-            && delta.loaded.is_empty()
-            && delta.unloaded.is_empty()
-            && (!delta.structural() || !delta.structure.is_empty());
-        let changed_pages = (scoped && !self.worlds.is_empty()).then(|| {
-            delta
-                .structure
-                .iter()
-                .chain(&delta.geometry.shaped)
-                .flatten()
-                .copied()
-                .chain(
-                    delta
-                        .removed
-                        .iter()
-                        .chain(&delta.moved)
-                        .filter_map(|(_, parent)| *parent),
-                )
-                .chain(
-                    delta
-                        .created
-                        .iter()
-                        .chain(delta.moved.iter().map(|(id, _)| id))
-                        .copied(),
-                )
-                .filter_map(|id| composition::composition_of(doc.tree(), id))
-                .collect::<HashSet<_>>()
-        });
-        for (&id, world) in &mut self.worlds {
-            let rebuild = reset
-                && changed_pages
-                    .as_ref()
-                    .is_none_or(|pages| pages.contains(&id));
-            world.update(doc, id, delta, rebuild, work);
-        }
-        work.spatial_ms += now_ms() - started;
         let mut pages = std::mem::take(&mut self.pages);
         let mut changed = views.is_empty() || refresh || previous.len() != views.len() || resized;
         let mut gpu = Painter {
@@ -1307,16 +1415,24 @@ impl Panels {
             geometry: &mut self.geometry,
             doc,
             worlds: &mut self.worlds,
+            planes: &mut self.planes,
+            clock: self.clock,
             work,
         };
         let mut collect = false;
         let mut trim = false;
-        for view in views {
+        // What stands in a 3D page is drawn before the page, the innermost first.
+        let (standing, flat): (Vec<_>, Vec<_>) = views.iter().partition(|v| v.plane.is_some());
+        for view in standing.into_iter().chain(flat) {
             let [x, y, width, height] = view.rect;
-            let size = [
-                width.min(w.saturating_sub(x)),
-                height.min(h.saturating_sub(y)),
-            ];
+            let size = if view.plane.is_some() {
+                [width, height]
+            } else {
+                [
+                    width.min(w.saturating_sub(x)),
+                    height.min(h.saturating_sub(y)),
+                ]
+            };
             if size.contains(&0) {
                 continue;
             }
@@ -1522,15 +1638,19 @@ impl Panels {
                     panel.binding = Some((image, group));
                 }
             }
-            outputs.push((
-                rect,
-                panel.binding.as_ref().unwrap().1.clone(),
-                &self.present,
-            ));
+            let paper = view.plane.as_ref();
+            if paper.is_none() {
+                outputs.push((
+                    rect,
+                    panel.binding.as_ref().unwrap().1.clone(),
+                    &self.present,
+                ));
+            }
+            let mut stacked = redraw;
             if chrome_dirty {
                 let old = panel.chrome.take();
                 let had = old.is_some();
-                if let Some(page) = page
+                if (page.is_some() || !panel.marks.is_empty())
                     && (selecting
                         || !panel.hover.is_empty()
                         || preview.is_some()
@@ -1542,6 +1662,7 @@ impl Panels {
                     gpu.work.compose_ms += now_ms() - start;
                 }
                 if had || panel.chrome.is_some() {
+                    stacked = true;
                     trim = true;
                     changed = true;
                     gpu.work.overlay_updates += 1;
@@ -1558,7 +1679,15 @@ impl Panels {
                     });
                 }
             }
-            if let Some(c) = &panel.chrome {
+            if let Some(embed) = paper {
+                if stacked || !gpu.planes.pictures.contains_key(embed) {
+                    let picture = stack(&self.d, gpu.enc, &self.stack, &panel, size);
+                    gpu.planes.pictures.insert(*embed, Rc::new(picture));
+                    for w in gpu.worlds.values_mut().filter(|w| w.slots.contains_key(embed)) {
+                        w.dirty = true;
+                    }
+                }
+            } else if let Some(c) = &panel.chrome {
                 let [cw, ch] = extent(&c.image);
                 outputs.push((
                     [x + c.bounds.x0 as u32, y + c.bounds.y0 as u32, cw, ch],
@@ -1572,6 +1701,8 @@ impl Panels {
         changed |= !previous.is_empty();
         drop(previous);
         self.worlds.retain(|_, world| world.used);
+        let live = |id: &NodeId| self.planes.regions.contains_key(id);
+        self.planes.pictures.retain(|id, _| live(id));
         drop(pages);
         if collect {
             self.geometry.collect();
@@ -1638,6 +1769,43 @@ impl Panels {
         work.presents += 1;
         true
     }
+}
+
+/// A plane's page with its handles over it, as one picture. Without handles it
+/// is the page's own, drawn again in place, so it is wrapped anew each time to
+/// tell the 3D views that it changed.
+fn stack(d: &Device, enc: &mut CommandEncoder, pipes: &[RenderPipeline; 2], panel: &Panel, size: [u32; 2]) -> TextureView {
+    let page = &panel.binding.as_ref().expect("a drawn plane").0;
+    let Some(c) = &panel.chrome else {
+        return page.clone();
+    };
+    let whole = texture(d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default());
+    let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: &whole,
+            resolve_target: None,
+            depth_slice: None,
+            ops: Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Store },
+        })],
+        ..Default::default()
+    });
+    let [cw, ch] = extent(&c.image);
+    let over = [c.bounds.x0 as u32, c.bounds.y0 as u32, cw, ch];
+    for ([x, y, w, h], view, pipe) in [([0, 0, size[0], size[1]], page, &pipes[0]), (over, &c.image, &pipes[1])] {
+        // Each pipeline's layout is its own.
+        let group = d.create_bind_group(&BindGroupDescriptor {
+            label: Some("Plane"),
+            layout: &pipe.get_bind_group_layout(0),
+            entries: &[BindGroupEntry { binding: 0, resource: BindingResource::TextureView(view) }],
+        });
+        pass.set_pipeline(pipe);
+        pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0., 1.);
+        pass.set_scissor_rect(x, y, w.min(size[0] - x), h.min(size[1] - y));
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    drop(pass);
+    whole
 }
 
 /// Record one retained drawing into a scene at `m`, filling its image slot.
@@ -1719,11 +1887,80 @@ struct Painter<'a> {
     geometry: &'a mut mesh::Geometry,
     doc: &'a Store,
     worlds: &'a mut HashMap<NodeId, World>,
+    planes: &'a mut Planes,
+    clock: f64,
     work: &'a mut Work,
 }
 
 fn extent(v: &TextureView) -> [u32; 2] {
     [v.texture().width(), v.texture().height()]
+}
+
+/// The camera of a 3D page: a node in it, or one that frames what is there,
+/// turned by the frame it is seen in or by the view.
+fn lens(
+    doc: &Store,
+    (lo, hi): (Vec3, Vec3),
+    cam: Option<NodeId>,
+    embed: Option<NodeId>,
+    view: &super::View,
+    size: [u32; 2],
+) -> Lens {
+    let aspect = size[0] as f32 / size[1] as f32;
+    let (eye, fov, near) = if let Some(id) = cam {
+        (
+            pose(doc, id),
+            number(doc, id, "camera.fov", 0.8).clamp(0.01, 3.13),
+            number(doc, id, "camera.near", 0.1).max(0.0001),
+        )
+    } else {
+        let param = |key, default| embed.map_or(default, |id| number(doc, id, key, default));
+        let turned = if embed.is_none() { view.orbit } else { [0.; 2] };
+        let yaw = param("orbit.yaw", 0.) + turned[0];
+        let pitch = (param("orbit.pitch", PITCH) + turned[1]).clamp(-1.5, 1.5);
+        let zoom = param("orbit.zoom", 1.).clamp(0.05, 50.);
+        let fov = if embed.is_some() {
+            0.8
+        } else {
+            std::f32::consts::FRAC_PI_3
+        };
+        let center = (lo + hi) * 0.5;
+        let half = ((hi - lo) * 0.5).max(Vec3::splat(0.1));
+        let basis = Mat4::from_rotation_y(yaw) * Mat4::from_rotation_x(-pitch);
+        let radius = |axis: glam::Vec4| axis.truncate().abs().dot(half);
+        let distance = radius(basis.y_axis).max(radius(basis.x_axis) / aspect) * 1.12
+            / ((fov * 0.5).tan() * zoom)
+            + radius(basis.z_axis);
+        (
+            Mat4::from_translation(center + basis.z_axis.truncate() * distance) * basis,
+            fov,
+            0.01,
+        )
+    };
+    let mut projection = Mat4::perspective_infinite_reverse_rh(fov, aspect, near);
+    // Embedded cameras already inherit the 2D panel transform during composition.
+    if embed.is_none() {
+        let [s, _, _, _, x, y] = view.transform.as_coeffs();
+        let z = (s / view.dpr) as f32;
+        let shift = Vec3::new(
+            z - 1. + 2. * x as f32 / size[0] as f32,
+            1. - z - 2. * y as f32 / size[1] as f32,
+            0.,
+        );
+        projection =
+            Mat4::from_translation(shift) * Mat4::from_scale(Vec3::new(z, z, 1.)) * projection;
+    }
+    Lens { eye, projection }
+}
+/// How far the framing camera looks down.
+pub const PITCH: f32 = 0.5743;
+
+/// The pixels a frame's camera draws, for its size placed by `m`.
+fn frame_pixels(m: Affine, w: f64, h: f64) -> [u32; 2] {
+    let [a, b, c, d, _, _] = m.as_coeffs();
+    let dims = [a.hypot(b) * w, c.hypot(d) * h];
+    let scale = 4096. / dims[0].max(dims[1]).max(4096.);
+    dims.map(|s| (s * scale).round().max(1.) as u32)
 }
 
 impl Painter<'_> {
@@ -1750,6 +1987,18 @@ impl Painter<'_> {
     /// Give a 3D page's image planes the pictures that are here.
     fn hang(&mut self, page: NodeId) {
         let Some(world) = self.worlds.get_mut(&page) else { return };
+        let mut stood = vec![];
+        for (&id, picture) in &self.planes.pictures {
+            if let Some(&i) = world.slots.get(&id)
+                && let Some(p) = &mut world.frame.draws[i].picture
+                && p.view.as_ref().is_none_or(|old| !Rc::ptr_eq(old, picture))
+            {
+                p.view = Some(picture.clone());
+                p.see_through = true;
+                stood.push(i);
+            }
+        }
+        world.revision.advance(stood);
         if world.waiting.is_empty() {
             world.held.clear();
             return;
@@ -1828,7 +2077,7 @@ impl Painter<'_> {
         panel: &Panel,
         view: &super::View,
         size: [u32; 2],
-        page: &Page,
+        page: Option<&Page>,
         old: Option<Chrome>,
         pipeline: &RenderPipeline,
     ) -> Option<Chrome> {
@@ -1845,16 +2094,16 @@ impl Painter<'_> {
         let mut hover_bounds = None;
         let mut hover_path = kurbo::BezPath::new();
         let shown = |id: NodeId| {
-            let direct = page.occurrences.get(&id).into_iter().flatten().copied();
-            let descendants = page.groups.get(&id).into_iter().flatten().cloned().flatten();
-            direct.chain(descendants).filter(|&i| !page.items[i].0.hidden)
+            let direct = page.into_iter().flat_map(move |p| p.occurrences.get(&id).into_iter().flatten().copied());
+            let held = page.into_iter().flat_map(move |p| p.groups.get(&id).into_iter().flatten().cloned().flatten());
+            direct.chain(held).filter(move |&i| page.is_some_and(|p| !p.items[i].0.hidden))
         };
-        let screen = |i: usize| view.transform * page.world(i);
-        let covers = |i: usize| screen(i).transform_rect_bbox(page.items[i].0.bounds);
+        let screen = |i: usize| view.transform * page.unwrap().world(i);
+        let covers = |i: usize| screen(i).transform_rect_bbox(page.unwrap().items[i].0.bounds);
         for &id in &panel.hover {
             let hover_mode = lighting(id, false);
             for i in shown(id) {
-                let (item, list) = &page.items[i];
+                let (item, list) = &page.unwrap().items[i];
                 let (m, r) = (screen(i), covers(i));
                 if hover_mode != "none" {
                     hover_bounds = Some(hover_bounds.map_or(r, |b: Rect| b.union(r)));
@@ -1976,13 +2225,19 @@ impl Painter<'_> {
                 b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
             }
             for m in &panel.marks {
-                if let Some(c) = m.fill {
-                    b.fill(Affine::IDENTITY, peniko::Color::new(c), m.path.clone());
-                }
-                if let Some((width, c, dashed)) = m.stroke {
-                    let line = kurbo::Stroke::new(width);
-                    let line = if dashed { line.with_dashes(0., [5. * k, 4. * k]) } else { line };
-                    b.stroke(Affine::IDENTITY, line, peniko::Color::new(c), m.path.clone());
+                let draw = |b: &mut display_list::DisplayListBuilder<'_>| {
+                    if let Some(c) = m.fill {
+                        b.fill(Affine::IDENTITY, peniko::Color::new(c), m.path.clone());
+                    }
+                    if let Some((width, c, dashed)) = m.stroke {
+                        let line = kurbo::Stroke::new(width);
+                        let line = if dashed { line.with_dashes(0., [5. * k, 4. * k]) } else { line };
+                        b.stroke(Affine::IDENTITY, line, peniko::Color::new(c), m.path.clone());
+                    }
+                };
+                match m.within {
+                    Some(r) => b.clipped(Affine::IDENTITY, r, draw),
+                    None => draw(b),
                 }
             }
             if !panel.guides.elements().is_empty() {
@@ -2029,17 +2284,8 @@ impl Painter<'_> {
         let list = Arc::new(outline);
         let mut scene = mesh::Scene::default();
         let mut geometry = mesh::Geometry::default();
-        let mut i = 0;
-        while i < list.cmds().len() {
-            i = geometry.run(
-                self.d,
-                self.q,
-                &mut scene,
-                &list,
-                i,
-                Affine::translate(-bounds.origin().to_vec2()),
-            );
-        }
+        let m = Affine::translate(-bounds.origin().to_vec2());
+        replay((self.d, self.q), &mut geometry, &mut scene, &list, None, m, None);
         scene.pack(self.d, kurbo::Vec2::ZERO);
         self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
         self.renderer.render(
@@ -2105,7 +2351,7 @@ impl Painter<'_> {
             scene.carry(page.motions.iter().map(|m| m.m));
             embeds.clear();
             let mut complete = true;
-            let bg = background(doc, view.page);
+            let bg = if view.plane.is_some() { [0.; 4] } else { background(doc, view.page) };
             let base =
                 Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
             if backdrop {
@@ -2235,10 +2481,7 @@ impl Painter<'_> {
                 );
                 return false;
             }
-            let [a, b, c, d, _, _] = m.as_coeffs();
-            let dims = [a.hypot(b) * w, c.hypot(d) * h];
-            let scale = 4096. / dims[0].max(dims[1]).max(4096.);
-            let pixels = dims.map(|s| (s * scale).round().max(1.) as u32);
+            let pixels = frame_pixels(m, w, h);
             let i = embeds.len();
             let key = mesh::TextureId(i as u64);
             embeds.push((page, cam, item.id, pixels));
@@ -2353,73 +2596,21 @@ impl Painter<'_> {
         embed: Option<NodeId>,
         view: &super::View,
     ) -> TextureView {
-        let orbit = view.orbit;
         let doc = self.doc;
         let started = now_ms();
         let world = self.worlds.entry(page).or_insert_with(|| {
             self.work.rebuilds += 1;
-            World::build(doc, page, HashMap::new())
+            World::build(doc, page, HashMap::new(), &self.planes.regions)
         });
         world.used = true;
         self.hang(page);
         let world = self.worlds.get_mut(&page).unwrap();
+        let framed = world.framed(self.clock);
         let revision = &world.revision;
         let buffers = &mut world.buffers;
         let frame = &mut world.frame;
         let camera_start = now_ms();
-        let aspect = size[0] as f32 / size[1] as f32;
-        let (world, fov, near) = if let Some(id) = cam {
-            (
-                Mat4::from_rotation_y(orbit) * pose(doc, id),
-                number(doc, id, "camera.fov", 0.8).clamp(0.01, 3.13),
-                number(doc, id, "camera.near", 0.1).max(0.0001),
-            )
-        } else {
-            let (mut lo, mut hi) = *world.extent.get_or_insert_with(|| {
-                world.bounds.iter().fold(
-                    (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-                    |(a, b), (l, h)| (a.min(*l), b.max(*h)),
-                )
-            });
-            if !lo.is_finite() {
-                lo = -Vec3::ONE;
-                hi = Vec3::ONE;
-            }
-            let param = |key, default| embed.map_or(default, |id| number(doc, id, key, default));
-            let yaw = param("orbit.yaw", 0.) + orbit;
-            let pitch = param("orbit.pitch", 0.5743).clamp(-1.5, 1.5);
-            let zoom = param("orbit.zoom", 1.).clamp(0.05, 50.);
-            let fov = if embed.is_some() {
-                0.8
-            } else {
-                std::f32::consts::FRAC_PI_3
-            };
-            let center = (lo + hi) * 0.5;
-            let half = ((hi - lo) * 0.5).max(Vec3::splat(0.1));
-            let basis = Mat4::from_rotation_y(yaw) * Mat4::from_rotation_x(-pitch);
-            let radius = |axis: glam::Vec4| axis.truncate().abs().dot(half);
-            let distance = radius(basis.y_axis).max(radius(basis.x_axis) / aspect) * 1.12
-                / ((fov * 0.5).tan() * zoom)
-                + radius(basis.z_axis);
-            (
-                Mat4::from_translation(center + basis.z_axis.truncate() * distance) * basis,
-                fov,
-                0.01,
-            )
-        };
-        let mut projection = Mat4::perspective_infinite_reverse_rh(fov, aspect, near);
-        // Embedded cameras already inherit the 2D panel transform during composition.
-        if embed.is_none() {
-            let [s, _, _, _, x, y] = view.transform.as_coeffs();
-            let z = (s / view.dpr) as f32;
-            let shift = Vec3::new(
-                z - 1. + 2. * x as f32 / size[0] as f32,
-                1. - z - 2. * y as f32 / size[1] as f32,
-                0.,
-            );
-            projection =
-                Mat4::from_translation(shift) * Mat4::from_scale(Vec3::new(z, z, 1.)) * projection;
-        }
+        let Lens { eye: world, projection } = lens(doc, framed, cam, embed, view, size);
         frame.camera[..16].copy_from_slice(&(projection * world.inverse()).to_cols_array());
         frame.camera[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
         frame.camera[20..].copy_from_slice(&[8., 9., 16., 7_000_000., -8., 9., -10., 2_000_000.]);
@@ -2545,6 +2736,22 @@ struct World {
     arrived: bool,
     /// What the page showed before it was made again.
     held: Vec<Rc<TextureView>>,
+    framing: Option<Framing>,
+    /// The size of each 2D page standing here.
+    sheets: BTreeMap<NodeId, [u64; 2]>,
+}
+fn sheets(doc: &Store, page: NodeId, regions: &HashMap<NodeId, Rect>) -> BTreeMap<NodeId, [u64; 2]> {
+    let here = regions.iter().filter(|r| composition::composition_of(doc.tree(), *r.0) == Some(page));
+    here.map(|(&id, r)| (id, [r.width().to_bits(), r.height().to_bits()])).collect()
+}
+/// A 2D page standing here, `region` of it.
+fn sheet(region: Rect, old: Option<Model>) -> Result<Model, String> {
+    let data = DocValue::List([region.width(), region.height()].map(DocValue::Number).into());
+    if let Some(old) = old.filter(|old| old.asset == "sheet" && old.data.as_ref() == Some(&data)) {
+        return Ok(old);
+    }
+    let shape = Shape::new(crate::solids::sheet(region.width(), region.height()))?;
+    Ok(Model { asset: "sheet".into(), data: Some(data), photo: None, shape })
 }
 fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> {
     let ty = doc.tree().live(id)?.ty.name();
@@ -2572,7 +2779,7 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
     let look = look.as_ref().and_then(DocValue::as_str);
     let glass = look == Some("glass");
     // A picture keeps its own colors.
-    let pictured = model.photo.is_some();
+    let pictured = model.photo.is_some() || model.asset == "sheet";
     let a = if pictured { 1. } else if glass && a >= 1. { 0.28 } else { a };
     object[32..36].copy_from_slice(&[
         linear(r),
@@ -2600,7 +2807,12 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
     ))
 }
 impl World {
-    fn build(doc: &Store, page: NodeId, mut previous: HashMap<NodeId, Model>) -> Self {
+    fn build(
+        doc: &Store,
+        page: NodeId,
+        mut previous: HashMap<NodeId, Model>,
+        regions: &HashMap<NodeId, Rect>,
+    ) -> Self {
         let tree = doc.tree();
         let [r, g, b, _] = background(doc, page);
         let mut frame = Frame {
@@ -2629,7 +2841,8 @@ impl World {
         for id in tree.descendants(page).into_iter().rev() {
             let Some(node) = tree.live(id) else { continue };
             let ty = node.ty.name();
-            if !matches!(ty, "mesh" | "line3") {
+            let region = regions.get(&id).filter(|_| ty == "embed");
+            if !matches!(ty, "mesh" | "line3") && region.is_none() {
                 continue;
             }
             let mut child = id;
@@ -2649,7 +2862,12 @@ impl World {
                 continue;
             }
 
-            let Ok(model) = Model::read(doc, id, ty, previous.remove(&id), &mut primitives)
+            let old = previous.remove(&id);
+            let read = match region {
+                Some(r) => sheet(*r, old),
+                None => Model::read(doc, id, ty, old, &mut primitives),
+            };
+            let Ok(model) = read
                 .inspect_err(|e| log::debug!("{id} is not drawn: {e}"))
             else {
                 continue;
@@ -2686,7 +2904,59 @@ impl World {
             missing: Default::default(),
             arrived: false,
             held: vec![],
+            framing: None,
+            sheets: sheets(doc, page, regions),
         }
+    }
+
+    /// The box round everything on the page.
+    fn whole(&mut self) -> (Vec3, Vec3) {
+        *self.extent.get_or_insert_with(|| {
+            let none = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+            let all = self.bounds.iter().fold(none, |(a, b), (l, h)| (a.min(*l), b.max(*h)));
+            if all.0.is_finite() { all } else { (-Vec3::ONE, Vec3::ONE) }
+        })
+    }
+
+    /// What the page's own camera frames now.
+    fn framed(&mut self, now: f64) -> (Vec3, Vec3) {
+        let whole = self.whole();
+        self.framing.get_or_insert(Framing { from: whole, to: whole, start: f64::NEG_INFINITY }).at(now)
+    }
+
+    /// Turn to what is on the page when it has outgrown the framing. Not while
+    /// someone holds something, or the view would run from the pointer.
+    fn reframe(&mut self, now: f64, hold: bool) {
+        let (Some(f), whole) = (self.framing, self.whole()) else { return };
+        let ball = |(lo, hi): (Vec3, Vec3)| ((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(0.25));
+        let ((c0, r0), (c, r)) = (ball(f.to), ball(whole));
+        let slack = 0.05 * r0;
+        if !hold && ((r - r0).abs() > slack || c.distance(c0) > slack) {
+            self.framing = Some(Framing { from: f.at(now), to: whole, start: now });
+            self.arrived = true;
+        } else if now - f.start < Framing::TIME + 50. {
+            self.dirty = true;
+            self.arrived = true;
+        }
+    }
+
+    /// The nearest solid along a ray, and where.
+    fn cast(&self, doc: &Store, ray: &stage::Ray) -> Option<(NodeId, glam::DVec3)> {
+        let mut best: Option<(NodeId, f64)> = None;
+        for (&id, &i) in &self.slots {
+            let far = best.map_or(f64::INFINITY, |b| b.1);
+            let (lo, hi) = self.bounds[i];
+            // A flat solid's box has no depth to enter without some.
+            let slack = glam::DVec3::splat(1e-6);
+            if ray.enters(lo.as_dvec3() - slack, hi.as_dvec3() + slack, far).is_none() {
+                continue;
+            }
+            let hit = self.models.get(&id)?.shape.hit(&stage::pose(doc, id), ray);
+            if let Some(h) = hit.filter(|h| h.distance < far) {
+                best = Some((id, h.distance));
+            }
+        }
+        best.map(|(id, d)| (id, ray.at(d)))
     }
 
     fn update(
@@ -2695,12 +2965,14 @@ impl World {
         page: NodeId,
         delta: &iron_document::Changes,
         reset: bool,
+        regions: &HashMap<NodeId, Rect>,
         work: &mut Work,
     ) {
         use iron_document::FacetKind as F;
         self.used = false;
         self.dirty = std::mem::take(&mut self.arrived);
-        let mut rebuild = reset;
+        // Or a 2D page standing here came, went or changed size.
+        let mut rebuild = reset || self.sheets != sheets(doc, page, regions);
         let mut changed = BTreeSet::new();
         for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
             if !matches!(
@@ -2768,7 +3040,9 @@ impl World {
             let missing = std::mem::take(&mut self.missing);
             let pictures = self.frame.draws.iter_mut().filter_map(|d| d.picture.take()?.view);
             let held = pictures.chain(std::mem::take(&mut self.held)).collect();
-            *self = Self::build(doc, page, std::mem::take(&mut self.models));
+            let framing = self.framing;
+            *self = Self::build(doc, page, std::mem::take(&mut self.models), regions);
+            self.framing = framing;
             self.buffers = buffers;
             self.missing = missing;
             self.held = held;

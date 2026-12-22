@@ -45,13 +45,15 @@ pub struct Mark {
     pub fill: Option<Color>,
     /// Width, colour, and whether it is dashed.
     pub stroke: Option<(f64, Color, bool)>,
+    /// Drawn only inside it.
+    pub within: Option<Rect>,
 }
 
 fn filled(shape: impl Shape, fill: Color) -> Mark {
-    Mark { path: shape.to_path(0.1), fill: Some(fill), stroke: None }
+    Mark { path: shape.to_path(0.1), fill: Some(fill), stroke: None, within: None }
 }
 fn drawn(shape: impl Shape, width: f64, color: Color, dashed: bool) -> Mark {
-    Mark { path: shape.to_path(0.1), fill: None, stroke: Some((width, color, dashed)) }
+    Mark { path: shape.to_path(0.1), fill: None, stroke: Some((width, color, dashed)), within: None }
 }
 
 /// A name's outline and width.

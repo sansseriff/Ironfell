@@ -26,7 +26,7 @@ key Escape
 key Escape
 sleep 500
 # The document overrides std:table: entering a cell edits it.
-eval (async()=>{const r=await __iron.edit(`<edit expect-version="3"><context name="std:table">\n  <rule match="type:text" affords.enter="edit"/>\n</context></edit>`); window.ctx=r.summary.match(/<context id="(#\w+)"/)[1]; return r.summary})()
+eval (async()=>{const r=await __iron.edit(`<edit expect-version="3"><context name="std:table">\n  <rule match="type:text" affords.enter="edit"/>\n</context></edit>`); window.ctx=r.summary.join("\n").match(/<context id="(#\w+)"/)[1]; return r.summary})()
 eval (async()=>(await __iron.view({fidelity:'full', scope: window.ctx})).split('\n').slice(1, -2).map(l=>l.trim().replace(/#\w+/, '#…')))()
 eval (async()=>{const t=(await __iron.view({fidelity:'full', scope:window.__slide})).match(/<table id="(#\w+)"/)[1]; const id=(await __iron.view({fidelity:'full', scope:window.__slide, expand:[t]})).match(/<text id="(#\w+)"[^>]*content="113"/)[1]; return (await __iron.computed(id)).text.split('\n').filter(l=>/affords/.test(l)).map(l=>l.trim().replace(/#\w+/, '#…'))})()
 pclick slide 196 344

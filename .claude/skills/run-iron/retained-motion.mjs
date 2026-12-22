@@ -91,7 +91,30 @@ try {
     const went = await differ(start, await picture());
     assert(went > 0.01, `the group did not move: ${went}`);
     await matches("move");
-    await set("all", 'rot="4"');
+    // A shape in a moved group is still where it is drawn.
+    await set("all", 'x="0"');
+    // Half size, so a press placed where the shape was drags it half as far.
+    await set("all", 'x="200" y="30" sx="0.5" sy="0.5"');
+    const red = async () => Object.fromEntries(["x", "y"].map((k) => [k, 0]).map(([k]) => [k, +(new RegExp(`name="red"[^>]* ${k}="([^"]*)"`).exec(xmlNow)[1])]));
+    let xmlNow = await view();
+    const [was, spot] = [await red(), [200 + 105 / 2, 30 + 360 / 2]];
+    await page.mouse.move(r.x + spot[0], r.y + spot[1]);
+    await page.keyboard.down("Meta");
+    await page.mouse.down();
+    await page.mouse.move(r.x + spot[0] + 24, r.y + spot[1] + 13, { steps: 4 });
+    await page.waitForTimeout(80);
+    await page.mouse.up();
+    await page.keyboard.up("Meta");
+    await page.waitForTimeout(100);
+    xmlNow = await view();
+    const now = await red();
+    assert(Math.abs(now.x - was.x - 48) < 0.01 && Math.abs(now.y - was.y - 26) < 0.01, `dragged by ${now.x - was.x}, ${now.y - was.y}`);
+    await matches("a drag inside a moved group");
+    await page.keyboard.press("Meta+z");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(r.x + 5, r.y + 300);
+    await set("all", 'rot="4" sx="1" sy="1"');
     await set("all", 'rot="11" x="90"');
     await matches("turn");
     // A theme change projects the page again, so begin motions anew here.

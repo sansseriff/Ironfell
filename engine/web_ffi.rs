@@ -3,11 +3,15 @@ use super::*;
 mod capture;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "commands.rs"]
+mod commands;
+#[path = "hands.rs"]
+mod hands;
 #[path = "probe.rs"]
 mod probe;
 use iron_document::composition::{self, Dims};
 use iron_document::contexts::{self, Field, Focus, Values};
-use kurbo::{Affine, Point};
+use kurbo::{Affine, Point, Rect, Shape};
 use std::{cell::RefCell, collections::BTreeMap};
 use tools::{Drawing, Tool};
 
@@ -40,7 +44,7 @@ pub struct Editor {
     pub instance: String,
     pub views: Vec<View>,
     pub changed: bool,
-    gpu: Option<panels::Panels>,
+    pub gpu: Option<panels::Panels>,
     size: [u32; 2],
     dpr: f64,
     ahead: f64,
@@ -51,7 +55,19 @@ pub struct Editor {
     drawing: Drawing,
     points: Option<tools::Points>,
     boxes: boxes::Boxes,
+    /// Kept between questions about a 3D page.
+    pub solids: sight::Solids,
     crop: Option<(String, crop::Crop)>,
+    /// What the last cut put on the clipboard. Its first paste moves it.
+    cut: Option<String>,
+    /// A click off the path being edited ends the edit. A drag does not.
+    leave_points: bool,
+    /// Space is down: a press pans.
+    space: bool,
+    /// The node whose `on` actions the held press is for.
+    pressed: Option<NodeId>,
+    /// The nodes hearing `enter` and `leave` that the pointer is inside.
+    inside: Vec<NodeId>,
     text: Option<text::TextEdit>,
     /// The text edit as the page last heard it.
     text_sent: Option<Value>,
@@ -64,6 +80,14 @@ pub struct Editor {
     hover_panel: Option<String>,
     cursor: String,
     snapping: bool,
+    /// What the gesture under way lines up with.
+    snap: Option<snap::Snap>,
+    /// What the pointer is over ahead of the shapes, and in which view.
+    hot: Option<(String, wiring::Hot)>,
+    placing: Option<wiring::Placing>,
+    controls_hidden: bool,
+    /// The theme the Library is drawn in. None until something shows it.
+    library: Option<bool>,
     press_origin: Point,
     editing_panel: Option<String>,
     hover_dirty: bool,
@@ -133,6 +157,7 @@ impl Work {
             row_removals,
             row_reuses,
             leaf_patches,
+            parts,
             pan_replays,
             zoom_replays,
             prepared_draws,
@@ -158,12 +183,26 @@ impl Work {
     }
 }
 struct MoveDrag {
-    handle: iron_document::DragHandle,
+    /// Every selected node moves with the first, the one pressed.
+    handles: Vec<iron_document::DragHandle>,
     into_page: Affine,
-    snap: Option<snap::Snap>,
-    duplicate: Option<(iron_document::Version, NodeId)>,
+    duplicate: Option<(iron_document::Version, Vec<NodeId>)>,
+    click: Click,
+}
+/// What a press on the selection does when it is released without a drag.
+enum Click {
+    Keep,
+    Only(NodeId),
+    Remove(NodeId),
+    Clear,
 }
 enum Gesture {
+    /// Holding something that waits for the pointer to move.
+    Reach(wiring::Hot),
+    Link(wiring::Link),
+    Plug(wiring::Plug),
+    /// A standard component on its way out of the Library.
+    Library(String),
     Crop,
     Draw(tools::Press),
     Grip(tools::Grip),
@@ -174,6 +213,15 @@ enum Gesture {
     Orbit,
     Transform(transform::Grip, Option<NodeId>),
     Drag(MoveDrag),
+    Marquee(select::Marquee),
+    /// Notches of the wheel on something that listens for it: one step once it
+    /// has rested. When it last turned, and what the step is called.
+    Wheel(f64, String),
+    /// Over the points of the path being edited, added to those given.
+    PointMarquee(Point, Vec<NodeId>),
+    Ends(drags::Ends),
+    Sequence(drags::Sequence, Click),
+    Stroke(drags::Stroke),
 }
 pub(super) fn emit(event: Value) {
     send_event_from_worker(event.to_string());
@@ -256,7 +304,13 @@ impl Editor {
             pointer: Point::ZERO,
             drawing: Drawing::default(),
             points: None,
+            solids: Default::default(),
             boxes: Default::default(),
+            cut: None,
+            space: false,
+            leave_points: false,
+            pressed: None,
+            inside: vec![],
             crop: None,
             text: None,
             text_sent: None,
@@ -268,6 +322,11 @@ impl Editor {
             hover_panel: None,
             cursor: String::new(),
             snapping: true,
+            snap: None,
+            hot: None,
+            placing: None,
+            controls_hidden: false,
+            library: None,
             press_origin: Point::ORIGIN,
             editing_panel: None,
             hover_dirty: false,
@@ -443,26 +502,61 @@ impl Editor {
     fn update_hover(&mut self) {
         self.hover_dirty = false;
         let view = self.views.iter().find(|v| v.contains(self.pointer));
-        let hover = view.and_then(|v| {
-            let hit = self
-                .gpu
-                .as_ref()?
-                .hit(&self.doc, v, v.world(self.pointer))?;
+        let hit = view.and_then(|v| Some((v, self.gpu.as_ref()?.hit(&self.doc, v, v.world(self.pointer))?)));
+        let hot = view.and_then(|v| Some((v.id.clone(), self.hot_at(v)?)));
+        let covered = hot.as_ref().is_some_and(|(_, h)| h.covers());
+        let near = view.is_some_and(|v| self.placing.as_ref().is_some_and(|p| p.panel == v.id));
+        let hover = hit.filter(|_| !covered && !near).and_then(|(v, hit)| {
+            let at = hit.world.inverse() * v.world(self.pointer);
             interaction::target(
                 &self.doc,
-                hit.id,
+                interaction::cell(&self.doc, hit.id, at),
                 &self.selection,
                 self.modifiers & 10 != 0,
                 false,
             )
         });
+        let over = hit.map(|(_, hit)| hit.id);
         let panel = view.filter(|_| hover.is_some()).map(|v| v.id.clone());
+        self.changed |= near || self.hot != hot;
+        self.hot = hot;
+        self.cross(over);
         if self.hovered != hover || panel != self.hover_panel || self.reset {
             self.hovered = hover;
             self.hover_panel = panel;
             self.changed = true;
             emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
         }
+    }
+    /// Tell the document's actions what the pointer came into and left.
+    fn cross(&mut self, over: Option<NodeId>) {
+        if self.inside.is_empty() && !self.doc.has_actions() {
+            return;
+        }
+        let inside = over.map(|n| self.doc.hover_listeners(n)).unwrap_or_default();
+        if inside == self.inside {
+            return;
+        }
+        let was = std::mem::replace(&mut self.inside, inside.clone());
+        for &n in was.iter().filter(|n| !inside.contains(n)) {
+            self.fire(n, "leave", true);
+        }
+        for &n in inside.iter().rev().filter(|n| !was.contains(n)) {
+            self.fire(n, "enter", true);
+        }
+    }
+    fn fire(&mut self, node: NodeId, event: &str, at: bool) {
+        let ts = js_sys::Date::now() as u64;
+        let human = iron_document::Actor::Human;
+        let fired = if at {
+            self.doc.fire_at(node, event, human, ts)
+        } else {
+            self.doc.fire(node, event, human, ts)
+        };
+        if let Err(why) = fired {
+            log::warn!("{event} on {node}: {why}");
+        }
+        self.changed = true;
     }
     fn update_cursor(&mut self) {
         let next = (|| -> Option<String> {
@@ -474,6 +568,13 @@ impl Editor {
             match &self.gesture {
                 Some((_, Gesture::Transform(g, ..))) => return Some(g.cursor().into()),
                 Some((_, Gesture::Pan | Gesture::Drag(..))) => return Some("grabbing".into()),
+                Some((_, Gesture::Ends(e))) => return Some(e.cursor().into()),
+                Some((_, Gesture::Sequence(..))) => return Some("grabbing".into()),
+                Some((_, Gesture::Marquee(_) | Gesture::PointMarquee(..))) => return None,
+                Some((_, Gesture::Link(_))) => return Some("crosshair".into()),
+                Some((_, Gesture::Plug(_) | Gesture::Library(_))) => return Some("grabbing".into()),
+                _ if self.space => return Some("grab".into()),
+                _ if self.placing.as_ref().is_some_and(|p| p.panel == v.id) => return Some("crosshair".into()),
                 _ => {}
             }
             if self
@@ -483,8 +584,13 @@ impl Editor {
             {
                 return Some("text".into());
             }
+            if let Some(c) = self.hot.as_ref().filter(|(panel, _)| *panel == v.id).and_then(|(_, h)| h.cursor()) {
+                return Some(c.into());
+            }
             match self.drawing.tool {
-                Tool::Rect | Tool::Ellipse => return Some("crosshair".into()),
+                Tool::Rect | Tool::Ellipse | Tool::Table | Tool::Empty | Tool::Port | Tool::Wire | Tool::Place(_) => {
+                    return Some("crosshair".into());
+                }
                 Tool::Text => return Some("text".into()),
                 Tool::Pen => {
                     return Some(
@@ -497,13 +603,22 @@ impl Editor {
                 Tool::Select => {}
             }
             if let Some(edit) = &self.points {
-                if edit.panel == v.id && edit.overlay(&self.doc, v, Some(at)).1.is_some() {
-                    return Some("point".into());
+                let mods = self.modifiers;
+                if edit.panel == v.id
+                    && let Some(grip) = edit.overlay(&self.doc, v, Some((at, mods))).1
+                {
+                    return Some(grip.cursor(mods).into());
                 }
-            } else if let Some(&id) = self.selection.first()
+            } else if let Some(id) = commands::lone(&self.selection)
                 && !self.doc.writes_frozen()
+                && let Some(ends) = drags::Ends::hit(&self.doc, &self.boxes, v, id, at)
+            {
+                return Some(ends.cursor().into());
+            } else if !self.doc.writes_frozen()
+                && !self.selection.is_empty()
+                && let ids = select::outermost(self.doc.tree(), &self.selection)
                 && let Some(grip) =
-                    transform::overlay(&self.doc, &self.boxes, id, v, at, &mut tools::Overlay::default())
+                    transform::overlay(&self.doc, &self.boxes, &ids, v, at, &mut tools::Overlay::default())
             {
                 return Some(grip.cursor().into());
             }
@@ -543,6 +658,9 @@ impl Editor {
         }
         let start = now_ms();
         self.ticks += 1;
+        if matches!(self.gesture, Some((_, Gesture::Wheel(at, _))) if start - at > 300.) {
+            self.finish(false);
+        }
         if self.reset {
             if let Some(t) = &self.trace {
                 self.doc.set_frame_trace(t.detailed);
@@ -551,6 +669,10 @@ impl Editor {
             self.doc.set_motion(true);
             self.doc.set_observe_all(false);
         }
+        // A family that arrived measures differently from its stand-in.
+        self.changed |= self.doc.refresh_text();
+        self.sync_library();
+        self.check_holds();
         let version = self.doc.authored().version().0;
         if self.layout || self.reset || version != self.version {
             self.sync_views();
@@ -575,6 +697,8 @@ impl Editor {
         self.continuous = out.wake.continuous;
         self.work.asks += out.queries.len() as u64;
         queries(out.queries, &mut self.work);
+        // Calls a gesture made to a code model's actions.
+        queries(self.doc.take_action_requests(), &mut self.work);
         let requests = self.doc.ask_queries(now).0;
         self.work.asks += requests.len() as u64;
         queries(requests, &mut self.work);
@@ -645,7 +769,11 @@ impl Editor {
                     self.gesture,
                     Some((
                         _,
-                        Gesture::Drag(..) | Gesture::Transform(..) | Gesture::Grip(_)
+                        Gesture::Drag(..)
+                            | Gesture::Transform(..)
+                            | Gesture::Grip(_)
+                            | Gesture::Ends(_)
+                            | Gesture::Sequence(..)
                     ))
                 ) {
                     s.push("pressed");
@@ -690,7 +818,18 @@ impl Editor {
         let mut retry = false;
         let finish = self.gpu.as_ref().is_some_and(panels::Panels::finish_due);
         if self.changed || reset || authored || !delta.is_empty() || out.changed || finish {
+            let marks = self.marks();
             if let Some(gpu) = &mut self.gpu {
+                // The pen's next point, before it is pressed.
+                let hovering = self.snapping && self.gesture.is_none();
+                let pen = self.views.iter().filter(|_| hovering).find_map(|v| {
+                    v.contains(self.pointer).then_some(())?;
+                    let (to, guides) = self.drawing.align(&self.doc, v, v.world(self.pointer), self.modifiers)?;
+                    Some((v.id.as_str(), to, guides))
+                });
+                let aim = pen.as_ref().map(|p| p.1);
+                let pivot = self.placing.as_ref().map(|p| (p.panel.as_str(), p.guides()));
+                let aligned = pen.map(|(id, _, guides)| (id, guides)).or(pivot);
                 let overlay = if let Some((panel, c)) = &self.crop {
                     self.views
                         .iter()
@@ -701,13 +840,28 @@ impl Editor {
                         .iter()
                         .find(|v| v.id == edit.panel)
                         .map(|v| (v.id.as_str(), edit.overlay(&self.doc, v)))
+                } else if let Some((panel, Gesture::Marquee(m))) = &self.gesture {
+                    self.views.iter().find(|v| v.id == *panel).map(|v| {
+                        let overlay = tools::Overlay {
+                            marquee: Some(v.transform.transform_rect_bbox(m.rect())),
+                            ..Default::default()
+                        };
+                        (v.id.as_str(), overlay)
+                    })
                 } else if let Some(edit) = &self.points {
-                    self.views
-                        .iter()
-                        .find(|v| v.id == edit.panel)
-                        .map(|v| (v.id.as_str(), edit.overlay(&self.doc, v, None).0))
+                    self.views.iter().find(|v| v.id == edit.panel).map(|v| {
+                        let mut overlay = edit.overlay(&self.doc, v, None).0;
+                        if let Some((_, Gesture::PointMarquee(from, _))) = &self.gesture {
+                            let r = Rect::from_points(*from, v.world(self.pointer));
+                            overlay.outline.extend(v.transform.transform_rect_bbox(r).to_path(0.1));
+                        }
+                        (v.id.as_str(), overlay)
+                    })
                 } else {
-                    self.drawing.destination.as_ref().and_then(|(id, _)| {
+                    let placing = matches!(self.drawing.tool, Tool::Wire | Tool::Place(_));
+                    let over = self.views.iter().filter(|_| placing).find(|v| v.contains(self.pointer));
+                    let panel = over.map(|v| &v.id).or(self.drawing.destination.as_ref().map(|d| &d.0));
+                    panel.and_then(|id| {
                         let view = self.views.iter().find(|v| v.id == *id)?;
                         let press = match &self.gesture {
                             Some((_, Gesture::Draw(p))) => Some(p),
@@ -718,7 +872,7 @@ impl Editor {
                                 &self.doc,
                                 view,
                                 press,
-                                view.world(self.pointer),
+                                aim.unwrap_or_else(|| view.world(self.pointer)),
                                 self.modifiers,
                             )
                             .map(|o| (id.as_str(), o))
@@ -728,15 +882,14 @@ impl Editor {
                     &mut self.photos,
                     &self.doc,
                     &self.views,
-                    self.selection.first().copied(),
+                    &self.selection,
                     overlay.as_ref(),
+                    &marks,
                     self.hover_panel.as_deref().zip(self.hovered),
                     &[&self.probe[..], &self.marked[..]].concat(),
-                    self.gesture.as_ref().and_then(|(panel, g)| match g {
-                        Gesture::Drag(MoveDrag { snap: Some(s), .. }) => {
-                            Some((panel.as_str(), s.guides()))
-                        }
-                        _ => None,
+                    aligned.or_else(|| {
+                        let (panel, _) = self.gesture.as_ref()?;
+                        Some((panel.as_str(), self.snap.as_ref()?.guides()))
                     }),
                     &delta,
                     &self.boxes,
@@ -1013,7 +1166,7 @@ impl Editor {
                     .first()
                     .and_then(Value::as_bool)
                     .ok_or("expected enabled")?;
-                json!({"enabled":self.snapping,"guides":[]})
+                json!({"enabled":self.snapping,"lined_up":self.snap.as_ref().is_some_and(|s| !s.guides().is_empty())})
             }
             // Characters selected in the text edit take a style before the node.
             "text_style" if self.text.is_some() && self.style_range(args) => {
@@ -1064,14 +1217,7 @@ impl Editor {
         styled
     }
     fn select_one(&mut self, id: Option<NodeId>) {
-        self.selection = id.into_iter().collect();
-        let selected: Vec<_> = self
-            .selection
-            .iter()
-            .map(|&n| (n, Default::default()))
-            .collect();
-        let _ = self.doc.set_selection(&selected);
-        self.changed = true;
+        self.select(id.into_iter().collect());
     }
     fn begin_crop(&mut self, id: NodeId) -> bool {
         if self.doc.writes_frozen() || id.is_expanded() || !self.selection.contains(&id) {
@@ -1182,11 +1328,17 @@ impl Editor {
         self.finish_text(false);
         self.finish_crop(false);
         self.last_press = None;
-        self.points = None;
+        let editing = self.points.take().or(self.drawing.resume.take());
         self.drawing = Drawing {
             tool,
             ..Default::default()
         };
+        let editing = editing.filter(|p| self.selection == [p.path] && interaction::point_editable(&self.doc, p.path));
+        match tool {
+            Tool::Pen => self.drawing.resume = editing,
+            Tool::Select => self.points = editing,
+            _ => {}
+        }
         if tool == Tool::Pen
             && let Some(&id) = self.selection.first()
             && interaction::point_editable(&self.doc, id)
@@ -1219,13 +1371,8 @@ impl Editor {
                 .into_iter()
                 .find_map(|(k, t)| (k == key).then_some(t))
         });
-        let tool = match tool {
-            Some("rect") => Tool::Rect,
-            Some("ellipse") => Tool::Ellipse,
-            Some("pen") => Tool::Pen,
-            Some("text") => Tool::Text,
-            Some("select") => Tool::Select,
-            _ => return,
+        let Some(tool) = tool.and_then(Tool::named) else {
+            return;
         };
         self.finish(true);
         self.switch_tool(tool);
@@ -1243,39 +1390,42 @@ impl Editor {
         let Some(view) = self.views.iter().find(|v| v.id == *panel) else {
             return Ok(());
         };
-        let id = drag.handle.node;
+        let ids: Vec<_> = drag.handles.iter().map(|h| h.node).collect();
         if view.page.is_session()
-            || id.is_session()
-            || id.is_expanded()
+            || ids.iter().any(|id| id.is_session() || id.is_expanded())
             || (alt && self.press_origin.distance(self.pointer) <= view.slop())
         {
             return Ok(());
         }
-        self.doc.end_drag(&drag.handle);
+        for h in &drag.handles {
+            self.doc.end_drag(h);
+        }
         self.doc.cancel_gesture();
-        let target = if let Some((version, original)) = drag.duplicate.take() {
+        let targets = if let Some((version, original)) = drag.duplicate.take() {
             if !self.doc.retract(version, js_sys::Date::now() as u64) {
                 return Err("Another edit followed the duplicate".into());
             }
             original
         } else {
-            let copy = iron_document::copy::duplicate(&self.doc, &[id])?;
-            let target = *copy.roots.first().ok_or("No editable shape to duplicate")?;
+            let copy = iron_document::copy::duplicate(&self.doc, &ids)?;
+            if copy.roots.is_empty() {
+                return Err("No editable shape to duplicate".into());
+            }
             let version =
                 crate::document::commit_human(&mut self.doc, "Duplicate".into(), copy.ops)?;
-            drag.duplicate = Some((iron_document::Version(version), id));
-            target
+            drag.duplicate = Some((iron_document::Version(version), ids));
+            copy.roots
         };
-        drag.snap = (self.snapping
-            && composition::composition_of(self.doc.tree(), target) == Some(view.page))
-        .then(|| snap::Snap::begin(&self.doc, &self.boxes, view, target, view.world(self.press_origin)))
-        .flatten();
-        self.doc.begin_gesture(&[target]);
+        drag.click = Click::Keep;
+        let (space, from) = (drag.into_page.inverse(), view.world(self.press_origin));
+        self.snap = snap::Snap::begin(&self.doc, &self.boxes, view, space, &targets, from, self.snapping);
+        self.doc.begin_gesture(&targets);
         if view.policy.is(Field::ANIMATE_KEYS, "off") {
             self.doc.unkeyed_gesture()
         }
-        drag.handle = self.doc.begin_drag(target, drag.handle.anchor);
-        self.select_one(Some(target));
+        let grab = drag.into_page * view.world(self.press_origin);
+        drag.handles = grabs(&mut self.doc, &targets, grab);
+        self.select(targets);
         Ok(())
     }
     fn motion(&mut self, x: f32, y: f32) {
@@ -1289,7 +1439,9 @@ impl Editor {
         {
             self.last_press = None;
         }
-        if self.drawing.tool == Tool::Pen && self.drawing.destination.is_some() {
+        if self.drawing.tool == Tool::Pen && self.drawing.destination.is_some()
+            || matches!(self.drawing.tool, Tool::Wire | Tool::Place(_))
+        {
             self.changed = true;
         }
         if let Err(reason) = self.retarget_drag() {
@@ -1297,6 +1449,14 @@ impl Editor {
             self.changed = true;
             emit(json!({"ty":"commandFailed","id":"duplicate","reason":reason}));
             return;
+        }
+        if matches!(self.gesture, Some((_, Gesture::Reach(_)))) && self.press_origin.distance(at) > 3. * self.dpr {
+            self.pointer = self.press_origin;
+            self.pull();
+            self.pointer = at;
+        }
+        if matches!(self.gesture, Some((_, Gesture::Link(_)))) {
+            self.draw_link();
         }
         let Some((panel, g)) = &mut self.gesture else {
             return;
@@ -1315,8 +1475,13 @@ impl Editor {
                     edit.press(&self.doc, v.world(at), false, true);
                 }
             }
-            Gesture::Grip(g) => g.update(&mut self.doc, v.world(at), self.modifiers),
-            Gesture::Draw(_) => {}
+            Gesture::Grip(g) => {
+                let to = v.world(at);
+                let to = self.snap.as_mut().map_or(to, |s| s.update(v, to, self.modifiers));
+                g.update(&mut self.doc, to, self.modifiers)
+            }
+            Gesture::Draw(_) | Gesture::Wheel(..) | Gesture::Reach(_) | Gesture::Link(_) | Gesture::Library(_) => {}
+            Gesture::Plug(p) => p.drag(&mut self.doc, v, v.world(at)),
             Gesture::Control(drive, into_page, start) => drive.update(
                 &mut self.doc,
                 *into_page * v.world(at),
@@ -1338,19 +1503,48 @@ impl Editor {
             }
             Gesture::Pan => v.pan(delta),
             Gesture::Orbit => v.orbit += delta.x as f32 * 0.01 / self.dpr as f32,
-            Gesture::Transform(g, ..) => g.update(&mut self.doc, v.world(at), self.modifiers),
+            Gesture::Transform(g, ..) => {
+                let mut to = v.world(at);
+                if let Some((s, (frame, grip, stays))) = self.snap.as_mut().zip(g.edges(self.modifiers)) {
+                    to = s.resize(v, frame, grip, stays, to, self.modifiers);
+                }
+                g.update(&mut self.doc, to, self.modifiers)
+            }
+            Gesture::PointMarquee(from, base) => {
+                if let Some(edit) = &mut self.points {
+                    let r = Rect::from_points(*from, v.world(at));
+                    let mut picked = base.clone();
+                    picked.extend(edit.within(&self.doc, r).into_iter().filter(|p| !base.contains(p)));
+                    edit.selected = picked;
+                }
+            }
+            Gesture::Ends(e) => e.update(&mut self.doc, v.world(at)),
+            Gesture::Sequence(s, _) => {
+                if self.press_origin.distance(at) > v.slop() {
+                    s.update(&mut self.doc, v.world(at));
+                }
+            }
+            Gesture::Stroke(s) => s.update(&mut self.doc, v.world(at), self.modifiers),
+            Gesture::Marquee(m) => {
+                let ids = m.drag(v.world(at));
+                if ids != self.selection {
+                    self.select(ids);
+                }
+            }
             Gesture::Drag(MoveDrag {
-                handle: h,
+                handles,
                 into_page,
-                snap,
                 ..
             }) => {
                 let point = v.world(at);
                 let p = *into_page
-                    * snap
+                    * self
+                        .snap
                         .as_mut()
                         .map_or(point, |s| s.update(v, point, self.modifiers));
-                self.doc.drag_to(h, [p.x, p.y]);
+                for h in handles {
+                    self.doc.drag_to(h, [p.x, p.y]);
+                }
             }
         }
         self.changed = true;
@@ -1376,7 +1570,51 @@ impl Editor {
         self.changed = true;
         true
     }
+    /// Give a turn of the wheel to what is under the pointer, if it listens.
+    /// With Ctrl or Command it is the view's.
+    fn turn(&mut self, delta: f64) -> bool {
+        let idle = matches!(self.gesture, None | Some((_, Gesture::Wheel(..))));
+        if !idle || self.modifiers & 10 != 0 || self.doc.writes_frozen() {
+            return false;
+        }
+        let Some(v) = self.views.iter().find(|v| v.contains(self.pointer)) else {
+            return false;
+        };
+        let world = v.world(self.pointer);
+        let hit = self.gpu.as_ref().and_then(|gpu| gpu.hit(&self.doc, v, world));
+        let Some((hit, node)) = hit.and_then(|h| Some((h, self.doc.listens_for(h.id, "wheel")?))) else {
+            return false;
+        };
+        let into_page = Affine::new(self.doc.world_affine(hit.id).0) * hit.world.inverse();
+        let local = Affine::new(self.doc.world_affine(node).0).inverse() * into_page * world;
+        if !local.is_finite() {
+            return false;
+        }
+        let panel = v.id.clone();
+        if self.gesture.is_none() {
+            self.doc.begin_gesture(&[node]);
+        }
+        match self.doc.pointer_action(node, "wheel", [0., 0., local.x, local.y, delta]) {
+            Ok(Some(label)) => {
+                self.gesture = Some((panel, Gesture::Wheel(now_ms(), label)));
+                self.changed = true;
+                true
+            }
+            other => {
+                if let Err(why) = other {
+                    log::warn!("wheel on {node}: {why}");
+                }
+                if self.gesture.is_none() {
+                    self.doc.cancel_gesture();
+                }
+                false
+            }
+        }
+    }
     fn down(&mut self, pan: bool) {
+        if matches!(self.gesture, Some((_, Gesture::Wheel(..)))) {
+            self.finish(false);
+        }
         if self.gesture.is_some() {
             return;
         }
@@ -1393,7 +1631,8 @@ impl Editor {
         };
         let panel = v.id.clone();
         self.press_origin = self.pointer;
-        if pan {
+        self.snap = None;
+        if pan || self.space {
             self.gesture = Some((panel, Gesture::Pan));
             return;
         }
@@ -1409,6 +1648,19 @@ impl Editor {
             self.gesture = Some((panel, Gesture::Orbit));
             return;
         }
+        if self.placing.as_ref().is_some_and(|p| p.panel == panel) {
+            self.put_pivot(false);
+            return;
+        }
+        if let Some(entry) = self.entry(v) {
+            self.gesture = entry.map(|key| (panel, Gesture::Library(key)));
+            return;
+        }
+        if let Some(hot) = self.hot_at(v).filter(wiring::Hot::covers) {
+            self.last_press = None;
+            self.hold(panel, hot);
+            return;
+        }
         let world = v.world(self.pointer);
         if self.drawing.tool != Tool::Select && !v.page.is_session() {
             let values = &v.policy;
@@ -1419,8 +1671,31 @@ impl Editor {
             {
                 return;
             }
-            if !self.doc.writes_frozen()
-                && let Some(press) = self.drawing.press(&self.doc, v, world, self.pointer)
+            if self.doc.writes_frozen() {
+                return;
+            }
+            let made = match self.drawing.tool {
+                Tool::Place(_) | Tool::Wire if !schematic::sheet(&self.doc, v.page) => return,
+                Tool::Place(key) => self.drawing.schematic.place(&mut self.doc, v, key, world),
+                Tool::Wire => match self.drawing.schematic.wire(&self.doc, v, world) {
+                    Ok(Some(ops)) => crate::document::commit_human(&mut self.doc, "wire".into(), ops).map(|_| ()),
+                    Ok(None) => Ok(()),
+                    Err(e) => Err(e),
+                },
+                _ => Err(String::new()),
+            };
+            if matches!(self.drawing.tool, Tool::Place(_) | Tool::Wire) {
+                if let Err(reason) = made {
+                    emit(json!({"ty":"commandFailed","id":self.drawing.tool.name(),"reason":reason}));
+                }
+                self.changed = true;
+                return;
+            }
+            let world = match self.drawing.align(&self.doc, v, world, self.modifiers) {
+                Some((to, _)) if self.snapping => to,
+                _ => world,
+            };
+            if let Some(press) = self.drawing.press(&self.doc, v, world, self.pointer)
             {
                 self.gesture = Some((panel, Gesture::Draw(press)));
                 self.changed = true;
@@ -1432,27 +1707,70 @@ impl Editor {
             .as_ref()
             .and_then(|gpu| gpu.hit(&self.doc, v, world));
         let was_editing = self.points.is_some();
-        if let Some(edit) = self.points.take() {
+        if let Some(mut edit) = self.points.take() {
             self.changed = true;
+            let shift = self.modifiers & 1 != 0;
             if edit.panel == panel
                 && !self.doc.writes_frozen()
-                && let Some(mut grip) = edit.overlay(&self.doc, v, Some(world)).1
+                && let Some(mut grip) = edit.overlay(&self.doc, v, Some((world, self.modifiers))).1
             {
-                grip.start(&mut self.doc);
+                // Shift adds a point, or a segment's ends, or takes them away. A
+                // press on what is selected moves everything that is.
+                let held = grip.points();
+                let had = held.iter().all(|p| edit.selected.contains(p));
+                if !held.is_empty() && had && shift {
+                    edit.selected.retain(|p| !held.contains(p));
+                } else if !had {
+                    if !shift {
+                        edit.selected.clear();
+                    }
+                    edit.selected.retain(|p| !held.contains(p));
+                    edit.selected.extend(held);
+                }
+                self.snap = self.snapping.then(|| edit.snap(&self.doc, &grip, world)).flatten();
+                grip.start(&mut self.doc, &edit.selected);
                 self.points = Some(edit);
                 self.gesture = Some((panel, Gesture::Grip(grip)));
                 return;
             }
             // A click on the same stroke stays inside vector editing.
-            if edit.panel == panel && hit.is_some_and(|item| item.id == edit.path) {
+            let on_path = hit.is_some_and(|item| item.id == edit.path);
+            if edit.panel == panel && (on_path || hit.is_none()) {
+                // A drag from the path or beside it selects points.
+                let base = if shift { std::mem::take(&mut edit.selected) } else { vec![] };
+                edit.selected = base.clone();
+                self.gesture = Some((panel, Gesture::PointMarquee(world, base)));
                 self.points = Some(edit);
+                self.leave_points = !on_path && !shift;
                 return;
             }
         }
+        let listener = hit.filter(|_| self.modifiers & 10 == 0).map(|l| l.id).filter(|&id| {
+            ["click", "press", "release"].iter().any(|e| self.doc.listens_for(id, e).is_some())
+        });
+        if let Some(id) = listener {
+            let drags = self.doc.listens_for(id, "drag").is_some();
+            self.pressed = Some(id);
+            self.fire(id, "press", false);
+            if !drags {
+                return;
+            }
+        }
+        let Some(v) = self.views.iter().find(|v| v.id == panel) else {
+            return;
+        };
+        let hit = self.gpu.as_ref().and_then(|gpu| gpu.hit(&self.doc, v, world));
         if self.modifiers == 0
             && let Some(l) = hit
         {
             let into_page = Affine::new(self.doc.world_affine(l.id).0) * l.world.inverse();
+            if !self.doc.writes_frozen()
+                && let Some(stroke) = drags::Stroke::begin(&mut self.doc, l.id, world, self.modifiers)
+            {
+                self.gesture = Some((panel, Gesture::Stroke(stroke)));
+                self.changed = true;
+                return;
+            }
             // A one-line field is typed over: all its words are selected.
             if let Some(id) = text::entry(&self.doc, l.id) {
                 self.begin_text(panel, id, into_page, None, None);
@@ -1468,9 +1786,10 @@ impl Editor {
         let dbl = double_press(self.last_press, self.pointer, v);
         self.last_press = Some((self.pointer, now_ms()));
         let picked = hit.and_then(|l| {
+            let part = interaction::cell(&self.doc, l.id, l.world.inverse() * world);
             let id = interaction::target(
                 &self.doc,
-                l.id,
+                part,
                 &self.selection,
                 self.modifiers & 10 != 0,
                 dbl,
@@ -1539,53 +1858,130 @@ impl Editor {
             return;
         }
         if !was_editing
+            && !self.doc.writes_frozen()
+            && let Some(id) = commands::lone(&self.selection)
+            && let Some(ends) = drags::Ends::hit(&self.doc, &self.boxes, v, id, world)
+        {
+            ends.begin(&mut self.doc);
+            if session || v.policy.is(Field::ANIMATE_KEYS, "off") {
+                self.doc.unkeyed_gesture();
+            }
+            self.gesture = Some((panel, Gesture::Ends(ends)));
+            self.changed = true;
+            return;
+        }
+        if !was_editing
             && !session
             && !self.doc.writes_frozen()
-            && let Some(&id) = self.selection.first()
+            && let ids = select::outermost(self.doc.tree(), &self.selection)
             && let Some(mut grip) =
-                transform::overlay(&self.doc, &self.boxes, id, v, world, &mut tools::Overlay::default())
+                transform::overlay(&self.doc, &self.boxes, &ids, v, world, &mut tools::Overlay::default())
         {
-            grip.start(&mut self.doc);
+            let home = composition::composition_of(self.doc.tree(), ids[0]);
+            self.snap = home
+                .filter(|_| grip.edges(0).is_some())
+                .and_then(|c| select::space(&self.doc, c, v.page))
+                .and_then(|space| snap::Snap::begin(&self.doc, &self.boxes, v, space, &ids, world, self.snapping));
+            grip.start(&mut self.doc, &self.boxes);
             self.gesture = Some((panel, Gesture::Transform(grip, picked.map(|p| p.0))));
             self.changed = true;
             return;
         }
-        let movable = picked.is_some_and(|(id, _, _)| {
-            !self.doc.writes_frozen() && interaction::movable(&self.doc, id)
-        });
-        let snap = picked.and_then(|(id, _, embed)| {
-            (movable
-                && self.snapping
-                && !session
-                && !embed
-                && composition::composition_of(self.doc.tree(), id) == Some(v.page))
-            .then(|| snap::Snap::begin(&self.doc, &self.boxes, v, id, world))
-            .flatten()
-        });
-        let unkeyed = v.policy.is(Field::ANIMATE_KEYS, "off");
-        self.select_one(picked.map(|p| p.0));
-        if let Some((id, into_page, embed)) = picked {
-            if embed {
-                self.gesture = Some((panel, Gesture::Orbit));
-            } else if movable {
-                let p = Affine::new(self.doc.world_affine(id).0).inverse() * (into_page * world);
-                if !p.is_finite() {
-                    return;
-                }
-                self.doc.begin_gesture(&[id]);
-                if session || unkeyed {
-                    self.doc.unkeyed_gesture();
-                }
-                self.gesture = Some((
-                    panel,
-                    Gesture::Drag(MoveDrag {
-                        handle: self.doc.begin_drag(id, [p.x, p.y]),
-                        into_page,
-                        snap,
-                        duplicate: None,
-                    }),
-                ));
+        let shift = self.modifiers & 1 != 0;
+        let page = v.page;
+        let within = !self.selection.is_empty() && !session && self.in_selection(v);
+        let Some((id, into_page, embed)) = picked else {
+            // Empty canvas. Inside the selection's box a drag moves it, else
+            // one selects what it touches.
+            if within {
+                self.begin_move(panel, page, None, Affine::IDENTITY, Click::Clear);
+                return;
             }
+            let before = self.selection.clone();
+            let base = if shift { before.clone() } else { vec![] };
+            if !shift {
+                self.select(vec![]);
+            }
+            if !session {
+                let m = select::Marquee::begin(&self.doc, &self.boxes, page, world, before, base);
+                self.gesture = Some((panel, Gesture::Marquee(m)));
+            }
+            return;
+        };
+        if embed {
+            self.select_one(Some(id));
+            self.gesture = Some((panel, Gesture::Orbit));
+            return;
+        }
+        let click = if !self.selection.contains(&id) {
+            let mut ids = if shift { self.selection.clone() } else { vec![] };
+            ids.push(id);
+            self.select(ids);
+            Click::Keep
+        } else if shift {
+            Click::Remove(id)
+        } else if self.selection.len() > 1 {
+            Click::Only(id)
+        } else {
+            Click::Keep
+        };
+        self.begin_move(panel, page, Some(id), into_page, click);
+    }
+    /// Start moving the selection, `lead` (the pressed node) first.
+    fn begin_move(&mut self, panel: String, page: NodeId, lead: Option<NodeId>, into_page: Affine, click: Click) {
+        let ids = if self.doc.writes_frozen() { vec![] } else { self.movers(lead) };
+        let view = self.views.iter().find(|v| v.id == panel);
+        let (Some(&first), Some(v)) = (ids.first(), view) else {
+            // Nothing here moves, so the press is only its click.
+            self.click(click);
+            return;
+        };
+        let world = v.world(self.pointer);
+        if let &[id] = &ids[..]
+            && let Some(s) = drags::Sequence::begin(&self.doc, &self.boxes, page, id, world)
+        {
+            self.gesture = Some((panel, Gesture::Sequence(s, click)));
+            return;
+        }
+        // A drag from beside the shapes has no hit to say how the page shows them.
+        let into_page = match lead {
+            Some(_) => into_page,
+            None => composition::composition_of(self.doc.tree(), first)
+                .and_then(|c| select::space(&self.doc, c, page))
+                .map_or(into_page, |m| m.inverse()),
+        };
+        self.snap = (!page.is_session())
+            .then(|| snap::Snap::begin(&self.doc, &self.boxes, v, into_page.inverse(), &ids, world, self.snapping))
+            .flatten();
+        let unkeyed = page.is_session() || v.policy.is(Field::ANIMATE_KEYS, "off");
+        self.doc.begin_gesture(&ids);
+        if unkeyed {
+            self.doc.unkeyed_gesture();
+        }
+        let handles = grabs(&mut self.doc, &ids, into_page * world);
+        if handles.is_empty() {
+            self.doc.cancel_gesture();
+            return;
+        }
+        self.gesture = Some((
+            panel,
+            Gesture::Drag(MoveDrag {
+                handles,
+                into_page,
+                duplicate: None,
+                click,
+            }),
+        ));
+    }
+    fn click(&mut self, click: Click) {
+        match click {
+            Click::Keep => {}
+            Click::Only(id) => self.select_one(Some(id)),
+            Click::Remove(id) => {
+                let rest = self.selection.iter().copied().filter(|&n| n != id).collect();
+                self.select(rest);
+            }
+            Click::Clear => self.select(vec![]),
         }
     }
     fn can_edit(&self, id: NodeId) -> bool {
@@ -1598,6 +1994,17 @@ impl Editor {
                 .tree()
                 .ty_of(id)
                 .is_some_and(|t| matches!(t.name(), "rect" | "ellipse" | "path"))
+    }
+    /// A view of a node, the one under the pointer first, and what takes that
+    /// view's page to the node's.
+    fn shows(&self, id: NodeId) -> Option<(String, Affine)> {
+        let home = composition::composition_of(self.doc.tree(), id)?;
+        let at = |v: &View| {
+            let space = select::space(&self.doc, home, v.page).filter(|_| !v.page.is_session())?;
+            Some((v.id.clone(), space.inverse()))
+        };
+        let under = self.views.iter().filter(|v| v.contains(self.pointer)).find_map(at);
+        under.or_else(|| self.views.iter().find_map(at))
     }
     fn enter_points(&mut self, panel: String, id: NodeId, into_page: Affine) {
         let ty = self.doc.tree().ty_of(id).unwrap().name();
@@ -1641,6 +2048,7 @@ impl Editor {
                 panel,
                 path: id,
                 into_page,
+                selected: vec![],
             });
             self.changed = true;
             self.last_press = None;
@@ -1653,10 +2061,20 @@ impl Editor {
             Gesture::Crop => ("crop", self.selection.first().copied(), None),
             Gesture::Text => ("select text", self.selection.first().copied(), None),
             Gesture::Grip(_) => ("edit point", self.selection.first().copied(), None),
-            Gesture::Draw(_) => (self.drawing.tool.name(), None, None),
+            Gesture::Draw(_) => ("draw", None, None),
+            Gesture::PointMarquee(..) => ("select points", None, None),
+            Gesture::Ends(_) => ("trim", self.selection.first().copied(), None),
+            Gesture::Sequence(..) => ("reorder", self.selection.first().copied(), None),
+            Gesture::Stroke(_) => ("stroke", None, None),
+            Gesture::Wheel(_, label) => (label.as_str(), None, None),
+            Gesture::Reach(_) => ("hold", None, None),
+            Gesture::Link(_) => ("link", None, None),
+            Gesture::Plug(_) => ("plug", None, None),
+            Gesture::Library(_) => ("place", None, None),
             Gesture::Pan => ("pan", None, None),
             Gesture::Orbit => ("orbit", None, None),
             Gesture::Transform(..) => ("transform", self.selection.first().copied(), None),
+            Gesture::Marquee(_) => ("marquee", None, None),
             Gesture::Drag(..) => ("drag", self.selection.first().copied(), None),
             Gesture::Control(
                 interaction::Control::Action {
@@ -1697,10 +2115,85 @@ impl Editor {
                 if cancel { "cancel" } else { "release" }
             ));
         }
+        let near = |v: &View| self.press_origin.distance(self.pointer) <= v.slop();
+        let still = self.views.iter().find(|v| v.contains(self.pointer)).is_some_and(near);
+        if let Some(node) = self.pressed.take() {
+            self.fire(node, "release", false);
+            if !cancel && still {
+                self.fire(node, "click", false);
+            }
+        }
         let Some((panel, gesture)) = self.gesture.take() else {
             return;
         };
+        let ts = js_sys::Date::now() as u64;
         match gesture {
+            Gesture::PointMarquee(..) => {
+                if !cancel && still && std::mem::take(&mut self.leave_points) {
+                    self.points = None;
+                    self.select(vec![]);
+                }
+                self.changed = true;
+                return;
+            }
+            Gesture::Reach(hot) => {
+                let body = match &hot {
+                    wiring::Hot::Port(p) => Some(p),
+                    wiring::Hot::Joint(j) => j.pulls(),
+                    _ => None,
+                };
+                if let Some(p) = body.filter(|_| !cancel) {
+                    self.select_one(Some(p.port.body));
+                }
+            }
+            Gesture::Link(link) if !cancel => self.finish_link(link),
+            Gesture::Library(key) if !cancel => self.drop_entry(&key),
+            Gesture::Link(_) | Gesture::Library(_) => {}
+            Gesture::Plug(p) => {
+                if let Err(reason) = p.finish(&mut self.doc, cancel) {
+                    emit(json!({"ty":"commandFailed","id":"connect","reason":reason}));
+                }
+            }
+            Gesture::Wheel(_, label) => {
+                if cancel {
+                    self.doc.cancel_gesture();
+                } else if let Some(Err(e)) = self.doc.commit_gesture(label, iron_document::Actor::Human, ts) {
+                    log::warn!("Cannot commit wheel: {e:?}");
+                }
+            }
+            Gesture::Ends(e) => {
+                let label = e.label(&self.doc);
+                if cancel || still {
+                    self.doc.cancel_gesture();
+                } else if let Some(Err(e)) = self.doc.commit_gesture(label, iron_document::Actor::Human, ts) {
+                    emit(json!({"ty":"commandFailed","id":"trim","reason":format!("{e:?}")}));
+                }
+            }
+            Gesture::Sequence(s, click) => {
+                match s.finish(&mut self.doc, cancel) {
+                    Some(step) => {
+                        self.commit("reorder", step);
+                    }
+                    None if !cancel && still => self.click(click),
+                    None => {}
+                }
+                self.changed = true;
+                self.hover_dirty = true;
+                return;
+            }
+            Gesture::Stroke(s) => {
+                s.finish(&mut self.doc, cancel, self.modifiers);
+                self.changed = true;
+                return;
+            }
+            Gesture::Marquee(m) => {
+                if cancel {
+                    self.select(m.before);
+                }
+                self.changed = true;
+                self.hover_dirty = true;
+                return;
+            }
             Gesture::Crop => {
                 if cancel {
                     self.finish_crop(true)
@@ -1714,7 +2207,7 @@ impl Editor {
                 self.changed = true;
                 return;
             }
-            Gesture::Grip(g) => g.finish(&mut self.doc, cancel, js_sys::Date::now() as u64),
+            Gesture::Grip(g) => g.finish(&mut self.doc, cancel, still, js_sys::Date::now() as u64),
             Gesture::Draw(press) => {
                 if !cancel && let Some(v) = self.views.iter().find(|v| v.id == panel) {
                     let clicked = press.screen.distance(self.pointer) <= v.slop();
@@ -1766,8 +2259,17 @@ impl Editor {
                     self.select_one(under);
                 }
             }
+            Gesture::Drag(drag) if !cancel && still && !matches!(drag.click, Click::Keep) => {
+                for h in &drag.handles {
+                    self.doc.end_drag(h);
+                }
+                self.doc.cancel_gesture();
+                self.click(drag.click);
+            }
             Gesture::Drag(drag) => {
-                self.doc.end_drag(&drag.handle);
+                for h in &drag.handles {
+                    self.doc.end_drag(h);
+                }
                 let ts = js_sys::Date::now() as u64;
                 let mut rollback = cancel;
                 if cancel {
@@ -1778,7 +2280,8 @@ impl Editor {
                 {
                     match result {
                         Ok(_) => {
-                            if let Some((version, _)) = drag.duplicate {
+                            if let Some((version, _)) = &drag.duplicate {
+                                let version = *version;
                                 self.doc.merge_with_previous(version, "Duplicate and move");
                             }
                         }
@@ -1790,13 +2293,13 @@ impl Editor {
                         }
                     }
                 }
-                if rollback && let Some((version, id)) = drag.duplicate {
+                if rollback && let Some((version, ids)) = drag.duplicate {
                     if !self.doc.retract(version, ts) {
                         emit(
                             json!({"ty":"commandFailed","id":"duplicate","reason":"Another edit followed the duplicate"}),
                         );
                     }
-                    self.select_one(Some(id));
+                    self.select(ids);
                 }
             }
         }
@@ -1887,6 +2390,7 @@ impl Editor {
                             );
                         }
                     }
+                    MouseWheel { dy, mode, .. } if self.turn(dy as f64 * if mode == 0 { 1. } else { 16. }) => {}
                     MouseWheel { dx, dy, mode } => {
                         if let Some(v) = self.views.iter_mut().find(|v| v.contains(self.pointer)) {
                             self.work
@@ -1972,7 +2476,6 @@ impl Editor {
                             self.changed = true;
                         }
                     }
-                    Command { id } if id == "copy" => self.copy_shapes(),
                     Paste { text, x, y } => self.paste_shapes(&text, x.zip(y)),
                     Command { id } if id == "undo" || id == "redo" => {
                         self.finish(true);
@@ -1981,10 +2484,27 @@ impl Editor {
                         self.finish_text(false);
                         let _ = self.call(&id, &[]);
                     }
+                    Command { id } => self.command(&id),
+                    Menu => self.menu(),
+                    Keydown { key } if key == " " && matches!(self.drawing.tool, Tool::Wire | Tool::Place(_)) => {
+                        self.drawing.schematic.turn();
+                        self.changed = true;
+                    }
+                    Keydown { key } if key == " " => {
+                        self.space = true;
+                        self.changed = true;
+                    }
+                    Keyup { key } if key == " " => {
+                        self.space = false;
+                        self.changed = true;
+                    }
+                    ToolKey { key, m } if self.select_key(&key, m) => {}
                     ToolKey { key, .. } | Keydown { key }
                         if key == "Escape" || key == "escape" || key == "enter" =>
                     {
-                        if self.text.is_some() {
+                        if key != "enter" && self.placing.take().is_some() {
+                            self.control_state();
+                        } else if self.text.is_some() {
                             if key != "enter" {
                                 self.finish_text(false);
                             }
@@ -1994,14 +2514,11 @@ impl Editor {
                             self.finish_crop(key != "enter");
                         } else if key == "enter"
                             && self.drawing.tool == Tool::Select
-                            && self
-                                .selection
-                                .first()
-                                .copied()
+                            && commands::lone(&self.selection)
                                 .is_some_and(|id| self.begin_crop(id))
                         {
                             return Value::Null;
-                        } else if self.points.take().is_some() {
+                        } else if self.points.take().is_some() || self.drawing.schematic.cancel() {
                             self.changed = true;
                         } else if self.drawing.tool == Tool::Pen && self.drawing.pen.path.is_some()
                         {
@@ -2010,43 +2527,30 @@ impl Editor {
                             self.changed = true;
                         } else if key == "enter"
                             && self.drawing.tool == Tool::Select
-                            && let &[id] = &self.selection[..]
-                            && text::editable(&self.doc, id)
-                            && let Some(view) = self
-                                .views
-                                .iter()
-                                .filter(|v| {
-                                    !v.page.is_session()
-                                        && composition::composition_of(self.doc.tree(), id)
-                                            == Some(v.page)
-                                })
-                                .max_by_key(|v| v.contains(self.pointer))
+                            && commands::lone(&self.selection)
+                                .is_some_and(|id| self.edit_text(id))
                         {
-                            self.begin_text(view.id.clone(), id, Affine::IDENTITY, None, None);
+                            return Value::Null;
                         } else if key == "enter"
                             && self.drawing.tool == Tool::Select
-                            && let Some(&id) = self.selection.first()
+                            && let Some(id) = commands::lone(&self.selection)
                             && self.can_edit(id)
-                            && let Some(view) = self.views.iter().find(|v| {
-                                !v.page.is_session()
-                                    && composition::composition_of(self.doc.tree(), id)
-                                        == Some(v.page)
-                            })
+                            && let Some((view, into_page)) = self.shows(id)
                         {
-                            self.enter_points(view.id.clone(), id, Affine::IDENTITY);
+                            self.enter_points(view, id, into_page);
                         } else if key != "enter" {
+                            // Esc puts a tool down before it leaves anything.
+                            let tool = self.drawing.tool;
                             self.switch_tool(Tool::Select);
-                            let parent = self.selection.first().and_then(|&id| {
-                                let tree = self.doc.tree();
-                                let chain = iron_document::contexts::chain_of(tree, id);
-                                let r = iron_document::contexts::Resolver::new(
-                                    tree,
-                                    self.doc.contexts(),
-                                );
-                                (chain.len() > 1)
-                                    .then(|| chain[iron_document::interaction::up(&r, &chain) - 1])
-                            });
-                            self.select_one(parent);
+                            if tool == Tool::Select {
+                                self.climb();
+                            }
+                        } else if self.drawing.tool == Tool::Select {
+                            let inner: Vec<_> =
+                                self.selection.iter().flat_map(|&id| select::within(&self.doc, id)).collect();
+                            if !inner.is_empty() {
+                                self.select(inner);
+                            }
                         }
                     }
                     ToolKey { key, .. } => self.tool_key(&key),
@@ -2064,6 +2568,17 @@ impl Editor {
         out["ack"] = json!("completed");
         out
     }
+}
+/// Take hold of each node where `at` (in its page) falls on it.
+fn grabs(doc: &mut Store, ids: &[NodeId], at: Point) -> Vec<iron_document::DragHandle> {
+    let mut out = Vec::new();
+    for &id in ids {
+        let p = Affine::new(doc.world_affine(id).0).inverse() * at;
+        if p.is_finite() {
+            out.push(doc.begin_drag(id, [p.x, p.y]));
+        }
+    }
+    out
 }
 /// A `text_style` call for one node.
 fn text_patch(args: &[Value]) -> Option<(NodeId, iron_text::RunStyle)> {
@@ -2190,7 +2705,9 @@ pub fn needs_frame(id: u64) -> bool {
     with(id, |e| {
         e.reset
             || e.changed
+            || e.hover_dirty && e.gesture.is_none()
             || e.continuous
+            || matches!(e.gesture, Some((_, Gesture::Wheel(..))))
             || e.captures.waiting()
             || e.gpu.as_ref().is_some_and(panels::Panels::unfinished)
             || e.doc.changes_pending()

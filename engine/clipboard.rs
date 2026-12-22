@@ -1,13 +1,14 @@
 //! The shell owns system clipboard access. Only an Iron fragment enters the store.
 use super::*;
 use iron_document::copy::{self, Fragment, Placement};
-use kurbo::Rect;
+
 
 /// Heap reserved per byte of a large SVG. More did not import a 14 MB map faster.
 const HEAP_PER_BYTE: usize = 16;
 
 impl Editor {
-    pub(super) fn copy_shapes(&self) {
+    /// Put the selection on the clipboard, and say what went there.
+    pub(super) fn copy_shapes(&self) -> Option<String> {
         let text = match copy::fragment(&self.doc, &self.selection, &self.instance) {
             Ok(fragment) => fragment.to_text(),
             Err(reason) => {
@@ -16,6 +17,7 @@ impl Editor {
             }
         };
         emit(json!({"ty":"clipboard","text":text}));
+        (!text.is_empty()).then_some(text)
     }
 
     pub(super) fn paste_shapes(&mut self, text: &str, at: Option<(f32, f32)>) {
@@ -57,12 +59,22 @@ impl Editor {
         let result = if iron_svg::is_svg_text(text) {
             self.import_svg(text, true, at).map(|_| ())
         } else if Fragment::is_fragment_text(text) {
-            Fragment::from_text(text).and_then(|f| self.insert_fragment(f, at, "Paste"))
+            // The first paste of a cut moves it, so it keeps what it stands for.
+            let moves = self.cut.as_deref() == Some(text);
+            if moves {
+                self.cut = None;
+            }
+            Fragment::from_text(text).and_then(|f| self.insert_fragment(f, at, moves, "Paste"))
+        } else if text.contains('\t') {
+            self.paste_cells(text).and_then(|cells| match cells {
+                Some(f) => self.insert_fragment(f, at, false, "Paste table"),
+                None => Ok(()),
+            })
         } else if !text.trim().is_empty() {
             self.paste_view(at)
                 .map(|(view, _)| iron_document::text::ink(&self.doc, view.page))
                 .and_then(|ink| iron_document::text::fragment(text, [0., 0.], ink))
-                .and_then(|f| self.insert_fragment(f, at, "Paste text"))
+                .and_then(|f| self.insert_fragment(f, at, false, "Paste text"))
         } else {
             return;
         };
@@ -82,7 +94,7 @@ impl Editor {
             super::heap::reserve(text.len().saturating_mul(HEAP_PER_BYTE).min(512 << 20));
         }
         let svg = iron_svg::import_with(text, share)?;
-        self.insert_fragment(svg.fragment, at, "Import SVG")?;
+        self.insert_fragment(svg.fragment, at, false, "Import SVG")?;
         Ok(
             json!({"ok":true,"cuts":svg.cuts,"nodes":svg.nodes,"anchors":svg.anchors,"definitions":svg.definitions,"references":svg.references}),
         )
@@ -115,6 +127,7 @@ impl Editor {
         &mut self,
         fragment: Fragment,
         at: Option<(f32, f32)>,
+        moves: bool,
         label: &str,
     ) -> Result<(), String> {
         if self.doc.writes_frozen() || self.gesture.is_some() || self.doc.active_gesture().is_some()
@@ -153,6 +166,7 @@ impl Editor {
         let placement = Placement {
             parent: Some(parent),
             offset,
+            share_entities: moves,
             ..Default::default()
         };
         let pasted = copy::paste(&self.doc, &fragment, &placement, &self.instance)?;

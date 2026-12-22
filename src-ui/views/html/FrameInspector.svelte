@@ -90,7 +90,7 @@
     </div>
     Graph includes {ms(w.model_collect_ms)} ms collecting model replies.
     <div>Other tick work {ms(Math.max(0,current.ms-phases.reduce((sum,k)=>sum+w[k+"_ms"],0)))} ms</div>
-    <p>{w.projections} projections · {w.leaf_patches} patches · {w.recordings} recordings · {w.placements} placements · {w.presents} presents requested</p>
+    <p>{w.projections} projections · {w.parts} parts · {w.leaf_patches} patches · {w.recordings} recordings · {w.placements} placements · {w.presents} presents requested</p>
     2D packed {w.batch_bytes} B · writes in bytes, raster {w.raster_bytes}, 3D {w.bytes}, points {w.point_bytes}
     {#if w.cameras || w.instances_3d || w.point_draws}
       <div>{w.cameras} cameras · {w.object_rows} object rows · {w.instances_3d} 3D instances · {w.point_instances} points</div>

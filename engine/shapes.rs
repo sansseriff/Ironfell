@@ -15,6 +15,17 @@ pub struct Destination {
     pub(crate) grid: Option<f64>,
 }
 
+/// A page's own grid, while it is shown and things land on it.
+pub fn page_grid(doc: &Store, page: NodeId) -> Option<f64> {
+    let get = |p: &str| doc.resolved(page, p.parse().unwrap());
+    if get("composition.grid")?.as_str()? == "off" || get("composition.grid_snap")? != Value::Bool(true) {
+        return None;
+    }
+    get("composition.grid_spacing")?
+        .as_f64()
+        .filter(|g| g.is_finite() && *g > 0.)
+}
+
 fn grid(doc: &Store, page: NodeId) -> Option<f64> {
     let focus = Focus {
         world: Some(page),
@@ -23,13 +34,12 @@ fn grid(doc: &Store, page: NodeId) -> Option<f64> {
     let resolver = Resolver::new(doc.tree(), doc.contexts());
     let values = resolver.view_values(&focus);
     let positive = |g: &f64| g.is_finite() && *g > 0.;
-    values.get(Field::GRID).parse().ok().filter(positive).or_else(|| {
-        let get = |p: &str| doc.resolved(page, p.parse().unwrap());
-        if get("composition.grid")?.as_str()? == "off" || get("composition.grid_snap")? != Value::Bool(true) {
-            return None;
-        }
-        get("composition.grid_spacing")?.as_f64().filter(positive)
-    })
+    values
+        .get(Field::GRID)
+        .parse()
+        .ok()
+        .filter(positive)
+        .or_else(|| page_grid(doc, page))
 }
 
 // Without an explicit frame, the artboard spans the source's painted content.
@@ -187,6 +197,59 @@ impl Destination {
         self.insert(doc, kind, label, format!("draw {label}"), vec![transform.wrap(), geometry, fill.wrap()], now)
     }
 
+    /// The tools that place one thing with a click: a table, a control, or a
+    /// port on the component under it.
+    pub fn author(&self, doc: &mut Store, kind: &str, at: Point, now: u64) -> Result<NodeId, String> {
+        let tree = doc.tree();
+        let main = main_definition(tree, self.parent).is_some();
+        let (label, ops, made) = match kind {
+            "empty" => {
+                let n = |v| Slot::Const(Value::Number(v));
+                let place = Transform2d { x: n(at.x), y: n(at.y), ..Default::default() };
+                return self.insert(doc, "empty", "Control", "add control".into(), vec![place.wrap()], now);
+            }
+            "port" if !main => return Err("Click a component's main to place a port on it".into()),
+            "port" => {
+                let (ops, _, anchor) =
+                    iron_document::author::add_port(doc.authored(), self.parent, [at.x, at.y], "in", false)?;
+                ("add port", ops, NodeId::expanded(self.parent, anchor).unwrap_or(anchor))
+            }
+            _ => {
+                use iron_document::table::{Preset, Spec, create_ops};
+                let row = |cells: [&str; 3]| cells.map(str::to_owned).to_vec();
+                let cells = || row(["Cell"; 3]);
+                let spec = Spec {
+                    rows: vec![row(["Column 1", "Column 2", "Column 3"]), cells(), cells()],
+                    preset: Preset::Light,
+                    header: 1,
+                    label_col: false,
+                    emphasis: None,
+                    align: vec!["left".into(); 3],
+                };
+                let (ops, table) = create_ops(tree, Some(self.parent), self.front(tree), [at.x, at.y], &spec)?;
+                ("add table", ops, table)
+            }
+        };
+        let input = TransactionInput {
+            label: label.into(),
+            actor: Actor::Human,
+            ts: now,
+            exact: false,
+            idempotency_key: None,
+            ops,
+        };
+        doc.apply(input).map_err(|e| format!("{e:?}"))?;
+        Ok(made)
+    }
+
+    /// In front of everything already there.
+    fn front(&self, tree: iron_document::Tree<'_>) -> OrderKey {
+        tree.children(self.parent)
+            .last()
+            .and_then(|&s| tree.live(s))
+            .map_or_else(OrderKey::first, |s| OrderKey::after(&s.order))
+    }
+
     /// An empty text at a click, or a fixed box from a drag.
     pub fn create_text(&self, doc: &mut Store, at: Point, rect: Option<Rect>, now: u64) -> Result<NodeId, String> {
         let n = |v| Slot::Const(Value::Number(v));
@@ -239,11 +302,7 @@ impl Destination {
         } else {
             id
         };
-        let order = tree
-            .children(self.parent)
-            .last()
-            .and_then(|&s| tree.live(s))
-            .map_or_else(OrderKey::first, |s| OrderKey::after(&s.order));
+        let order = self.front(tree);
         doc.apply(TransactionInput {
             label,
             actor: Actor::Human,

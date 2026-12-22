@@ -547,6 +547,21 @@ mod tests {
     }
 }
 
+/// The cell of a table under a point in its space: its box takes a press, not
+/// only its words.
+pub fn cell(doc: &Store, hit: NodeId, at: Point) -> NodeId {
+    let Some(grid) = doc.table_grid(hit) else {
+        return hit;
+    };
+    let track = |tracks: &[(f64, f64)], x: f64| tracks.iter().position(|&(start, size)| (start..start + size).contains(&x));
+    let (Some(col), Some(row)) = (track(&grid.columns, at.x), track(&grid.rows, at.y)) else {
+        return hit;
+    };
+    let covers = |start: usize, span: usize, i: usize| (start..start + span.max(1)).contains(&i);
+    let cell = grid.cells.iter().find(|c| covers(c.col, c.span_x, col) && covers(c.row, c.span_y, row));
+    cell.map_or(hit, |c| c.id)
+}
+
 pub fn point_editable(doc: &Store, id: NodeId) -> bool {
     let chain = contexts::chain_of(doc.tree(), id);
     !chain.is_empty()

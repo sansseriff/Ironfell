@@ -393,6 +393,18 @@ drawing was reused for view changes and split into segments for edits:
   nodes and build 61,063 elements for 5,000 colors. The inspector now appears 1.0 s
   after importing 5,000 paths and 3.7 s after 20,000.
 
+**One node's change costs that node's part of the page (2026-12-22).** A recorded
+session with a 14,407-node SVG beside the Fourier plots had 18 frames of 170 to
+190 ms. Each time the plot resized, its pan and zoom handlers (`set` nodes, which
+never draw) changed, and a change the patcher did not recognise projected all 29,570
+shapes again. Now a change to something that cannot draw is skipped, and a clip,
+layer, blur or hidden node projects only its own occurrence (`Page::respan`), widened
+to the outermost layer around it. The scene's segments move with their items, so
+added and removed rows redraw a few hundred shapes too. The same page while the plot
+resizes: 175 ms to 5.5 ms a frame; when ticks come and go, 11 ms at most. Still a
+full projection: creating, deleting or reordering authored nodes, adding a facet, and
+anything beside a mask at the top of the page. `retained-parts.mjs` checks the pixels.
+
 `retained-large.mjs` compares the kept drawing with a full redraw, pixel for pixel, after
 a pan, zoom, drag and undo at 1× and 2×. Timings cover the engine's CPU work, not GPU time.
 Import is unchanged at ~7 s, mostly first tessellation. Next move that off the first frame.
@@ -448,8 +460,11 @@ Order:
    cannot be split yet. Its 117,315 clip references are reported as not imported.
    A global allocator that took spare room inside an allocation failed dlmalloc's size check
    while seeding the demo, cause unknown. Reserve between operations, as now.
-6. ✅ **Text editing on the canvas** ([text](../../specs/text.md) §7). Next **3D spatial
-   queries**, then image planes.
+6. ✅ **Text editing on the canvas** ([text](../../specs/text.md) §7), then the
+   [functions the port had dropped](test-cleanup.md#ported--22-december-2026). ✅ **3D
+   spatial queries**: `engine/solids.rs` holds the triangles a page draws and a tree over
+   each geometry, `engine/sight.rs` answers. On 320,000 triangles the tree takes 57 ms once
+   and a pick then takes 0.1 ms (Chrome, single run). Next **image planes**, then editing in 3D.
 7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
 

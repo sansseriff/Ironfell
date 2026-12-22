@@ -35,6 +35,7 @@
   const doc = controllerManager.docClient;
   const missing = $derived(
     spec.notation === "composition" && doc.compositionsKnown && !!spec.source && !spec.source.startsWith("inspect:")
+      && spec.source !== "library" // the engine builds it once a view shows it
       && !doc.compositions.some((c) => c.id === spec.source || c.name === spec.source),
   );
   let visible = $state(api.isVisible);

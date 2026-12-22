@@ -190,6 +190,23 @@ pub fn overlay(doc: &Store, boxes: &Boxes, id: NodeId, v: &View, at: Point, o: &
 }
 
 impl Grip {
+    /// Turn a node about its origin. `world` takes it to the view's page.
+    pub fn turn(doc: &Store, id: NodeId, world: Affine, at: Point) -> Self {
+        Self {
+            id,
+            gesture: None,
+            cursor: "rotate:0",
+            action: Action::Rotate,
+            can: [false; 2],
+            start: at,
+            local: Affine::new(doc.local_affine(id).0),
+            inverse: world.inverse(),
+            rect: Rect::ZERO,
+            rot: num(doc, id, "transform2d.rot").unwrap_or(0.),
+            scale: Vec2::new(1., 1.),
+        }
+    }
+
     pub fn cursor(&self) -> &'static str {
         self.cursor
     }

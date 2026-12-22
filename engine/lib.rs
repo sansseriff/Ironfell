@@ -29,6 +29,7 @@ mod text;
 mod timeline;
 mod tools;
 mod transform;
+mod wiring;
 use forward::{Draw, Forward, Frame, Geometry};
 use iron_document::{Interest, NodeId, Store, query};
 use serde_json::{Value, json};

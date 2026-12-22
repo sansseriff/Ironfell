@@ -12,7 +12,7 @@ use kurbo::Vec2;
 /// How far a view zooms, CSS px per page px.
 const ZOOM: (f64, f64) = (0.05, 64.);
 
-fn step(label: impl Into<String>, ops: Vec<Op>) -> TransactionInput {
+pub(super) fn step(label: impl Into<String>, ops: Vec<Op>) -> TransactionInput {
     TransactionInput {
         label: label.into(),
         actor: Actor::Human,
@@ -104,7 +104,7 @@ impl Editor {
             return plan.map(|_| ());
         }
         match id {
-            "create-control" | "place-pivot" | "show-controls" => Err("Controls are not in this engine yet".into()),
+            "create-control" | "place-pivot" => self.begin_pivot(id == "place-pivot").map(|_| ()),
             _ if c.selection && self.selection.is_empty() => Err("Select something first".into()),
             "undo" if !self.doc.history().can_undo() => Err("Nothing to undo".into()),
             "redo" if !self.doc.history().can_redo() => Err("Nothing to redo".into()),
@@ -127,6 +127,14 @@ impl Editor {
     }
 
     pub(super) fn command(&mut self, id: &str) {
+        if matches!(id, "cancel-pivot" | "pivot-centre") {
+            if id == "pivot-centre" {
+                self.put_pivot(true);
+            } else if self.placing.take().is_some() {
+                self.control_state();
+            }
+            return;
+        }
         if self.gesture.is_some() {
             return;
         }
@@ -177,6 +185,16 @@ impl Editor {
                 }
             }
             "zoom-fit" | "zoom-selection" | "zoom-100" | "zoom-in" | "zoom-out" => self.zoom(id),
+            "create-control" | "place-pivot" => {
+                self.finish(true);
+                self.points = None;
+                self.placing = self.begin_pivot(id == "place-pivot").ok();
+                self.control_state();
+            }
+            "show-controls" => {
+                self.controls_hidden = !self.controls_hidden;
+                self.control_state();
+            }
             _ => emit(json!({"ty":"commandFailed","id":id,"reason":"Not available in this engine yet"})),
         }
     }

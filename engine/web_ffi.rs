@@ -5,6 +5,8 @@ mod capture;
 mod clipboard;
 #[path = "commands.rs"]
 mod commands;
+#[path = "hands.rs"]
+mod hands;
 #[path = "probe.rs"]
 mod probe;
 use iron_document::composition::{self, Dims};
@@ -78,6 +80,12 @@ pub struct Editor {
     snapping: bool,
     /// What the gesture under way lines up with.
     snap: Option<snap::Snap>,
+    /// What the pointer is over ahead of the shapes, and in which view.
+    hot: Option<(String, wiring::Hot)>,
+    placing: Option<wiring::Placing>,
+    controls_hidden: bool,
+    /// The theme the Library is drawn in. None until something shows it.
+    library: Option<bool>,
     press_origin: Point,
     editing_panel: Option<String>,
     hover_dirty: bool,
@@ -186,6 +194,12 @@ enum Click {
     Clear,
 }
 enum Gesture {
+    /// Holding something that waits for the pointer to move.
+    Reach(wiring::Hot),
+    Link(wiring::Link),
+    Plug(wiring::Plug),
+    /// A standard component on its way out of the Library.
+    Library(String),
     Crop,
     Draw(tools::Press),
     Grip(tools::Grip),
@@ -305,6 +319,10 @@ impl Editor {
             cursor: String::new(),
             snapping: true,
             snap: None,
+            hot: None,
+            placing: None,
+            controls_hidden: false,
+            library: None,
             press_origin: Point::ORIGIN,
             editing_panel: None,
             hover_dirty: false,
@@ -481,7 +499,10 @@ impl Editor {
         self.hover_dirty = false;
         let view = self.views.iter().find(|v| v.contains(self.pointer));
         let hit = view.and_then(|v| Some((v, self.gpu.as_ref()?.hit(&self.doc, v, v.world(self.pointer))?)));
-        let hover = hit.and_then(|(v, hit)| {
+        let hot = view.and_then(|v| Some((v.id.clone(), self.hot_at(v)?)));
+        let covered = hot.as_ref().is_some_and(|(_, h)| h.covers());
+        let near = view.is_some_and(|v| self.placing.as_ref().is_some_and(|p| p.panel == v.id));
+        let hover = hit.filter(|_| !covered && !near).and_then(|(v, hit)| {
             let at = hit.world.inverse() * v.world(self.pointer);
             interaction::target(
                 &self.doc,
@@ -493,6 +514,8 @@ impl Editor {
         });
         let over = hit.map(|(_, hit)| hit.id);
         let panel = view.filter(|_| hover.is_some()).map(|v| v.id.clone());
+        self.changed |= near || self.hot != hot;
+        self.hot = hot;
         self.cross(over);
         if self.hovered != hover || panel != self.hover_panel || self.reset {
             self.hovered = hover;
@@ -544,7 +567,10 @@ impl Editor {
                 Some((_, Gesture::Ends(e))) => return Some(e.cursor().into()),
                 Some((_, Gesture::Sequence(..))) => return Some("grabbing".into()),
                 Some((_, Gesture::Marquee(_) | Gesture::PointMarquee(..))) => return None,
+                Some((_, Gesture::Link(_))) => return Some("crosshair".into()),
+                Some((_, Gesture::Plug(_) | Gesture::Library(_))) => return Some("grabbing".into()),
                 _ if self.space => return Some("grab".into()),
+                _ if self.placing.as_ref().is_some_and(|p| p.panel == v.id) => return Some("crosshair".into()),
                 _ => {}
             }
             if self
@@ -553,6 +579,9 @@ impl Editor {
                 .is_some_and(|e| e.panel == v.id && e.contains(&self.doc, at))
             {
                 return Some("text".into());
+            }
+            if let Some(c) = self.hot.as_ref().filter(|(panel, _)| *panel == v.id).and_then(|(_, h)| h.cursor()) {
+                return Some(c.into());
             }
             match self.drawing.tool {
                 Tool::Rect | Tool::Ellipse | Tool::Table | Tool::Empty | Tool::Port | Tool::Wire | Tool::Place(_) => {
@@ -637,6 +666,8 @@ impl Editor {
         }
         // A family that arrived measures differently from its stand-in.
         self.changed |= self.doc.refresh_text();
+        self.sync_library();
+        self.check_holds();
         let version = self.doc.authored().version().0;
         if self.layout || self.reset || version != self.version {
             self.sync_views();
@@ -782,6 +813,7 @@ impl Editor {
         let mut retry = false;
         let finish = self.gpu.as_ref().is_some_and(panels::Panels::finish_due);
         if self.changed || reset || authored || !delta.is_empty() || out.changed || finish {
+            let marks = self.marks();
             if let Some(gpu) = &mut self.gpu {
                 // The pen's next point, before it is pressed.
                 let hovering = self.snapping && self.gesture.is_none();
@@ -791,7 +823,8 @@ impl Editor {
                     Some((v.id.as_str(), to, guides))
                 });
                 let aim = pen.as_ref().map(|p| p.1);
-                let aligned = pen.map(|(id, _, guides)| (id, guides));
+                let pivot = self.placing.as_ref().map(|p| (p.panel.as_str(), p.guides()));
+                let aligned = pen.map(|(id, _, guides)| (id, guides)).or(pivot);
                 let overlay = if let Some((panel, c)) = &self.crop {
                     self.views
                         .iter()
@@ -846,6 +879,7 @@ impl Editor {
                     &self.views,
                     &self.selection,
                     overlay.as_ref(),
+                    &marks,
                     self.hover_panel.as_deref().zip(self.hovered),
                     &[&self.probe[..], &self.marked[..]].concat(),
                     aligned.or_else(|| {
@@ -1411,6 +1445,14 @@ impl Editor {
             emit(json!({"ty":"commandFailed","id":"duplicate","reason":reason}));
             return;
         }
+        if matches!(self.gesture, Some((_, Gesture::Reach(_)))) && self.press_origin.distance(at) > 3. * self.dpr {
+            self.pointer = self.press_origin;
+            self.pull();
+            self.pointer = at;
+        }
+        if matches!(self.gesture, Some((_, Gesture::Link(_)))) {
+            self.draw_link();
+        }
         let Some((panel, g)) = &mut self.gesture else {
             return;
         };
@@ -1433,7 +1475,8 @@ impl Editor {
                 let to = self.snap.as_mut().map_or(to, |s| s.update(v, to, self.modifiers));
                 g.update(&mut self.doc, to, self.modifiers)
             }
-            Gesture::Draw(_) | Gesture::Wheel(..) => {}
+            Gesture::Draw(_) | Gesture::Wheel(..) | Gesture::Reach(_) | Gesture::Link(_) | Gesture::Library(_) => {}
+            Gesture::Plug(p) => p.drag(&mut self.doc, v, v.world(at)),
             Gesture::Control(drive, into_page, start) => drive.update(
                 &mut self.doc,
                 *into_page * v.world(at),
@@ -1598,6 +1641,19 @@ impl Editor {
         }
         if composition::dims(self.doc.tree(), v.page) == Some(Dims::Three) {
             self.gesture = Some((panel, Gesture::Orbit));
+            return;
+        }
+        if self.placing.as_ref().is_some_and(|p| p.panel == panel) {
+            self.put_pivot(false);
+            return;
+        }
+        if let Some(entry) = self.entry(v) {
+            self.gesture = entry.map(|key| (panel, Gesture::Library(key)));
+            return;
+        }
+        if let Some(hot) = self.hot_at(v).filter(wiring::Hot::covers) {
+            self.last_press = None;
+            self.hold(panel, hot);
             return;
         }
         let world = v.world(self.pointer);
@@ -2006,6 +2062,10 @@ impl Editor {
             Gesture::Sequence(..) => ("reorder", self.selection.first().copied(), None),
             Gesture::Stroke(_) => ("stroke", None, None),
             Gesture::Wheel(_, label) => (label.as_str(), None, None),
+            Gesture::Reach(_) => ("hold", None, None),
+            Gesture::Link(_) => ("link", None, None),
+            Gesture::Plug(_) => ("plug", None, None),
+            Gesture::Library(_) => ("place", None, None),
             Gesture::Pan => ("pan", None, None),
             Gesture::Orbit => ("orbit", None, None),
             Gesture::Transform(..) => ("transform", self.selection.first().copied(), None),
@@ -2070,6 +2130,24 @@ impl Editor {
                 }
                 self.changed = true;
                 return;
+            }
+            Gesture::Reach(hot) => {
+                let body = match &hot {
+                    wiring::Hot::Port(p) => Some(p),
+                    wiring::Hot::Joint(j) => j.pulls(),
+                    _ => None,
+                };
+                if let Some(p) = body.filter(|_| !cancel) {
+                    self.select_one(Some(p.port.body));
+                }
+            }
+            Gesture::Link(link) if !cancel => self.finish_link(link),
+            Gesture::Library(key) if !cancel => self.drop_entry(&key),
+            Gesture::Link(_) | Gesture::Library(_) => {}
+            Gesture::Plug(p) => {
+                if let Err(reason) = p.finish(&mut self.doc, cancel) {
+                    emit(json!({"ty":"commandFailed","id":"connect","reason":reason}));
+                }
             }
             Gesture::Wheel(_, label) => {
                 if cancel {
@@ -2419,7 +2497,9 @@ impl Editor {
                     ToolKey { key, .. } | Keydown { key }
                         if key == "Escape" || key == "escape" || key == "enter" =>
                     {
-                        if self.text.is_some() {
+                        if key != "enter" && self.placing.take().is_some() {
+                            self.control_state();
+                        } else if self.text.is_some() {
                             if key != "enter" {
                                 self.finish_text(false);
                             }

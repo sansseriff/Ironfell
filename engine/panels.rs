@@ -62,6 +62,8 @@ pub struct Panels {
 #[derive(Default)]
 struct Panel {
     overlay: Option<tools::Overlay>,
+    /// Pins, ports and controls, drawn beside the selection's box.
+    marks: Vec<wiring::Mark>,
     hover: Vec<NodeId>,
     guides: kurbo::BezPath,
     policy: iron_document::contexts::Values,
@@ -829,6 +831,7 @@ impl Panels {
         views: &[super::View],
         selected: &[NodeId],
         overlay: Option<&(&str, tools::Overlay)>,
+        marks: &[(String, Vec<wiring::Mark>)],
         hovered: Option<(&str, NodeId)>,
         lit: &[NodeId],
         guides: Option<(&str, kurbo::BezPath)>,
@@ -1012,11 +1015,13 @@ impl Panels {
                 .filter(|(id, _)| *id == view.id)
                 .map(|(_, p)| p.clone())
                 .unwrap_or_default();
+            let marks = marks.iter().find(|(id, _)| *id == view.id).map_or(&[][..], |(_, m)| m);
             let dirty = page.map_or(refresh, |p| p.dirty);
             let chrome_dirty = dirty
                 || panel.stamp != Some(stamp)
                 || panel.mark != mark
                 || panel.overlay.as_ref() != preview
+                || panel.marks != marks
                 || panel.hover != hover
                 || panel.guides != paths
                 || panel.policy != view.policy;
@@ -1028,6 +1033,7 @@ impl Panels {
                 panel.policy = view.policy.clone();
             }
             panel.overlay = preview.cloned();
+            panel.marks = marks.to_vec();
             if let Some(page) = page.filter(|_| dirty) {
                 panel.scene.carry(page.motions.iter().map(|m| m.m));
             }
@@ -1154,6 +1160,7 @@ impl Panels {
                     && (selecting
                         || !panel.hover.is_empty()
                         || preview.is_some()
+                        || !panel.marks.is_empty()
                         || !panel.guides.elements().is_empty())
                 {
                     let start = now_ms();
@@ -1544,6 +1551,16 @@ impl Painter<'_> {
                 let inside = if overlay.picked.contains(&p) { blue } else { peniko::Color::WHITE };
                 b.fill(Affine::IDENTITY, inside, shape.clone());
                 b.stroke(Affine::IDENTITY, thin.clone(), blue, shape);
+            }
+            for m in &panel.marks {
+                if let Some(c) = m.fill {
+                    b.fill(Affine::IDENTITY, peniko::Color::new(c), m.path.clone());
+                }
+                if let Some((width, c, dashed)) = m.stroke {
+                    let line = kurbo::Stroke::new(width);
+                    let line = if dashed { line.with_dashes(0., [5. * k, 4. * k]) } else { line };
+                    b.stroke(Affine::IDENTITY, line, peniko::Color::new(c), m.path.clone());
+                }
             }
             if !panel.guides.elements().is_empty() {
                 b.stroke(

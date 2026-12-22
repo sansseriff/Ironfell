@@ -117,16 +117,21 @@ impl Snap {
         })
     }
 
+    /// For moving `start` among boxes, or points, which are boxes of no size.
+    pub fn from(start: Rect, others: impl IntoIterator<Item = Rect>, at: Point) -> Self {
+        Self {
+            down: at,
+            start,
+            grid: None,
+            targets: Targets::new(others),
+            path: BezPath::new(),
+        }
+    }
+
     /// For moving a point from `from` among others.
     pub fn points(from: Point, others: impl Iterator<Item = Point>, at: Point) -> Self {
         let dot = |p: Point| Rect::from_points(p, p);
-        Self {
-            down: at,
-            start: dot(from),
-            grid: None,
-            targets: Targets::new(others.map(dot)),
-            path: BezPath::new(),
-        }
+        Self::from(dot(from), others.map(dot), at)
     }
 
     /// Where the pointer should be for the edges a resize moves to line up.

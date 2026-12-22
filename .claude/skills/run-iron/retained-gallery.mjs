@@ -103,7 +103,7 @@ try {
     }
   }
   current = "engine";
-  if (wasm.length !== 1 || !wasm[0].includes("/retained/")) fail("unexpected wasm " + wasm);
+  if (wasm.length !== 1 || !/\/retained(-small)?\//.test(wasm[0])) fail("unexpected wasm " + wasm);
 } catch (e) {
   fail(e);
 } finally {

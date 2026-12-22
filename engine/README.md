@@ -7,6 +7,37 @@ for `retained`. The network panel should show one Iron binary, from
 `src-ui/wasm/retained` in development. A missing adapter raises a warning.
 There is no Bevy or Vello fallback.
 
+## Fast and small builds
+
+| Command | Builds | Use it for |
+|---|---|---|
+| `bun run dev` | fast, then serves it | everyday work; the build takes ~2 s when nothing changed |
+| `bun run wasm` | fast | after a Rust edit, with the server already running; reload the page |
+| `bun run dev:small` | small, then serves it | trying the small build |
+| `bun run wasm:small` | small | after a Rust edit, with `dev:small` running |
+| `bun run build` | small, then bundles `dist/` | deployment (`deploy.yml` runs this) |
+
+`fast` goes to `src-ui/wasm/retained` and `small` to `src-ui/wasm/retained-small`, so
+neither replaces the other. Vite reads `IRON_WASM` (`fast`, the default, or `small`) when
+it starts: `bun run wasm:small` does not change what a running `bun run dev` serves.
+Use the fast build unless the user asks for a small one or download size is the subject.
+
+Measured 2026-12-22 on an M5. Frame CPU is the median of two rounds' p50 in
+`fourier-input.mjs`, across its four drags:
+
+| | fast (`wasm-bench`) | small (`wasm-small`) |
+|---|---|---|
+| Raw | 19.1 MB | 7.9 MB |
+| Brotli 11 | 3.18 MB | 2.16 MB |
+| Frame CPU | baseline | 2-8% more |
+| Build | 6-12 s after an edit | ~2 min |
+
+The small build uses `opt-level = "s"`, fat LTO, a rebuilt std and no symbol names. Its
+panics are bare `unreachable` traps with no message or location, so reproduce a crash in the
+fast build. `opt-level = "z"` reached 1.90 MB but cost 14-26% per frame; level 3 with LTO
+was the fastest and only reached 2.91 MB. `wasm-opt` is left out because it took ~25 s and
+made the brotli size slightly larger.
+
 ## Follow a frame
 
 1. The shared Svelte shell starts the worker. Vite resolves the engine at

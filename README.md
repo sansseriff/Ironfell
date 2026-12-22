@@ -96,8 +96,9 @@ bun install
 bun run dev         # builds retained WASM and serves http://localhost:5173/Ironfell/
 ```
 
-Run `bun run wasm` after editing Rust, then reload. Vite selects the engine
-when starting. A URL parameter cannot load a different engine.
+Run `bun run wasm` after editing Rust, then reload. `bun run dev:small` builds and
+serves a size-optimized engine instead ([builds](engine/README.md#fast-and-small-builds)).
+Vite selects the engine when starting. A URL parameter cannot load a different engine.
 
 **Settings:** the gear beside **+** in any tab bar. Render scale (canvas pixels per
 CSS pixel; "Match a 4K panel" for a 4K display in a scaled macOS mode) applies at

@@ -25,7 +25,7 @@ try {
   await waitView("viewer", true);
   assert.equal(await page.evaluate(() => window.__iron.engine), "retained");
   assert.equal(wasm.length, 1);
-  assert.match(wasm[0], /\/retained\//);
+  assert.match(wasm[0], /\/retained(-small)?\//);
   const xml = () => page.evaluate(() => window.__iron.view({ fidelity: "full" }));
   const node = (await xml()).match(/<rect id="([^"]+)" name="square"/)[1];
   assert.ok((await cmd({ op: "select", items_json: JSON.stringify([{ node }]), mode: "replace" })).ok);

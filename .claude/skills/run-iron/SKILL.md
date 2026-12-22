@@ -16,6 +16,10 @@ export BASE=http://localhost:5185/Ironfell/
 bun run test:engine
 ```
 
+`bun run dev` builds and serves the fast engine; use it for nearly everything.
+`bun run dev:small` serves the size-optimized one, from its own directory
+([when to use which](../../../engine/README.md#fast-and-small-builds)).
+
 Expect six assertions, the square and shadow at [[620,340],[720,340]]
 for the standard drag, and no page errors. The integration test checks the
 loaded binary, inspector edits, undo/redo, split 2D and 3D panels, pan,
@@ -117,6 +121,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/retained-plot.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine phase portrait pan and undo passed, SDK drag through inert overlay passed, and standalone curve, dash, trim, fill and click-through passed. |
 | `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~40 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Expect iron_engine archive with Refraction slider.value while hidden, reload/export, clear and 64-window eviction. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
+| ⏱ `bun run wasm:small`, size-optimized, M5 | ~2 min |
 | `bun run test:engine` with live Coax and interactions, M5 | ~20 s |
 | `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |
 | ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |

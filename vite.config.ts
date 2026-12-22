@@ -40,6 +40,11 @@ function crossOriginIsolation(): Plugin {
 // Only the selected engine's wasm-bindgen output needs to exist.
 const engine = process.env.IRON_ENGINE === 'bevy' ? 'bevy' : 'retained'
 const wasmDir = fileURLToPath(new URL('./src-ui/wasm/', import.meta.url))
+// Which build of the retained engine to load (engine/build.sh): the quick one,
+// or `IRON_WASM=small`. Each has its own directory, so neither replaces the other.
+const wasmMode = process.env.IRON_WASM ?? 'fast'
+if (wasmMode !== 'fast' && wasmMode !== 'small') throw new Error(`IRON_WASM must be fast or small, not ${wasmMode}`)
+const retainedDir = wasmMode === 'small' ? 'retained-small/' : 'retained/'
 
 export default defineConfig(({ mode }) => ({
   // No preload plugin: it put every chunk (the app, the engine's glue) in
@@ -60,14 +65,14 @@ export default defineConfig(({ mode }) => ({
   },
   base: mode === 'native' ? './' : '/Ironfell/', // Updated to match the actual repository name
   root: '.',
-  cacheDir: `.agents/vite-${engine}`,
+  cacheDir: `.agents/vite-${engine}${wasmMode === 'small' ? '-small' : ''}`,
   build: {
     outDir: mode === 'native' ? 'dist-native' : 'dist',
 
   },
   resolve: {
     alias: [
-      { find: /^iron-wasm\/(webgpu|webgl2)\//, replacement: wasmDir + (engine === 'bevy' ? '$1/' : 'retained/') },
+      { find: /^iron-wasm\/(webgpu|webgl2)\//, replacement: wasmDir + (engine === 'bevy' ? '$1/' : retainedDir) },
       ...(mode === 'native' ? [
         { find: /^\.\/adapter_bridge$/, replacement: fileURLToPath(new URL('./src-ui/runtime/native_bridge.ts', import.meta.url)) },
         { find: /^\.\/document_agent$/, replacement: fileURLToPath(new URL('./src-ui/runtime/document_agent_native.ts', import.meta.url)) },

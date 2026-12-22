@@ -10,8 +10,8 @@ spatial and drawing code. Name the engine in every rendering result. The
 records the mandatory research review before Milestone C.
 
 Two web builds: `bun run dev` / `bun run wasm` compile quickly and are the default;
-`bun run dev:small` / `bun run wasm:small` take ~2 minutes for a small download at nearly
-the same speed, and `bun run build` ships that one
+`bun run dev:small` / `bun run wasm:small` take ~2 minutes for a smaller download that
+also runs slightly faster, and `bun run build` ships that one
 ([details](engine/README.md#fast-and-small-builds)).
 
 ## Start here

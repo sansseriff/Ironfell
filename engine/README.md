@@ -27,16 +27,16 @@ Measured 2026-12-22 on an M5. Frame CPU is the median of two rounds' p50 in
 
 | | fast (`wasm-bench`) | small (`wasm-small`) |
 |---|---|---|
-| Raw | 19.1 MB | 7.9 MB |
-| Brotli 11 | 3.18 MB | 2.16 MB |
-| Frame CPU | baseline | 2-8% more |
+| Raw | 19.1 MB | 12.6 MB |
+| Brotli 11 | 3.18 MB | 2.91 MB |
+| Frame CPU | baseline | 7-12% less |
 | Build | 6-12 s after an edit | ~2 min |
 
-The small build uses `opt-level = "s"`, fat LTO, a rebuilt std and no symbol names. Its
+The small build uses `opt-level = 3`, fat LTO, a rebuilt std and no symbol names. Its
 panics are bare `unreachable` traps with no message or location, so reproduce a crash in the
-fast build. `opt-level = "z"` reached 1.90 MB but cost 14-26% per frame; level 3 with LTO
-was the fastest and only reached 2.91 MB. `wasm-opt` is left out because it took ~25 s and
-made the brotli size slightly larger.
+fast build. With std also built for size, `opt-level = "s"` reached 2.16 MB for 2-8% more
+frame CPU than the fast build, and `"z"` 1.90 MB for 14-26% more. `wasm-opt` is left out
+because it took 20-50 s and made the brotli size slightly larger.
 
 ## Follow a frame
 

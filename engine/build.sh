@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the retained web engine. Usage: engine/build.sh [fast|small]
 #   fast   quick to compile, full speed, large download (`bun run wasm`)
-#   small  slow to compile, about the same speed, small download (`bun run wasm:small`)
+#   small  slow to compile, slightly faster, smaller download (`bun run wasm:small`)
 # Each writes its own directory; Vite loads the one IRON_WASM names (vite.config.ts).
 # Sizes and timings: engine/README.md, "Fast and small builds".
 set -eu
@@ -9,9 +9,9 @@ cd "$(dirname "$0")/.."
 mode=${1:-fast}
 case "$mode" in
   fast) profile=wasm-bench out=src-ui/wasm/retained std=() ;;
-  # Rebuilds std, so its panic strategy and size settings match the profile's.
+  # Rebuilds std, so its panic strategy matches the profile's.
   small) profile=wasm-small out=src-ui/wasm/retained-small
-    std=(-Z build-std=core,alloc,panic_abort,std -Z build-std-features=optimize_for_size) ;;
+    std=(-Z build-std=core,alloc,panic_abort,std) ;;
   *) echo "unknown build '$mode' (expected fast or small)" >&2; exit 1 ;;
 esac
 bash engine/check-deps.sh

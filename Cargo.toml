@@ -70,11 +70,11 @@ debug = false
 strip = true
 
 
-# `engine/build.sh small`: the deployed web engine. "s", not "z": "z" was 12% smaller
-# after brotli but 14-26% slower per drag frame (engine/README.md).
+# `engine/build.sh small`: the deployed web engine. Level 3 with fat LTO: smaller and
+# faster than wasm-bench. "s" and "z" are smaller still but slower (engine/README.md).
 [profile.wasm-small]
 inherits = "wasm-release"
-opt-level = "s"
+opt-level = 3
 
 # `engine/build.sh fast`, for the dev server and the CPU measurements:
 # full optimisation without the size-first settings of wasm-release, so CPU

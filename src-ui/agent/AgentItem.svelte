@@ -111,7 +111,7 @@
   .tool-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool-summary.code { font-family: var(--font-mono); font-size: var(--text-sm); }
   .failed-note { flex: none; color: var(--danger); font-size: var(--text-sm); }
-  .detail { margin: 2px 0 8px 22px; max-height: 280px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-size: var(--text-sm); line-height: 1.5; }
+  .detail { margin: 5px 0 8px 22px; max-height: 280px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-size: var(--text-sm); line-height: 1.5; }
   .detail pre { margin: 0; padding: 8px 10px; font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
   .detail .output { border-top: 1px solid var(--border); color: var(--fg-muted); }
   .detail .output.error { color: var(--danger); }

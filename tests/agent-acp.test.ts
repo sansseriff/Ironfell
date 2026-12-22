@@ -294,6 +294,8 @@ describe('ACP driver end-to-end (Antigravity HTTP MCP + Generic stdio MCP bridge
 
     try {
       session.send({ id: 'turn-gen-1', status: 'running', startedAt: Date.now() }, 'USE_MCP');
+      // In the chat from its start, not only once it ends.
+      expect(turns[0]?.status).toBe('running');
       const done = await waitFor(() => turns.find(t => t.status !== 'running'), 10_000);
       expect(done.status).toBe('completed');
       const a = items.find(i => i.kind === 'assistant');

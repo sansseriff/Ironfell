@@ -365,7 +365,7 @@
   .hero > :global(.ui-button) { margin-top: 18px; }
   /* As wide as the composer under them. */
   .starters { display: grid; gap: 4px; width: calc(100% + 8px); }
-  .starters button { width: 100%; padding: 8px 14px; border: 0; border-radius: var(--radius-lg); text-align: left; background: var(--bg-sunken); color: var(--fg-muted); font: inherit; font-size: var(--text-md); line-height: 1.4; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+  .starters button { width: 100%; padding: 8px 14px; border: 0; border-radius: var(--radius-lg); text-align: left; background: var(--bg-sunken); color: var(--fg); font: inherit; font-size: var(--text-md); line-height: 1.4; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
   .starters button:hover { background: var(--hover); color: var(--fg); }
 
   .turn-note { margin: 12px 0; font-size: var(--text-md); color: var(--fg-faint); }
@@ -411,7 +411,7 @@
   .banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .banner > :global(svg) { flex: none; }
   .banner.is-error, .banner.is-error > :global(svg) { color: var(--danger); }
-  .latest { position: absolute; left: 50%; top: -34px; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -14px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--raised); box-shadow: var(--composer-shadow); color: var(--fg-muted); cursor: pointer; }
+  .latest { position: absolute; left: 50%; top: -40px; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -14px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--raised); box-shadow: var(--composer-shadow); color: var(--fg-muted); cursor: pointer; }
   .latest:hover { color: var(--fg); }
 
   :global(.mode-menu) { width: 268px; }

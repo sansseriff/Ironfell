@@ -62,6 +62,15 @@ try {
   if (!seen.has('welcome-wait') || seen.has('scopes-page')) throw new Error(`first launch showed ${[...seen].join(', ')}`);
   await slow.context().close();
 
+  // A host that never answers: Iron opens without setup, and stays open.
+  const silent = await (await browser.newContext()).newPage();
+  await silent.routeWebSocket(/:4319/, () => { /* says nothing */ });
+  await silent.goto(`${url}?agents`);
+  await silent.locator('.welcome-wait').waitFor();
+  await silent.locator('.welcome-wait').waitFor({ state: 'detached' });
+  await silent.getByText('No scopes yet').click({ trial: true });
+  await silent.context().close();
+
   await page.goto(`${url}?agents`);
   const row = (id: string) => page.locator(`.agent[data-provider=${id}]`);
   const button = (id: string, name: string | RegExp) => row(id).getByRole('button', { name });
@@ -137,7 +146,7 @@ try {
   if (!saved.welcomeDone || saved.providers.claude.binaryPath) throw new Error(`bad setup.json ${JSON.stringify(saved)}`);
   if (errors.length) throw new Error(errors.join('\n'));
   ok = true;
-  console.log('PASS agent setup: slow first launch, install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out, unreadable login, browser that will not open; no page errors');
+  console.log('PASS agent setup: slow and silent hosts at first launch, install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out, unreadable login, browser that will not open; no page errors');
 } catch (error) {
   console.error(error);
   const page = browser.contexts()[0]?.pages().at(-1);

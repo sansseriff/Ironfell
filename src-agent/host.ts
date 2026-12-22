@@ -798,19 +798,18 @@ export async function startHost(options: HostOptions) {
         if (!thread.thread.documentId && docId) patch(thread, { documentId: docId });
         const turn: Turn = { id: randomUUID(), status: 'running', startedAt: Date.now() };
         const user: Item = { kind: 'user', id: `user:${turn.id}`, turnId: turn.id, text };
-        let provider: ProviderSession;
-        try { provider = session(thread); }
-        catch (error) {
+        if (!thread.turns.length) patch(thread, { title: text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text });
+        try {
+          const provider = session(thread);
+          mcpRegistry.touch(thread.thread.id);
+          provider.send(turn, text);
+        } catch (error) {
           // The message stays in the chat, with why it was not answered.
           const failed: Turn = { ...turn, status: 'failed', endedAt: Date.now(), error: error instanceof Error ? error.message : String(error) };
-          thread.turns.push(failed);
+          const index = thread.turns.findIndex(existing => existing.id === turn.id);
+          if (index >= 0) thread.turns[index] = failed; else thread.turns.push(failed);
           broadcast({ type: 'turn', threadId: thread.thread.id, turn: failed });
-          upsertItem(thread, user);
-          return;
         }
-        mcpRegistry.touch(thread.thread.id);
-        if (!thread.turns.length) patch(thread, { title: text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text });
-        provider.send(turn, text);
         upsertItem(thread, user);
         return;
       }

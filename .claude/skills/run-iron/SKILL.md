@@ -181,7 +181,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04; 4.29 s, 2026-12-16); startup-dependent |
 | `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
 | `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |
-| `bun .claude/skills/run-iron/agent-setup-smoke.ts` (Vite up, port 4319 free) | ~10 s. Real agent host, stand-in CLIs, no account or model use. Expect `PASS agent setup: install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out; no page errors` |
+| `bun .claude/skills/run-iron/agent-setup-smoke.ts` (Vite up, port 4319 free) | ~15 s. Real agent host, stand-in CLIs, no account or model use. Expect `PASS agent setup: slow and silent hosts at first launch, install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out, unreadable login, browser that will not open; no page errors` |
 | `bun .claude/skills/run-iron/agent-ui-shots.ts [name…]` (Vite up; `SCHEMES`, `DPR`, `JOBS`, `OUT`) | ~55 s for every state of the chat, first-run page and Settings → Agents, light and dark, against a fake host. Names filter. Expect one line per picture, then `(no page errors)` |
 | Remote scope smoke (two Chrome contexts, warm local server) | ~5–10 s; schema 25 publish, conflict, independent copy, restored 3D model, lazy asset cache |
 | `bun code-bench/scale/run-scale.ts --counts 10,30 --ms 1000` | ~12 s for both modes with a warm server |

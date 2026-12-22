@@ -163,3 +163,13 @@ save/reload in about five seconds on a warm local GPU. The attachment fixture
 checks the shared-control workflow in about ten seconds. The comprehensive suite
 remains available as `smoke-full.txt` (about four minutes); use it for broad
 regression checks and use focused fixtures for the feature being changed.
+
+## Licence
+
+Ironfell is licensed under the [GNU Affero General Public License, version 3](LICENSE)
+(AGPL-3.0). If you run a changed version for others to use over a network, you must offer
+them its source.
+
+Some included work keeps its own licence: `bevy_remote_inspector` (MIT), code adapted from
+T3 Code ([MIT](third-party-licenses/t3code.txt)), and the fonts and image decoders in the
+[third-party notices](public/THIRD_PARTY_NOTICES.txt).

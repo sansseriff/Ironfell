@@ -221,9 +221,12 @@ impl Editor {
                     let scene = spatial(store);
                     Json::Object(ids.into_iter().map(|id| (id.to_string(), bounds(&scene,id))).collect()).to_string()
                 } else {
-                    if q.get("scene3d").is_some() { return Err("3D spatial queries unavailable".into()); }
                     let page = q["in"].as_str().and_then(|s|s.parse().ok()).ok_or("missing composition")?;
                     store.pull_nodes(&[page]);
+                    if q.get("scene3d").is_some() {
+                        let drawn = self.gpu.as_ref().and_then(|g| g.solids(page));
+                        return Ok(self.solids.ask(store, page, &q, drawn)?.to_string());
+                    }
                     iron_spatial::report::query_2d(store, &spatial(store), page, &q)
                 }
             }

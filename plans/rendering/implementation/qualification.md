@@ -449,8 +449,10 @@ Order:
    A global allocator that took spare room inside an allocation failed dlmalloc's size check
    while seeding the demo, cause unknown. Reserve between operations, as now.
 6. ✅ **Text editing on the canvas** ([text](../../specs/text.md) §7), then the
-   [functions the port had dropped](test-cleanup.md#ported--22-december-2026). Next **3D
-   spatial queries**, then image planes.
+   [functions the port had dropped](test-cleanup.md#ported--22-december-2026). ✅ **3D
+   spatial queries**: `engine/solids.rs` holds the triangles a page draws and a tree over
+   each geometry, `engine/sight.rs` answers. On 320,000 triangles the tree takes 57 ms once
+   and a pick then takes 0.1 ms (Chrome, single run). Next **image planes**, then editing in 3D.
 7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
 

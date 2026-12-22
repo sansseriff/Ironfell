@@ -44,7 +44,7 @@ pub struct Editor {
     pub instance: String,
     pub views: Vec<View>,
     pub changed: bool,
-    gpu: Option<panels::Panels>,
+    pub gpu: Option<panels::Panels>,
     size: [u32; 2],
     dpr: f64,
     ahead: f64,
@@ -55,6 +55,8 @@ pub struct Editor {
     drawing: Drawing,
     points: Option<tools::Points>,
     boxes: boxes::Boxes,
+    /// Kept between questions about a 3D page.
+    pub solids: sight::Solids,
     crop: Option<(String, crop::Crop)>,
     /// What the last cut put on the clipboard. Its first paste moves it.
     cut: Option<String>,
@@ -301,6 +303,7 @@ impl Editor {
             pointer: Point::ZERO,
             drawing: Drawing::default(),
             points: None,
+            solids: Default::default(),
             boxes: Default::default(),
             cut: None,
             space: false,

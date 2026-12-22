@@ -73,9 +73,11 @@ Still answered "unknown document operation", or refused:
 | Area | Operations |
 |---|---|
 | Rooms | room_open, room_exchange, follow_peer, clear_peers |
-| 3D SDK queries | spatial_query with scene3d (iron.scene3d, raycast, pick and visibility) |
 | Images | import_image_plane |
 | Producers and diagnostics | producer, signals, meters, stress, engine_log, engine_log_clear, latency, render_inspector, render_inspector_options, spatial, timings |
+
+3D questions (iron.scene3d, raycast, pick, project, unproject and visibility) are answered since
+22 December. inspect-smoke, indexed-smoke and visibility-smoke pass.
 
 Text is edited on the canvas (21 December), and a style applies to the selected characters.
 `retained-text.mjs` checks it.

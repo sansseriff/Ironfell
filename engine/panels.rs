@@ -2,6 +2,7 @@
 //! camera its own forward buffers so all can be submitted together.
 use super::*;
 use display_list::{DrawCmd, Recorded};
+use crate::solids::Model;
 use glam::{Mat4, Vec3};
 use iron_document::{
     Value as DocValue,
@@ -638,6 +639,11 @@ impl Panels {
                         .contains(view.transform * point)
                 })
         })
+    }
+
+    /// The solids a view of a 3D page holds.
+    pub fn solids(&self, page: NodeId) -> Option<&HashMap<NodeId, Model>> {
+        self.worlds.get(&page).map(|w| &w.models)
     }
 
     pub fn hit(&self, doc: &Store, view: &View, point: kurbo::Point) -> Option<Hit> {
@@ -2124,10 +2130,10 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
     if !normal.is_finite() {
         return None;
     }
-    let center = world.transform_point3(model.center);
-    let half = world.x_axis.truncate().abs() * model.half.x
-        + world.y_axis.truncate().abs() * model.half.y
-        + world.z_axis.truncate().abs() * model.half.z;
+    let center = world.transform_point3(model.shape.center());
+    let half = world.x_axis.truncate().abs() * model.shape.half().x
+        + world.y_axis.truncate().abs() * model.shape.half().y
+        + world.z_axis.truncate().abs() * model.shape.half().z;
 
     let mut object = [0.; 40];
     object[..16].copy_from_slice(&world.to_cols_array());
@@ -2157,7 +2163,7 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
         center - half,
         center + half,
         Draw {
-            geometry: model.geometry.clone(),
+            geometry: model.shape.geometry.clone(),
             object,
             double_sided: glass,
         },
@@ -2185,7 +2191,7 @@ impl World {
         for model in previous.values().filter(|m| m.data.is_none()) {
             primitives
                 .entry(model.asset.clone())
-                .or_insert_with(|| model.geometry.clone());
+                .or_insert_with(|| model.shape.clone());
         }
         let mut models = HashMap::new();
         let mut prototypes = std::collections::HashSet::new();
@@ -2213,7 +2219,8 @@ impl World {
                 continue;
             }
 
-            let Some(model) = Model::read(doc, id, ty, previous.remove(&id), &mut primitives)
+            let Ok(model) = Model::read(doc, id, ty, previous.remove(&id), &mut primitives)
+                .inspect_err(|e| log::debug!("{id} is not drawn: {e}"))
             else {
                 continue;
             };
@@ -2327,163 +2334,4 @@ impl World {
             self.revision.advance(slots);
         }
     }
-}
-
-struct Model {
-    asset: String,
-    data: Option<DocValue>,
-    geometry: Rc<Geometry>,
-    center: Vec3,
-    half: Vec3,
-}
-impl Model {
-    fn read(
-        doc: &Store,
-        id: NodeId,
-        ty: &str,
-        old: Option<Model>,
-        primitives: &mut HashMap<String, Rc<Geometry>>,
-    ) -> Option<Self> {
-        let asset = if ty == "line3" {
-            "line3".to_owned()
-        } else {
-            get(doc, id, "mesh.asset")
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_else(|| "torus".into())
-        };
-        let data = match asset.as_str() {
-            "indexed" => get(doc, id, "mesh.geometry"),
-            "line3" => get(doc, id, "line3.points"),
-            _ => None,
-        };
-        if let Some(old) = old
-            && old.asset == asset
-            && old.data == data
-        {
-            return Some(old);
-        }
-        let geometry = match asset.as_str() {
-            "indexed" => draw_from_doc(doc, id)?.geometry,
-            "image" => return None,
-            "line3" => {
-                let points = data.as_ref()?.as_series()?.0;
-                if points.len() < 6 {
-                    return None;
-                }
-                let vertices: Vec<_> = points
-                    .chunks_exact(3)
-                    .map(|p| {
-                        [
-                            p[0] as f32,
-                            p[1] as f32,
-                            p[2] as f32,
-                            0.,
-                            0.,
-                            1.,
-                            1.,
-                            1.,
-                            1.,
-                            1.,
-                        ]
-                    })
-                    .collect();
-                let indices = (1..vertices.len() as u32)
-                    .flat_map(|i| [i - 1, i])
-                    .collect();
-                Rc::new(Geometry {
-                    vertices,
-                    indices,
-                    lines: true,
-                })
-            }
-            _ => primitives
-                .entry(asset.clone())
-                .or_insert_with(|| {
-                    if asset == "cylinder" {
-                        pulse().geometry
-                    } else {
-                        Rc::new(primitive(&asset))
-                    }
-                })
-                .clone(),
-        };
-        let mut lo = Vec3::splat(f32::INFINITY);
-        let mut hi = -lo;
-        for v in &geometry.vertices {
-            let p = Vec3::new(v[0], v[1], v[2]);
-            if !p.is_finite() {
-                return None;
-            }
-            lo = lo.min(p);
-            hi = hi.max(p);
-        }
-        Some(Self {
-            asset,
-            data,
-            geometry,
-            center: (lo + hi) * 0.5,
-            half: (hi - lo) * 0.5,
-        })
-    }
-}
-
-// A patch has outward winding along du × dv. Duplicate cube corners so
-// each face retains its flat normal, and close both curved seams.
-fn primitive(asset: &str) -> Geometry {
-    let mut g = Geometry {
-        vertices: vec![],
-        indices: vec![],
-        lines: false,
-    };
-    let mut patch = |cols: u32, rows: u32, point: &dyn Fn(f32, f32) -> (Vec3, Vec3)| {
-        let base = g.vertices.len() as u32;
-        for j in 0..=rows {
-            for i in 0..=cols {
-                let (p, n) = point(i as f32 / cols as f32, j as f32 / rows as f32);
-                g.vertices
-                    .push([p.x, p.y, p.z, n.x, n.y, n.z, 1., 1., 1., 1.]);
-                if i < cols && j < rows {
-                    let a = base + j * (cols + 1) + i;
-                    let b = a + cols + 1;
-                    g.indices.extend([a, a + 1, b, b, a + 1, b + 1]);
-                }
-            }
-        }
-    };
-    if asset == "cube" {
-        for n in [
-            Vec3::X,
-            Vec3::Y,
-            Vec3::Z,
-            Vec3::NEG_X,
-            Vec3::NEG_Y,
-            Vec3::NEG_Z,
-        ] {
-            let x = if n.x == 0. { Vec3::X } else { Vec3::Y };
-            let y = n.cross(x);
-            patch(1, 1, &|u, v| (n * 0.5 + x * (u - 0.5) + y * (v - 0.5), n));
-        }
-    } else {
-        use std::f32::consts::{PI, TAU};
-        patch(32, 16, &|u, v| {
-            let (s, c) = (u * TAU).sin_cos();
-            let radial = Vec3::new(c, 0., -s);
-            let sphere = asset == "sphere";
-            let (t, r) = if sphere {
-                ((v - 0.5) * PI).sin_cos()
-            } else {
-                (v * TAU).sin_cos()
-            };
-            let n = radial * r + Vec3::Y * t;
-            (
-                if sphere {
-                    n * 0.5
-                } else {
-                    radial * 0.75 + n * 0.25
-                },
-                n,
-            )
-        });
-    }
-    g
 }

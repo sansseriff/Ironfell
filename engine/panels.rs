@@ -1470,12 +1470,15 @@ impl Painter<'_> {
                 .copied()
                 .filter(|&id| lighting(id, true) != "none" && shown(id).next().is_some())
                 .collect();
+            if !doc.writes_frozen() {
+                transform::overlay(doc, self.boxes, &boxed, view, kurbo::Point::ORIGIN, &mut frame);
+            }
             frame.outline = view.transform * select::outline(doc, self.boxes, &boxed, view.page);
         } else if tool.is_none()
             && let Some(id) = selected.first().copied().filter(|&id| shown(id).next().is_some())
         {
             if !doc.writes_frozen() {
-                transform::overlay(doc, self.boxes, id, view, kurbo::Point::ORIGIN, &mut frame);
+                transform::overlay(doc, self.boxes, &[id], view, kurbo::Point::ORIGIN, &mut frame);
             }
             if frame.outline.elements().is_empty() && lighting(id, true) != "none" {
                 use kurbo::Shape;

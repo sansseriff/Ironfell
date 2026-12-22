@@ -36,12 +36,9 @@ impl Editor {
         let (look, at) = (self.look(v), v.world(self.pointer));
         let screen = v.transform * at;
         look.over(screen).or_else(|| {
-            let id = commands::lone(&self.selection);
-            let grip = id.is_some_and(|id| {
-                let mut o = tools::Overlay::default();
-                transform::overlay(&self.doc, &self.boxes, id, v, at, &mut o).is_some()
-                    || drags::Ends::hit(&self.doc, &self.boxes, v, id, at).is_some()
-            });
+            let ids = select::outermost(self.doc.tree(), &self.selection);
+            let mut o = tools::Overlay::default();
+            let grip = transform::overlay(&self.doc, &self.boxes, &ids, v, at, &mut o).is_some();
             (!grip && self.modifiers & 1 == 0).then(|| look.under(screen)).flatten()
         })
     }
@@ -56,8 +53,8 @@ impl Editor {
                 let (page, at) = (v.page, v.world(self.pointer));
                 let Some(space) = select::placed(&self.doc, id, page) else { return };
                 if turn {
-                    let mut grip = transform::Grip::turn(&self.doc, id, space, at);
-                    grip.start(&mut self.doc);
+                    let mut grip = transform::Grip::turn(id, page, space, at);
+                    grip.start(&mut self.doc, &self.boxes);
                     self.gesture = Some((panel, Gesture::Transform(grip, Some(id))));
                     return;
                 }

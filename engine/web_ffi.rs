@@ -610,10 +610,11 @@ impl Editor {
                 && let Some(ends) = drags::Ends::hit(&self.doc, &self.boxes, v, id, at)
             {
                 return Some(ends.cursor().into());
-            } else if let Some(id) = commands::lone(&self.selection)
-                && !self.doc.writes_frozen()
+            } else if !self.doc.writes_frozen()
+                && !self.selection.is_empty()
+                && let ids = select::outermost(self.doc.tree(), &self.selection)
                 && let Some(grip) =
-                    transform::overlay(&self.doc, &self.boxes, id, v, at, &mut tools::Overlay::default())
+                    transform::overlay(&self.doc, &self.boxes, &ids, v, at, &mut tools::Overlay::default())
             {
                 return Some(grip.cursor().into());
             }
@@ -1868,16 +1869,16 @@ impl Editor {
         if !was_editing
             && !session
             && !self.doc.writes_frozen()
-            && let Some(id) = commands::lone(&self.selection)
+            && let ids = select::outermost(self.doc.tree(), &self.selection)
             && let Some(mut grip) =
-                transform::overlay(&self.doc, &self.boxes, id, v, world, &mut tools::Overlay::default())
+                transform::overlay(&self.doc, &self.boxes, &ids, v, world, &mut tools::Overlay::default())
         {
-            let home = composition::composition_of(self.doc.tree(), id);
+            let home = composition::composition_of(self.doc.tree(), ids[0]);
             self.snap = home
                 .filter(|_| grip.edges(0).is_some())
                 .and_then(|c| select::space(&self.doc, c, v.page))
-                .and_then(|space| snap::Snap::begin(&self.doc, &self.boxes, v, space, &[id], world, self.snapping));
-            grip.start(&mut self.doc);
+                .and_then(|space| snap::Snap::begin(&self.doc, &self.boxes, v, space, &ids, world, self.snapping));
+            grip.start(&mut self.doc, &self.boxes);
             self.gesture = Some((panel, Gesture::Transform(grip, picked.map(|p| p.0))));
             self.changed = true;
             return;

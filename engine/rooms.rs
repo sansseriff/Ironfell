@@ -56,6 +56,8 @@ struct Open {
     version: u64,
     after: u64,
     outbox: String,
+    /// They may look and follow, and not edit.
+    viewer: bool,
 }
 
 fn scope(id: &str) -> Result<ScopeId, String> {
@@ -126,7 +128,7 @@ fn middle(v: &View) -> Point {
 
 impl Editor {
     pub(crate) fn room_open(&mut self, request: Json) -> Result<(Store, Live, Json), String> {
-        let Open { id, body, frames, previous, version, after, outbox } =
+        let Open { id, body, frames, previous, version, after, outbox, viewer } =
             serde_json::from_value(request).map_err(|e| e.to_string())?;
         let id = scope(&id)?;
         let mut session = iron_sync::Session::new();
@@ -134,8 +136,11 @@ impl Editor {
             let message = serde_json::from_str(&frame).map_err(|_| "invalid room frame")?;
             session.receive(message).map_err(|e| format!("{e:?}"))?;
         }
-        let (replica, store, recovered) = iron_sync::Room::open(session, id, &body, after, &outbox)
+        let (replica, mut store, recovered) = iron_sync::Room::open(session, id, &body, after, &outbox)
             .map_err(|_| "room recovery failed; local outbox retained")?;
+        if viewer {
+            store.set_viewing();
+        }
         let previous = previous.as_deref().map(scope).transpose()?;
         if self.doc.active_gesture().is_some()
             || self.doc.scope() != previous

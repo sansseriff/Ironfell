@@ -97,7 +97,8 @@ export default defineConfig(({ mode }) => ({
   // mid-smoke. Nothing the app serves is in it, nor in plans/.
   server: {
     proxy: process.env.IRON_ROOM_URL ? {
-      '/api/scopes': process.env.IRON_ROOM_URL,
+      '/api/': process.env.IRON_ROOM_URL,
+      '/auth/': process.env.IRON_ROOM_URL,
       '/sync/': { target: process.env.IRON_ROOM_URL, ws: true },
     } : undefined,
     watch: { ignored: ['**/.agents/**', '**/plans/**', '**/target/**'] },

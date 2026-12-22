@@ -555,3 +555,19 @@ fn gap_after_an_ack_preserves_the_original_cursor_and_new_local_writes() {
     assert_eq!(name(&a.store, y).as_deref(), Some("unsent"));
     converged(&server, &[&a]);
 }
+
+#[test]
+fn a_viewer_follows_and_writes_nothing() {
+    let (mut server, [_, x, _]) = Server::new();
+    let (mut a, mut b) = (server.connect(), server.connect());
+    b.store.set_viewing();
+    assert!(b.store.writes_frozen());
+    let refused = b.store.apply(input(vec![rename(x, "b")])).unwrap_err();
+    assert_eq!(refused[0].kind, ErrorKind::ReadOnly);
+    a.edit(vec![rename(x, "a")]);
+    server.flush(&mut a);
+    server.drain(&mut [&mut a, &mut b]);
+    assert_eq!(name(&b.store, x).as_deref(), Some("a"));
+    assert!(b.store.apply(input(vec![rename(x, "b")])).is_err() && b.store.undo(0).is_none());
+    converged(&server, &[&a, &b]);
+}

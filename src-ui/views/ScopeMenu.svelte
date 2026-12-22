@@ -18,7 +18,9 @@
   import { controllerManager } from "../controller-manager.svelte";
   import Button from "../lib/ui/Button.svelte";
   import IconButton from "../lib/ui/IconButton.svelte";
+  import Select from "../lib/ui/Select.svelte";
   import TextInput from "../lib/ui/TextInput.svelte";
+  import { writableOrgs, type Org } from "../runtime/remote_scopes";
   import type { ScopeMeta } from "../runtime/scope_storage";
 
   import { dockState } from "./dock_state.svelte";
@@ -38,6 +40,8 @@
   let error = $state("");
   let shareError = $state("");
   let joinId = $state("");
+  let orgs: Org[] = $state([]);
+  let org = $state("");
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let fileInput: HTMLInputElement | undefined = $state();
@@ -70,6 +74,8 @@
     if (!doc.scopes) return;
     scopes = await doc.scopes.list();
     storage = await doc.scopes.estimate();
+    orgs = await writableOrgs().catch(() => []);
+    if (!orgs.some((o) => o.id === org)) org = orgs[0]?.id ?? "";
   }
 
   async function opened(now: boolean) {
@@ -115,7 +121,7 @@
   function publish() {
     if (!doc.scopes || !canShare || !current) return;
     void shareAct(async () => {
-      const { id, version } = await doc.scopes!.remote().publish();
+      const { id, version } = await doc.scopes!.remote().publish(org || undefined);
       await doc.scopes!.remote().join(id, version);
       copied = false;
     });
@@ -239,6 +245,9 @@
                 {#if room}<span class="ui-badge {roomBadge}" data-room-state={room}>{room}</span>{/if}
                 <Button variant="outline" small class="publish" disabled={busy || !canShare} onclick={publish} title={canShare ? "Upload this scope and get a shareable ID" : "Open a writable local scope to publish"} data-action="publish"><Upload size={14} strokeWidth={1.75} />Publish</Button>
               </div>
+              {#if orgs.length > 1 && canShare}
+                <Select label="Share with" value={org} items={orgs.map((o) => ({ value: o.id, label: o.personal ? "Only me" : o.name }))} disabled={busy} onChange={(v) => (org = v)} class="share-org" />
+              {/if}
               {#if shareId}
                 <div class="share-id-row">
                   <code class="share-id" title={shareId} data-share-id>{shareId}</code>

@@ -62,7 +62,7 @@ test('publish reads structured metadata regardless of key order and sends exact 
     }) as typeof fetch;
 
     expect(await remote.publish()).toEqual({ id, version: 7 });
-    expect(sent).toEqual([{ path: `/api/scopes/${id}`, method: 'PUT', body: docText }]);
+    expect(sent).toEqual([{ path: `/api/scopes/${id}?name=local`, method: 'PUT', body: docText }]);
     expect(sent[0].body).toContain('18446744073709551615');
     expect(sent[0].body).toContain('9007199254740993');
 

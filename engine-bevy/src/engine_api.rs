@@ -234,6 +234,7 @@ pub struct RoomOpen {
     version: u64,
     after: u64,
     outbox: String,
+    viewer: bool,
 }
 
 pub fn scope_info(app: &mut WorkerApp) -> String {
@@ -248,14 +249,15 @@ pub fn scope_info(app: &mut WorkerApp) -> String {
 }
 
 pub fn room_open(app: &mut WorkerApp, request: RoomOpen) -> Result<String, String> {
-    let RoomOpen { id, body, frames, previous, version, after, outbox } = request;
+    let RoomOpen { id, body, frames, previous, version, after, outbox, viewer } = request;
     let scope = scope_id(&id)?;
     let mut session = iron_sync::Session::new();
     for frame in frames {
         session.receive(serde_json::from_str(&frame).map_err(|_| "invalid room frame")?).map_err(|error| format!("{error:?}"))?;
     }
-    let (replica, store, recovered) = iron_sync::Room::open(session, scope, &body, after, &outbox)
+    let (replica, mut store, recovered) = iron_sync::Room::open(session, scope, &body, after, &outbox)
         .map_err(|_| "room recovery failed; local outbox retained")?;
+    if viewer { store.set_viewing(); }
     let current = &app.world().resource::<crate::document_bridge::DocumentStore>().0;
     if current.active_gesture().is_some() || current.scope() != previous.as_deref().map(scope_id).transpose()? || current.authored().version().0 != version
         || app.world().resource::<crate::document_bridge::PendingLoad>().0.is_some() {

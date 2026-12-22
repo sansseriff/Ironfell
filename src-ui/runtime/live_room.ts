@@ -45,6 +45,7 @@ export class LiveRoom {
     private installed: (reconnect?: boolean) => Promise<void>,
     private token?: string,
     private onReinstall?: () => void,
+    private viewer = false,
   ) {}
 
   async join(id: string, schema: number, previous: string | null, version: number,
@@ -95,7 +96,7 @@ export class LiveRoom {
         else await this.exchange();
         if (this.closed || this.status === 'stopped' || socket.readyState !== WebSocket.OPEN || this.deferred || after !== this.record.after)
           throw new Error('Room open interrupted');
-        const request = { id: scope, body, frames: frames.splice(0), previous: previous === undefined ? scope : previous, version: version ?? this.seen, after, outbox: this.record.outbox };
+        const request = { id: scope, body, frames: frames.splice(0), previous: previous === undefined ? scope : previous, version: version ?? this.seen, after, outbox: this.record.outbox, viewer: this.viewer };
         const opening = !this.client;
         const wasRecovering = this.requiresReload;
         const reply = await this.engine.command({ op: 'room_open', request });
@@ -122,7 +123,7 @@ export class LiveRoom {
         try {
           // Only a successfully installed replica owns a journal. Persist before any push.
           if (opening) await this.storage.writeRoom(this.record);
-          await this.commit(reply, 'Live room. Edits are shared with everyone connected.');
+          await this.commit(reply, this.viewer ? 'You can view this document and follow others, and not edit it.' : 'Live room. Edits are shared with everyone connected.');
           await this.installed(!adopt);
         } catch (error) {
           if (wasRecovering) this.requiresReload = true;

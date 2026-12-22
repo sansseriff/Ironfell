@@ -11,6 +11,7 @@ try {
   await Promise.all([leader, follower].map(async host => {
     await host.page.route('**/pair', route => route.fulfill({ status: 200, json: {} }));
     await host.goto(url, 'window.__iron?.code');
+    await host.signIn();
     await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
   }));
   const created = await leader.eval(`return await __iron.code.run(\`
@@ -59,7 +60,7 @@ try {
   await follower.page.keyboard.press('Escape');
   await follower.page.locator('[data-presence-peer][aria-pressed=true]').waitFor({ state:'detached', timeout:3000 });
   assert.deepEqual(await Promise.all([leader,follower].map(snapshot)), before);
-  const server = await fetch(new URL('/api/scopes/' + room.id + '/snapshot', url));
+  const server = await leader.get(new URL('/api/scopes/' + room.id + '/snapshot', url));
   assert.equal((await server.json()).version, room.version);
   await leader.eval('return await __iron.scopes.duplicate()');
   await peer.waitFor({ state:'detached', timeout:3000 });

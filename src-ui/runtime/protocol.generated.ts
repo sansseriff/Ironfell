@@ -3,7 +3,7 @@ export type DocumentCommand =
   | { op: 'load'; text: string }
   | { op: 'save' }
   | { op: 'scope_info' }
-  | { op: 'room_open'; request: { id: string; body: string; frames: (string)[]; previous: string | null; version: number; after: number; outbox: string } }
+  | { op: 'room_open'; request: { id: string; body: string; frames: (string)[]; previous: string | null; version: number; after: number; outbox: string; viewer: boolean } }
   | { op: 'room_exchange'; id: string; client: number; frames: (string)[] }
   | { op: 'scope_open'; id: string; snapshot: string; log: (string)[]; read_only: boolean }
   | { op: 'scope_assign'; id: string }

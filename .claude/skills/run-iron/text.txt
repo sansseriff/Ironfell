@@ -1,5 +1,7 @@
 nav
 ready
+tab Controls
+sleep 800
 key t
 dclick 260 80
 sleep 1500

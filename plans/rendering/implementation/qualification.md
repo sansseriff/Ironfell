@@ -448,8 +448,32 @@ Order:
    cannot be split yet. Its 117,315 clip references are reported as not imported.
    A global allocator that took spare room inside an allocation failed dlmalloc's size check
    while seeding the demo, cause unknown. Reserve between operations, as now.
-6. **Text editing on the canvas**, then **3D spatial queries**, then image planes.
+6. ✅ **Text editing on the canvas** ([text](../../specs/text.md) §7). Next **3D spatial
+   queries**, then image planes.
 7. **Edge quality**: crops against Vello, then computed coverage for thin strokes and edges.
 8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
+
+### One answer per group
+
+22 December 2026. Three costs grew with everything inside a group. Each group now keeps its
+own answer, and a change refreshes only that node and the groups above it.
+Prussia, 29,414 shapes, 1445×1003 at 2×, headless, single runs.
+
+| | Before | After |
+| --- | --- | --- |
+| Pan with everything selected, CPU per frame | 7.2–8.9 ms | 0.5–1.6 ms |
+| Animating the whole drawing | 2.7 frames/s, 365 ms, 121 MB uploaded a frame | 60, ~3 ms |
+| Animating an empty group in it | 7 frames/s, whole page projected | 60 |
+
+* **Boxes** (`engine/boxes.rs`): a selection or snap box per node, in its own space and its
+  parent's. A drag or animation drops only its own path to the root.
+* **Motions** (`engine/motion.rs`): shapes of a moving group of 64 or more keep the position
+  they were projected at. One matrix per group (`Op::Frame` in `core/render/mesh.rs`) carries
+  them on the GPU. Nested groups, layers and clips inside a group follow. The list is redrawn
+  once past twice its scale, and once more when a growing group settles.
+* A group clipped or blurred from outside, or holding a 3D view, still places every shape.
+  So does the first frame of a motion on a page wrapped in one layer (item 3).
+
+`retained-motion.mjs` compares each state with a full redraw at 1× and 2×.
 
 Port each old script with the feature it covers. Four still have no verdict.

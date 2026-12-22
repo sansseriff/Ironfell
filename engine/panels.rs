@@ -120,7 +120,15 @@ struct Page {
     // ranges rather than duplicating an ancestor index per descendant.
     groups: HashMap<NodeId, Vec<std::ops::Range<usize>>>,
     reads: std::collections::HashSet<NodeId>,
+    /// Placed on the page as it was projected; `motions` carry them since.
     items: Vec<(projection::Item, Arc<Recorded>)>,
+    motions: Vec<motion::Motion>,
+}
+/// Whether a group holds only groups, all the way down.
+fn draws_nothing(tree: iron_document::Tree<'_>, id: NodeId) -> bool {
+    tree.children(id).iter().all(|&n| {
+        tree.ty_of(n).is_some_and(|t| t.name() == "group") && draws_nothing(tree, n)
+    })
 }
 fn index_item(
     groups: &mut HashMap<NodeId, Vec<std::ops::Range<usize>>>,
@@ -139,6 +147,18 @@ fn index_item(
     occurrences.entry(item.id).or_default().push(i);
 }
 impl Page {
+    /// Where an item's group has gone since the page was projected.
+    fn moved(&self, i: usize) -> Affine {
+        motion::of(&self.motions, i).map_or(Affine::IDENTITY, |k| self.motions[k].m)
+    }
+    fn world(&self, i: usize) -> Affine {
+        self.moved(i) * self.items[i].0.world
+    }
+    /// The frame an item is recorded in.
+    fn frame(&self, i: usize) -> u32 {
+        motion::of(&self.motions, i).map_or(mesh::PAGE, |k| mesh::GROUPS + k as u32)
+    }
+
     // Only splice after obtaining the final order from the same settled
     // delta as the leaf patches. Retain the actual recordings through moves.
     fn splice(
@@ -155,7 +175,7 @@ impl Page {
             return None;
         }
         // Texture keys still depend on the page offset.
-        if !self.rasters.is_empty() {
+        if !self.rasters.is_empty() || !self.motions.is_empty() {
             return None;
         }
         // Validate all boundaries before changing any indices. A later
@@ -353,6 +373,7 @@ impl Page {
             dirty: true,
             damage: None,
             patched: None,
+            motions: Vec::new(),
         }
     }
 
@@ -375,6 +396,7 @@ impl Page {
     fn update(
         &mut self,
         doc: &Store,
+        page: NodeId,
         delta: &iron_document::Changes,
         work: &mut Work,
     ) -> Result<(), (NodeId, &'static str)> {
@@ -415,6 +437,7 @@ impl Page {
         }
         let mut affected = std::collections::BTreeSet::new();
         let mut moved = std::collections::BTreeSet::new();
+        let mut large = Vec::new();
         let tree = doc.tree();
         for (id, (pose, opacity)) in ids {
             if let Some(indices) = self.occurrences.get(id) {
@@ -431,35 +454,75 @@ impl Page {
                 "let" | "port" | "trace" if tree.children(*id).is_empty() => continue,
                 "group" | "empty" | "use" if pose => {
                     let Some(ranges) = self.groups.get(id) else {
+                        if !opacity && draws_nothing(tree, *id) {
+                            continue;
+                        }
                         return Err((*id, "unprojected group"));
                     };
                     for range in ranges {
                         if opacity && !self.items[range.start].0.opens_opacity(*id) {
                             return Err((*id, "new group opacity layer"));
                         }
-                        moved.extend(range.clone());
+                        if !opacity && range.len() >= motion::LARGE {
+                            large.push((*id, range.clone()));
+                        } else {
+                            moved.extend(range.clone());
+                        }
                     }
                 }
                 _ => return Err((*id, "non-leaf or hidden occurrence")),
             }
         }
+        let mut marks = Vec::new();
+        for (id, range) in large {
+            if self.motions.iter().any(|m| m.is(id, &range)) {
+                continue;
+            }
+            let items = self.items[range.clone()].iter().map(|(item, _)| item);
+            if let Some(m) = motion::Motion::begin(doc, id, range.clone(), items) {
+                // The list changes frame where the group starts and ends.
+                marks.extend([range.start, range.end].into_iter().filter(|&i| i < self.items.len()));
+                self.motions.push(m);
+            } else {
+                moved.extend(range);
+            }
+        }
+        let mut carried = !marks.is_empty();
+        for m in &mut self.motions {
+            let (was, before) = (m.m, m.covers());
+            if m.follow(doc).is_none() {
+                return Err((page, "group far from where it was projected"));
+            }
+            if m.m != was {
+                carried = true;
+                let r = before.union(m.covers());
+                self.damage = Some(self.damage.map_or(r, |d| d.union(r)));
+            }
+        }
         affected.extend(moved.iter().copied());
         let mut edits = Vec::with_capacity(affected.len());
         for i in affected {
-            let Some(item) = self.items[i].0.refresh(doc, moved.contains(&i)) else {
+            let page = moved.contains(&i).then(|| self.moved(i).inverse());
+            let Some(item) = self.items[i].0.refresh(doc, page) else {
                 return Err((self.items[i].0.id, "clip, visibility or layer boundary"));
             };
             edits.push((i, item));
         }
-        self.dirty = !edits.is_empty();
-        self.patched = Some(edits.iter().map(|(i, _)| *i).collect());
+        self.dirty = carried || !edits.is_empty();
+        marks.extend(edits.iter().map(|(i, _)| *i));
+        self.patched = Some(marks);
         work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
+            let moved = self.moved(i);
             let (old, list) = &mut self.items[i];
             let bounds = old
                 .world
                 .transform_rect_bbox(old.bounds)
                 .union(item.world.transform_rect_bbox(item.bounds));
+            for m in self.motions.iter_mut().filter(|m| m.range.contains(&i)) {
+                m.bounds = m.bounds.union(bounds);
+            }
+            let bounds = moved.transform_rect_bbox(bounds);
             self.damage = Some(self.damage.map_or(bounds, |r| r.union(bounds)));
             let cmds = item.take_commands();
             if list.cmds() != cmds {
@@ -569,18 +632,27 @@ impl Panels {
     pub fn hit(&self, doc: &Store, view: &View, point: kurbo::Point) -> Option<&projection::Item> {
         let page = view.page;
         let reach = 5. * view.reach();
-        self.pages
-            .get(&page)?
-            .items
+        let page = self.pages.get(&page)?;
+        let at = point;
+        page.items
             .iter()
+            .enumerate()
             .rev()
-            .find(|(item, list)| {
+            .find(|&(i, (item, list))| {
+                let moved = page.moved(i);
+                let point = moved.inverse() * at;
                 use kurbo::Shape as _;
+                let screen = view.transform * moved * item.world;
+                // Reject by place alone before asking the document anything.
+                // A slider's thumb reaches 3 px past what it draws.
+                let near = screen.transform_rect_bbox(item.bounds.inflate(3., 3.));
+                if !near.inflate(reach, reach).contains(view.transform * at) {
+                    return false;
+                }
                 let path = doc
                     .tree()
                     .ty_of(item.id)
                     .is_some_and(|t| t.name() == "path");
-                let screen = view.transform * item.world;
                 item.hit(doc, point, if path { Some((screen, reach)) } else { None })
                     && list.cmds().iter().all(|cmd| match cmd {
                         DrawCmd::PushClip { transform, shape } => shape
@@ -591,7 +663,7 @@ impl Panels {
                     && interaction::pickable(doc, item.id)
                     && (!path || path_hit(list.cmds(), item.world.inverse() * point, screen, reach))
             })
-            .map(|(item, _)| item)
+            .map(|(_, (item, _))| item)
     }
 
     pub async fn new(canvas: web_sys::OffscreenCanvas) -> Result<Self, JsValue> {
@@ -643,7 +715,7 @@ impl Panels {
         let mut found = None;
         let mut add = |i: usize| {
             let (item, _) = &p.items[i];
-            let r = item.world.transform_rect_bbox(item.bounds);
+            let r = p.world(i).transform_rect_bbox(item.bounds);
             found = Some(found.map_or(r, |b: Rect| b.union(r)));
         };
         p.occurrences
@@ -661,7 +733,7 @@ impl Panels {
         if found.is_none() && home != page {
             for (i, (item, _)) in p.items.iter().enumerate() {
                 if item.embed && composition::embedded(doc.tree(), item.id) == Some(home) {
-                    let r = item.world.transform_rect_bbox(p.items[i].0.bounds);
+                    let r = p.world(i).transform_rect_bbox(item.bounds);
                     found = Some(found.map_or(r, |b: Rect| b.union(r)));
                 }
             }
@@ -879,7 +951,7 @@ impl Panels {
                             )
                         });
                     } else if let Some(p) = &mut old {
-                        match p.update(doc, delta, gpu.work) {
+                        match p.update(doc, view.page, delta, gpu.work) {
                             Ok(()) => {
                                 if spliced {
                                     p.damage = None;
@@ -941,8 +1013,12 @@ impl Panels {
                 panel.policy = view.policy.clone();
             }
             panel.overlay = preview.cloned();
-            let translated = !dirty
-                && page.is_some()
+            if let Some(page) = page.filter(|_| dirty) {
+                panel.scene.carry(page.motions.iter().map(|m| m.m));
+            }
+            let strain = panel.scene.strain();
+            let same = panel.stamp == Some(stamp);
+            let placed = page.is_some()
                 && panel.stamp.is_some_and(|(id, extent, m, orbit, dpr)| {
                     (id, extent, orbit, dpr) == (view.page, size, view.orbit, view.dpr)
                         && m != view.transform
@@ -953,29 +1029,40 @@ impl Panels {
                     page.is_some_and(|p| p.items.len() > ROUGH_ITEMS),
                 ) {
                     Some(mesh::Placed::Exact) => {
-                        gpu.work.pan_replays += 1;
-                        panel.rough = None;
+                        gpu.work.pan_replays += u64::from(!dirty);
+                        panel.rough = panel.rough.filter(|_| strain > 1.01);
                         true
                     }
                     Some(mesh::Placed::Rough) => {
-                        gpu.work.zoom_replays += 1;
+                        gpu.work.zoom_replays += u64::from(!dirty);
                         panel.rough = Some(now_ms());
                         true
                     }
                     None => false,
                 };
-            // Edits that kept every item in place redraw their segments alone.
+            // A growing group shows curves flattened for a smaller one until
+            // it settles.
+            if dirty && strain > 1.01 {
+                panel.rough = Some(now_ms());
+            }
+            let translated = placed && !dirty;
+            // Edits that kept every item in place redraw their segments alone,
+            // and groups that only moved redraw none.
             let patch = page
                 .filter(|_| {
                     dirty
-                        && panel.stamp == Some(stamp)
-                        && panel.rough.is_none()
+                        && (same || placed)
+                        && strain <= 2.
+                        && !panel.sharpen_due()
                         && panel.embeds.is_empty()
                 })
-                .and_then(|p| panel.scene.segments_of(p.patched.as_ref()?));
+                .and_then(|p| match p.patched.as_deref()? {
+                    [] => panel.scene.anchor().map(|_| Vec::new()),
+                    items => panel.scene.segments_of(items),
+                });
             let rebuild = (dirty && patch.is_none())
                 || (!dirty && !translated && (panel.stamp != Some(stamp) || panel.sharpen_due()));
-            let patched = patch.is_some();
+            let patched = patch.as_ref().map(Vec::len);
             let more = panel.loading && !dirty && !rebuild;
             if rebuild {
                 panel.rough = None;
@@ -1002,7 +1089,7 @@ impl Panels {
             if redraw {
                 changed = true;
                 *counts.entry(view.id.clone()).or_default() += 1;
-                collect |= dirty || rebuild || more;
+                collect |= rebuild || more || patched.is_some_and(|n| n > 0);
                 panel.stamp = Some(stamp);
                 gpu.work.note(|| {
                     format!(
@@ -1012,7 +1099,9 @@ impl Panels {
                             "3D"
                         } else if translated {
                             "view replay"
-                        } else if patched {
+                        } else if patched == Some(0) {
+                            "group motion"
+                        } else if patched.is_some() {
                             "page patch"
                         } else if dirty {
                             "page change"
@@ -1311,35 +1400,21 @@ impl Painter<'_> {
             }
             doc.resolver().lighting(&chain, chain.len() - 1, selected)
         };
-        let mut highlight = None;
         let mut hover_bounds = None;
         let mut hover_path = kurbo::BezPath::new();
-        for (id, hovered) in selected
-            .map(|id| (id, false))
-            .into_iter()
-            .chain(panel.hover.iter().map(|&id| (id, true)))
-        {
-            let hover_mode = if hovered {
-                lighting(id, false)
-            } else {
-                String::new()
-            };
+        let shown = |id: NodeId| {
             let direct = page.occurrences.get(&id).into_iter().flatten().copied();
-            let descendants = page
-                .groups
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .cloned()
-                .flatten();
-            for i in direct.chain(descendants) {
+            let descendants = page.groups.get(&id).into_iter().flatten().cloned().flatten();
+            direct.chain(descendants).filter(|&i| !page.items[i].0.hidden)
+        };
+        let screen = |i: usize| view.transform * page.world(i);
+        let covers = |i: usize| screen(i).transform_rect_bbox(page.items[i].0.bounds);
+        for &id in &panel.hover {
+            let hover_mode = lighting(id, false);
+            for i in shown(id) {
                 let (item, list) = &page.items[i];
-                let m = view.transform * item.world;
-                let r = m.transform_rect_bbox(item.bounds);
-                if !item.hidden && !hovered {
-                    highlight = Some(highlight.map_or(r, |b: Rect| b.union(r)));
-                }
-                if !item.hidden && hovered && hover_mode != "none" {
+                let (m, r) = (screen(i), covers(i));
+                if hover_mode != "none" {
                     hover_bounds = Some(hover_bounds.map_or(r, |b: Rect| b.union(r)));
                     if id == item.id
                         && hover_mode == "shape"
@@ -1366,14 +1441,15 @@ impl Painter<'_> {
         }
         let mut frame = tools::Overlay::default();
         if panel.overlay.is_none()
-            && let (Some(id), Some(r)) = (selected, highlight)
+            && let Some(id) = selected.filter(|&id| shown(id).next().is_some())
         {
             if !doc.writes_frozen() {
                 transform::overlay(doc, self.boxes, id, view, kurbo::Point::ORIGIN, &mut frame);
             }
             if frame.outline.elements().is_empty() && lighting(id, true) != "none" {
                 use kurbo::Shape;
-                frame.outline = r.to_path(0.1);
+                let r = shown(id).map(covers).reduce(|a, b| a.union(b));
+                frame.outline = r.unwrap_or_default().to_path(0.1);
             }
         }
         let overlay = panel.overlay.as_ref().unwrap_or(&frame);
@@ -1557,6 +1633,7 @@ impl Painter<'_> {
         }
         if rebuild {
             scene.reset();
+            scene.carry(page.motions.iter().map(|m| m.m));
             embeds.clear();
             let mut complete = true;
             let bg = background(doc, view.page);
@@ -1583,6 +1660,9 @@ impl Painter<'_> {
             *drawn = page.items.len();
             for (i, (item, list)) in page.items.iter().enumerate() {
                 let (before, tessellated) = (now_ms(), self.geometry.tessellated);
+                if !page.motions.is_empty() {
+                    scene.frame(page.frame(i));
+                }
                 complete &= self.item(scene, embeds, page, item, list, view.transform, viewport);
                 // Replaying geometry that is already built never cuts the page short.
                 if self.geometry.tessellated != tessellated {
@@ -1601,7 +1681,7 @@ impl Painter<'_> {
             self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
             self.work.prepared_draws += scene.draw_count() as u64;
             if complete {
-                scene.retain(self.d, view.transform);
+                scene.retain(self.d, self.q, view.transform);
             }
         }
         for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
@@ -1734,8 +1814,11 @@ impl Painter<'_> {
         let mut more = true;
         while more && next < len {
             let first = next;
-            let mut fresh = mesh::Scene::default();
+            let mut fresh = scene.part();
             loop {
+                if !page.motions.is_empty() {
+                    fresh.frame(page.frame(next));
+                }
                 let (item, list) = &page.items[next];
                 self.item(&mut fresh, &mut Vec::new(), page, item, list, anchor, Rect::ZERO);
                 next += 1;
@@ -1749,7 +1832,7 @@ impl Painter<'_> {
             self.work.placements += (next - first) as u64;
             self.work.batch_bytes += scene.append(self.d, first..next, fresh) as u64;
         }
-        scene.retain(self.d, anchor);
+        scene.retain(self.d, self.q, anchor);
         // During a rough zoom the kept list is already placed.
         scene.place(self.q, view, true);
         next
@@ -1764,10 +1847,15 @@ impl Painter<'_> {
         view: Affine,
     ) {
         let anchor = scene.anchor().expect("kept list");
+        let changed = !parts.is_empty();
         for (index, items) in parts {
-            let mut fresh = mesh::Scene::default();
+            let mut fresh = scene.part();
             self.work.placements += items.len() as u64;
-            for (item, list) in &page.items[items] {
+            for i in items {
+                let (item, list) = &page.items[i];
+                if !page.motions.is_empty() {
+                    fresh.frame(page.frame(i));
+                }
                 self.item(
                     &mut fresh,
                     &mut Vec::new(),
@@ -1780,8 +1868,10 @@ impl Painter<'_> {
             }
             self.work.batch_bytes += scene.replace(self.d, index, fresh) as u64;
         }
-        scene.retain(self.d, anchor);
-        scene.place(self.q, view, false);
+        if changed {
+            scene.retain(self.d, self.q, anchor);
+        }
+        scene.place(self.q, view, true);
     }
 
     fn spatial(

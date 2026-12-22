@@ -39,6 +39,8 @@ impl Clip {
 #[derive(Default)]
 struct Scope {
     path: Vec<NodeId>,
+    /// Each path node's placement on the page, and how many clips enclose it.
+    placed: Vec<(Affine, usize)>,
     clips: Vec<Clip>,
 }
 
@@ -123,6 +125,7 @@ impl Collection {
             collections: vec![],
         };
         let mut world = Affine::IDENTITY;
+        let mut placed = vec![];
         for &id in &self.path {
             let paint = Paint { doc, id };
             // A boundary can live on the first or last old leaf, or on
@@ -142,10 +145,12 @@ impl Collection {
             if !world.is_finite() || world.determinant() == 0. {
                 return None;
             }
+            placed.push((world, scene.clips.len()));
             scene.clip(id, world);
         }
         scene.scope = Rc::new(Scope {
             path: self.path.clone(),
+            placed,
             clips: scene.clips.clone(),
         });
         added
@@ -250,11 +255,19 @@ impl Item {
     pub fn ancestors(&self) -> &[NodeId] {
         &self.scope.path
     }
+    /// An ancestor's place in `ancestors`, its placement when projected, and
+    /// how many clips enclose it.
+    pub fn ancestor(&self, id: NodeId) -> Option<(usize, Affine, usize)> {
+        let i = self.scope.path.iter().position(|&n| n == id)?;
+        let (world, clips) = self.scope.placed[i];
+        Some((i, world, clips))
+    }
 
     // Retain inherited clips in world coordinates. A moved leaf only needs
     // to re-express them in its own local space. A group move invalidates
-    // the bases on this occurrence's path, including descendant clips.
-    pub fn refresh(&self, doc: &Store, moved_group: bool) -> Option<Self> {
+    // the bases on this occurrence's path, including descendant clips, and
+    // gives the page space to measure them again in (`motion.rs`).
+    pub fn refresh(&self, doc: &Store, moved_group: Option<Affine>) -> Option<Self> {
         let mut base = self.inherited?;
         let mut scene = Scene {
             collections: vec![],
@@ -264,8 +277,9 @@ impl Item {
             clips: self.scope.clips.clone(),
             scope: self.scope.clone(),
         };
-        if moved_group {
-            base = Affine::IDENTITY;
+        if let Some(page) = moved_group {
+            base = page;
+            let mut placed = vec![];
             scene.clips.clear();
             for &id in &self.scope.path {
                 // Embed frames and inherited filter bases require full traversal.
@@ -278,10 +292,12 @@ impl Item {
                 if !base.is_finite() || base.determinant() == 0. {
                     return None;
                 }
+                placed.push((base, scene.clips.len()));
                 scene.clip(id, base);
             }
             scene.scope = Rc::new(Scope {
                 path: self.scope.path.clone(),
+                placed,
                 clips: scene.clips.clone(),
             });
         }
@@ -421,15 +437,19 @@ impl Scene<'_> {
         }
     }
 
-    fn descend(&mut self, id: NodeId, source: NodeId, world: Affine, depth: usize) {
+    /// `outer` is how many clips enclose `id` itself.
+    fn descend(&mut self, id: NodeId, source: NodeId, world: Affine, outer: usize, depth: usize) {
         if self.doc.tree().children(source).is_empty() {
             return;
         }
         let parent = self.scope.clone();
         let mut path = parent.path.clone();
         path.push(id);
+        let mut placed = parent.placed.clone();
+        placed.push((world, outer));
         self.scope = Rc::new(Scope {
             path,
+            placed,
             clips: self.clips.clone(),
         });
         self.children(source, world, depth);
@@ -510,7 +530,7 @@ impl Scene<'_> {
                     let r = Rect::new(n(&frame.x0), n(&frame.y0), n(&frame.x1), n(&frame.y1));
                     self.clips.push(Clip::new(world, r.into()));
                 }
-                self.descend(id, source, world, depth + 1);
+                self.descend(id, source, world, outer, depth + 1);
             }
         } else if ty == "raster" {
             let w = paint.num("size.w", 100.);
@@ -529,7 +549,7 @@ impl Scene<'_> {
             }
         } else if let Some(template) = expand::reference_template(tree, id) {
             if depth < 32 {
-                self.descend(id, template, world, depth + 1);
+                self.descend(id, template, world, outer, depth + 1);
             }
         } else {
             if matches!(
@@ -562,7 +582,7 @@ impl Scene<'_> {
                     self.push(id, world, bounds, list, false, leaf.then_some(base));
                 }
             }
-            self.descend(id, id, world, depth);
+            self.descend(id, id, world, outer, depth);
         }
         if leaf && first == self.items.len() && !is_mask(doc, id) {
             self.dormant(id, base, world);

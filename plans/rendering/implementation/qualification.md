@@ -549,7 +549,7 @@ compares every pixel an edge crosses. Differences are of 255.
 | Circles, turned boxes, stars | 23.3 / 81 | 5.8 / 26 |
 | Inter at 9 to 20 px | 24.2 / 127 | 6.8 / 61 |
 
-- **In motion, 4 samples**, as before, so nothing that moves costs more. 3D views had no
+- **In motion, 4 samples** for what is large ([changed boxes](#changed-boxes) keep the rest fine). 3D views had no
   smoothing at all and now have the same 4.
 - **At rest, 36.** 120 ms after the last change a panel is drawn at three times its size, in
   nine tiles of its own size, and each 3 x 3 block averaged (`core/render/gather.rs`). It needs
@@ -560,13 +560,45 @@ compares every pixel an edge crosses. Differences are of 255.
 - **One tile a frame.** On the 14,407-node coat of arms at 2x the whole of it took the GPU up
   to 82 ms at once. Spread out, one frame takes about 25 ms for the layers and the rest about
   5 ms. A 50,326-node map stays under 13 ms a frame. The picture is swapped in when complete,
-  and any change drops it.
+  and what changed meanwhile is drawn over it.
 - Curves are flattened to 0.06 px instead of 0.12, which was the larger error at 36 samples.
 
 Computed coverage for thin strokes (Rive's fade) was not needed at rest. A stroke under a pixel
-that is animated slowly can still shimmer. Handles and selection outlines are still drawn with
+that is animated over a large area can still shimmer. Handles and selection outlines are still drawn with
 4 samples. Drawing in tiles moves the viewport outside the target, which WebGPU allows. It was
 checked in Chrome only.
 
 `frame_stats` says `settled` once nothing more will be drawn. Tests that compare pictures wait
 for it (`settled.mjs`).
+
+## Changed boxes
+
+22 December 2026, `iron_engine`. One small animation used to redraw the whole view, so nothing
+in it was ever drawn finely. A page now keeps up to eight boxes of what changed, in its own
+units (`engine/damage.rs`), and each view draws only those over the picture it has.
+
+- **Boxes** hold a shape's old and new place, with its strokes and blurs. They are drawn with
+  as many samples, up to 36, as cost no more pixels than drawing the view once. Past half the
+  view everything is drawn, with 4.
+- **What stands still gets its fine edges** though something else moves. The finer picture is
+  drawn a tile a frame as before, and boxes that changed since are drawn over it at the end.
+- **A pan** moves the picture by whole pixels and draws the two strips it uncovers. A zoom, a
+  resize and a page with a 3D view on it that pans still draw everything.
+- **An embedded 3D view** that changed is a box of its page.
+
+GPU time from submission to done, 1600x1000 at 2x, headless Chrome, single runs, median / worst:
+
+| | Pan | A 40 px box turning | A shape over most of the page moving |
+|---|---:|---:|---:|
+| Coat of arms, 14,407 nodes | 7.4 / 15 ms | 2.7 / 4 ms | 10.3 / 19 ms |
+| Railway map, 50,326 nodes | 5.5 / 7 ms | 4.1 / 8 ms | 5.6 / 9 ms |
+| Koppen map | 5.7 / 10 ms | 10.6 / 94 ms | 170 / 235 ms |
+
+Before, every frame drew the whole view; the last column is the nearest to that measured here,
+not a run of the old build. The 94 ms was not traced. A tile of the finer picture is likely.
+
+`retained-boxes.mjs` compares boxes and strips with a full redraw at 1x and 2x. A pixel may be
+off by one of its 36 samples, because drawing from another corner rounds differently; one pixel
+in some cases was. `engine/tests/edges.rs` compares a box byte for byte.
+
+What comes next is in [caching for massive documents](caching.md).

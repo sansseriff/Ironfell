@@ -12,7 +12,7 @@ page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.text().includes('panicked at')) errors.push(m.text()); });
 const assert = (ok: unknown, why: string) => { if (!ok) throw new Error(why); };
 try {
-  await page.goto(process.env.URL ?? 'http://localhost:5188/Ironfell/?gfx=webgl2&demo&showcase=0');
+  await page.goto(process.env.URL ?? 'http://localhost:5188/Ironfell/?demo&showcase=0');
   await page.waitForFunction(async () => !!(window as any).__iron && (await (window as any).__iron.view({ fidelity: 'full' })).includes('name="square"'), { timeout: 180000 });
   await page.locator('.loading').waitFor({ state: 'detached' });
   await page.locator('[data-view-strip]').first().waitFor();
@@ -60,7 +60,6 @@ try {
   await page.getByRole('option', { name: 'Light', exact: true }).click();
   await page.screenshot({ path: resolve(out, 'settings-light.png') });
   await page.getByRole('tab', { name: 'Performance', exact: true }).click();
-  await page.getByRole('button', { name: '2D renderer', exact: true }).waitFor();
   await page.getByLabel('Run in a worker', { exact: true }).waitFor();
   await page.screenshot({ path: resolve(out, 'settings-performance.png') });
   await page.getByRole('tab', { name: 'Workspace', exact: true }).click();

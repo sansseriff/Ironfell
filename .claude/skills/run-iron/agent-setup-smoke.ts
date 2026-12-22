@@ -41,7 +41,7 @@ const host = await startHost({
   installCommands: { claude: place('claude', CLAUDE), codex: 'echo no network >&2; exit 6' },
 });
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 let ok = false;
 try {
   const context = await browser.newContext({ viewport: { width: 1200, height: 860 }, permissions: ['clipboard-read', 'clipboard-write'] });
@@ -94,7 +94,7 @@ try {
   if (await page.locator('.welcome').count()) throw new Error('the first-run page came back');
 
   // Settings: choose a program that does not run, put it back, sign out.
-  await page.goto(`${url}?gfx=webgl2&demo&agents&layout=default`);
+  await page.goto(`${url}?demo&agents&layout=default`);
   await page.waitForFunction(() => !!(globalThis as any).__documentOpened && !document.querySelector('.loading'), null, { timeout: 30_000 });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Agents' }).click();

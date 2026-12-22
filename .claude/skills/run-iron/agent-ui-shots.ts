@@ -61,7 +61,7 @@ const ask = { kind: 'user', id: 'u2', turnId: 't2', text: 'Now make it a reusabl
 
 type Case = { name: string; path: string; providers?: any[]; threads?: any[]; setup?: any; size?: [number, number]; act?: (page: Page) => Promise<void>; full?: boolean };
 const setup = (extra = {}) => ({ welcomeDone: false, authFlow: null, installJob: null, ...extra });
-const APP = '?gfx=webgl2&demo&agents&layout=default';
+const APP = '?demo&agents&layout=default';
 const WELCOME = '?agents&welcome';
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message the agent' }).first();
 const clickIf = async (page: Page, name: RegExp) => { const b = page.getByRole('button', { name }).first(); if (await b.count()) await b.click(); };
@@ -91,7 +91,7 @@ const CASES: Case[] = [
   { name: 'settings-appearance', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.getByRole('tab', { name: 'Appearance' }).click(); } },
   { name: 'scopes-list', path: '', setup: { welcomeDone: true, authFlow: null, installJob: null }, act: async p => {
     for (const [kind, name] of [['demo', 'Beam expander'], ['empty', 'Cryostat wiring'], ['empty', 'Pendulum lesson']]) {
-      await p.goto(`${base}?gfx=webgl2&new=${kind}`);
+      await p.goto(`${base}?new=${kind}`);
       await p.waitForFunction(() => /scope=/.test(location.search) && !document.querySelector('.loading') && !!(globalThis as any).__documentOpened, null, { timeout: 30_000 });
       await p.evaluate(async n => { await (window as any).__iron.scopes.rename(n); await (window as any).__iron.flush(); }, name);
     }

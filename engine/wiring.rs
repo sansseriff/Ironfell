@@ -18,7 +18,7 @@ type Color = [f32; 4];
 const TEAL: Color = [0.05, 0.72, 0.58, 1.];
 const VIOLET: Color = [0.49, 0.30, 1., 1.];
 const GHOST: Color = [0.66, 0.55, 1., 1.];
-const WHITE: Color = [1.; 4];
+pub const WHITE: Color = [1.; 4];
 const GREY: Color = [0.35, 0.35, 0.42, 1.];
 const REST: Color = [0.45, 0.55, 0.75, 0.85];
 const BLUE: Color = [0.05, 0.6, 1., 1.];
@@ -49,15 +49,15 @@ pub struct Mark {
     pub within: Option<Rect>,
 }
 
-fn filled(shape: impl Shape, fill: Color) -> Mark {
+pub fn filled(shape: impl Shape, fill: Color) -> Mark {
     Mark { path: shape.to_path(0.1), fill: Some(fill), stroke: None, within: None }
 }
-fn drawn(shape: impl Shape, width: f64, color: Color, dashed: bool) -> Mark {
+pub fn drawn(shape: impl Shape, width: f64, color: Color, dashed: bool) -> Mark {
     Mark { path: shape.to_path(0.1), fill: None, stroke: Some((width, color, dashed)), within: None }
 }
 
 /// A name's outline and width.
-fn words(text: &str, size: f64) -> (BezPath, f64) {
+pub fn words(text: &str, size: f64) -> (BezPath, f64) {
     let style = iron_text::TextStyle { size: size as f32, weight: 550., ..Default::default() };
     let l = iron_text::engine().layout(text, &style, &[], None);
     ((*l.outline).clone(), l.width)

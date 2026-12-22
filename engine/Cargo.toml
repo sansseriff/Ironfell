@@ -14,6 +14,7 @@ sha2 = "0.10"
 png = "0.18"
 iron_spatial = { path = "../core/iron_spatial" }
 iron_document = { path = "../core/iron_document" }
+iron_sync = { path = "../core/iron_sync" }
 serde.workspace = true
 serde_json.workspace = true
 glam = "0.32"

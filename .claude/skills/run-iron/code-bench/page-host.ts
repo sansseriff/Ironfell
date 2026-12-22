@@ -50,7 +50,9 @@ export class PageHost {
     h.page.on("pageerror", (e) => h.errors.push(String(e)));
     h.page.on("console", (m) => {
       const t = m.text().replace(/%c/g, "").replace(/ color:.*$/s, "").trim();
-      if (m.type() === "error") h.errors.push(t);
+      // The agent host (port 4319) is optional, and says nothing of the page.
+      const host = /:4319\b/.test(m.location().url + t);
+      if (m.type() === "error" && !host) h.errors.push(t);
       h.logs.push(t);
       if (h.logs.length > 2000) h.logs.splice(0, 1000);
     });

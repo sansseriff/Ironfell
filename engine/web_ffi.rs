@@ -1,4 +1,8 @@
 use super::*;
+#[path = "capture.rs"]
+mod capture;
+#[path = "probe.rs"]
+mod probe;
 #[path = "clipboard.rs"]
 mod clipboard;
 use iron_document::composition::{self, Dims};
@@ -47,6 +51,10 @@ pub struct Editor {
     crop: Option<(String, crop::Crop)>,
     photos: photos::Bin,
     hovered: Option<NodeId>,
+    /// Nodes an HTML panel points at, wherever they are drawn.
+    probe: Vec<NodeId>,
+    marked: Vec<NodeId>,
+    captures: capture::Captures,
     hover_panel: Option<String>,
     cursor: String,
     snapping: bool,
@@ -234,6 +242,9 @@ impl Editor {
             crop: None,
             photos: Default::default(),
             hovered: None,
+            probe: vec![],
+            marked: vec![],
+            captures: Default::default(),
             hover_panel: None,
             cursor: String::new(),
             snapping: true,
@@ -318,36 +329,40 @@ impl Editor {
             });
         }
     }
+    fn view_focus(&self, v: &View) -> Focus {
+        let tree = self.doc.tree();
+        let mut scope = self
+            .selection
+            .first()
+            .filter(|&&id| composition::composition_of(tree, id) == Some(v.page))
+            .map(|&id| contexts::chain_of(tree, id))
+            .unwrap_or_default();
+        scope.pop();
+        let mut states = Vec::new();
+        if self.editing_panel.as_ref() == Some(&v.id) {
+            states.push("editing-points");
+        }
+        if tree
+            .children(v.page)
+            .iter()
+            .any(|&c| iron_document::expand::main_definition(tree, c).is_some())
+        {
+            states.push("main");
+        }
+        Focus {
+            world: Some(v.page),
+            scope,
+            states,
+        }
+    }
     fn publish_focus(&mut self) {
         let previous = std::mem::take(&mut self.keymaps);
-        let tree = self.doc.tree();
         let r = self.doc.resolver();
         let global = r.workspace_values();
         self.editing_panel = self.points.as_ref().map(|p| p.panel.clone());
-        for v in &mut self.views {
-            let mut scope = self
-                .selection
-                .first()
-                .filter(|&&id| composition::composition_of(tree, id) == Some(v.page))
-                .map(|&id| contexts::chain_of(tree, id))
-                .unwrap_or_default();
-            scope.pop();
-            let mut states = Vec::new();
-            if self.editing_panel.as_ref() == Some(&v.id) {
-                states.push("editing-points");
-            }
-            if tree
-                .children(v.page)
-                .iter()
-                .any(|&c| iron_document::expand::main_definition(tree, c).is_some())
-            {
-                states.push("main");
-            }
-            let policy = r.view_values(&Focus {
-                world: Some(v.page),
-                scope,
-                states,
-            });
+        let focuses: Vec<_> = self.views.iter().map(|v| self.view_focus(v)).collect();
+        for (v, focus) in self.views.iter_mut().zip(focuses) {
+            let policy = r.view_values(&focus);
             let changed = v.policy != policy;
             v.policy = policy;
             let values = &v.policy;
@@ -665,6 +680,7 @@ impl Editor {
                     self.selection.first().copied(),
                     overlay.as_ref(),
                     self.hover_panel.as_deref().zip(self.hovered),
+                    &[&self.probe[..], &self.marked[..]].concat(),
                     self.gesture.as_ref().and_then(|(panel, g)| match g {
                         Gesture::Drag(MoveDrag { snap: Some(s), .. }) => {
                             Some((panel.as_str(), s.guides()))
@@ -696,6 +712,7 @@ impl Editor {
             self.revision += 1;
             self.changed = retry;
         }
+        self.advance_captures();
         if self.gesture.is_none() && self.hover_dirty {
             self.update_hover();
         }
@@ -825,6 +842,37 @@ impl Editor {
                 self.changed |= self.gpu.as_mut().is_some_and(|g| g.arrived(hash));
                 json!({"ok":true,"hash":hash,"width":size.x,"height":size.y})
             }
+            "picture" => {
+                let (source, region, density, panel): (String, _, _, _) =
+                    serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
+                match self.picture(&source, region, density, panel) {
+                    Ok(ticket) => json!({"ok":true,"ticket":ticket}),
+                    Err(error) => json!({"ok":false,"error":error}),
+                }
+            }
+            "picture_poll" => {
+                let (ticket, cancel) =
+                    serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
+                self.picture_poll(ticket, cancel)
+            }
+            "narrative_probe" => {
+                let (node, action): (String, String) =
+                    serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
+                self.narrative_probe(&node, &action)
+            }
+            "focus" | "view_context" => {
+                let [Value::String(arg)] = args else {
+                    return Err("expected one string".into());
+                };
+                match if name == "focus" {
+                    self.focus(arg).map(|()| json!({"ok":true}))
+                } else {
+                    self.view_context(arg)
+                } {
+                    Ok(v) => v,
+                    Err(error) => json!({"ok":false,"error":error}),
+                }
+            }
             "frame_trace" => return self.trace_command(args),
             "clock_read" if args.is_empty() => clock::clock_read(&mut self.doc)?,
             "machine_view" | "clock_set" | "timeline_axis" => {
@@ -915,6 +963,14 @@ impl Editor {
                 json!({"enabled":self.snapping,"guides":[]})
             }
             _ => {
+                let version = self.doc.authored().version();
+                if let Some(reply) = ops::call(&mut self.doc, name, args) {
+                    if self.doc.authored().version() != version {
+                        self.changed = true;
+                        self.selection.retain(|&id| self.doc.tree().is_live(id));
+                    }
+                    return reply;
+                }
                 let before = self.instance.clone();
                 let reply = self.call(name, args)?;
                 if self.instance != before {
@@ -1877,6 +1933,7 @@ pub fn needs_frame(id: u64) -> bool {
         e.reset
             || e.changed
             || e.continuous
+            || e.captures.waiting()
             || e.doc.changes_pending()
             || e.doc.query_tick_due()
             || e.doc.authored().version().0 != e.version

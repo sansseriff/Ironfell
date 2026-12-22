@@ -34,7 +34,7 @@ The two raw WebGPU implementations use the [same WGSL](stack.wgsl),
 24-byte position/color stream, u32 indices, reverse-Z depth24plus, one
 64-byte matrix write and one pass. [Rust](stack.rs) uses wgpu 30 through
 wasm-bindgen. The test binary also contains Bevy, but this path never
-constructs an App. [JavaScript](../../../.claude/skills/run-iron/stack-bare.mjs)
+constructs an App. JavaScript (`stack-bare.mjs`, retired)
 uses browser APIs directly. WebGL2 uses equivalent GLSL with depth
 remapping. The GL copy control enables offscreen RGBA8 rendering, an
 explicit resolve at 4× and a vertically flipped canvas blit. It approximates
@@ -78,7 +78,7 @@ python3 benchmarks/render/coax3d/check_stack.py "$STACK_DIR" "$STACK_DIR/stack.j
 
 ## Which calls survive the abstractions?
 
-The [page harness](../../../.claude/skills/run-iron/stack-page.mjs) wraps selected
+The page harness (`stack-page.mjs`, retired) wraps selected
 browser API functions for the audit. Here is one 4× frame with a merged
 city. All paths issue one indexed scene draw.
 

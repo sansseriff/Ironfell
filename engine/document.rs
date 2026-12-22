@@ -1154,7 +1154,7 @@ fn inspector_value(current: &iron_document::Value, text: &str) -> Result<iron_do
     value.ok_or_else(|| format!("{t:?} is not a {:?}", current.kind()))
 }
 
-fn inspector_targets(node: &str, options: &Json) -> Result<Vec<NodeId>, String> {
+pub(super) fn inspector_targets(node: &str, options: &Json) -> Result<Vec<NodeId>, String> {
     let names: Vec<String> = match options.get("nodes") {
         Some(nodes) => serde_json::from_value(nodes.clone()).map_err(|e| e.to_string())?,
         None => vec![node.to_owned()],

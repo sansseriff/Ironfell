@@ -372,7 +372,7 @@ The production path has one resolution level. Its full edge payload, per-stroke 
 
 ### What the final pan test proved
 
-[Browser harness](../../.claude/skills/run-iron/retained-line.mjs) · [eight timing windows](../../benchmarks/render/retained-pan.csv) · [integration notes](retained-series.md)
+Browser harness (`retained-line.mjs`, retired) · [eight timing windows](../../benchmarks/render/retained-pan.csv) · [integration notes](retained-series.md)
 
 Two different-size plots in **one panel** shared one five-point source. A 64-byte initial geometry write served both. Editing the interior sample changed its two incident edges, requiring a 32-byte write. Undo and redo restored the expected counts and centroids of colored pixels. WebGPU instrumentation observed the writes. WebGL2 exercised the pixel checks. The native suite passed 689 tests with nine ignored. Both browser smoke runs passed six assertions. This does not prove first-frame freshness, arbitrary selection, cross-panel lifetime or pixel equivalence between renderers.
 
@@ -441,6 +441,6 @@ The main unanswered question is how much recurring work Iron can eliminate **whi
 - [Original live comparison and commands](../../benchmarks/render/coax.md) · [host controls](../../benchmarks/render/host.md) · [native vector comparison](../../benchmarks/render/vector.md) · [native retained polygons](../../benchmarks/render/README.md)
 - [Direct camera modes](../../benchmarks/render/coax3d/README.md) · [Bevy capability audit](../../benchmarks/render/coax3d/bevy.md) · [stage removals](../../benchmarks/render/coax3d/cuts.md) · [prepared phase prototype](../../benchmarks/render/coax3d/delta.md) · [live replay](../../benchmarks/render/coax3d/retained.md)
 - [Interactive mixed-frame profile](../../benchmarks/render/results/frame.html) · [profile interpretation](../../benchmarks/render/frame/README.md) · [composition controls](../../benchmarks/render/frame/split.md)
-- [Series implementation and test instructions](retained-series.md) · [browser driver](../../.claude/skills/run-iron/retained-line.mjs) · [pan windows](../../benchmarks/render/retained-pan.csv) · [collected benchmark results](../../benchmarks/render/results/)
+- [Series implementation and test instructions](retained-series.md) · browser driver (`retained-line.mjs`, retired) · [pan windows](../../benchmarks/render/retained-pan.csv) · [collected benchmark results](../../benchmarks/render/results/)
 
 The private coax document and screenshots are excluded. Raw measurements and fixture hashes support auditing. Independent live reproduction requires access to the same input. Benchmark reports refer to their own revisions, build flags and local dependencies. Scripts that temporarily replace served Wasm should run in a disposable environment. This retrospective collected existing measurements and introduced no new timing runs.

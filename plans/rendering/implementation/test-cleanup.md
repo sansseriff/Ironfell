@@ -1,29 +1,19 @@
 # Test cleanup and the parity gap it exposed
 
-21 December 2026 · Proposed. Nothing here is deleted yet. Each behaviour
+21 December 2026 · The delete list was approved and removed: 42 scripts and the 16
+benchmarks/render runners that called them, 6,151 lines. Each behaviour
 script in run-iron was run once against iron_engine (WebGPU, Chrome, 1×,
 45 s limit), four at a time. 28 of the 46 `.txt` scripts contain no `assert`,
 so they fail only when a command throws. A clean exit from one proves little.
 
-## Delete: measures the retired renderer
+## Deleted: measured the retired renderer
 
-Their results are already recorded in the linked benchmark notes. They call
-`timings` or `raster`, need the Bevy coax probe, or compare engines we no
-longer develop.
-
-* **Render and tile benchmarks (~1,870 lines).** bench-instances, bench-large-svg,
-  bench-group-raf, bench-interaction, instance-pixels, raster-pixels, perf-square,
-  perf-square-demo, single-tab, idle, selection-cache and plot-perf (`.txt`),
-  bench-render.sh, bench-render-table.py, raster-pixels.py, heavy-scene.ts,
-  vias-chat.ts, compare-renderers.ts, build-renderer-probe.sh, read-zulip.ts.
-  First replace bench-large-svg with a short iron_engine large-SVG check.
-* **Trial D experiments (~3,800 lines).** frame-profile, lifecycle, reactive-render,
-  replay-cpu, split, retained-line, mesh-scale, mesh-gpu, mesh-audit, mesh-post,
-  stack, stack-bare, stack-page, delta, canvas-cpu, science, plot, coax-cpu,
-  point-cost, point-stream, packed-producer, two-views (`.mjs`). Deleting these
-  makes the `run.sh` and `check_*.py` files in benchmarks/render unusable, so remove
-  those callers in the same change and leave the written results and raw data.
-  Keep coax-counters.mjs. retained-cost, retained-passes and coax-viewer import it.
+Render and tile benchmarks for Bevy and Vello, and the Trial D experiments. Their
+written results and raw data stay under plans/rendering and benchmarks/render. To
+rerun one, check out b79ae720. Left in place: `run-iron/vias-chat/` (a recorded chat
+that only the deleted vias-chat.ts replayed), renderer-sanity.html and
+core/iron_renderer_probe. The `patch.py` and `check.py` files in benchmarks/render
+have no runner now.
 
 ## Port: the behaviour is wanted, iron_engine or the script is behind
 
@@ -46,17 +36,20 @@ entities, gestures, picking and regression hit the 45 s limit. No verdict.
 
 ## Operations iron_engine does not implement
 
-Called by the shell or SDK, implemented by engine-bevy, and answered "unknown
-document operation" in the live editor. A control call to `frame_stats` succeeded.
+Restored on 21 December: agent pictures, the narrative panel, Layers and inspector
+authoring, tables, text styles, fonts, SVG export, focus and cross-panel links.
+[retained-agent.mjs](../../../.claude/skills/run-iron/retained-agent.mjs) checks them at
+1× and 2×: exact pixels at mapped composition points on a page no panel shows, crop
+density, a 3D page, the other theme, an uncommitted preview, live narrative values, one
+undo per edit, and lighting a node without redrawing the page. layers.txt passes.
+
+Still answered "unknown document operation", or refused:
 
 | Area | Operations |
 |---|---|
-| Narrative | narrative_create, narrative_edit, narrative_markdown, narrative_probe, narrative_read, narrative_targets, narrative_values |
-| Agent vision | picture, picture_poll |
-| Text and tables | fonts, font_previews, text_style, table, table_edit |
 | Rooms | room_open, room_exchange, follow_peer, clear_peers |
-| Inspector and layers | author, focus, detach, reset_state, override, port_candidates, reparent, token, link |
-| Export and images | export_svg, import_image_plane |
-| SDK reads | computed, netlist, netlists, producer, signals, spatial, view_context, meters |
-| Diagnostics | engine_log, engine_log_clear, latency, render_inspector, render_inspector_options, stress, timings |
+| 3D SDK queries | spatial_query with scene3d (iron.scene3d, raycast, pick and visibility) |
+| Images | import_image_plane |
+| Producers and diagnostics | producer, signals, meters, stress, engine_log, engine_log_clear, latency, render_inspector, render_inspector_options, spatial, timings |
 
+The text tool cannot edit text on the canvas yet, so a text style applies to the whole node.

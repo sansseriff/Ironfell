@@ -48,7 +48,7 @@ device creation and then measures 60 frames, summing GPU pass intervals
 on WebGPU or using non-disjoint elapsed queries on WebGL2. CPU and GPU
 times overlap. Medians describe one launch per configuration. Power state,
 browser scheduling and compilation can change across launches. No stage
-profiling during these comparisons. See [timers](../../../.claude/skills/run-iron/mesh-gpu.mjs).
+profiling during these comparisons. See timers (`mesh-gpu.mjs`, retired).
 
 ## Reproduce
 

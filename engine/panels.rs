@@ -62,7 +62,7 @@ pub struct Panels {
 #[derive(Default)]
 struct Panel {
     overlay: Option<tools::Overlay>,
-    hover: Option<NodeId>,
+    hover: Vec<NodeId>,
     guides: kurbo::BezPath,
     policy: iron_document::contexts::Values,
     output: Option<TextureView>,
@@ -605,6 +605,99 @@ impl Panels {
         })
     }
 
+    /// Where a page draws `id`, or the embeds that show its composition.
+    pub fn bounds(&self, doc: &Store, page: NodeId, id: NodeId, home: NodeId) -> Option<Rect> {
+        let p = self.pages.get(&page)?;
+        let mut found = None;
+        let mut add = |i: usize| {
+            let (item, _) = &p.items[i];
+            let r = item.world.transform_rect_bbox(item.bounds);
+            found = Some(found.map_or(r, |b: Rect| b.union(r)));
+        };
+        p.occurrences
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .for_each(|&i| add(i));
+        p.groups
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .flatten()
+            .for_each(&mut add);
+        if found.is_none() && home != page {
+            for (i, (item, _)) in p.items.iter().enumerate() {
+                if item.embed && composition::embedded(doc.tree(), item.id) == Some(home) {
+                    let r = item.world.transform_rect_bbox(p.items[i].0.bounds);
+                    found = Some(found.map_or(r, |b: Rect| b.union(r)));
+                }
+            }
+        }
+        found
+    }
+
+    /// Paint one page into a private target and copy it out. Rows are padded
+    /// to 256 bytes. Returns the page colour that shows behind its content.
+    pub fn picture(
+        &mut self,
+        photos: &mut photos::Bin,
+        doc: &Store,
+        view: &super::View,
+        camera: Option<NodeId>,
+    ) -> (Buffer, [u8; 3]) {
+        let size = [view.rect[2], view.rect[3]];
+        let kept: std::collections::HashSet<_> = self.worlds.keys().copied().collect();
+        let mut enc = self.d.create_command_encoder(&Default::default());
+        let mut work = Work::default();
+        let mut gpu = Painter {
+            photos,
+            d: &self.d,
+            q: &self.q,
+            enc: &mut enc,
+            renderer: &mut self.renderer,
+            geometry: &mut self.geometry,
+            doc,
+            worlds: &mut self.worlds,
+            work: &mut work,
+        };
+        let mut panel = Panel::default();
+        let image = if composition::dims(doc.tree(), view.page) == Some(Dims::Three) {
+            gpu.spatial(&mut panel.cameras, 0, size, view.page, camera, None, view)
+        } else {
+            let page = Page::project(doc, view.page, None, &mut gpu);
+            gpu.paint(&mut panel, view, size, true, Some(&page), false)
+        };
+        let stride = (size[0] * 4).next_multiple_of(256);
+        let buffer = self.d.create_buffer(&BufferDescriptor {
+            label: Some("Picture readback"),
+            size: u64::from(stride) * u64::from(size[1]),
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            image.texture().as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            image.texture().size(),
+        );
+        self.q.submit([enc.finish()]);
+        drop(panel);
+        self.geometry.collect();
+        self.worlds.retain(|id, _| kept.contains(id));
+        let [r, g, b, _] = background(doc, view.page);
+        (
+            buffer,
+            [r, g, b].map(|c| (c.clamp(0., 1.) * 255. + 0.5) as u8),
+        )
+    }
+
     pub fn arrived(&mut self, hash: &str) -> bool {
         let n = self.pages.len();
         self.pages.retain(|_, p| !p.missing.contains(hash));
@@ -618,6 +711,7 @@ impl Panels {
         selected: Option<NodeId>,
         overlay: Option<&(&str, tools::Overlay)>,
         hovered: Option<(&str, NodeId)>,
+        lit: &[NodeId],
         guides: Option<(&str, kurbo::BezPath)>,
         delta: &iron_document::Changes,
         refresh: bool,
@@ -774,14 +868,19 @@ impl Panels {
             let mark = selected.filter(|id| page.is_some_and(|p| p.reads.contains(id)));
             let stamp = (view.page, size, view.transform, view.orbit, view.dpr);
             let preview = overlay.filter(|(id, _)| *id == view.id).map(|(_, o)| o);
-            let hover = hovered
+            let mut hover: Vec<NodeId> = hovered
                 .filter(|(id, node)| {
                     *id == view.id
                         && Some(*node) != mark
                         && preview.is_none()
                         && !view.policy.is(iron_document::contexts::Field::HOVER, "off")
                 })
-                .map(|(_, n)| n);
+                .map(|(_, n)| n)
+                .into_iter()
+                .collect();
+            if let Some(page) = page {
+                hover.extend(lit.iter().filter(|id| page.reads.contains(id)));
+            }
             let paths = guides
                 .as_ref()
                 .filter(|(id, _)| *id == view.id)
@@ -855,7 +954,7 @@ impl Panels {
                         }
                     )
                 });
-                let image = gpu.paint(&mut panel, view, size, rebuild, page);
+                let image = gpu.paint(&mut panel, view, size, rebuild, page, true);
                 if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
                     let group = self.d.create_bind_group(&BindGroupDescriptor {
                         label: None,
@@ -878,7 +977,7 @@ impl Panels {
                 let had = old.is_some();
                 if let Some(page) = page
                     && (mark.is_some()
-                        || hover.is_some()
+                        || !panel.hover.is_empty()
                         || preview.is_some()
                         || !panel.guides.elements().is_empty())
                 {
@@ -1074,12 +1173,16 @@ impl Painter<'_> {
         let mut highlight = None;
         let mut hover_bounds = None;
         let mut hover_path = kurbo::BezPath::new();
-        let hover_mode = panel
-            .hover
-            .map(|id| lighting(id, false))
-            .unwrap_or_default();
-
-        for id in [selected, panel.hover].into_iter().flatten() {
+        for (id, hovered) in selected
+            .map(|id| (id, false))
+            .into_iter()
+            .chain(panel.hover.iter().map(|&id| (id, true)))
+        {
+            let hover_mode = if hovered {
+                lighting(id, false)
+            } else {
+                String::new()
+            };
             let direct = page.occurrences.get(&id).into_iter().flatten().copied();
             let descendants = page
                 .groups
@@ -1092,12 +1195,12 @@ impl Painter<'_> {
                 let (item, list) = &page.items[i];
                 let m = view.transform * item.world;
                 let r = m.transform_rect_bbox(item.bounds);
-                if !item.hidden && selected == Some(id) {
+                if !item.hidden && !hovered {
                     highlight = Some(highlight.map_or(r, |b: Rect| b.union(r)));
                 }
-                if !item.hidden && hover_mode != "none" && panel.hover == Some(id) {
+                if !item.hidden && hovered && hover_mode != "none" {
                     hover_bounds = Some(hover_bounds.map_or(r, |b: Rect| b.union(r)));
-                    if panel.hover == Some(item.id)
+                    if id == item.id
                         && hover_mode == "shape"
                         && doc
                             .tree()
@@ -1256,6 +1359,7 @@ impl Painter<'_> {
         size: [u32; 2],
         rebuild: bool,
         page: Option<&Page>,
+        backdrop: bool,
     ) -> TextureView {
         let doc = self.doc;
         let Panel {
@@ -1341,14 +1445,16 @@ impl Painter<'_> {
             let bg = background(doc, view.page);
             let base =
                 Recorded::record(|b| b.fill(Affine::IDENTITY, peniko::Color::new(bg), viewport));
-            replay(
-                self.geometry,
-                scene,
-                &Arc::new(base),
-                None,
-                Affine::IDENTITY,
-                None,
-            );
+            if backdrop {
+                replay(
+                    self.geometry,
+                    scene,
+                    &Arc::new(base),
+                    None,
+                    Affine::IDENTITY,
+                    None,
+                );
+            }
             self.work.placements += page.items.len() as u64;
             for (item, list) in &page.items {
                 let m = view.transform * item.world;
@@ -1548,7 +1654,7 @@ impl Painter<'_> {
                 view_formats: &[TextureFormat::Rgba8Unorm],
                 mip_level_count: 1,
                 sample_count: 1,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
             });
             let target = tex.create_view(&Default::default());
             let image = tex.create_view(&TextureViewDescriptor {

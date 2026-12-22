@@ -11,7 +11,7 @@ experiment changes the input boundary while holding GPU drawing constant.
 
 ## Design
 
-The [producer](../../../.claude/skills/run-iron/plot.mjs) publishes three
+The producer (`plot.mjs`, retired) publishes three
 ordered XY arrays and five document identities once. The identities
 correspond to A, the zero line, B, C and the cursor. The Rust
 [series](series.rs) owns full-precision samples, a revision and a pending

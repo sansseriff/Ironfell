@@ -215,7 +215,7 @@ browser comparison.
 
 [Driver and reproduction](../../benchmarks/render/coax3d/README.md#reactive-pass-experiment)
 · [Raw launches](../../benchmarks/render/results/reactive.jsonl)
-· [Checks](../../benchmarks/render/coax3d/check_reactive.py)
+· Checks (`check_reactive.py`, retired)
 
 Apple M5, Chrome 158 WebGPU, 1600 × 1000 CSS pixels at 1×. Five fresh
 launches, 19 windows per launch, 1.1 seconds per window. Alternated cache

@@ -18,7 +18,7 @@ today. Returning every position through that path would reintroduce conversion
 and allocation. `Store::resolve_query` rejects obsolete answers by sequence.
 That protects publication but cannot reverse worker-side mutations.
 
-[Probe](../../../.claude/skills/run-iron/packed-producer.mjs) ·
+Probe (`packed-producer.mjs`, retired) ·
 [Raw run](../../../benchmarks/render/results/packed-producer.json).
 Run `bun .claude/skills/run-iron/packed-producer.mjs` on macOS. Chrome
 158.0.8127.37, M5. One dedicated worker integrates two coordinates with

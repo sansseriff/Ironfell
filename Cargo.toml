@@ -70,7 +70,7 @@ debug = false
 strip = true
 
 
-# The render benchmark's build (.claude/skills/run-iron/bench-render.sh):
+# What engine/build.sh ships to the dev server and the CPU measurements use:
 # full optimisation without the size-first settings of wasm-release, so CPU
 # timings reflect the code rather than opt-level 1 or "z".
 [profile.wasm-bench]

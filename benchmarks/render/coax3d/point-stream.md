@@ -1,7 +1,7 @@
 # Persistent particles and the cost of publishing unchanged data
 
 20 December 2026 · Chrome 158, Apple M5, stock editor, two visible panels on
-one document. [Driver](../../../.claude/skills/run-iron/point-stream.mjs)
+one document. Driver (`point-stream.mjs`, retired)
 and [24 measurement windows](point-stream.jsonl).
 
 ## Design decision

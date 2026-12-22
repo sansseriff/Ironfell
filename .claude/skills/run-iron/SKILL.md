@@ -100,6 +100,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
 | ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models and splices keyed rows without page projection. |
 | `bun .claude/skills/run-iron/retained-images.mjs` (BASE and DPR=1 or 2, macOS sips for HEIC) | ~15 s. Expect iron_engine crop and texture reuse, binary archive opened in clean scope, editable SVG import, PNG, JPEG, HEIC and hash-only reload passed. |
+| `bun .claude/skills/run-iron/retained-agent.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine agent pictures, crops, 3D, dark theme and preview passed, then narrative, Layers, links, focus and SVG export passed. |
 | `bun .claude/skills/run-iron/retained-overlays.mjs` (set BASE and DPR=1 or 2) | ~5 s. Expect iron_engine independent selection and retained 3D image passed. |
 | `bun .claude/skills/run-iron/retained-clipboard.mjs` (set BASE and DPR=1 or 2) | ~5 s. Writes test fragments to the browser clipboard. Expect iron_engine clipboard shortcuts and one-step undo passed. |
 | `bun .claude/skills/run-iron/retained-contexts.mjs` (set BASE and DPR=1 or 2) | ~15 s. Also checks four radius dots, Alt drag, retarget, cancel and undo. Expect iron_engine live SDK keymap, context validation and undo, resize, rotation cursor, guide and hover passed. |
@@ -108,15 +109,10 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~40 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Expect iron_engine archive with Refraction slider.value while hidden, reload/export, clear and 64-window eviction. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
 | `bun run test:engine` with live Coax and interactions, M5 | ~20 s |
-| `MATRIX=all COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([WebGPU controls](../../../benchmarks/render/coax3d/engine-control.md)) | ~25 s per launch. Expect one paused row and eight active windows. Thread, gate and circle variants take ~16–20 s each. |
-| `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-stream.mjs` ([setup](../../../benchmarks/render/coax3d/point-stream.md)) | ~17 s per launch. Six JSON rows with zero fixed evaluations. `CHECK=1` takes ~9 s, needs no counters and checks two panels, preview, undo and reload. Set `GFX=webgl2` for the second correctness run. |
-| `COUNTERS=/tmp/coax-counter bun .claude/skills/run-iron/point-cost.mjs` ([macOS setup](../../../benchmarks/render/coax3d/point-cost.md)) | ~6 s per launch. Expect eight JSON rows covering 0, 10,000 and 100,000 points and one delivered answer per edit. |
 | `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |
-| `bun .claude/skills/run-iron/two-views.mjs` (Coax probe, [setup](../../../benchmarks/render/coax3d/two-views.md)) | ~12 s per variant. Expect one JSON record, two live readers, no content preparations, one shared write per revision and no sleeping draws. |
 | ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |
 | ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |
 | ⏱ `demo-shots.ts` with all 27 tabs at both densities in both themes | ~3–4 min per browser backend. Set `SHOT_ROOT` for a separate tree. Compare two trees with `python3 compare-demos.py reference candidate` and Pillow. |
-| ⏱ `coax-cpu.mjs` with three builds at two densities | ~3 min total, three 5 s windows per launch, one launch per build and density. |
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |
@@ -147,7 +143,6 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `BACKENDS=webgl2 build.sh`, cold isolated worktree | ~4–5 min (cargo 4m 38s plus binding generation in composition-settings, 2026-11-10; cargo 3m 25s, 2026-11-03) |
 | `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin bridge::` | ~5 min cold with desktop dependencies (4m 54s on 2026-12-13). Expect 6 bridge tests passing, including capacity notification and ordered image bursts. |
 | `PROFILE=wasm-bench BACKENDS="webgpu webgl2" .claude/skills/run-iron/build.sh` | M5, 2026-12-17, ~1m13 warm WebGPU + 4m48 cold WebGL2 during native compilation |
-| Packed producer transport probe on M5 | ~1 s for `bun .claude/skills/run-iron/packed-producer.mjs` with Chrome. No Vite or Iron build required. |
 | ⏱ Interactive Coax on M5, WebGPU | ~29 s per INTERACTIVE=1 run, ~26 s per coax-edit.mjs with counters, ~10 s for three pinned crops. Smoke expectations unchanged. |
 | ⏱ [Bevy-free coax viewer](../../../benchmarks/render/coax3d/standalone/README.md) on M5 | ~8 min including builds, pinned images, four launch pairs, shifted control and restoring WebGPU. Smoke expectations unchanged. |
 | ⏱ [Coax lifecycle](../../../benchmarks/render/coax3d/lifecycle.md) on M5 | ~4 min for four 28-window launches at MS=1200, ~20 s per pixel check, ~1m40 for a disposable executor build |
@@ -172,12 +167,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ [AA and custom pass controls](../../../benchmarks/render/coax3d/controls.md) on M5 | ~4 min solid AA, ~2 min traces, ~2 min rigid, ~30 s live timeline |
 | ⏱ [Packed Bevy](../../../benchmarks/render/coax3d/inside.md) on M5, warm build | ~2 min 30 s per inside sweep, ~45 s plain, ~16 s live graph |
 | ⏱ [Bevy stage and command audit](../../../benchmarks/render/coax3d/bevy.md) (`STUDY=bevy MS=2000`) | M5 ~2 min 15 s for four launches, excluding build |
-| ⏱ [Sparse updates and throughput](../../../benchmarks/render/coax3d/updates.md) (`mesh-scale.mjs`) | M5 ~3 min 40 s sparse and ~2 min each for fast and bounded, excluding Rust build |
-| ⏱ [Four renderer mesh comparison](../../../benchmarks/render/coax3d/scale.md) (`mesh-scale.mjs`) | M5 ~3 min 40 s for 36 windows and 24 screenshots, excluding Rust build |
 | ⏱ [JS and live CPU comparison](../../../benchmarks/render/coax3d/comparison.md) (`CUTS=compare PROBE3D=1 MS=3000`) | M5 ~100 s per Chrome mode plus ~30 s for the standalone cube, including screenshots |
 | ⏱ [Browser CPU cuts](../../../benchmarks/render/coax3d/cpu.md) (`CUTS=1 PROBE3D=1 MS=3000`) | ~80 s per Chrome mode plus 28 s for the blank canvas control on M5 |
-| ⏱ `PROBE3D=1 bun .claude/skills/run-iron/coax-cpu.mjs` with screenshots | M5 ~100 s per DPR for five modes, 2026-12-17. Requires the [probe build](../../../benchmarks/render/coax3d/README.md). |
-| `bun .claude/skills/run-iron/coax-cpu.mjs` | ~26 s per build, backend and DPR with screenshots with a running server and private fixture. [Procedure and results](../../../benchmarks/render/coax.md) |
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04; 4.29 s, 2026-12-16); startup-dependent |
 | `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
 | `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |
@@ -207,8 +198,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `scope-menu.txt` | ~20 s |
 | `query.txt` (`GPU=1`, with `model-server.ts`): a plot of a 1.5 s Model's answer | ~12 s (2026-11-10) |
 | `plot-view.txt`, `pulses.txt` (`GPU=1`) | ~12 s each (2026-11-10) |
-| `idle.txt`, `context.txt` (`GPU=1`) | ~8 s each (2026-11-10) |
-| `single-tab.txt` (`GPU=1`): the store's per-frame cost with one tab open, dragging, playing, and the Lorenz page at rest | ~30 s (2026-11-21) |
+| `context.txt` (`GPU=1`) | ~8 s (2026-11-10) |
 | `fiber.txt` (`GPU=1`): a pulse clicked into a delayed `std:fiber` | ~12 s (2026-11-10) |
 | `actions.txt` (`GPU=1`): a document-declared accordion hovered, clicked and undone | ~15 s (2026-11-09) |
 | `narrative.txt` | ~25 s |
@@ -280,15 +270,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `cargo build -p iron-native` cold in a fresh worktree (`dev-opt`) | ~6 min (5m 43s, 2026-11-05) |
 | `check-latency-film.py`, six screenshots | ~2 s |
 | `appearance.ts` (DPR 1, warm) | ~30 s |
-| ⏱ `raster-pixels.txt` (with the Prussia import, then the meters) | ~1.5 min |
-| ⏱ `bench-instances.txt` | ~1.5 min |
-| `instance-pixels.txt` | ~1 min |
 | ⏱ `instance_cost` (native, release) | ~1.5 min |
-| `bench-large-svg.txt` | ~1 min |
-| `vias-chat.ts` (replay of the 2026-12-01 vias chat, then drag and pan timings) | ~30 s (31 s, 2026-12-02) |
 | a short ad-hoc driver script (a few commands) | 20–40 s |
-| `perf-square.txt` (headless or `HEADED=1` on a monitor) | ~50 s (2026-12-03) |
-| `perf-square-demo.txt` | ~45 s (2026-12-03) |
 | ⏱ `PROFILE=wasm-bench build.sh` (`PROFILE=wasm-bench bun run wasm:bevy`), cold in a fresh T3 worktree | ~5.5 min (5m 35s, 2026-12-03: the main checkout's cache is dev-opt, so every crate compiles) |
 | ⏱ `cargo test -p iron_document`, after a dependency change | a few minutes (not yet timed) |
 
@@ -396,70 +379,19 @@ on the curve at once; at least eight different dashes; the meter reading both 12
 0; the version unchanged), `(no page errors)`. `screenshots/pulses.png` shows pale
 dashes along the amber fiber.
 
-`single-tab.txt` is the store's per-frame cost as a user working in one tab has it:
-the whole demo, gallery included (`new=demo`, no `showcase=0`: that leaves the gallery
-out, and most of the document with it), a new composition with every other tab closed,
-so the demo's pages are hidden (the visibility gate's worst case; observing every page
-hides that cost, and did, 2026-11-21). It drags a rect (`advance` p50 under 1 ms), loops
-the playhead over 0–4 s (under 5 ms: the gallery's clips on hidden pages still evaluate
-their plots' `ROOTED` cells, until PT-10), then opens the Lorenz page alone at rest,
-whose scrolling axis adds and drops a tick label every second or two (the worst frame's
-`advance` under 12 ms; ~25 ms when the gate walked every hidden composition three times).
-
-```sh
-cd .claude/skills/run-iron && GPU=1 bun run drive.ts < single-tab.txt; cd -
-```
-
-Expected (2026-12-03, `wasm-bench`): `"open: Perf"`, `"drag: advance p50 0.04 ms,
-frame p50 2.45 ms"`, `"playing: advance p50 0.13 ms over 90 frames, frame p50 1.6 ms"`,
-`"open: Lorenz"`, `"lorenz at rest: advance p50 1.02 max 1.54 ms, frame p50 4.91 max
-8.94 ms"` (times vary; 2026-11-21 on dev-opt: 0.49, 3.21 and 1.77 ms), three `assertion
-passed` lines, `(no page errors)`.
-
-**The simplest animation's frame cost (2026-12-03, `plans/handoff-render.md` §11).**
-`perf-square.txt` makes one 80 × 80 square in an empty scope (`new=empty`) with a
-linear 2 s clip on its x, and prints one `m <label>` line per stretch (empty at rest,
-clock playing, square at rest, playing, selected, Main tab only): the worker's `frame`
-and phases, the page's rAF cadence, and `schedules` (each main-world schedule, the
-render sub-app's extract and update, and the render schedule's system sets, from
-`__iron.timings()`; `systems` there counts each schedule's systems). It writes three
-traces; `frame-trace.py` reads one per thread (busy ms/s, task and rAF distributions,
-rAF intervals over 1.5 × the median, when each worker tick ends after its rAF).
-`perf-square-demo.txt` puts the same square in a new tab of the full demo with the
-other tabs closed. Build with `PROFILE=wasm-bench bun run wasm:bevy` first. Headless Chrome is always
-60 Hz, and at 60 Hz the worker runs slow between frames, so judge a high refresh rate
-on its display: `HEADED=1 CHROME_POS=x,y CHROME_WINDOW=w,h` opens a real window there
-(global top-left points; the ARZOPA 144 Hz monitor sat at `-1920,0`).
-
-```sh
-cd .claude/skills/run-iron
-HEADED=1 CHROME_POS=-1920,0 CHROME_WINDOW=1280,900 GPU=1 SIZE=1280x800@1 \
-  URL='http://localhost:5185/Ironfell/?gfx=webgpu' bun run drive.ts < perf-square.txt
-python3 frame-trace.py screenshots/sq-playing.trace.json
-```
-
-Expected at 144 Hz (2026-12-03): `square-playing` frame p50 ≈ 1.7 ms, p99 ≈ 3.4 ms,
-`fps` 144, and `frame-trace.py` reporting 0 rAF intervals over 1.5 × the median. The
-demo file played at 120–140 fps while the sync logged its 66 standing binding errors
-every pass; with problems reported as state (§11) it plays at 144, `gesture_reconcile`
-p50 ≈ 0.04 ms.
-
-`idle.txt` places a laser that is not pulsing, a fiber, a meter and a plot, and counts
-what is drawn over 1.5 s of rest. `context.txt` defines a component whose template
+`context.txt` defines a component whose template
 reads `@gap` with a default, places one on the page and one in a group that provides
 `gap`, and reads the inspector's "From context" rows.
 
 ```sh
-cd .claude/skills/run-iron && GPU=1 bun run drive.ts < idle.txt; GPU=1 bun run drive.ts < context.txt; cd -
+cd .claude/skills/run-iron && GPU=1 bun run drive.ts < context.txt; cd -
 ```
 
-Expected, `idle.txt`: `{"changed":0,"encode":0,"sync":0}` and two `assertion passed`
-lines. Anything above 0 means a producer publishes every frame (an accumulator's `dt`
-did, until 2026-11-10). Expected, `context.txt`: `["@gap8default"]`,
+Expected, `context.txt`: `["@gap8default"]`,
 `["@gap40from wide"]`, an `out_of_scope` failure saying `@margin` is one "its
 definition does not declare", three `assertion passed` lines, and
 `screenshots/context-inspector.png` with "From context · @gap 40 · from wide" in the
-inspector. Both end with `(no page errors)`.
+inspector. It ends with `(no page errors)`.
 
 ## Queries to a slow Model (2026-11-10)
 
@@ -1121,10 +1053,8 @@ interaction a unit test cannot reach: a real pointer or keyboard gesture through
 canvas and the DOM. Checks: `smoke.txt` (always), `regression.txt`, `gestures.txt`,
 `timeline.txt`, `layers.txt`, `snapping.txt`, `snapping-motion.txt`, `canvas-grid.txt`, `sequence.txt`, `text.txt`,
 `text-styles.txt`, `keys.txt`, `menu.txt`, `tables.txt`, `schematic.txt`, `contexts.txt`,
-`narrative.txt`, `actions.txt`, `fiber.txt`, `query.txt`, `plot-view.txt`, `pulses.txt`, `idle.txt`, `single-tab.txt`, `context.txt`, `scopes.txt`, `scope-menu.txt`, `workspace.txt`, `document-calls.txt`,
-`protocol-lifecycle.txt`. Measurement tools, not checks: `bench-*.txt`,
-`raster-pixels.txt`, `instance-pixels.txt`, `spatial.txt`, `picking.txt`,
-`selection-cache.txt`. Retired: `smoke-full.txt` (split into `regression.txt` and
+`narrative.txt`, `actions.txt`, `fiber.txt`, `query.txt`, `plot-view.txt`, `pulses.txt`, `context.txt`, `scopes.txt`, `scope-menu.txt`, `workspace.txt`, `document-calls.txt`,
+`protocol-lifecycle.txt`. Written for the frozen engine: `spatial.txt`, `picking.txt`. Retired: `smoke-full.txt` (split into `regression.txt` and
 `gestures.txt`), and the exit demos `chrome`, `controls`, `showcase`, `piston`, `focus`.
 **Positions are relative to views** (`pmove`, `pdrag`, `pclick`, `pdouble`, `dmove`,
 `ddrag`, `dclick`): no script uses raw window coordinates, so a layout change moves
@@ -1810,213 +1740,21 @@ drag sets that source, and the commit writes it. Any other bound axis, or
 one clip-driven at the current time, is locked for the whole drag and the
 console says why; a node with both axes locked does not drag.
 
-## Render benchmark
+## Driver commands for paced and pixel-exact input
 
-Measures what a 2D composition of N shapes costs per frame, phase by phase,
-before any culling or raster cache (roadmap stage H). Build at opt-level 3
-first, since CPU timings at `dev-opt`'s opt-level 1 overstate the encode:
+`pmove`, `psweep` and `pwheel` take panel-relative offsets. `PANEL_PIXELS=physical`
+reads them as physical pixels, otherwise CSS pixels. Wheel deltas keep their units.
+`mdrag panel x0 y0 x1 y1 [steps]` drags with the middle button (pans a 2D view).
+`praf panel x0 y0 x1 y1 ms` sends frame-paced pointer events through the DOM bridge.
+`scheme light|dark` sets the system appearance the page sees (the theme follows it).
+`dpr <ratio>` changes devicePixelRatio live. Emulation fires neither `resize` nor the
+resolution media query, so follow it with `eval dispatchEvent(new Event('resize'))`.
+`assert <js>` fails the run. `measure` reads the frozen engine's timings and does not
+work on iron_engine. Use `frame_stats` or the frame inspector there. Never rebuild the
+wasm during a run: a later navigation can mix old glue with a new binary.
 
-```bash
-PROFILE=wasm-bench .claude/skills/run-iron/build.sh   # ~2.5 min cold
-.claude/skills/run-iron/serve.sh start
-.claude/skills/run-iron/bench-render.sh 1000 5000 10000 20000 | tee bench.txt \
-  | python3 .claude/skills/run-iron/bench-render-table.py
-.claude/skills/run-iron/build.sh                      # back to dev-opt for the smoke
-```
-
-The **+** menu in any tab bar has a *Stress test* submenu under Developer (1k–20k shapes; another
-size replaces the scene). `?stress=N` (with `layout=default` if a saved layout lacks the tab) adds a
-`stress` composition of N shapes in cells of 100 and shows it in a Stress
-tab (`src/document_bridge/stress.rs`); `await __iron.stress(N)` does the same
-from the console. `await __iron.timings(reset)` reads per-phase CPU times
-(`src/perf.rs`): `sync`, `gesture_reconcile`, `display_list`, `extract`,
-`encode` (content views), `overlay_encode` (editor-feedback views), `render`, `pick`,
-`overlay_geometry`, `bounds`, `propagate` (Bevy's transform propagation, timed from
-outside its set; every frame), `produce` (a Bevy-side producer's step and publish,
-only while one runs), `advance` (`Store::advance`: glides, machines, traces,
-accumulators, presence, the playhead and the gate that pauses hidden compositions;
-every frame), `action` (a document's own `drag` or `wheel` action,
-`Store::pointer_action`, with the repeats it re-expands), and whole frames as `frame` and `changed_frame`
-(a frame in which some view, content or overlay, re-encoded). Each phase records only frames on
-which it did work.
-
-The script runs headless Chrome on the GPU, unthrottled, through these
-scenarios: `idle` (pointer on empty canvas); `hover-group` (pointer resting
-over the field group); `hover-sweep` (the pointer swept on and off the field,
-so hover comes and goes: content `encode.n` must stay 0, only
-`overlay_encode` runs); `select-group` (the field group selected); `spin`
-(scrub the slider bound to the field's rotation, everything moves);
-`drag-one` (Cmd-drag one rect inside its cell); `pan` (wheel 200 px and
-back); and `idle`, `spin` and `pan` again at zoom ≈0.37. Selection/hover
-geometry is now cached; `overlay_geometry.n` should be zero during resting
-hover/selection intervals. The script still keeps the pointer off content and
-selection empty except in their own scenarios so highlight commands do not
-contaminate changed-frame comparisons. Assertions check selected node identity
-and deselection; a failed assertion, driver command, page error, or Rust panic
-fails the run. `bench-render.sh` propagates failures through its output pipeline.
-Frames per second counts idle frames between pointer events too, so read
-`changed_frame` for the cost of a change. Driver commands it adds:
-`pmove`, `psweep`, `pwheel`, `measure-reset`, `measure <label>`, `assert <js>`.
-
-`PANEL_PIXELS=physical` converts panel-relative pointer offsets from physical
-pixels to Playwright CSS pixels using DPR. The benchmark sets this because the
-stress fixture maps document pixels to physical pixels at zoom 1. Normal driver
-commands keep CSS offsets by default. Wheel deltas retain their original units.
-The 1k/10k SIMD before/after tables and raw data are in `plans/rendering/render-benchmark.md`
-§6–7; older scalar rows are historical. `bounds_updated` and `pick_candidates`
-report maximum work counts per update/walk in the interval; `drawn` is the last
-visible draw walk. Idle `pick.n` and `bounds.n` should be zero.
-
-Plot pan and zoom (reactivity.md §13, 2026-11-14): `plot-perf.txt` places a
-700 × 420 `std:plot`, drags in it slowly and fast, and wheels in and out once a frame,
-printing a `measure` line for each; read `action` (the store's share) beside
-`changed_frame`. Build `PROFILE=wasm-bench` first. The store alone, natively:
-`cargo test --release -p iron_document --target aarch64-apple-darwin --test suite
-plot_perf:: -- --ignored --nocapture` (`PLOTS=10` for a larger document).
-
-Selection cache regression checks (run after the build, with Vite up):
-
-```bash
-cd .claude/skills/run-iron
-GPU=1 PANEL_PIXELS=physical SIZE=1600x1000@1 bun run drive.ts < selection-cache.txt
-GPU=1 PANEL_PIXELS=physical SIZE=2560x1440@2 bun run drive.ts < selection-cache.txt
-```
-
-Every assertion must pass, with no page errors or panics. Checks cover unchanged
-selection reuse, descendant edits, undo, same-version reload, pan/zoom reuse, and
-correct slider/sample addressing at DPR 1/2. The slider must commit approximately
-0.5. Inspect the `selection-cache-view-mapping` and `selection-cache-dpr-fixture`
-screenshots. Do not build/rebind wasm during a driver run: a later navigation can
-mix cached glue with a new wasm artifact and make the run invalid.
-
-## Raster tiles (render-cache phase 2)
-
-Cold chunks of a 2D view draw from raster tiles (`src/vector/raster.rs`,
-plans/specs/render-cache.md §5 and §10) once its cold visible content passes
-2,000 commands, so the demo document draws live and the Prussia file rasters.
-`await __iron.raster(false)` draws every view live (the reference raster output
-is compared against); `__iron.raster(true, mb)` turns tiles back on with an
-atlas budget of `mb` MB (0: the default 256), which is how eviction is tested.
-`__iron.timings()` carries the cache's state under `raster` (pages, tiles,
-groups, and since the last reset `baked`, `bake_ms`, `live_squares`,
-`stretched_squares`, `evicted`; `views` has each view's squares by kind), and
-the driver's `measure` lines carry `bake` (the phase) and `raster` (those counts
-without `views`). Encode excludes bake time.
-
-Two checks, both on the Prussia coat of arms (Wikimedia,
-`Coat_of_Arms_of_the_Kingdom_of_Prussia_1873-1918.svg`, 11 MB; copy it to
-`.agents/tmp/big.svg`):
-
-```bash
-cd .claude/skills/run-iron
-GPU=1 UNTHROTTLED=1 PANEL_PIXELS=physical SIZE=1600x1000@1 bun run drive.ts < bench-large-svg.txt
-GPU=1 UNTHROTTLED=1 PANEL_PIXELS=physical SIZE=1600x1000@1 bun run drive.ts < raster-pixels.txt
-python3 raster-pixels.py screenshots 380 36 940 744
-```
-
-`bench-large-svg.txt` prints the interaction rows; at `wasm-bench` expect changed
-frames p50 ≈ 5 ms for both pans and the zoom gestures and ≈ 12 ms for the deep drag,
-with single-frame maxima of about 90–105 ms where a dense tile bakes, and no changed
-idle frames (render-cache.md §10, phase 3; phase 2 measured 1.2 ms pans on an older
-build). With `?gfx=webgl2` replaced by `webgpu` it runs
-on the other backend. `raster-pixels.py` must print `pass` for `rp-deep`,
-`rp-dragged`, `rp-fit`, `rp-group`, `rp-in`, `rp-meters` and `rp-undone`. It bounds
-pixels off by more than 2 levels (0.2%) and by more than 8 (0.01%), not every
-difference: each chunk frame (a group's position) is a raster group composited on its
-own, so about 2–3% of pixels differ by 1–2 levels where antialiased edges overlap
-(with the Prussia file imported as references, about 27,000 differ, up to ~500 by more
-than 2, up to 23 by more than 8; `rp-meters` 353, worst 1; 2026-11-19). The `eval` after the deep zoom reports
-`evicted` > 0 (it runs in a 64 MB atlas; about 1,700 evictions). `RASTER=0 bench-render.sh …` runs the
-stress benchmark with tiles off.
-
-## The vias chat: a real session replayed and timed (2026-12-02)
-
-`vias-chat.ts` rebuilds the drawing from the 2026-12-01 chat about vias and striplines on
-a polyimide cable (a fuzz-button pad array, then a 7-row variant beside it), then times
-what the user did at the end of it. `vias-chat/steps.json` holds the agent's 25 applied
-edits in order, plus the user's own work between turns as edits: via drags (recovered
-from the overrides they left), the red line and the 14 X marks. `vias-chat/build-steps.py`
-builds it from the agent log (`.agents/agent-logs/2026-12-01.jsonl` in the main checkout,
-which `bun run dev:agent` writes; every model call carries the document it was sent).
-Ids are a per-client counter, so a step that must mint a known id first pads the counter
-with throwaway nodes (loading a document recounts from live nodes, so save/load cannot);
-every `#id` in the agent's later edits then names the node it named in the chat. The run
-checks the result against the last document the agent was sent (`vias-chat/final-v200.xml`):
-all 97 elements, by id, type and name.
-
-```bash
-bunx vite --port 5185 --strictPort --force &   # a worktree's own Vite
-cd .claude/skills/run-iron
-URL='http://localhost:5185/Ironfell/?gfx=webgpu&showcase=0' SIZE=1680x1000@2 bun vias-chat.ts
-```
-
-It then zooms to fit (Shift+1, both figures, zoom 0.294 at this size), and drags for
-3 s each, one pointer move every `MOVE_MS` (8) ms: a signal via in the variant rotated
-and stretched along an arc (its `on drag` writes the copy's rotation and length), a
-ground via in the variant, a signal via in the 5-row figure, then 6 s of wheel panning.
-Each prints the engine's frames, fps and phase timings. `LOAD=doc.json` skips the
-replay; `SAVE=out.json` keeps it; `PRE_EDIT='<edit>…</edit>'` tries a change first;
-`RASTER_REPORT=1` prints the raster cache and the render inspector's chunks mid-drag;
-`PHASES=1` every phase; `LOGS=<regex>` matching console lines (add `&bevy=debuglog`).
-
-`PIXELS=1` checks tiles against live drawing, mid-drag and after it, then
-`PREFIX=vc- python3 raster-pixels.py screenshots 680 72 2080 1428` (the viewer at
-`SIZE=1680x1000@2`, in device px) must print `pass` for `vc-mid-drag` and `vc-after-drag`.
-
-**Findings and fixes (2026-12-02, render-cache.md §10 phase 4).** The drawing is
-1,469 draw commands. At `CHUNK_MAX` 2,000 it was one chunk, so a drag drew everything
-live until the via was cut apart, and that cut regrouped the view's tiles; command
-counts kept it under `LIVE_OK` though it encoded for 29 ms at `dev-opt`; 84 invisible
-dashed strokes cost half the encode; and a pointer moving every other frame never
-counted as animation. All fixed: 13 chunks of at most 256, thresholds in measured
-milliseconds, hot chunks live only where they changed, tiles baked while idle.
-
-| build, webgpu, 1680×1000@2 | drag a signal via: fps, frame p95 / max | pan |
-|---|---|---|
-| `dev-opt` before | ~51, 38–44 / 55–69 ms | ~40 fps, encode 33–37 ms |
-| `dev-opt` after | 60, 5–7 / 8–17 ms | 60 fps, p95 3.5–5.4 ms |
-| `wasm-bench` before (moves every 33 ms) | 60, 12.2 / 26 ms (encode 6.7) | p95 12.3 ms |
-| `wasm-bench` after | 60, 3.5–4.0 / 5.5–6.3 ms | p95 2.4 ms |
-
-`MOVE_MS=33` (a move every other frame) gives the same after the fixes. Editing the
-variant's stripline pitch still takes ~83 ms an edit: the agent's clearance-search
-formula (`#6e`), not drawing (the formula engine's cost, investigated 2026-12-02).
-
-## Instance cache (plans/specs/instance-cache.md)
-
-`?meters=N` (or `await __iron.meters(n)`) adds a `meters` composition and a Meters
-tab: N dial meters from the standard library, their definition given 60 tick marks,
-and a slider bound to the first one's `in`. SVG import turns every piece drawn twice
-or more into a definition and its occurrences into references
-(`__iron.importSvg(text)` returns `definitions` and `references`);
-`__iron.importSvg(text, { share: false })` imports every copy in full. Three checks:
-
-```bash
-cd .claude/skills/run-iron
-GPU=1 UNTHROTTLED=1 PANEL_PIXELS=physical SIZE=1600x1000@1 bun run drive.ts < bench-instances.txt
-GPU=1 PANEL_PIXELS=physical SIZE=1600x1000@1 bun run drive.ts < instance-pixels.txt
-PREFIX=ip- PAIR="shared flat" python3 raster-pixels.py screenshots 380 36 940 744
-```
-
-`bench-instances.txt` (build `PROFILE=wasm-bench`) measures the meters idle, scrubbed
-twice and panned, then the Prussia near-whole group (g93169) dragged. Expect changed
-frames p50 ≈ 0.4 ms for the scrubs with `baked: 0` on the second, the `eval` lines
-printing `{"groups":2,"tiles":8}`, and the drag ≈ 7 ms p50 (0.6 ms with the file
-imported unshared). `instance-pixels.txt` imports the file unshared and shared, each
-in a fresh page, and screenshots both fitted and zoomed in; the comparison passes
-(drawn from tiles, ~8,000 pixels differ from grouping; drawn live, with
-`__iron.raster(false)` after `ready`, none). Natively (copy the file first):
-
-```bash
-BIG_SVG=$PWD/.agents/tmp/big.svg cargo test -p iron_svg --target aarch64-apple-darwin --release --test big_import -- --ignored --nocapture
-BIG_SVG=$PWD/.agents/tmp/big.svg cargo test -p iron_spatial --target aarch64-apple-darwin --release --test references -- --ignored
-cargo test -p iron_document --release --target aarch64-apple-darwin --test instance_cost -- --ignored --nocapture
-```
-
-`big_import` prints 14,407 nodes, 534 definitions and 1,832 references and checks that
-the shared and unshared imports place every node alike; `references` checks the
-spatial scene's bounds agree; `instance_cost` prints what expanded instances cost
-(1,000 meters: a structural edit ≈ 160 ms).
+The Bevy and Vello benchmarks were deleted on 21 December 2026 with their drivers. Their
+results stay under plans/rendering and benchmarks/render. To rerun one, check out b79ae720.
 
 ## Spatial and picking regression checks
 
@@ -2093,49 +1831,6 @@ rotated, a superset-of-exact check after rotation, and the 10k stress shape,
 where rotating the field must update one entry (`--release -- --nocapture`
 prints its timings: ~24 µs for the rotate update, ~40 ms for a rebuild).
 Don't run performance measurements concurrently with other browser tests/builds.
-
-## Display-paced interaction and independent renderer controls
-
-These are confidence tests, documented with checked results and caveats in
-`plans/rendering/renderer-sanity-checks.md`. Use the optimized build and run sequentially:
-
-```bash
-PROFILE=wasm-bench .claude/skills/run-iron/build.sh
-GPU=1 PANEL_PIXELS=physical SIZE=1600x1000@2 \
-  URL='http://localhost:5173/Ironfell/?gfx=webgl2&layout=default&stress=1000' \
-  bun run .claude/skills/run-iron/drive.ts < .claude/skills/run-iron/bench-interaction.txt
-GPU=1 PANEL_PIXELS=physical SIZE=2560x1440@2 \
-  URL='http://localhost:5173/Ironfell/?gfx=webgl2&layout=default&stress=1000' \
-  bun run .claude/skills/run-iron/drive.ts < .claude/skills/run-iron/bench-group-raf.txt
-sh .claude/skills/run-iron/build-renderer-probe.sh
-DPR=2 COUNTS=1000,10000 SCENARIOS=group-plain,group-drag,all-transform,all-geometry \
-  bun run .claude/skills/run-iron/compare-renderers.ts run
-```
-
-Do not set `UNTHROTTLED` for these cadence checks. `bench-interaction.txt` adds
-whole-field movement and verifies identity before/after, waits out the
-second-press double-click window, and clears selection between cases.
-`mdrag panel x0 y0 x1 y1 [steps]` drags with the middle button (pans a 2D view).
-`scheme light|dark` sets the system appearance the page sees (the theme follows it).
-`dpr <ratio>` changes devicePixelRatio live; emulation fires neither `resize` nor
-the resolution media query, so follow it with `eval dispatchEvent(new Event('resize'))`.
-`praf panel x0 y0 x1 y1 ms` generates frame-paced pointer events through the
-normal DOM input bridge. `measure` now includes elapsed time, rAF percentiles and
-buckets; callback FPS alone is not actual displayed-frame/GPU completion proof.
-
-`compare-renderers.ts capture` exports the actual canonical Stress field.
-`run` can instead restore the compressed archived DPR-2 fixtures and downloads
-checksum-pinned ThorVG 1.1.2 into gitignored `.agents`. `preview` checks static
-rendered output without new timed intervals. It adds no app dependency. The page
-`/Ironfell/renderer-sanity.html` allows manual Canvas2D/ThorVG GL/WG comparisons.
-Group/transform cases retain local geometry; `all-geometry` recreates every
-Canvas2D Path2D, resets/rewrites ThorVG paths, and changes rectangle proportions,
-circle radii and cubic curvature. ThorVG smart rendering is disabled. Vello
-Hybrid 0.2 controls (`vello-gl`, `vello-wg`) rebuild one scene every frame without
-Bevy; `build-renderer-probe.sh` writes only `.agents/render-perf/vello-probe`,
-leaving served Iron artifacts unchanged. No custom bitmap cache exists. These
-controls omit the editor/document/Bevy; synchronous submission and rAF cadence
-are not full-frame GPU latency or proof of every presented frame.
 
 ## Frame modes across sessions (2026-12-04)
 
@@ -3302,8 +2997,7 @@ cd .claude/skills/run-iron && GPU=1 SIZE=1680x1000@1 bun run drive.ts < layers.t
 
 Expected, minus `nav`, `ready`, `tab`, `clicked` and quoted lines: twenty
 `assertion passed` lines and `(no page errors)`. A full layout check of the
-Prussia import (not in the repo; copy it to `.agents/tmp/big.svg` as for
-`bench-large-svg.txt`) is manual: import into Controls, open `layer2`, scroll,
+Prussia import (not in the repo; copy it to `.agents/tmp/big.svg`) is manual: import into Controls, open `layer2`, scroll,
 Cmd-click a path inside a shared piece and see its reference row revealed and
 outlined. Measured 2026-11-06: every group opened gives 7,933 rows (the rest of
 the 14,407 nodes are inside shared references), 19–20 ms and 1.1 MB per query;

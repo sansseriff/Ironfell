@@ -41,6 +41,8 @@ export class InstallManager {
 
   cancel(provider?: ProviderId): Promise<void> {
     if (!this.running || !this.state) {
+      // Closing a failed install forgets it, so it is not shown again as under way.
+      if (provider && this.state?.provider === provider && this.state.status === 'failed') this.emit(null);
       return provider ? Promise.resolve() : Promise.allSettled([...this.terminating]).then(() => {});
     }
     if (provider && this.state.provider !== provider) return Promise.resolve();
@@ -73,8 +75,8 @@ export class InstallManager {
     const job: InstallJobState = { provider, command, status: 'running', output: `$ ${command}\n` };
     this.emit(job);
 
-    const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/sh';
-    const args = process.platform === 'win32' ? ['-NoProfile', '-Command', command] : ['-c', command];
+    const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/bash';
+    const args = process.platform === 'win32' ? ['-NoProfile', '-Command', command] : ['-o', 'pipefail', '-c', command]; // `curl … | bash` fails when curl does
     const child = spawn(shell, args, {
       cwd: homedir(),
       env: env as NodeJS.ProcessEnv,
@@ -133,7 +135,10 @@ export class InstallManager {
         })();
       } else {
         this.running = false;
-        this.emit({ provider, command, status: 'failed', output, error: `Installer exited with code ${code ?? 'unknown'}.` });
+        const error = /^curl: \(\d+\)/m.test(output)
+          ? 'Could not download the installer. Check your internet connection and try again.'
+          : `The installer stopped with code ${code ?? 'unknown'}. Show details to see why.`;
+        this.emit({ provider, command, status: 'failed', output, error });
       }
     });
   }

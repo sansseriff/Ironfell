@@ -2,10 +2,12 @@
   // An approval or question the agent is waiting on (protocol.ts `request`).
   // Every request can be declined (plans/specs/native-agents.md §6). Once
   // answered or withdrawn it collapses to one line saying what happened.
+  import Folder from '@lucide/svelte/icons/folder';
   import Check from '@lucide/svelte/icons/check';
   import Button from '../lib/ui/Button.svelte';
   import TextInput from '../lib/ui/TextInput.svelte';
-  import { toolInput, toolLabel } from './labels';
+  import { agentClient } from './client.svelte';
+  import { shortPath, toolInput, toolLabel } from './labels';
   import type { Item, RequestResponse } from './protocol';
 
   let { item, respond }: { item: Extract<Item, { kind: 'request' }>; respond: (requestId: string, response: RequestResponse) => void } = $props();
@@ -37,7 +39,12 @@
   const ASKS: Record<string, string> = { Bash: 'Run this command?', Edit: 'Edit this file?', MultiEdit: 'Edit this file?', Write: 'Write this file?', 'iron:iron_run': 'Change this document?', 'iron:iron_undo': 'Undo the last change?' };
   const tool = $derived(body.type === 'approval' ? body.tool : '');
   const ask = $derived(ASKS[tool] ?? ASKS[tool.replace(/^mcp__iron__/, 'iron:')] ?? `Allow ${toolLabel(tool, {}, false).verb}?`);
-  const rememberLabel = $derived(tool === 'Bash' ? 'Allow all commands' : tool === 'Edit' ? 'Allow all edits' : 'Allow for this chat');
+  const remembers = $derived(tool === 'Bash' ? 'Stop asking before commands in this chat' : tool === 'Edit' ? 'Stop asking before edits in this chat' : 'Stop asking about this in this chat');
+  /** Where a command would run, when the agent says. */
+  const cwd = $derived.by(() => {
+    const at = body.type === 'approval' && (body.input as { cwd?: unknown } | null)?.cwd;
+    return typeof at === 'string' && at ? shortPath(at, agentClient().home) : '';
+  });
 </script>
 
 {#if item.status !== 'pending'}
@@ -48,11 +55,14 @@
       <h4>{ask}</h4>
       {#if body.reason}<p>{body.reason}</p>{/if}
     </header>
-    <pre class="input">{toolInput(body.input)}</pre>
+    <div class="call">
+      <pre class="input">{toolInput(body.input)}</pre>
+      {#if cwd}<p class="where"><Folder size={12} strokeWidth={1.75} /><span>{cwd}</span></p>{/if}
+    </div>
     <div class="actions">
       <Button variant="primary" onclick={() => respond(item.id, { decision: 'allow' })}>Allow</Button>
       <Button variant="outline" onclick={() => respond(item.id, { decision: 'deny' })}>Deny</Button>
-      {#if body.canRemember}<Button variant="outline" title="Stop asking about this in this chat" onclick={() => respond(item.id, { decision: 'allow-session' })}>{rememberLabel}</Button>{/if}
+      {#if body.canRemember}<Button class="quiet" title={remembers} onclick={() => respond(item.id, { decision: 'allow-session' })}>Allow for this chat</Button>{/if}
     </div>
   </section>
 {:else}
@@ -86,6 +96,11 @@
   h4 { margin: 0; font-size: var(--text-lg); line-height: 1.4; font-weight: 600; }
   header p, .multi { margin: 2px 0 0; font-size: var(--text-md); color: var(--fg-muted); line-height: 1.45; }
   .input { margin: 0; padding: 9px 11px; max-height: 200px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-md); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .where { display: flex; align-items: center; gap: 6px; margin: 7px 0 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .where :global(svg) { flex: none; color: var(--fg-faint); }
+  .where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .question :global(.ui-input:not(:focus)) { border-color: var(--border-strong); }
+  .question :global(.ui-input) { background: var(--bg-input); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .actions :global(.quiet) { color: var(--fg-muted); }
   .question { display: flex; flex-direction: column; gap: 8px; }

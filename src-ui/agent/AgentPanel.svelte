@@ -31,8 +31,8 @@
   import WorkGroup from './WorkGroup.svelte';
   import Working from './Working.svelte';
   import { agentClient } from './client.svelte';
-  import { ago, duration } from './labels';
-  import { needsInstall, needsSetup } from './setup';
+  import { ago, duration, shortPath } from './labels';
+  import { isReady, needsInstall, needsSetup } from './setup';
   import { PERMISSION_MODES, type Item, type PermissionMode, type ProviderId, type Turn } from './protocol';
   import { shouldSubmit } from '../chat/conversation';
   import { openSettings } from '../runtime/settings_dialog.svelte';
@@ -52,7 +52,7 @@
   const connected = $derived(agents.connection.status === 'connected');
   const runnable = $derived(agents.providers.filter(p => p.runtimeSupported !== false));
   const defaultProviderId = $derived<ProviderId>(
-    (runnable.find(p => !needsSetup(p)) ?? runnable.find(p => p.installed))?.id ?? 'claude',
+    (runnable.find(isReady) ?? runnable.find(p => !needsSetup(p)) ?? runnable.find(p => p.installed))?.id ?? 'claude',
   );
   const activeProviderId = $derived<ProviderId>(current?.thread.provider ?? defaultProviderId);
   const activeProvider = $derived(agents.providers.find(p => p.id === activeProviderId));
@@ -60,11 +60,17 @@
   const model = $derived((current ? current.thread.model : activeProvider?.config?.defaultModel) || undefined);
   const unready = $derived(connected && !!activeProvider && !activeProvider.checking && needsSetup(activeProvider));
 
+  /** No agent can chat yet: setting one up is the only thing to do. */
+  const noneReady = $derived(unready && runnable.every(needsSetup));
+  const newHere = $derived(!compact && !current?.items.length);
+  const prompt = $derived(unready ? (activeProvider && needsInstall(activeProvider) ? 'Set up an agent to chat' : `Sign in to ${providerLabel} to chat`)
+    : busy ? 'Draft your next message' : current?.items.length ? 'Ask for a follow-up' : 'Ask for anything');
+
   const threadItems = $derived(agents.listed.map(t => ({ value: t.thread.id, label: t.thread.title, hint: ago(t.thread.updatedAt) })));
   const mode = $derived<PermissionMode>(current?.thread.mode ?? 'full-access');
   const MODE_ICONS = { 'full-access': LockOpen, 'auto-edit': FilePen, supervised: ShieldCheck };
   const cwd = $derived(current?.thread.cwd ?? agents.home);
-  const shortCwd = $derived(cwd === agents.home ? 'Home folder' : agents.home && cwd.startsWith(`${agents.home}/`) ? `~${cwd.slice(agents.home.length)}` : cwd);
+  const shortCwd = $derived(shortPath(cwd, agents.home));
 
   // A draft belongs to its chat, so switching chats never sends it to another.
   let drafts: Record<string, string> = $state({});
@@ -72,7 +78,7 @@
   const draft = $derived(drafts[draftKey] ?? '');
   let fieldWidth = $state(0);
   let field = $state<HTMLTextAreaElement | HTMLInputElement>();
-  const canSend = $derived(!!draft.trim() && !busy && connected && !!activeProvider?.installed);
+  const canSend = $derived(!!draft.trim() && !busy && connected && !!activeProvider && !needsSetup(activeProvider));
 
   /** Make a chat if there is none (or a different one is wanted), keeping what is typed. */
   function startChat(provider = activeProviderId, chosenModel?: string) {
@@ -81,8 +87,8 @@
     drafts[agents.create(provider, chosenModel)] = text;
   }
   function newChat() {
-    // An empty chat is already new.
-    if (!current || current.items.length) agents.create(activeProviderId, model ?? '');
+    // An empty chat is already new, and keeps what is typed in it.
+    if (current?.items.length) agents.create(activeProviderId);
     void tick().then(() => field?.focus());
   }
   function send() {
@@ -148,14 +154,18 @@
   let column: HTMLElement | undefined = $state();
   let composerHeight = $state(0);
   let pinned = $state(true);
+  /** Something of the chat is under the composer. */
+  let under = $state(false);
   let reading = 0;
   const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  const place = () => { if (scroller) under = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 4; };
   const toBottom = () => { if (scroller) scroller.scrollTop = scroller.scrollHeight; };
   $effect(() => {
     if (!column || !scroller) return;
     const observer = new ResizeObserver(() => {
       if (performance.now() - reading < 400) { if (scroller) pinned = atBottom(scroller); }
       else if (pinned) toBottom();
+      place();
     });
     observer.observe(column);
     return () => observer.disconnect();
@@ -169,8 +179,8 @@
 
   const STARTERS = [
     'Explain what is on this page',
-    'Draw a labelled diagram of a simple pendulum',
-    'Add a slider that drives something here',
+    'Draw a labelled pendulum',
+    'Add a slider that drives something',
   ];
 </script>
 
@@ -200,23 +210,25 @@
     </DropdownMenu.Root>
   </header>
 
-  <div class="transcript" bind:this={scroller} style:padding-bottom="{composerHeight + 12}px" onscroll={() => { if (scroller) pinned = atBottom(scroller); }}>
+  <div class="transcript" bind:this={scroller} style:padding-bottom="{(noneReady && newHere ? 0 : composerHeight) + 16}px" onscroll={() => { if (scroller) pinned = atBottom(scroller); place(); }}>
     {#if !current?.items.length}
       <div class="hero">
         {#if !connected}
           <h2>{agents.connection.status === 'connecting' ? 'Connecting…' : 'Agents are not running'}</h2>
           {#if agents.connection.status === 'unavailable'}<p>{agents.connection.reason}</p>{/if}
         {:else if unready && activeProvider}
-          <ProviderIcon driver={activeProvider.driver} size={28} />
+          <div class="marks">{#each noneReady ? runnable.filter(p => p.driver !== 'acp-registry').slice(0, 3) : [activeProvider] as p (p.id)}<ProviderIcon driver={p.driver} size={26} />{/each}</div>
           <h2>{needsInstall(activeProvider) ? 'Set up an agent' : `Sign in to ${providerLabel}`}</h2>
           <p>{needsInstall(activeProvider) ? 'Claude Code, Codex and Antigravity can draw, edit and explain what is in your document.' : 'It is installed. Sign in with your own account to start chatting.'}</p>
           <Button variant="primary" onclick={() => openSettings('agents')}>{needsInstall(activeProvider) ? 'Set up agents' : 'Sign in'}</Button>
         {:else}
-          <h2>What are we making?</h2>
-          <p>{providerLabel} can draw, edit and explain anything in this document.</p>
+          <div class="greeting">
+            <h2>What are we making?</h2>
+            <p>{providerLabel} can draw, edit and explain anything in this document.</p>
+          </div>
           <ul class="starters">
             {#each STARTERS as text (text)}
-              <li><button type="button" onclick={() => { drafts[draftKey] = text; field?.focus(); }}>{text}</button></li>
+              <li><button type="button" onclick={() => { drafts[draftKey] = draft.trim() ? `${draft.trimEnd()}\n${text}` : text; field?.focus(); }}>{text}</button></li>
             {/each}
           </ul>
         {/if}
@@ -235,7 +247,7 @@
             {/if}
           {/each}
           {#if turn.status === 'running' && !waiting.length}
-            <Working since={turn.startedAt} text={current.thread.status === 'starting' ? `${current.thread.phase === 'resume' ? 'Resuming' : 'Starting'} ${providerLabel}` : 'Working'} />
+            <Working since={turn.startedAt} text={current.thread.status === 'starting' ? `${current.thread.phase === 'resume' ? 'Resuming' : 'Starting'} ${providerLabel}` : 'Working'} quiet={current.items.some(item => item.turnId === turn.id && item.kind === 'tool' && item.status === 'running')} />
           {:else if turn.status === 'interrupted'}<p class="turn-note">You stopped this turn.</p>
           {:else if turn.status === 'failed'}
             <div class="failure" role="alert">
@@ -249,7 +261,8 @@
   </div>
   {/if}
 
-  <form class="composer" bind:clientHeight={composerHeight} onsubmit={(event) => { event.preventDefault(); send(); }}>
+  {#if !(noneReady && newHere)}
+  <form class="composer" class:under bind:clientHeight={composerHeight} onsubmit={(event) => { event.preventDefault(); send(); }}>
     <div class="lane">
       {#if !compact && !pinned && current?.items.length}
         <button type="button" class="latest" aria-label="Jump to the latest message" title="Jump to the latest message" onclick={() => { pinned = true; toBottom(); }}><ArrowDown size={15} strokeWidth={1.75} /></button>
@@ -264,7 +277,7 @@
         <div class="banner"><span>{providerLabel} {activeProvider && needsInstall(activeProvider) ? 'is not set up' : 'is signed out'}</span>{@render setupAction()}</div>
       {/if}
       <div class="surface" bind:clientWidth={fieldWidth}>
-        <TextInput multiline rows={compact ? 1 : 2} aria-label="Message the agent" placeholder={current?.items.length ? 'Ask for a follow-up' : 'Ask for anything'} bind:element={field}
+        <TextInput multiline rows={compact ? 1 : 2} aria-label="Message the agent" placeholder={prompt} bind:element={field}
           bind:value={() => draft, (text) => { drafts[draftKey] = text; }}
           onkeydown={(event: KeyboardEvent) => { if (shouldSubmit(event)) { event.preventDefault(); send(); } }} />
         <div class="footer">
@@ -310,6 +323,7 @@
       </Popover.Root>
     </div>
   </form>
+  {/if}
 </section>
 
 <AlertDialog.Root bind:open={deleting}>
@@ -329,30 +343,35 @@
 <style>
   .agent-panel { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); container-type: inline-size; }
   .agent-panel.compact { height: auto; }
-  .bar { display: flex; align-items: center; gap: 2px; flex: none; height: var(--panel-header-h); padding: 0 calc(8px + var(--corner-inset-right, 0px)) 0 calc(8px + var(--corner-inset-left, 0px)); min-width: 0; }
+  .bar { display: flex; align-items: center; gap: 2px; flex: none; height: var(--panel-header-h); padding: 0 calc(8px + var(--corner-inset-right, 0px)) 0 calc(8px + var(--corner-inset-left, 0px)); min-width: 0; border-bottom: 1px solid var(--border); }
   .bar :global(.thread-select) { min-width: 0; max-width: 75%; font-weight: 500; }
   .title { padding-left: 6px; font-size: var(--text-md); font-weight: 500; }
   .spacer { flex: 1; }
   .transcript { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px; }
   .column { width: min(100%, 720px); margin: 0 auto; min-width: 0; }
 
-  .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; width: min(100%, 400px); margin: 0 auto; padding: 24px 0; text-align: center; }
+  .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; width: min(100%, 400px); margin: 0 auto; padding: 24px 0 4px; text-align: center; }
   .hero h2 { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -0.015em; text-wrap: balance; }
-  .hero :global(.mark) { margin-bottom: 14px; }
-  .hero p { margin: 6px 0 0; color: var(--fg-muted); font-size: var(--text-lg); line-height: 1.5; text-wrap: pretty; }
+  .marks { display: flex; gap: 14px; margin-bottom: 16px; }
+  .greeting { display: flex; flex: 1; flex-direction: column; justify-content: center; }
+  .hero p { margin: 10px 0 0; color: var(--fg-muted); font-size: var(--text-lg); line-height: 1.5; text-wrap: pretty; }
   .hero > :global(.ui-button) { margin-top: 18px; }
-  .starters { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 22px 0 0; }
-  .starters button { padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--text-md); line-height: 1.4; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+  .starters { display: grid; gap: 6px; width: 100%; }
+  .starters button { width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); text-align: left; background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--text-md); line-height: 1.4; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
   .starters button:hover { background: var(--hover); color: var(--fg); }
 
   .turn-note { margin: 12px 0; font-size: var(--text-md); color: var(--fg-faint); }
-  .failure { display: flex; gap: 9px; margin: 12px 0; padding: 11px 12px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--danger) 8%, transparent); font-size: var(--text-md); line-height: 1.5; }
+  .failure { border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent); display: flex; gap: 9px; margin: 12px 0; padding: 11px 12px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--danger) 8%, transparent); font-size: var(--text-md); line-height: 1.5; }
   .failure > :global(svg) { flex: none; margin-top: 1.5px; color: var(--danger); }
   .failure strong { font-weight: 600; }
   .failure p { margin: 1px 0 0; color: var(--fg-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* The composer stands over the transcript, which scrolls on beneath it. */
-  .composer { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 12px 8px; background: linear-gradient(transparent, var(--bg) 78%); pointer-events: none; }
+  .composer { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px 8px; background: var(--bg); pointer-events: none; }
+  /* Text goes out of sight before the box, never through its edge. At the end of the chat there is nothing beneath. */
+  .composer::before { content: ''; position: absolute; inset: auto 0 100%; height: 48px; background: linear-gradient(transparent, var(--bg) 92%); opacity: 0; transition: opacity 160ms ease; }
+  .composer.under::before { opacity: 1; }
+  .compact .composer::before { content: none; }
   .compact .composer { position: static; padding-top: 4px; background: none; }
   .lane { position: relative; width: min(100%, 744px); margin: 0 auto; }
   .lane > :global(*) { pointer-events: auto; }
@@ -368,7 +387,7 @@
   .footer :global(.ui-quiet-trigger > svg:first-child), .footer :global(.ui-quiet-trigger > .mark) { flex: none; }
   .footer :global(.mode) { flex-shrink: 0; }
   .footer :global(.ui-quiet-trigger:disabled) { opacity: 0.6; }
-  @container (max-width: 330px) { .mode-label { display: none; } }
+  @container (max-width: 250px) { .mode-label { display: none; } }
   .footer :global(.round) { border-radius: 50%; }
   .footer :global(.round.send) { background: var(--accent); color: var(--accent-fg); box-shadow: var(--button-highlight); transition: background-color 120ms ease, color 120ms ease; }
   .footer :global(.round.send:hover:not(:disabled)) { background: var(--accent); color: var(--accent-fg); filter: brightness(1.1); }
@@ -377,13 +396,14 @@
   .footer :global(.round.stop:hover) { background: var(--fg); color: var(--bg); filter: opacity(0.85); }
   .footer :global(.round.stop svg) { fill: currentColor; }
   .lane :global(.folder) { gap: 6px; margin: 4px 0 0 7px; max-width: calc(100% - 14px); color: var(--fg-muted); font-size: var(--text-sm); }
+  .lane :global(.folder:disabled) { opacity: 0.6; }
   .lane :global(.folder > svg) { flex: none; color: var(--fg-faint); }
 
   .banner { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 6px 6px 12px; border: 1px solid var(--edge); border-radius: var(--radius-lg); background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); font-size: var(--text-md); color: var(--fg-muted); line-height: 1.4; }
   .banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .banner > :global(svg) { flex: none; }
   .banner.is-error, .banner.is-error > :global(svg) { color: var(--danger); }
-  .latest { position: absolute; left: 50%; top: -36px; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -14px; border: 1px solid var(--edge); border-radius: 50%; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--composer-shadow); color: var(--fg-muted); cursor: pointer; }
+  .latest { position: absolute; left: 50%; top: -34px; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -14px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--raised); box-shadow: var(--composer-shadow); color: var(--fg-muted); cursor: pointer; }
   .latest:hover { color: var(--fg); }
 
   :global(.mode-menu) { width: 268px; }

@@ -235,6 +235,8 @@ textarea.ui-input { display: block; padding: 6px 8px; line-height: 1.4; resize: 
 .ui-button.is-outline:hover:not(:disabled):not([data-disabled]) { background: linear-gradient(var(--hover), var(--hover)), var(--bg-input); }
 .ui-button.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); box-shadow: var(--button-highlight); }
 .ui-button.is-primary:hover:not(:disabled):not([data-disabled]) { background: var(--accent); filter: brightness(1.1); }
+/* Unavailable is neutral, not a washed-out accent. */
+.ui-button.is-primary:is(:disabled, [data-disabled]) { border-color: transparent; background: var(--active); color: var(--fg-faint); opacity: 1; box-shadow: none; }
 .ui-button.is-danger { color: var(--danger); }
 .ui-button.is-danger.is-primary { border-color: var(--danger-fill); background: var(--danger-fill); color: #fff; }
 .ui-button.is-danger.is-outline { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }

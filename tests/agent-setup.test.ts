@@ -223,6 +223,17 @@ describe('NA-4 exit flow: machine without codex installs and signs in from Iron'
     expect(mgr.current?.status).toBe('failed');
     expect(mgr.current?.error).toContain('cannot find it');
 
+    // Closing a failed install forgets it.
+    void mgr.cancel('codex');
+    expect(mgr.current).toBeNull();
+
+    // A download that fails is not an install that worked: the pipe's shell reads nothing and exits 0.
+    const offline = new InstallManager(() => {}, async () => null, { claude: 'curl -fsSL http://127.0.0.1:9/install.sh | bash' });
+    offline.start('claude', process.env);
+    while (Date.now() < deadline && offline.current?.status === 'running') await new Promise(r => setTimeout(r, 25));
+    expect(offline.current?.status).toBe('failed');
+    expect(offline.current?.error).toContain('Could not download the installer');
+
     // AuthManager handles missing Claude binary (async ENOENT) without crashing host.
     const authStates: any[] = [];
     const auth = new AuthManager((s) => { if (s) authStates.push(s); }, async () => 'unknown');

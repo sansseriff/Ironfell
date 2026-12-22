@@ -27,7 +27,10 @@
   const setting = $derived(chosen !== undefined ? chosen : agents ? settingUp(agents) : null);
 
   const list = $derived((agents?.providers ?? []).filter(p => p.runtimeSupported !== false && p.driver !== 'acp-registry'));
-  const ready = $derived(list.filter(isReady).length);
+  const readyOnes = $derived(list.filter(isReady));
+  const ready = $derived(readyOnes.length);
+  const checking = $derived(list.some(p => p.checking));
+  const whoIsReady = $derived(ready === 1 ? `${readyOnes[0].label} is ready.` : `${ready} agents are ready.`);
   const first = $derived(list.find(needsSetup)?.id);
 
   const open = $derived(
@@ -53,15 +56,15 @@
         <div class="column" data-window-drag>
           <header>
             <Dialog.Title class="welcome-title">
-              {#if ready}You’re set. <span>{ready} {ready === 1 ? 'agent is' : 'agents are'} ready.</span>
+              {#if ready}{setting ? 'Add another agent.' : 'You’re set.'} <span>{whoIsReady}</span>
               {:else}Welcome to Iron. <span>Set up an agent to draw and build with you.</span>{/if}
             </Dialog.Title>
-            <Dialog.Description class="welcome-sub">Iron works with the coding agents on this computer, through your own accounts. One is enough, and you can add more later.</Dialog.Description>
+            <Dialog.Description class="welcome-sub">{ready && !setting ? 'Ask for a drawing, a model or an explanation in the chat beside your document. Settings has these agents when you want to change them.' : 'Iron works with the coding agents on this computer, through your own accounts. One is enough, and you can add more later.'}</Dialog.Description>
           </header>
 
           <section class="agents" aria-label="Agents">
             {#each list as provider (provider.id)}
-              <AgentSetupRow {provider} open={setting === provider.id} primary={!ready && !setting && !provider.checking && provider.id === first}
+              <AgentSetupRow {provider} open={setting === provider.id} primary={!ready && !setting && !checking && provider.id === first}
                 onOpen={() => (chosen = provider.id)} onClose={() => { if (setting === provider.id) chosen = null; }} />
             {:else}
               <p class="checking" role="status">{agents.connection.status === 'unavailable' ? agents.connection.reason : 'Looking for agents on this computer…'}</p>
@@ -70,8 +73,8 @@
 
           <footer>
             <p><ShieldCheck size={14} strokeWidth={1.75} />Each agent keeps its own login. Iron never sees your password.</p>
-            {#if ready}<Button class="start" variant="primary" onclick={finish}>Start creating</Button>
-            {:else}<Button class="start" variant="outline" onclick={finish}>Continue without an agent</Button>{/if}
+            {#if ready}<Button class="start" variant={setting ? 'outline' : 'primary'} onclick={finish}>Start creating</Button>
+            {:else}<Button class="start skip" onclick={finish}>Continue without an agent</Button>{/if}
           </footer>
         </div>
       </Dialog.Content>
@@ -92,5 +95,8 @@
   footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 24px; }
   footer p { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--fg-muted); font-size: var(--text-md); }
   footer p :global(svg) { flex: none; color: var(--fg-faint); }
-  footer :global(.start) { min-height: 32px; padding: 0 14px; font-size: var(--text-lg); }
+  /* Its text, not its box, ends where the rows end. */
+  footer :global(.skip) { margin-right: -14px; color: var(--fg-muted); }
+  footer :global(.skip:hover) { color: var(--fg); }
+  footer :global(.start) { margin-left: auto; min-height: 32px; padding: 0 14px; font-size: var(--text-lg); }
 </style>

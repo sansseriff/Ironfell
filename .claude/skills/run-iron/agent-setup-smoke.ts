@@ -23,7 +23,7 @@ esac
 const AGY = `#!/bin/sh
 case "$*" in
   --version) echo 1.6.1;;
-  "login --status") if [ -f "${home}/agy-in" ]; then echo "Signed in as sam@example.com (Google OAuth)."; else exit 1; fi;;
+  "login --status") if [ -f "${home}/agy-old" ]; then exit 2; elif [ -f "${home}/agy-in" ]; then echo "Signed in as sam@example.com (Google OAuth)."; else exit 1; fi;;
   "login --no-browser") printf 'Open:\\n\\n  https://accounts.google.com/o/oauth2/auth?state=x\\n\\nPaste: '; read code; [ "$code" = 4/good ] && touch "${home}/agy-in";;
   logout) rm -f "${home}/agy-in";;
 esac
@@ -38,7 +38,7 @@ const host = await startHost({
   token: 't'.repeat(48), origins: [new URL(url).origin], dataDir: join(home, 'data'),
   claude: { executable: null, env }, codex: { executable: null, env }, antigravity: { executable: join(bin, 'agy'), env },
   baseEnv: env, autoProbe: true, port: 4319, allowPairing: true,
-  installCommands: { claude: place('claude', CLAUDE), codex: 'echo no network >&2; exit 6' },
+  installCommands: { claude: place('claude', CLAUDE), codex: 'curl -fsSL http://127.0.0.1:9/install.sh | sh' },
 });
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
@@ -64,7 +64,7 @@ try {
   await writeFile(join(home, 'approved'), '');
   await row('claude').getByText('Ready').waitFor();
   await row('claude').getByText('sam@example.com · Max').waitFor();
-  await page.getByText('1 agent is ready').waitFor();
+  await page.getByText('Claude Code is ready.').waitFor();
 
   // A code to paste: a wrong one fails and can be tried again.
   await button('antigravity', 'Sign in').click();
@@ -81,9 +81,9 @@ try {
 
   // An installer that fails says so, and can be stopped.
   await button('codex', 'Install').click();
-  await row('codex').getByText('exited with code 6').waitFor();
+  await row('codex').getByText('Could not download the installer').waitFor();
   await button('codex', 'Show details').click();
-  await row('codex').getByText('no network').waitFor();
+  await row('codex').getByText('curl: (').first().waitFor();
   await button('codex', 'Cancel').click();
   await button('codex', 'Install').waitFor();
 
@@ -107,11 +107,26 @@ try {
   await row('claude').getByText('Ready').waitFor();
   await more('Antigravity', 'Sign out');
   await button('antigravity', 'Sign in').waitFor();
+
+  // A login that cannot be read: its sign-in stays open, and a browser that
+  // will not open leaves the link to copy instead of a false tick.
+  await writeFile(join(home, 'agy-old'), '');
+  await page.getByRole('button', { name: 'Check agents again' }).click();
+  await row('antigravity').getByText('Could not check its sign-in').waitFor();
+  await button('antigravity', 'Sign in').click();
+  await page.evaluate(() => { (window as any).realOpen = window.open; window.open = () => { throw new Error('blocked'); }; });
+  await button('antigravity', 'Open accounts.google.com').click();
+  await row('antigravity').getByText('Could not open your browser').waitFor();
+  if (await row('antigravity').getByText('accounts.google.com opened').count()) throw new Error('a page that did not open is ticked');
+  await button('antigravity', 'Copy link').click();
+  await row('antigravity').getByLabel('One-time sign-in code').fill('4/good');
+  await button('antigravity', 'Finish').click();
+  await row('antigravity').getByText('Could not check its sign-in').waitFor();
   const saved = JSON.parse(await readFile(join(home, 'data', 'setup.json'), 'utf8'));
   if (!saved.welcomeDone || saved.providers.claude.binaryPath) throw new Error(`bad setup.json ${JSON.stringify(saved)}`);
   if (errors.length) throw new Error(errors.join('\n'));
   ok = true;
-  console.log('PASS agent setup: install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out; no page errors');
+  console.log('PASS agent setup: install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out, unreadable login, browser that will not open; no page errors');
 } catch (error) {
   console.error(error);
   const page = browser.contexts()[0]?.pages().at(-1);

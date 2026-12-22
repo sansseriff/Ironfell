@@ -2,7 +2,7 @@
   // The line under a running turn: that the agent is at work, and for how long.
   import { duration } from './labels';
 
-  let { text = 'Working', since }: { text?: string; since: number } = $props();
+  let { text = 'Working', since, quiet = false }: { text?: string; since: number; /** A step above already shows that it is running. */ quiet?: boolean } = $props();
   let now = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => (now = Date.now()), 1000);
@@ -10,7 +10,7 @@
   });
 </script>
 
-<p class="working" role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>{text}</span><span class="time" aria-hidden="true">{duration(now - since)}</span></p>
+<p class="working" role="status">{#if !quiet}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{/if}<span>{text}</span><span class="time" aria-hidden="true">{duration(now - since)}</span></p>
 
 <style>
   .working { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: var(--text-md); color: var(--fg-muted); }

@@ -299,7 +299,10 @@ export class AgentClient {
   installAcpAgent(agentId: string): Promise<void> {
     return this.postWithAck(requestId => ({ type: 'install_acp_registry_agent', agentId, requestId }), 600_000);
   }
-  startLogin(provider: ProviderId, methodId: string) { this.post({ type: 'start_login', provider, methodId }); }
+  startLogin(provider: ProviderId, methodId: string) {
+    // Starting from the press, not from the host's answer, so nothing reads the last sign-in's end as this one's.
+    if (this.post({ type: 'start_login', provider, methodId })) this.setup = { ...this.setup, authFlow: { provider, methodId, status: 'starting' } };
+  }
   submitLogin(provider: ProviderId, value: string) { this.post({ type: 'submit_login', provider, value }); }
   cancelLogin(provider: ProviderId) { this.post({ type: 'cancel_login', provider }); }
   logoutProvider(provider: ProviderId) { this.post({ type: 'logout_provider', provider }); }

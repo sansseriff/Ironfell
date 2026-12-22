@@ -251,7 +251,7 @@
   }
   .scopes-page :global(.empty) {
     padding-block: 72px;
-    border-block: 1px solid var(--border);
+    border-top: 1px solid var(--border);
   }
   .list {
     margin: 0;
@@ -262,15 +262,16 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 0 8px 0 0;
     border-top: 1px solid var(--border);
     transition: background-color 120ms ease;
   }
   .row:first-child {
     border-top: none;
   }
+  /* The highlight reaches past the text, which lines up with the page. */
   .row:hover {
     background: var(--hover);
+    box-shadow: -8px 0 var(--hover), 8px 0 var(--hover);
   }
   .row :global(.main) {
     flex: 1;
@@ -279,7 +280,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
-    padding: 12px 8px;
+    padding: 12px 0;
   }
   .row :global(.open) {
     border: none;

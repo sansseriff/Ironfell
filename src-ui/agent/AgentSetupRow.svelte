@@ -17,6 +17,7 @@
   import Check from '@lucide/svelte/icons/check';
   import Copy from '@lucide/svelte/icons/copy';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+  import X from '@lucide/svelte/icons/x';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import Button from '../lib/ui/Button.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
@@ -54,7 +55,7 @@
   const signingIn = $derived(flow?.status === 'starting' || flow?.status === 'waiting' || flow?.status === 'verifying');
   const methods = $derived(provider.auth?.methods ?? []);
   const host = $derived(hostOf(flow?.url) || 'the sign-in page');
-  const step = $derived(install ? 0 : flow?.acceptsCode && opened ? 2 : 1);
+  const step = $derived(install ? 0 : flow?.acceptsCode && (opened || flow.status === 'verifying') ? 2 : 1);
   const steps = $derived(flow?.acceptsCode ? 3 : 2);
   /** The person chose a program that does not run; installing would not help. */
   const badProgram = $derived(!provider.installed && !registry && !!provider.config?.binaryPath);
@@ -98,25 +99,25 @@
     if (open && !install && !ready && !begun && !signingIn && methods.length) signIn(methods[0].id);
   });
   // Done, unless this is a fresh sign-in on an agent whose login could not be read.
-  $effect(() => { if (open && ready && !signingIn && flow?.status !== 'failed') { begun = false; onClose(); } });
+  $effect(() => { if (open && ready && !signingIn && flow?.status !== 'failed' && flow?.status !== 'cancelled') { begun = false; onClose(); } });
 
   function stop() {
     if (signingIn) agents.cancelLogin(id);
-    if (installing) agents.cancelInstall(id);
+    if (installing || job?.status === 'failed') agents.cancelInstall(id);
   }
   function cancel() { stop(); begun = false; onClose(); }
 
   async function copy(text: string, tag: string) {
-    try { await navigator.clipboard.writeText(text); } catch { return; /* clipboard unavailable */ }
+    try { await navigator.clipboard.writeText(text); } catch { return false; /* clipboard unavailable: the text is there to select */ }
     copied = tag;
     setTimeout(() => { if (copied === tag) copied = ''; }, 1500);
+    return true;
   }
   async function openPage() {
     if (!flow?.url) return;
     error = '';
-    try { await openExternalUrl(flow.url); }
-    catch { error = 'Could not open the sign-in page. Copy the link and open it in your browser.'; }
-    opened = true;
+    try { await openExternalUrl(flow.url); opened = true; }
+    catch { error = 'Could not open your browser. Open this link yourself.'; }
   }
   /** Forget the chosen program, so the agent is looked for in the usual places again. */
   function useDefault() {
@@ -125,8 +126,9 @@
 </script>
 
 {#snippet marker(index: number)}
-  <span class="marker" class:done={index < step} class:current={index === step}>
-    {#if index < step}<Check size={14} strokeWidth={2} />{:else}{index + 1}{/if}
+  {@const failed = index === step && (install ? job?.status === 'failed' : flow?.status === 'failed')}
+  <span class="marker" class:done={index < step} class:current={index === step} class:failed>
+    {#if index < step}<Check size={12} strokeWidth={2.5} />{:else if failed}<X size={12} strokeWidth={2.5} />{:else}{index + 1}{/if}
   </span>
 {/snippet}
 
@@ -150,7 +152,7 @@
       {#if detail && !open}<p class:warn={badProgram || provider.compatibility?.status === 'broken'}>{detail}</p>{/if}
     </div>
     <div class="end">
-      {#if open}<Button small onclick={cancel}>Cancel</Button>
+      {#if open}<Button small variant="outline" onclick={cancel}>Cancel</Button>
       {:else if provider.checking}<LoaderCircle class="spin" size={14} strokeWidth={1.75} />
       {:else if ready}{#if registry || provider.auth?.status === 'signed-in'}<span class="ready"><Check size={14} strokeWidth={2} />Ready</span>{:else}<Button small variant="outline" onclick={() => { onOpen(); if (methods.length) signIn(methods[0].id); }}>Sign in</Button>{/if}
       {:else if badProgram}<Button small variant="outline" onclick={useDefault}>Use default</Button>
@@ -191,7 +193,7 @@
             <h4>{host} opened <button type="button" class="link" onclick={openPage}>Open again</button></h4>
           {:else if step < 1}
             <h4>Sign in with your account</h4>
-          {:else if flow?.userCode}
+          {:else if flow?.status === 'waiting' && flow.userCode}
             <h4>Enter this code at {host}</h4>
             <p class="code">{flow.userCode}</p>
             {#if opened}<p>Waiting for you to finish at {host}.</p>{/if}
@@ -212,7 +214,6 @@
             <p>{opened ? `Waiting for you to finish at ${host}.` : 'It opens in your browser. Come back here when you are done.'}</p>
             <div class="step-actions">
               <Button small variant={opened ? 'outline' : 'primary'} onclick={openPage}>{opened ? 'Open again' : `Open ${host}`}</Button>
-              {#if error}<Button small variant="outline" onclick={() => copy(flow!.url!, 'url')}>{copied === 'url' ? 'Copied' : 'Copy link'}</Button>{/if}
               {@render others()}
             </div>
           {:else}
@@ -225,7 +226,10 @@
               {@render others()}
             </div>
           {/if}
-          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          {#if error && flow?.url}
+            <p class="error" role="alert">{error}</p>
+            <div class="command"><code>{flow.url}</code><IconButton icon={copied === 'url' ? Check : Copy} size={13} label="Copy link" onclick={() => { opened = true; void copy(flow!.url!, 'url'); }} /></div>
+          {/if}
         </div>
       </li>
 
@@ -269,18 +273,19 @@
   .advisory :global(svg) { flex: none; color: var(--warning); }
 
   .advisory.is-error, .advisory.is-error :global(svg) { color: var(--danger); }
-  .end :global(.spin) { margin-right: 6px; color: var(--fg-faint); animation: row-spin 1s linear infinite; }
+  .end :global(.spin) { margin-right: 0; color: var(--fg-faint); animation: row-spin 1s linear infinite; }
   @keyframes row-spin { to { transform: rotate(360deg); } }
 
   .steps { display: grid; margin: 4px 0 14px 36px; }
   li { position: relative; display: flex; gap: 12px; padding-bottom: 16px; }
   li:last-child { padding-bottom: 0; }
   /* The line that joins one step to the next. */
-  li:not(:last-child)::after { content: ''; position: absolute; left: 9.5px; top: 24px; bottom: 4px; width: 1px; background: var(--border-strong); }
+  li:not(:last-child)::after { content: ''; position: absolute; left: 9.5px; top: 23px; bottom: 3px; width: 1px; background: var(--border-strong); }
   li.todo { color: var(--fg-faint); }
   .marker { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--fg-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .marker.current { border-color: var(--fg); background: var(--fg); color: var(--bg); font-weight: 600; }
-  .marker.done { border-color: transparent; color: var(--ok); }
+  .marker.done { border-color: transparent; background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+  .marker.failed { border-color: transparent; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
   .step { flex: 1; min-width: 0; font-size: var(--text-lg); line-height: 20px; }
   h4 { margin: 0; font-size: inherit; line-height: inherit; font-weight: 500; }
   .step p { margin: 1px 0 0; color: var(--fg-muted); }
@@ -293,12 +298,13 @@
   .link:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
   h4 .link { margin-left: 8px; }
   .entry { display: flex; gap: 8px; max-width: 400px; margin-top: 10px; }
-  .entry :global(.ui-input) { flex: 1; }
+  .entry :global(.ui-input) { flex: 1; background: var(--bg-input); }
+  .entry :global(.ui-input:not(:focus)) { border-color: var(--border-strong); }
   .command { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 4px 4px 4px 11px; border-radius: var(--radius); background: var(--bg-sunken); }
   .command code { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-md); }
   .log { margin: 6px 0 0; padding: 8px 11px; max-height: 120px; overflow: auto; border-radius: var(--radius); background: var(--bg-sunken); color: var(--fg-muted); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .progress { width: 200px; max-width: 100%; height: 2px; margin-top: 10px; overflow: hidden; border-radius: 1px; background: var(--border-strong); }
-  .progress i { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--fg); animation: installing 1.4s ease-in-out infinite; }
+  .progress { width: 200px; max-width: 100%; height: 3px; margin-top: 12px; overflow: hidden; border-radius: var(--radius-full); background: var(--active); }
+  .progress i { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--accent); animation: installing 1.4s ease-in-out infinite; }
   @keyframes installing { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
   @media (max-width: 480px) { .steps { margin-left: 0; } }
 </style>

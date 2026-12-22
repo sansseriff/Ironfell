@@ -109,7 +109,13 @@ export class AuthManager {
     /** The CLI behind this instance (an extra account shares its driver's flow). */
     driver: BuiltinDriver = provider as BuiltinDriver,
   ): Promise<void> {
-    this.cancel();
+    // The last sign-in's CLI is gone before the next one starts, so they never
+    // share a callback port. Stopping meanwhile supersedes this one.
+    const stopped = this.cancel();
+    const id = ++this.activeId;
+    this.emit({ provider, methodId, status: 'starting' });
+    await stopped;
+    if (this.activeId !== id) return;
     if (driver === 'claude') {
       await this.startClaude(methodId, executable, env, provider);
       return;
@@ -122,7 +128,7 @@ export class AuthManager {
   }
 
   async logout(provider: ProviderId, executable: string, env: Record<string, string | undefined>, driver: BuiltinDriver = provider as BuiltinDriver): Promise<void> {
-    this.cancel(provider);
+    await this.cancel(provider);
     if (driver === 'claude' || driver === 'antigravity') {
       const args = driver === 'claude' ? ['auth', 'logout'] : ['logout'];
       const child = Bun.spawn([executable, ...args], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', env: env as Record<string, string>, timeout: 15_000 });
@@ -154,6 +160,7 @@ export class AuthManager {
     const flag = allowedMethods.has(methodId) ? `--${methodId}` : '--claudeai';
     const dir = await this.begin(provider, methodId);
     if (!dir) return;
+    const id = this.activeId;
     const recordsBrowser = process.platform !== 'win32';
     const recorded = join(dir, 'url');
     const env: NodeJS.ProcessEnv = { ...baseEnv, BROWSER: 'true' };
@@ -164,7 +171,7 @@ export class AuthManager {
       await chmod(helper, 0o700);
       env.BROWSER = helper;
     }
-    if (this.state?.status !== 'starting' || this.state.provider !== provider) { await rm(dir, { recursive: true, force: true }); return; }
+    if (this.activeId !== id) { await rm(dir, { recursive: true, force: true }); return; }
     this.runLogin({
       provider, methodId, name: 'Claude Code', executable, args: ['auth', 'login', flag], env, dir,
       linkIn: validClaudeSignInUrl,

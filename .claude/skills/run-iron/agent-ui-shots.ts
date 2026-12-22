@@ -71,7 +71,7 @@ const CASES: Case[] = [
   { name: 'welcome-signin', path: WELCOME, providers: fresh, setup: setup({ authFlow: { provider: 'claude', methodId: 'claudeai', status: 'waiting', url: 'https://claude.ai/oauth', acceptsCode: true, message: 'Sign in at claude.ai, then paste the code.' } }), act: p => clickIf(p, /^Open claude/) },
   { name: 'welcome-device', path: WELCOME, providers: [provider('claude', 'ready'), provider('codex', 'out'), provider('antigravity', 'missing')], setup: setup({ authFlow: { provider: 'codex', methodId: 'chatgptDeviceCode', status: 'waiting', url: 'https://auth.openai.com/codex/device', userCode: 'WXYZ-1234' } }) },
   { name: 'welcome-install', path: WELCOME, providers: fresh, setup: setup({ installJob: { provider: 'codex', command: 'x', status: 'running', output: 'Downloading Codex 0.151.0…\nVerifying checksum…' } }) },
-  { name: 'welcome-failed', path: WELCOME, providers: fresh, setup: setup({ installJob: { provider: 'codex', command: 'x', status: 'failed', output: 'curl: (6) Could not resolve host', error: 'The installer exited with code 6.' } }) },
+  { name: 'welcome-failed', path: WELCOME, providers: fresh, setup: setup({ installJob: { provider: 'codex', command: 'x', status: 'failed', output: 'curl: (6) Could not resolve host', error: 'Could not download the installer. Check your internet connection and try again.' } }) },
   { name: 'welcome-checking', path: WELCOME, providers: [{ ...provider('claude', 'ready'), checking: true }, { ...provider('codex', 'ready'), checking: true }, provider('antigravity', 'missing')] },
   { name: 'welcome-narrow', path: WELCOME, providers: fresh, size: [560, 760] },
   { name: 'chat-empty', path: APP, providers: ready },
@@ -79,7 +79,7 @@ const CASES: Case[] = [
   { name: 'chat-done', path: APP, providers: ready, threads: [chat(story), { thread: thread('c2', 'Label the detector', { updatedAt: now - 9e6 }), turns: [], items: [] }] },
   { name: 'chat-typing', path: APP, providers: ready, threads: [chat(story)], act: p => composer(p).fill('Give the expander two inputs, magnification and wavelength.\nKeep the spacing slider.\nThen place it on the bench twice.') },
   { name: 'chat-running', path: APP, providers: ready, threads: [chat([...story, ask, { kind: 'tool', id: 'b1', turnId: 't2', name: 'Bash', input: { description: 'Check the component contract' }, status: 'running' }], [done, run], { status: 'running' })] },
-  { name: 'chat-approval', path: APP, providers: ready, threads: [chat([ask, { kind: 'request', id: 'q1', turnId: 't2', status: 'pending', body: { type: 'approval', tool: 'Bash', input: { command: 'python3 -m pip install numpy' }, reason: 'Installs a package on this computer.', canRemember: true } }], [run], { status: 'running', mode: 'supervised' })] },
+  { name: 'chat-approval', path: APP, providers: ready, threads: [chat([ask, { kind: 'request', id: 'q1', turnId: 't2', status: 'pending', body: { type: 'approval', tool: 'Bash', input: { command: 'python3 -m pip install numpy', cwd: `${HOME}/projects/optics` }, reason: 'Installs a package on this computer.', canRemember: true } }], [run], { status: 'running', mode: 'supervised' })] },
   { name: 'chat-question', path: APP, providers: ready, threads: [chat([ask, { kind: 'request', id: 'q1', turnId: 't2', status: 'pending', body: { type: 'question', questions: [{ header: 'Lens', question: 'Which lens layout should the component use?', options: [{ label: 'Keplerian', description: 'Two positive lenses with an internal focus' }, { label: 'Galilean', description: 'Shorter, with no internal focus' }] }] } }], [run], { status: 'running' })] },
   { name: 'chat-error', path: APP, providers: ready, threads: [chat([ask], [{ id: 't2', status: 'failed', startedAt: now, endedAt: now, reason: 'usage_limit', error: 'Your limit resets at 3 pm.' }])] },
   { name: 'chat-provider-menu', path: APP, providers: ready, threads: [chat(story)], act: p => p.getByRole('button', { name: /^Agent and model/ }).click() },
@@ -88,6 +88,7 @@ const CASES: Case[] = [
   { name: 'settings-agents', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.waitForTimeout(300); } },
   { name: 'settings-options', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.getByRole('button', { name: 'More for Claude Code' }).click(); await p.getByRole('menuitem', { name: 'Options' }).click(); } },
   { name: 'chat-steps', path: APP, providers: ready, threads: [chat(story)], act: async p => { await p.getByRole('button', { name: /Worked for/ }).click(); await p.getByRole('button', { name: /Trace the expander/ }).click(); } },
+  { name: 'chat-scrolled', path: APP, providers: ready, size: [1440, 640], threads: [chat([...story, ask, { kind: 'assistant', id: 's2', turnId: 't2', text: 'It is a component now, with **magnification** and **wavelength** as inputs.\n\nBoth copies on the bench keep their own spacing.' }], [done, { ...done, id: 't2' }])], act: async p => { await p.locator('.transcript').first().evaluate(el => { el.scrollTop = 40; }); await p.mouse.move(700, 300); } },
   { name: 'settings-appearance', path: APP, providers: mixed, act: async p => { await p.getByRole('button', { name: 'Chat options' }).first().click(); await p.getByRole('menuitem', { name: 'Agent settings' }).click(); await p.getByRole('tab', { name: 'Appearance' }).click(); } },
   { name: 'scopes-list', path: '', setup: { welcomeDone: true, authFlow: null, installJob: null }, act: async p => {
     for (const [kind, name] of [['demo', 'Beam expander'], ['empty', 'Cryostat wiring'], ['empty', 'Pendulum lesson']]) {
@@ -97,7 +98,7 @@ const CASES: Case[] = [
     }
     await p.goto(base); await p.waitForTimeout(900);
   } },
-  { name: 'scopes', path: '', providers: ready, setup: { welcomeDone: true, authFlow: null, installJob: null } },
+  { name: 'scopes', path: '', providers: ready, setup: { welcomeDone: true, authFlow: null, installJob: null }, act: p => p.getByText('No scopes yet').waitFor() },
 ];
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });

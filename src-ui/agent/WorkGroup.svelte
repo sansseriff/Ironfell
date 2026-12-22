@@ -36,7 +36,7 @@
       <Collapsible.Trigger class="work-trigger">
         <span>{took ? `Worked for ${took}` : steps}</span>
         {#if took}<span class="faint">{steps}</span>{/if}
-        {#if failed}<span class="faint">{failed} failed</span>{/if}
+        {#if failed}<span class="faint failed">{failed} failed</span>{/if}
         <ChevronRight size={13} strokeWidth={1.75} />
       </Collapsible.Trigger>
       <Collapsible.Content><div class="rows">{@render rows()}</div></Collapsible.Content>
@@ -54,6 +54,7 @@
   .work :global(.work-trigger > svg) { flex: none; transition: transform 160ms var(--ease-out); }
   .work :global(.work-trigger[data-state='open'] > svg) { transform: rotate(90deg); }
   .faint { color: var(--fg-faint); }
-  .faint::before { content: '·'; margin-right: 6px; }
+  .faint.failed { color: var(--danger); }
+  .faint::before { content: '·'; margin-right: 6px; color: var(--fg-faint); }
   .rows { margin: 4px 0 0; }
 </style>

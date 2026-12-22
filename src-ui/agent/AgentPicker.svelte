@@ -53,5 +53,5 @@
 
 <style>
   :global(.agent-menu) { min-width: 220px; }
-  :global(.agent-menu-heading) { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; font-size: var(--text-md); font-weight: 600; }
+  :global(.agent-menu-heading) { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; font-size: var(--text-sm); font-weight: 500; color: var(--fg-muted); }
 </style>

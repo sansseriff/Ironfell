@@ -56,6 +56,12 @@ export function toolInput(input: unknown): string {
   return JSON.stringify(input, null, 2);
 }
 
+/** A folder as people write it: `Home folder`, `~/projects/optics`. */
+export function shortPath(path: string, home: string): string {
+  if (home && path === home) return 'Home folder';
+  return home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
 /** `8s`, `1m 5s`, `2h 3m`. */
 export function duration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

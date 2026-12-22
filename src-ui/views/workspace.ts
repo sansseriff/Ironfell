@@ -44,9 +44,9 @@ function baseLayout(api: DockviewApi) {
   }
   // The sides first, so they run the window's full height; then the
   // timeline under the canvas only (the layout council, 2026-11-09). Sizes
-  // follow the window: at 1680×1000, 340 left, 300 right, a 250 timeline.
+  // follow the window: at 1680×1000, 380 left (a chat's line of prose and its composer), 300 right, a 250 timeline.
   const W = window.innerWidth, H = window.innerHeight;
-  const left = W >= 1900 ? 360 : W >= 1600 ? 340 : 320;
+  const left = W >= 1900 ? 440 : W >= 1400 ? 380 : 320;
   const right = W >= 1600 ? 300 : 280;
   const below = H >= 1060 ? 290 : H >= 960 ? 250 : 230;
   // The Document view (the document as markup) is not open by default; the

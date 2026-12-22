@@ -197,7 +197,8 @@ impl Pen {
     }
 }
 
-fn nearest(
+/// The segment nearest `at`, within `radius` once `transform` has placed it.
+pub fn nearest(
     contours: &[contour::Contour],
     transform: Affine,
     at: Point,

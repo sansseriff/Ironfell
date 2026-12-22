@@ -313,7 +313,7 @@ impl Editor {
                     self.select_one(Some(id));
                 }
             }
-            "enter" if shift => self.select(select::up(&self.doc, &self.selection)),
+            "enter" if shift => self.climb(),
             "delete" | "backspace" => self.delete(),
             "arrowleft" | "arrowright" | "arrowup" | "arrowdown" => {
                 let far = if shift { 10. } else { 1. };
@@ -459,6 +459,12 @@ impl Editor {
             ids.insert(0, first);
         }
         ids
+    }
+
+    /// Select what holds the selection, in the view being worked in.
+    pub(super) fn climb(&mut self) {
+        let page = self.active_view().map(|v| v.page);
+        self.select(select::up(&self.doc, &self.selection, page));
     }
 
     /// Whether the pointer is inside the selection's box in a view.

@@ -1,14 +1,14 @@
 //! Transient creation state. Geometry enters the document only on release.
 use crate::{
     View,
-    pen::Pen,
+    pen::{Pen, nearest},
     schematic::Schematic,
     shapes::{self, Destination},
     snap::Snap,
 };
 use iron_document::{NodeId, Store};
 use std::borrow::Cow;
-use kurbo::{Affine, BezPath, Ellipse, Point, Shape, Vec2};
+use kurbo::{Affine, BezPath, CubicBez, Ellipse, ParamCurve, Point, Shape, Vec2};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Tool {
@@ -65,6 +65,8 @@ pub struct Drawing {
     pub pen: Pen,
     pub destination: Option<(String, Destination)>,
     pub schematic: Schematic,
+    /// The path whose points were being edited when the pen was taken up.
+    pub resume: Option<Points>,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -219,7 +221,21 @@ pub struct Points {
     pub selected: Vec<NodeId>,
 }
 
+/// What a press on a path being edited took hold of.
+#[derive(Clone, Copy)]
+enum Held {
+    Point,
+    /// Both ends of a segment.
+    Edge(NodeId),
+    Handle,
+    /// A point's handles, pulled out of it anew. A click takes them away.
+    Pull,
+    /// A segment at `t`, to `end`. Its handles follow the pointer.
+    Bend { end: NodeId, curve: CubicBez, t: f64 },
+}
+
 pub struct Grip {
+    held: Held,
     pub point: NodeId,
     /// Other selected points, moving by as much, from where they were.
     others: Vec<(NodeId, Point)>,
@@ -232,17 +248,17 @@ pub struct Grip {
 }
 
 impl Points {
-    pub fn overlay(&self, doc: &Store, v: &View, hit: Option<Point>) -> (Overlay, Option<Grip>) {
+    /// Its points and handles, and what a press at `hit` takes hold of. With
+    /// Ctrl or Command a point gives new handles and a segment bends.
+    pub fn overlay(&self, doc: &Store, v: &View, hit: Option<(Point, u8)>) -> (Overlay, Option<Grip>) {
         let mut o = Overlay::default();
         let mut grip = None;
         let world = self.into_page.inverse() * Affine::new(doc.world_affine(self.path).0);
         let m = v.transform * world;
-        for (id, a) in iron_document::contour::contours(doc, self.path)
-            .into_iter()
-            .flat_map(|c| c.points)
-        {
-            let inn = ["handles.ix", "handles.iy"];
-            let out = ["handles.ox", "handles.oy"];
+        let contours = iron_document::contour::contours(doc, self.path);
+        let inn = ["handles.ix", "handles.iy"];
+        let out = ["handles.ox", "handles.oy"];
+        for &(id, a) in contours.iter().flat_map(|c| &c.points) {
             for (p, fields, opposite) in [
                 (a.at, ["transform2d.x", "transform2d.y"], None),
                 (a.at + a.inn, inn, Some(out)),
@@ -259,11 +275,26 @@ impl Points {
                 if opposite.is_none() && self.selected.contains(&id) {
                     o.picked.push(m * p);
                 }
-                if let Some(q) = hit
+                if let Some((q, mods)) = hit
                     && (m * p).distance(v.transform * q) < 7. * v.reach()
                 {
+                    if opposite.is_none() && mods & 10 != 0 {
+                        grip = Some(Grip {
+                            held: Held::Pull,
+                            others: Vec::new(),
+                            from: p,
+                            point: id,
+                            gesture: None,
+                            fields: out,
+                            inverse: world.inverse(),
+                            offset: -a.at.to_vec2(),
+                            opposite: Some((inn, None)),
+                        });
+                        continue;
+                    }
                     let start = if opposite.is_some() { (p - a.at).to_point() } else { p };
                     grip = Some(Grip {
+                        held: if opposite.is_some() { Held::Handle } else { Held::Point },
                         others: Vec::new(),
                         from: p,
                         point: id,
@@ -282,6 +313,24 @@ impl Points {
                     });
                 }
             }
+        }
+        if grip.is_none()
+            && let Some((q, mods)) = hit
+            && let Some((c, i, j, curve, t)) = nearest(&contours, m, v.transform * q, 5. * v.reach())
+        {
+            let ((point, a), (end, _)) = (c.points[i], c.points[j]);
+            let bend = mods & 10 != 0;
+            grip = Some(Grip {
+                held: if bend { Held::Bend { end, curve, t } } else { Held::Edge(end) },
+                others: Vec::new(),
+                from: a.at,
+                point,
+                gesture: None,
+                fields: ["transform2d.x", "transform2d.y"],
+                inverse: world.inverse(),
+                offset: if bend { Vec2::ZERO } else { a.at - world.inverse() * q },
+                opposite: None,
+            });
         }
         (o, grip)
     }
@@ -330,9 +379,24 @@ impl Points {
 }
 
 impl Grip {
-    /// Whether it is a point itself, not one of its handles.
+    /// The points it moves by themselves. Its handles move none.
+    pub fn points(&self) -> Vec<NodeId> {
+        match self.held {
+            Held::Point => vec![self.point],
+            Held::Edge(end) => vec![self.point, end],
+            _ => vec![],
+        }
+    }
     pub fn anchor(&self) -> bool {
-        self.opposite.is_none() && self.fields[0] == "transform2d.x"
+        matches!(self.held, Held::Point | Held::Edge(_))
+    }
+    pub fn cursor(&self, mods: u8) -> &'static str {
+        match self.held {
+            Held::Bend { .. } => "bend",
+            Held::Edge(_) => "default",
+            Held::Handle if mods & 4 != 0 => "break",
+            _ => "point",
+        }
     }
     pub fn start(&mut self, doc: &mut Store, selected: &[NodeId]) {
         if self.anchor() && selected.contains(&self.point) {
@@ -340,7 +404,10 @@ impl Grip {
             let place = |&id: &NodeId| (id, Point::new(n(id, "transform2d.x"), n(id, "transform2d.y")));
             self.others = selected.iter().filter(|&&id| id != self.point).map(place).collect();
         }
-        let ids: Vec<_> = std::iter::once(self.point).chain(self.others.iter().map(|o| o.0)).collect();
+        let mut ids: Vec<_> = std::iter::once(self.point).chain(self.others.iter().map(|o| o.0)).collect();
+        if let Held::Bend { end, .. } = self.held {
+            ids.push(end);
+        }
         self.gesture = Some(doc.begin_gesture(&ids));
     }
     pub fn update(&self, doc: &mut Store, at: Point, mods: u8) {
@@ -348,6 +415,24 @@ impl Grip {
             return;
         }
         let p = self.inverse * at + self.offset;
+        if let Held::Bend { end, curve, t } = self.held {
+            // Both inner controls moved by e move the curve at t by 3t(1-t)e.
+            // Near an end that is so little that the handles would fly off.
+            let t = t.clamp(0.15, 0.85);
+            let e = (p - curve.eval(t)) / (3. * t * (1. - t));
+            let (out, inn) = (curve.p1 + e - curve.p0, curve.p2 + e - curve.p3);
+            for (id, key, x) in [
+                (self.point, "handles.ox", out.x),
+                (self.point, "handles.oy", out.y),
+                (end, "handles.ix", inn.x),
+                (end, "handles.iy", inn.y),
+            ] {
+                if let Err(e) = doc.preview_target(id, key.parse().unwrap(), iron_document::Value::Number(x)) {
+                    log::info!("{id} cannot bend: {e}");
+                }
+            }
+            return;
+        }
         for &(id, from) in &self.others {
             let to = from + (p - self.from);
             for (key, x) in [("transform2d.x", to.x), ("transform2d.y", to.y)] {
@@ -376,13 +461,35 @@ impl Grip {
             }
         }
     }
-    pub fn finish(self, doc: &mut Store, cancel: bool, now: u64) {
+    /// `clicked` when the pointer never left the place it pressed.
+    pub fn finish(self, doc: &mut Store, cancel: bool, clicked: bool, now: u64) {
         if doc.active_gesture() != self.gesture {
             return;
         }
-        if cancel {
+        let corner = clicked && matches!(self.held, Held::Pull);
+        if cancel || clicked {
             doc.cancel_gesture();
-        } else if let Some(Err(e)) = doc.commit_gesture("edit path point", iron_document::Actor::Human, now) {
+        }
+        if cancel || clicked && !corner {
+            return;
+        }
+        if corner {
+            doc.begin_gesture(&[self.point]);
+            for key in ["handles.ix", "handles.iy", "handles.ox", "handles.oy"] {
+                if let Err(e) = doc.preview_target(self.point, key.parse().unwrap(), iron_document::Value::Number(0.)) {
+                    log::info!("{} keeps {key}: {e}", self.point);
+                }
+            }
+        }
+        let label = match self.held {
+            _ if corner => "make corner",
+            Held::Edge(_) => "move edge",
+            Held::Point if !self.others.is_empty() => "move points",
+            Held::Point => "move point",
+            Held::Handle | Held::Pull => "move handle",
+            Held::Bend { .. } => "bend segment",
+        };
+        if let Some(Err(e)) = doc.commit_gesture(label, iron_document::Actor::Human, now) {
             log::warn!("Cannot commit point: {e:?}");
         }
     }

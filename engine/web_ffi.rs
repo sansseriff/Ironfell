@@ -570,8 +570,11 @@ impl Editor {
                 Tool::Select => {}
             }
             if let Some(edit) = &self.points {
-                if edit.panel == v.id && edit.overlay(&self.doc, v, Some(at)).1.is_some() {
-                    return Some("point".into());
+                let mods = self.modifiers;
+                if edit.panel == v.id
+                    && let Some(grip) = edit.overlay(&self.doc, v, Some((at, mods))).1
+                {
+                    return Some(grip.cursor(mods).into());
                 }
             } else if let Some(id) = commands::lone(&self.selection)
                 && !self.doc.writes_frozen()
@@ -1286,11 +1289,17 @@ impl Editor {
         self.finish_text(false);
         self.finish_crop(false);
         self.last_press = None;
-        self.points = None;
+        let editing = self.points.take().or(self.drawing.resume.take());
         self.drawing = Drawing {
             tool,
             ..Default::default()
         };
+        let editing = editing.filter(|p| self.selection == [p.path] && interaction::point_editable(&self.doc, p.path));
+        match tool {
+            Tool::Pen => self.drawing.resume = editing,
+            Tool::Select => self.points = editing,
+            _ => {}
+        }
         if tool == Tool::Pen
             && let Some(&id) = self.selection.first()
             && interaction::point_editable(&self.doc, id)
@@ -1642,24 +1651,20 @@ impl Editor {
             let shift = self.modifiers & 1 != 0;
             if edit.panel == panel
                 && !self.doc.writes_frozen()
-                && let Some(mut grip) = edit.overlay(&self.doc, v, Some(world)).1
+                && let Some(mut grip) = edit.overlay(&self.doc, v, Some((world, self.modifiers))).1
             {
-                // Shift adds a point or takes it away. A press on a selected
-                // one moves them all.
-                if grip.anchor() {
-                    let at = edit.selected.iter().position(|&p| p == grip.point);
-                    match at {
-                        Some(i) if shift => {
-                            edit.selected.remove(i);
-                        }
-                        Some(_) => {}
-                        None => {
-                            if !shift {
-                                edit.selected.clear();
-                            }
-                            edit.selected.push(grip.point);
-                        }
+                // Shift adds a point, or a segment's ends, or takes them away. A
+                // press on what is selected moves everything that is.
+                let held = grip.points();
+                let had = held.iter().all(|p| edit.selected.contains(p));
+                if !held.is_empty() && had && shift {
+                    edit.selected.retain(|p| !held.contains(p));
+                } else if !had {
+                    if !shift {
+                        edit.selected.clear();
                     }
+                    edit.selected.retain(|p| !held.contains(p));
+                    edit.selected.extend(held);
                 }
                 self.snap = self.snapping.then(|| edit.snap(&self.doc, &grip, world)).flatten();
                 grip.start(&mut self.doc, &edit.selected);
@@ -1929,6 +1934,17 @@ impl Editor {
                 .ty_of(id)
                 .is_some_and(|t| matches!(t.name(), "rect" | "ellipse" | "path"))
     }
+    /// A view of a node, the one under the pointer first, and what takes that
+    /// view's page to the node's.
+    fn shows(&self, id: NodeId) -> Option<(String, Affine)> {
+        let home = composition::composition_of(self.doc.tree(), id)?;
+        let at = |v: &View| {
+            let space = select::space(&self.doc, home, v.page).filter(|_| !v.page.is_session())?;
+            Some((v.id.clone(), space.inverse()))
+        };
+        let under = self.views.iter().filter(|v| v.contains(self.pointer)).find_map(at);
+        under.or_else(|| self.views.iter().find_map(at))
+    }
     fn enter_points(&mut self, panel: String, id: NodeId, into_page: Affine) {
         let ty = self.doc.tree().ty_of(id).unwrap().name();
         let ops = match ty {
@@ -2108,7 +2124,7 @@ impl Editor {
                 self.changed = true;
                 return;
             }
-            Gesture::Grip(g) => g.finish(&mut self.doc, cancel, js_sys::Date::now() as u64),
+            Gesture::Grip(g) => g.finish(&mut self.doc, cancel, still, js_sys::Date::now() as u64),
             Gesture::Draw(press) => {
                 if !cancel && let Some(v) = self.views.iter().find(|v| v.id == panel) {
                     let clicked = press.screen.distance(self.pointer) <= v.slop();
@@ -2434,16 +2450,16 @@ impl Editor {
                             && self.drawing.tool == Tool::Select
                             && let Some(id) = commands::lone(&self.selection)
                             && self.can_edit(id)
-                            && let Some(view) = self.views.iter().find(|v| {
-                                !v.page.is_session()
-                                    && composition::composition_of(self.doc.tree(), id)
-                                        == Some(v.page)
-                            })
+                            && let Some((view, into_page)) = self.shows(id)
                         {
-                            self.enter_points(view.id.clone(), id, Affine::IDENTITY);
+                            self.enter_points(view, id, into_page);
                         } else if key != "enter" {
+                            // Esc puts a tool down before it leaves anything.
+                            let tool = self.drawing.tool;
                             self.switch_tool(Tool::Select);
-                            self.select(select::up(&self.doc, &self.selection));
+                            if tool == Tool::Select {
+                                self.climb();
+                            }
                         } else if self.drawing.tool == Tool::Select {
                             let inner: Vec<_> =
                                 self.selection.iter().flat_map(|&id| select::within(&self.doc, id)).collect();

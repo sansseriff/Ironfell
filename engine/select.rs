@@ -205,18 +205,20 @@ pub fn within(doc: &Store, id: NodeId) -> Vec<NodeId> {
     tree.children(holder).iter().flat_map(through).collect()
 }
 
-/// The containers of `ids`, past anything pressed through.
-pub fn up(doc: &Store, ids: &[NodeId]) -> Vec<NodeId> {
+/// The containers of `ids`, past anything pressed through. What is loose in
+/// an artboard on `page` is in the artboard.
+pub fn up(doc: &Store, ids: &[NodeId], page: Option<NodeId>) -> Vec<NodeId> {
     let tree = doc.tree();
     let mut out = Vec::new();
     for &id in ids {
         let chain = contexts::chain_of(tree, id);
-        if chain.len() > 1 {
-            let parent = chain[iron_document::interaction::up(&doc.resolver(), &chain) - 1];
-            if !out.contains(&parent) {
-                out.push(parent);
-            }
-        }
+        let parent = if chain.len() > 1 {
+            Some(chain[iron_document::interaction::up(&doc.resolver(), &chain) - 1])
+        } else {
+            let home = composition::composition_of(tree, id);
+            home.zip(page).filter(|(h, p)| h != p).and_then(|(h, p)| artboard(doc, h, p))
+        };
+        out.extend(parent.filter(|p| !out.contains(p)));
     }
     out
 }

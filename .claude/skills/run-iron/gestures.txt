@@ -472,7 +472,7 @@ eval __iron.exportSvgCuts('controls')
 eval controlsCount()
 pmove controls 220 264
 sleep 300
-eval fetch('src/iron_svg/tests/fixtures/figma.svg').then(r => r.text()).then(t => (window.figmaSvg = t, __iron.importSvg(t)))
+eval fetch('core/iron_svg/tests/fixtures/figma.svg').then(r => r.text()).then(t => (window.figmaSvg = t, __iron.importSvg(t)))
 sleep 800
 eval (async () => [await controlsCount(), __iron.selection().length])()
 eval (async () => { const tags = []; for (const id of __iron.selection()) tags.push((await __iron.view({scope: id, fidelity: 'full'})).match(/<(rect|ellipse|path) [^>]*>/)[0].replace(/ (color|closed)=.*/, '')); return tags; })()

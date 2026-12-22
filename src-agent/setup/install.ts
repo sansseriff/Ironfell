@@ -25,8 +25,8 @@ export class InstallManager {
 
   constructor(
     private readonly onUpdate: (state: InstallJobState | null) => void,
-    /** Re-probes the installed provider and returns whether its CLI was detected. */
-    private readonly onCompleted: (provider: ProviderId) => Promise<boolean>,
+    /** Re-probes the installed CLI and returns why it still cannot be used, or null when it can. */
+    private readonly onCompleted: (provider: ProviderId) => Promise<string | null>,
     private readonly commandOverride?: Partial<Record<ProviderId, string>>,
   ) {}
 
@@ -105,10 +105,10 @@ export class InstallManager {
       if (code === 0) {
         void (async () => {
           try {
-            const detected = await this.onCompleted(provider);
+            const problem = await this.onCompleted(provider);
             if (this.activeRunId !== runId) return;
             this.running = false;
-            if (detected) {
+            if (!problem) {
               this.emit({ provider, command, status: 'completed', output });
             } else {
               this.emit({
@@ -116,7 +116,7 @@ export class InstallManager {
                 command,
                 status: 'failed',
                 output,
-                error: 'Installer finished, but the CLI could not be found on PATH. Set the executable path manually or click Re-check.',
+                error: problem,
               });
             }
           } catch (error) {

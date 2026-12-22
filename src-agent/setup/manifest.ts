@@ -57,8 +57,9 @@ export const PROVIDER_DEFINITIONS: Record<BuiltinDriver, ProviderDefinition> = {
       ],
     },
     models: [
+      { slug: 'claude-opus-5-6', name: 'Claude Opus 5.6' },
+      { slug: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' },
       { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-      { slug: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
       { slug: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
       { slug: 'claude-fable-5-2', name: 'Claude Fable 5.2' },
     ],
@@ -109,7 +110,7 @@ export const PROVIDER_DEFINITIONS: Record<BuiltinDriver, ProviderDefinition> = {
       windows: 'irm https://antigravity.google/cli/install.ps1 | iex',
     },
     authMethods: [
-      { id: 'cli', name: 'Antigravity CLI sign-in', description: 'Sign in with your Google account through `agy`.', kind: 'browser' },
+      { id: 'google', name: 'Google account', description: 'Sign in with Google, then paste the code it shows.', kind: 'browser' },
     ],
     compatibility: {
       versionPattern: /^(?:agy_acp_server_)?(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$/,
@@ -120,9 +121,10 @@ export const PROVIDER_DEFINITIONS: Record<BuiltinDriver, ProviderDefinition> = {
       ],
     },
     models: [
-      { slug: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
-      { slug: 'gemini-4-argon', name: 'Gemini 4 Argon' },
-      { slug: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+      { slug: 'gemini-4-neon', name: 'Gemini Neon' },
+      { slug: 'gemini-4-carbon', name: 'Gemini Carbon' },
+      { slug: 'gemini-helium', name: 'Gemini Helium' },
+      { slug: 'gemini-4-hydrogen', name: 'Gemini Hydrogen' },
     ],
   },
 };
@@ -139,9 +141,13 @@ export function vendorInstallCommand(provider: BuiltinDriver, platform: NodeJS.P
   return platform === 'win32' ? cmd.windows : cmd.posix;
 }
 
-/** Directories where vendor install scripts place CLIs outside an already-running process's PATH. */
+/** Directories where install scripts and package managers place CLIs outside an already-running process's PATH. */
 export function vendorInstallDirectories(home = homedir(), platform: NodeJS.Platform = process.platform): string[] {
-  if (platform !== 'win32') return [join(home, '.local', 'bin'), join(home, '.claude', 'local')];
+  // Package managers' folders too: a slow login shell (main.ts) must not make an installed CLI look missing.
+  if (platform !== 'win32') return [
+    join(home, '.local', 'bin'), join(home, '.claude', 'local'),
+    '/opt/homebrew/bin', '/usr/local/bin', join(home, '.bun', 'bin'), join(home, '.volta', 'bin'), join(home, '.npm-global', 'bin'),
+  ];
   const localAppData = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local');
   return [
     join(home, '.local', 'bin'),

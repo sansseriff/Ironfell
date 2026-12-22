@@ -36,14 +36,19 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 4px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-lg);
-  background: var(--raised);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  background-clip: padding-box;
   color: var(--fg);
   box-shadow: var(--menu-shadow);
   font-size: var(--text-md);
   outline: none;
 }
+/* Over the native surface there is nothing in the page to blur. */
+:root[data-native][data-surface] :is(.ui-menu, .dv-context-menu, .dv-tabs-overflow-container) { background-color: var(--raised); }
 /* A hover tooltip with more than a word or two in it (the FPS readout's). */
 .ui-tooltip {
   z-index: 1100;
@@ -72,8 +77,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--control-h-sm);
-  padding: 2px 8px;
+  min-height: 26px;
+  padding: 3px 8px;
   border-radius: var(--radius);
   cursor: default;
   outline: none;
@@ -83,15 +88,14 @@
 .ui-menu-item[data-highlighted],
 .dv-context-menu-item:hover,
 .dv-tabs-overflow-container .dv-tab:hover {
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--hover);
 }
 .ui-menu-item[data-disabled],
 .dv-context-menu-item.dv-context-menu-item--disabled {
   opacity: 0.4;
 }
 .ui-menu-item.is-danger { color: var(--danger); }
-.ui-menu-item.is-danger[data-highlighted] { background: var(--danger-fill); color: #fff; }
+.ui-menu-item.is-danger[data-highlighted] { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .dv-context-menu-item { white-space: nowrap; }
 .dv-context-menu-item--disabled { pointer-events: none; }
 .ui-menu-item .ui-hint {
@@ -99,10 +103,6 @@
   padding-left: 12px;
   color: var(--fg-muted);
   font-size: var(--text-sm);
-}
-.ui-menu-item[data-highlighted] .ui-hint {
-  color: inherit;
-  opacity: 0.8;
 }
 /* A line of status inside a menu, under the items it describes, aligned
    with their labels (past the check gutter). Not an item and not a heading. */
@@ -222,15 +222,18 @@ textarea.ui-input { display: block; padding: 6px 8px; line-height: 1.4; resize: 
   color: var(--fg);
   font: inherit;
   font-size: var(--text-md);
+  font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .ui-button > svg { flex: 0 0 auto; }
 .ui-button:hover:not(:disabled):not([data-disabled]) { background: var(--hover); }
 .ui-button:disabled, .ui-button[data-disabled] { opacity: 0.4; cursor: default; }
-.ui-button.is-outline { border-color: var(--border-strong); }
-.ui-button.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.ui-button.is-outline { border-color: var(--border-strong); background: var(--bg-input); box-shadow: 0 1px 1px rgba(0, 0, 0, 0.03); }
+.ui-button.is-outline:hover:not(:disabled):not([data-disabled]) { background: linear-gradient(var(--hover), var(--hover)), var(--bg-input); }
+.ui-button.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); box-shadow: var(--button-highlight); }
 .ui-button.is-primary:hover:not(:disabled):not([data-disabled]) { background: var(--accent); filter: brightness(1.1); }
 .ui-button.is-danger { color: var(--danger); }
 .ui-button.is-danger.is-primary { border-color: var(--danger-fill); background: var(--danger-fill); color: #fff; }
@@ -378,7 +381,7 @@ textarea.ui-input { display: block; padding: 6px 8px; line-height: 1.4; resize: 
   max-height: min(650px, calc(100vh - 24px));
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-lg);
   background: var(--raised);
   color: var(--fg);
@@ -401,7 +404,8 @@ textarea.ui-input { display: block; padding: 6px 8px; line-height: 1.4; resize: 
 
 /* A modal dialog (bits-ui Dialog): the overlay, the box, its title, body
    and the row of actions at its foot. */
-.ui-dialog-overlay { position: fixed; inset: 0; z-index: 1000; background: var(--overlay); }
+.ui-dialog-overlay { position: fixed; inset: 0; z-index: 1000; background: var(--scrim); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: ui-fade-in 140ms ease-out; }
+@keyframes ui-fade-in { from { opacity: 0; } }
 .ui-dialog {
   position: fixed;
   top: 50%;
@@ -411,13 +415,14 @@ textarea.ui-input { display: block; padding: 6px 8px; line-height: 1.4; resize: 
   max-height: calc(100vh - 48px);
   overflow: auto;
   transform: translate(-50%, -50%);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-xl);
   background: var(--raised);
   color: var(--fg);
-  box-shadow: var(--menu-shadow);
+  box-shadow: var(--dialog-shadow);
   font-size: var(--text-md);
   outline: none;
+  animation: ui-fade-in 140ms ease-out;
 }
 .ui-dialog-title { display: flex; align-items: center; min-height: var(--panel-header-h); padding: 0 var(--panel-pad); border-bottom: 1px solid var(--border-raised); font-size: var(--text-lg); font-weight: 600; }
 .ui-dialog-body { display: flex; flex-direction: column; gap: 12px; padding: var(--panel-pad); }

@@ -317,9 +317,7 @@ should run in Bun; a side plan, not scheduled).
   - `auth.ts` (ported from T3 Code's `ClaudeAuth.ts` and `CodexCliAuth.ts`, MIT): interactive sign-in and sign-out for Claude (`claude auth login --claudeai|--console|--sso`, browser URL capture + code paste) and Codex (`account/login/start` for ChatGPT browser OAuth, device code, and API key).
   - `install.ts`: streaming vendor installer runner with cancellation and automatic re-probe on completion.
 - `src-ui/agent/`:
-  - `WelcomeOverlay.svelte`: first-launch dialog (mounted in both `App.svelte` and `ScopesPage.svelte`, skipped on `?demo`/benchmarks, forceable with `?welcome=1`) offering *Start creating* (set up AI later) alongside *Integrate your agents*.
-  - `ProviderSetupWizard.svelte`: 4-step Bits UI + Svelte wizard (Provider → Identity → Config & Install → Sign in) matching T3's flow with Iron styling and zero T3 branding.
-  - `ProvidersSection.svelte`: Settings → **Agents** tab (`SettingsDialog.svelte`, opened also from the Agent panel's Settings button) with per-provider status cards, compatibility advisories, Re-check, Install, Sign in/out, and Configure.
+  - *Redesigned 2026-12-22 (see "First-run and chat redesign" below); the four-step wizard is gone.*
 
 **Checks.**
 - `tests/agent-setup.test.ts` (5 pass, 27 assertions): semver compatibility matrix, vendor install scripts, Claude URL validation, `SetupStore` persistence, and the full NA-4 exit flow (an isolated environment with no `codex` installs it via the installer runner, re-probes `0.178.0` + models, signs in via API key, confirms `signed-in`, and dismisses welcome).
@@ -487,3 +485,33 @@ after Allow. Together with `agent-host.live.test.ts` (Claude: supervised Write, 
     sandbox, so it asks before edits and commands.
 - **Antigravity** 1.5.30 with `claude-opus-5-5` (Gemini quota was used up; a passing turn
   shows the model switch took effect), with Iron answering permissions by mode.
+
+## First-run and chat redesign (2026-12-22)
+
+After T3 Code's Welcome page and composer. `WelcomeOverlay.svelte` is one page with a
+row per agent, and `AgentSetupRow.svelte` is that row: pressing its button installs or
+signs in, each step starts the next, and only what needs the person is asked. Settings →
+Agents uses the same row and keeps name, model, program, config folder, extra accounts
+and sign out in its menu. `ProviderSetupWizard.svelte` is deleted.
+
+The chat folds finished steps (`WorkGroup.svelte`), words tool calls as sentences
+(`labels.ts`), picks agent and model in one menu (`AgentPicker.svelte`), keeps a draft per
+chat, and shows pending approvals in a narrative's compact composer too. Frosted glass is
+only for HTML over HTML (`--glass`, app.css says why).
+
+Setup faults found and fixed, each with a test in `tests/agent-signin.test.ts` or a step
+in `agent-setup-smoke.ts`:
+
+- Antigravity could not sign in (Iron suggested `agy auth login`, which does not exist),
+  its login was never read, and Sign out did nothing. Now `agy login --no-browser`,
+  `agy login --status` and `agy logout`. It keeps one login per computer (the OS
+  keyring), so it offers no extra accounts.
+- Claude Code raced two links, so a person could be asked for a code the page never
+  showed. The link that returns by itself wins; the printed one is the fallback.
+- A chosen program that does not run could not be cleared, and offered an install that
+  could not help. The row names it and offers the default.
+- An install shadowed by a broken copy earlier on PATH reported success, and other
+  accounts on the same CLI were not checked again.
+- A CLI too slow to answer read as signed out; a login that ended without an account read
+  as done; setup errors showed only in the chat; `setup.json` could be half written.
+- Agents looked ready before they were checked. The host now says `checking`.

@@ -1,13 +1,13 @@
 <script lang="ts">
-  // First-launch welcome workflow (plans/specs/native-agents.md NA-4):
-  // Side-by-side choice between "Start creating (set up AI later)" and
-  // "Integrate your agents", which walks through Claude Code, Codex, or Antigravity.
+  // The first launch (plans/specs/native-agents.md NA-4): one page that sets
+  // up the agents on this computer, after T3 Code's Welcome page. Everything
+  // is optional; Iron opens without an agent too.
   import { Dialog } from 'bits-ui';
-  import Sparkles from '@lucide/svelte/icons/sparkles';
-  import Bot from '@lucide/svelte/icons/bot';
-  import ArrowRight from '@lucide/svelte/icons/arrow-right';
-  import ProviderSetupWizard from './ProviderSetupWizard.svelte';
+  import ShieldCheck from '@lucide/svelte/icons/shield-check';
+  import Button from '../lib/ui/Button.svelte';
+  import AgentSetupRow from './AgentSetupRow.svelte';
   import { agentClient } from './client.svelte';
+  import { isReady, needsSetup, recheckOnFocus, settingUp } from './setup';
   import { isNativeHost } from '../runtime/native_host';
 
   const params = new URLSearchParams(location.search);
@@ -22,7 +22,13 @@
   const agents = enabled ? agentClient() : null;
 
   let dismissedLocal = $state(false);
-  let mode = $state<'choose' | 'setup'>('choose');
+  // A sign-in or install already going (the page was reloaded) keeps its row open.
+  let chosen = $state<string | null | undefined>(undefined);
+  const setting = $derived(chosen !== undefined ? chosen : agents ? settingUp(agents) : null);
+
+  const list = $derived((agents?.providers ?? []).filter(p => p.runtimeSupported !== false && p.driver !== 'acp-registry'));
+  const ready = $derived(list.filter(isReady).length);
+  const first = $derived(list.find(needsSetup)?.id);
 
   const open = $derived(
     !dismissedLocal &&
@@ -34,87 +40,57 @@
     dismissedLocal = true;
     agents?.dismissWelcome(true);
   }
+  $effect(() => { if (open && agents) return recheckOnFocus(agents); });
+  let page = $state<HTMLElement | null>(null);
 </script>
 
-{#if open}
+{#if open && agents}
   <Dialog.Root open={true} onOpenChange={(next) => { if (!next) finish(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay class="ui-dialog-overlay welcome-overlay" />
-      <Dialog.Content class="ui-dialog welcome-dialog" aria-describedby={undefined}>
-        {#if mode === 'choose'}
-          <div class="welcome-head">
-            <Dialog.Title class="welcome-title">Welcome to Iron</Dialog.Title>
-            <p class="welcome-sub">Start drawing and simulating right away, or connect the CLI agents already on your computer.</p>
-          </div>
-          <div class="choices">
-            <button type="button" class="choice-card" onclick={finish}>
-              <span class="choice-icon"><Sparkles size={22} strokeWidth={1.75} /></span>
-              <h3>Start creating</h3>
-              <p>Jump straight into the editor and set up AI agents later from the Model panel or Settings.</p>
-              <span class="choice-cta">Set up AI later <ArrowRight size={14} strokeWidth={1.75} /></span>
-            </button>
-            <button type="button" class="choice-card primary" onclick={() => { mode = 'setup'; agents?.probeProviders(); }}>
-              <span class="choice-icon accent"><Bot size={22} strokeWidth={1.75} /></span>
-              <h3>Integrate your agents</h3>
-              <p>Connect Claude Code, Codex, or Antigravity using your own logins and full local computer access.</p>
-              <span class="choice-cta">Set up agents <ArrowRight size={14} strokeWidth={1.75} /></span>
-            </button>
-          </div>
-        {:else}
-          <div class="welcome-head compact">
-            <Dialog.Title class="welcome-title">Integrate your agents</Dialog.Title>
-            <p class="welcome-sub">Configure one or more CLI agents, then open Iron.</p>
-          </div>
-          <ProviderSetupWizard onBack={() => (mode = 'choose')} onDone={finish} doneLabel="Open Iron" />
-        {/if}
+      <Dialog.Content class="welcome" bind:ref={page} data-window-drag interactOutsideBehavior="ignore"
+        onOpenAutoFocus={(event) => { event.preventDefault(); page?.focus(); }}
+        onEscapeKeydown={(event) => { if (setting) event.preventDefault(); }}>
+        <div class="column" data-window-drag>
+          <header>
+            <Dialog.Title class="welcome-title">
+              {#if ready}You’re set. <span>{ready} {ready === 1 ? 'agent is' : 'agents are'} ready.</span>
+              {:else}Welcome to Iron. <span>Set up an agent to draw and build with you.</span>{/if}
+            </Dialog.Title>
+            <Dialog.Description class="welcome-sub">Iron works with the coding agents on this computer, through your own accounts. One is enough, and you can add more later.</Dialog.Description>
+          </header>
+
+          <section class="agents" aria-label="Agents">
+            {#each list as provider (provider.id)}
+              <AgentSetupRow {provider} open={setting === provider.id} primary={!ready && !setting && !provider.checking && provider.id === first}
+                onOpen={() => (chosen = provider.id)} onClose={() => { if (setting === provider.id) chosen = null; }} />
+            {:else}
+              <p class="checking" role="status">{agents.connection.status === 'unavailable' ? agents.connection.reason : 'Looking for agents on this computer…'}</p>
+            {/each}
+          </section>
+
+          <footer>
+            <p><ShieldCheck size={14} strokeWidth={1.75} />Each agent keeps its own login. Iron never sees your password.</p>
+            {#if ready}<Button class="start" variant="primary" onclick={finish}>Start creating</Button>
+            {:else}<Button class="start" variant="outline" onclick={finish}>Continue without an agent</Button>{/if}
+          </footer>
+        </div>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>
 {/if}
 
 <style>
-  :global(.welcome-overlay) { z-index: 1020; }
-  :global(.welcome-dialog) {
-    z-index: 1021;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    width: min(680px, calc(100vw - 40px));
-    max-width: none;
-    max-height: calc(100dvh - 48px);
-    overflow-y: auto;
-    padding: 28px;
-    border-radius: 14px;
-    background: var(--bg);
-    color: var(--fg);
-  }
-  .welcome-head { display: flex; flex-direction: column; gap: 6px; }
-  .welcome-head.compact { gap: 4px; }
-  :global(.welcome-title) { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.3px; }
-  .welcome-sub { margin: 0; font-size: var(--text-md); color: var(--fg-muted); line-height: 1.5; }
-
-  .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
-  .choice-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 20px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-xl);
-    background: var(--bg-input);
-    text-align: left;
-    font: inherit;
-    color: var(--fg);
-    cursor: pointer;
-    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
-  }
-  .choice-card:hover { background: var(--hover); border-color: var(--fg-faint); transform: translateY(-1px); }
-  .choice-card.primary { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
-  .choice-card.primary:hover { border-color: var(--accent); }
-  .choice-card:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
-  .choice-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-lg); background: var(--bg-sunken); color: var(--fg); }
-  .choice-icon.accent { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--accent); }
-  .choice-card h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
-  .choice-card p { margin: 0; flex: 1; font-size: var(--text-md); color: var(--fg-muted); line-height: 1.5; }
-  .choice-cta { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--accent); }
+  /* A page, not a box over one: it covers the window, under its buttons. */
+  :global(.welcome) { position: fixed; inset: 0; z-index: 1020; overflow-y: auto; background: var(--bg); color: var(--fg); outline: none; animation: ui-fade-in 200ms ease-out; }
+  .column { display: flex; flex-direction: column; width: min(100%, 688px); min-height: 100%; margin: 0 auto; padding: clamp(56px, 17vh, 176px) 24px 40px; }
+  :global(.welcome-title) { margin: 0; font-size: var(--text-2xl); line-height: 1.25; font-weight: 600; letter-spacing: -0.022em; text-wrap: balance; }
+  :global(.welcome-title span) { color: var(--fg-muted); }
+  :global(.welcome-sub) { max-width: 54ch; margin: 10px 0 0; color: var(--fg-muted); font-size: 14px; line-height: 1.55; text-wrap: pretty; }
+  .agents { margin-top: 32px; border-top: 1px solid var(--border); }
+  .agents > :global(.agent) { border-bottom: 1px solid var(--border); }
+  .checking { margin: 0; padding: 20px 0; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: var(--text-lg); }
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 24px; }
+  footer p { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--fg-muted); font-size: var(--text-md); }
+  footer p :global(svg) { flex: none; color: var(--fg-faint); }
+  footer :global(.start) { min-height: 32px; padding: 0 14px; font-size: var(--text-lg); }
 </style>

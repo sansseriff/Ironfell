@@ -119,6 +119,8 @@ export interface ProviderStatus {
   builtin?: boolean;
   label: string;
   installed: boolean;
+  /** The host has just started and has not asked this agent about itself yet. */
+  checking?: boolean;
   /** Whether Iron's chat runtime currently drives this provider. */
   runtimeSupported?: boolean;
   version?: string;

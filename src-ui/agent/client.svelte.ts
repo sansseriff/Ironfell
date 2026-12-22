@@ -245,14 +245,14 @@ export class AgentClient {
     try { localStorage.setItem(LAST_THREAD, id); } catch { /* storage may be blocked */ }
   }
 
-  /** A new thread with the chosen (or last) provider, folder, mode (full access first), and configured default model. */
-  create(provider?: ProviderId): string {
+  /** A new thread with the chosen (or last) provider, folder and mode (full access first), on `model` or the provider's configured default. */
+  create(provider?: ProviderId, chosenModel?: string): string {
     const id = crypto.randomUUID();
     const prior = this.current?.thread;
     const runnable = this.providers.filter(p => p.runtimeSupported !== false);
     const chosen: ProviderId = provider ?? prior?.provider ?? runnable.find(p => p.installed)?.id ?? 'claude';
     const configuredModel = this.providers.find(p => p.id === chosen)?.config?.defaultModel;
-    const model = configuredModel || undefined;
+    const model = (chosenModel ?? configuredModel) || undefined;
     const cwd = prior?.cwd ?? this.home;
     const mode = prior?.mode ?? 'full-access';
     const documentId = currentDocumentId();
@@ -277,6 +277,7 @@ export class AgentClient {
   interrupt() { if (this.currentId) this.post({ type: 'interrupt', threadId: this.currentId }); }
   respond(requestId: string, response: RequestResponse) { this.post({ type: 'respond', threadId: this.currentId, requestId, response }); }
   configure(change: { mode?: PermissionMode; cwd?: string; model?: string }) { if (this.currentId) this.post({ type: 'configure', threadId: this.currentId, ...change }); }
+  dismissError() { this.lastError = ''; }
   remove(id: string) { this.post({ type: 'delete', threadId: id }); }
   probeProviders(provider?: ProviderId): Promise<void> {
     return this.postWithAck(requestId => ({ type: 'probe_providers', provider, requestId })).catch(() => {});

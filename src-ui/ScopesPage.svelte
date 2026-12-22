@@ -108,25 +108,26 @@
 
 <main class="scopes-page" data-scopes-page data-window-drag>
   <header>
-    <div class="heading">
-      <Database size={18} strokeWidth={1.75} />
+    <div>
       <h1>Scopes</h1>
+      <p class="lede">Your documents, kept on this computer.</p>
     </div>
     <div class="actions">
       <Button variant="outline" onclick={() => fileInput?.click()} data-action="import"><Upload size={14} strokeWidth={1.75} />Import</Button>
-      <Button variant="outline" onclick={() => create("demo")} data-action="new-demo"><Sparkles size={14} strokeWidth={1.75} />New demo</Button>
-      <Button variant="primary" onclick={() => create("empty")} data-action="new-empty"><Plus size={14} strokeWidth={1.75} />New</Button>
+      {#if rows.length}
+        <Button variant="outline" onclick={() => create("demo")} data-action="new-demo"><Sparkles size={14} strokeWidth={1.75} />New demo</Button>
+        <Button variant="primary" onclick={() => create("empty")} data-action="new-empty"><Plus size={14} strokeWidth={1.75} />New</Button>
+      {/if}
     </div>
   </header>
-  <p class="lede">Each scope is a document kept in this browser. Open one to load the editor.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#if loaded && !rows.length}
     <EmptyState icon={Database} title="No scopes yet" class="empty">
-      A scope is a document kept in this browser.
+      A scope is one document, with its drawings, models and chats.
       {#snippet actions()}
-        <Button variant="primary" onclick={() => create("empty")}><Plus size={14} strokeWidth={1.75} />New scope</Button>
-        <Button variant="outline" onclick={() => create("demo")}><Sparkles size={14} strokeWidth={1.75} />Start from the demo</Button>
+        <Button variant="primary" onclick={() => create("empty")} data-action="new-empty"><Plus size={14} strokeWidth={1.75} />New scope</Button>
+        <Button variant="outline" onclick={() => create("demo")} data-action="new-demo"><Sparkles size={14} strokeWidth={1.75} />Start from the demo</Button>
       {/snippet}
     </EmptyState>
   {:else}
@@ -177,7 +178,7 @@
     </ul>
   {/if}
 
-  {#if storage}
+  {#if storage && rows.length}
     <p class="storage">{bytes(storage.usage)} used of {bytes(storage.quota)} available to this site</p>
   {/if}
   <input type="file" accept=".iron,.json,application/json" bind:this={fileInput} hidden onchange={onFile} />
@@ -214,9 +215,9 @@
     box-sizing: border-box;
     height: 100vh;
     overflow: auto;
-    max-width: 760px;
+    width: min(100%, 736px);
     margin: 0 auto;
-    padding: 48px 24px 32px;
+    padding: clamp(56px, 11vh, 112px) 24px 40px;
     color: var(--fg);
     font-size: var(--text-lg);
   }
@@ -229,40 +230,33 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-  }
-  .heading {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    margin-bottom: 28px;
   }
   h1 {
     margin: 0;
-    font-size: var(--text-xl);
+    font-size: var(--text-2xl);
+    line-height: 1.25;
     font-weight: 600;
+    letter-spacing: -0.022em;
   }
+  .lede { margin: 4px 0 0; color: var(--fg-muted); font-size: 14px; line-height: 1.5; }
   .actions {
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
-  }
-  .lede {
-    margin: 6px 0 20px;
-    color: var(--fg-muted);
   }
   .error {
     margin: 0 0 12px;
     color: var(--danger);
   }
   .scopes-page :global(.empty) {
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--radius-lg);
+    padding-block: 72px;
+    border-block: 1px solid var(--border);
   }
   .list {
     margin: 0;
     padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
+    border-block: 1px solid var(--border);
   }
   .row {
     display: flex;
@@ -270,6 +264,7 @@
     gap: 6px;
     padding: 0 8px 0 0;
     border-top: 1px solid var(--border);
+    transition: background-color 120ms ease;
   }
   .row:first-child {
     border-top: none;
@@ -284,7 +279,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
-    padding: 10px 14px;
+    padding: 12px 8px;
   }
   .row :global(.open) {
     border: none;
@@ -305,7 +300,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--text-lg);
-    font-weight: 600;
+    font-weight: 500;
   }
   .meta {
     display: flex;

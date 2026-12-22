@@ -2,6 +2,7 @@
   import { marked, type Token, type Tokens } from 'marked';
   import { safeChatUrl } from './conversation';
   import ChatImage from './ChatImage.svelte';
+  import CodeBlock from './CodeBlock.svelte';
 
   let { text }: { text: string } = $props();
   const tokens = $derived(marked.lexer(text));
@@ -27,7 +28,7 @@
   {#each items as token}
     {#if token.type === 'heading'}<svelte:element this={`h${Math.min(6, Math.max(1, token.depth))}`}>{@render inline(token.tokens ?? [])}</svelte:element>
     {:else if token.type === 'paragraph'}<p>{@render inline(token.tokens ?? [])}</p>
-    {:else if token.type === 'code'}<figure class="code"><figcaption>{token.lang || 'Code'}</figcaption><pre><code>{token.text}</code></pre></figure>
+    {:else if token.type === 'code'}<CodeBlock text={token.text} lang={token.lang} />
     {:else if token.type === 'blockquote'}<blockquote>{@render blocks(token.tokens ?? [])}</blockquote>
     {:else if token.type === 'list'}
       {@const list = token as Tokens.List}
@@ -48,20 +49,27 @@
 
 <style>
   .chat-markdown { font-size: var(--text-lg); line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
+  .chat-markdown > :global(:first-child) { margin-top: 0; }
+  .chat-markdown > :global(:last-child) { margin-bottom: 0; }
   .chat-markdown :global(p) { margin: 0 0 10px; }
-  .chat-markdown :global(p:last-child) { margin-bottom: 0; }
-  .chat-markdown :global(h1), .chat-markdown :global(h2), .chat-markdown :global(h3), .chat-markdown :global(h4), .chat-markdown :global(h5), .chat-markdown :global(h6) { font-size: 1.1em; line-height: 1.4; margin: 16px 0 8px; }
-  .chat-markdown :global(a) { color: var(--accent); text-underline-offset: 3px; }
-  .chat-markdown :global(code) { font-size: .9em; background: var(--bg-sunken); padding: 1px 4px; border-radius: var(--radius-sm); }
-  .chat-markdown :global(pre) { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; }
-  .chat-markdown :global(pre code) { padding: 0; background: none; }
-  .chat-markdown :global(figure.code) { margin: 10px 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--bg-sunken); }
-  .chat-markdown :global(figcaption) { padding: 4px 12px; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: var(--text-xs); }
-  .chat-markdown :global(blockquote) { border-left: 3px solid var(--border-strong); margin: 10px 0; padding-left: 12px; color: var(--fg-muted); }
-  .chat-markdown :global(ul), .chat-markdown :global(ol) { padding-left: 22px; margin: 8px 0; }
-  .table { overflow-x: auto; margin: 10px 0; }
-  table { border-collapse: collapse; width: 100%; font-size: var(--text-md); }
-  th, td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
-  th { background: var(--bg-sunken); font-weight: 600; }
+  .chat-markdown :global(:is(h1, h2, h3, h4, h5, h6)) { margin: 20px 0 6px; font-size: var(--text-lg); font-weight: 600; line-height: 1.4; }
+  .chat-markdown :global(h1) { font-size: 1.25em; }
+  .chat-markdown :global(h2) { font-size: 1.125em; }
+  .chat-markdown :global(strong) { font-weight: 600; }
+  .chat-markdown :global(a) { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+  .chat-markdown :global(a:hover) { text-decoration-color: currentColor; }
+  .chat-markdown :global(:not(pre) > code) { font-family: var(--font-mono); font-size: .9em; background: var(--bg-sunken); padding: 1.5px 5px; border-radius: var(--radius-sm); }
+  .chat-markdown :global(blockquote) { border-left: 2px solid var(--border-strong); margin: 12px 0; padding-left: 12px; color: var(--fg-muted); }
+  /* app.css resets every list's markers. */
+  .chat-markdown :global(ul), .chat-markdown :global(ol) { padding-left: 20px; margin: 8px 0 12px; list-style: disc; }
+  .chat-markdown :global(ol) { list-style: decimal; }
+  .chat-markdown :global(li) { margin: 3px 0; padding-left: 2px; }
+  .chat-markdown :global(li::marker) { color: var(--fg-faint); }
+  .chat-markdown :global(li > :is(ul, ol)) { margin: 2px 0; }
+  .chat-markdown :global(hr) { margin: 18px 0; border: 0; border-top: 1px solid var(--border); }
+  .table { overflow-x: auto; margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--border); padding: 7px 12px 7px 0; text-align: left; vertical-align: top; }
+  th { border-bottom-color: var(--border-strong); color: var(--fg-muted); font-weight: 500; }
   .literal { white-space: pre-wrap; color: var(--fg-muted); }
 </style>

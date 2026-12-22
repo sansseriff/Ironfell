@@ -57,7 +57,7 @@ async function resolveLoginShellPath(currentPath: string | undefined): Promise<s
         timer = setTimeout(() => {
           try { child.kill(); } catch { /* ignore */ }
           resolve('');
-        }, 2500);
+        }, 5000);
       }),
     ]);
     clearTimeout(timer);

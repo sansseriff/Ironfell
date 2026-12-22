@@ -43,8 +43,14 @@
   --danger-fill: #b3261e;
   --warning: #856404;
   --ok: #1a7f37;
-  --menu-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);
+  --menu-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 10px 28px -6px rgba(0, 0, 0, 0.16);
+  --dialog-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 28px 64px -16px rgba(0, 0, 0, 0.28);
+  --composer-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px -12px rgba(0, 0, 0, 0.14);
+  --glass: rgba(255, 255, 255, 0.82);
+  --edge: rgba(0, 0, 0, 0.1);
+  --button-highlight: inset 0 1px rgba(255, 255, 255, 0.16);
   --overlay: rgba(255, 255, 255, 0.6);
+  --scrim: rgba(24, 24, 27, 0.24);
   --scrollbar: rgba(0, 0, 0, 0.22);
   --scrollbar-hover: rgba(0, 0, 0, 0.38);
   --raised: #ffffff;
@@ -60,15 +66,22 @@
   --text-md: 12px;   /* controls, body */
   --text-lg: 13px;   /* panel and section titles */
   --text-xl: 16px;   /* a page's title (the scopes page) */
-  --radius-sm: 3px;  /* chips and swatches inside fields */
-  --radius: 5px;     /* fields, buttons, rows */
-  --radius-lg: 8px;  /* menus, popovers, dialogs */
-  --radius-xl: 12px; /* floating toolbars, the composer */
+  --text-2xl: 26px;  /* a full page's headline (first-run setup, an empty chat) */
+  --radius-sm: 4px;  /* chips and swatches inside fields */
+  --radius: 6px;     /* fields, buttons, rows */
+  --radius-lg: 10px; /* menus, popovers, cards */
+  --radius-xl: 16px; /* dialogs, floating toolbars, the composer */
   --radius-full: 999px; /* pills and chips */
   --control-h: 28px;    /* fields, selects, buttons */
   --control-h-sm: 24px; /* compact buttons, icon buttons, quiet triggers */
   --panel-pad: 16px;    /* a panel's and a section's side inset */
   --panel-header-h: 36px; /* the dock's tab strip too: one top edge */
+  /* Frosted glass, only for HTML that floats over HTML: menus, the composer
+     over its transcript, a dialog's backdrop. Never for something standing
+     over a canvas: natively the canvas is not in the page, so nothing would
+     blur, and on the web it would re-blur every frame. */
+  --glass-blur: blur(18px) saturate(1.3);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   /* Meaning, not theme: the same in light and dark. */
   --record: #ff8a3d;    /* auto-keyframe, recording */
   --component: #9747ff; /* components and their mains (Figma's violet) */
@@ -105,7 +118,13 @@
     --danger-fill: #c4402f;
     --warning: #cca700;
     --ok: #4ec9b0;
-    --menu-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    --menu-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -6px rgba(0, 0, 0, 0.6);
+    --dialog-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 28px 72px -12px rgba(0, 0, 0, 0.75);
+    --composer-shadow: 0 14px 32px -18px rgba(0, 0, 0, 0.75);
+    --glass: rgba(38, 39, 42, 0.8);
+    --edge: rgba(255, 255, 255, 0.1);
+    --button-highlight: inset 0 1px rgba(255, 255, 255, 0.12);
+    --scrim: rgba(0, 0, 0, 0.5);
     --overlay: rgba(0, 0, 0, 0.5);
     --scrollbar: rgba(255, 255, 255, 0.2);
     --scrollbar-hover: rgba(255, 255, 255, 0.34);
@@ -139,7 +158,13 @@
   --danger-fill: #c4402f;
   --warning: #cca700;
   --ok: #4ec9b0;
-  --menu-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --menu-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -6px rgba(0, 0, 0, 0.6);
+  --dialog-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 28px 72px -12px rgba(0, 0, 0, 0.75);
+  --composer-shadow: 0 14px 32px -18px rgba(0, 0, 0, 0.75);
+  --glass: rgba(38, 39, 42, 0.8);
+  --edge: rgba(255, 255, 255, 0.1);
+  --button-highlight: inset 0 1px rgba(255, 255, 255, 0.12);
+  --scrim: rgba(0, 0, 0, 0.5);
   --overlay: rgba(0, 0, 0, 0.5);
   --scrollbar: rgba(255, 255, 255, 0.2);
   --scrollbar-hover: rgba(255, 255, 255, 0.34);

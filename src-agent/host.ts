@@ -152,6 +152,7 @@ export async function startHost(options: HostOptions) {
       runtimeSupported: def.runtimeSupported,
       version: seed?.version,
       path: exe ?? undefined,
+      ...(options.autoProbe ? { checking: true } : {}),
       auth: { status: exe ? 'unknown' : 'signed-out', methods: def.authMethods },
       models: def.models,
       installCommand: vendorInstallCommand(driver),
@@ -222,13 +223,18 @@ export async function startHost(options: HostOptions) {
 
   const authManager = new AuthManager(
     () => broadcastSetup(),
-    async (provider) => { await refreshProviders(provider); },
+    async (provider) => (await refreshProviders(provider)).find(p => p.id === provider)?.auth?.status ?? 'unknown',
   );
   const installManager = new InstallManager(
     () => broadcastSetup(),
     async (provider) => {
-      const updated = await refreshProviders(provider);
-      return !!updated.find(p => p.id === provider)?.installed;
+      // Every account on this CLI shares the install.
+      await Promise.all(setupStore.instances().filter(entry => entry.driver === provider).map(entry => refreshProviders(entry.id)));
+      const found = providerList.find(p => p.id === provider);
+      if (!found?.installed) return found?.config?.binaryPath ? `It installed, but Iron is set to run ${found.config.binaryPath}, which does not run.` : 'It installed, but Iron cannot find it. Choose its program in Settings → Agents.';
+      // Another copy earlier on PATH (Homebrew's, npm's) still wins over the new one.
+      if (found.compatibility?.status === 'broken') return `It installed, but Iron still finds version ${found.version ?? 'unknown'} at ${found.path}. Remove or update that copy.`;
+      return null;
     },
     options.installCommands,
   );

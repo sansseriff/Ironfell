@@ -64,7 +64,8 @@
       'Claude builds NA2Box with iron_run and captures it',
       await waitUntil(() => (showModel(), true) && /\bNA2_DONE\b/i.test([...document.querySelectorAll('.model-view .agent-panel .assistant')].map(n => n.textContent).join(' ')), 120000),
     );
-    const toolNames = [...document.querySelectorAll('.model-view .agent-panel .tool-name')].map(n => n.textContent.trim());
+    // Finished steps are folded, so their names are on the group.
+    const toolNames = [...document.querySelectorAll('.model-view .agent-panel [data-tools]')].flatMap(n => n.dataset.tools.split(' '));
     report.toolNames = toolNames;
     check('iron_run and iron_capture tools ran', toolNames.some(n => n.includes('iron_run')) && toolNames.some(n => n.includes('iron_capture')));
 

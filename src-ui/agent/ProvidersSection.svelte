@@ -1,34 +1,65 @@
 <script lang="ts">
-  // Settings -> Agents (plans/specs/native-agents.md NA-4, NA-7):
-  // a status card per agent (the three CLIs, extra accounts on them, and
-  // ACP Registry agents) with probe, compatibility, install, sign in/out and
-  // the wizard; Add account per CLI; and the ACP Registry browser.
-  import { Dialog } from 'bits-ui';
+  // Settings -> Agents (plans/specs/native-agents.md NA-4, NA-7): a row per
+  // agent (the three CLIs, extra accounts on them, and ACP Registry agents)
+  // that sets itself up in place, with its options, extra accounts and sign
+  // out in a menu; and the ACP Registry browser.
+  import { DropdownMenu } from 'bits-ui';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-  import Download from '@lucide/svelte/icons/download';
-  import LogIn from '@lucide/svelte/icons/log-in';
   import LogOut from '@lucide/svelte/icons/log-out';
   import Settings from '@lucide/svelte/icons/settings';
-  import X from '@lucide/svelte/icons/x';
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import UserPlus from '@lucide/svelte/icons/user-plus';
   import Trash from '@lucide/svelte/icons/trash-2';
-  import PackagePlus from '@lucide/svelte/icons/package-plus';
+  import Check from '@lucide/svelte/icons/check';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import TextInput from '../lib/ui/TextInput.svelte';
   import Button from '../lib/ui/Button.svelte';
-  import ProviderSetupWizard from './ProviderSetupWizard.svelte';
+  import IconButton from '../lib/ui/IconButton.svelte';
+  import Select from '../lib/ui/Select.svelte';
+  import AgentSetupRow from './AgentSetupRow.svelte';
   import { agentClient } from './client.svelte';
+  import { recheckOnFocus, settingUp } from './setup';
   import type { BuiltinDriver, ProviderId, ProviderStatus } from './protocol';
 
   const agents = agentClient();
-  let wizardOpen = $state(false);
-  let wizardProvider = $state<ProviderId>('claude');
-  let wizardStep = $state(0);
+  let checking = $state(false);
+  async function recheck() { checking = true; await agents.probeProviders(); checking = false; }
+  // One agent is set up at a time (AgentSetupRow), and one shows its options.
+  let chosen = $state<ProviderId | null | undefined>(undefined);
+  const setting = $derived(chosen !== undefined ? chosen : settingUp(agents));
+  $effect(() => recheckOnFocus(agents));
+  let optionsFor = $state<ProviderId | null>(null);
+  let label = $state('');
+  let defaultModel = $state('');
+  let binaryPath = $state('');
+  let configDir = $state('');
+  let saving = $state(false);
+  let saveError = $state('');
+  const CONFIG_ENV: Record<string, string> = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', antigravity: 'GEMINI_HOME' };
 
-  function openWizard(provider: ProviderId, step: number) {
-    wizardProvider = provider;
-    wizardStep = step;
-    wizardOpen = true;
+  function openOptions(item: ProviderStatus) {
+    label = item.config?.label ?? item.label;
+    defaultModel = item.config?.defaultModel ?? '';
+    binaryPath = item.config?.binaryPath ?? '';
+    configDir = item.config?.configDir ?? '';
+    saveError = '';
+    accountFor = null;
+    optionsFor = item.id;
+  }
+  async function saveOptions(id: ProviderId) {
+    saving = true;
+    saveError = '';
+    try {
+      await agents.saveProvider(id, {
+        label: label.trim() || undefined,
+        defaultModel: defaultModel || undefined,
+        // Empty clears a chosen program; leaving it out would keep it.
+        binaryPath: binaryPath.trim(),
+        configDir: configDir.trim() || undefined,
+      });
+      optionsFor = null;
+    } catch (error) { saveError = error instanceof Error ? error.message : String(error); }
+    finally { saving = false; }
   }
 
   // Add account: another login on the same CLI, kept apart by its own config folder.
@@ -39,7 +70,7 @@
   const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   const CONFIG_HINT: Record<BuiltinDriver, string> = { claude: '~/.claude-work', codex: '~/.codex-work', antigravity: '~/.gemini-work' };
   function openAccount(driver: BuiltinDriver) {
-    accountFor = driver; accountName = ''; accountDir = ''; accountError = '';
+    optionsFor = null; accountFor = driver; accountName = ''; accountDir = ''; accountError = '';
   }
   async function addAccount() {
     if (!accountFor) return;
@@ -74,144 +105,102 @@
     catch (error) { registryError = error instanceof Error ? error.message : String(error); }
   }
   const installing = $derived(agents.acpInstall?.status === 'running' ? agents.acpInstall.agentId : null);
-
-  function statusLabel(p: ProviderStatus): { text: string; tone: 'ok' | 'warn' | 'danger' | 'muted' } {
-    if (!p.installed) return { text: 'Not installed', tone: 'muted' };
-    if (p.compatibility?.status === 'broken') return { text: 'Incompatible', tone: 'danger' };
-    if (p.runtimeSupported === false) return { text: 'CLI ready (coming soon)', tone: 'muted' };
-    if (p.auth?.status === 'signed-in') return { text: 'Ready', tone: 'ok' };
-    if (p.auth?.status === 'signed-out') return { text: 'Sign in needed', tone: 'warn' };
-    return { text: 'Installed', tone: 'ok' };
-  }
 </script>
 
 <div class="agents-section">
   <div class="head-row">
     <div>
       <h2>Agents</h2>
-      <p class="intro">Local CLI agents connected to Iron with your own logins and tools.</p>
+      <p class="intro">Coding agents on this computer, used through your own accounts.</p>
     </div>
-    <div class="head-actions">
-      <Button small variant="outline" disabled={agents.connection.status !== 'connected'} onclick={() => agents.probeProviders()}>
-        <RefreshCw size={13} strokeWidth={1.75} /> Re-check
-      </Button>
-      <Button small variant="primary" disabled={agents.connection.status !== 'connected'} onclick={() => openWizard('claude', 0)}>
-        Set up agent
-      </Button>
-    </div>
+    <IconButton icon={RefreshCw} label="Check agents again" class={checking ? 'spinning' : ''} disabled={checking || agents.connection.status !== 'connected'} onclick={recheck} />
   </div>
 
   {#if agents.connection.status !== 'connected'}
     <p class="offline">{agents.connection.status === 'connecting' ? 'Connecting to the agent host…' : agents.connection.reason}</p>
   {:else}
-    <div class="cards">
+    <div class="agents">
       {#each agents.providers as item (item.id)}
-        {@const badge = statusLabel(item)}
-        <article class="provider-card" data-provider={item.id}>
-          <div class="card-top">
-            <div class="card-title">
-              <h3>{item.label}</h3>
-              <span class="ui-badge" class:is-ok={badge.tone === 'ok'} class:is-warning={badge.tone === 'warn'} class:is-danger={badge.tone === 'danger'}>{badge.text}</span>
-              {#if item.version}<span class="version">v{item.version}</span>{/if}
-            </div>
-            <div class="card-actions">
-              {#if item.driver === 'acp-registry'}
-                {#if !item.installed && item.registryAgentId}
-                  <Button small variant="primary" disabled={!!installing} onclick={() => install(item.registryAgentId!)}>
-                    <Download size={13} strokeWidth={1.75} /> Reinstall
-                  </Button>
-                {/if}
-              {:else if !item.installed}
-                <Button small variant="primary" onclick={() => openWizard(item.id, 2)}>
-                  <Download size={13} strokeWidth={1.75} /> Install
-                </Button>
-              {:else if item.auth?.status !== 'signed-in' && item.runtimeSupported !== false}
-                <Button small variant="primary" onclick={() => openWizard(item.id, 3)}>
-                  <LogIn size={13} strokeWidth={1.75} /> Sign in
-                </Button>
-              {:else if item.auth?.status === 'signed-in'}
-                <Button small variant="outline" onclick={() => agents.logoutProvider(item.id)}>
-                  <LogOut size={13} strokeWidth={1.75} /> Sign out
-                </Button>
-              {/if}
-              {#if item.driver !== 'acp-registry'}
-                <Button small variant="outline" onclick={() => openWizard(item.id, 1)}>
-                  <Settings size={13} strokeWidth={1.75} /> Configure
-                </Button>
-              {/if}
-              {#if item.builtin && item.driver !== 'acp-registry'}
-                <Button small variant="outline" title="Another login on this CLI, with its own config folder" onclick={() => openAccount(item.driver as BuiltinDriver)}>
-                  <UserPlus size={13} strokeWidth={1.75} /> Add account
-                </Button>
-              {:else if !item.builtin}
-                <Button small variant="outline" onclick={() => { void agents.deleteProvider(item.id).catch(error => { registryError = error instanceof Error ? error.message : String(error); }); }}>
-                  <Trash size={13} strokeWidth={1.75} /> Remove
-                </Button>
-              {/if}
-            </div>
-          </div>
+        <AgentSetupRow provider={item} open={setting === item.id} onOpen={() => { chosen = item.id; optionsFor = accountFor = null; }} onClose={() => { if (setting === item.id) chosen = null; }}>
+          {#snippet actions()}
+            {#if item.driver === 'acp-registry' && !item.installed && item.registryAgentId}
+              <Button small variant="outline" disabled={!!installing} onclick={() => install(item.registryAgentId!)}>Reinstall</Button>
+            {/if}
+            {#if setting !== item.id}
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger class="ui-icon-button" aria-label="More for {item.label}" title="More"><Ellipsis size={15} strokeWidth={1.75} /></DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content class="ui-menu" sideOffset={4} align="end">
+                    {#if item.driver !== 'acp-registry'}
+                      <DropdownMenu.Item class="ui-menu-item" onSelect={() => openOptions(item)}><Settings size={14} strokeWidth={1.75} /><span>Options</span></DropdownMenu.Item>
+                    {/if}
+                    {#if item.builtin && item.driver !== 'acp-registry' && item.driver !== 'antigravity'}<!-- Antigravity keeps one login for the whole computer (the OS keyring). -->
+                      <DropdownMenu.Item class="ui-menu-item" onSelect={() => openAccount(item.driver as BuiltinDriver)}><UserPlus size={14} strokeWidth={1.75} /><span>Add another account</span></DropdownMenu.Item>
+                    {/if}
+                    {#if item.auth?.status === 'signed-in' && item.driver !== 'acp-registry'}
+                      <DropdownMenu.Item class="ui-menu-item" onSelect={() => { agents.dismissError(); agents.logoutProvider(item.id); }}><LogOut size={14} strokeWidth={1.75} /><span>Sign out</span></DropdownMenu.Item>
+                    {/if}
+                    {#if !item.builtin}
+                      <DropdownMenu.Item class="ui-menu-item is-danger" onSelect={() => { void agents.deleteProvider(item.id).catch(error => { registryError = error instanceof Error ? error.message : String(error); }); }}><Trash size={14} strokeWidth={1.75} /><span>Remove</span></DropdownMenu.Item>
+                    {/if}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            {/if}
+          {/snippet}
 
-          <dl class="meta">
-            {#if item.path}<div><dt>Binary</dt><dd class="mono">{item.path}</dd></div>{/if}
-            {#if item.auth?.detail}<div><dt>Account</dt><dd>{item.auth.detail}</dd></div>{/if}
-            {#if item.config?.defaultModel}<div><dt>Model</dt><dd class="mono">{item.config.defaultModel}</dd></div>{/if}
-          </dl>
-          {#if item.compatibility?.message}
-            <p class="warn" class:danger={item.compatibility.status === 'broken'}>{item.compatibility.message}</p>
-          {/if}
-          {#if item.error && !item.compatibility?.message}
-            <p class="muted">{item.error}</p>
-          {/if}
-          {#if accountFor && item.id === accountFor}
-            <form class="account-form" aria-label={`Add a ${item.label} account`} onsubmit={(event) => { event.preventDefault(); void addAccount(); }}>
+          {#if optionsFor === item.id}
+            <form class="options" aria-label={`${item.label} options`} onsubmit={(event) => { event.preventDefault(); void saveOptions(item.id); }}>
+              <div class="field"><label for="agent-label">Name</label><TextInput id="agent-label" bind:value={label} placeholder={item.label} /></div>
+              <div class="field"><span class="field-label">Model for new chats</span><Select label="Model for new chats" value={defaultModel} items={[{ value: '', label: 'Default model' }, ...(item.models ?? []).map(m => ({ value: m.slug, label: m.name }))]} onChange={(v) => (defaultModel = v)} /></div>
+              <div class="field"><label for="agent-bin">Program</label><TextInput id="agent-bin" bind:value={binaryPath} placeholder={item.path ?? 'Found automatically'} spellcheck="false" /></div>
+              <div class="field"><label for="agent-dir">Config folder <span>{CONFIG_ENV[item.driver] ?? ''}</span></label><TextInput id="agent-dir" bind:value={configDir} placeholder="The agent's own default" spellcheck="false" /></div>
+              {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
+              <div class="form-actions"><Button small type="button" onclick={() => (optionsFor = null)}>Cancel</Button><Button small variant="primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button></div>
+            </form>
+          {:else if accountFor && item.id === accountFor}
+            <form class="options" aria-label={`Add a ${item.label} account`} onsubmit={(event) => { event.preventDefault(); void addAccount(); }}>
+              <p class="muted wide">A second login on the same agent, kept apart by its own config folder. Sign in from its row once it is added.</p>
               <div class="field"><label for="account-name">Name</label><TextInput id="account-name" bind:value={accountName} placeholder="Work" /></div>
-              <div class="field"><label for="account-dir">Config folder</label><TextInput id="account-dir" class="mono" bind:value={accountDir} placeholder={CONFIG_HINT[accountFor]} /></div>
-              {#if accountError}<p class="warn danger" role="alert">{accountError}</p>{/if}
-              <div class="form-actions">
-                <Button small variant="primary" type="submit">Add account</Button>
-                <Button small variant="outline" type="button" onclick={() => (accountFor = null)}>Cancel</Button>
-              </div>
-              <p class="muted">Sign in to the new account from its card. Its chats use this folder's login and settings.</p>
+              <div class="field"><label for="account-dir">Config folder</label><TextInput id="account-dir" bind:value={accountDir} placeholder={CONFIG_HINT[accountFor]} spellcheck="false" /></div>
+              {#if accountError}<p class="error" role="alert">{accountError}</p>{/if}
+              <div class="form-actions"><Button small type="button" onclick={() => (accountFor = null)}>Cancel</Button><Button small variant="primary" type="submit">Add account</Button></div>
             </form>
           {/if}
-        </article>
+        </AgentSetupRow>
       {/each}
     </div>
 
+    {#if agents.lastError && !setting}<p class="error" role="alert">{agents.lastError}</p>{/if}
     <section class="registry" aria-label="ACP Registry">
       <div class="head-row">
         <div>
           <h3>More agents</h3>
-          <p class="intro">Agents from the ACP Registry, such as Gemini CLI. Iron installs the exact version listed and checks its checksum.</p>
+          <p class="intro">Gemini CLI and others from the ACP Registry, at the exact version it lists.</p>
         </div>
-        <div class="head-actions">
-          <Button small variant="outline" disabled={registryLoading} onclick={() => loadRegistry(!!agents.acpRegistry)}>
-            {#if registryLoading}<LoaderCircle class="spin" size={13} strokeWidth={1.75} />{:else}<RefreshCw size={13} strokeWidth={1.75} />{/if}
-            {agents.acpRegistry ? 'Refresh' : 'Browse'}
-          </Button>
-        </div>
+        <Button small variant="outline" disabled={registryLoading} onclick={() => loadRegistry(!!agents.acpRegistry)}>
+          {#if registryLoading}<LoaderCircle class="spin" size={13} strokeWidth={1.75} />{/if}{agents.acpRegistry ? 'Refresh' : 'Browse'}
+        </Button>
       </div>
-      {#if registryError}<p class="warn danger" role="alert">{registryError}</p>{/if}
+      {#if registryError}<p class="error" role="alert">{registryError}</p>{/if}
       {#if agents.acpRegistry}
         <TextInput aria-label="Search the ACP Registry" placeholder="Search agents" bind:value={registryQuery} />
         <ul class="registry-list">
           {#each registryAgents as agent (agent.id)}
             <li class="registry-row" data-agent={agent.id}>
               <div class="registry-text">
-                <div class="card-title"><h4>{agent.name}</h4><span class="version">v{agent.version}</span>
-                  <span class="kinds">{agent.distributions.map(d => d.kind).join(' · ')}</span></div>
+                <h4>{agent.name}<span>v{agent.version}</span></h4>
                 <p class="muted">{agent.description}</p>
               </div>
-              {#if agent.installedInstanceId}
-                <span class="ui-badge is-ok">Installed</span>
+              {#if agent.installedInstanceId}<span class="installed"><Check size={14} strokeWidth={2} />Installed</span>
               {:else}
                 <Button small variant="outline" disabled={!!installing} onclick={() => install(agent.id)}>
-                  {#if installing === agent.id}<LoaderCircle class="spin" size={13} strokeWidth={1.75} /> Installing{:else}<PackagePlus size={13} strokeWidth={1.75} /> Install{/if}
+                  {#if installing === agent.id}<LoaderCircle class="spin" size={13} strokeWidth={1.75} />Installing{:else}Install{/if}
                 </Button>
               {/if}
             </li>
           {:else}
-            <li class="muted">No agents match.</li>
+            <li class="registry-row muted">No agents match.</li>
           {/each}
         </ul>
         {#if agents.acpInstall && agents.acpInstall.status !== 'completed'}
@@ -222,64 +211,39 @@
   {/if}
 </div>
 
-<Dialog.Root bind:open={wizardOpen}>
-  <Dialog.Portal>
-    <Dialog.Overlay class="ui-dialog-overlay wizard-overlay" />
-    <Dialog.Content class="ui-dialog wizard-dialog" aria-describedby={undefined}>
-      <header class="wizard-head">
-        <Dialog.Title class="wizard-title">Set up agent</Dialog.Title>
-        <Dialog.Close class="ui-icon-button" aria-label="Close setup wizard"><X size={16} strokeWidth={1.75} /></Dialog.Close>
-      </header>
-      <ProviderSetupWizard initialProvider={wizardProvider} initialStep={wizardStep} onDone={() => (wizardOpen = false)} doneLabel="Done" />
-    </Dialog.Content>
-  </Dialog.Portal>
-</Dialog.Root>
-
 <style>
-  .agents-section { display: flex; flex-direction: column; gap: 14px; }
+  .agents-section { display: flex; flex-direction: column; }
   .head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-  h2 { margin: 0; font-size: var(--text-xl); font-weight: 600; }
-  .intro { margin: 2px 0 0; font-size: var(--text-md); color: var(--fg-muted); }
-  .head-actions { display: flex; gap: 6px; flex: none; }
-  .offline { margin: 12px 0; font-size: var(--text-md); color: var(--fg-muted); }
+  h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.3px; }
+  .intro { margin: 5px 0 0; font-size: var(--text-lg); line-height: 20px; color: var(--fg-muted); text-wrap: pretty; }
+  .offline { margin: 20px 0; font-size: var(--text-lg); color: var(--fg-muted); }
+  .agents { margin-top: 16px; border-top: 1px solid var(--border); }
+  .agents > :global(.agent) { border-bottom: 1px solid var(--border); }
+  .muted { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-muted); }
+  .agents + .error { margin-top: 10px; }
+  .error { margin: 0; font-size: var(--text-md); color: var(--danger); }
 
-  .cards { display: flex; flex-direction: column; gap: 10px; }
-  .provider-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-sunken); }
-  .card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  .card-title { display: flex; align-items: center; gap: 8px; }
-  .card-title h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
-  .version { font-size: var(--text-xs); color: var(--fg-muted); font-family: var(--font-mono, ui-monospace, monospace); }
-  .card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 12px; margin: 6px 0 12px; padding: 14px; border-radius: var(--radius-lg); background: var(--bg-sunken); }
+  .options > :is(.error, .form-actions, .wide) { grid-column: 1 / -1; }
+  .options :global(:is(.ui-input, .ui-select-trigger)) { border-color: var(--border-strong); background: var(--bg-input); }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .field label, .field-label { font-size: var(--text-md); font-weight: 500; }
+  .field label span { margin-left: 4px; color: var(--fg-faint); font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 400; }
+  .form-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
-  .meta { display: flex; flex-direction: column; gap: 3px; margin: 0; font-size: var(--text-sm); }
-  .meta > div { display: flex; gap: 8px; min-width: 0; }
-  .meta dt { width: 64px; flex: none; color: var(--fg-faint); }
-  .meta dd { margin: 0; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-xs); }
-  .warn { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  .warn.danger { color: var(--danger); }
-  .muted { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
-
-  .account-form { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
-  .field { display: flex; flex-direction: column; gap: 4px; }
-  .field label { font-size: var(--text-sm); color: var(--fg-muted); }
-  .form-actions { display: flex; gap: 6px; }
-  .registry { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
-  .registry h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
-  .registry-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
-  .registry-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
-  .registry-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .registry-text h4 { margin: 0; font-size: var(--text-md); font-weight: 600; }
-  .registry-text .muted { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
-  .kinds { font-size: var(--text-xs); color: var(--fg-faint); }
-  .install-log { margin: 0; padding: 8px 10px; max-height: 160px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-size: var(--text-xs); white-space: pre-wrap; }
+  .registry { display: flex; flex-direction: column; gap: 12px; margin-top: 28px; }
+  .registry h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .registry .intro { margin-top: 2px; }
+  .registry .head-row :global(.ui-button) { flex: none; }
+  .registry-list { margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .registry-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .registry-text { min-width: 0; }
+  .registry-text h4 { margin: 0; font-size: var(--text-lg); font-weight: 500; }
+  .registry-text h4 span { margin-left: 6px; color: var(--fg-faint); font-size: var(--text-md); font-weight: 400; }
+  .registry-text .muted { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  .installed { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--ok); font-size: var(--text-md); font-weight: 500; }
+  .install-log { margin: 0; padding: 8px 11px; max-height: 160px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; }
   .install-log.failed { color: var(--danger); }
-  .registry :global(.spin), .head-actions :global(.spin) { animation: spin 1s linear infinite; }
+  .agents-section :global(.spin), .agents-section :global(.spinning svg) { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .registry :global(.spin), .head-actions :global(.spin) { animation: none; } }
-
-  :global(.wizard-overlay) { z-index: 1050; }
-  :global(.wizard-dialog) { z-index: 1051; display: flex; flex-direction: column; gap: 16px; width: min(600px, calc(100vw - 40px)); max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 20px 22px; border-radius: 12px; background: var(--bg); }
-  .wizard-head { display: flex; align-items: center; justify-content: space-between; }
-  :global(.wizard-title) { margin: 0; font-size: var(--text-xl); font-weight: 600; }
 </style>

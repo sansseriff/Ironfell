@@ -82,7 +82,8 @@
 <Dialog.Root bind:open={settingsDialog.open}>
   <Dialog.Portal>
     <Dialog.Overlay class="ui-dialog-overlay" />
-    <Dialog.Content class="ui-dialog settings-dialog" aria-describedby={undefined}>
+    <Dialog.Content class="ui-dialog settings-dialog" aria-describedby={undefined}
+      onOpenAutoFocus={(event) => { event.preventDefault(); document.querySelector<HTMLElement>('.settings-tab[data-state="active"]')?.focus(); }}>
       <header class="dialog-header">
         <Dialog.Title class="settings-title">Settings</Dialog.Title>
         <Dialog.Close class="ui-icon-button" aria-label="Close settings" title="Close settings"><X size={18} strokeWidth={1.75} /></Dialog.Close>
@@ -160,27 +161,29 @@
 </Dialog.Root>
 
 <style>
-  :global(.settings-dialog) { display: flex; flex-direction: column; width: min(800px, calc(100vw - 48px)); height: min(480px, calc(100dvh - 48px)); max-width: none; max-height: none; padding: 0; gap: 0; border-radius: 12px; overflow: hidden; background: var(--bg); font-family: var(--font-ui); font-size: var(--text-lg); line-height: 1.5; }
-  .dialog-header { display: flex; align-items: center; justify-content: space-between; flex: none; height: 64px; padding: 0 16px; border-bottom: 1px solid var(--border); }
-  .dialog-header :global(.ui-icon-button) { width: 32px; height: 32px; border-radius: 6px; }
+  :global(.settings-dialog) { display: flex; flex-direction: column; width: min(800px, calc(100vw - 48px)); height: min(560px, calc(100dvh - 48px)); max-width: none; max-height: none; padding: 0; gap: 0; overflow: hidden; background: var(--bg); font-family: var(--font-ui); font-size: var(--text-lg); line-height: 1.5; }
+  .dialog-header { display: flex; align-items: center; justify-content: space-between; flex: none; height: 52px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--border); }
+  .dialog-header :global(.ui-icon-button) { width: 28px; height: 28px; }
+  /* Bits UI marks a dialog's close button "open" too; it is not a menu's trigger. */
+  .dialog-header :global(.ui-icon-button[data-state="open"]:not(:hover)) { background: none; color: var(--fg-muted); }
   :global(.settings-title) { margin: 0; font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.2px; }
   :global(.settings-layout) { display: flex; flex: 1; min-height: 0; }
-  :global(.settings-sidebar) { display: flex; flex-direction: column; flex: 0 0 180px; gap: 4px; padding: 16px; background: color-mix(in srgb, var(--bg-sunken) 65%, var(--bg)); border-right: 1px solid var(--border); overflow-y: auto; }
-  :global(.settings-tab) { display: flex; align-items: center; gap: 9px; flex: none; min-height: 36px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--text-lg); line-height: 20px; text-align: left; cursor: pointer; }
+  :global(.settings-sidebar) { display: flex; flex-direction: column; flex: 0 0 180px; gap: 2px; padding: 12px; border-right: 1px solid var(--border); overflow-y: auto; }
+  :global(.settings-tab) { display: flex; align-items: center; gap: 9px; flex: none; min-height: 32px; padding: 6px 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--text-lg); line-height: 20px; text-align: left; cursor: pointer; }
   :global(.settings-tab svg) { flex: none; }
   :global(.settings-tab .tab-count) { margin-left: auto; }
   :global(.settings-tab:hover) { background: var(--hover); color: var(--fg); }
-  :global(.settings-tab[data-state="active"]) { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 10%, transparent), 0 0 0 1px var(--border); }
+  :global(.settings-tab[data-state="active"]) { background: var(--hover); color: var(--fg); font-weight: 500; }
   :global(.settings-tab:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
   .settings-body { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
   :global(.settings-content) { padding: 26px 28px; }
   h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.3px; }
   .intro { margin: 5px 0 20px; color: var(--fg-muted); font-size: var(--text-lg); line-height: 20px; }
-  .setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 88px; padding: 18px 0; }
+  .setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; border-top: 1px solid var(--border); }
   .setting-copy { flex: 1; min-width: 0; }
   h3 { margin: 0; color: var(--fg); font-size: 14px; line-height: 20px; font-weight: 500; }
   .setting-copy p { margin: 5px 0 0; color: var(--fg-muted); font-size: var(--text-lg); line-height: 20px; }
-  .setting :global(.ui-select-trigger) { flex: 0 0 156px; width: 156px; min-height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: var(--text-lg); }
+  .setting :global(.ui-select-trigger) { flex: 0 0 156px; width: 156px; min-height: 32px; border: 1px solid var(--border); background: var(--bg-input); font-size: var(--text-lg); }
   .setting :global(.ui-button) { flex: none; min-height: 32px; font-size: var(--text-lg); }
   .setting :global(.ui-switch) { width: 34px; height: 20px; border-radius: 10px; }
   .setting :global(.ui-switch-thumb) { width: 16px; height: 16px; }

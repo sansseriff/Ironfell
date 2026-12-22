@@ -4,7 +4,7 @@
  * extra instances (a second account on a driver, or an ACP Registry agent)
  * carry their `driver` in their config.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProviderConfig, ProviderDriver, ProviderId } from '../../src-ui/agent/protocol';
 import { isBuiltinDriver, PROVIDER_ORDER } from './manifest';
@@ -25,6 +25,7 @@ const DEFAULT_SETUP: PersistedSetup = { welcomeDone: false, providers: {} };
 export class SetupStore {
   private readonly file: string;
   private data: PersistedSetup = { welcomeDone: false, providers: {} };
+  private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly dataDir: string) {
     this.file = join(dataDir, 'setup.json');
@@ -116,8 +117,14 @@ export class SetupStore {
     await this.persist();
   }
 
-  private async persist(): Promise<void> {
-    await mkdir(this.dataDir, { recursive: true });
-    await writeFile(this.file, JSON.stringify(this.data, null, 2), 'utf8');
+  /** One write at a time, each replacing the file whole: a half-written file would lose every agent and show the first-run page again. */
+  private persist(): Promise<void> {
+    const write = this.writing.catch(() => {}).then(async () => {
+      await mkdir(this.dataDir, { recursive: true });
+      await writeFile(`${this.file}.tmp`, JSON.stringify(this.data, null, 2), 'utf8');
+      await rename(`${this.file}.tmp`, this.file);
+    });
+    this.writing = write;
+    return write;
   }
 }

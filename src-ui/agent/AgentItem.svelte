@@ -8,6 +8,11 @@
   import Search from '@lucide/svelte/icons/search';
   import Globe from '@lucide/svelte/icons/globe';
   import Wrench from '@lucide/svelte/icons/wrench';
+  import Eye from '@lucide/svelte/icons/eye';
+  import Undo from '@lucide/svelte/icons/undo-2';
+  import BookOpen from '@lucide/svelte/icons/book-open';
+  import PencilRuler from '@lucide/svelte/icons/pencil-ruler';
+  import Brain from '@lucide/svelte/icons/brain';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import Bot from '@lucide/svelte/icons/bot';
@@ -16,22 +21,16 @@
   import type { Component } from 'svelte';
   import ChatMarkdown from '../chat/ChatMarkdown.svelte';
   import RequestCard from './RequestCard.svelte';
+  import { toolInput, toolLabel } from './labels';
   import type { Item, RequestResponse } from './protocol';
 
   let { item, respond }: { item: Item; respond: (requestId: string, response: RequestResponse) => void } = $props();
 
-  const ICONS: Record<string, Component<any>> = { Bash: Terminal, Write: FilePen, Edit: FilePen, MultiEdit: FilePen, NotebookEdit: FilePen, Read: FileText, Grep: Search, Glob: Search, WebFetch: Globe, WebSearch: Globe, Task: Bot, Agent: Bot };
-
-  /** One line saying what a tool call is for: its command, path or query. */
-  function summary(input: unknown): string {
-    if (!input || typeof input !== 'object') return '';
-    const record = input as Record<string, unknown>;
-    for (const key of ['description', 'command', 'file_path', 'path', 'pattern', 'url', 'query', 'prompt', 'composition', 'title', 'name', 'document', 'script']) {
-      if (typeof record[key] === 'string' && record[key]) return (record[key] as string).trim().split('\n')[0];
-    }
-    return '';
-  }
-  const pretty = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  const ICONS: Record<string, Component<any>> = {
+    Bash: Terminal, Write: FilePen, Edit: FilePen, MultiEdit: FilePen, NotebookEdit: FilePen, Read: FileText, Grep: Search, Glob: Search,
+    WebFetch: Globe, WebSearch: Globe, Task: Bot, Agent: Bot,
+    mcp__iron__iron_run: PencilRuler, mcp__iron__iron_capture: Eye, mcp__iron__iron_help: BookOpen, mcp__iron__iron_undo: Undo,
+  };
   const HTML_CSP_META = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;">`;
   function sandboxedHtml(raw: string): string {
     // Only splice after an anchored leading preamble (doctype/html/head) so comments,
@@ -48,23 +47,28 @@
   {#if item.text}<div class="assistant" class:nested={!!item.parentId}><ChatMarkdown text={item.text} /></div>{/if}
 {:else if item.kind === 'reasoning'}
   {#if item.text}
-    <Collapsible.Root class="agent-row">
-      <Collapsible.Trigger class="agent-row-trigger quiet"><ChevronRight size={12} strokeWidth={1.75} /><span>Thinking</span></Collapsible.Trigger>
-      <Collapsible.Content><pre class="detail prose">{item.text}</pre></Collapsible.Content>
+    <Collapsible.Root class="agent-row {item.parentId ? 'nested' : ''}">
+      <Collapsible.Trigger class="agent-row-trigger"><Brain size={14} strokeWidth={1.75} /><span class="tool-name">Thought it through</span><span class="fill"></span><ChevronRight class="chevron" size={13} strokeWidth={1.75} /></Collapsible.Trigger>
+      <Collapsible.Content><p class="detail prose">{item.text}</p></Collapsible.Content>
     </Collapsible.Root>
   {/if}
 {:else if item.kind === 'tool'}
   {@const Icon = ICONS[item.name] ?? Wrench}
+  {@const label = toolLabel(item.name, item.input, item.status === 'running')}
+  {@const input = toolInput(item.input)}
   <Collapsible.Root class="agent-row {item.parentId ? 'nested' : ''}">
-    <Collapsible.Trigger class="agent-row-trigger">
-      <ChevronRight size={12} strokeWidth={1.75} />
-      {#if item.status === 'running'}<LoaderCircle class="spin" size={13} strokeWidth={1.75} />{:else if item.status === 'failed'}<CircleAlert class="failed" size={13} strokeWidth={1.75} />{:else}<Icon size={13} strokeWidth={1.75} />{/if}
-      <span class="tool-name">{item.name.replace(/^mcp__([^_]+)__/, '$1 · ')}</span>
-      <span class="tool-summary">{summary(item.input)}</span>
+    <Collapsible.Trigger class="agent-row-trigger" data-tool={item.name}>
+      {#if item.status === 'running'}<LoaderCircle class="spin" size={14} strokeWidth={1.75} />{:else if item.status === 'failed'}<CircleAlert class="failed" size={14} strokeWidth={1.75} />{:else}<Icon size={14} strokeWidth={1.75} />{/if}
+      <span class="tool-name">{label.verb}</span>
+      <span class="tool-summary fill" class:code={label.code}>{label.subject}</span>
+      {#if item.status === 'failed'}<span class="failed-note">Failed</span>{/if}
+      <ChevronRight class="chevron" size={13} strokeWidth={1.75} />
     </Collapsible.Trigger>
     <Collapsible.Content>
-      <pre class="detail">{pretty(item.input)}</pre>
-      {#if item.output}<pre class="detail" class:error={item.status === 'failed'}>{item.output}</pre>{/if}
+      <div class="detail">
+        {#if input}<pre>{input}</pre>{/if}
+        {#if item.output}<pre class="output" class:error={item.status === 'failed'}>{item.output}</pre>{/if}
+      </div>
     </Collapsible.Content>
   </Collapsible.Root>
 {:else if item.kind === 'request'}
@@ -84,34 +88,39 @@
 {/if}
 
 <style>
-  .user-row { display: flex; justify-content: flex-end; margin: 8px 0 14px; }
-  .user-message { max-width: min(80%, 560px); padding: 9px 14px; background: var(--bg-sunken); border-radius: var(--radius-xl); }
+  .user-row { display: flex; justify-content: flex-end; margin: 20px 0 16px; }
+  .user-message { max-width: min(86%, 560px); padding: 8px 14px; background: var(--bg-sunken); border-radius: var(--radius-xl); }
   .user-message p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-lg); line-height: 1.55; margin: 0; }
-  .assistant { padding: 0 4px; min-width: 0; }
-  .nested { padding-left: 16px; border-left: 2px solid var(--border); }
-  :global(.agent-row) { margin: 2px 0; min-width: 0; }
-  :global(.agent-row.nested) { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--border); }
+  .assistant { min-width: 0; margin: 12px 0; }
+  .nested { padding-left: 14px; border-left: 1px solid var(--border-strong); }
+  :global(.agent-row) { min-width: 0; }
+  :global(.agent-row.nested) { margin-left: 7px; padding-left: 12px; border-left: 1px solid var(--border-strong); }
   :global(.agent-row-trigger) {
-    display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 4px 4px; border: 0; border-radius: var(--radius);
-    background: transparent; font: inherit; font-size: var(--text-sm); color: var(--fg); cursor: pointer; text-align: left;
+    display: flex; align-items: center; gap: 8px; width: calc(100% + 12px); min-width: 0; min-height: 26px; margin: 0 -6px; padding: 2px 6px; border: 0; border-radius: var(--radius);
+    background: transparent; font: inherit; font-size: var(--text-md); color: var(--fg-muted); cursor: pointer; text-align: left;
   }
   :global(.agent-row-trigger:hover) { background: var(--hover); }
-  :global(.agent-row-trigger:focus-visible) { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: -2px; }
-  :global(.agent-row-trigger > svg:first-child) { flex: none; color: var(--fg-faint); transition: transform 150ms ease; }
-  :global(.agent-row-trigger[data-state='open'] > svg:first-child) { transform: rotate(90deg); }
-  :global(.agent-row-trigger.quiet) { color: var(--fg-muted); }
-  :global(.agent-row-trigger .spin) { animation: spin 1s linear infinite; color: var(--fg-muted); }
+  :global(.agent-row-trigger > svg) { flex: none; color: var(--fg-faint); }
+  :global(.agent-row-trigger .chevron) { opacity: 0; transition: transform 160ms var(--ease-out), opacity 120ms ease; }
+  :global(.agent-row-trigger:is(:hover, :focus-visible, [data-state='open']) .chevron) { opacity: 1; }
+  :global(.agent-row-trigger[data-state='open'] .chevron) { transform: rotate(90deg); }
+  :global(.agent-row-trigger .spin) { animation: agent-spin 1s linear infinite; color: var(--fg-muted); }
   :global(.agent-row-trigger .failed) { color: var(--danger); }
-  .tool-name { flex: none; font-weight: 500; }
-  .tool-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-xs); }
-  .detail { margin: 4px 0 6px 22px; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .detail.prose { font-family: inherit; color: var(--fg-muted); }
-  .error { color: var(--danger); }
-  .notice { margin: 6px 4px; font-size: var(--text-md); color: var(--fg-muted); }
-  .info-card, .html-card { margin: 8px 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); overflow: hidden; }
-  .card-head { padding: 7px 12px; border-bottom: 1px solid var(--border); font-size: var(--text-sm); font-weight: 600; color: var(--fg); background: var(--bg-sunken); }
-  .card-body { padding: 8px 12px; }
+  .tool-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+  .fill { flex: 1; }
+  .tool-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-summary.code { font-family: var(--font-mono); font-size: var(--text-sm); }
+  .failed-note { flex: none; color: var(--danger); font-size: var(--text-sm); }
+  .detail { margin: 2px 0 8px 22px; max-height: 280px; overflow: auto; background: var(--bg-sunken); border-radius: var(--radius); font-size: var(--text-sm); line-height: 1.5; }
+  .detail pre { margin: 0; padding: 8px 10px; font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .detail .output { border-top: 1px solid var(--border); color: var(--fg-muted); }
+  .detail .output.error { color: var(--danger); }
+  .detail.prose { padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-muted); font-size: var(--text-md); }
+  .notice { margin: 10px 0; font-size: var(--text-md); color: var(--fg-muted); }
+  .notice.error { color: var(--danger); }
+  .info-card, .html-card { margin: 12px 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); overflow: hidden; }
+  .card-head { padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: var(--text-md); font-weight: 600; color: var(--fg); }
+  .card-body { padding: 10px 12px; }
   .html-frame { display: block; width: 100%; border: 0; background: #fff; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { :global(.agent-row-trigger .spin) { animation: none; } }
+  @keyframes -global-agent-spin { to { transform: rotate(360deg); } }
 </style>

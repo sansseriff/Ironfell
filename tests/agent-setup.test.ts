@@ -115,7 +115,7 @@ describe('NA-4 exit flow: machine without codex installs and signs in from Iron'
     const installCmd = `mkdir -p '${binDir}' && printf '%s' '${encodedScript}' | base64 -d > '${targetBin}' && chmod +x '${targetBin}' && echo 'Installed codex 0.178.0'`;
     const bunDir = join(process.execPath, '..');
     // Isolated PATH with bun + system utilities, NO codex installed initially.
-    const env = { PATH: `${binDir}:${bunDir}:/usr/bin:/bin`, HOME: dir, CODEX_HOME: codexHome };
+    const env = { PATH: `${binDir}:${bunDir}:/usr/bin:/bin`, HOME: dir, CODEX_HOME: codexHome, IRON_CODEX_BIN: targetBin };
 
     const token = 's'.repeat(48);
     const host = await startHost({
@@ -208,7 +208,7 @@ describe('NA-4 exit flow: machine without codex installs and signs in from Iron'
     const states: any[] = [];
     const mgr = new InstallManager(
       (s) => { if (s) states.push(s); },
-      async () => false,
+      async () => 'It installed, but Iron cannot find it.',
       { claude: 'sleep 2', codex: 'echo done' },
     );
     mgr.start('claude', process.env);
@@ -221,11 +221,11 @@ describe('NA-4 exit flow: machine without codex installs and signs in from Iron'
     }
     expect(mgr.current?.provider).toBe('codex');
     expect(mgr.current?.status).toBe('failed');
-    expect(mgr.current?.error).toContain('could not be found');
+    expect(mgr.current?.error).toContain('cannot find it');
 
     // AuthManager handles missing Claude binary (async ENOENT) without crashing host.
     const authStates: any[] = [];
-    const auth = new AuthManager((s) => { if (s) authStates.push(s); }, async () => {});
+    const auth = new AuthManager((s) => { if (s) authStates.push(s); }, async () => 'unknown');
     await auth.start('claude', 'claudeai', '/nonexistent/iron-missing-claude-bin', process.env);
     const authDeadline = Date.now() + 3000;
     while (Date.now() < authDeadline && auth.current?.status !== 'failed') {

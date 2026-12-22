@@ -179,6 +179,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04; 4.29 s, 2026-12-16); startup-dependent |
 | `bun code-bench/continuity/run-continuity.ts --agent none` | ~25 s dry run; paid Claude estimate 1–2 h and $25–70 per arm, check in first |
 | `bun examples/rotary.ts` | ~8 s on WebGL2 (`IRON_URL`, defaults to port 5196); real dial drags, Escape, linked 3D pose and Cmd+Z |
+| `bun .claude/skills/run-iron/agent-setup-smoke.ts` (Vite up, port 4319 free) | ~10 s. Real agent host, stand-in CLIs, no account or model use. Expect `PASS agent setup: install then sign-in, pasted code with a retry, failed install, first run once, bad program put back, sign out; no page errors` |
+| `bun .claude/skills/run-iron/agent-ui-shots.ts [name…]` (Vite up; `SCHEMES`, `DPR`, `JOBS`, `OUT`) | ~55 s for every state of the chat, first-run page and Settings → Agents, light and dark, against a fake host. Names filter. Expect one line per picture, then `(no page errors)` |
 | Remote scope smoke (two Chrome contexts, warm local server) | ~5–10 s; schema 25 publish, conflict, independent copy, restored 3D model, lazy asset cache |
 | `bun code-bench/scale/run-scale.ts --counts 10,30 --ms 1000` | ~12 s for both modes with a warm server |
 | `regression.txt` (`GPU=1`): bindings, model edits, the pendulum, linking, save/load | ~1 min (1m 09s, 2026-11-09; 1m 10s, 2026-12-16) |
@@ -533,6 +535,8 @@ checkout `bun src-agent/main.ts`. Its threads persist under the app data folder
   space drags, zoom works, dragging is allowed (the capability), the window's appearance
   drives the page theme. Then on the scopes page: the top row drags beside and over the
   centred column, and nothing below the row drags.
+- **First-run page natively, away from your own profile:** add `--env HOME=/tmp/ironhome --env CFFIXED_USER_HOME=/tmp/ironhome`
+  (a new empty folder) and an empty `IRON_NATIVE_START_QUERY` to the bundle command below.
 - **Screenshot the native window (only it, never the screen):** start it on a page and
   capture by its exact process id, never `pgrep` by binary name (that also matches the
   person's installed `/Applications/Iron Native.app`, and the `kill` after would close it).

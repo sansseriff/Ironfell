@@ -72,19 +72,20 @@ export async function resolveProviderBinary(
   return resolveAgy(explicit ?? env.IRON_AGY_BIN, searchPath).catch(() => null);
 }
 
-async function runQuick(executable: string, args: string[], env: Record<string, string | undefined>, timeoutMs = PROBE_TIMEOUT_MS): Promise<{ ok: boolean; stdout: string; exitCode: number }> {
+async function runQuick(executable: string, args: string[], env: Record<string, string | undefined>, timeoutMs = PROBE_TIMEOUT_MS): Promise<{ ok: boolean; stdout: string; exitCode: number; timedOut: boolean }> {
   try {
     const child = Bun.spawn([executable, ...args], {
       stdout: 'pipe',
       stderr: 'ignore',
       env: env as Record<string, string>,
     });
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* ignore */ } }, timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch { /* ignore */ } }, timeoutMs);
     const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
     clearTimeout(timer);
-    return { ok: exitCode === 0, stdout, exitCode };
+    return { ok: exitCode === 0 && !timedOut, stdout, exitCode, timedOut };
   } catch {
-    return { ok: false, stdout: '', exitCode: -1 };
+    return { ok: false, stdout: '', exitCode: -1, timedOut: false };
   }
 }
 
@@ -95,14 +96,26 @@ export async function probeVersion(executable: string, env: Record<string, strin
   return match?.[0] ?? res.stdout.trim().split(/\s+/)[0] ?? undefined;
 }
 
-async function probeClaudeAuth(executable: string, env: Record<string, string | undefined>): Promise<{ status: 'signed-in' | 'signed-out' | 'unknown'; detail?: string }> {
+type AuthProbe = { status: 'signed-in' | 'signed-out' | 'unknown'; detail?: string };
+
+/** `agy login --status`: 0 signed in, 1 signed out, anything else (an older CLI without the flag) unknown. */
+async function probeAntigravityAuth(executable: string, env: Record<string, string | undefined>): Promise<AuthProbe> {
+  const res = await runQuick(executable, ['login', '--status'], env, 8_000);
+  if (res.timedOut) return { status: 'unknown' };
+  if (res.ok) return { status: 'signed-in', detail: res.stdout.match(/Signed in as (\S+@\S+)/)?.[1] ?? 'Google account' };
+  return res.exitCode === 1 ? { status: 'signed-out', detail: 'Not signed in' } : { status: 'unknown' };
+}
+
+async function probeClaudeAuth(executable: string, env: Record<string, string | undefined>): Promise<AuthProbe> {
   const res = await runQuick(executable, ['auth', 'status', '--json'], env, 8_000);
+  // A CLI too slow to answer has said nothing about its login.
+  if (res.timedOut) return { status: 'unknown' };
   if (!res.stdout.trim()) return { status: res.ok ? 'unknown' : 'signed-out' };
   try {
     const parsed = JSON.parse(res.stdout) as { loggedIn?: boolean; authMethod?: string; email?: string; subscriptionType?: string };
     if (parsed.loggedIn) {
-      const bits = [parsed.email, parsed.subscriptionType ?? parsed.authMethod].filter(Boolean);
-      return { status: 'signed-in', detail: bits.length ? bits.join(' · ') : 'Signed in' };
+      const plan = parsed.subscriptionType && parsed.subscriptionType[0].toUpperCase() + parsed.subscriptionType.slice(1);
+      return { status: 'signed-in', detail: [parsed.email, plan].filter(Boolean).join(' · ') || 'Signed in' };
     }
     return { status: 'signed-out', detail: 'Not signed in' };
   } catch {
@@ -209,7 +222,9 @@ export async function probeProvider(
       models: def.models,
       installCommand,
       config,
-      error: `${def.label} (${def.binary}) was not found on this computer.`,
+      error: config?.binaryPath?.trim()
+        ? `Nothing runs at ${config.binaryPath.trim()}.`
+        : `${def.label} (${def.binary}) was not found on this computer.`,
     };
   }
 
@@ -226,7 +241,7 @@ export async function probeProvider(
       auth = codex.auth;
       if (codex.models?.length) models = codex.models;
     } else {
-      auth = { status: 'unknown', detail: 'Chat support coming soon' };
+      auth = await probeAntigravityAuth(path, env);
     }
   }
 

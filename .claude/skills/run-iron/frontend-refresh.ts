@@ -86,8 +86,8 @@ try {
   // Vertical tabs support keyboard navigation; focus stays inside the modal.
   await page.getByRole('tab', { name: 'Appearance', exact: true }).focus();
   await page.keyboard.press('ArrowDown');
-  await page.getByRole('tab', { name: 'Performance', exact: true }).waitFor();
-  assert(await page.getByRole('tab', { name: 'Performance', exact: true }).getAttribute('aria-selected') === 'true', 'keyboard section navigation');
+  await page.getByRole('tab', { name: 'Agents', exact: true }).waitFor();
+  assert(await page.getByRole('tab', { name: 'Agents', exact: true }).getAttribute('aria-selected') === 'true', 'keyboard section navigation');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   assert(await settings.evaluate(el => el === document.activeElement), 'Escape returns focus to settings');

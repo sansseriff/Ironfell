@@ -7,7 +7,7 @@
  * own login store (`claude auth login`, Codex `account/login/start`).
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, watch, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuthFlowState, BuiltinDriver, ProviderId } from '../../src-ui/agent/protocol';
@@ -42,6 +42,8 @@ function quoteShell(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+type LoginStatus = 'signed-in' | 'signed-out' | 'unknown';
+
 interface ActiveFlow {
   id: number;
   provider: ProviderId;
@@ -57,7 +59,8 @@ export class AuthManager {
 
   constructor(
     private readonly onUpdate: (state: AuthFlowState | null) => void,
-    private readonly onChanged: (provider: ProviderId) => Promise<void>,
+    /** Re-probes the provider and returns what it now says about its login. */
+    private readonly onChanged: (provider: ProviderId) => Promise<LoginStatus>,
   ) {}
 
   get current(): AuthFlowState | null {
@@ -71,6 +74,11 @@ export class AuthManager {
 
   cancel(provider?: ProviderId): Promise<void> {
     if (!this.active) {
+      // Asked to stop before its CLI has even been started.
+      if (this.state?.status === 'starting' && (!provider || this.state.provider === provider)) {
+        this.activeId++;
+        this.emit({ ...this.state, status: 'cancelled' });
+      }
       return provider ? Promise.resolve() : Promise.allSettled([...this.terminating]).then(() => {});
     }
     if (provider && this.active.provider !== provider) return Promise.resolve();
@@ -110,21 +118,16 @@ export class AuthManager {
       await this.startCodex(methodId, executable, env, provider);
       return;
     }
-    // Antigravity (`agy`): guide CLI sign-in until ACP runtime lands.
-    this.emit({
-      provider,
-      methodId,
-      status: 'waiting',
-      message: 'Run `agy auth login` in a terminal to sign in to Antigravity, then click Re-check.',
-    });
+    await this.startAntigravity(methodId, executable, env, provider);
   }
 
   async logout(provider: ProviderId, executable: string, env: Record<string, string | undefined>, driver: BuiltinDriver = provider as BuiltinDriver): Promise<void> {
     this.cancel(provider);
-    if (driver === 'claude') {
-      const child = Bun.spawn([executable, 'auth', 'logout'], { stdout: 'ignore', stderr: 'ignore', env: env as Record<string, string> });
-      await child.exited;
-      await this.onChanged(provider);
+    if (driver === 'claude' || driver === 'antigravity') {
+      const args = driver === 'claude' ? ['auth', 'logout'] : ['logout'];
+      const child = Bun.spawn([executable, ...args], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', env: env as Record<string, string>, timeout: 15_000 });
+      const code = await child.exited;
+      if (await this.onChanged(provider) === 'signed-in' || code !== 0) throw new Error('Could not sign out. Try again, or sign out in a terminal.');
       return;
     }
     if (driver === 'codex') {
@@ -140,168 +143,158 @@ export class AuthManager {
     }
   }
 
-  private async startClaude(methodId: string, executable: string, baseEnv: Record<string, string | undefined>, provider: ProviderId = 'claude') {
+  /**
+   * Claude Code. A stand-in browser records the link the CLI wants to open, so
+   * the page opens only when the person presses the button. That link returns to
+   * the CLI by itself; the one it prints ends in a code to paste, and is used
+   * only when no link was recorded (Windows, or a CLI that ignores BROWSER).
+   */
+  private async startClaude(methodId: string, executable: string, baseEnv: Record<string, string | undefined>, provider: ProviderId) {
     const allowedMethods = new Set(['claudeai', 'console', 'sso']);
     const flag = allowedMethods.has(methodId) ? `--${methodId}` : '--claudeai';
-    const flowId = ++this.activeId;
-    this.emit({ provider, methodId, status: 'starting', message: 'Starting Claude Code sign-in…' });
-
-    const dir = await mkdtemp(join(tmpdir(), 'iron-claude-login-'));
-    const capturedPath = join(dir, 'url');
-    const partialPath = join(dir, 'url.partial');
-    const env: NodeJS.ProcessEnv = { ...baseEnv };
-    const captureBrowser = process.platform !== 'win32';
-    let watcher: AbortController | null = null;
-
-    if (captureBrowser) {
+    const dir = await this.begin(provider, methodId);
+    if (!dir) return;
+    const recordsBrowser = process.platform !== 'win32';
+    const recorded = join(dir, 'url');
+    const env: NodeJS.ProcessEnv = { ...baseEnv, BROWSER: 'true' };
+    if (recordsBrowser) {
       const helper = join(dir, 'browser');
-      await writeFile(
-        helper,
-        `#!/bin/sh\nprintf '%s\\n' "$1" > ${quoteShell(partialPath)} && mv ${quoteShell(partialPath)} ${quoteShell(capturedPath)}\n`,
-        'utf8',
-      );
+      const partial = join(dir, 'url.partial');
+      await writeFile(helper, `#!/bin/sh\nprintf '%s\\n' "$1" > ${quoteShell(partial)} && mv ${quoteShell(partial)} ${quoteShell(recorded)}\n`, 'utf8');
       await chmod(helper, 0o700);
       env.BROWSER = helper;
-    } else {
-      env.BROWSER = 'true';
     }
+    if (this.state?.status !== 'starting' || this.state.provider !== provider) { await rm(dir, { recursive: true, force: true }); return; }
+    this.runLogin({
+      provider, methodId, name: 'Claude Code', executable, args: ['auth', 'login', flag], env, dir,
+      linkIn: validClaudeSignInUrl,
+      recorded: recordsBrowser ? async () => validClaudeSignInUrl(await readFile(recorded, 'utf8').catch(() => '')) : undefined,
+    });
+  }
 
-    if (this.activeId !== flowId) {
-      await rm(dir, { recursive: true, force: true });
-      return;
-    }
+  /** Antigravity: `agy login --no-browser` prints a Google link and reads the code its page shows. */
+  private async startAntigravity(methodId: string, executable: string, env: Record<string, string | undefined>, provider: ProviderId) {
+    const dir = await this.begin(provider, methodId);
+    if (!dir) return;
+    this.runLogin({
+      provider, methodId, name: 'Antigravity', executable, args: ['login', '--no-browser'], env, dir,
+      linkIn: (line) => { const url = validSignInUrl(line); return url && new URL(url).hostname === 'accounts.google.com' ? url : undefined; },
+    });
+  }
 
+  /** Say the sign-in is starting and make its folder; null when it was cancelled meanwhile. */
+  private async begin(provider: ProviderId, methodId: string): Promise<string | null> {
+    const id = ++this.activeId;
+    this.emit({ provider, methodId, status: 'starting' });
+    const dir = await mkdtemp(join(tmpdir(), 'iron-login-'));
+    if (this.activeId === id) return dir;
+    await rm(dir, { recursive: true, force: true });
+    return null;
+  }
+
+  /** Run a CLI's own login command: show its link, pass on a pasted code, and confirm the account once it ends. */
+  private runLogin({ provider, methodId, name, executable, args, env, dir, linkIn, recorded }: {
+    provider: ProviderId;
+    methodId: string;
+    name: string;
+    executable: string;
+    args: string[];
+    env: Record<string, string | undefined>;
+    /** A temporary folder of this run's own, removed when it ends. */
+    dir: string;
+    /** The sign-in link in a line the CLI printed. */
+    linkIn: (line: string) => string | undefined;
+    /** The link the CLI asked a browser to open, once it has. */
+    recorded?: () => Promise<string | undefined>;
+  }) {
+    const flowId = ++this.activeId;
+    const live = () => this.activeId === flowId;
+    const emit = (state: Omit<AuthFlowState, 'provider' | 'methodId'>) => { if (live()) this.emit({ provider, methodId, ...state }); };
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(executable, ['auth', 'login', flag], { cwd: dir, env, stdio: ['pipe', 'pipe', 'pipe'] });
-      child.stdin.on('error', () => { /* ignore EPIPE if child exits during code submit */ });
+      child = spawn(executable, args, { cwd: dir, env: env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (error) {
-      await rm(dir, { recursive: true, force: true });
-      this.emit({ provider, methodId, status: 'failed', error: `Could not start Claude Code: ${error instanceof Error ? error.message : String(error)}` });
+      void rm(dir, { recursive: true, force: true });
+      emit({ status: 'failed', error: `Could not start ${name}: ${error instanceof Error ? error.message : String(error)}` });
       return;
     }
+    child.stdin.on('error', () => { /* the CLI may exit while a code is being sent */ });
+    child.stderr.resume();
 
-    let cancelled = false;
     let settled = false;
-    let urlFound = false;
-    let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
-    const terminateChild = (): Promise<void> => {
+    let shown: { url: string; acceptsCode: boolean } | null = null;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    const settle = () => {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(limit);
+      clearTimeout(fallback);
+      clearInterval(poll);
+      void rm(dir, { recursive: true, force: true });
+      if (this.active === flow) this.active = null;
+      return true;
+    };
+    const stop = (): Promise<void> => {
       try { child.kill('SIGTERM'); } catch { /* ignore */ }
       if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
       return new Promise<void>(resolve => {
-        const done = () => {
-          if (forceKillTimer) { clearTimeout(forceKillTimer); forceKillTimer = null; }
-          clearTimeout(cap);
-          resolve();
-        };
+        const done = () => { clearTimeout(force); clearTimeout(cap); resolve(); };
         child.once('exit', done);
-        forceKillTimer = setTimeout(() => {
-          forceKillTimer = null;
-          try { child.kill('SIGKILL'); } catch { /* ignore */ }
-        }, 2000);
+        const force = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 2000);
         const cap = setTimeout(done, 2500);
       });
     };
-    const cleanup = () => {
-      clearTimeout(waitTimer);
-      watcher?.abort();
-      void rm(dir, { recursive: true, force: true });
-    };
-    const waitTimer = setTimeout(() => {
-      if (settled || cancelled || this.activeId !== flowId) return;
-      settled = true;
-      cleanup();
-      terminateChild();
-      if (this.active === flow) this.active = null;
-      this.emit({ provider, methodId, status: 'failed', error: 'Claude Code sign-in timed out. Try again.' });
-    }, LOGIN_WAIT_TIMEOUT_MS);
-
     const flow: ActiveFlow = {
       id: flowId,
       provider,
       async submit(value) {
         const code = value.trim();
-        if (!code || code.length > 4096 || /\s/.test(code)) throw new Error('Paste the one-time code from claude.ai.');
+        if (!code || code.length > 4096 || /\s/.test(code)) throw new Error('That does not look like the code. Copy it again and paste it here.');
         child.stdin.write(`${code}\n`);
+        emit({ status: 'verifying', ...shown });
       },
-      cancel() {
-        cancelled = true;
-        settled = true;
-        cleanup();
-        return terminateChild();
-      },
+      cancel() { settle(); return stop(); },
     };
+    const limit = setTimeout(() => {
+      if (settle()) { void stop(); emit({ status: 'failed', error: 'Sign-in took too long and was stopped. Try again.' }); }
+    }, LOGIN_WAIT_TIMEOUT_MS);
     this.active = flow;
 
-    const showUrl = (url: string, acceptsCode: boolean) => {
-      if (urlFound || cancelled || settled || this.activeId !== flowId) return;
-      urlFound = true;
-      this.emit({
-        provider,
-        methodId,
-        status: 'waiting',
-        url,
-        acceptsCode,
-        message: acceptsCode
-          ? 'Open the sign-in page in your browser, then paste the one-time code below.'
-          : 'Open the sign-in link in your browser to finish signing in to Claude Code.',
-      });
+    const show = (url: string, acceptsCode: boolean) => {
+      if (shown || settled) return;
+      shown = { url, acceptsCode };
+      clearTimeout(fallback);
+      clearInterval(poll);
+      emit({ status: 'waiting', ...shown });
     };
+    if (recorded) poll = setInterval(() => { void recorded().then(url => { if (url) show(url, false); }); }, 100);
 
-    if (captureBrowser) {
-      watcher = new AbortController();
-      void (async () => {
-        try {
-          for await (const _ev of watch(dir, { signal: watcher!.signal })) {
-            const raw = await readFile(capturedPath, 'utf8').catch(() => '');
-            const url = validClaudeSignInUrl(raw);
-            if (url) { showUrl(url, false); break; }
-          }
-        } catch { /* watcher aborted */ }
-      })();
-    }
-
-    let stdoutBuf = '';
+    let printed = '';
     child.stdout.on('data', (chunk: Buffer) => {
-      stdoutBuf += chunk.toString('utf8');
+      printed += chunk.toString('utf8');
       let nl: number;
-      while ((nl = stdoutBuf.indexOf('\n')) >= 0) {
-        const line = stdoutBuf.slice(0, nl).trim();
-        stdoutBuf = stdoutBuf.slice(nl + 1);
-        const url = validClaudeSignInUrl(line);
-        if (url) showUrl(url, true);
+      while ((nl = printed.indexOf('\n')) >= 0) {
+        const url = linkIn(printed.slice(0, nl).trim());
+        printed = printed.slice(nl + 1);
+        if (!url || shown) continue;
+        if (recorded) fallback ??= setTimeout(() => show(url, true), 1500);
+        else show(url, true);
       }
     });
-    child.stderr.resume();
-
     child.once('error', (error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (this.active === flow) this.active = null;
-      if (cancelled || this.activeId !== flowId) return;
-      this.emit({ provider, methodId, status: 'failed', error: `Could not start Claude Code: ${error.message}` });
+      if (settle()) emit({ status: 'failed', error: `Could not start ${name}: ${error.message}` });
     });
-
     child.once('exit', (code) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (this.active === flow) this.active = null;
-      if (cancelled || this.activeId !== flowId) return;
+      if (!settle()) return;
       void (async () => {
         try {
-          this.emit({ provider, methodId, status: 'verifying', message: 'Verifying Claude Code sign-in…' });
-          await this.onChanged(provider);
-          if (cancelled || this.activeId !== flowId) return;
-          if (code === 0) {
-            this.emit({ provider, methodId, status: 'completed', message: 'Signed in to Claude Code.' });
-          } else {
-            this.emit({ provider, methodId, status: 'failed', error: 'Claude Code sign-in did not complete. Try again.' });
-          }
+          emit({ status: 'verifying', ...shown });
+          const login = await this.onChanged(provider);
+          if (code === 0 && login !== 'signed-out') emit({ status: 'completed' });
+          else emit({ status: 'failed', error: shown ? `${name} did not finish signing in. Try again.` : `${name} stopped before it showed a sign-in page. Try again.` });
         } catch (error) {
-          if (cancelled || this.activeId !== flowId) return;
-          this.emit({ provider, methodId, status: 'failed', error: error instanceof Error ? error.message : String(error) });
+          emit({ status: 'failed', error: error instanceof Error ? error.message : String(error) });
         }
       })();
     });

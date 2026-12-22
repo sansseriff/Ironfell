@@ -68,5 +68,5 @@
   :global(.appearance-menu) { min-width: 140px; }
   :global(.appearance-menu .ui-menu-item) { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
   :global(.appearance-menu .ui-menu-item:hover),
-  :global(.appearance-menu .ui-menu-item:focus-visible) { background: var(--accent); color: var(--accent-fg); }
+  :global(.appearance-menu .ui-menu-item:focus-visible) { background: var(--hover); }
 </style>

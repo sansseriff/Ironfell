@@ -82,7 +82,8 @@ out of view. What is on screen is never dropped. If it alone is over, draw it at
 
 **5. Documents not all in memory.** Only the outline of a page and the boxes of its groups are
 loaded, and content by the box in view. This needs the room and storage work first, and undo
-and queries must still see the whole document. Not designed here.
+and queries must still see the whole document. Designed in
+[large-documents.md](../../specs/large-documents.md), `LD-6`.
 
 Steps 1 and 4 do not depend on tiles and are worth having alone. Do 4, 2, 3 in that order
 unless a measurement says otherwise.

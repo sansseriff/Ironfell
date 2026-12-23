@@ -1,0 +1,22 @@
+iron_engine WebGPU · instrumented pre-binary build · M5 headed Chrome 2× · bun probe4.mjs (cut and solar only)
+
+presents in 0.5 s after release 3
+peak 0 []
+mesh n 68 JSON and key overhead ms 1.8550000190734863 shared write ms 2.115000009536743 deliver async ms 8.0498046875
+
+## heatsink · cut (3D ball): inputs 90, rAF 59/s, gap p95 17 ms
+   heatsink: 45/s, run 1.2 ms, normalise 0.9 ms, 1842 KB, dropped 1
+   view card: 44/s, run 0.1 ms, normalise 0.1 ms, 11 KB, dropped 2
+   controls: 44/s, run 0.1 ms, normalise 0.1 ms, 14 KB, dropped 2
+   drawn 45.3/s; per drawn frame: graph 11.4 ms of which waiting on models 10.1, project 0.2, compose 1.4, upload 518 KB
+
+presents in 0.5 s after release 3
+peak 88 [
+  5, 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9, 6, 6.1, 6.2, 6.3, 6.4, 6.3, 6.2,
+  6.1, 6, 5.9, 5.8, 5.7, 5.6, 5.5, 5.4, 5.3, 5.2, 5.1, 5
+]
+mesh n 0 JSON and key overhead ms 0 shared write ms 0 deliver async ms 0
+
+## solar + battery · solar: inputs 90, rAF 59/s, gap p95 17 ms
+   planner page: 59/s, run 0.3 ms, normalise 0.3 ms, 56 KB, dropped 0
+   drawn 19.3/s; per drawn frame: graph 9.4 ms of which waiting on models 5.1, project 0.8, compose 2.8, upload 372 KB

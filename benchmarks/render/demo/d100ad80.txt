@@ -1,0 +1,69 @@
+iron_engine WebGPU · d100ad80 · M5 headed Chrome 2× · bun fps.mjs
+
+presents in 0.5 s after release 1
+
+## heatsink · airflow: inputs 88, rAF 59/s, gap p95 18 ms
+   thermal: 28/s, run 0.1 ms, normalise 0.0 ms, 4 KB, dropped 0
+   controls: 38/s, run 0.1 ms, normalise 0.1 ms, 14 KB, dropped 27
+   resistance plot: 38/s, run 0.1 ms, normalise 0.1 ms, 20 KB, dropped 27
+   heatsink: 14/s, run 1.5 ms, normalise 1.3 ms, 1808 KB, dropped 61
+   view card: 14/s, run 0.1 ms, normalise 0.1 ms, 11 KB, dropped 61
+   readouts: 14/s, run 0.0 ms, normalise 0.0 ms, 6 KB, dropped 61
+   drawn 30/s; per drawn frame: graph 10.3 ms of which waiting on models 7.3, project 0.6, compose 1.4, upload 510 KB
+
+presents in 0.5 s after release 3
+
+## heatsink · cut (3D ball): inputs 90, rAF 59/s, gap p95 18 ms
+   heatsink: 47/s, run 1.1 ms, normalise 0.8 ms, 1842 KB, dropped 2
+   view card: 47/s, run 0.1 ms, normalise 0.1 ms, 11 KB, dropped 3
+   controls: 47/s, run 0.0 ms, normalise 0.1 ms, 14 KB, dropped 3
+   drawn 48.7/s; per drawn frame: graph 12.5 ms of which waiting on models 11.2, project 0.1, compose 1.3, upload 510 KB
+
+presents in 0.5 s after release 2
+
+## cantilever beam · load: inputs 90, rAF 59/s, gap p95 18 ms
+   beam physics: 37/s, run 0.0 ms, normalise 0.0 ms, 0 KB, dropped 0
+   beam 3D model: 73/s, run 0.0 ms, normalise 0.1 ms, 79 KB, dropped 1
+   load controls: 37/s, run 0.0 ms, normalise 0.0 ms, 4 KB, dropped 0
+   load, shear and moment diagrams: 73/s, run 0.0 ms, normalise 0.1 ms, 17 KB, dropped 1
+   stress legend: 73/s, run 0.0 ms, normalise 0.0 ms, 8 KB, dropped 1
+   readouts: 73/s, run 0.0 ms, normalise 0.0 ms, 6 KB, dropped 1
+   drawn 37.3/s; per drawn frame: graph 10.1 ms of which waiting on models 2.0, project 0.5, compose 1.3, upload 244 KB
+
+presents in 0.5 s after release 2
+
+## achromatic doublet · R1: inputs 90, rAF 59/s, gap p95 18 ms
+   prescription: 60/s, run 0.1 ms, normalise 0.2 ms, 17 KB, dropped 0
+   drawn 0/s; per drawn frame: graph 8860.0 ms of which waiting on models 4670.0, project 70.0, compose 0.0, upload 0 KB
+
+presents in 0.5 s after release 2
+
+## low-pass filter · fc: inputs 76, rAF 59/s, gap p95 17 ms
+   drag controls: 49/s, run 0.1 ms, normalise 0.0 ms, 4 KB, dropped 0
+   filter design: 35/s, run 0.1 ms, normalise 0.0 ms, 6 KB, dropped 0
+   bode plot: 69/s, run 0.1 ms, normalise 0.2 ms, 46 KB, dropped 0
+   readouts: 69/s, run 0.1 ms, normalise 0.1 ms, 8 KB, dropped 0
+   step response: 69/s, run 0.1 ms, normalise 0.1 ms, 10 KB, dropped 0
+   schematic: 69/s, run 0.1 ms, normalise 0.1 ms, 22 KB, dropped 0
+   drawn 46/s; per drawn frame: graph 6.1 ms of which waiting on models 2.2, project 0.6, compose 1.4, upload 250 KB
+
+presents in 0.5 s after release 3
+
+## solar + battery · solar: inputs 81, rAF 59/s, gap p95 17 ms
+   planner page: 54/s, run 0.3 ms, normalise 0.3 ms, 56 KB, dropped 0
+   drawn 19.3/s; per drawn frame: graph 8.6 ms of which waiting on models 4.9, project 0.6, compose 2.5, upload 372 KB
+
+presents in 0.5 s after release 30
+
+## cryogenic coax · L: inputs 85, rAF 59/s, gap p95 17 ms
+   signal: 61/s, run 0.1 ms, normalise 0.0 ms, 2 KB, dropped 0
+   trade-off: 57/s, run 0.2 ms, normalise 0.1 ms, 9 KB, dropped 0
+   drawn 60.7/s; per drawn frame: graph 1.9 ms of which waiting on models 0.7, project 0.1, compose 0.4, upload 13 KB
+
+presents in 0.5 s after release 31
+
+## ising model · T (sim running): inputs 90, rAF 59/s, gap p95 17 ms
+   controls: 104/s, run 0.1 ms, normalise 0.1 ms, 14 KB, dropped 1
+   plots: 104/s, run 0.1 ms, normalise 0.1 ms, 29 KB, dropped 1
+   simulation: 52/s, run 0.4 ms, normalise 0.2 ms, 49 KB, dropped 0
+   drawn 52/s; per drawn frame: graph 5.0 ms of which waiting on models 2.5, project 2.7, compose 1.2, upload 207 KB

@@ -209,19 +209,24 @@ Following the typed protocol (new call: an `engine_api` function, a dispatch arm
 
 `document_load` stays for tests and the smoke script.
 
-## 6. The scope menu
+## 6. The document's controls
 
-Not a project page yet (see the note's "What to build first"). One menu in the shell's
-title area:
+Revised 2026-12-22 (user: the one popover holding navigation, files, sharing, other documents and
+the account was bad UX). Each concern has its own place, as in Figma, in the tab bar along the top
+and the left rail, since the shell has no title area. The first version is §10.1.
 
-- the current scope's name, editable in place;
-- **New** (empty, or from the demo), **Open** (recent scopes, with sizes),
-  **Duplicate**, **Delete** (with confirmation, as it cannot be undone);
-- **Import** (a `.json` or bundle `.zip`; becomes a new scope) and **Export**;
-- storage used and available.
+| Where | What | File |
+|---|---|---|
+| Top left | Home, back to every scope. Then the open document's name, whose menu acts on it: Rename, Duplicate, Export, New, New demo, Import, Delete | `ScopeMenu.svelte` |
+| Beside the name | A badge **only when something needs the person**: Offline, Signed out, Not syncing, View only, Read only. Click for the reason and what to do. A live, saved document shows nothing | `ScopeMenu.svelte` |
+| Top right | An avatar for each other person here, ringed in their cursor's colour. Click to follow. Then **Share**: who can open the document, and a link to it | `People.svelte` |
+| Foot of the left rail | You: your account and Sign out, or Sign in. Settings below | `AccountButton.svelte` |
 
-The model surface gains nothing in v1; the model works on the open scope as it does on
-the document now.
+- Other documents, their sizes and the storage used are the scopes page's alone.
+- A link replaces the scope id and "join by id": a shared document's address opens it.
+- Home leaves with unsent edits in the outbox, and the browser asks first. Sign out refuses instead.
+- A shared document has no Delete here, since that would remove only the local copy.
+- Avatars take names from `GET /api/scopes/{id}/people`. A server without it gives "Guest N".
 
 ## 7. Phases
 
@@ -666,8 +671,8 @@ that does not answer in JSON has no accounts, so a static host looks as it alway
   has no name in it.
 - **A viewer** follows and cannot edit: `Store::set_viewing` refuses edits and undo, and still
   takes what is replayed. `freeze_writes` refuses both, so it cannot serve.
-- Sign out is in the scopes page's account menu and in the scope menu, which closes the document
-  first and refuses while edits are unsent. Copies on this computer stay.
+- Sign out is in the account menu (§6), on the scopes page and in the editor, where it closes the
+  document first and refuses while edits are unsent. Copies on this computer stay.
 - When the session ends elsewhere, the document stops, says so and offers to sign in. The outbox
   stays in the browser, and signing in as the same person sends it. A handshake refused for that
   reason looks like a lost network to a browser, so each failed reconnect asks `/api/me`.
@@ -678,6 +683,7 @@ that does not answer in JSON has no accounts, so a static host looks as it alway
 role change and a removal, against a local server and database.
 
 Not done: signing in from the native app, invitations made inside the editor (the account page
-makes them), names instead of "Guest 3", following in 3D, Google with real credentials, and
+makes them), names on canvas cursors, which still say "Guest 3" (the avatars have
+them), moving a shared document to another organisation, following in 3D, Google with real credentials, and
 expired invitations. A guest whose connection dies silently is dropped after 12 s only once
 something else draws a frame.

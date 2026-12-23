@@ -2,6 +2,7 @@
   import { LinkPreview } from "bits-ui";
   import Settings from "@lucide/svelte/icons/settings";
   import Check from "@lucide/svelte/icons/check";
+  import AccountButton from "./AccountButton.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
   import { settings, type Appearance } from "../runtime/settings.svelte";
   import { setAppearance } from "../runtime/theme.svelte";
@@ -21,6 +22,7 @@
 <!-- Click opens the settings dialog; hovering the gear shows the appearance
      choices, which need no label of their own. -->
 <div class="global-settings canvas-ui">
+  <AccountButton />
   <LinkPreview.Root bind:open={hoverOpen} openDelay={250} closeDelay={150}>
     <LinkPreview.Trigger>
       {#snippet child({ props })}
@@ -57,9 +59,9 @@
 <SettingsDialog />
 
 <style>
-  /* A single workspace action at the foot of the left view selector. It
-     remains reachable even when that group's tabs are hidden or closed. */
-  .global-settings { position: absolute; left: 0; bottom: 0; width: 40px; height: 44px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-right: 1px solid var(--border); background: var(--bg-rail); pointer-events: auto; z-index: 6; }
+  /* You and the app, at the foot of the left view selector. They
+     remain reachable even when that group's tabs are hidden or closed. */
+  .global-settings { position: absolute; left: 0; bottom: 0; width: 40px; padding: 6px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; box-sizing: border-box; border-right: 1px solid var(--border); background: var(--bg-rail); pointer-events: auto; z-index: 6; }
   .global-settings :global(.is-nav) { position: relative; width: 32px; height: 32px; border-radius: var(--radius-lg); }
   .problem-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--danger); box-shadow: 0 0 0 2px var(--bg-rail); }
   .global-settings :global(.is-nav:hover), .global-settings :global(.is-nav[aria-expanded="true"]) { background: var(--hover); color: var(--fg); }

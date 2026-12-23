@@ -16,7 +16,7 @@ export function scopePath(id: string): string {
 }
 
 /** A document on the server that this account can open. */
-export type SharedScope = { id: string; name: string; updated_at: string; org?: string; role?: 'viewer' | 'editor' | 'owner' };
+export type SharedScope = { id: string; name: string; updated_at: string; org?: string; org_id?: string; role?: 'viewer' | 'editor' | 'owner' };
 
 /** Who is signed in on this site: null for nobody, undefined where the site
  *  has no accounts (a static host). */
@@ -36,6 +36,14 @@ export async function sharedScopes(token?: string): Promise<SharedScope[]> {
   const list = await response.json();
   if (!Array.isArray(list)) throw new Error('Unexpected list of shared documents');
   return list;
+}
+
+/** Someone connected to a document now, by their connection's number. */
+export type Person = { client: number; username: string; name: string };
+
+export async function peopleIn(id: string): Promise<Person[]> {
+  const response = await fetch(`${scopePath(id)}/people`, { cache: 'no-store' });
+  return response.ok ? response.json() : [];
 }
 
 /** A group whose members share documents. Everyone has one of their own. */

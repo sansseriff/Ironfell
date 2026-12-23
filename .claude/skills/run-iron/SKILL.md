@@ -2828,49 +2828,44 @@ redo, the feed's gap) by `tests/scopes.rs` in `iron_document`.
 
 ### The scope menu (2026-11-03)
 
-Phase 3: the button at the left of the top-left tab bar (the open scope's
-name; `[data-scope-menu]`) opens a popover with the name, editable in place
-(Enter or blur), **New** (an empty `main` composition), **New demo**,
-**Duplicate**, **Import…** (a `.json`, as a new scope), **Export** (a download
-named after the scope), the stored scopes newest first with sizes (click to
-open; the bin asks once, then deletes; deleting the open scope opens the most
-recent other, or a new empty one), and the site's storage use. A read-only tab
-shows "Open here instead". On an ephemeral page (`&demo`) it says the page is
-not saved. The same actions are `__iron.scopes.{list, create(kind, name),
-open(id), rename(name), duplicate(), remove(id), exportText(),
-importText(text, name), takeOver()}`; `scope_template(kind)` builds a new
-scope's document in a fresh store.
+Revised 2026-12-22 (scopes.md §6). In the top-left tab bar: home
+(`[data-action=all-scopes]`, back to the scopes page) and the open scope's name
+(`[data-scope-menu]`), a menu of Rename, Duplicate, Export, New, New demo, Import…
+and, for a local scope, Delete…. A badge (`[data-scope-status]`) shows only when
+offline, signed out or read-only, and `[data-room-state]` always carries the state.
+In the top-right tab bar: an avatar per other person (`[data-presence-peer]`, click
+to follow) and Share (`[data-share-menu]`, then `[data-action=publish]` or
+`copy-link`). At the foot of the left rail: you (`[data-account]`, Sign out).
+On an ephemeral page (`&demo`) there is only "Unsaved demo". The same actions are
+`__iron.scopes.{list, create(kind, name), open(id), rename(name), duplicate(),
+remove(id), exportText(), importText(text, name), takeOver()}`; `scope_template(kind)`
+builds a new scope's document in a fresh store.
 
-`scope-menu.txt` drives each action, through the menu for New, delete and
-rename, and the driver API for the rest. Expected, minus `nav`, `ready`,
+`scope-menu.txt` (`GPU=1`, on the default engine) drives New, Rename, home and Delete
+through the controls and the rest through the driver. Expected, minus `nav`, `ready`,
 `clicked`, `screenshot` and `sleep` lines:
 
 ```
 "opened Demo, marked"
-"menu lists [\"Demo\"]"
+"menu offers [\"Rename\",\"Duplicate\",\"Export\",\"New\",\"New demo\",\"Import…\",\"Delete…\"]"
 "New: Untitled, empty main composition"
 "renamed; stored [\"Notes\",\"Demo\"]"
 "opened Demo, marker back: true"
 "duplicated: Demo copy, new id true, marker true"
-"exported Demo copy (schema 10), imported as Imported"
+"exported Demo copy (?), imported as Imported"
 "deleted Notes; stored [\"Demo\",\"Demo copy\",\"Imported\"]"
-"open: Imported; menu marks Imported; name field Imported"
-"first click asks: Delete?"
-"deleted the open one; menu closed: true; now Demo copy; stored [\"Demo\",\"Demo copy\"]"
-"renamed in the menu: Lab bench; trigger shows Lab bench"
-"reload opens Lab bench; stored [\"Demo\",\"Lab bench\"]"
-"scopes page lists [\"Lab bench\",\"Demo\"]; none held true; engine loaded false"
+"field had Imported; renamed in the menu: Lab bench; trigger shows Lab bench"
+"reload opens Lab bench; stored [\"Demo\",\"Demo copy\",\"Lab bench\"]"
+"scopes page lists [\"Lab bench\",\"Demo copy\",\"Demo\"]; none held true; engine loaded false"
+"opened Lab bench"
+"deleted; scopes page lists [\"Demo copy\",\"Demo\"]"
 (no page errors)
 ```
 
-The menu's **All scopes** (`[data-action=all-scopes]`) writes and compacts the
-open scope, gives its lock back and goes to the scopes page. The page itself:
-New, New demo and Import at the top; each scope a row (click to open) with a
-menu for Open, Rename (in place), Duplicate, Export .json and Delete… (a
-confirmation dialog; refused while another tab has it open, which the row
-says). New and an Export whose log needs replaying open the app to do it.
-
-The menu shifts the top-left group's tabs right; the smoke is unchanged by it.
+The scopes page: New, New demo and Import at the top; each scope a row (click to
+open) with a menu for Open, Rename (in place), Duplicate, Export .json and Delete… (a
+confirmation dialog; refused while another tab has it open, which the row says). New
+and an Export whose log needs replaying open the app to do it.
 
 ## Layouts per scope and New composition (2026-11-04)
 

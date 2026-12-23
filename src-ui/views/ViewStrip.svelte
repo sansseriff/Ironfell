@@ -48,7 +48,7 @@
      beside the shown one and a dot for one showing elsewhere. Under the
      window's traffic lights it starts a row lower (`--corner-rail`,
      Workspace.svelte). */
-  .view-strip { position: absolute; left: 0; top: 0; bottom: 0; width: 40px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 44px; padding-top: calc((var(--panel-header-h) - var(--control-h)) / 2 + var(--corner-rail, 0px)); pointer-events: auto;
+  .view-strip { position: absolute; left: 0; top: 0; bottom: 0; width: 40px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 80px; padding-top: calc((var(--panel-header-h) - var(--control-h)) / 2 + var(--corner-rail, 0px)); pointer-events: auto;
     /* Its right border, and under the traffic lights the top row's bottom
        line instead: the corner cell is part of the top row, not the rail. */
     background:

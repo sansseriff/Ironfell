@@ -348,6 +348,8 @@ type SceneItem =
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
       // a line through 3D points (a ray; NaN breaks it), at most 2000
 
+type Revolution = { segments?: number; start?: number; sweep?: number };
+type Sleeve = Revolution & { from: number; to: number; inner?: number; outer: number; steps?: number };
 interface MeshGeometry { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number>; uvs?: ArrayLike<number> }
 interface Paint { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number }  // a token '@series-1' (follows the theme) or any CSS colour; strokeDasharray "6 3"
 interface Interactive {
@@ -374,6 +376,12 @@ interface Interactive {
 declare const ui: {
   size: { width: number; height: number };   // the box the layout gave this model (0: none set)
   points(p: Omit<Extract<SceneItem, { kind: 'points' }>, 'kind'>): SceneItem;
+  // Local axis +X, angles from +Y toward +Z. Trace the outer wall toward +X. For sharp edges repeat points with explicit normals.
+  lathe(o: Revolution & { profile: [x:number, radius:number, nx?:number, nr?:number][] }): MeshGeometry;
+  tube(o: Sleeve): MeshGeometry;  // closed tube or sleeve, including cut walls for a partial sweep
+  tubeColors(o: Sleeve, sample: (x:number) => [number,number,number,number]): Float32Array;  // linear RGBA in tube vertex order
+  arrow(o: {length:number; shaftRadius:number; headRadius:number; headLength:number; segments?:number}): MeshGeometry;
+  copies(geometry: MeshGeometry, items: Omit<Extract<SceneItem, {kind:'mesh3d'}>, 'kind'|'shape'|'geometry'>[]): SceneItem[];
   circle(p: Omit<Extract<SceneItem, { kind: 'circle' }>, 'kind'>): SceneItem;   // and rect, ellipse, line, polyline, path, text, group, mesh3d
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself

@@ -3051,6 +3051,7 @@ impl World {
         }
         let mut models = HashMap::new();
         let mut prototypes = HashSet::new();
+        let mut copies = crate::solids::Copies::default();
         let mut entries = Vec::new();
         for id in tree.descendants(page).into_iter().rev() {
             let Some(node) = tree.live(id) else { continue };
@@ -3079,7 +3080,7 @@ impl World {
             let old = previous.remove(&id);
             let read = match region {
                 Some(r) => sheet(*r, old),
-                None => Model::read(doc, id, ty, old, &mut primitives),
+                None => Model::read(doc, id, ty, old, &mut primitives, &mut copies),
             };
             let Ok(model) = read
                 .inspect_err(|e| log::debug!("{id} is not drawn: {e}"))

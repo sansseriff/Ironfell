@@ -33,6 +33,24 @@ fn get(doc: &Store, id: NodeId, key: &str) -> Option<Value> {
     doc.resolved(id, key.parse().unwrap())
 }
 
+/// Per read of the world. The document owns the columns throughout this
+/// traversal. Only shared source columns can match, never an authored key.
+#[derive(Default)]
+pub struct Copies(HashMap<[usize; 5], Rc<Shape>>);
+
+impl Copies {
+    fn key(data: &Value) -> Option<[usize; 5]> {
+        let mut key = [0; 5];
+        for (slot, name) in key.iter_mut().zip(["positions","indices","normals","colors","uvs"]) {
+            if let Some(value) = data.field(name) {
+                let (column, _) = value.as_series()?;
+                *slot = std::sync::Arc::as_ptr(column).cast::<f64>() as usize;
+            }
+        }
+        Some(key)
+    }
+}
+
 impl Model {
     /// `old` is kept if nothing it was made from changed.
     pub fn read(
@@ -41,6 +59,7 @@ impl Model {
         ty: &str,
         old: Option<Model>,
         primitives: &mut HashMap<String, Rc<Shape>>,
+        copies: &mut Copies,
     ) -> Result<Self, String> {
         let asset = if ty == "line3" {
             "line3".to_owned()
@@ -69,7 +88,12 @@ impl Model {
                 hash.ok_or_else(|| format!("{id}.mesh.image is not a valid image asset"))
             })
             .transpose()?;
+        let key = data.as_ref().filter(|v| asset == "indexed" && v.field("clip").is_none() && v.field("surface").is_none()).and_then(Copies::key);
+        if let Some(shape) = key.and_then(|k| copies.0.get(&k)) {
+            return Ok(Self { asset, data, photo, shape: shape.clone() });
+        }
         if let Some(old) = old.as_ref().filter(|old| old.asset == asset && old.data == data).cloned() {
+            if let Some(k) = key { copies.0.insert(k, old.shape.clone()); }
             return Ok(Self { photo, ..old });
         }
         let surface = |v: &Value| v.field("surface").unwrap_or(v).clone();
@@ -82,7 +106,12 @@ impl Model {
                 if let (Some(prev), Some(before)) = (previous, before)
                     && ["positions", "indices"].iter().all(|k| before.field(k) == after.field(k))
                 {
-                    let geometry = if before == after { prev.shape.geometry.clone() } else { Rc::new(make()?) };
+                    // The synchronization revision can change without any new stream.
+                    let geometry = if ["normals", "colors", "uvs"].iter().all(|k| before.field(k) == after.field(k)) {
+                        prev.shape.geometry.clone()
+                    } else {
+                        Rc::new(make()?)
+                    };
                     Rc::new(Shape { geometry, plane: None, cap: None, ..(*prev.shape).clone() })
                 } else {
                     Shape::new(make()?)?
@@ -112,6 +141,7 @@ impl Model {
         } else {
             shape
         };
+        if let Some(k) = key { copies.0.insert(k, shape.clone()); }
         Ok(Self { asset, data, photo, shape })
     }
 }

@@ -121,7 +121,7 @@ impl Editor {
         };
         match wiring::Plug::begin(&mut self.doc, port, at) {
             Ok(plug) => self.gesture = Some((panel, Gesture::Plug(plug))),
-            Err(reason) => emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
+            Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
         }
     }
 
@@ -141,7 +141,7 @@ impl Editor {
             Linked::Nothing => {}
             Linked::Ask { spec, part } => {
                 let at = self.pointer.to_vec2() / self.dpr;
-                emit(json!({"ty":"linkDrop","spec":spec,"node":part,"x":at.x,"y":at.y}));
+                self.host.emit(json!({"ty":"linkDrop","spec":spec,"node":part,"x":at.x,"y":at.y}));
             }
             Linked::Connect(a, b, label) => {
                 let read = |l: iron_document::Leaf| self.doc.resolved(l.node, l.path);
@@ -149,7 +149,7 @@ impl Editor {
                     Ok(ops) => {
                         self.commit("connect", commands::step(label, ops));
                     }
-                    Err(reason) => emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
+                    Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
                 }
             }
         }
@@ -208,7 +208,7 @@ impl Editor {
         let (page, p) = if flat { (d.parent, d.local * at) } else { (v.page, at) };
         match self.doc.place_standard(key, page, [p.x, p.y], iron_document::Actor::Human) {
             Ok(id) => self.select_one(Some(id)),
-            Err(reason) => emit(json!({"ty":"commandFailed","id":"place","reason":reason})),
+            Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"place","reason":reason})),
         }
     }
 
@@ -225,7 +225,7 @@ impl Editor {
     /// Say whether a pivot is being placed and whether controls show.
     pub(super) fn control_state(&mut self) {
         let placing = self.placing.as_ref().map_or("", |p| if p.relocate { "pivot" } else { "create" });
-        emit(json!({"ty":"controlState","placing":placing,"visible":!self.controls_hidden}));
+        self.host.emit(json!({"ty":"controlState","placing":placing,"visible":!self.controls_hidden}));
         self.changed = true;
     }
 
@@ -247,7 +247,7 @@ impl Editor {
                     self.select_one(Some(copy.and_then(|m| NodeId::expanded(m, id)).unwrap_or(id)));
                 }
             }
-            Err(reason) => emit(json!({"ty":"commandFailed","id":"place-pivot","reason":reason})),
+            Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"place-pivot","reason":reason})),
         }
         self.control_state();
     }

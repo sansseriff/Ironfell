@@ -3,9 +3,7 @@
 use super::{NodeId, Store, document, json};
 use serde_json::Value as Json;
 
-fn timestamp() -> u64 {
-    js_sys::Date::now() as u64
-}
+use crate::host::timestamp;
 fn fail(e: impl ToString) -> String {
     json!({"ok": false, "error": e.to_string()}).to_string()
 }

@@ -136,6 +136,8 @@ struct State {
     /// published (the SDK's `settled`).
     answered_seq: u64,
     published_seq: u64,
+    /// Exact upstream requests whose data the host substitutes into this ask.
+    linked: Vec<(Link, u64)>,
 }
 
 #[derive(Clone, Default)]
@@ -177,6 +179,56 @@ fn leaf(node: NodeId, field: &'static str) -> Leaf {
 pub const OUTPUTS: [&str; 4] = ["value", "status", "error", "stale"];
 
 impl Queries {
+    pub(crate) fn pending_seq(&self, node: NodeId) -> Option<u64> {
+        self.states.get(&node)?.pending
+    }
+
+    pub(crate) fn link_batch(&mut self, requests: &[Request]) {
+        let mut earlier = BTreeMap::new();
+        for r in requests {
+            if let Some(st) = self.states.get_mut(&r.node).filter(|s| s.pending == Some(r.seq)) {
+                st.linked = r.links.iter().filter_map(|l| Some((l.clone(), *earlier.get(&l.node)?))).collect();
+            }
+            if is_code(&r.model) {
+                earlier.insert(r.node, r.seq);
+            }
+        }
+    }
+
+    // The worker used fresh data, while the dispatched input still held
+    // the previous publication. Account for just those fields when they
+    // arrive in the graph. Any other input change still needs a new ask.
+    fn reconcile_links(&mut self, n: NodeId, input: &Value) {
+        let Some(st) = self.states.get_mut(&n) else { return };
+        if st.linked.is_empty() || st.seen.as_ref().is_some_and(|a| a.2 == *input) { return; }
+        let mut linked = std::mem::take(&mut st.linked);
+        let mut updates = Vec::new();
+        linked.retain(|(link, seq)| {
+            let Some(up) = self.states.get(&link.node) else { return false };
+            if up.pending == Some(*seq) || up.published_seq != up.answered_seq { return true; }
+            if up.published_seq == *seq && up.error.is_none()
+                && let Some(data) = up.value.as_ref().and_then(|v| v.field("data"))
+                && let Some(value) = link.path.iter().try_fold(data, |v, k| v.field(k))
+                && input.field(&link.field) == Some(value)
+            {
+                updates.push((link.field.clone(), value.clone()));
+            }
+            false
+        });
+        let st = self.states.get_mut(&n).unwrap();
+        st.linked = linked;
+        if let Some((_, _, Value::Record { shape, vals })) = &mut st.asked {
+            for (field, value) in updates {
+                if let Some(i) = shape.index(&field) {
+                    std::sync::Arc::make_mut(vals)[i] = value;
+                }
+            }
+            if st.pending.is_none() && st.error.is_none() {
+                st.answers = st.asked.clone();
+            }
+        }
+    }
+
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due, visiting the dirty and the waiting
     /// queries only. `wanted` says whether anything reads a query.
@@ -192,12 +244,16 @@ impl Queries {
             if !doc.is_live(n) {
                 continue;
             }
+            let input = read(leaf(n, "input"));
+            if let Some(value) = &input {
+                self.reconcile_links(n, value);
+            }
             let st = self.states.entry(n).or_default();
             let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
             let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
             let wanted = |n: NodeId| wanted(n) || is_code(&model);
             // A failed input asks nothing: the query keeps what it has.
-            if let Some(input) = read(leaf(n, "input")) {
+            if let Some(input) = input {
                 let now_seen = Some((model.clone(), source, input));
                 if st.seen != now_seen {
                     st.seen = now_seen;
@@ -215,6 +271,7 @@ impl Queries {
                 && wanted(n)
             {
                 self.seq += 1;
+                st.linked.clear();
                 st.pending = Some(self.seq);
                 st.asked = st.seen.clone();
                 due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
@@ -272,6 +329,7 @@ impl Queries {
             return None;
         }
         self.seq += 1;
+        st.linked.clear();
         st.pending = Some(self.seq);
         st.asked = st.seen.clone();
         st.waiting = true;
@@ -359,6 +417,11 @@ impl Queries {
     /// value kept.
     pub fn fail(&mut self, node: NodeId, why: String) {
         if let Some(st) = self.states.get_mut(&node) {
+            // Redraw from authored inputs after a refused action. Otherwise
+            // its proposed values can remain on screen indefinitely.
+            if st.pending.is_none() {
+                st.asked = None;
+            }
             st.error = Some(why);
             self.dirty.insert(node);
         }

@@ -14,6 +14,7 @@
  * input named in `resetOn` changes.
  */
 import { normaliseScene, tokensOf, ui, type Tokens } from '../model/scene';
+import { StrokeInputs } from './stroke_inputs';
 import { write } from './answer_buffer';
 
 type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
@@ -90,6 +91,7 @@ function uiOf(input: unknown): { tokens: Tokens; size: { width: number; height: 
 /** Per node: the last answer of a stateless model, keyed by source and
  *  input; the state of a stateful one, and what resets it. */
 const memo = new Map<string, { key: string; payload: unknown; bytes: number }>();
+const strokes = new StrokeInputs();
 const states = new Map<string, { source: string; reset: string; state: unknown }>();
 
 function freshState(model: Model): unknown {
@@ -122,14 +124,16 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   // An action (bitter-lesson BL-5) changes the model's state, and may set
   // inputs (`set`), which the engine writes as one undo step; then the model
   // runs again, so what it draws follows.
-  let writes: unknown;
+  let writes: object | undefined;
   if (job.action) {
     const act = model.actions && Object.hasOwn(model.actions, job.action.name) && model.actions[job.action.name];
     if (typeof act !== 'function') throw new Error(`the model has no action ${JSON.stringify(job.action.name)}; it has ${Object.keys(model.actions ?? {}).join(', ') || 'none'} (defineModel({ actions: { ${job.action.name}(args, inputs, state) { … } }, run }))`);
     const r = act(job.action.args, inputs, state) as { set?: unknown } | undefined;
-    if (!job.action.preview && r && typeof r === 'object' && r.set && typeof r.set === 'object') writes = JSON.parse(JSON.stringify(r.set));
+    writes = strokes.apply(job, job.action, r?.set);
     memo.delete(job.node);
   }
+  const preview = strokes.current(job);
+  if (preview || writes) inputs = { ...inputs, ...(preview ?? writes) };
   const extra = job.action ? { action: job.action.name, ...(writes ? { writes } : {}) } : {};
   if (!stateful) {
     states.delete(job.node);
@@ -157,7 +161,7 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   if (pointXY?.length) payload.pointXY = pointXY;
   const bytes = text.length + (pointXY?.byteLength ?? 0);
   if (info) { info.runMs = ran - started; info.normaliseMs = normalised - ran; info.bytes = bytes; }
-  if (stateful) memo.delete(job.node);
+  if (stateful || job.action || preview) memo.delete(job.node);
   else memo.set(job.node, { key: job.source + '\u0000' + key, payload, bytes });
   return { ok: true, payload: { ...payload, ...extra } };
 }

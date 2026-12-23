@@ -316,7 +316,8 @@ interface Tx {
 // Actions: what a press or a stroke does to the model, called with the inputs and state as they are:
 //   defineModel({ state, actions: { quench(args, inputs, state) { randomize(state); return { set: { T: 1.5 } } } }, run })
 // An action mutates state and may return set: { inputName: value } (an input read from a param, slider or
-// overrides), written as one undo step; then run reruns. Call one from a std:button
+// overrides). On a stroke, move previews set in run and linked models, cancel clears it and end
+// writes its own set as one undo step. Clear held stroke state on cancel and end. Call one from a std:button
 // (inputs: { model: m, action: 'quench' }) or a stroke over a scene item (drag: { action: 'paint' }).
 // Never bump a counter param to signal a model: call an action.
 // scene: keyed items, drawn natively by Iron, in composition px (3D: mesh3d only):

@@ -6,7 +6,7 @@
 
 [Driver, observations and limits](../../benchmarks/render/coax3d/two-views.md) ·
 [Demo plan](implementation/reference-demos.md) ·
-[Optional component experiment](implementation/simulation-components.md)
+[Systems](../specs/systems.md)
 
 The bridge now retains occurrence-specific camera reads. Extraction wakes
 the pixels and preparation validates sampled tile allocations before reuse.

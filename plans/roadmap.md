@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [3D components and engine roadmap](rendering/implementation/engine-3d-roadmap.md) | 2026-12-22 · [3D components](specs/component-3d.md), a [source study](rendering/research/engine-3d.md), [systems](specs/systems.md) for simulation, and `TD-1`–`TD-12` with checks. A throwaway test showed expansion, nesting and overrides already work in 3D; dragging a bound position and filling a slot with a mesh do not. `TD-10` (native) started with a second agent. The user approved `TD-6a`, `TD-1` and `TD-2` on 2026-12-23; `TD-6a` is next. |
 | [Demo library audit](specs/demo-library.md) | 2026-12-22 · Reviewed seven iron_engine pages and recorded the same-script drag comparison. Try a draggable readout on the standard slider first. |
 | [Fixed plot panels](specs/plot.md#fixed-panels-and-annotated-plots) | 2026-12-22 · iron_engine uses shared plot layers across all seven demos and two linked live panels in Ising. Next audit the remaining hand-built components. |
 | [Shape helpers](specs/kernel-geometry.md#shape-helpers-in-iron_engine) | 2026-12-22 · iron_engine shares indexed copies and separates coax and heatsink color updates from the shape. Next move the hand-built plots into the library. |

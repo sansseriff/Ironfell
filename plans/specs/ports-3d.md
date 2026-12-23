@@ -3,7 +3,9 @@
 **Status:** Proposed 2026-11-12, not built; waiting on the user. Depends on
 [`component-3d.md`](component-3d.md) (a `use` placed in 3D). Extends
 [`component-model.md`](component-model.md) §4.2–4.3 (anchors, plugging, mates) and
-vision 09 §6 (ports). The motivating object is a Samtec ERM8-EM → ganged SMP (GRF7)
+vision 09 §6 (ports). **2026-12-22:** its P1 is `TD-9` in the
+[3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md), and open question 1
+is settled below. The motivating object is a Samtec ERM8-EM → ganged SMP (GRF7)
 breakout board, photo-documented, with no design files (§8).
 
 ## 1. Why ports first
@@ -168,7 +170,7 @@ return. It is not a field solve.
 
 Each phase ends with a run-iron script and `iron_document` tests.
 
-1. **P1 — 3D frames and mates.** 3D `use` (component-3d.md 3D-1, 3D-2); `anchor` in
+1. **P1 — 3D frames and mates.** 3D `use` (`TD-1`, `TD-2`); `anchor` in
    3D derives position and orientation; fastened and revolute mates in 3D through the
    solver; the plug gesture with a 3D snap. *Exit:* two cube-bodied components with
    ports snap face to face in the Assembly tab; dragging either moves both; a revolute
@@ -200,7 +202,10 @@ Each phase ends with a run-iron script and `iron_document` tests.
 
 ## 7. Open questions
 
-1. Derived world orientation: quaternion leaf, basis vectors, or Euler?
+1. ~~Derived world orientation: quaternion leaf, basis vectors, or Euler?~~ **Settled
+   2026-12-22: basis vectors, as numbers.** An anchor derives `wx wy wz` (where it is),
+   `ox oy oz` (+z, out of the port) and `kx ky kz` (+x, the key). Bindings and mate
+   equations read numbers, and two directions have no quaternion sign or Euler jump.
 2. Contacts matched by number only, or by name with a declared map per kind pair?
 3. Is an interface kind a definition (with pictures of its own: the ERM8 face drawn in
    2D) or plain library data?

@@ -13,6 +13,7 @@ including different proposed first steps.
 | Why does a marker drag touch every curve? | [Plot dataflow](plot-dataflow.md) | Follow-up on Vega, Observable, Solid and Svelte. Split reads before the JS call and distinguish fixed bounds from autoscale. |
 | How should a camera catch up? | [Ordered edits and camera revisions](adaptive-updates.md) | Follow-up outside the original inventory. Keep reader identity through reorder, coalesce adjacent writes, reconcile skipped revisions. |
 | What does Aardvark add? | [Reactive execution](reactive-execution.md) | Separate observer progress, membership, content and handle changes in existing consumers. |
+| What should iron_engine's 3D take from both? | [3D engine study](engine-3d.md) | Follow-up, 22 December. Aardvark for what is in a scene, Filament for what a camera sees. Feeds the [3D roadmap](../implementation/engine-3d-roadmap.md). |
 | When can we overwrite a resource? | [Resources](resource-management.md) | Test divergent revisions and delayed atlas users before changing ownership. |
 | When is a curve reusable? | [Geometry](geometry.md) | Keep local geometry while source, semantics and device error permit it. |
 | Where should AA be analytic? | [Coverage](antialiasing.md) | First test thin scientific lines. Keep 3D AA configurable. |

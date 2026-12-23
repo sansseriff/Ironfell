@@ -2,8 +2,8 @@
 
 **Status · 23 December 2026.** TD-10.1–3 verified on Apple M5. The user
 accepted the two small median latency increases below. Web and macOS now
-share iron_engine without the Bevy control. TD-10.4 records the standalone Windows
-and Wayland trials in a separate PR. No change to the 3D scene.
+share iron_engine without the Bevy control. TD-10.4 verified standalone Windows and
+Wayland overlays. Packaging and app integration remain open. No change to the 3D scene.
 
 ## TD-10.1 · Build natively
 
@@ -296,6 +296,46 @@ No new pointer latency run.
 
 ## TD-10.4 · Windows and Linux
 
-The standalone trials in PR #49 cover transparency, resize, scaling
-and input. The packaged iron_engine host still targets macOS. Windows
-and Ubuntu need integration, CI installers and packaged workspace checks.
+[Trial and commands](../../../src-native/trials/overlay/README.md), 23 December
+2026. Standalone debug build with Rust nightly-2026-07-15, wgpu 30.0.1,
+Tao 0.38.0 and Wry 0.58.2. These trials isolate desktop composition. The
+packaged iron_engine host still runs only on macOS.
+
+### Windows 11
+
+Windows 11 Home 26H2, RTX 4080, DX12, WebView2 159. A transparent
+webview over the window swap chain worked. The signed-in desktop passed
+all three stages, including targeted pointer and keyboard messages. At
+1.35417× native scale the client grew from 650×433 to 867×542 physical
+pixels. Zooming the webview to 125% changed DPR to 1.69271. Pointer
+coordinates mapped back to within one physical pixel in every stage.
+
+The clear, half-red and opaque regions measured #00FF00, #807F00 and
+#0000FF. After a press they measured #FF00FF, #FF007F and #0000FF.
+At 640×400 logical pixels WebView2 reported 642×402 CSS pixels and a
+641.72×401.72 visual viewport, about two extra physical pixels on
+each axis. Check edges when positioning real panels. The overlay worked
+so there was no need to try the browser engine as a fallback.
+
+### Ubuntu
+
+Ubuntu 26.04.1 LTS, GTX 1650, Vulkan, GTK 3.24.52, WebKitGTK 2.52.6.
+Presenting to GTK's own XID under Xvfb hid all webview colours even
+though input worked. On Wayland a separate subsurface behind the GTK
+window lets each layer present independently. Nested Weston passed with
+software rendering. A private headless Sway compositor then passed on
+the GTX 1650, including all six pointer, key and colour checks at 1×
+and 2×. The window grew from 480×320 to 640×400 logical pixels. Web
+zoom gave DPR 1.25 and 2.5. The middle strip went from #BCBB00 to
+#FF00BB, consistent with linear blending. The outer colours matched
+Windows.
+
+On the same GTX 1650 through GNOME Remote Login, the user saw all three
+bands. The initial client settled at 480×357, then reached 640×400
+and 512×320 CSS pixels at 125% zoom. No input or pixel sampling on
+the user's desktop. The earlier locked local desktop run established
+adapter selection only.
+
+Next integrate native surfaces and input in the Tauri host, check fractional
+edges and live monitor transitions, then build installers in CI and run
+the packaged workspace on both systems. X11 remains unresolved.

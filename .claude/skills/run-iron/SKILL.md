@@ -102,6 +102,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| [TD-10.4 standalone wgpu 30 overlay](../../../src-native/trials/overlay/README.md), debug, after build | Windows 11 RTX 4080 PowerShell ~13 s, Ubuntu GTX 1650 private Sway ~27 s for both scales. Expect three stages per run with overlay colours and mapped input. |
 | `bun .claude/skills/run-iron/fps.mjs` (set BASE, headed macOS Chrome at 2×) | ~30 s. Run alone after builds finish. Expect eight iron_engine drag windows, a moving rim and one linked answer per upstream job. ORBITS=1 measures four orbits instead. |
 | ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
 | ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models and splices keyed rows without page projection. |

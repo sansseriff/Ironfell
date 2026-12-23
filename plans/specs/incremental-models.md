@@ -220,10 +220,23 @@ keeping old objects or writing patches. Two things still cost: how long the prog
 values that really change.
 
 - **One deforming thing is one mesh.** The beam is 168 boxes, all of which move on every step. As one
-  mesh with a colour per vertex it is one item and two columns. This is the only demo that needs its model rewritten.
+  mesh with a colour per vertex it is one item and two columns.
 - **Prefer the library** for plots, tubes and copies, whose unchanged parts are the same objects.
 - **Separate physics from pictures**, with named outputs. Then a colour change does not run the
-  physics. The demos already do this.
+  physics. Most demos already do this; solar is one model of 135 items.
+
+**Splitting is not a cure by itself.** The doublet is already six models and is one of the slowest pages, because a
+drag of the rim changes something in all six. A boundary saves work only where one side of it stays still. After
+`IM-3` the engine finds what stays still inside a model too, so a boundary is then for the program's own running
+time, for reuse and for reading, not for the engine's sake.
+
+**Worked examples,** in the SDK's searchable idioms, each with its measured cost per drag step, before and after:
+
+1. A page as physics, picture and controls: which part runs for which slider. Solar is the case to rewrite.
+2. A component whose ports take the dragged value, so what a formula can move follows the pointer with no model run.
+3. Many moving parts as one mesh or one path. The beam is the case.
+
+They are written after `IM-3`. Written now, they would teach ways round faults that are about to go.
 
 **A cost report,** so that this is seen and not remembered. `iron.verify()` already ends a turn. It will
 also open each page, 2D or 3D (today it looks at 2D pages only), in the detached engine, move each slider
@@ -307,7 +320,7 @@ Each step lands alone, deletes what it replaces, and is measured with the same d
 | `IM-3a` | Differences and shared records on the web (§3.1, 3.2), tried on the filter first | The slope, size and truth tests pass on the web | +300 |
 | `IM-3b` | The same bytes on the native host. `PointPackets` and the old answer path go | The truth test passes there, columns bit for bit | +100 |
 | `IM-4` | Kept item bounds, kept glyph triangles | Beam: at most 40 items measured per frame (from 124). Filter: triangles under 0.5 ms (from 1.0). Five demos hold the 60 Hz row, and the doublet's number is reported | +200 |
-| `IM-5` | The cost report in `iron.verify()`, the prompt, the beam as one mesh | A page built with 200 moving boxes gets the warning, with the same counts each time. The beam's drag changes fewer than 40 items | +300 |
+| `IM-5` | The cost report in `iron.verify()`, the prompt, three worked examples (§4), the beam as one mesh, solar split | A page built with 200 moving boxes gets the warning, with the same counts each time. Each example's cost is checked by a test. The beam's drag changes fewer than 40 items | +300 |
 | `IM-6` | Measure again, decide what 120 Hz still needs | §1's tables, before and after | 0 |
 
 About +1,750 lines, of which 400 are tests and 300 the report. `IM-3` is the largest and riskiest step.

@@ -342,6 +342,12 @@ restores the original project.
 
 #### First 3D check · Fine-grained reactivity on the coax cutaway
 
+**Designed 22 December 2026.** [3D components](../specs/component-3d.md)
+and the [3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`–`TD-12`)
+cover this check (`TD-4`) and the rendering work below it. The user dropped
+WebGL2 for 3D, chose a simple three.js look and started the native app (`TD-10`). On
+23 December the user approved `TD-6a`, `TD-1` and `TD-2`, in that order.
+
 🔴 Build on [3D components](../specs/component-3d.md) and the M2 trace.
 Iron already supports named outputs. [Placement](../../src/iron_document/src/compose.rs)
 still rejects a component in a 3D page. Support nested 3D groups, placements,
@@ -396,8 +402,8 @@ Nested transforms/groups and reusable 3D components → shared geometry,
 instancing and dynamic buffers → UVs and textures → authored materials, lights,
 shadows and environments → glTF/GLB import → programmable effects where B/E show
 need. Improve typography and combined 2D/3D presentation. Verify rendered
-pixels, transformed picking, bounds and resource reuse on WebGL2, WebGPU and
-native. Import the same M3 part twice and verify shared geometry and materials
+pixels, transformed picking, bounds and resource reuse on WebGPU and
+native (the user dropped WebGL2 for 3D on 22 December 2026). Import the same M3 part twice and verify shared geometry and materials
 with independent transforms and picks. Run B/D.
 
 #### B · Visual quality and refinement

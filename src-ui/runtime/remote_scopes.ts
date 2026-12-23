@@ -1,3 +1,4 @@
+import { isNativeHost } from './native_host';
 import { RemoteAssets } from './remote_assets';
 import { copyBytes, assertScopeId, isNonNegSafeInt, readSnapshotMeta, type ScopeStorage } from './scope_storage';
 
@@ -16,11 +17,13 @@ export function scopePath(id: string): string {
 }
 
 /** A document on the server that this account can open. */
-export type SharedScope = { id: string; name: string; updated_at: string; org?: string; role?: 'viewer' | 'editor' | 'owner' };
+export type SharedScope = { id: string; name: string; updated_at: string; org?: string; org_id?: string; role?: 'viewer' | 'editor' | 'owner' };
 
 /** Who is signed in on this site: null for nobody, undefined where the site
  *  has no accounts (a static host). */
 export async function account(): Promise<{ username: string; name: string } | null | undefined> {
+  // The packaged webview serves local assets and has no account server.
+  if (isNativeHost()) return undefined;
   const response = await fetch('/api/me', { cache: 'no-store' }).catch(() => undefined);
   if (response?.status === 401) return null;
   if (!response?.ok || !response.headers.get('Content-Type')?.includes('json')) return undefined;
@@ -38,6 +41,14 @@ export async function sharedScopes(token?: string): Promise<SharedScope[]> {
   return list;
 }
 
+/** Someone connected to a document now, by their connection's number. */
+export type Person = { client: number; username: string; name: string };
+
+export async function peopleIn(id: string): Promise<Person[]> {
+  const response = await fetch(`${scopePath(id)}/people`, { cache: 'no-store' });
+  return response.ok ? response.json() : [];
+}
+
 /** A group whose members share documents. Everyone has one of their own. */
 export type Org = { id: string; name: string; role: 'viewer' | 'editor' | 'owner'; personal: boolean };
 
@@ -48,6 +59,12 @@ export async function writableOrgs(): Promise<Org[]> {
   if (!response.ok) throw new Error(`Organisations did not load (${response.status})`);
   const orgs: Org[] = await response.json();
   return orgs.filter(o => o.role !== 'viewer').sort((a, b) => Number(b.personal) - Number(a.personal));
+}
+
+/** End this browser's session. Documents kept on this computer stay. */
+export async function signOut() {
+  const response = await fetch('/auth/logout', { method: 'POST' });
+  if (!response.ok) throw new Error(`Signing out failed (${response.status})`);
 }
 
 /** The site's sign-in page, which comes back to `next`. */

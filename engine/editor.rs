@@ -251,7 +251,9 @@ enum Gesture {
     Sequence(drags::Sequence, Click),
     Stroke(drags::Stroke),
 }
-fn queries(host: &Host, requests: Vec<query::Request>, work: &mut Work) {
+fn queries(host: &Host, doc: &mut Store, requests: Vec<query::Request>, work: &mut Work) {
+    doc.link_batch(&requests);
+    work.asks += requests.len() as u64;
     if work.trace.is_some() {
         for r in requests.iter().take(8) {
             work.note(|| {
@@ -825,15 +827,15 @@ impl Editor {
         let settled = now_ms();
         self.work.layout_ms += settled - start;
         let now = (now_ms() - self.start + self.ahead) / 1000.;
+        // Send queued actions before advance can issue a newer request
+        // for the same model (e.g. a clock tick during a stroke).
+        let actions = self.doc.take_action_batch();
+        queries(&self.host, &mut self.doc, actions, &mut self.work);
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
-        self.work.asks += out.queries.len() as u64;
-        queries(&self.host, out.queries, &mut self.work);
-        // Calls a gesture made to a code model's actions.
-        queries(&self.host, self.doc.take_action_requests(), &mut self.work);
+        queries(&self.host, &mut self.doc, out.queries, &mut self.work);
         let requests = self.doc.ask_queries(now).0;
-        self.work.asks += requests.len() as u64;
-        queries(&self.host, requests, &mut self.work);
+        queries(&self.host, &mut self.doc, requests, &mut self.work);
         if !self.doc.pending_queries().is_empty() {
             let collect = now_ms();
             let answers = self.host.collect();
@@ -845,8 +847,7 @@ impl Editor {
                 self.changed |= accepted;
             }
             let requests = self.doc.ask_queries(now).0;
-            self.work.asks += requests.len() as u64;
-            queries(&self.host, requests, &mut self.work);
+            queries(&self.host, &mut self.doc, requests, &mut self.work);
         }
         let delta = self.doc.take_changes();
         // Fonts and loads change boxes without changing a node.

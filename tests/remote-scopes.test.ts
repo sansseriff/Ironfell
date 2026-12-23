@@ -1,6 +1,24 @@
 import { test, expect } from 'bun:test';
 import { MemoryScopeStorage, newScopeId } from '../src-ui/runtime/scope_storage';
-import { remoteScopes, scopePath } from '../src-ui/runtime/remote_scopes';
+import { account, remoteScopes, scopePath } from '../src-ui/runtime/remote_scopes';
+
+test('the packaged webview has no same-origin account server', async () => {
+  const host = globalThis as typeof globalThis & { __TAURI__?: { core: object } };
+  const original = globalThis.fetch;
+  let requests = 0;
+  try {
+    globalThis.fetch = (async () => { requests++; return new Response(null, { status: 401 }); }) as typeof fetch;
+    host.__TAURI__ = { core: {} };
+    expect(await account()).toBeUndefined();
+    expect(requests).toBe(0);
+    delete host.__TAURI__;
+    expect(await account()).toBeNull();
+    expect(requests).toBe(1);
+  } finally {
+    delete host.__TAURI__;
+    globalThis.fetch = original;
+  }
+});
 
 test('remote copies validate identity and schema via info() without exporting and preserve exact u64 text', async () => {
   const id = newScopeId();

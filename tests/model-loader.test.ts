@@ -1,3 +1,4 @@
+import { packAnswer } from '../src-ui/runtime/columns';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ModelLoader, type QueryRequest } from '../src-ui/runtime/model_loader';
@@ -98,6 +99,7 @@ class ModelWorker {
   onmessageerror?: () => void;
   terminated = 0;
   sent: number[] = [];
+  posted: unknown[] = [];
   constructor() { ModelWorker.made.push(this); }
   postMessage(m: { shared?: SharedArrayBuffer; batch: number; jobs: { node: string }[] }) {
     if (m.shared) {
@@ -106,6 +108,7 @@ class ModelWorker {
     }
     if (m.jobs.some(job => job.node === '#bad')) throw Error('send refused');
     this.sent.push(m.batch);
+    this.posted.push(m.jobs);
   }
   finish(node: string, batch = this.sent[0]) {
     this.onmessage?.({ data: { batch, result: { node, ok: true, payload: 1 } } });
@@ -213,4 +216,17 @@ test('a release in the same batch as the last move, or passed by later requests,
   const [both, later] = workers[0].sent;
   for (const batch of [both, both, later]) workers[0].finish('#2', batch);
   assert.deepEqual(answers, ['#2/2/true', '#2/3/true'], 'the move is passed, the release is not');
+}));
+
+test('restarting midway preserves linked inputs and batch boundaries', () => withRunner(async (loader, workers) => {
+  const linked = { ...code('#3', 3), links: [{ node: '#1', field: 'x', path: ['n'] }, { node: '#1', field: 'y', path: ['samples'] }] };
+  loader.request([code('#1', 1), code('#2', 2), linked]);
+  loader.request([code('#4', 4)]);
+  const w = workers[0], batch = w.sent[0];
+  w.onmessage?.({ data: { batch, result: { node: '#1', ok: true, payload: packAnswer({ data: { n: 42, samples: new Uint32Array([1,2]) }, scene: [] }).payload } } });
+  w.onmessage?.({ data: { batch, started: '#2' } });
+  (w as any).onerror({ preventDefault() {}, message: 'failed' });
+  assert.equal(workers[1].posted.length, 2);
+  assert.deepEqual((workers[1].posted[0] as QueryRequest[])[0].input, { x: 42, y: [1,2] });
+  assert.deepEqual(linked.input, {});
 }));

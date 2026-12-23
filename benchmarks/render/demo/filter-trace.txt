@@ -1,0 +1,15 @@
+iron_engine WebGPU · 2883ad37 · M5 headed Chrome 2× · bun iron4-filter.mjs (fps.mjs with cutoff only and input hash counts)
+
+presents in 0.5 s after release 2
+#3v 88 runs 1 distinct consecutive inputs, 0 memo
+#42 88 runs 64 distinct consecutive inputs, 24 memo
+#49 88 runs 64 distinct consecutive inputs, 24 memo
+
+## low-pass filter · fc: inputs 89, rAF 59/s, gap p95 17 ms
+   drag controls: 59/s, run 0.1 ms, normalise 0.1 ms, 4 KB, dropped 0
+   filter design: 59/s, run 0.0 ms, normalise 0.0 ms, 6 KB, dropped 0
+   bode plot: 59/s, run 0.2 ms, normalise 0.2 ms, 48 KB, dropped 0
+   readouts: 59/s, run 0.1 ms, normalise 0.1 ms, 8 KB, dropped 0
+   step response: 59/s, run 0.1 ms, normalise 0.1 ms, 10 KB, dropped 0
+   schematic: 59/s, run 0.1 ms, normalise 0.1 ms, 22 KB, dropped 0
+   drawn 42.7/s; per drawn frame: graph 7.4 ms of which waiting on models 3.3, project 0.8, compose 1.8, upload 292 KB

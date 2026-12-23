@@ -16,6 +16,7 @@ import ViewPanel from './ViewPanel.svelte';
 import ViewTab from './ViewTab.svelte';
 import AddViewMenu from './AddViewMenu.svelte';
 import ScopeMenu from './ScopeMenu.svelte';
+import People from './People.svelte';
 import { dockState } from './dock_state.svelte';
 import { LATENCY_VIEW, titleOf, type ViewSpec } from './views';
 import { controllerManager } from '../controller-manager.svelte';
@@ -249,8 +250,9 @@ export function createWorkspace(el: HTMLElement): DockviewApi {
         },
       };
     },
-    // The scope menu (scopes.md §6): offered to every group, shown by the
-    // one at the top left.
+    // The open document's name and menu (scopes.md §6) and, below, the people
+    // in it: offered to every group, shown by the one at the top left and the
+    // one at the top right.
     createPrefixHeaderActionComponent: (group): IHeaderActionsRenderer => {
       const element = document.createElement('div');
       element.style.height = '100%';
@@ -268,15 +270,16 @@ export function createWorkspace(el: HTMLElement): DockviewApi {
     },
     createRightHeaderActionComponent: (group): IHeaderActionsRenderer => {
       const element = document.createElement('div');
-      let instance: Record<string, any> | null = null;
+      element.style.cssText = 'display: flex; height: 100%';
+      let instances: Record<string, any>[] = [];
       return {
         element,
         init() {
-          instance = mount(AddViewMenu, { target: element, props: { api, group } });
+          instances = [People, AddViewMenu].map((part) => mount(part, { target: element, props: { api, group } }));
         },
         dispose() {
-          if (instance) unmount(instance);
-          instance = null;
+          for (const instance of instances) unmount(instance);
+          instances = [];
         },
       };
     },

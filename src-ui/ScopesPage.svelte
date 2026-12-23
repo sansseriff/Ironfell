@@ -20,13 +20,14 @@
   import Lock from "@lucide/svelte/icons/lock";
   import Users from "@lucide/svelte/icons/users";
   import LogIn from "@lucide/svelte/icons/log-in";
+  import LogOut from "@lucide/svelte/icons/log-out";
   import CircleUser from "@lucide/svelte/icons/circle-user";
   import Button from "./lib/ui/Button.svelte";
   import EmptyState from "./lib/ui/EmptyState.svelte";
   import TextInput from "./lib/ui/TextInput.svelte";
   import { OpfsScopeStorage, type ScopeMeta } from "./runtime/scope_storage";
   import { ScopeLibrary, webLocks } from "./runtime/scopes";
-  import { account, signInUrl, sharedScopes, type SharedScope } from "./runtime/remote_scopes";
+  import { account, signInUrl, signOut, sharedScopes, type SharedScope } from "./runtime/remote_scopes";
   import { importUrl, newScopeUrl, scopeUrl } from "./route";
   import { warmEngine } from "./runtime/warm_engine";
   import WelcomeOverlay from "./agent/WelcomeOverlay.svelte";
@@ -139,7 +140,16 @@
       {#if user === null}
         <Button variant="outline" onclick={() => location.assign(signInUrl())} data-action="sign-in"><LogIn size={14} strokeWidth={1.75} />Sign in</Button>
       {:else if user}
-        <Button variant="outline" onclick={() => location.assign("/account/")} title="Your account, organisations and invitations" data-account={user.username}><CircleUser size={14} strokeWidth={1.75} />{user.username}</Button>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger class="ui-button is-outline" title="Your account" data-account={user.username}><CircleUser size={14} strokeWidth={1.75} />{user.username}</DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content class="ui-menu" sideOffset={4} align="end">
+              <DropdownMenu.Item class="ui-menu-item" onSelect={() => location.assign("/account/")}><CircleUser size={14} strokeWidth={1.75} /><span>Account and organisations</span></DropdownMenu.Item>
+              <DropdownMenu.Separator class="ui-menu-separator" />
+              <DropdownMenu.Item class="ui-menu-item" onSelect={() => act(signOut)} data-action="sign-out"><LogOut size={14} strokeWidth={1.75} /><span>Sign out</span></DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
       {/if}
     </div>
   </header>

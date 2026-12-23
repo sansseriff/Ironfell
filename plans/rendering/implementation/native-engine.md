@@ -1,8 +1,8 @@
 # TD-10 · One editor for web and desktop
 
-**Status:** TD-10.1 verified. TD-10.2 runs the shared editor in the macOS
-package. The remaining gate is input latency in solo and panels. Keep the
-comparison engine until that check passes. No change to the 3D scene.
+**Status · 23 December 2026.** TD-10.1–2 verified on Apple M5. The user
+accepted the two small median latency increases below for TD-10.3.
+Bevy removal and the standalone desktop trials have separate PRs.
 
 ## TD-10.1 · Build natively
 
@@ -128,6 +128,28 @@ both test:engine scripts and retained-agent.mjs passed. Latency view tests passe
 at 2× in Chrome, covering worker/main, solo/panels/full and both developer menu
 states. Both engine dependency checks and the native app tree passed.
 
+### Demo integration at 21b0e87e
+
+Apple M5, macOS 27.3. The shared editor passed 45 iron_engine dev-opt
+library tests including Metal drag and undo, the binary column test and
+eight sight tests. Both Chrome 159 fast wasm-bench WebGPU builds (shared
+editor and macOS host branches) passed six smoke assertions and ten
+demo interactions at 2×. The lens and solar previews changed before
+release and reverted on Escape. The ray hit followed the filled heatsink
+section. The browser worker still sends typed columns. The native webview
+still sends numeric arrays through its JSON mailbox.
+
+The packaged iron_engine dev-opt Metal host passed 23 workspace checks,
+six cursor checks and six surface checks. Keep the account-server check
+in the host change so the packaged app skips /api/me. Chrome and native
+both issued 44 reload requests. All 44 native replies were accepted
+(193/304 ms p50/p95 request to acknowledgment). Of 90 live requests,
+one was dropped and 88 of 89 acknowledgments were accepted (16/16 ms).
+Six dark demo pictures were identical. One heatsink pixel differed by
+one level. The web gallery test timed out once locating Interference and
+passed on retry without changes. Svelte reported zero errors and 11
+warnings. No new pointer latency trial.
+
 ### Input to screen capture
 
 Apple M5, macOS 27.3, internal 1710×1107 pt display at 2× and 60 Hz,
@@ -197,17 +219,12 @@ One pair per layout cannot resolve such small differences reliably.
 A second 3 ms initial margin trial (td10f) gave square / ring p50s of
 35.92 / 38.32 ms in panels and 35.65 / 37.75 ms in full. Discarded solo
 after three interference flags. There is no consistent reason to change
-the 4 ms default. The strict no-regression check remains open. Next use
-alternating runs of both packages with the pointer free to check the
-spread across launches before retiring the control.
+the 4 ms default. The user accepted these results for removal.
+This closes the decision without claiming that every median improved.
+No further pointer sweeps were run.
 
 ## TD-10.3 and TD-10.4 · Gates
 
-Keep the comparison engine and probes until TD-10.2 passes. Then list and
-remove the old engine and its dependencies separately, preserving benchmark
-coverage. Windows 11 and Ubuntu each need a real overlay, resize, scale and
-input trial before packaging and workspace verification.
-
-No Windows 11 or Ubuntu environment was linked to this session. Each trial
-needs a graphical desktop with GPU access, its system webview, input and
-a way to test scaling. No installer or overlay result on either platform yet.
+Remove the old engine and its dependencies separately, preserving benchmark
+coverage. The overlay trials in the next branch cover Windows 11 and Ubuntu.
+Both systems still need packaging and workspace verification.

@@ -256,6 +256,7 @@ fn a_chain_of_code_models_is_asked_in_one_batch_upstream_first() {
     let (a, b, p) = (named(&store, "a"), named(&store, "b"), named(&store, "p"));
     let answer = |v: serde_json::Value| Ok(query::from_plain(&serde_json::json!({ "data": v, "scene": [] })));
     let first = store.advance_queries(0.0);
+    store.link_batch(&first);
     for r in &first {
         assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 1 }))));
     }
@@ -269,11 +270,30 @@ fn a_chain_of_code_models_is_asked_in_one_batch_upstream_first() {
     let batch = store.advance_queries(0.4);
     assert_eq!(batch.iter().map(|r| r.node).collect::<Vec<_>>(), vec![a, b], "upstream first");
     assert_eq!(batch[1].links.iter().map(|l| (l.field.as_str(), l.node, l.path.clone())).collect::<Vec<_>>(), vec![("a", a, vec![]), ("x", a, vec!["x".to_owned()])]);
-    for r in &batch {
-        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 2 }))));
-    }
-    store.advance_queries(0.5);
+    store.link_batch(&batch);
+    assert!(store.resolve_query(a, batch[0].seq, answer(serde_json::json!({ "x": 2 }))));
+    assert!(store.advance_queries(0.45).is_empty(), "the linked consumer is still running");
+    assert!(store.resolve_query(b, batch[1].seq, answer(serde_json::json!({ "x": 2 }))));
+    assert!(store.advance_queries(0.5).is_empty(), "no second run on the same inputs");
+    assert_eq!(store.resolved(b, path("query.stale")), Some(Value::Bool(false)));
     assert_eq!(query::to_plain(&store.resolved(b, path("query.value")).unwrap())["data"]["x"], serde_json::json!(2.0), "b's answer is published with a's");
+
+    store.call_action(a, "move", serde_json::json!({}), true).unwrap();
+    let preview = store.take_action_batch();
+    assert_eq!(preview.iter().map(|r| r.node).collect::<Vec<_>>(), [a, b]);
+    store.link_batch(&preview);
+    for r in &preview {
+        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 3 }))));
+    }
+    assert!(store.advance_queries(0.6).is_empty(), "the worker already consumed both links");
+    assert_eq!(store.resolved(p, path("let.value")), Some(Value::Number(2.)));
+
+    // An unlinked host must still request the updated downstream value.
+    store.call_action(a, "cancel", serde_json::json!({}), true).unwrap();
+    let cancel = store.take_action_requests();
+    assert!(store.resolve_query(a, cancel[0].seq, answer(serde_json::json!({ "x": 2 }))));
+    let due = store.advance_queries(0.7);
+    assert_eq!(due.iter().map(|r| r.node).collect::<Vec<_>>(), [b]);
 }
 
 /// A code model in a definition's template (a component's kernel,
@@ -594,6 +614,25 @@ fn a_drawn_solid_s_drag_writes_its_input_by_how_far_it_moves() {
     store.commit_gesture("set a", Actor::Human, 0).unwrap().unwrap();
     store.undo(0).unwrap().unwrap();
     assert_eq!(now(&store), 1.5, "one undo step");
+}
+
+#[test]
+fn a_url_answer_is_not_available_in_the_code_workers_batch() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="2d"/>
+      <query in="$c" id="$q" name="remote" model="https://example.org" input="1" initial="{= record(data: 0)}"/>
+      <code_model in="$c" name="consumer" model="code:js" source="b" debounce="0" input="{= record(x: get($q, 'data', 0))}"/>
+    </edit>"##).unwrap();
+    let due = store.advance_queries(0.);
+    assert_eq!(due.len(), 2);
+    store.link_batch(&due);
+    for r in due {
+        assert!(store.resolve_query(r.node, r.seq, Ok(query::from_plain(&serde_json::json!({"data": 7})))));
+    }
+    let again = store.advance_queries(0.1);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].input.field("x"), Some(&Value::Number(7.)));
 }
 
 #[test]

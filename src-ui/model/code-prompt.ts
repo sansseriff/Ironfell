@@ -242,6 +242,7 @@ interface Tx {
   /** Place a library or defined component (std:slider, std:plot, or a Ref/name from defineComponent).
    *  Without width it is CSS's width: auto: its own width, or its stack's when that stretches (the default) or
    *  flexGrow gives it room; a width fixes it. Sliders, fields and buttons draw their label inside their box.
+   *  std:plot_panel fixes the data rectangle to the given box, with labels outside. Link stacked panels using the same xs, x_min and x_max.
    *  std:plot accepts open Recharts-style children placed inside it: std:plot_area (fill-between band), std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid.
    *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
    *  overrides: per-instance overrides of a child part's port, e.g. { s2: { R: 2200 } }. Returns a Ref whose .out(port) reads its outputs. */
@@ -316,7 +317,8 @@ interface Tx {
 // Actions: what a press or a stroke does to the model, called with the inputs and state as they are:
 //   defineModel({ state, actions: { quench(args, inputs, state) { randomize(state); return { set: { T: 1.5 } } } }, run })
 // An action mutates state and may return set: { inputName: value } (an input read from a param, slider or
-// overrides), written as one undo step; then run reruns. Call one from a std:button
+// overrides). On a stroke, move previews set in run and linked models, cancel clears it and end
+// writes its own set as one undo step. Clear held stroke state on cancel and end. Call one from a std:button
 // (inputs: { model: m, action: 'quench' }) or a stroke over a scene item (drag: { action: 'paint' }).
 // Never bump a counter param to signal a model: call an action.
 // scene: keyed items, drawn natively by Iron, in composition px (3D: mesh3d only):
@@ -338,7 +340,8 @@ type SceneItem =
       // NaN clear; up to 4096 cells a side and 64 rasters, apart from the 5000 items. Never one rect per cell.
   | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // children keep their own keys
   | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane' | 'torus' | 'indexed'; pos: [number, number, number];
-      geometry?: { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number> };
+      geometry?: MeshGeometry;
+      clip?: { plane: [number, number, number, number]; cap?: MeshGeometry };  // local ax+by+cz+d >= 0. Supply a section mesh for a filled cut.
       rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean;
       roughness?: number; metallic?: number } & Interactive  // 0..1 each (default matte 0.7 / glass 0.06, metallic 0); not with unlit
       // glass: smooth and see-through (a lens, a prism); color tints it;
@@ -346,6 +349,19 @@ type SceneItem =
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
       // a line through 3D points (a ray; NaN breaks it), at most 2000
 
+type PlotAxis = { domain:[number,number]; scale?:'linear'|'log'; step?:number; count?:number; ticks?:number[]; format?:(v:number)=>string;
+  minor?:boolean|string; grid?:string|false; zero?:string; color?:string; label?:string; labels?:boolean; offset?:number; tickLength?:number; edge?:boolean; fontSize?:number };
+interface PlotPanel {
+  X(v:number):number; Y(v:number):number; R(v:number):number; grid:SceneItem[];
+  curve(key:string,xs:ArrayLike<number>,ys:ArrayLike<number>,style?:Paint,right?:boolean): SceneItem;
+  band(key:string,xs:ArrayLike<number>,low:ArrayLike<number>|number,high:ArrayLike<number>,fill:string,opacity?:number): SceneItem;
+  stack(xs:ArrayLike<number>,layers:[string,ArrayLike<number>,string][]): SceneItem[];
+  reference(key:string,axis:'x'|'y',at:number,style?:Paint): SceneItem;
+  point(key:string,x:number,y:number,style?:Paint & Partial<Interactive> & {r?:number}):SceneItem;
+}
+type Revolution = { segments?: number; start?: number; sweep?: number };
+type Sleeve = Revolution & { from: number; to: number; inner?: number; outer: number; steps?: number };
+interface MeshGeometry { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number>; uvs?: ArrayLike<number> }
 interface Paint { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number }  // a token '@series-1' (follows the theme) or any CSS colour; strokeDasharray "6 3"
 interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
@@ -371,6 +387,15 @@ interface Interactive {
 declare const ui: {
   size: { width: number; height: number };   // the box the layout gave this model (0: none set)
   points(p: Omit<Extract<SceneItem, { kind: 'points' }>, 'kind'>): SceneItem;
+  // The layers of std:plot_panel for annotated scenes. Include ...p.grid before p.curve(), p.band(), p.point() etc.
+  plot(o:{key:string;box:[number,number,number,number];x:PlotAxis;y:PlotAxis;right?:PlotAxis;baseline?:boolean}): PlotPanel;
+  niceStep(span:number,count?:number):number;
+  // Local axis +X, angles from +Y toward +Z. Trace the outer wall toward +X. For sharp edges repeat points with explicit normals.
+  lathe(o: Revolution & { profile: [x:number, radius:number, nx?:number, nr?:number][] }): MeshGeometry;
+  tube(o: Sleeve): MeshGeometry;  // closed tube or sleeve, including cut walls for a partial sweep
+  tubeColors(o: Sleeve, sample: (x:number) => [number,number,number,number]): Float32Array;  // linear RGBA in tube vertex order
+  arrow(o: {length:number; shaftRadius:number; headRadius:number; headLength:number; segments?:number}): MeshGeometry;
+  copies(geometry: MeshGeometry, items: Omit<Extract<SceneItem, {kind:'mesh3d'}>, 'kind'|'shape'|'geometry'>[]): SceneItem[];
   circle(p: Omit<Extract<SceneItem, { kind: 'circle' }>, 'kind'>): SceneItem;   // and rect, ellipse, line, polyline, path, text, group, mesh3d
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself

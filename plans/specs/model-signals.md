@@ -139,8 +139,32 @@ Those copies are slow for two separate reasons:
    and comparing. **This plan does not fix that.** Ordinary formulas pay it too. In a scratch build of the store in WebAssembly, a value that 100 formulas read takes 0.4 ms at frame pace and
    one that 1,000 read takes 2.6 (0.06 and 0.7 in a hot loop).
 
-So the graph needs a step of its own, `MS-6`: cells numbered once and kept in arrays, with their order remembered between changes, in place of trees keyed by node and path and an order worked out for
-each change. How much it saves is not known until a prototype is measured. Target: 1,000 formulas on one slider in under 1 ms at frame pace.
+So the graph needs a step of its own, `MS-6`: **direct wires and a remembered order.**
+
+- **One array of cells.** A cell holds its value, its formula, its inputs and its readers, as numbers of other cells. A name (node and path) is looked up only when something is
+  created, saved, picked or read from outside. Each link knows its place at both ends, so removing it takes constant time.
+- **Each cell remembers its height,** one more than its highest input. A change puts its readers in the bucket for their height. Buckets run in order. An equal result wakes nobody, so the
+  part of the graph that could change is never collected beforehand.
+- **Only a new link can disturb the order,** and then only the cells after it that are no longer higher are raised.
+
+This is the common ground of the engines read for it (source, 23 December 2026). Jane Street's Incremental stores heights and repairs them this way (`adjust_heights_heap.ml`). FSharp.Data.Adaptive, under Aardvark, stores a `Level`
+and puts an object back in the queue if its level has changed (`Transaction.fs`). Solid's new core keeps a heap by height and adjusts it (`heap.ts`). Svelte 5 and alien-signals keep no order: they mark downstream and
+then pull, and re-use a function's old links when it reads the same things again.
+
+**A throwaway in Rust,** with Iron's own values and formula evaluator, in WebAssembly in Chrome. Hot loop / frame pace, ms:
+
+| | Iron's graph | Leptos 0.2 | Direct wires |
+|---|---:|---:|---:|
+| 1,000 formulas read one value | 0.70 / 2.5 | 1.26 / 2.8 | **0.10 / 0.46** |
+| A chain of 100 | 0.09 / 0.46 | 0.19 / 0.89 | **0.02 / 0.05** |
+
+Adding and removing a shape with 13 formulas took 0.01 / 0.09 with 1,300 cells and the same with 168,000. The worst case, a new link that raises a chain of 10,000, took 1.6 once. 12,000 random
+changes on random graphs equalled a fresh calculation. It lacks previews, cells that sleep, reads found while running, rules such as layout, producers' precedence and cycles, so some of the gain will be spent on those.
+
+**Leptos** (MIT) is not the core to take. Its own notes put avoiding effects above raw update speed. Every cell sits behind a lock, and a formula that runs leaves its inputs' reader lists and joins them again, which
+with 1,000 readers is a search and a shift each time. What is worth taking is its ownership: a scope that frees all it made.
+
+**How to replace it.** `graph.rs` is 4,339 lines and everything rests on it. Change what is inside `Reactive`, keep its interface, and run old and new side by side with the differential harness until every test agrees. Then delete the old.
 
 ## 5. Building it
 
@@ -153,7 +177,7 @@ each change. How much it saves is not known until a prototype is measured. Targe
 | `MS-3` | The two tests that decide the signals API | §6 | 0 |
 | `MS-4` | If they pass: signals become the one API. 43 demo models, the library, plots and the prompt move. `run() → scene` and the comparing go | One API. No demo's drag slower | +300 |
 | `MS-5` | The cost report in `iron.verify()`, worked examples | As in `IM-5` | +300 |
-| `MS-6` | The graph's own speed (§4). A prototype first, then a decision. It does not depend on the others | 1,000 formulas reading one value: under 1 ms at frame pace (from 2.6). The differential tests pass | set after the prototype |
+| `MS-6` | Direct wires and a remembered order inside `Reactive` (§4). Goes beside `MS-1`, not after | 1,000 formulas reading one value: under 1 ms at frame pace (from 2.5). A shape added to 3,000 or 30,000 costs the same. Old and new agree on every test, then the old is deleted | about 0: it replaces |
 
 The panels' reads belong to the document-size work. The line counts are guesses: past a step's figure by 200 lines, or on the first sign of a second copy of the truth, stop and ask.
 

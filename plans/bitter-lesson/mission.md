@@ -8,6 +8,8 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
+22 December 2026 · [Live demo drags](../specs/demo.md#5-live-model-drags) in iron_engine. The doublet now redraws before release. Linked consumers skip the repeated request when the graph publishes the same data. Next measure [binary geometry](../specs/kernel-geometry.md) on the heatsink and isolate color-only uploads.
+
 Rendering checkpoint, 21 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
 Use engine/ for web work. The normal editor now sleeps and patches four
 objects per warm Coax draw. [Core residency and effective cycle rates](../../benchmarks/render/coax3d/retained-rates.md)

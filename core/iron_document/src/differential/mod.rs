@@ -78,7 +78,7 @@ impl<T, E> Outcome for Option<Result<T, E>> {
 macro_rules! never_fails {
     ($($t:ty),* $(,)?) => { $(impl Outcome for $t {})* };
 }
-never_fails!((), bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, (Vec<query::Request>, bool), Vec<(NodeId, u64)>, (Vec<(NodeId, u64)>, u64), crate::Advanced, crate::ObserverId);
+never_fails!((), Option<handle::Entry>, bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, (Vec<query::Request>, bool), Vec<(NodeId, u64)>, (Vec<(NodeId, u64)>, u64), crate::Advanced, crate::ObserverId);
 
 fn atomicity_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -222,6 +222,14 @@ impl Store {
     // Every public `&mut self` method of `StoreCore`, forwarded to both.
     // A method added to `StoreCore` must be added here; tests calling it
     // will not compile under the feature until it is.
+
+    pub fn solid_drag(&mut self, id: NodeId, axis: &str) -> Option<handle::Entry> {
+        self.call("solid_drag", |s| s.solid_drag(id, axis))
+    }
+
+    pub fn preview_entry(&mut self, entry: &handle::Entry, value: f64) -> Result<(), String> {
+        self.call("preview_entry", |s| s.preview_entry(entry, value))
+    }
 
     pub fn begin_drag(&mut self, id: NodeId, anchor: [f64; 2]) -> DragHandle {
         self.call("begin_drag", |s| s.begin_drag(id, anchor))
@@ -441,6 +449,18 @@ impl Store {
 
     pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
         self.call("call_action", |s| s.call_action(model, name, args.clone(), preview))
+    }
+
+    pub fn take_action(&mut self, seq: u64) -> bool {
+        self.call("take_action", |s| s.take_action(seq))
+    }
+
+    pub fn link_batch(&mut self, requests: &[query::Request]) {
+        self.call("link_batch", |s| s.link_batch(requests))
+    }
+
+    pub fn take_action_batch(&mut self) -> Vec<query::Request> {
+        self.call("take_action_batch", |s| s.take_action_batch())
     }
 
     pub fn take_action_requests(&mut self) -> Vec<query::Request> {

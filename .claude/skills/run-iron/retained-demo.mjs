@@ -60,6 +60,24 @@ try {
       await page.mouse.up();
       await page.waitForTimeout(400);
     };
+    if (param === "R1" || param === "peak solar kW") {
+      const rim = param === "R1";
+      const model = named("code_model", rim ? "ray trace" : "planner page", id);
+      const read = () => run(`return (await iron.get('${model}')).data.${rim ? "rms" : "peak"}`);
+      const before = await read(), input = named("let", param, id), original = await value(input);
+      assert.ok(Number.isFinite(before));
+      await page.mouse.move(...at(from));
+      await page.mouse.down();
+      await page.mouse.move(...at(to), { steps: 6 });
+      await page.waitForTimeout(350);
+      assert.notEqual(await read(), before, name + " changed before release");
+      assert.equal(await value(input), original, "preview does not write the parameter");
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await page.waitForTimeout(350);
+      assert.equal(await read(), before, name + " cancelled the preview");
+      assert.equal(await value(input), original);
+    }
     const spin = ORBITS[name];
     for (const [, key, a, z] of [...MORE.filter((m) => m[0] === name), [name, param, from, to]]) {
       const let_ = named("let", key, id), before = await value(let_);

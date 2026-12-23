@@ -113,6 +113,14 @@ class CodeRunner {
       this.running = null;
     }
     const [job] = jobs.splice(i, 1);
+    // On a restart the remaining jobs lose the worker's in-batch data.
+    // Mirror its substitutions in the retry inputs before forgetting a job.
+    if (result.ok) for (const next of jobs) for (const link of next.links ?? []) {
+      if (link.node !== result.node) continue;
+      let value = (result.payload as { data?: unknown })?.data;
+      for (const key of link.path) value = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
+      next.input = { ...next.input as object, [link.field]: value };
+    }
     if (!jobs.length) this.batches.delete(batch);
     if (!this.batches.size) this.stopTimer();
     else this.watchStart();
@@ -197,17 +205,19 @@ class CodeRunner {
   private restart(failed: (job: QueryRequest, id: number) => string | null) {
     this.drain();
     this.retire();
-    const again: QueryRequest[] = [];
+    const again: QueryRequest[][] = [];
     for (const [id, jobs] of this.batches) {
+      const retry: QueryRequest[] = [];
       for (const job of jobs) {
         if (!this.wanted(job)) continue;
         const why = failed(job, id);
-        if (why === null) again.push(job);
+        if (why === null) retry.push(job);
         else this.deliver(id, job, false, why);
       }
+      if (retry.length) again.push(retry);
     }
     this.batches.clear();
-    this.run(again);
+    for (const jobs of again) this.run(jobs);
   }
 
   run(jobs: QueryRequest[]) {
@@ -218,7 +228,7 @@ class CodeRunner {
       const worker = this.spawn();
       const trace = tracing();
       worker.postMessage({ batch: id, ...(trace ? { trace } : {}), jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
-      this.batches.set(id, [...jobs]);
+      this.batches.set(id, jobs.map(job => ({ ...job })));
       if (trace) record({ k: 'batch', t: now(), batch: id, nodes: jobs.map((j) => j.node), outstanding: this.batches.size });
       this.watchStart();
     } catch (error) {

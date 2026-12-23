@@ -51,3 +51,58 @@ that bumps `serial::SCHEMA` has to rewrite `demo.json` and the two fixtures too.
 `tests/fixtures/scene.json` and `gallery.json` are the 2026-11-13 demo, for the scripts and
 tests written against it (`?demo=scene`, `?demo=gallery`, dev server only). The gallery's
 markup is `core/iron_document/tests/gallery/`.
+
+## 5. Live model drags
+
+22 December 2026 · iron_engine WebGPU. The worker draws a stroke's proposed
+`set` on a local copy of its inputs. A move changes no document leaf. The proposed inputs stay active between moves, including on a clock tick. Cancel ignores the proposed set and redraws the authored
+inputs. Release draws the proposed values and uses the existing handle transaction. A failed write requests a fresh evaluation. The lens drops its held geometry on both release and cancel. The web host includes
+linked models in a preview batch and records the exact upstream request
+for each substituted field. When that answer reaches the graph, a consumer
+that already ran on it stays current. Other changed fields still wake it.
+A worker restart keeps the inputs it received before the interruption.
+
+Run `bun .claude/skills/run-iron/fps.mjs` with BASE set to a dedicated
+server, after the fast build and with no builds running. M5, headed Chrome
+at 1680 × 1000 CSS px, 2×. Each column is a single 1.5 s out-and-back drag.
+Counts are presentations requested by iron_engine per second, including
+any unrelated motion on the page. They do not measure display refresh.
+Short runs vary. The baseline, first linked run and final reviewed build
+used the original script unchanged. Two other post-review cut attempts
+gave 16.7/s (last mesh 972 KiB) and 2.7/s (no model requests). The checked-in
+driver now allows undo to settle before another press on the same page.
+Verify cut engagement from the model trace. The final run ended at 1,846 KiB.
+
+| Drag | d100ad80 | Linked previews | Repeat | After review |
+| --- | ---: | ---: | ---: | ---: |
+| Heatsink airflow | 30 | 28 | 26.7 | 27.3 |
+| Heatsink cut | 48.7 | 46.7 | 46 | 46 |
+| Beam load | 37.3 | 42.7 | 42.7 | 43.3 |
+| Doublet rim | 0 | 50.7 | 54.7 | 54 |
+| Filter cutoff | 46 | 43.3 | 43.3 | 42.7 |
+| Solar peak | 19.3 | 19.3 | 19.3 | 19.3 |
+| Coax length | 60.7 | 60 | 60.7 | 60.7 |
+| Ising temperature | 52 | 50.7 | 59.3 | 60 |
+
+The old beam answered 73 times/s for 37 physics runs/s. Both now answered
+42 times/s. Ising simulation and plots went from 52 and 104 to 51 and 51.
+The rim went from only prescription answering to all six models answering
+50 times/s. Solar had 88 planner results but exactly 29 visible states in
+a separate trace of the returned peak. It starts at 5 kW, steps by 0.1 to
+6.4 and returns to 5. All 29 were drawn. Keep the authored precision.
+
+Airflow delivered 14 heatsink answers/s and dropped 61 answers in the
+original window. The first linked run delivered 24/s and dropped none.
+This increased upload work. In a separate instrumented cut drag, 68 runs
+of the 1,842 KiB model took a median 1.2 ms in the kernel, 0.9 ms to
+normalize, 1.86 ms for the remaining worker evaluation including JSON,
+and 2.12 ms to write the shared answer including another JSON encoding.
+Asynchronous delivery into Wasm took 8.05 ms median. It runs outside the
+mid-frame collection timer. Do not sum these medians. Next apply the
+[kernel geometry contract](kernel-geometry.md) and remeasure.
+
+The expanded retained-demo check reads ray RMS and solar peak before
+release, checks Escape and verifies a subsequent commit and one undo.
+At 2× the ten edits and orbits passed, as did retained-parts and
+retained-boxes (one text pixel differed by 7, within its sample tolerance).
+The six smoke assertions, 19 code_model tests and 17 focused Bun tests passed.

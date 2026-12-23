@@ -6,14 +6,14 @@
  *   the editor's blocks are diffed against the last store read and sent as
  *   one `narrative_edit` (one transaction, one undo step). A block the editor
  *   made carries a temporary id (`~n`) until the store's id comes back.
- * - **Store → editor.** On every document change the narrative is read
+ * - **Store → editor.** When a block or label changes the narrative is read
  *   again and changed blocks are replaced in place, keeping the cursor; a
  *   change of order or count replaces the document, keeping the cursor by
  *   block and offset. While local edits are unsent, the read waits.
  * - **Undo** is the store's: Cmd+Z sends what is pending, then undoes.
  *
  * Mentions (`#` opens a menu the panel draws), live values (atoms whose text
- * comes from `narrative_values`) and view blocks (a header that shows the
+ * comes from `narrative_value`) and view blocks (a header that shows the
  * composition) are node views and decorations here; the panel owns the
  * menus and the layout.
  */
@@ -40,7 +40,7 @@ export interface ReadReply {
 export interface NarrativeHost {
   read(source: string): Promise<ReadReply>;
   edit(source: string, edits: Edit[], label: string): Promise<{ ok: boolean; version?: number; minted?: Record<string, string>; error?: string }>;
-  values(source: string): Promise<{ ok: boolean; values?: Record<string, string>; errors?: Record<string, string> }>;
+  watch(expression: string, render: (value: string) => void): () => void;
   undo(): void;
   redo(): void;
   probe(node: string, action: 'hover' | 'unhover' | 'select'): void;
@@ -76,8 +76,12 @@ export class NarrativeEditor {
   private dirty = false;
   private wantRefresh = false;
   private temp = 0;
-  private values = new Map<string, string>();
-  private valueViews = new Set<ValueView>();
+  private valueViews = new Map<Element, ValueView>();
+  private visible = new IntersectionObserver(entries => {
+    if (!this.watching) return;
+    for (const entry of entries) this.valueViews.get(entry.target)?.show(entry.isIntersecting);
+  });
+  private watching = false;
   private destroyed = false;
   /** Mention targets' names and whether they are gone, from the last read. */
   labels = new Map<string, { label: string; stale: boolean }>();
@@ -154,13 +158,14 @@ export class NarrativeEditor {
   destroy() {
     this.destroyed = true;
     if (this.timer) clearTimeout(this.timer);
+    this.visible.disconnect();
     this.view.destroy();
   }
 
   // ---- store → editor ------------------------------------------------
 
-  /** Read the narrative again and show what changed (on documentChanged). */
-  async refresh(): Promise<void> {
+  /** Accept a subscription update, or reread after sending local edits. */
+  async refresh(reply?: ReadReply): Promise<void> {
     if (this.destroyed) return;
     if (this.dirty || this.inflight) {
       this.wantRefresh = true;
@@ -168,7 +173,7 @@ export class NarrativeEditor {
     }
     let r: ReadReply;
     try {
-      r = await this.host.read(this.source);
+      r = reply ?? await this.host.read(this.source);
     } catch {
       // No engine session yet (or a restart): the next document change reads.
       return;
@@ -190,7 +195,6 @@ export class NarrativeEditor {
     for (const b of r.blocks) for (const m of b.marks) if (m.target && m.label !== undefined) this.labels.set(m.target, { label: m.label, stale: !!m.stale });
     this.reconcile(r.blocks);
     this.status();
-    await this.refreshValues();
   }
 
   private reconcile(blocks: StoredBlock[]) {
@@ -226,20 +230,6 @@ export class NarrativeEditor {
     }
   }
 
-  /** Format every live value again (on any change, signals included). */
-  async refreshValues(): Promise<void> {
-    if (this.destroyed || !this.stored.some((b) => b.marks.some((m) => m.type === 'value'))) return;
-    const r = await this.host.values(this.source).catch(() => null);
-    if (!r?.ok) return;
-    this.values = new Map(Object.entries(r.values ?? {}));
-    for (const [k, e] of Object.entries(r.errors ?? {})) this.values.set(k, `⚠ ${e}`);
-    for (const v of this.valueViews) v.render();
-  }
-
-  valueText(expr: string): string {
-    return this.values.get(expr) ?? '…';
-  }
-
   // ---- editor → store ------------------------------------------------
 
   private touched() {
@@ -262,6 +252,10 @@ export class NarrativeEditor {
     this.view.state.doc.forEach((n) => editorBlocks.push({ id: n.attrs.id, content: blockOf(n) }));
     const { edits } = diff(this.stored, editorBlocks);
     if (!edits.length) {
+      if (this.wantRefresh) {
+        this.wantRefresh = false;
+        await this.refresh();
+      }
       this.status();
       return;
     }
@@ -352,7 +346,7 @@ export class NarrativeEditor {
     const node = schema.nodes.value.create({ target, unit, digits });
     this.view.dispatch(this.view.state.tr.replaceSelectionWith(node, false));
     this.view.focus();
-    void this.flush().then(() => this.refreshValues());
+    void this.flush();
   }
 
   /** Make the cursor's block `kind` (the toolbar). */
@@ -405,11 +399,25 @@ export class NarrativeEditor {
     this.view.dispatch(this.view.state.tr.setMeta('fromStore', true));
   }
 
+  watchValues(on: boolean) {
+    this.watching = on;
+    if (!on) {
+      this.visible.disconnect();
+      this.visible.takeRecords();
+    }
+    for (const v of this.valueViews.values()) {
+      if (on) this.visible.observe(v.dom);
+      else v.show(false);
+    }
+  }
   registerValue(v: ValueView) {
-    this.valueViews.add(v);
+    this.valueViews.set(v.dom, v);
+    if (this.watching) this.visible.observe(v.dom);
   }
   unregisterValue(v: ValueView) {
-    this.valueViews.delete(v);
+    this.visible.unobserve(v.dom);
+    this.valueViews.delete(v.dom);
+    v.show(false);
   }
   showView(show: string, focus: string) {
     this.shown = show;
@@ -421,22 +429,34 @@ export class NarrativeEditor {
 /** A live value: an atom whose text is the formatted value. */
 class ValueView implements NodeView {
   dom: HTMLElement;
+  private stop?: () => void;
+  private expression = '';
   constructor(private node: PMNode, private editor: NarrativeEditor) {
     this.dom = document.createElement('span');
     this.dom.className = 'nb-value';
-    this.dom.title = node.attrs.target;
-    this.dom.dataset.target = node.attrs.target;
-    this.render();
+    this.update(node);
     editor.registerValue(this);
   }
-  render() {
-    this.dom.textContent = this.editor.valueText(valueExpr(this.node.attrs as { target: string; unit: string | null; digits: number | null }));
+  show(on: boolean) {
+    if (on && !this.stop) {
+      this.stop = this.editor.host.watch(this.expression, text => this.dom.textContent = text);
+    } else if (!on) {
+      this.stop?.();
+      this.stop = undefined;
+    }
   }
   update(node: PMNode) {
     if (node.type !== this.node.type) return false;
     this.node = node;
-    this.dom.title = node.attrs.target;
-    this.render();
+    this.dom.title = this.dom.dataset.target = node.attrs.target;
+    const expr = valueExpr(node.attrs as { target: string; unit: string | null; digits: number | null });
+    if (this.expression !== expr) {
+      const shown = !!this.stop;
+      this.show(false);
+      this.expression = expr;
+      this.dom.textContent = '…';
+      this.show(shown);
+    }
     return true;
   }
   destroy() {

@@ -28,8 +28,10 @@ pub(super) fn convert_path(store: &mut Store, id: NodeId, force: bool) -> Json {
 fn node_name(doc: Tree<'_>, id: NodeId) -> Option<String> {
     doc.get::<iron_document::facet::Name>(id)?.text.constant()?.as_str().map(str::to_owned)
 }
-fn page(doc: Tree<'_>, source: &str) -> Option<NodeId> {
-    composition::compositions(doc).into_iter().find(|&c| c.to_string() == source || node_name(doc, c).as_deref() == Some(source))
+pub(super) fn page(doc: Tree<'_>, source: &str) -> Option<NodeId> {
+    let is_page = |&id: &NodeId| doc.live(id).is_some_and(|n| n.ty.name() == "composition");
+    source.parse().ok().filter(is_page)
+        .or_else(|| doc.roots_named(source).into_iter().filter(is_page).min_by_key(|&id| doc.order_path(id)))
 }
 fn dims(doc: Tree<'_>, c: NodeId) -> &'static str {
     if matches!(composition::dims(doc, c), Some(composition::Dims::Three)) { "3d" } else { "2d" }
@@ -76,6 +78,7 @@ impl Editor {
         let version = store.authored().version().0;
         let scope = store.scope();
         let reply = match name {
+            "narrative_value" => json!({"text":self.marks.value(store, s(0)?)}).to_string(),
             "version" => json!({"version":version,"instance":self.instance,"scope":scope}).to_string(),
             "scope_info" => json!({"schema":iron_document::serial::SCHEMA,"scope":scope,"version":version,
                 "frozen":store.writes_frozen(),"busy":store.active_gesture().is_some()})
@@ -655,7 +658,7 @@ fn layers(store: &mut Store, source: &str, open_json: &str) -> String {
         Err(e) => return fail(format!("open: {e}")),
     };
     let mut rows = iron_document::layers::rows(doc, c, &open);
-    let notes = store.problem_notes();
+    let notes = store.problem_notes_for(rows.iter().filter_map(|row| row.id.parse().ok()));
     for row in &mut rows {
         row.problem = row.id.parse().ok().and_then(|id| notes.get(&id)).map(|n| n.join("\n"));
     }
@@ -793,15 +796,13 @@ fn inspect(store: &mut Store, node: &str) -> String {
     let sections = iron_document::contexts::Resolver::new(doc, store.contexts()).view_values(&focus).get(iron_document::contexts::Field::SECTIONS).to_owned();
     let entity = iron_document::composition::figured_by(doc, id);
     let problems: Vec<String> = store
-        .problem_causes()
+        .problem_causes_for(std::iter::once(id).chain(entity))
         .into_iter()
         .filter(|c| c.shown == id || Some(c.shown) == entity)
         .map(|c| {
             let at = c.leaf.clone().unwrap_or_else(|| c.kind.to_owned());
-            match c.readers.len() {
-                0 => format!("{at}: {}", c.message),
-                n => format!("{at}: {} ({n} more fail because they read it)", c.message),
-            }
+            // Only the document Problems list has a complete reader count.
+            format!("{at}: {}", c.message)
         })
         .collect();
     json!({"node": id.to_string(), "type": n.ty.name(), "name": name, "components": components, "addable": addable, "removable": removable, "component": component, "main": main, "port": port, "table": table, "constraints": constraints, "problems": problems, "sections": sections.split_whitespace().collect::<Vec<_>>()}).to_string()
@@ -1510,4 +1511,65 @@ fn inspect_scrub(store: &mut Store, node: &str, leaf: &str, phase: &str, token: 
     let result = run();
 
     result.unwrap_or_else(|error| json!({"ok": false, "error": error})).to_string()
+}
+
+#[cfg(all(test, feature = "work"))]
+#[test]
+fn side_panel_work_is_independent_of_hidden_pages() {
+    use iron_document::work;
+    let measure = |count| {
+        let mut store = Store::new();
+        let hidden = r#"<composition dims="3d"><light kind="point" shadow="true"/></composition>"#.repeat(count);
+        let xml = format!(r#"<edit><composition id="$p" name="shown"><rect id="$r" w="50" h="50"/></composition>{hidden}</edit>"#);
+        let (tx, plan) = edit::transaction(&store, &xml, "fixture", Actor::Human).unwrap();
+        store.apply(tx).unwrap();
+        let page = plan.aliases["$p"].to_string();
+        let rect = plan.aliases["$r"].to_string();
+        work::take();
+        let rows: Json = serde_json::from_str(&layers(&mut store, &page, "[]")).unwrap();
+        assert_eq!(rows["rows"][0]["id"], rect);
+        assert_eq!(rows["rows"][0]["problem"], Json::Null);
+        let inspected: Json = serde_json::from_str(&inspect(&mut store, &rect)).unwrap();
+        assert_eq!(inspected["problems"], json!([]));
+        let scoped = work::take();
+        // A positive control for the counter, using the former Layers read.
+        assert_eq!(store.problem_notes().len(), count);
+        let (global, _) = work::take();
+        assert!(global.iter().any(|&(name, n)| name == "nodes_with" && n >= count as u64));
+        scoped
+    };
+    let base = measure(0);
+    for n in [8, 128] {
+        assert_eq!(measure(n), base, "{n} hidden pages");
+    }
+}
+
+#[cfg(all(test, feature = "work"))]
+#[test]
+fn diagnostics_skip_healthy_repeat_copies() {
+    let measure = |count| {
+        let mut store = Store::new();
+        let xml = format!(r#"<edit><composition name="shown"><group id="$g" repeat.count="{count}" repeat.max="2048"><rect w="10" h="10"/></group></composition></edit>"#);
+        let (tx, plan) = edit::transaction(&store, &xml, "fixture", Actor::Human).unwrap();
+        store.apply(tx).unwrap();
+        let group = plan.aliases["$g"];
+        assert_eq!(store.tree().children(group).iter().filter(|n| n.is_expanded()).count(), count);
+        iron_document::work::take();
+        assert!(store.problem_notes_for([group]).is_empty());
+        iron_document::work::take()
+    };
+    assert_eq!(measure(1), measure(2048));
+}
+
+#[test]
+fn inspector_shows_the_reason_without_a_partial_reader_count() {
+    let mut store = Store::new();
+    let xml = r#"<edit><composition name="shown"><let id="$a" name="a" value="{= 2 mW + 3}"/><rect id="$r" x="{= $a}" y="{= $a}" w="10" h="10"/></composition></edit>"#;
+    let (tx, plan) = edit::transaction(&store, xml, "fixture", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    let inspected: Json = serde_json::from_str(&inspect(&mut store, &plan.aliases["$r"].to_string())).unwrap();
+    let problems = inspected["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1);
+    assert!(!problems[0].as_str().unwrap().contains("more fail"));
+    assert!(!store.problem_causes()[0].readers.is_empty());
 }

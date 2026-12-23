@@ -122,6 +122,7 @@ pub struct Editor {
     pub(super) reset: bool,
     dark: bool,
     announced: Vec<NodeId>,
+    pub(super) marks: narrative::Marks,
     interests: std::collections::HashSet<NodeId>,
     all: bool,
     counts: BTreeMap<String, u64>,
@@ -385,6 +386,7 @@ impl Editor {
             reset: true,
             dark: false,
             announced: vec![],
+            marks: Default::default(),
             interests: Default::default(),
             all: false,
             counts: BTreeMap::new(),
@@ -411,6 +413,7 @@ impl Editor {
         self.sync_views();
         self.left.clear();
         self.interests.clear();
+        self.marks = Default::default();
         self.all = false;
         self.modifiers = 0;
         self.panning = false;
@@ -855,7 +858,9 @@ impl Editor {
             let requests = self.doc.ask_queries(now).0;
             queries(&self.host, &mut self.doc, requests, &mut self.work);
         }
+        self.marks.catch_up(&mut self.doc);
         let delta = self.doc.take_changes();
+        let expressions = self.marks.changed(&self.doc, &delta);
         // Fonts and loads change boxes without changing a node.
         if self.reset || self.refresh {
             self.boxes.clear();
@@ -1089,9 +1094,7 @@ impl Editor {
             self.host.emit(json!({"ty":"selection","list":self.selection}));
         }
         let nodes = delta.nodes();
-        // The narrative follows resolved document values, including previews
-        // and model answers. Moving session chrome has its own sessionVersion
-        // and must not pull every hidden page a narrative mentions.
+        // Session chrome has its own revision.
         if reset || authored || nodes.iter().any(|n| !n.is_session()) {
             self.revision += 1;
         }
@@ -1099,10 +1102,11 @@ impl Editor {
             || reset
             || structure
             || session != self.session
+            || !expressions.is_empty()
             || nodes.iter().any(|n| self.all || self.interests.contains(n))
         {
             self.host.emit(
-                json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,
+                json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,"expressions":expressions,
             "authored":authored,"structure":structure,"compositions":structure||authored,"reset":reset,
             "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
             );
@@ -2595,7 +2599,8 @@ impl Editor {
                         self.specs.remove(&id);
                         self.changed = true;
                     }
-                    SetUiInterest { all, nodes, .. } => {
+                    SetUiInterest { all, nodes, expressions, .. } => {
+                        self.marks.subscribe(expressions);
                         self.all = all;
                         self.interests = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
                     }

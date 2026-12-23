@@ -24,7 +24,7 @@ export type DocumentCommand =
   | { op: 'clock_set'; fields: string }
   | { op: 'narrative_probe'; node: string; action: string }
   | { op: 'narrative_targets'; query: string }
-  | { op: 'narrative_values'; source: string }
+  | { op: 'narrative_value'; expression: string }
   | { op: 'scope_log'; since: number }
   | { op: 'view'; query_json: string }
   | { op: 'apply'; transaction_json: string; expect_version: number; instance: string }
@@ -143,7 +143,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'clock_set': return { fn: command.op, args: [command.fields] };
     case 'narrative_probe': return { fn: command.op, args: [command.node, command.action] };
     case 'narrative_targets': return { fn: command.op, args: [command.query] };
-    case 'narrative_values': return { fn: command.op, args: [command.source] };
+    case 'narrative_value': return { fn: command.op, args: [command.expression] };
     case 'scope_log': return { fn: command.op, args: [command.since] };
     case 'view': return { fn: command.op, args: [command.query_json] };
     case 'apply': return { fn: command.op, args: [command.transaction_json, command.expect_version, command.instance] };
@@ -238,7 +238,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
 }
 
 export type EngineRequest =
-  | { ty: 'setUiInterest'; all: boolean; compositions: boolean; nodes: (string)[] }
+  | { ty: 'setUiInterest'; all: boolean; compositions: boolean; expressions: (string)[]; nodes: (string)[] }
   | { ty: 'resize'; dpr: number }
   | { ty: 'setPanelViewport'; id: string; kind: string; composition: string; x: number; y: number; w: number; h: number }
   | { ty: 'despawnPanel'; id: string }
@@ -280,7 +280,7 @@ export type EngineEvent =
   | { ty: 'imageNeeded'; hash: string }
   | { ty: 'presence'; frame: string }
   | { ty: 'peers'; clients: (number)[]; following: number | null }
-  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
+  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; expressions: (string)[]; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
   | { ty: 'cursor'; cursor: string }
   | { ty: 'tool'; tool: string }
   | { ty: 'convertQuestion'; question: unknown }
@@ -484,7 +484,7 @@ export type FontFamily = { name: string; file: string; category: string; weights
 export type FontWeight = { weight: number; name: string };
 export type FontCatalog = { default: string; families: (FontFamily)[]; weights: (FontWeight)[]; system: (string)[]; loaded: (string)[] };
 export type FontPreview = { d: string; w: number; h: number };
-export type NarrativeValues = { ok: boolean; values?: Record<string, string>; errors?: Record<string, string>; error?: string };
+export type NarrativeValue = { text: string };
 export type RenderPart = { name: string; class: RenderClass; movable: boolean; reasons: (string)[] };
 export type RenderRun = { class: string; parts: number };
 export type RenderInstance = { name: string; definition: string; inputs: Record<string, string>; parts: (RenderPart)[]; runs: (RenderRun)[] };
@@ -531,7 +531,7 @@ export interface DocumentReplies {
   clock_set: unknown;
   narrative_probe: unknown;
   narrative_targets: NarrativeTargetsReply;
-  narrative_values: NarrativeValues;
+  narrative_value: NarrativeValue;
   scope_log: ScopeLog;
   view: unknown;
   apply: AgentApply;

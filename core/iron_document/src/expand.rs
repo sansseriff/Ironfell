@@ -36,10 +36,15 @@ pub struct Problem {
     pub message: String,
 }
 
-/// Problems in a fixed order, by node, kind and message, whatever order they
-/// were found in.
+/// Problems on a derived node are displayed on its authored owner.
+/// Keep each row contiguous for scoped diagnostics.
+pub(crate) fn row(node: NodeId) -> NodeId {
+    node.expanded_root().unwrap_or(node)
+}
+
+/// Fixed order within a row, whatever order the problems were found in.
 pub fn sort_problems(problems: &mut [Problem]) {
-    problems.sort_by(|a, b| (a.node, a.kind, &a.message).cmp(&(b.node, b.kind, &b.message)));
+    problems.sort_by(|a, b| (row(a.node), a.node, a.kind, &a.message).cmp(&(row(b.node), b.node, b.kind, &b.message)));
 }
 
 /// Scopes (instances, repeat items) nested deeper than this are reported.

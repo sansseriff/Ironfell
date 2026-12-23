@@ -719,6 +719,8 @@ fn a_shared_chain_reaching_a_hidden_cluster_solves_it_in_the_edit() {
     store.observe(Interest::Region { composition: a, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     store.apply(tx("move", vec![Op::Set { id: input, path: path("let.value"), slot: num(10.0) }])).unwrap();
     let x = path("transform2d.x");
+    store.pull_reads(&[Leaf { node: n["r"], path: x }]);
+    assert_eq!(store.resolved(n["r"], x), Some(Value::Number(5.0)), "the watched pin holds before save");
     store.solve_resting();
     assert_eq!(saved_pose(&store, n["r"], x), Some(Value::Number(5.0)), "the pin holds world x 15 under a group moved to 10");
 }

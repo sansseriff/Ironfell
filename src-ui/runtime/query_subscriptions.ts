@@ -1,7 +1,7 @@
 import type { DocumentCommand } from './protocol.generated';
 export interface StateChange {
   version: number; sessionVersion: number; resolvedVersion: number;
-  nodes: string[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean;
+  expressions: string[]; nodes: string[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean;
   canUndo: boolean; canRedo: boolean;
 }
 type Listener = { value: (value: any) => void; error?: (error: unknown) => void };
@@ -22,7 +22,7 @@ export class QuerySubscriptions {
   private contentVersion: number | undefined;
   private reads = new Map<string, number>();
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
-  constructor(private request: (command: DocumentCommand) => Promise<string>, private observe: (interest: { all: boolean; compositions: boolean; nodes: string[] }) => void = () => {}) {}
+  constructor(private request: (command: DocumentCommand) => Promise<string>, private observe: (interest: { all: boolean; compositions: boolean; expressions: string[]; nodes: string[] }) => void = () => {}) {}
   start() { this.active = true; this.interest = ''; this.stale = true; this.schedule(); }
   subscribe<T>(command: DocumentCommand, value: (result: T) => void, error?: (error: unknown) => void): () => void {
     const key = JSON.stringify(command);
@@ -75,13 +75,17 @@ export class QuerySubscriptions {
     }
     for (const query of this.queries.values()) {
       const op = query.command.op;
-      const relevant = change.reset || (wholeDocument(query.command) || commitOnly(query.command) ? committed : op === 'compositions' ? change.compositions
+      const relevant = change.reset || (query.command.op === 'narrative_value'
+        ? change.expressions.includes(query.command.expression)
+        : op === 'narrative_read'
+        ? committed && (!query.dependencies.size || change.nodes.some(id => query.dependencies.has(id)))
+        : wholeDocument(query.command) || commitOnly(query.command) ? committed : op === 'compositions' ? change.compositions
         : change.structure || (op === 'composition_info' ? change.compositions
         : !query.dependencies.size || change.nodes.some(node => query.dependencies.has(node))));
       // A new subscriber must not synchronously consume the previous
       // revision's cached answer while the replacement read is in flight.
       if (relevant) {
-        if (change.reset || op === 'settled') {
+        if (change.reset || op === 'settled' || op === 'narrative_value') {
           query.serialized = undefined;
           query.value = undefined;
         }
@@ -106,13 +110,18 @@ export class QuerySubscriptions {
     this.stale = false;
     let all = false, compositions = false;
     const nodes = new Set<string>();
+    const expressions: string[] = [];
     for (const query of this.queries.values()) {
-      if (commitOnly(query.command)) continue;
+      if (query.command.op === 'narrative_value') {
+        expressions.push(query.command.expression);
+        continue;
+      }
+      if (commitOnly(query.command) || query.command.op === 'narrative_read') continue;
       if (query.command.op === 'compositions' || query.command.op === 'composition_info') compositions = true;
       else if (!query.dependencies.size) all = true;
       for (const node of query.dependencies) nodes.add(node);
     }
-    const interest = { all, compositions, nodes: [...nodes].sort() };
+    const interest = { all, compositions, expressions: expressions.sort(), nodes: [...nodes].sort() };
     const serialized = JSON.stringify(interest);
     if (serialized !== this.interest) { this.interest = serialized; this.observe(interest); }
   }
@@ -138,7 +147,20 @@ export class QuerySubscriptions {
       if (query.serialized !== serialized) {
         const value = query.command.op === 'view' ? serialized : JSON.parse(serialized);
         query.serialized = serialized; query.value = value;
-        query.dependencies = wholeDocument(query.command) ? new Set() : new Set([...dependencies(query.command), ...references(serialized)]);
+        if (query.command.op === 'narrative_read') {
+          // Blocks, their ordering parent, and labels. Live atoms subscribe separately.
+          const ids = new Set<string>();
+          if (value.ok) {
+            ids.add(value.id);
+            for (const block of value.blocks) {
+              ids.add(block.id);
+              for (const mark of block.marks) if (mark.type === 'mention' && mark.target) ids.add(mark.target);
+            }
+          }
+          query.dependencies = ids;
+        } else if (!wholeDocument(query.command) && query.command.op !== 'narrative_value') {
+          query.dependencies = new Set([...dependencies(query.command), ...references(serialized)]);
+        }
         this.stale = true;
         this.schedule();
         for (const listener of query.listeners) listener.value(value);

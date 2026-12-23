@@ -375,6 +375,17 @@ Why: `EN-9` and `EN-10` flattened every per-frame row but accepted several per-e
    - **Behaviour change:** an entity no shown page pictures has a paused clock (its machines, accumulators and traces hold) unless something awake reads it (`reactivity::an_entity_sleeps_unless_a_shown_page_pictures_it`).
 
 
+#### EN-18 in iron_engine · 23 December 2026
+
+[Hidden-page measurements and guards](../benchmarks/render/hidden-pages.md).
+Visible Tour marks follow their own reads. Pulling sleeping inputs through
+a layout, repeat or constraint does not start the hidden page's clock.
+Layers and Inspector read diagnostics by displayed row. The current rules in
+`demand.rs` supersede the early restrictions above. A shared variable reading
+a page keeps that page awake, just like a shown page reading it.
+Next check other broad change consumers, requests before a model's first
+answer and memory after tabs hide and close.
+
 ### EN-14: done (2026-11-26)
 
 1. **`Store::inspect(node)`** (`inspect.rs`) answers, for any live node (authored or an instance part):

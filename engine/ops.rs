@@ -20,7 +20,7 @@ pub(super) fn call(store: &mut Store, name: &str, args: &[Json]) -> Option<Resul
         "fonts" => 0,
         "font_previews" | "table" | "netlist" | "netlists" | "computed" | "detach"
         | "export_svg" | "reset_state" | "port_candidates" | "narrative_read"
-        | "narrative_markdown" | "narrative_values" | "narrative_targets" => 1,
+        | "narrative_markdown" | "narrative_targets" => 1,
         "author" | "text_style" => 2,
         "table_edit" | "narrative_create" => 3,
         "link" | "narrative_edit" => 4,
@@ -47,7 +47,6 @@ pub(super) fn call(store: &mut Store, name: &str, args: &[Json]) -> Option<Resul
             "port_candidates" => port_candidates(store, s(0)?),
             "narrative_read" => narrative_read(store, s(0)?),
             "narrative_markdown" => narrative_markdown(store, s(0)?),
-            "narrative_values" => narrative_values(store, s(0)?),
             "narrative_targets" => narrative_targets(store, s(0)?),
             "author" => author(store, s(0)?, s(1)?),
             "text_style" => text_style(store, s(0)?, s(1)?),
@@ -1529,56 +1528,6 @@ fn narrative_markdown(store: &mut Store, source: String) -> String {
         Ok(
             json!({"ok": true, "name": iron_document::narrative::name(store.tree(), n), "markdown": iron_document::narrative::to_markdown(store.tree(), n, false)}),
         )
-    })
-}
-
-/// Every live value in a narrative, formatted, keyed by the expression it
-/// shows (`narrative::value_expr`): `{"ok", "values": {expr: text}, "errors": {expr: message}}`.
-fn narrative_values(store: &mut Store, source: String) -> String {
-    narrative_run(store, |store| {
-        use iron_document::narrative;
-        let n = narrative_source(store, &source)?;
-        let mut values = serde_json::Map::new();
-        let mut errors = serde_json::Map::new();
-        let keys: Vec<String> = narrative::blocks(store.tree(), n)
-            .into_iter()
-            .flat_map(|(_, c)| {
-                c.marks
-                    .into_iter()
-                    .filter(|m| m.kind == "value")
-                    .filter_map(|m| narrative::value_expr(&m))
-            })
-            .collect();
-        for key in keys {
-            if values.contains_key(&key) || errors.contains_key(&key) {
-                continue;
-            }
-            // What a mark shows is current, from a hidden page too: only
-            // what it reads is brought up to date (engine spec §4.1).
-            let result = iron_document::Expr::parse(&key)
-                .map_err(|e| e.to_string())
-                .and_then(|e| {
-                    store
-                        .current(|s| e.eval(&|l| s.resolved(l.node, l.path)))
-                        .map_err(|e| e.to_string())
-                });
-            match result {
-                Ok(v) => {
-                    values.insert(
-                        key,
-                        json!(
-                            v.as_str()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| v.to_string())
-                        ),
-                    );
-                }
-                Err(e) => {
-                    errors.insert(key, json!(e));
-                }
-            }
-        }
-        Ok(json!({"ok": true, "values": values, "errors": errors}))
     })
 }
 

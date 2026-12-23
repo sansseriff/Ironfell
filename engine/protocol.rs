@@ -46,7 +46,7 @@ commands! {
     clock_set(fields: String);
     narrative_probe(node: String, action: String);
     narrative_targets(query: String);
-    narrative_values(source: String);
+    narrative_value(expression: String);
     scope_log(since: u64);
     view(query_json: String);
     apply(transaction_json: String, expect_version: u32, instance: String);

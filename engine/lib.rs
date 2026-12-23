@@ -171,6 +171,7 @@ mod ops;
 mod panels;
 #[path = "../core/request.rs"]
 mod request;
+mod narrative;
 mod editor;
 use editor::View;
 pub use editor::Editor;

@@ -9,6 +9,7 @@ pub enum Request {
     SetUiInterest {
         all: bool,
         compositions: bool,
+        expressions: Vec<String>,
         nodes: Vec<String>,
     },
     Resize {

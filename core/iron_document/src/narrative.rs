@@ -121,13 +121,9 @@ pub fn narratives(doc: Tree<'_>) -> Vec<NodeId> {
 
 /// A narrative by id (`#N`) or by name.
 pub fn find(doc: Tree<'_>, source: &str) -> Option<NodeId> {
-    let all = narratives(doc);
-    if let Ok(id) = source.parse::<NodeId>()
-        && all.contains(&id)
-    {
-        return Some(id);
-    }
-    all.into_iter().find(|&n| name(doc, n) == source)
+    let is_narrative = |&id: &NodeId| doc.live(id).is_some_and(|n| n.ty == ty("narrative"));
+    source.parse().ok().filter(is_narrative)
+        .or_else(|| doc.roots_named(source).into_iter().filter(is_narrative).min_by_key(|&id| doc.order_path(id)))
 }
 
 pub fn name(doc: Tree<'_>, id: NodeId) -> String {

@@ -58,6 +58,10 @@ airflow 390 kB, on every run. The capture does not show how much of it changed.
 (Ising 4). The rest is the program's source, sent every time (11–24 kB), the theme's colours, once
 per model (2–16 kB), and data that the models' worker made itself a moment earlier (1–53 kB).
 
+One round of the doublet, captured again on its own, is 155 kB: 33 of source, 28 of colours, 94 of linked data and 1 for
+everything else, the dragged value included. The linked data is the *previous* step's, and 94 kB of it is never read: the
+upstream model runs in the same round, so the worker replaces it with the fresh answer.
+
 **Made-up models, to separate the two costs.** N squares, of which K move. ms per drawn frame:
 
 | N described, K changed | Receive | Repeats | Evaluate | Record | Working |

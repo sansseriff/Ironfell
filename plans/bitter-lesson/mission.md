@@ -340,6 +340,11 @@ restores the original project.
 
 #### First 3D check · Fine-grained reactivity on the coax cutaway
 
+**Designed 22 December 2026, waiting on the user.** [3D components](../specs/component-3d.md)
+and the [3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`–`TD-10`)
+cover this check (`TD-4`) and the rendering work below it. Next: the user's decisions at the
+end of the roadmap, then `TD-1`.
+
 🔴 Build on [3D components](../specs/component-3d.md) and the M2 trace.
 Iron already supports named outputs. [Placement](../../src/iron_document/src/compose.rs)
 still rejects a component in a 3D page. Support nested 3D groups, placements,

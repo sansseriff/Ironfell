@@ -5,6 +5,9 @@
 native host. Shared logic lives in core. Every performance result must name
 the executable, entry point, document, backend, and capabilities exercised.
 
+3D work from 22 December 2026 is ordered in the [3D engine roadmap](engine-3d-roadmap.md)
+(`TD-1`–`TD-10`), waiting on the user's approval.
+
 ## A · Independent build and isolated reference — complete
 
 The workspace defaults to iron_engine. The [build](../../../engine/build.sh)

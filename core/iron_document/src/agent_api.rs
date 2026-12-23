@@ -632,15 +632,22 @@ impl StoreCore {
     /// not asked about, or an answer not yet published. False once its
     /// status leaves say how it answered its newest input.
     pub fn query_busy(&self, n: NodeId) -> bool {
-        self.queries.to_visit().any(|q| q == n) || self.reactive.is_woken(n, FacetKind::Query)
+        self.queries.busy(n) || self.reactive.is_woken(n, FacetKind::Query)
+    }
+
+    /// An idle model with no usable input cannot make progress until edited.
+    pub fn can_request_model(&self, id: NodeId) -> bool {
+        let field = |field| self.resolved(id, LeafPath { facet: FacetKind::Query, field });
+        field("model").as_ref().and_then(crate::Value::as_str).is_some_and(|m| !m.is_empty())
+            && field("input").is_some()
     }
 
     /// Whether `n` is a runtime `code_model` the engine steps (in
-    /// `owner_index.live_queries`, live, non-session, and not inside a repeat
+    /// `owner_index.query_owner`, live, non-session, and not inside a repeat
     /// template — so never a `library` definition blueprint).
     pub fn is_live_code_model(&self, n: NodeId) -> bool {
         let doc = self.tree();
-        self.owner_index.live_queries.contains(&n)
+        self.owner_index.query_owner.contains_key(&n)
             && doc.is_live(n)
             && !n.is_session()
             && !crate::expand::in_repeat_template(doc, n)
@@ -651,7 +658,9 @@ impl StoreCore {
     /// kernels across non-library roots, never definition blueprints, with no
     /// `agent_find` limit).
     pub fn live_code_models(&self) -> Vec<NodeId> {
-        self.owner_index.live_queries.iter().copied().filter(|&n| self.is_live_code_model(n)).collect()
+        let mut ids: Vec<_> = self.owner_index.query_owner.keys().copied().filter(|&n| self.is_live_code_model(n)).collect();
+        ids.sort();
+        ids
     }
 
     /// Models to await for a committed SDK edit. Use the same authored and
@@ -662,6 +671,18 @@ impl StoreCore {
         changes.note(self.tree(), &self.docs.gone, tx.ops.iter().chain(&tx.derived_ops), &tx.inverse);
         let nodes = changes.created.into_iter().chain(changes.slots.iter().map(|l| l.node)).collect();
         self.model_targets(nodes, changes.slots, false)
+    }
+
+    /// The automatic layout report follows the pending edit, including
+    /// the old parents of removed or moved drawings and reached models.
+    pub fn layout_pages(&self, models: &[NodeId]) -> BTreeMap<String, String> {
+        let doc = self.tree();
+        let (changed, _, _) = self.reactive.peek();
+        let pages: BTreeSet<_> = self.pending.nodes().into_iter().chain(changed.iter().map(|l| l.node))
+            .chain(models.iter().copied()).filter_map(|n| crate::composition::composition_of(doc, n)).collect();
+        pages.into_iter().filter(|&c| !c.is_session() && !doc.children(c).is_empty()
+            && crate::composition::dims(doc, c) == Some(crate::composition::Dims::Two))
+            .map(|c| (c.to_string(), name(doc, c).unwrap_or_else(|| c.to_string()))).collect()
     }
 
     /// A placed control can feed an external model as well as its own kernels.

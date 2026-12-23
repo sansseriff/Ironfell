@@ -102,7 +102,7 @@ commands! {
     selection();
     version();
     doc_tree(query_json: String);
-    scene_views(include_items: bool, model_id: Option<String>);
+    scene_views(include_items: bool, scope: Option<String>);
     doc_find(query_json: String);
     doc_changes(since: u64);
     spatial_query(query_json: String);
@@ -111,6 +111,8 @@ commands! {
     tx_plan(intents: Vec<Json>, instance: String);
     query_lags();
     settled(nodes: Vec<String>);
+    settled_page(source: String);
+    model_status(nodes: Vec<String>);
     inspect_list(node: String, input: String, edit: String);
     library_list();
     library_describe(name: String);

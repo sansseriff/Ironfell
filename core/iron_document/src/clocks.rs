@@ -91,7 +91,7 @@ pub(crate) struct RootRuntime {
     pub(crate) compositions: BTreeMap<NodeId, RunMode>,
     pub(crate) traces: BTreeMap<NodeId, Unit>,
     pub(crate) accs: BTreeMap<NodeId, Unit>,
-    pub(crate) queries: BTreeSet<NodeId>,
+    pub(crate) queries: BTreeMap<NodeId, Unit>,
     pub(crate) entities: BTreeMap<NodeId, Unit>,
     /// Entities under the root that live `Figures` picture, and the
     /// compositions picturing each.
@@ -106,7 +106,7 @@ impl RootRuntime {
         self.compositions.extend(o.compositions.iter().map(|(k, v)| (*k, *v)));
         self.traces.extend(o.traces.iter().map(|(k, v)| (*k, *v)));
         self.accs.extend(o.accs.iter().map(|(k, v)| (*k, *v)));
-        self.queries.extend(o.queries.iter().copied());
+        self.queries.extend(o.queries.iter().map(|(k, v)| (*k, *v)));
         self.entities.extend(o.entities.iter().map(|(k, v)| (*k, *v)));
         self.pictured.extend(o.pictured.iter().map(|(k, v)| (*k, v.clone())));
         self.animates.extend(o.animates.iter().map(|(k, v)| (*k, *v)));
@@ -176,7 +176,7 @@ pub(crate) fn root_runtime(doc: Tree<'_>, root: NodeId) -> RootRuntime {
     for n in doc.nodes_with_in(root, FacetKind::Accumulate).into_iter().filter(|&n| doc.is_live(n)) {
         out.accs.insert(n, owner(n));
     }
-    out.queries.extend(doc.nodes_with_in(root, FacetKind::Query).into_iter().filter(|&n| doc.is_live(n)));
+    out.queries.extend(doc.nodes_with_in(root, FacetKind::Query).into_iter().filter(|&n| doc.is_live(n)).map(|n| (n, owner(n))));
     for e in doc.nodes_of_type_in(root, entity_ty).into_iter().filter(|&n| doc.is_live(n)) {
         out.entities.insert(e, owner(e));
         let by = pictured_in(doc, e);
@@ -241,8 +241,9 @@ pub(crate) struct OwnerIndex {
     /// Per-owner live `Accumulate` nodes and reverse owner lookup.
     pub(crate) accs_by_owner: BTreeMap<Unit, BTreeSet<NodeId>>,
     pub(crate) acc_owner: HashMap<NodeId, Unit>,
-    /// Every live `Query` node.
-    pub(crate) live_queries: BTreeSet<NodeId>,
+    /// Wake the queries in a newly shown unit, including constant-input models.
+    pub(crate) queries_by_owner: BTreeMap<Unit, BTreeSet<NodeId>>,
+    pub(crate) query_owner: HashMap<NodeId, Unit>,
     /// Per-owner live `entity` nodes and reverse owner lookup (for machines).
     pub(crate) entities_by_owner: BTreeMap<Unit, BTreeSet<NodeId>>,
     pub(crate) entity_owner: HashMap<NodeId, Unit>,
@@ -359,13 +360,11 @@ impl OwnerIndex {
                 }
             }
         }
-        for &q in old.queries.difference(&new.queries) {
-            self.live_queries.remove(&q);
-            d.queries_gone.push(q);
-        }
-        for &q in new.queries.difference(&old.queries) {
-            self.live_queries.insert(q);
-            d.queries_added.push(q);
+        for q in keys(&old.queries, &new.queries) {
+            let now = new.queries.get(&q).copied();
+            if old.queries.get(&q).copied() == now { continue; }
+            move_member(&mut self.queries_by_owner, &mut self.query_owner, q, now);
+            if now.is_some() { d.queries_added.push(q); } else { d.queries_gone.push(q); }
         }
         let empty = BTreeSet::new();
         for e in keys(&old.pictured, &new.pictured) {
@@ -442,7 +441,8 @@ impl OwnerIndex {
             && self.trace_owner == other.trace_owner
             && self.accs_by_owner == other.accs_by_owner
             && self.acc_owner == other.acc_owner
-            && self.live_queries == other.live_queries
+            && self.query_owner == other.query_owner
+            && self.queries_by_owner == other.queries_by_owner
             && self.entities_by_owner == other.entities_by_owner
             && self.entity_owner == other.entity_owner
             && self.clips_by_owner == other.clips_by_owner
@@ -606,11 +606,9 @@ impl OwnerIndex {
     /// its clock holds).
     pub(crate) fn compute_active(&self, doc: Tree<'_>, observed: &[NodeId], demand: bool) -> BTreeSet<Unit> {
         let mut active: BTreeSet<Unit> = BTreeSet::new();
-        let mut queue: VecDeque<Unit> = VecDeque::new();
 
         // Shared nodes are always evaluated, and what they read with them.
         active.insert(Unit::Shared);
-        queue.push_back(Unit::Shared);
 
         // Shown compositions; for clocks, only those an open path reaches.
         // What an `on_demand` composition is the only window onto pauses
@@ -622,9 +620,7 @@ impl OwnerIndex {
         for c in shown {
             if demand || open.contains(&c) {
                 let o = Unit::Composition(c);
-                if active.insert(o) {
-                    queue.push_back(o);
-                }
+                active.insert(o);
             }
         }
 
@@ -633,11 +629,15 @@ impl OwnerIndex {
         // read their own cells.
         for &c in &self.run_always {
             let o = Unit::Composition(c);
-            if active.insert(o) {
-                queue.push_back(o);
-            }
+            active.insert(o);
         }
 
+        self.follow_reads(doc, &mut active, |c| demand || open.contains(&c) || self.run_always.contains(&c));
+        active
+    }
+
+    pub(crate) fn follow_reads(&self, doc: Tree<'_>, active: &mut BTreeSet<Unit>, pictured: impl Fn(NodeId) -> bool) {
+        let mut queue: VecDeque<_> = active.iter().copied().collect();
         // Propagate forward from active readers to the owners they read (and from
         // active compositions to the entities they picture).
         while let Some(owner) = queue.pop_front() {
@@ -645,7 +645,7 @@ impl OwnerIndex {
             // seen: on an open path or run always, never one reached only
             // because something reads it (council round 3 of EN-8c).
             if let Unit::Composition(c) = owner
-                && (demand || open.contains(&c) || self.run_always.contains(&c))
+                && pictured(c)
                 && let Some(entities) = self.figures_of_comp.get(&c)
             {
                 // A pictured entity wakes its unit, its outermost entity.
@@ -664,8 +664,6 @@ impl OwnerIndex {
                 }
             }
         }
-
-        active
     }
 }
 

@@ -287,7 +287,7 @@ export async function detachedPicture(engine: DetachedEngine, source: string, op
     models: async () => {
       const caughtUp = caughtUpRule();
       await engine.until(async () => {
-        const r = await engine.command({ op: 'settled', nodes: [] });
+        const r = await engine.command({ op: 'settled_page', source });
         if (r?.ok === false) throw new Error(r.error ?? 'settled failed');
         return caughtUp(r);
       });

@@ -31,7 +31,7 @@ export interface CodeHost {
   view(query: ViewOptions & { scope: string | null; fidelity: 'summary' | 'skeleton' | 'full'; omit_defaults: boolean }): Promise<string>;
   command<C extends CodeCommand>(command: C): Promise<ReplyOf<C>>;
   /** Read `command` now and again whenever what it reads changes; returns stop. */
-  subscribe(command: Extract<DocumentCommand, { op: 'settled' }>, value: (result: Settled) => void): () => void;
+  subscribe(command: Extract<DocumentCommand, { op: 'settled' | 'settled_page' }>, value: (result: Settled) => void): () => void;
   /** A content picture of a composition, its id and its pixel mapping (model/capture-frame.ts). */
   picture(source: string, options?: CaptureOptions): Promise<Picture>;
   /** Intents applied to a throwaway copy of the document, and a picture (runtime/preview.ts). */
@@ -44,7 +44,7 @@ export interface CodeHost {
 type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
-type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'library_list' | 'library_describe' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
 /** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
 const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
@@ -372,9 +372,9 @@ export function caughtUpRule() {
 
 /** The write has already succeeded. A deadline must neither imply readiness
  *  nor invite a retry of the transaction. Keep the last observed busy models. */
-export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: string[] | undefined, timeoutMs = 10_000, signal?: AbortSignal) {
-  // No commit targets means no work. Capture requests all live models.
-  if (nodes?.length === 0) return { codeModels: [], timedOut: false };
+export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, target: string[] | string | undefined, timeoutMs = 10_000, signal?: AbortSignal) {
+  // An empty commit has no work. An unscoped scene read asks for every model.
+  if (Array.isArray(target) && !target.length) return { codeModels: [], timedOut: false };
   const caughtUp = caughtUpRule();
   let abort: (() => void) | undefined;
   let codeModels: Settled['models'] = [];
@@ -386,7 +386,7 @@ export async function waitForModels(host: Pick<CodeHost, 'subscribe'>, nodes: st
       abort = () => reject(signal?.reason);
       signal?.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => resolve(true), timeoutMs);
-      stop = host.subscribe({ op: 'settled', nodes: nodes ?? [] }, (r) => {
+      stop = host.subscribe(typeof target === 'string' ? { op: 'settled_page', source: target } : { op: 'settled', nodes: target ?? [] }, (r) => {
         if (!Array.isArray(r?.models)) return;
         codeModels = r.models;
         if (caughtUp(r)) resolve(false);
@@ -584,7 +584,13 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   // Internal inventories must see every match. Public tree/find keep the interactive default.
   const inventory = (q: object) => readFind({ all: true, ...q });
   const leaves = (nodes: string[], leaf: string) => rpc({ op: 'leaf_json', nodes, leaf });
-  const status = async (nodes: string[]) => nodes.length ? (await rpc({ op: 'settled', nodes })).models : [];
+  const status = async (nodes: string[]) => nodes.length ? (await rpc({ op: 'model_status', nodes })).models : [];
+  async function readyModels(target: string[] | string | undefined) {
+    await ready();
+    const result = await waitForModels(host, target, 10_000, ctx.signal);
+    if (result.timedOut) throw new Error('Models did not settle before reading their output');
+    return result.codeModels;
+  }
   const spatial = <Q extends SpatialQuery>(query: Q) => rpc({ op: 'spatial_query', query });
 
   /** A subtree: `scope` (or the whole document) to `depth`, at most `limit` nodes (500). */
@@ -612,7 +618,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   const near = (comp: string, point: [number, number], radius: number): Promise<SpatialHit[]> => spatial({ in: comp, point, radius });
   const bounds = (ids: string[]): Promise<Record<string, Box | null>> => spatial({ ids });
 
-  const sceneViews = (include_items = false, model_id: string | null = null) => rpc({ op: 'scene_views', include_items, model_id });
+  async function sceneViews(include_items = false, scope: string | null = null) {
+    if (include_items) await readyModels(scope ?? undefined);
+    return rpc({ op: 'scene_views', include_items, scope });
+  }
   const placedItems = (views: SceneView[]) => views.flatMap(({ items, ...view }) => items.map(item => ({ ...view, ...item })));
 
   const isOverrides = (v: unknown) => v === '{}' || (v !== null && typeof v === 'object' && !Array.isArray(v));
@@ -729,7 +738,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     }
     const out: Record<string, unknown> = { id, type: n.type, name: n.name ?? '', parent: n.parent, composition: n.page ?? null, children: n.children ?? [], leaves: n.leaves ?? {} };
     if (n.type === 'code_model') {
-      const [v, [s]] = await Promise.all([leaves([id], 'query.value.data'), status([id])]);
+      const result = await waitForModels(host, [id], 10_000, ctx.signal);
+      const s = result.codeModels.find(m => m.id === id);
+      const v = result.timedOut ? {} : await leaves([id], 'query.value.data');
+      if (result.timedOut) out.error = 'Timed out waiting for model output';
       const l = { ...(n.leaves ?? {}) };
       Object.assign(out, { source: l['query.source']?.resolved, inputs: n.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), data: v[id], sceneItems: s?.sceneItems ?? 0, warnings: s?.warnings });
       for (const k of Object.keys(l)) if (k.startsWith('query.')) delete l[k];
@@ -747,7 +759,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   /** Nodes (searched in Rust) and code models' scene items (`type: 'scene'`) matching every filter. */
   async function query(q: QueryOptions = {}) {
     const items = !q.type || q.type === 'scene';
-    const views = items || q.type === 'group' ? await sceneViews(items) : [];
+    const views = items || q.type === 'group' ? await sceneViews(items, q.in) : [];
     const groups = new Set(views.map(v => v.group));
     const nodes = q.hasMeta || q.key || q.type === 'scene' ? [] : (await inventory({ in: q.in, type: q.type, name: q.name })).nodes
       .filter((n) => !groups.has(n.id) && !groups.has(n.parent ?? ""))
@@ -785,7 +797,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) entries[k] = { before: b[k] ?? null, after: a[k] ?? null };
       return { id: l.id, name: l.name ?? '', entries };
     });
-    const byGroup = new Map((await sceneViews()).map(v => [v.group, { model: v.model, models: v.models }]));
+    const groupIds = new Set([...c.leaves.filter(l => l.leaf === 'repeat.omit').map(l => l.id),
+      ...c.created.flatMap(m => m.parent ? [m.parent] : [])]);
+    const views = (await Promise.all([...groupIds].map(id => sceneViews(false, id)))).flat();
+    const byGroup = new Map(views.map(v => [v.group, { model: v.model, models: v.models }]));
     const groups = new Set(byGroup.keys());
     // Drawn items the person deleted (BL-14): their keys in the scene's repeat.omit.
     const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
@@ -797,7 +812,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     const marks = c.created.filter((m) => SHAPES.has(m.type) && !groups.has(m.parent ?? ""));
     const annotations: any[] = [];
     if (marks.length) {
-      const [box, items] = await Promise.all([bounds(marks.map((m) => m.id)), sceneItems()]);
+      const pages = new Set(marks.flatMap(m => m.page ? [m.page] : []));
+      const items = placedItems((await Promise.all([...pages].map(id => sceneViews(true, id)))).flat());
+      const box = await bounds(marks.map(m => m.id));
       const byId = new Map(items.map((s) => [s.id, s]));
       const detail = new Map((await Promise.all(marks.map((m) => readTree({ scope: m.id, depth: 0, leaves: ['stroke.color', 'fill.color', 'text.content'] })))).map((t) => [t.nodes[0].id, t.nodes[0]]));
       for (const m of marks) {
@@ -1393,7 +1410,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       try {
         const readiness = await waitForModels(host, r.models, 10000, ctx.signal);
         if (replaced()) return stale;
-        const layout = await layoutReport();
+        const layout = readiness.timedOut ? null : await layoutReport(r.layout_pages, readiness);
         // Read after the observations, so they reflect no edit later than `observedVersion`.
         const now = await identify();
         if (now.instance !== this.instance) return stale;
@@ -1409,9 +1426,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   /** What each 2D page's layout gets wrong, as the person's view shows it (BL-16): overlapping
    *  texts, texts running past their container, what runs past the view's edge, a large empty part
    *  of the view. Only pages with a finding. */
-  async function layoutReport(): Promise<Record<string, unknown> | null> {
+  async function layoutReport(affected?: Record<string, string>, commit?: { timedOut: boolean }): Promise<Record<string, unknown> | null> {
     const out: Record<string, unknown> = {};
-    for (const c of await pages()) {
+    const targets = affected ? Object.entries(affected).map(([id, name]) => ({ id, name })) : await pages();
+    for (const c of targets) {
+      if (commit) {
+        const result = await waitForModels(host, c.id, 10_000, ctx.signal);
+        if (result.timedOut) { commit.timedOut = true; break; }
+      } else await readyModels(c.id);
       const r = await spatial({ in: c.id, report: VIEW });
       if (r.overlapCount || r.clippedCount || r.pastEdge?.length || r.largestEmpty) out[`${c.name ?? c.id} (${c.id})`] = r;
     }
@@ -1546,7 +1568,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       return { text, version: at };
     },
     explain: (id: string, options?: ExplainOptions) => explain({ tree, get, sceneItems }, id, options),
-    layoutIssues: layoutReport,
+    layoutIssues: () => layoutReport(),
     verify,
     project: (view: CameraView, point: number[]) => spatial({ ...cameraQuery(view), project: point }),
     unproject: (view: CameraView, pixel: [number, number], depth: number) => spatial({ ...cameraQuery(view), pixel, depth }),

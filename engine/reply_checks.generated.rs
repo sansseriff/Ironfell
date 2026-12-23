@@ -17,6 +17,8 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "scope_log" => check::<crate::document_replies::ScopeLog>(text),
         "room_exchange" => check::<crate::document_replies::Exchange>(text),
         "settled" => check::<crate::document_replies::Settlement>(text),
+        "settled_page" => check::<crate::document_replies::Settlement>(text),
+        "model_status" => check::<crate::document_replies::Settlement>(text),
         "tx_apply" => check::<crate::document_replies::Applied>(text),
         "tx_plan" => check::<crate::document_replies::Planned>(text),
         "scene_views" => check::<crate::document_replies::Scenes>(text),

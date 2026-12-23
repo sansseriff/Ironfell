@@ -33,6 +33,41 @@ pub(super) fn page(doc: Tree<'_>, source: &str) -> Option<NodeId> {
     source.parse().ok().filter(is_page)
         .or_else(|| doc.roots_named(source).into_iter().filter(is_page).min_by_key(|&id| doc.order_path(id)))
 }
+/// Metadata consumed by the dock and side panels. Compare only the
+/// transaction delta, before any of the lists are built or serialized.
+pub(super) fn lists_changed(doc: Tree<'_>, delta: &iron_document::Changes) -> (bool, bool, bool) {
+    use iron_document::FacetKind;
+    let ty = |id| doc.ty_of(id).map(|t| t.name());
+    let mut pages = delta.embeds_changed;
+    let mut narratives = delta.structure.iter().flatten().any(|&id| ty(id) == Some("narrative"));
+    let mut entities = delta.entity_clocks_changed || delta.relations.iter().any(|&(a,b)| {
+        ty(a) == Some("entity") || ty(b) == Some("entity")
+    });
+    for id in delta.created.iter().copied().chain(delta.removed.iter().chain(&delta.moved).map(|&(n,_)| n)) {
+        match ty(id) {
+            Some("composition") => { pages = true; entities = true; }
+            Some("narrative") => narratives = true,
+            Some("entity" | "definition" | "model") if !id.is_expanded() => entities = true,
+            // Deleting a figure tombstones its node and leaves the edge
+            // in place for undo. Neither operation needs a relation delta.
+            _ if !entities && !id.is_expanded() => entities = doc.relations_from(id).any(|r| r.rel == iron_document::RelKind::Figures),
+            _ => {}
+        }
+    }
+    // A group moved between pages can take pictures of entities with it.
+    entities |= delta.moved.iter().any(|&(id,old)| !id.is_expanded() && doc.parent_of(id) != old);
+    for l in &delta.slots {
+        match (l.path.facet, ty(l.node)) {
+            (FacetKind::Name, Some("composition")) => { pages = true; entities = true; }
+            (FacetKind::Composition, _) => pages = true,
+            (FacetKind::Name, Some("narrative")) => narratives = true,
+            (FacetKind::Name | FacetKind::Instance, Some("entity" | "definition")) => entities = true,
+            _ => {}
+        }
+    }
+    (pages, narratives, entities)
+}
+
 fn dims(doc: Tree<'_>, c: NodeId) -> &'static str {
     if matches!(composition::dims(doc, c), Some(composition::Dims::Three)) { "3d" } else { "2d" }
 }
@@ -212,16 +247,21 @@ impl Editor {
             }
             "scene_views" => {
                 let items = arg::<bool>(args, 0)?;
-                store.pull_nodes(&composition::compositions(store.tree()));
-                let scene = items.then(|| spatial(store));
-                iron_spatial::report::scene_views(store, scene.as_ref(), items, arg(args, 1)?)
+                let scope = arg::<Option<String>>(args, 1)?.map(|s| s.parse::<NodeId>()).transpose().map_err(|e| e.to_string())?;
+                let groups = iron_document::scenes::groups(store.tree(), store.reactive(), scope);
+                let scene = items.then(|| {
+                    let pages = pages_of(store.tree(), &groups);
+                    store.pull_nodes(&pages);
+                    iron_spatial::Scene::for_pages(store, &pages)
+                });
+                iron_spatial::report::scene_views(store, scene.as_ref(), items, groups)
             }
             "spatial_query" => {
                 let q: Json = serde_json::from_str(s(0)?).map_err(|e| e.to_string())?;
                 if let Some(ids) = q["ids"].as_array() {
                     let ids: Vec<NodeId> = ids.iter().filter_map(|v| v.as_str()?.parse().ok()).collect();
                     store.pull_nodes(&ids);
-                    let scene = spatial(store);
+                    let scene = iron_spatial::Scene::for_pages(store, &pages_of(store.tree(), &ids));
                     Json::Object(ids.into_iter().map(|id| (id.to_string(), bounds(&scene,id))).collect()).to_string()
                 } else {
                     let page = q["in"].as_str().and_then(|s|s.parse().ok()).ok_or("missing composition")?;
@@ -230,7 +270,7 @@ impl Editor {
                         let drawn = self.gpu.as_ref().and_then(|g| g.solids(page));
                         return Ok(self.solids.ask(store, page, &q, drawn)?.to_string());
                     }
-                    iron_spatial::report::query_2d(store, &spatial(store), page, &q)
+                    iron_spatial::report::query_2d(store, &iron_spatial::Scene::for_page(store, page), page, &q)
                 }
             }
             "layers" => layers(store, s(0)?, s(1)?),
@@ -287,6 +327,12 @@ impl Editor {
             "colors" => colors(store, s(0)?),
             "tokens" => tokens(store),
             "settled" => settled(store, arg(args, 0)?),
+            "settled_page" => settled_page(store, s(0)?),
+            "model_status" => {
+                let ids = arg::<Vec<String>>(args, 0)?.iter().filter_map(|s| s.parse().ok())
+                    .filter(|&id| store.is_live_code_model(id)).collect();
+                model_status(store, ids)
+            }
             "leaf_json" => leaf_json(store, arg(args, 0)?, s(1)?),
             "doc_changes" => json!(store.agent_changes(arg(args, 0)?)).to_string(),
             "doc_tree" | "doc_find" => browse(store, name, s(0)?).unwrap_or_else(fail),
@@ -506,7 +552,9 @@ fn transaction(store: &mut Store, intents: Vec<Json>, label: Option<String>, exp
     let input = TransactionInput { label, actor: Actor::Model, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact };
     let result = match store.apply(input) {
         Ok(applied) => {
-            json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver, "models": store.committed_models(applied.version)})
+            let models = store.committed_models(applied.version);
+            json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver,
+                "models": models, "layout_pages": store.layout_pages(&models)})
         }
         Err(errors) => {
             let errors: Vec<Json> = errors
@@ -557,13 +605,42 @@ fn browse(store: &mut Store, name: &str, query: &str) -> Result<String, String> 
 fn settled(store: &mut Store, nodes: Vec<String>) -> String {
     let all_live = nodes.is_empty();
     let raw_ids: Vec<NodeId> = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();
-    if !raw_ids.is_empty() {
-        store.pull_nodes(&raw_ids);
+    let ids = if all_live {
+        store.live_code_models()
+    } else if raw_ids.iter().all(|&n| store.is_live_code_model(n)) {
+        raw_ids
+    } else {
+        store.code_models_reading(&raw_ids)
+    };
+    let waiting = store.request_models(&ids);
+    model_status(store, waiting)
+}
+
+fn pages_of(doc: Tree<'_>, nodes: &[NodeId]) -> Vec<NodeId> {
+    let pages: std::collections::BTreeSet<_> = nodes.iter().filter_map(|&n| composition::composition_of(doc, n)).collect();
+    pages.into_iter().collect()
+}
+
+fn settled_page(store: &mut Store, source: &str) -> String {
+    if let Ok(id) = source.parse() && store.is_live_code_model(id) {
+        return settled(store, vec![source.to_string()]);
     }
-    let ids = if all_live { store.live_code_models() } else { store.code_models_reading(&raw_ids) };
-    if !ids.is_empty() {
-        store.pull_nodes(&ids);
-    }
+    let doc = store.tree();
+    let pages = if source == "selection" {
+        store.selection().into_iter().filter_map(|(id, _)| composition::composition_of(doc, id)).collect()
+    } else {
+        // Camera, composition, or a subtree for SVG export.
+        crate::picture::target(doc, source).ok().map(|t| t.0)
+            .or_else(|| composition::composition_of(doc, source.parse().ok()?))
+            .into_iter().collect::<Vec<_>>()
+    };
+    store.pull_nodes(&pages);
+    let ids = store.models_for_pages(&pages);
+    let waiting = store.request_models(&ids);
+    model_status(store, waiting)
+}
+
+fn model_status(store: &Store, ids: Vec<NodeId>) -> String {
     use iron_document::Value;
     let leaf = |id, path: &str| path.parse::<iron_document::LeafPath>().ok().and_then(|p| store.resolved(id, p));
     let mut done = true;
@@ -575,7 +652,7 @@ fn settled(store: &mut Store, nodes: Vec<String>) -> String {
             let value = leaf(*id, "query.value");
             let error = leaf(*id, "query.error").as_ref().map(iron_document::query::to_plain).unwrap_or_default();
             let st = status.as_str().unwrap_or("");
-            let busy = store.query_busy(*id) || st == "pending" || st == "idle" || st.is_empty();
+            let busy = store.query_busy(*id) || st == "pending";
             done &= !busy;
             let field = |key| value.as_ref().and_then(|v| v.field(key));
             let data_keys = match field("data") {
@@ -586,6 +663,8 @@ fn settled(store: &mut Store, nodes: Vec<String>) -> String {
             let mut m = json!({"id": n, "status": status, "busy": busy, "published": store.query_published(*id), "sceneItems": items, "dataKeys": data_keys});
             if error.as_str().is_some_and(|e| !e.is_empty()) {
                 m["error"] = error;
+            } else if !busy && st == "idle" && !store.can_request_model(*id) {
+                m["error"] = json!("No model request could be made. Check the model and its input.");
             }
             if let Some(w) = field("warnings").map(iron_document::query::to_plain).filter(|w| w.as_array().is_some_and(|a| !a.is_empty())) {
                 m["warnings"] = w;
@@ -628,12 +707,14 @@ fn entities(store: &Store) -> String {
             let def = iron_document::expand::linked_definition(doc, e)
                 .or_else(|| doc.get::<iron_document::facet::Instance>(e).and_then(|i| i.def.constant()).and_then(|v| v.as_ref()));
             let mut pages: Vec<(NodeId, NodeId, usize)> = Vec::new();
+            let mut positions = std::collections::HashMap::new();
             for f in iron_document::composition::figures_of(doc, e) {
                 let Some(c) = iron_document::composition::composition_of(doc, f) else { continue };
-                match pages.iter_mut().find(|(p, _, _)| *p == c) {
-                    Some((_, _, n)) => *n += 1,
-                    None => pages.push((c, f, 1)),
-                }
+                let i = *positions.entry(c).or_insert_with(|| {
+                    pages.push((c, f, 0));
+                    pages.len() - 1
+                });
+                pages[i].2 += 1;
             }
             let pages: Vec<Json> =
                 pages.into_iter().map(|(c, f, n)| json!({"id": c.to_string(), "name": name(c), "figure": f.to_string(), "figures": n})).collect();
@@ -1353,28 +1434,16 @@ pub(super) fn commit_human(store: &mut Store, label: String, ops: Vec<iron_docum
 }
 
 fn image_demand(store: &Store, source: Option<String>) -> Result<String, String> {
-    use iron_document::{assets, composition::composition_of};
-    let doc = store.tree();
+    use iron_document::assets;
     let pages = if let Some(source) = source {
-        let node = if source.starts_with('#') {
-            source.parse::<NodeId>().map_err(|e| e.to_string())?
-        } else {
-            composition::compositions(doc)
-                .into_iter()
-                .find(|&c| node_name(doc, c).is_some_and(|n| n.eq_ignore_ascii_case(&source)))
-                .ok_or_else(|| format!("no composition named {source}"))?
-        };
-        let root =
-            if doc.live(node).is_some_and(|n| n.ty.name() == "camera") { composition_of(doc, node).ok_or("the camera is in no composition")? } else { node };
-        if !doc.is_live(root) || composition::dims(doc, root).is_none() {
-            return Err("expected a 2D or 3D composition, or a camera in a 3D one".into());
-        }
+        let (root, _, _) = crate::picture::target(store.tree(), &source)?;
         Some(store.pages_shown_from(root))
     } else {
         store.shown_compositions().map(|pages| pages.into_iter().flat_map(|c| store.pages_shown_from(c)).collect())
     };
-    let hashes: std::collections::BTreeSet<_> = assets::images(store)
-        .filter(|(id, _)| pages.as_ref().is_none_or(|p| composition_of(doc, *id).is_some_and(|c| p.contains(&c))))
+    let Some(pages) = pages else { return Ok(json!(assets::live_hashes(store)).to_string()) };
+    let pages = pages.into_iter().collect();
+    let hashes: std::collections::BTreeSet<_> = assets::images_on(store, &pages)
         .filter_map(|(_, asset)| asset.hash().map(str::to_owned))
         .collect();
     Ok(json!(hashes).to_string())
@@ -1572,4 +1641,178 @@ fn inspector_shows_the_reason_without_a_partial_reader_count() {
     assert_eq!(problems.len(), 1);
     assert!(!problems[0].as_str().unwrap().contains("more fail"));
     assert!(!store.problem_causes()[0].readers.is_empty());
+}
+
+#[test]
+fn menu_metadata_follows_page_and_embed_changes_only() {
+    let mut store = Store::new();
+    let mut apply = |xml: &str| {
+        let (tx, plan) = edit::transaction(&store, xml, "fixture", Actor::Human).unwrap();
+        store.apply(tx).unwrap();
+        let delta = store.take_changes();
+        (plan.aliases, lists_changed(store.tree(), &delta))
+    };
+    let (ids, changes) = apply(r#"<edit><composition id="$p" name="shown"><rect id="$r" w="20" h="20"/></composition><composition id="$q" name="other"/></edit>"#);
+    assert!(changes.0);
+    let (p, q, r) = (ids["$p"], ids["$q"], ids["$r"]);
+    assert_eq!(apply(&format!(r#"<edit><set id="{r}" x="5"/></edit>"#)).1, (false, false, false));
+    assert_eq!(apply(&format!(r#"<edit><set id="{p}" name="renamed"/></edit>"#)).1, (true, false, true));
+    let (embed, changes) = apply(&format!(r#"<edit><embed id="$e" in="{p}" source="{q}" w="150" h="150"/></edit>"#));
+    assert!(changes.0);
+    assert!(apply(&format!(r#"<edit><delete id="{}"/></edit>"#, embed["$e"])).1.0);
+}
+
+#[test]
+fn panel_lists_follow_tombstones_and_undo() {
+    use iron_document::narrative;
+    let mut store = Store::new();
+    let (tx, plan) = edit::transaction(&store, r#"<edit>
+        <library name="library"><definition id="$d" name="d"/></library>
+        <model name="model"><entity id="$e" name="e" instance.def="$d"/></model>
+        <composition id="$c" name="home"><group id="$g"><rect id="$f" w="2" h="2"/></group></composition>
+        <composition id="$other" name="other"/>
+        <link rel="figures" from="$f" to="$e"/>
+    </edit>"#, "setup", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    let flags = |store: &mut Store| {
+        let delta = store.take_changes();
+        lists_changed(store.tree(), &delta)
+    };
+    assert!(flags(&mut store).2);
+    for key in ["$f", "$g", "$c"] {
+        let (tx, _) = edit::transaction(&store, &format!(r#"<edit><delete id="{}"/></edit>"#, plan.aliases[key]), "delete", Actor::Human).unwrap();
+        store.apply(tx).unwrap();
+        assert!(flags(&mut store).2, "delete {key}");
+        store.undo(0).unwrap().unwrap();
+        assert!(flags(&mut store).2, "undo {key}");
+    }
+    let op = iron_document::Op::Reparent { id: plan.aliases["$g"], parent: Some(plan.aliases["$other"]), order: iron_document::OrderKey::first() };
+    commit_human(&mut store, "move".into(), vec![op]).unwrap();
+    assert!(flags(&mut store).2);
+    let (_, ops) = narrative::create_ops(store.tree(), "notes", &narrative::parse_markdown("hello"));
+    commit_human(&mut store, "new".into(), ops).unwrap();
+    assert_eq!(flags(&mut store), (false, true, false));
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(flags(&mut store), (false, true, false));
+}
+
+#[test]
+fn settling_a_hidden_chain_waits_for_its_upstream_answer() {
+    let mut store = Store::new();
+    let (tx, plan) = edit::transaction(&store, r#"<edit>
+        <composition id="$p" name="hidden">
+          <let id="$v" name="v" value="1"/>
+          <code_model id="$a" model="code:js" source="a" input="{= record(v: $v)}" debounce="0"/>
+          <code_model id="$b" model="code:js" source="b" input="{= record(x: get($a, 'data', 0))}" debounce="0"/>
+        </composition>
+        <composition id="$q" name="other"><code_model model="code:js" source="other" input="0"/></composition>
+        <composition id="$r" name="show"><embed source="$p" w="100" h="100"/></composition>
+    </edit>"#, "setup", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    store.set_observe_all(false);
+    assert!(store.advance_queries(0.).is_empty());
+    let (a, b) = (plan.aliases["$a"], plan.aliases["$b"]);
+    let answer = |v: i32| Ok(iron_document::query::from_plain(&json!({"data":v})));
+    let read = |store: &mut Store| serde_json::from_str::<Json>(&settled(store, vec![b.to_string()])).unwrap();
+    let page: Json = serde_json::from_str(&settled_page(&mut store, "show")).unwrap();
+    assert_eq!(page["models"].as_array().unwrap().len(), 2);
+    // A missing initial value can defer the first downstream request
+    // until the upstream answer has been published.
+    let mut asked = std::collections::BTreeSet::new();
+    for i in 1..8 {
+        for r in store.advance_queries(i as f64) {
+            asked.insert(r.node);
+            assert!(store.resolve_query(r.node, r.seq, answer(1)));
+        }
+        if read(&mut store)["done"] == true { break; }
+    }
+    assert_eq!(asked, [a, b].into_iter().collect());
+    assert_eq!(read(&mut store)["done"], true);
+    store.take_changes();
+    let (tx, _) = edit::transaction(&store, &format!(r#"<edit><set id="{}" value="3"/></edit>"#, plan.aliases["$v"]), "change", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    assert_eq!(store.layout_pages(&[]).len(), 1);
+    assert_eq!(read(&mut store)["done"], false);
+    let due = store.advance_queries(8.);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].node, a);
+    assert!(store.resolve_query(a, due[0].seq, answer(3)));
+    store.advance_queries(9.);
+    assert_eq!(read(&mut store)["done"], false);
+    let due = store.advance_queries(10.);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].node, b);
+    assert_eq!(due[0].input.field("x"), Some(&iron_document::Value::Number(3.)));
+    assert!(store.resolve_query(b, due[0].seq, answer(3)));
+    store.advance_queries(11.);
+    assert_eq!(read(&mut store)["done"], true);
+}
+
+#[test]
+fn explicit_model_reads_wait_through_shared_or_visible_inputs() {
+    for shared in [true, false] {
+        let mut store = Store::new();
+        let relay = if shared { r#"<let id="$relay" name="relay" value="{= get($a, 'data', 0)}"/>"# } else { "" };
+        let input = if shared { "$relay" } else { "get($a, 'data', 0)" };
+        let xml = format!(r#"<edit>
+            <composition id="$source" name="source">
+                <code_model id="$a" model="code:js" source="a" input="1" debounce="0"/>
+            </composition>
+            {relay}
+            <composition id="$dest" name="dest">
+                <code_model id="$b" model="code:js" source="b" input="{{= record(x: {input})}}" debounce="0"/>
+            </composition>
+            <composition name="reader"><rect x="{{= {input}}}" w="5" h="5"/></composition>
+        </edit>"#);
+        let (tx, plan) = edit::transaction(&store, &xml, "fixture", Actor::Human).unwrap();
+        store.apply(tx).unwrap();
+        store.set_observe_all(false);
+        let ids = plan.aliases;
+        if !shared { store.observe(iron_document::Interest::Nodes(vec![ids["$source"]])); }
+        let due = store.advance_queries(0.);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].node, ids["$a"]);
+        let read = |s: &str| serde_json::from_str::<Json>(s).unwrap();
+        let page = read(&settled_page(&mut store, "reader"));
+        assert_eq!(page["done"], false);
+        assert_eq!(page["models"][0]["id"], ids["$a"].to_string());
+        let model = read(&settled(&mut store, vec![ids["$a"].to_string()]));
+        assert_eq!(model["models"].as_array().unwrap().len(), 1);
+        assert!(store.advance_queries(0.5).is_empty(), "a read must not request downstream consumers");
+        let dependent = read(&settled(&mut store, vec![ids["$b"].to_string()]));
+        assert_eq!(dependent["models"].as_array().unwrap().len(), 2);
+        assert_eq!(dependent["done"], false);
+    }
+}
+
+#[cfg(all(test, feature = "work"))]
+#[test]
+fn hidden_playheads_are_not_visited_on_preview_or_advance() {
+    use iron_document::work;
+    let mut store = Store::new();
+    let xml = format!(r#"<edit><composition id="$p"><rect id="$r" w="10" h="10"/></composition>{}</edit>"#, "<composition/>".repeat(128));
+    let (tx, ids) = edit::transaction(&store, &xml, "fixture", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    for page in composition::compositions(store.tree()) { store.ensure_clock(page).unwrap(); }
+    store.set_observe_all(false);
+    store.observe(iron_document::Interest::Nodes(vec![ids.aliases["$p"]]));
+    store.advance(0.);
+    work::take();
+    store.preview(ids.aliases["$r"], "transform2d.x".parse().unwrap(), iron_document::Value::Number(10.));
+    store.advance(1.);
+    let (_, maps) = work::take();
+    assert_eq!(maps[work::CLOCKS].1, 0);
+}
+
+#[test]
+fn an_unconfigured_model_is_diagnosable_without_an_endless_wait() {
+    let mut store = Store::new();
+    let (tx, plan) = edit::transaction(&store, r#"<edit><composition><code_model id="$m" model="" source="run()" input="1"/></composition></edit>"#, "fixture", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    store.set_observe_all(false);
+    assert!(store.advance_queries(0.).is_empty());
+    let answer: Json = serde_json::from_str(&settled(&mut store, vec![plan.aliases["$m"].to_string()])).unwrap();
+    assert_eq!(answer["done"], true);
+    assert!(answer["models"][0]["error"].is_string());
+    assert!(!store.query_tick_due());
 }

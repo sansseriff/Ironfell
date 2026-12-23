@@ -244,7 +244,7 @@
   function connectPorts(from: string, to: string, dir: string | null) {
     return dir === "out" ? author("connect", { a: from, b: to }) : author("connect", { a: to, b: from });
   }
-  const currentPage = $derived(activeView.source ? doc.compositions.find((c) => !c.session && (c.id === activeView.source || c.name === activeView.source)) ?? null : null);
+  const currentPage = $derived(activeView.source ? doc.composition(activeView.source, false) ?? null : null);
   async function pictureHere(entity: string, page: string) {
     const r = await author("picture_here", { entity, page, x: 40, y: 40 });
     const made = r?.ok ? r.made : undefined;

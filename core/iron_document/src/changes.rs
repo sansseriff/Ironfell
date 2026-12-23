@@ -67,6 +67,11 @@ pub struct Changes {
     /// What moved spatially, classified for the spatial index: structure,
     /// placements, local shapes.
     pub geometry: GeometryChanges,
+    /// The page picker follows changes in the embed graph, including the
+    /// last virtual embed disappearing without an authored edit.
+    pub embeds_changed: bool,
+    /// The Entities panel displays whether each entity's clock runs.
+    pub entity_clocks_changed: bool,
     pub revisions: Revisions,
     /// How deep each created or removed node was when it was noted: the
     /// order `sorted` puts them in, since a removed node's ancestry can
@@ -99,6 +104,7 @@ impl Changes {
             && self.structure.is_empty()
             && self.loaded.is_empty()
             && self.unloaded.is_empty()
+            && !self.embeds_changed && !self.entity_clocks_changed
             && self.geometry.is_empty()
     }
 
@@ -141,6 +147,8 @@ impl Changes {
 
     /// Add `later`, taken after this.
     pub fn merge(&mut self, later: Changes) {
+        self.embeds_changed |= later.embeds_changed;
+        self.entity_clocks_changed |= later.entity_clocks_changed;
         self.values.extend(later.values);
         self.created.extend(later.created);
         self.removed.extend(later.removed);

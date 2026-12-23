@@ -62,7 +62,7 @@ function makeWorker(o: Options = {}) {
         },
         tx_apply: () => o.apply ?? { ok: true, aliases: { $n1: '#40' } },
         // Each ask publishes the request before it: a shot is caught up on its own third ask.
-        settled: () => { this.seq++; return { done: false, seq: this.seq, models: [{ id: '#7', busy: true, published: this.seq - 1 }] }; },
+        settled_page: () => { this.seq++; return { done: false, seq: this.seq, models: [{ id: '#7', busy: true, published: this.seq - 1 }] }; },
         picture: () => {
           const [source] = m.args;
           if (o.refuse?.includes(source)) return { ok: false, error: `no composition ${source}` };
@@ -136,8 +136,8 @@ describe('tx.preview shots', () => {
     const r = await runPreview(saved(6), { intents: '[]', shots: [{ source: '#1' }, { source: '#2' }] }, 2_000);
     expect(r).toMatchObject({ ok: true, version: 6, shots: [{ ok: true, image: { name: '#1' } }, { ok: true, image: { name: '#2' } }] });
     // Three asks per shot (the clock's answer to a request after each shot's first ask), each before its picture.
-    const order = Fake.made[0].calls.map((c) => c.fn).filter((fn) => fn === 'settled' || fn === 'picture');
-    expect(order).toEqual(['settled', 'settled', 'settled', 'picture', 'settled', 'settled', 'settled', 'picture']);
+    const order = Fake.made[0].calls.map((c) => c.fn).filter((fn) => fn === 'settled_page' || fn === 'picture');
+    expect(order).toEqual(['settled_page', 'settled_page', 'settled_page', 'picture', 'settled_page', 'settled_page', 'settled_page', 'picture']);
   });
 
   test('a rejected transaction answers its errors and takes no shot', async () => {

@@ -21,7 +21,7 @@ function bench() {
       switch (command.op) {
         case 'version': return { version: 1, instance: 'i1', scope: 's' };
         case 'tokens': return { dark: true, tokens: TOKENS };
-        case 'tx_apply': writes.push(command.request); return { ok: true, version: 2, aliases: {}, models: [] };
+        case 'tx_apply': writes.push(command.request); return { ok: true, version: 2, layout_pages: {}, aliases: {}, models: [] };
         case 'doc_changes': return { since: command.since, version: 2, gap: false, leaves: [], created: [], deleted: [] };
         default: return { version: 1, nodes: [], truncated: false, total: 0 };
       }

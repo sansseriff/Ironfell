@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { writeFileSync } from "node:fs";
+import { engineSession } from "./engine-session.mjs";
 import { settled } from "./settled.mjs";
 const base = process.env.BASE ?? "http://localhost:5385/Ironfell/";
 const panels = (process.env.PANELS ?? "layers,tour,entities,model,library").split(",");
@@ -14,29 +15,7 @@ const results = {},
   failures = [];
 
 async function meter(page) {
-  const cdp = await page.context().newCDPSession(page);
-  const pending = new Map();
-  let sessionId,
-    seq = 0;
-  cdp.on("Target.attachedToTarget", (e) => {
-    if (e.targetInfo.type === "worker" && e.targetInfo.url.includes("/worker.ts")) sessionId = e.sessionId;
-  });
-  cdp.on("Target.receivedMessageFromTarget", (e) => {
-    const { id, result, error } = JSON.parse(e.message);
-    if (!pending.has(id)) return;
-    const { resolve, reject } = pending.get(id);
-    pending.delete(id);
-    if (error) reject(Error(error.message));
-    else resolve(result);
-  });
-  await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: false });
-  assert(sessionId, "engine worker missing");
-  async function worker(method, params = {}) {
-    const id = ++seq;
-    const reply = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-    await cdp.send("Target.sendMessageToTarget", { sessionId, message: JSON.stringify({ id, method, params }) });
-    return reply;
-  }
+  const { cdp, worker } = await engineSession(page);
   await cdp.send("Performance.enable");
   const main = async () =>
     (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "ThreadTime").value * 1000;
@@ -117,6 +96,8 @@ async function fixture(browser, kind) {
   const size = typeof kind === "number" ? kind : 0;
   if (size)
     await edit('<composition name="hidden" dims="3d">' + '<light kind="point"/>'.repeat(size) + "</composition>");
+  // Grow the number of roots independently of the open tab count.
+  if (size) await edit("<composition/>".repeat(Math.ceil(size / 8)));
   const { $p, $q, $square } = await edit(
     '<composition id="$q" name="other"/><composition id="$p" name="probe"><rect id="$square" x="300" y="250" w="120" h="120" color="#336699"/></composition>',
   );
@@ -226,6 +207,11 @@ async function fixture(browser, kind) {
       const perDraw = draws ? { worker: out.worker / draws, main: out.main / draws } : null;
       results[name] = { ...out, ticks, draws, perDraw, work, calls };
       check(!work.asks, "unexpected model request");
+      if (action !== "switch") {
+        for (const key of ["compositions", "narrative_list", "composition_info", "entities"]) {
+          check(!calls[key], "unrelated " + key + " read");
+        }
+      }
       check(!calls.narrative_values && !calls.narrative_value, "unrelated mark evaluated");
       if (action === "idle") check(!ticks, "awake while idle");
       if (action === "drag" || action === "pan") check(draws >= 30, "missed input");

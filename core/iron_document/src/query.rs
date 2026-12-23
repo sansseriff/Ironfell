@@ -122,8 +122,6 @@ struct State {
     /// What `value` answers.
     answers: Option<Ask>,
     error: Option<String>,
-    /// A request is out, or one will go once the input rests.
-    waiting: bool,
     /// The frame (`advance` call) the input last changed in, and whether its
     /// answer is still to be published (bitter-lesson BL-11's latency count).
     changed_frame: u64,
@@ -151,8 +149,10 @@ pub struct Queries {
     /// at rest is not visited each frame).
     dirty: std::collections::BTreeSet<NodeId>,
     /// The queries waiting: a request out, or one to go once the input
-    /// rests (visited each frame, for their debounce).
+    /// rests. Only the latter stays dirty while awaiting its deadline.
     waiting: std::collections::BTreeSet<NodeId>,
+    /// Permission for one dispatch. Subscriptions renew it on the next read.
+    requested: std::collections::BTreeSet<NodeId>,
     /// What the queries last published, by leaf.
     shown: BTreeMap<Leaf, Value>,
     /// Frames so far: `advance` calls with a new `now` (the host may ask
@@ -230,14 +230,14 @@ impl Queries {
     }
 
     /// What changed to publish at `now` (seconds on the host's clock), and
-    /// the requests that became due, visiting the dirty and the waiting
-    /// queries only. `wanted` says whether anything reads a query.
-    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
+    /// the requests that became due. A request in flight has no work
+    /// until an input changes or its host responds.
+    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
         if self.last_now != Some(now) {
             self.last_now = Some(now);
             self.frame += 1;
         }
-        let visit: Vec<NodeId> = std::mem::take(&mut self.dirty).into_iter().chain(self.waiting.iter().copied()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let visit = std::mem::take(&mut self.dirty);
         let mut out = BTreeMap::new();
         let mut due = Vec::new();
         for n in visit {
@@ -251,7 +251,8 @@ impl Queries {
             let st = self.states.entry(n).or_default();
             let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
             let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-            let wanted = |n: NodeId| wanted(n) || is_code(&model);
+            let explicit = self.requested.remove(&n);
+            let wanted = explicit || wanted(n, is_code(&model));
             // A failed input asks nothing: the query keeps what it has.
             if let Some(input) = input {
                 let now_seen = Some((model.clone(), source, input));
@@ -263,12 +264,14 @@ impl Queries {
                 }
             }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
-            let rested = st.asked.is_none() || now - st.changed_at >= debounce;
+            // A one-shot read cannot wait indefinitely for a moving
+            // input to rest, or keep requesting after its reader leaves.
+            let rested = explicit || st.asked.is_none() || now - st.changed_at >= debounce;
             if let Some((model, source, input)) = &st.seen
                 && !model.is_empty()
                 && st.asked != st.seen
                 && rested
-                && wanted(n)
+                && wanted
             {
                 self.seq += 1;
                 st.linked.clear();
@@ -276,8 +279,9 @@ impl Queries {
                 st.asked = st.seen.clone();
                 due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
             }
-            st.waiting = st.pending.is_some() || (st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted(n));
-            if st.waiting {
+            let debouncing = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted;
+            if debouncing { self.dirty.insert(n); }
+            if st.pending.is_some() || debouncing {
                 self.waiting.insert(n);
             } else {
                 self.waiting.remove(&n);
@@ -332,7 +336,7 @@ impl Queries {
         st.linked.clear();
         st.pending = Some(self.seq);
         st.asked = st.seen.clone();
-        st.waiting = true;
+        self.dirty.insert(n); // publish the new pending status once
         self.waiting.insert(n);
         Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new(), action: None })
     }
@@ -362,13 +366,39 @@ impl Queries {
                 && state.pending.take().is_some()
             {
                 state.asked = None;
+                self.dirty.insert(*n);
             }
         }
     }
 
+    pub(crate) fn requested(&self, n: NodeId) -> bool {
+        self.requested.contains(&n)
+    }
+
+    pub(crate) fn busy(&self, n: NodeId) -> bool {
+        self.dirty.contains(&n) || self.waiting.contains(&n)
+    }
+
+    /// `settled` can be polled. A current answer must not schedule another frame.
+    pub(crate) fn request(&mut self, n: NodeId, read: impl Fn(Leaf) -> Option<Value>) {
+        if self.requested(n) { return; }
+        // A failed input or absent model has no answer to wait for. A
+        // subsequent change wakes it through the usual input watches.
+        let Some(input) = read(leaf(n, "input")) else { return };
+        let model = read(leaf(n, "model"));
+        if model.as_ref().and_then(Value::as_str).is_none_or(str::is_empty) { return; }
+        if self.states.get(&n).and_then(|s| s.asked.as_ref()).is_some_and(|(m, s, v)| {
+            &input == v
+                && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(s.as_str())
+                && model.as_ref().and_then(Value::as_str) == Some(m.as_str())
+        }) { return; }
+        self.requested.insert(n);
+        self.dirty.insert(n);
+    }
+
     /// The queries the next advance visits.
     pub fn to_visit(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.dirty.iter().chain(&self.waiting).copied()
+        self.dirty.iter().copied()
     }
 
     /// Visit `nodes` at the next advance.
@@ -385,6 +415,7 @@ impl Queries {
     /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
     pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
         self.states.remove(&n);
+        self.requested.remove(&n);
         self.waiting.remove(&n);
         self.dirty.remove(&n);
         OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
@@ -470,7 +501,7 @@ impl Queries {
 
     /// Debounced or unsent work still needs time, an in-flight request can wake the host on completion.
     pub(crate) fn tick_due(&self) -> bool {
-        !self.dirty.is_empty() || self.waiting.iter().any(|n| self.states.get(n).is_some_and(|s| s.pending.is_none() || s.asked != s.seen))
+        !self.dirty.is_empty()
     }
 
     /// Whether any request is unanswered: the host keeps frames coming.

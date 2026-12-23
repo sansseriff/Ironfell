@@ -319,10 +319,11 @@ fn a_code_model_in_a_definition_runs_per_instance() {
       <place def="$d" in="$c" name="two" x="100" y="0" n="2" w="300"/>
     </edit>"##).unwrap();
     let due = store.advance_queries(0.0);
-    // The template itself (it shows the defaults) and each picture.
+    // Library blueprints have no runtime. Both placed kernels run.
+    assert!(due.iter().all(|r| store.is_live_code_model(r.node)));
     let mut asked: Vec<(f64, f64)> = due.iter().map(|r| { let i = query::to_plain(&r.input); (i["n"].as_f64().unwrap(), i["w"].as_f64().unwrap()) }).collect();
     asked.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    assert_eq!(asked, vec![(1.0, 100.0), (1.0, 100.0), (2.0, 300.0)]);
+    assert_eq!(asked, vec![(1.0, 100.0), (2.0, 300.0)]);
     for r in &due {
         let n = query::to_plain(&r.input)["n"].as_f64().unwrap();
         store.resolve_query(r.node, r.seq, Ok(query::from_plain(&serde_json::json!({ "data": {}, "scene": [ { "x": n * 10.0 } ] }))));
@@ -650,4 +651,93 @@ fn replacing_the_model_host_retries_only_unanswered_reads() {
     assert!(store.resolve_query(retry.node, retry.seq, Ok(Value::Number(2.))));
     store.disconnect_models();
     assert!(store.advance_queries(0.2).is_empty());
+}
+
+#[test]
+fn a_hidden_model_waits_for_first_demand() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let c = named(&store, "C");
+    store.set_observe_all(false);
+    assert!(store.advance_queries(0.).is_empty(), "hidden before its first request");
+    let shown = store.observe(Interest::Nodes(vec![c]));
+    let due = store.advance_queries(1.);
+    assert_eq!(due.len(), 1);
+    store.unobserve(shown);
+    let ask = &due[0];
+    assert!(store.resolve_query(ask.node, ask.seq, Ok(query::from_plain(&serde_json::json!({"scene":[]})))));
+    assert!(store.advance_queries(2.).is_empty());
+    assert!(store.pending_queries().is_empty());
+}
+
+#[test]
+fn a_hidden_pending_model_defers_new_input_until_asked() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let p = named(&store, "pitch");
+    let ask = store.advance_queries(0.).pop().unwrap();
+    store.set_observe_all(false);
+    edit(&mut store, &format!(r#"<edit><set id="{p}" value="3"/></edit>"#)).unwrap();
+    assert!(store.advance_queries(1.).is_empty());
+    assert!(store.resolve_query(ask.node, ask.seq, Ok(query::from_plain(&serde_json::json!({"scene":[]})))));
+    assert!(store.advance_queries(2.).is_empty());
+    assert!(!store.query_tick_due());
+    store.request_models(&[ask.node]);
+    let next = store.advance_queries(3.).pop().unwrap();
+    assert_eq!(next.input.field("pitch"), Some(&Value::Number(3.)));
+    assert!(store.resolve_query(next.node, next.seq, Ok(Value::Number(3.))));
+    assert!(store.advance_queries(4.).is_empty());
+    store.request_models(&[ask.node]);
+    assert!(!store.query_tick_due());
+}
+
+#[test]
+fn a_mark_reading_a_sleeping_model_requests_only_that_model() {
+    let mut store = Store::new();
+    edit(&mut store, &SCENE.replace("</edit>", r#"<let id="$display" in="$c" name="display" value="{= get($m, 'data', 0)}"/>
+        <code_model in="$c" name="other" model="code:js" source="other()" debounce="0" input="1"/></edit>"#)).unwrap();
+    let display = named(&store, "display");
+    store.set_observe_all(false);
+    assert!(store.advance_queries(0.).is_empty());
+    let leaf = Leaf { node: display, path: path("let.value") };
+    store.pull_reads(&[leaf]);
+    let batch = store.advance_queries(1.);
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].source, "run()");
+    assert!(store.resolve_query(batch[0].node, batch[0].seq, Ok(query::from_plain(&serde_json::json!({"data": 7})))));
+    assert!(store.advance_queries(2.).is_empty());
+    store.pull_reads(&[leaf]);
+    assert_eq!(store.resolved(leaf.node, leaf.path), Some(Value::Number(7.)));
+    assert!(!store.query_tick_due());
+}
+
+#[test]
+fn shared_or_visible_readers_keep_a_hidden_model_in_demand() {
+    for holder in ["", r#" in="$shown""#] {
+        let mut store = Store::new();
+        edit(&mut store, &SCENE.replace("</edit>", &format!(r#"<composition id="$shown" name="shown"/>
+          <let{holder} name="reader" value="{{= get($m, 'data', 0)}}"/></edit>"#))).unwrap();
+        let shown = named(&store, "shown");
+        store.set_observe_all(false);
+        store.observe(Interest::Nodes(vec![shown]));
+        assert_eq!(store.advance_queries(0.).len(), 1);
+    }
+}
+
+#[test]
+fn an_explicit_read_does_not_subscribe_to_a_moving_input() {
+    let mut store = Store::new();
+    edit(&mut store, &SCENE.replace(r#"<let in="$c" id="$p""#, r#"<let id="$p""#)).unwrap();
+    let (m, p) = (named(&store, "solver"), named(&store, "pitch"));
+    store.set_observe_all(false);
+    store.request_models(&[m]);
+    let ask = store.advance_queries(0.).pop().unwrap();
+    assert!(store.resolve_query(m, ask.seq, Ok(Value::Number(1.))));
+    for i in 2..6 {
+        edit(&mut store, &format!(r#"<edit><set id="{p}" value="{i}"/></edit>"#)).unwrap();
+        assert!(store.advance_queries(i as f64).is_empty());
+        assert!(!store.query_tick_due());
+    }
+    store.request_models(&[m]);
+    assert_eq!(store.advance_queries(6.)[0].input.field("pitch"), Some(&Value::Number(5.)));
 }

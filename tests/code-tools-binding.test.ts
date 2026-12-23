@@ -37,7 +37,7 @@ function engine(first: Doc) {
         case 'tx_apply': {
           if (command.instance !== d.instance) return { ok: false, error: 'the document was replaced', version: d.version };
           d.writes.push(command.request);
-          return { ok: true, version: ++d.version, aliases: {}, models: d.models ?? [] };
+          return { ok: true, version: ++d.version, layout_pages: {'#1': 'main'}, aliases: {}, models: d.models ?? [] };
         }
         case 'doc_changes':
           since.push(command.since);
@@ -170,7 +170,7 @@ describe('a run writes only the document it began on (4A-1)', () => {
     for (const notify of [true, false]) {
       const e = engine({ ...a, writes: [] });
       // Replaced after the write, while the layout report reads.
-      e.before.tx_apply = () => { e.before.doc_find = () => { e.before.doc_find = undefined; e.replace({ ...b, writes: [] }, { notify }); }; };
+      e.before.tx_apply = () => { e.before.spatial_query = () => { e.before.spatial_query = undefined; e.replace({ ...b, writes: [] }, { notify }); }; };
       const r = await makeCodeTools(e.host).run(`${SET} return await tx.commit();`);
       expect(r).toMatchObject({ ok: true, returned: { ok: true, version: 5, stale: true, codeModels: [], timedOut: false } });
       expect(e.ops().filter((op) => op === 'tx_apply')).toHaveLength(1);
@@ -260,7 +260,7 @@ describe('a run writes only the document it began on (4A-1)', () => {
     const settled = { done: true, seq: 2, models: [{ id: '#7', status: 'ready', busy: false, published: 2 }] };
     const host: CodeHost = { ...e.host, subscribe: (_, value) => { value(settled as any); return () => {}; } };
     // After the write, while the layout report reads, the person edits A twice.
-    e.before.tx_apply = () => { e.before.doc_find = () => { e.before.doc_find = undefined; a.version += 2; }; };
+    e.before.tx_apply = () => { e.before.spatial_query = () => { e.before.spatial_query = undefined; a.version += 2; }; };
     const r = await makeCodeTools(host).run(`${SET} return await tx.commit();`);
     expect(r).toMatchObject({ ok: true, returned: { ok: true, version: 5, observedVersion: 7, timedOut: false, codeModels: settled.models } });
     expect(r.returned).not.toHaveProperty('stale');

@@ -75,7 +75,7 @@
   // (TimelinePanel.svelte, timeline.md §12.3).
   const timeline = $derived(spec.source === "timeline");
   const composition = $derived(
-    doc.compositions.find((c) => c.id === spec.source || c.name === spec.source) ?? null,
+    doc.composition(spec.source) ?? null,
   );
   const is3d = $derived(
     !!composition && !composition.session && composition.dims === "3d" && spec.source !== "library" && !timeline,

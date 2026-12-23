@@ -375,6 +375,15 @@ impl Document {
         self.refs_to.get(&n).into_iter().flatten().copied()
     }
 
+    /// The session's references to a node, skipping authored references
+    /// (a page can be embedded on many unrelated pages).
+    pub(crate) fn session_refs_to(&self, n: NodeId) -> impl Iterator<Item = Leaf> + '_ {
+        let first = Leaf { node: NodeId::from_raw(crate::id::SESSION_BASE), path: crate::facet::LeafPath {
+            facet: *crate::facet::FacetKind::ALL.iter().min().unwrap(), field: "",
+        }};
+        self.refs_to.get(&n).into_iter().flat_map(move |refs| refs.range(first..)).copied()
+    }
+
     /// The live roots of type `ty`, in id order.
     pub fn roots_of_type(&self, ty: TypeId) -> impl Iterator<Item = NodeId> + '_ {
         self.root_types.get(&ty).into_iter().flatten().copied()

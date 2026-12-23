@@ -383,8 +383,13 @@ a layout, repeat or constraint does not start the hidden page's clock.
 Layers and Inspector read diagnostics by displayed row. The current rules in
 `demand.rs` supersede the early restrictions above. A shared variable reading
 a page keeps that page awake, just like a shown page reading it.
-Next check other broad change consumers, requests before a model's first
-answer and memory after tabs hide and close.
+The [follow-up audit](../benchmarks/render/hidden-pages.md#follow-up-audit-of-iron_engine)
+covers the dock, SDK, saving, presence and every side panel. A model hidden
+before its first request now waits for demand. A one-shot model read follows
+upstream requests without starting a clock. Hiding the last 3D page drops
+its drawing, closing its tab releases no further measured GPU bytes.
+The graph stays loaded. Next measure snapshot and compaction work separately
+under [large documents](specs/large-documents.md).
 
 ### EN-14: done (2026-11-26)
 

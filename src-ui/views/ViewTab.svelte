@@ -32,14 +32,14 @@
   const doc = controllerManager.docClient;
   /** The document composition this tab shows, by id; none for the app's views. */
   const composition = $derived(
-    spec?.notation === "composition" && spec.source.startsWith("#") ? doc.compositions.find((c) => c.id === spec.source && !c.session) : undefined,
+    spec?.notation === "composition" && spec.source.startsWith("#") ? doc.composition(spec.source, false) : undefined,
   );
 
   /** Whether the composition this tab shows (by id or by name, as the Main
    *  view names `main`) holds a problem (the engine's `problems` event). */
   const troubled = $derived.by(() => {
     if (spec?.notation !== "composition" || !problems.compositions.length) return false;
-    const id = spec.source.startsWith("#") ? spec.source : doc.compositions.find((c) => c.name === spec.source)?.id;
+    const id = spec.source.startsWith("#") ? spec.source : doc.composition(spec.source)?.id;
     return !!id && problems.compositions.includes(id);
   });
 

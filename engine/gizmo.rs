@@ -3,7 +3,7 @@
 //! which is along the node's own.
 use crate::stage::{Ray, Stage, pose};
 use glam::{DAffine3, DQuat, DVec3, EulerRot};
-use iron_document::{NodeId, Store, Value, composition, handle::Handle};
+use iron_document::{Leaf, NodeId, Store, Value, composition, handle::Handle};
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
 use std::f64::consts::{PI, TAU};
 
@@ -48,7 +48,7 @@ struct Start {
     /// Its parent's place in the world.
     parent: DAffine3,
     pos: DVec3,
-    turn: DQuat,
+    angles: DVec3,
     scale: DVec3,
 }
 
@@ -57,6 +57,7 @@ pub struct Drag {
     pub part: Option<Part>,
     pub stage: Stage,
     starts: Vec<Start>,
+    written: std::collections::BTreeSet<Leaf>,
     pivot: DVec3,
     axis: DVec3,
     from: Grab,
@@ -107,9 +108,12 @@ impl Start {
             id,
             parent: above.map_or(DAffine3::IDENTITY, |p| pose(doc, p)),
             pos: vec3(doc, id, POS, 0.),
-            turn: DQuat::from_euler(EulerRot::XYZ, turn.x, turn.y, turn.z),
+            angles: turn,
             scale: vec3(doc, id, SCALE, 1.),
         }
+    }
+    fn turn(&self) -> DQuat {
+        DQuat::from_euler(EulerRot::XYZ, self.angles.x, self.angles.y, self.angles.z)
     }
     fn at(&self) -> DVec3 {
         self.parent.transform_point3(self.pos)
@@ -146,7 +150,7 @@ impl<'a> Gizmo<'a> {
         let pivot = starts.iter().map(Start::at).sum::<DVec3>() / starts.len() as f64;
         let unit = stage.pixel(pivot)? * dpr;
         let sight = stage.toward(pivot);
-        let own = (starts.len() == 1).then(|| starts[0].held() * starts[0].turn);
+        let own = (starts.len() == 1).then(|| starts[0].held() * starts[0].turn());
         let all = |key: &str| ids.iter().all(|&id| free(doc, id, key));
         let mut parts = vec![];
         let turns = ROT.into_iter().all(all);
@@ -328,7 +332,7 @@ impl Drag {
 
     fn new(doc: &Store, stage: &Stage, ids: &[NodeId], pivot: DVec3, axis: DVec3, from: Grab) -> Self {
         let starts = ids.iter().map(|&id| Start::read(doc, id)).collect();
-        Self { part: None, stage: stage.clone(), starts, pivot, axis, from, turned: 0., last: 0., moved: false }
+        Self { written: Default::default(), part: None, stage: stage.clone(), starts, pivot, axis, from, turned: 0., last: 0., moved: false }
     }
 
     /// Where round the ring the pointer is.
@@ -383,33 +387,53 @@ impl Drag {
         }
         self.moved = true;
         let many = self.starts.len() > 1;
+        // Decide which source to drive before any preview can move a
+        // coupled axis. A previously driven axis can also return to zero.
+        let mut targets = std::collections::BTreeMap::new();
         for s in &self.starts {
-            let mut put = |keys: [&str; 3], v: DVec3| {
-                for (key, value) in keys.into_iter().zip(v.to_array()) {
-                    let path = key.parse().unwrap();
-                    if doc.resolved(s.id, path).and_then(|v| v.as_f64()).is_some_and(|prev| (prev - value).abs() < 1e-12) { continue; }
-                    if let Err(why) = doc.preview_target(s.id, path, Value::Number(value)) {
-                        log::debug!("{}.{key}: {why}", s.id);
-                    }
+            let mut put = |keys: [&str; 3], start: DVec3, v: DVec3| {
+                for (i, key) in keys.into_iter().enumerate() {
+                    let leaf = Leaf { node: s.id, path: key.parse().unwrap() };
+                    let delta = (v[i] - start[i]).abs();
+                    if delta < 1e-12 && !self.written.contains(&leaf) { continue; }
+                    let value = if delta < 1e-12 { start[i] } else { v[i] };
+                    let source = match doc.handle(s.id, leaf.path) {
+                        Handle::Linear { source, .. } | Handle::Alias { source } => source,
+                        Handle::Locked(_) => continue,
+                        _ => leaf,
+                    };
+                    let best = targets.entry(source).or_insert((delta, leaf, value));
+                    if delta > best.0 { *best = (delta, leaf, value); }
                 }
             };
             if let Some((i, by)) = grow {
                 let mut scale = s.scale;
                 scale[i] *= by;
-                put(SCALE, scale);
+                put(SCALE, s.scale, scale);
                 continue;
             }
             let turning = matches!(self.part, Some(Part::Turn(_) | Part::Roll));
             if turning {
                 let held = s.held();
-                let (x, y, z) = (held.inverse() * spin * held * s.turn).normalize().to_euler(EulerRot::XYZ);
-                put(ROT, DVec3::new(x, y, z));
+                let (x, y, z) = (held.inverse() * spin * held * s.turn()).normalize().to_euler(EulerRot::XYZ);
+                // Euler angles have two equivalent branches and may
+                // contain whole turns. Stay nearest the authored angles.
+                let near = |v: DVec3| s.angles + (v - s.angles + DVec3::splat(PI)).rem_euclid(DVec3::splat(TAU)) - DVec3::splat(PI);
+                let a = near(DVec3::new(x, y, z));
+                let b = near(DVec3::new(x + PI, PI - y, z + PI));
+                put(ROT, s.angles, if a.distance_squared(s.angles) <= b.distance_squared(s.angles) { a } else { b });
             }
             if !turning || many {
                 let to = self.pivot + spin * (s.at() - self.pivot) + shift_by;
                 // What did not move keeps its number exactly.
                 let by = s.parent.inverse().transform_vector3(to - s.at());
-                put(POS, s.pos + by);
+                put(POS, s.pos, s.pos + by);
+            }
+        }
+        for (_, leaf, value) in targets.into_values() {
+            match doc.preview_target(leaf.node, leaf.path, Value::Number(value)) {
+                Ok(()) => { self.written.insert(leaf); }
+                Err(why) => log::debug!("{leaf}: {why}"),
             }
         }
     }

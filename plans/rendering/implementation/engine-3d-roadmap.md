@@ -112,7 +112,11 @@ kernel shape and turning the rack wrote 40,960, 320, 3,168 and 40,960 bytes
 respectively. TD-2 must share rows across cameras and narrow those updates.
 The fast smoke, editor interactions, 3D editing, planes, lighting, edges, boxes
 and demos passed. The Bun suite still fails the same 17 preview tests as the
-baseline (357 passed, 9 skipped). Net +273 against +700.
+baseline (357 passed, 9 skipped). Review reproduced an arrow cancelling its own input through a second axis.
+The fix chooses one requested axis per input before previewing. All nine stage
+tests passed, including coupled movement, rotation and scale. Fast smoke and
+3D editing at both densities passed again on the same iron_engine setup.
+Net +297 against +700.
 The native host still depends on the frozen Bevy engine and cannot build with
 schema 29. Merge TD-1 only after the native removal stack.
 

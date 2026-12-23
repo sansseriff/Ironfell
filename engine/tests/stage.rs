@@ -15,7 +15,7 @@ fn apply(doc: &mut Store, ops: Vec<Op>) {
     let input = TransactionInput { label: "t".into(), actor: Actor::Model, ts: 0, idempotency_key: None, exact: false, ops };
     doc.apply(input).unwrap();
 }
-fn scene(markup: &str) -> (Store, impl Fn(&str) -> NodeId) {
+fn scene(markup: &str) -> (Store, impl Fn(&str) -> NodeId + use<>) {
     let mut doc = Store::new();
     let markup = format!(r#"<edit><composition id="$c" name="world" dims="3d">{markup}</composition></edit>"#);
     let plan = iron_document::edit::plan(&doc, &markup, None).unwrap_or_else(|e| panic!("{}", e.message()));
@@ -199,4 +199,59 @@ fn world_y_arrow_drives_the_local_x_input_under_a_quarter_turn() {
     assert!((read(&doc) - 58. * unit).abs() < 1e-8);
     doc.undo(0).unwrap().unwrap();
     assert_eq!(read(&doc), 0.);
+}
+
+#[test]
+fn coupled_axes_follow_the_arrow_or_largest_body_motion() {
+    for factor in [1., 2.] {
+        let (mut doc, id) = scene(&format!(r#"<let id="$d" value="0"/><mesh id="$m" asset="cube" x="{{= $d}}" y="{{= $d * {factor}}}"/>"#));
+        let m = id("$m");
+        let s = look(id("$c"), DVec3::Z, Affine::IDENTITY);
+        let point = |x, y| s.project(DVec3::new(x,y,0.)).unwrap();
+        let rail = |d| DVec3::new(d, d*factor, 0.);
+        let mut drag = Drag::part(&doc, &s, &[m], Part::Move(0), point(1.,0.), 1.).unwrap();
+        doc.begin_gesture(&[m]);
+        for i in 1..=5 {
+            let d = i as f64 / 5.;
+            drag.update(&mut doc, point(1.+d,0.), false);
+            close(vec3(&doc,m,""),rail(d));
+        }
+        drag.update(&mut doc, point(1.,0.), false);
+        close(vec3(&doc,m,""),DVec3::ZERO);
+        drag.update(&mut doc, point(2.,0.), false);
+        doc.cancel_gesture();
+        close(vec3(&doc,m,""), DVec3::ZERO);
+        let mut drag = Drag::body(&doc, &s, &[m], DVec3::ZERO, false);
+        doc.begin_gesture(&[m]);
+        for (x,y,d) in [(1.,0.5,1.),(0.1,-1.,-1./factor),(0.,0.,0.),(1.,0.,1.)] {
+            drag.update(&mut doc, point(x,y), false);
+            close(vec3(&doc,m,""),rail(d));
+        }
+        doc.commit_gesture("rail", Actor::Human, 0).unwrap().unwrap();
+        close(vec3(&doc,m,""),rail(1.));
+        doc.undo(0).unwrap().unwrap();
+        close(vec3(&doc,m,""), DVec3::ZERO);
+    }
+}
+
+#[test]
+fn coupled_turn_and_scale_do_not_reset_their_driver() {
+    let (mut doc, id) = scene(r#"<let id="$a" value="0"/><let id="$b" value="1"/>
+        <mesh id="$m" asset="cube" rx="{= $a}" ry="{= 2 * $a}" sx="{= $b}" sy="{= $b}"/>"#);
+    let m = id("$m");
+    let s = look(id("$c"), ISO, Affine::IDENTITY);
+    let on = |p| s.project(p).unwrap();
+    let ring = |a: f64| on(DVec3::new(0.,a.cos(),a.sin()));
+    for (part, from, to, key, expected) in [
+        (Part::Turn(0),ring(0.6),ring(1.),"r",DVec3::new(0.4,0.8,0.)),
+        (Part::Scale(0),on(DVec3::X),on(DVec3::X*2.),"s",DVec3::new(2.,2.,1.)),
+    ] {
+        let start = vec3(&doc,m,key);
+        let mut drag = Drag::part(&doc, &s, &[m], part, from, 1.).unwrap();
+        doc.begin_gesture(&[m]);
+        for _ in 0..3 { drag.update(&mut doc, to, false); close(vec3(&doc,m,key),expected); }
+        drag.update(&mut doc, from, false);
+        close(vec3(&doc,m,key),start);
+        doc.cancel_gesture();
+    }
 }

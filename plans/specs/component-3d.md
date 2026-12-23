@@ -181,6 +181,13 @@ This generalises `space.rs`'s `Slide`, which does the same for kernel items alon
 and replaces it. Kernel items gain a `z` axis. Every drag previews live, Escape cancels
 it, and it is one undo.
 
+**Coupled axes.** Measure motion from the grab, in the part's parent frame.
+An arrow requests only the local axes its direction changes. When a body drag
+requests two axes that write the same input, the larger absolute local movement
+wins (X, then Y, then Z on a tie). The other axis follows its binding. Moving back
+to the grab restores the starting value, even after the leading axis changes.
+Scale and turn handles use the same rule within their respective axes.
+
 **The handles** (`gizmo.rs`) work on a `use` unchanged. On a part, an unlocked number gets
 its handle and writes the input or an override. A locked one gets none.
 

@@ -227,9 +227,11 @@ constrained leaf is not plain.
 
 LD-1 and LD-2 are small and independent. LD-3 and LD-4 fix failures a person can meet today by
 importing or deleting one map in a shared document. **Stop after LD-5 and measure again.** LD-6 is
-the costly one, touching the store, the sync protocol, undo, queries and the renderer. It should
-wait for a real scope that needs it: roughly 500 MB of snapshot, which is 1 GB of heap before a
-triangle is drawn.
+the costly one, touching the store, the sync protocol, undo, queries and the renderer. **It is
+wanted** (user, 2026-12-23), for large part assemblies among others. What it loads first is a policy
+kept apart from this machinery, by observed use:
+[partial-loading-by-use.md](../notes/partial-loading-by-use.md). Assemblies also need their mesh
+geometry moved out of the document into assets, since their parts are not plain leaves.
 
 **How to test LD-6 and LD-7.** Run each script against a full store and a partial one with a random
 set of chunks loaded. The loaded rows, the index and every complete query must be equal after each
@@ -238,8 +240,8 @@ cells.
 
 ## 10. Questions for the user
 
-1. **What is the largest scope you expect in the next year?** One map, or a lab's whole chip layout?
-   This decides whether LD-6 is needed at all.
+1. **What is the largest scope you expect?** Answered 2026-12-23: possibly very large part
+   assemblies, so LD-6 is worth building. Which parts to load stays open, to follow observed use.
 2. **Should old versions be kept?** LD-5 makes them cheap, since versions share unchanged chunks.
    The design above keeps only the current one and pinned ones.
 3. **Do links follow the target by default?** The design says yes, with pinning as a choice. A

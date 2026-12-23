@@ -56,7 +56,7 @@ work under a plan gets the next free number.
 | `PD` | [`handoff-product.md`](handoff-product.md) | its §4 subsections and items (`PD-4.2.3`); historical keys only |
 | `BL` | [`bitter-lesson/plan-1.md`](bitter-lesson/plan-1.md) (the bitter-lesson crusade, [`bitter-lesson/README.md`](bitter-lesson/README.md)) | `BL-1`–`BL-11` in plan 1 (built; `BL-8` run 2026-12-09); `BL-12`–`BL-23` in [`bitter-lesson/plan-2.md`](bitter-lesson/plan-2.md) (drafted 2026-12-09); historical keys only |
 | `AF` | [`agent-feedback/recommendations.md`](agent-feedback/recommendations.md) | `AF-1`–`AF-35` (the built-in agent's own feedback, sessions 2026-11-06 to 12-01; its Status section says what is fixed, what is left and why, and where to start) |
-| `LD` | [`specs/large-documents.md`](specs/large-documents.md) | `LD-1`–`LD-8` (designed 2026-12-22, not built): what large documents cost, chunked snapshots, room memory, partial loading and links between scopes |
+| `LD` | [`specs/large-documents.md`](specs/large-documents.md) | `LD-1`–`LD-8` (designed 2026-12-22, not built): what large documents cost, chunked snapshots, room memory, partial loading and links between scopes. What to load for which use: [`notes/partial-loading-by-use.md`](notes/partial-loading-by-use.md) |
 | `NA` | [`specs/native-agents.md`](specs/native-agents.md) | `NA-1`–`NA-7` (drafted 2026-12-14): native CLI agents (Claude Code, Codex, ACP) with Iron's chat and an `iron` MCP server, after T3 Code; supersedes `specs/agent-runtimes.md` |
 
 *Retired prefixes (consolidated into `EN` on 2026-11-22, preserved in git history):* `RE`, `DS`, `PT`.

@@ -84,7 +84,8 @@ fn the_library_recolours_its_cards_for_the_theme() {
     // dial's face, rim, track, needle, hub, reading and two scale labels
     // (its ticks are @muted, the same in both), ten of the Plot's baked
     // tokens (its frame, axes and titles: the kernel draws the rest, and a
-    // preview runs no kernel), and the energy
+    // preview runs no kernel), ten plot_panel strokes (eight grid lines,
+    // baseline and sample curve), and the energy
     // meter's face, rim, label and reading, the button's and the clock's
     // face, edge and text, the slider's label and value, and the field's
     // label, box, edge and entry, the callout's leader, point and note,
@@ -93,7 +94,7 @@ fn the_library_recolours_its_cards_for_the_theme() {
     // the cursor dot), whose dark value is the accent's. plot_grid,
     // plot_line and plot_area draw only from data, so their previews are
     // empty paths, which bound nothing: no preview, nothing to recolour.
-    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 2 + 4 + 3 + 3 + 2 + 4 + 3 + 2 + 3);
+    assert_eq!(dark.len(), standard::ENTRIES.len() * 3 + 1 + 1 + 8 + 10 + 10 + 2 + 4 + 3 + 3 + 2 + 4 + 3 + 2 + 3);
     store.apply_session(dark).unwrap();
     assert!(standard::library_theme_ops(store.tree(), false).is_empty());
 }

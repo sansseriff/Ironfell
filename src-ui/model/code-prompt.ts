@@ -242,6 +242,7 @@ interface Tx {
   /** Place a library or defined component (std:slider, std:plot, or a Ref/name from defineComponent).
    *  Without width it is CSS's width: auto: its own width, or its stack's when that stretches (the default) or
    *  flexGrow gives it room; a width fixes it. Sliders, fields and buttons draw their label inside their box.
+   *  std:plot_panel fixes the data rectangle to the given box, with labels outside. Link stacked panels using the same xs, x_min and x_max.
    *  std:plot accepts open Recharts-style children placed inside it: std:plot_area (fill-between band), std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid.
    *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
    *  overrides: per-instance overrides of a child part's port, e.g. { s2: { R: 2200 } }. Returns a Ref whose .out(port) reads its outputs. */
@@ -348,6 +349,16 @@ type SceneItem =
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
       // a line through 3D points (a ray; NaN breaks it), at most 2000
 
+type PlotAxis = { domain:[number,number]; scale?:'linear'|'log'; step?:number; count?:number; ticks?:number[]; format?:(v:number)=>string;
+  minor?:boolean|string; grid?:string|false; zero?:string; color?:string; label?:string; labels?:boolean; offset?:number; tickLength?:number; edge?:boolean; fontSize?:number };
+interface PlotPanel {
+  X(v:number):number; Y(v:number):number; R(v:number):number; grid:SceneItem[];
+  curve(key:string,xs:ArrayLike<number>,ys:ArrayLike<number>,style?:Paint,right?:boolean): SceneItem;
+  band(key:string,xs:ArrayLike<number>,low:ArrayLike<number>|number,high:ArrayLike<number>,fill:string,opacity?:number): SceneItem;
+  stack(xs:ArrayLike<number>,layers:[string,ArrayLike<number>,string][]): SceneItem[];
+  reference(key:string,axis:'x'|'y',at:number,style?:Paint): SceneItem;
+  point(key:string,x:number,y:number,style?:Paint & Partial<Interactive> & {r?:number}):SceneItem;
+}
 type Revolution = { segments?: number; start?: number; sweep?: number };
 type Sleeve = Revolution & { from: number; to: number; inner?: number; outer: number; steps?: number };
 interface MeshGeometry { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number>; uvs?: ArrayLike<number> }
@@ -376,6 +387,9 @@ interface Interactive {
 declare const ui: {
   size: { width: number; height: number };   // the box the layout gave this model (0: none set)
   points(p: Omit<Extract<SceneItem, { kind: 'points' }>, 'kind'>): SceneItem;
+  // The layers of std:plot_panel for annotated scenes. Include ...p.grid before p.curve(), p.band(), p.point() etc.
+  plot(o:{key:string;box:[number,number,number,number];x:PlotAxis;y:PlotAxis;right?:PlotAxis;baseline?:boolean}): PlotPanel;
+  niceStep(span:number,count?:number):number;
   // Local axis +X, angles from +Y toward +Z. Trace the outer wall toward +X. For sharp edges repeat points with explicit normals.
   lathe(o: Revolution & { profile: [x:number, radius:number, nx?:number, nr?:number][] }): MeshGeometry;
   tube(o: Sleeve): MeshGeometry;  // closed tube or sleeve, including cut walls for a partial sweep

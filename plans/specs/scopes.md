@@ -266,7 +266,7 @@ What streaming would additionally need, so it is recorded rather than designed: 
 loading unit smaller than a scope (a composition subtree, a chunk as in
 `render-cache.md`, or "what a narrative position needs"), and ops that apply to a
 partially loaded store. The second is the hard part, and is a reason to keep scopes
-reasonably small until then.
+reasonably small until then. [Large documents](large-documents.md) now designs both, with measured sizes.
 
 ## 9. Settled defaults and remaining questions
 

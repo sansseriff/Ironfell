@@ -22,6 +22,34 @@ use crate::registry::TypeId;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+/// The renderer and the problems list use the same document order and limits.
+pub fn lights(store: &crate::Store, page: NodeId, mut report: impl FnMut(NodeId, &'static str)) -> Vec<(NodeId, bool)> {
+    let tree = store.tree();
+    let mut ids = tree.nodes_with_in(page, crate::FacetKind::Light);
+    ids.sort_by_cached_key(|&id| tree.order_path(id));
+    let mut lights = vec![];
+    let mut taken = false;
+    for id in ids {
+        let field = |key: &str| store.resolved(id, key.parse().unwrap());
+        if crate::expand::in_repeat_template(tree, id) || field("light.visible") == Some(crate::Value::Bool(false)) { continue; }
+        if lights.len() == 8 {
+            report(id, "omitted, the page already has eight lights");
+            continue;
+        }
+        let mut shadow = field("light.shadow") == Some(crate::Value::Bool(true));
+        if shadow && field("light.kind").is_some_and(|v| v.as_str() == Some("point")) {
+            report(id, "only a sun or spot can cast shadows");
+            shadow = false;
+        } else if shadow && taken {
+            report(id, "shadow omitted, another light already casts shadows");
+            shadow = false;
+        }
+        taken |= shadow;
+        lights.push((id, shadow));
+    }
+    lights
+}
+
 /// Whether a composition is drawn as 2D vector content or as a 3D scene.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Dims {

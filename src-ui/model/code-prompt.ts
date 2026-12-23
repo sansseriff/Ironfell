@@ -216,6 +216,7 @@ interface ComponentSpec {
     repeat(parent: Ref, each: Out, build: (row: Ref, item: Out, index: Out) => void, options?: {name?: string; key?: string}): Ref;
     // In 3D, e.g. c.mesh(c.root, { asset: 'cube', position: [c.in('distance'), 0, 0], fill: '#128fd8' })
     mesh(parent: Ref, props: Record<string, unknown>): Ref; line3(parent: Ref, props: Record<string, unknown>): Ref;
+    light(parent: Ref, props: Record<string, unknown>): Ref; // same props as createNode(parent, 'light', ...)
     group(parent: Ref, props?: Record<string, unknown>): Ref;
     node(parent: Ref, type: string, props?: Record<string, unknown>): Ref; place(def: string | Ref, parent: Ref, o?: PlacementOpts & { inputs?: Record<string, unknown> }): Ref;
     kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref; output(name: string, value: Out): void }) => void;
@@ -281,6 +282,9 @@ interface Tx {
   // createNode and component builder node props accept 'affords.style'. Use 'select: inert' for
   // click-through decoration, 'select: through' for a container whose children are targets,
   // 'drag: none; edit: none' for selectable fixed artwork. 'select: none' still allows control input.
+  // 3D starter: const page = tx.createComposition('Stage','3d'); tx.set(page,{ground:'shadow'}); tx.createNode(page,'mesh',{asset:'cube',fill:'#128fd8'});
+  // Default key casts shadows. Replace key and fill with up to 8 lights, e.g. tx.createNode(page,'light',{kind:'spot',position:[2,4,3],rotation:iron.lookAt([2,4,3],[0,0,0]),color:'#fff1dc',intensity:18,range:12,cone:.6,shadow:true}).
+  // Local -Z, cone half-angle in radians. One sun or spot can cast shadows. Point lights cannot. Hide with visible:false.
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
   set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)
@@ -348,7 +352,7 @@ type SceneItem =
   | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane' | 'torus' | 'indexed'; pos: [number, number, number];
       geometry?: MeshGeometry;
       clip?: { plane: [number, number, number, number]; cap?: MeshGeometry };  // local ax+by+cz+d >= 0. Supply a section mesh for a filled cut.
-      rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean;
+      rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; castShadow?: boolean; // false for arrows, labels and ghosts. Still receives shadows.
       roughness?: number; metallic?: number } & Interactive  // 0..1 each (default matte 0.6 / glass 0.06, metallic 0); not with unlit
       // glass: smooth and see-through (a lens, a prism); color tints it;
       // unit primitives (box 1×1×1, cylinder axis y, diameter 1, height 1) scaled by scale; rot in radians; y up

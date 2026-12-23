@@ -160,7 +160,7 @@ struct Trace {
 impl Work {
     fn since(&self, old: &Self) -> Self {
         macro_rules! diff {
-            ($($key:ident),*)=>{Self{$($key:self.$key-old.$key,)*live_panels:self.live_panels,live_worlds:self.live_worlds,trace:None}}
+            ($($key:ident),*)=>{Self{$($key:self.$key-old.$key,)*live_panels:self.live_panels,live_worlds:self.live_worlds,shadow_maps:self.shadow_maps,trace:None}}
         }
         diff!(
             layout_ms,
@@ -193,6 +193,9 @@ impl Work {
             rebuilds,
             patches,
             object_rows,
+            light_writes,
+            shadow_passes,
+            shadow_draws,
             pose_rows,
             material_rows,
             geometry_bytes,

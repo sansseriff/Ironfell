@@ -209,10 +209,28 @@ another constant or asset. Bindings cannot reach into an instance; add an input 
 
 ## 9. Lights inside components
 
-A new `light` node (`kind` `sun`, `point` or `spot`; colour, intensity, range, cone,
-`shadow`) stands anywhere a mesh can, so a lamp can be a component whose switch is a
-port. Its details and the page's environment are `TD-6b` and `TD-7`. Tables of thousands of
-moving copies are not `use`s; they are [systems](systems.md).
+Schema 30 adds `light` with the same transform and slot as a camera. In a lamp
+component, bind `visible` to its switch. iron_engine takes up to eight visible
+lights in document order. With none, the default key and fill return. The sky
+and ground fill stay in either case. The problems list names omitted lights,
+extra shadow requests and requests for point shadows.
+
+* `kind` defaults to `sun`. Sun and spot shine along local −Z. Use
+  `iron.lookAt(position,target)` for rotation. The sun has constant strength.
+  Point and spot fall off with squared distance and fade to zero by `range`
+  (default 10 page units). A spot's `cone` is its half-angle in radians (0.6).
+* `color` defaults to white, `intensity` to 1 and `visible` to true. The first
+  sun or spot with `shadow` true casts shadows. Authored lights default to false.
+* `mesh.cast_shadow` defaults to true. Use false for arrows, labels and ghosts
+  that should still receive light, shadows and pointer input. Glass never casts.
+  An unlit surface can cast, as with the heatsink temperature field.
+* `composition.ground` defaults to `none`. With `shadow`, only the shadow
+  appears on a horizontal plane at the lowest visible mesh bound. Glass
+  contributes to this height. Lines, lights, cameras and meshes with
+  `cast_shadow` false do not. The plane has no node, pick target or camera bounds.
+
+The page environment is planned in `TD-7`. See [systems](systems.md) for
+large numbers of moving copies.
 
 ## 10. The agent and the SDK
 
@@ -221,7 +239,9 @@ moving copies are not `use`s; they are [systems](systems.md).
   and nested placement. A 3D code model creates its group without a 2D transform.
 * TD-3 will identify the instance and part in `iron.scene3d`, `pick` and `raycast`.
 * TD-4 will replace the monolithic coax kernel with a worked SDK example.
-* TD-6b will add `light` to the builder.
+* TD-6b adds `c.light(parent,props)`. Use `tx.createNode(page,'light',props)`
+  on a page. The SDK spelling of `mesh.cast_shadow` is `castShadow`, including
+  in `ui.mesh3d` and each item of `ui.copies`.
 
 ## 11. The earlier open questions, settled
 

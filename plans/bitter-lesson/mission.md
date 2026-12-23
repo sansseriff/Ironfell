@@ -42,7 +42,7 @@ tasks when a paid rerun is approved.
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
 | 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control, AF-48 guarded source workspace and native coax baseline | 🟡 Trace duplicate cutaway work and hidden-view demand. 🔴 Matched AF-48 cost comparison. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
-| 🟡 M4 · Creative freedom | Six design fixes, first blind comparison (web won 8/8) and shared 3D placement and rendering | 🟡 TD-2 passed review with coax timing undecided. 🔴 Change jacket colour without rebuilding the cable in TD-4. In parallel test 900 px reflow. |
+| 🟡 M4 · Creative freedom | Six design fixes, first blind comparison (web won 8/8) and shared 3D placement and rendering | 🟡 TD-6b lights and shadows await review. TD-2 passed with coax timing undecided. 🔴 Change jacket colour without rebuilding the cable in TD-4. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
 | 🟡 M6 · Long-lived projects | Local libraries, history and scripted baseline | 🔴 Real handoffs in C and pinned publishing after M3 and M1. |
 | 🟢 Native agents · NA-1–7 | PR 20 merged and packaged workspace verified | 🔴 Real registry installation and live provider reruns on master. |
@@ -358,8 +358,13 @@ shares the scene across cameras. On the same iron_engine setup the two panels
 matched fresh scenes after each edit at both densities. A rack move went from
 2,564 object rows visited to 128 pose rows written. A recolour writes one
 48-byte row. The TD-1 coupled drag fix passed review. The reviewer accepted
-TD-2 with coax timing undecided by the preset rule. Shadows and lights
-(TD-6b), transformed picking (TD-3) and the cable check (TD-4) await approval.
+TD-2 with coax timing undecided by the preset rule. The user then approved
+TD-6b. In iron_engine WebGPU on Chrome 159 and Apple M5, two panels shared
+one shadow map. Moving a rack drew it once and orbit or recolour drew it
+zero times. In iron_engine Metal on Apple M5 a fixed shadow edge stayed at
+182 over 60 frames. Next review the dark ground shadow and seek separate
+approval for the paid visual comparison. Transformed picking (TD-3) and
+the cable check (TD-4) await approval.
 
 🔴 Build on [3D components](../specs/component-3d.md) and the M2 trace.
 Use M3's authored definitions and asset references. Local placement can precede

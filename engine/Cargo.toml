@@ -19,7 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 glam = "0.32"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
-bytemuck = "1"
+bytemuck = { version = "1", features = ["derive"] }
 iron_text = { path = "../core/iron_text" }
 kurbo = "0.13.1"
 peniko = "0.6.1"

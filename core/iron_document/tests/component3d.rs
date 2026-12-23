@@ -102,11 +102,11 @@ fn both_pictures_one_edit_inputs_overrides_slots_and_detach() {
     let mut s = Store::load(&saved).unwrap();
     assert_eq!(saved, s.save());
     assert!(
-        Store::load(&saved.replacen("\"schema\": 29", "\"schema\": 28", 1))
+        Store::load(&saved.replacen("\"schema\": 30", "\"schema\": 29", 1))
             .err()
             .unwrap()
             .to_string()
-            .contains("schema 28 is not supported (this build reads only 29)")
+            .contains("schema 29 is not supported (this build reads only 30)")
     );
     let ops = definition::detach_ops(s.tree(), entity).unwrap();
     go(&mut s, ops);
@@ -311,4 +311,29 @@ fn parts_fixture_has_two_racks_each_with_a_nested_pin() {
         assert_eq!(meshes.len(), 128);
         assert_eq!(meshes.iter().filter(|n| n.path().len() == 3).count(), 1);
     }
+}
+
+#[test]
+fn lights_in_components_share_the_page_limits_in_document_order() {
+    let mut s = Store::new();
+    let ids = edit(&mut s, &PAIR.replace("<group y=\"1\">", "<group y=\"1\"><light id=\"$lamp\" name=\"lamp\" shadow=\"true\"/>"));
+    let room = ids["$room"];
+    let first = copy(ids["$a"], ids["$lamp"]);
+    let second = copy(ids["$c"], ids["$lamp"]);
+    at(&s, first, [10., 1., 0.]);
+    let extra = (3..=9).map(|i| format!(r#"<light id="$l{i}" in="{room}" name="lamp{i}" kind="point"/>"#)).collect::<String>();
+    let ninth = edit(&mut s, &extra)["$l9"];
+    let lights = |s: &Store| composition::lights(s, room, |_,_| {});
+    let problems = |s: &Store| s.problems().into_iter().filter(|p| p.kind == "light").collect::<Vec<_>>();
+    assert_eq!(lights(&s).len(), 8);
+    assert_eq!(lights(&s)[..2], [(first,true), (second,false)]);
+    let ps = problems(&s);
+    assert_eq!(ps.len(), 2);
+    assert!(ps[0].node == second && ps[0].message.contains("shadow"));
+    assert!(ps[1].node == ninth && ps[1].message.contains("lamp9"));
+    edit(&mut s, &format!(r#"<set id="{first}" visible="false"/>"#));
+    assert_eq!(lights(&s)[0], (second, true));
+    assert_eq!(lights(&s)[7], (ninth, false));
+    assert!(problems(&s).is_empty());
+    assert_eq!(lights(&Store::load(&s.save()).unwrap()), lights(&s));
 }

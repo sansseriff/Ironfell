@@ -173,6 +173,7 @@ interface ComponentBuilder {
   group(parent: NodeRef, props?: Record<string, unknown>): Ref;
   mesh(parent: NodeRef, props?: Record<string, unknown>): Ref;
   line3(parent: NodeRef, props?: Record<string, unknown>): Ref;
+  light(parent: NodeRef, props?: Record<string, unknown>): Ref;
   node(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
   place(def: string | Ref, parent: NodeRef, o?: PlacementOpts & { inputs?: Record<string, unknown> }): Ref;
   kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref;
@@ -271,7 +272,7 @@ function pose3(raw: Record<string, unknown>, place = false) {
 function solids(group: string): Intent[] {
   const f = (field: string) => bind(group + '.repeat.item.' + field);
   const axes = Object.fromEntries(['x','y','z','rx','ry','rz','sx','sy','sz'].map(k => ['transform3d.' + k, f(k + '3')]));
-  return [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.geometry': f('geometry'), 'mesh.look': f('look'), 'mesh.roughness': f('rough'), 'mesh.metallic': f('metal'), ...axes, 'fill.color': f('fill') } }];
+  return [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.geometry': f('geometry'), 'mesh.look': f('look'), 'mesh.cast_shadow': f('castShadow'), 'mesh.roughness': f('rough'), 'mesh.metallic': f('metal'), ...axes, 'fill.color': f('fill') } }];
 }
 
 function lines(group: string): Intent[] {
@@ -296,7 +297,7 @@ export function cssProps(raw: Record<string, unknown>, opts: { three?: boolean; 
   const out: Record<string, unknown> = {};
   const BOX: Record<string, string> = { width: 'size.w', height: 'size.h' };
   const CSS: Record<string, string> = {
-    ...BOX, fill: 'fill.color', fillOpacity: 'fill.opacity', stroke: 'stroke.color', strokeWidth: 'stroke.width',
+    ...BOX, castShadow: 'mesh.cast_shadow', fill: 'fill.color', fillOpacity: 'fill.opacity', stroke: 'stroke.color', strokeWidth: 'stroke.width',
     strokeDasharray: 'stroke.dash', strokeOpacity: 'stroke.opacity', opacity: 'appearance.opacity',
     fontSize: 'font.size', fontWeight: 'font.weight', fontFamily: 'font.family', textAlign: 'font.align',
     gap: 'layout.gap', rowGap: 'layout.row_gap', gridTemplateColumns: 'layout.columns', gridTemplateRows: 'layout.rows', ...LIMITS,
@@ -1145,6 +1146,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         mesh: (p, o) => builder.node(p, 'mesh', o),
         group: (p, o) => builder.node(p, 'group', o),
         line3: (p, o) => builder.node(p, 'line3', o),
+        light: (p, o) => builder.node(p, 'light', o),
         node: (parent, type, props = {}) => {
           const nr = this.ref(type, dims);
           addTmpl(parent, componentNode(type, { ...formulas(cssProps(props, { three, parentLayout: this.layoutOf(parent) })), id: nr.alias }), nr);
@@ -1487,7 +1489,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   async function txMeta() {
     const out = new Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>();
     const [data, theme] = await Promise.all([
-      inventory({ types: ['composition', 'group', 'mesh', 'line3', 'camera', 'empty', 'embed', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity', 'token'],
+      inventory({ types: ['composition', 'group', 'mesh', 'line3', 'camera', 'light', 'empty', 'embed', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity', 'token'],
         // Identifying a model's group needs its binding. Resolving repeat.each
         // would copy all live point coordinates across the bridge on every tx.
         leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal', 'repeat.each'],

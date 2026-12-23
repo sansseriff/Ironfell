@@ -86,6 +86,15 @@ export interface OpenedDocument { key: string; saved: string | null }
 
 const PAGE_LAYOUT_KEY = 'iron.workspace.v9';
 
+/** Why a document did not open, for a person: another version's format is
+ *  the one reason that needs more than the error's own words. */
+function openProblem(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return /schema \d+ is not supported/.test(text)
+    ? 'It was saved by a different version of Iron, and this version cannot read it. The saved copy has not been changed.'
+    : text;
+}
+
 export class DocumentClient {
   view = $state('');
   private documentLife = new AbortController();
@@ -98,6 +107,8 @@ export class DocumentClient {
   fidelity: Fidelity = $state('full');
   depth: number | null = $state(null);
   error = $state('');
+  /** Why the document the page asked for did not open, for App's dialog. */
+  openProblem = $state('');
 
   // What the pointer picked and hovers, as node ids (pushed by the engine).
   selection: string[] = $state([]);
@@ -523,16 +534,21 @@ export class DocumentClient {
         try { await this.scopes.boot({ file }); return; }
         catch (error) {
           await this.scopes.boot({ create: 'empty' });
-          this.error = String(error);
+          this.openProblem = openProblem(error);
           return;
         }
       }
       const exporting = q.has('export');
       const wanted = target();
       const r = await this.scopes.boot(wanted).catch(async error => {
-        // A shared document's address, for someone who may not open it.
-        const who = 'open' in wanted && !this.scopes!.active ? await account() : undefined;
-        if (who === undefined) throw error;
+        // A shared document's address, for someone who may not open it. A
+        // document kept here fails for its own reasons, which the page says.
+        const elsewhere = 'open' in wanted && !this.scopes!.active && !await this.scopes!.has(wanted.open);
+        const who = elsewhere ? await account() : undefined;
+        if (who === undefined) {
+          this.openProblem = openProblem(error);
+          throw error;
+        }
         return who ? 'missing' as const : 'signed out' as const;
       });
       if (r === 'signed out') { location.replace(signInUrl()); return; }

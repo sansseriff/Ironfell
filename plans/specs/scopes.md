@@ -666,6 +666,8 @@ that does not answer in JSON has no accounts, so a static host looks as it alway
   joins it, and keeps the local copy as its cache.
 - A shared document's address opens it anywhere. Signed out, it asks to sign in and comes back.
   Without access it goes to the scopes page.
+- A document kept on this computer that does not open (another version's format, a damaged file)
+  says why in a dialog, which leads back to the scopes page. The stored copy is left alone.
 - Publish shares with the person's own place or an organisation they may write to. The name goes
   along (`?name=`), and renaming a shared document renames it for everyone (`PATCH`). A snapshot
   has no name in it.

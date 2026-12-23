@@ -11,7 +11,7 @@ pub struct Shape {
     pub geometry: Rc<Geometry>,
     lo: Vec3,
     hi: Vec3,
-    tree: OnceCell<Tree>,
+    tree: Rc<OnceCell<Tree>>,
 }
 
 #[derive(Clone)]
@@ -57,13 +57,23 @@ impl Model {
                 hash.ok_or_else(|| format!("{id}.mesh.image is not a valid image asset"))
             })
             .transpose()?;
-        if let Some(old) = old.filter(|old| old.asset == asset && old.data == data) {
+        if let Some(old) = old.as_ref().filter(|old| old.asset == asset && old.data == data).cloned() {
             return Ok(Self { photo, ..old });
         }
         let shape = match asset.as_str() {
             "indexed" => {
                 let made = data.as_ref().ok_or("missing mesh.geometry".to_owned()).and_then(indexed);
-                Shape::new(made.map_err(|e| format!("invalid indexed geometry: {id}: {e}"))?)?
+                let geometry = made.map_err(|e| format!("invalid indexed geometry: {id}: {e}"))?;
+                if let Some(prev) = &old
+                    && prev.asset == asset
+                    && let (Some(before), Some(after)) = (&prev.data, &data)
+                    && ["positions", "indices"].iter().all(|k| before.field(k) == after.field(k))
+                {
+                    let shape = &prev.shape;
+                    Rc::new(Shape { geometry: Rc::new(geometry), lo: shape.lo, hi: shape.hi, tree: shape.tree.clone() })
+                } else {
+                    Shape::new(geometry)?
+                }
             }
             "image" => Shape::new(card(data.as_ref().unwrap()))?,
             "line3" => Shape::new(line(data.as_ref()).ok_or("a 3D line needs two points")?)?,
@@ -196,6 +206,12 @@ pub fn indexed(value: &Value) -> Result<Geometry, String> {
         }
         normals.into_iter().map(Vec3::normalize_or_zero).collect()
     };
+    if let Some(uvs) = field("uvs")? {
+        if uvs.len() != count * 2 {
+            return Err(size("uvs", uvs.len()));
+        }
+        finite("uvs", &uvs)?;
+    }
     let colors = field("colors")?;
     if let Some(c) = &colors {
         if c.len() != count * 4 {
@@ -325,7 +341,7 @@ impl Shape {
         if !geometry.vertices.iter().all(|v| point(v).is_finite()) || !lo.is_finite() {
             return Err("its geometry is not finite".into());
         }
-        Ok(Rc::new(Self { geometry: Rc::new(geometry), lo, hi, tree: OnceCell::new() }))
+        Ok(Rc::new(Self { geometry: Rc::new(geometry), lo, hi, tree: Rc::default() }))
     }
     pub fn center(&self) -> Vec3 {
         (self.lo + self.hi) * 0.5

@@ -73,3 +73,54 @@ time separately from computation, document publication and GPU writes.
 Exercise clipped and unclipped picks, changing just colors, moving the
 section, changing topology, reordering copies and replacing the document.
 Compare warm images to full redraws in iron_engine and check one undo.
+
+## Binary columns in iron_engine
+
+22 December 2026 · The worker snapshots indexed columns as Float32Array
+and Uint32Array and transports typed named data the same way. The packet
+begins with point XY, then one range per distinct typed array. The layout
+carries the count of XY values and the length and numeric type of each
+range. Uint32 values are copied bit for bit. The node and request sequence
+identify the packet for the duration of the Wasm call. Replies larger than
+the shared queue travel by structured clone. The web packet limit is 32
+million 32-bit values per reply. The native JSON adapter uses plain arrays.
+
+Rust restores numeric series, sharing repeated references and keeping
+equal columns at the same record path by Arc. A reorder can miss that
+optimization. Resolved data still serves document reads and queries. The
+GPU retains separate positions, normals, RGBA and indices. A matching
+draw slot can share any unchanged buffer with its previous revision.
+Every camera keeps the streams its own frame uses. Picking keeps the
+triangle tree on changes to the color field. The CPU still assembles
+interleaved vertices on a new field. UVs are validated and carried as
+data, awaiting texture sampling.
+
+On the same M5 with iron_engine, the first binary run reduced cut collection
+from 11.0 to 2.7 ms per draw and the last answer from 1,846 to 758 KiB.
+Airflow delivered 43 heatsink answers/s with zero drops. Doublet answers
+shrank from 563 to 203 KiB. These include metadata and raw bytes. The
+transport still sends a complete snapshot on each model evaluation.
+The native forward pass check changed alpha on a triangle and moved it.
+It uploaded 48 B of RGBA and 160 B of object data and kept all other
+streams. Reorder, a second camera, cached pixels and retirement passed.
+Next keep the heatsink body independent of the section input.
+
+After independent review the worker shares a snapshot between a raw
+named geometry and its scene copies. It rejects nonfinite named floats
+before publishing, preserves other numeric views as ordinary arrays, and
+expands only the selected downstream input. The engine worker defers that
+expansion until an actual retry. In the reviewed 2× run the cut waited
+2.8 ms/draw. Six smoke assertions and retained demo, boxes and parts passed.
+
+| iron_engine WebGPU · drawn/s, 1.5 s | After live drags | Binary streams |
+|---|---:|---:|
+| Airflow | 27.3 | 43.3 |
+| Section | 46 | 50.7 |
+| Beam load | 43.3 | 41.3 |
+| Doublet rim | 54 | 57.3 |
+| Filter | 42.7 | 42 |
+| Solar peak | 19.3 | 19.3 |
+| Coax | 60.7 | 60.7 |
+| Ising | 60 | 60 |
+
+Single runs on the same M5. Small differences can reflect timing noise.

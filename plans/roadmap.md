@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Binary kernel geometry](specs/kernel-geometry.md#binary-columns-in-iron_engine) | 2026-12-22 · iron_engine carries typed arrays without JSON and retains GPU streams independently. Heatsink cut collection fell from 11.0 to 2.7 ms per draw. Next separate the section from the body. |
 | [Live demo drags](specs/demo.md#5-live-model-drags) | 2026-12-22 · iron_engine shows the lens and ray trace during a stroke, from zero to 50.7–54.7 redraws/s. Linked beam and Ising runs now match their upstream counts. Solar draws each tenth of a kW. Next move geometry off JSON. |
 | [Agent pictures, narrative and Layers](rendering/implementation/test-cleanup.md#operations-iron_engine-does-not-implement) | 2026-12-21 · iron_engine restored 28 operations. Pictures match composition points exactly in Chrome at 1× and 2×. 42 scripts for the retired renderer deleted. Rooms, 3D SDK queries and diagnostics remain. |
 | [Large SVG import](rendering/implementation/qualification.md#large-svg-import-in-iron_engine) | 2026-12-21 · iron_engine no longer crashes on strokes that kurbo returns as NaN. At 50k nodes a pan frame went from 35 to 8.7 ms, zoom from 78–134 to 7.4 ms and a drag from 29.4 to 4.5 ms of engine CPU. The watched-ID flood is gone. Three real files now deliver 56–60 frames/s in a 2800×1450 window at 2×, so no raster tiles. The Paris map appears 1.5 s after import, was ~7 s. |

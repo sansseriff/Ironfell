@@ -36,7 +36,8 @@ try {
   const shot = async () => {
     await settled(page);
     const b = await page.locator('[data-panel-id="light"]').boundingBox();
-    return page.screenshot({ clip: { x: b.x + 4, y: b.y + 40, width: b.width - 8, height: b.height - 80 } });
+    // Leave out the floating toolbar, whose CSS shadow can vary by one level.
+    return page.screenshot({ clip: { x: b.x + 4, y: b.y + 40, width: b.width - 8, height: b.height - 140 } });
   };
   const colors = {};
   for (const [name, attrs] of [

@@ -266,7 +266,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `bun run native:build`, warm, after a `src-native` source or `test/*.js` change (agent host, 2026-12-14) | ~2–2.3 min (2m 20s) |
 | ⏱ `bun run native:build`, after shared engine + native IPC changes | ~2 min (1m 59s, 2026-11-04) |
 | ⏱ `bun run native:dmg`, cold (`native-release`: fat LTO, one codegen unit; app + `.dmg` in `target/aarch64-apple-darwin/native-release/bundle/`) | ~11 min (11m 04s, 2026-12-16); warm rebuilds still relink the whole graph |
-| native Rust bin tests, warm (2 mailbox + 5 frame-budget checks) | ~3 s |
+| native Rust bin tests, warm (7 mailbox + 5 frame-budget checks) | ~3 s |
 | ⏱ native Rust bin tests, cold test/build feature graph | ~2 min (2m 00s for native connection test, 2026-11-04) |
 | ⏱ first standalone Bevy/winit dependency build | ~3 min |
 | standalone Bevy control rebuild, warm | ~2 s |
@@ -274,12 +274,15 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | five-second Metal HUD report of the host via System Events (`.agents/latency/standalone-hud/capture-host.sh`) | ~25 s |
 | native CPU pacing capture, with unlocked screen | ~25 s plus startup |
 | `zsh benchmarks/coax-drag/run.sh` ([fixture and dev-opt build](../../../benchmarks/coax-drag/README.md)) | ~70–90 s after build, keep the native window visible. Expect `IRON_NATIVE_TEST` with 15 passing checks, no errors and four condition summaries with plot samples. The runner stops after 180 s. |
-| packaged native workspace self-test (23 checks, including reload/mode) | ~19–23 s |
+| ⏱ iron_engine `bun run native:build`, Apple M5 dev-opt | ~39–45 s after JS probe edits, ~90 s after shared Rust, ~2m30 cold |
+| packaged iron_engine workspace self-test (23 checks, including Metal and reload) | ~15–23 s |
+| iron_engine demo test, Apple M5 dev-opt Metal + Chrome 159 fast WebGPU | ~13 s native + ~11 s web |
+| iron_engine adaptive latency sweep (solo, panels, full) | ~44 s total, unlocked display, moves the mouse |
 | packaged native filming self-test (14 checks, warm) | ~4 s |
 | `validate-layers.py`, six native GPU readback controls | ~25 s when drawables are available |
 | five-second Metal HUD report, including startup/menu/countdown | ~15–30 s |
 | `latency-film.ts`, three runtime/DPR configurations per backend | ~10–15 s |
-| `latency-view.ts`, two runtimes × two layouts, DPR 2, plus the menu | ~15 s (15.4 s, 2026-11-05) |
+| `latency-view.ts`, two runtimes × three layouts, DPR 2, plus the menu | ~24 s (23.5 s, iron_engine Chrome 159, 2026-12-22) |
 | `latency-measure.ts`, one run (OS pointer, hands off) | ~15 s (Chrome launch, 6 s sweep, analysis) |
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2` (8 runs) | ~3 min |
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2`, worker+main × solo+panels+full (12 runs) | ~4 min |
@@ -2018,18 +2021,38 @@ pixels: automatic stroke bounds update after edits; explicit frame clips pass
 no page errors
 ```
 
-## Native feasibility target (2026-10-16)
+## Native iron_engine (TD-10, 2026-12-22)
 
-See `src-native/README.md` for build, packaged self-test and opt-in concurrency
-commands. The normal target is native Rust/Metal under the shared Svelte shell;
-it does not load wasm. Keep the existing web smoke above as a regression gate.
+See [the macOS host](../../../src-native/README.md) for build and pacing.
+The shared Svelte shell sits above Metal. Run the ordinary web smoke too.
+After `bun run native:build`, with Vite serving a matching `bun run wasm`,
+run these from the repository root, one window at a time.
 
-Native pacing diagnostics are documented in that README. The normal window is
-opaque and only the HTML overlay is transparent. `IRON_NATIVE_PRESENTATION`
-confirms actual Metal layer settings: default FIFO/2 has display sync on and three
-drawables; the opt-in Immediate/2 comparison has sync off and three. Timing traces
-measure CPU scopes, not displayed input latency. Do not report the acquisition
-improvement as an event-to-photon measurement or declare the latency waves fixed.
+```sh
+export NATIVE_BIN="$PWD/target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"
+IRON_NATIVE_SELF_TEST=1 "$NATIVE_BIN"
+mkdir -p .agents/native-demo
+export IRON_NATIVE_DRAG_TRACE_OUT="$PWD/.agents/native-demo/report.json"
+IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_DEMO_TEST=1 "$NATIVE_BIN"
+(cd .claude/skills/run-iron && BASE=http://localhost:5173/Ironfell/ bun native-demo.mjs "$IRON_NATIVE_DRAG_TRACE_OUT")
+```
+
+Expect 23 passing workspace checks, then seven nonblank 1440×900
+composition captures. The driver pauses Ising and coax through document
+ops, reloads the snapshot, checks the latest reply per model and compares
+each RGBA channel to Chrome (maximum difference one level). It reports
+superseded requests separately and resumes the coax clock for 1.5 seconds.
+Compare the saved PNGs in `.agents/native-demo/{native,web}`. These pictures
+exclude OS and webview chrome.
+
+The following **moves the mouse** and uses screen recording and Accessibility.
+Check in first. Leave the main display unlocked and hands off. Discard any
+run flagged for interference. This measures screen capture lag.
+
+```sh
+scripts/latency/build.sh
+(cd .claude/skills/run-iron && BROWSER=native MODES=adaptive LAYOUTS=solo,panels,full bun run latency-measure.ts)
+```
 
 The native cursor probe (`IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_CURSOR_TEST=1`) has
 six passing checks: pen event → CSS, packaged cursor loading, native 64px raster,

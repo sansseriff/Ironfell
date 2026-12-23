@@ -353,6 +353,19 @@ impl Queries {
         self.acting.remove(&seq)
     }
 
+    /// A replacement host has no outstanding jobs. Reissue unanswered
+    /// reads with fresh sequence numbers, never replay an action.
+    pub(crate) fn disconnect(&mut self) {
+        self.acting.clear();
+        for n in &self.waiting {
+            if let Some(state) = self.states.get_mut(n)
+                && state.pending.take().is_some()
+            {
+                state.asked = None;
+            }
+        }
+    }
+
     /// The queries the next advance visits.
     pub fn to_visit(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.dirty.iter().chain(&self.waiting).copied()

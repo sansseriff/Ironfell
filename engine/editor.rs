@@ -392,6 +392,32 @@ impl Editor {
             keymaps: BTreeMap::new(),
         }
     }
+    /// A new shell owns all panel and input state. Keep the document and
+    /// history, discard the old reader and withdraw unfinished gestures.
+    pub fn reset_session(&mut self) {
+        self.finish(true);
+        self.finish_text(true);
+        self.finish_crop(true);
+        self.doc.cancel_gesture();
+        self.cancel_captures();
+        self.doc.disconnect_models();
+        self.specs.clear();
+        self.sync_views();
+        self.left.clear();
+        self.interests.clear();
+        self.all = false;
+        self.modifiers = 0;
+        self.panning = false;
+        self.pressed = None;
+        self.reset = true;
+        self.changed = true;
+        self.refresh = true;
+        self.reset_input();
+    }
+    pub fn presents(&self) -> u64 { self.work.presents }
+    pub fn has_views(&self) -> bool { !self.views.is_empty() }
+    pub fn dragging(&self) -> bool { self.gesture.is_some() || self.doc.active_gesture().is_some() }
+
     pub fn resize(&mut self, size: [u32; 2]) {
         self.size = size;
         self.changed = true;
@@ -1025,7 +1051,6 @@ impl Editor {
                             .as_ref()
                             .is_some_and(|gpu| gpu.hit_changed(v, v.world(self.pointer)))
                     });
-            self.revision += 1;
             self.changed = retry || again;
         }
         self.report();
@@ -1043,7 +1068,12 @@ impl Editor {
             .map(|f| json!({"family":f.name,"file":f.file}))
             .collect();
         if !fonts.is_empty() {
+            let generation = iron_text::engine().generation();
             self.host.emit(json!({"ty":"fonts","fonts":fonts}));
+            // A bundled family can arrive synchronously inside the callback.
+            if iron_text::engine().generation() != generation {
+                self.fonts_changed();
+            }
         }
         if authored && !reset {
             self.host.emit(json!({"ty":"documentChanged","version":version}));
@@ -1053,6 +1083,12 @@ impl Editor {
             self.host.emit(json!({"ty":"selection","list":self.selection}));
         }
         let nodes = delta.nodes();
+        // The narrative follows resolved document values, including previews
+        // and model answers. Moving session chrome has its own sessionVersion
+        // and must not pull every hidden page a narrative mentions.
+        if reset || authored || nodes.iter().any(|n| !n.is_session()) {
+            self.revision += 1;
+        }
         if authored
             || reset
             || structure
@@ -1176,6 +1212,7 @@ impl Editor {
                     Err(error) => json!({"ok":false,"error":error}),
                 }
             }
+            "latency" => self.latency(args)?,
             "picture_poll" => {
                 let (ticket, cancel) =
                     serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
@@ -1574,6 +1611,11 @@ impl Editor {
         let delta = at - self.pointer;
         self.pointer = at;
         self.hover_dirty |= delta != kurbo::Vec2::ZERO;
+        if delta != Vec2::ZERO && self.views.iter().any(|v| v.page.is_session()
+            && self.specs.get(&v.id).is_some_and(|(s, _)| s == iron_document::standard::LATENCY))
+        {
+            self.changed = true;
+        }
         if self
             .last_press
             .is_some_and(|(p, _)| p.distance(at) > 4. * self.dpr)

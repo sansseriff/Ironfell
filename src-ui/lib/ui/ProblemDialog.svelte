@@ -1,10 +1,10 @@
 <script lang="ts">
   // What went wrong with an action whose menu has already closed.
   import { AlertDialog } from "bits-ui";
-  let { problem = $bindable(""), title }: { problem?: string; title: string } = $props();
+  let { problem = $bindable(""), title, onClose }: { problem?: string; title: string; onClose?: () => void } = $props();
 </script>
 
-<AlertDialog.Root open={!!problem} onOpenChange={(o) => { if (!o) problem = ""; }}>
+<AlertDialog.Root open={!!problem} onOpenChange={(o) => { if (!o) { problem = ""; onClose?.(); } }}>
   <AlertDialog.Portal>
     <AlertDialog.Overlay class="ui-dialog-overlay" />
     <AlertDialog.Content class="ui-dialog" data-problem>

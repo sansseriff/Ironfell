@@ -9,6 +9,8 @@
   import WelcomeOverlay from "./agent/WelcomeOverlay.svelte";
   import { isNativeHost } from "./runtime/native_host";
   import { agentClient } from "./agent/client.svelte";
+  import ProblemDialog from "./lib/ui/ProblemDialog.svelte";
+  import { scopesUrl } from "./route";
 
   let canvasEl: HTMLCanvasElement;
 
@@ -18,6 +20,11 @@
     if (!agentsEnabled) return;
     agentClient().setDocumentId(controllerManager.docClient.scope.current?.id);
   });
+
+  // With no document behind the dialog there is nothing to edit: go to the list.
+  const leaveFailedOpen = () => {
+    if (!controllerManager.docClient.scope.current) location.replace(scopesUrl());
+  };
 
   onMount(() => {
     controllerManager.boot(canvasEl);
@@ -51,6 +58,8 @@
   <LinkPopover />
   <CanvasMenu />
   <WelcomeOverlay />
+
+  <ProblemDialog bind:problem={controllerManager.docClient.openProblem} title="This document did not open" onClose={leaveFailedOpen} />
 
   <BackendWarning
     backend={controllerManager.showBackendWarning}

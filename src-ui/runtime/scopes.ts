@@ -318,6 +318,12 @@ export class Scopes {
     });
   }
 
+  /** Whether this browser holds the scope, so failing to open it says
+   *  something about the document and not about who may read it. */
+  async has(id: string): Promise<boolean> {
+    return !!await this.storage.read(id);
+  }
+
   /** Whether a scope is open: a restarted engine reopens it (`reopen`). */
   get active(): boolean {
     return this.current !== null;

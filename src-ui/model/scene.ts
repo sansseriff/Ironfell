@@ -44,6 +44,7 @@ export interface Interactive {
 
 type Paint = { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number };
 
+type Clip = { plane: [number, number, number, number]; cap?: Geometry };
 type Geometry = { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number>; uvs?: ArrayLike<number> };
 
 import { INDEXED_MESH_LIMITS, INDEXED_MESH_SHAPE } from '../runtime/protocol.generated';
@@ -99,7 +100,7 @@ export type SceneItem =
   | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
   | ({ kind: 'raster'; x: number; y: number; width?: number; height?: number; cols: number; rows: number; values: ArrayLike<number>;
        colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
-  | ({ kind: 'mesh3d'; shape: MeshShape; geometry?: Geometry; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; roughness?: number; metallic?: number } & Interactive)
+  | ({ kind: 'mesh3d'; shape: MeshShape; geometry?: Geometry; clip?: Clip; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; roughness?: number; metallic?: number } & Interactive)
   | ({ kind: 'polyline3'; points: [number, number, number][]; color?: string; opacity?: number } & Interactive);
 
 /** What the scene group's template reads: one record per drawn item. */
@@ -113,7 +114,7 @@ export interface SceneRecord {
   fill: string; stroke: string; sw: number; dash: string; op: number;
   text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
   /** 3D: position, rotation (radians), scale, colour, primitive; null geometry means no custom buffers. */
-  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | null;
+  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | { surface: Geometry | null; clip: Clip } | null;
   /** 3D: roughness and metallic, 0..1; null keeps the look's own. */
   rough?: number | null; metal?: number | null;
   drag?: Record<string, unknown>;
@@ -513,6 +514,14 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           if (!MESH_SHAPES.includes(m.shape)) throw new Error(`${where}: shape must be box, cylinder, sphere, plane, torus or indexed`);
           if (m.shape !== INDEXED_MESH_SHAPE && m.geometry !== undefined) throw new Error(`${where}: geometry requires shape ${INDEXED_MESH_SHAPE}`);
           rec.geometry = m.shape === INDEXED_MESH_SHAPE ? indexedGeometry(m.geometry, where, columns) : null;
+          if (m.clip !== undefined) {
+            const plane = m.clip?.plane;
+            if (!Array.isArray(plane) || plane.length !== 4 || !plane.every(v => Number.isFinite(v) && Number.isFinite(Math.fround(v))) ||
+                !plane.slice(0,3).some(v => Math.fround(v) !== 0)) throw Error(`${where}: clip.plane needs four finite values and a nonzero normal`);
+            const clip: Clip = { plane: [...plane] };
+            if (m.clip.cap !== undefined) clip.cap = indexedGeometry(m.clip.cap, where + '.clip.cap', columns);
+            rec.geometry = { surface: rec.geometry, clip };
+          }
           rec.shape = m.shape === 'box' || m.shape === 'plane' ? 'cube' : m.shape;
           rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
           if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];

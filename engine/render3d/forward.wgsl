@@ -45,6 +45,8 @@ fn direction(v: vec3f) -> vec3f {
     // Outside any branch, where the sampler can tell how fast it moves.
     let texel = textureSample(picture, smooth_edge, v.normal.xy);
     let obj = objects[v.id];
+    // Last column is unused by normal directions. (0,0,0,1) keeps the whole surface.
+    if dot(obj.normal[3], vec4f(v.world, 1)) < 0. { discard; }
     if pictured(obj) {
         // Shared with 2D pages: display values times alpha. This target is linear.
         let c = texel.rgb / max(texel.a, 1e-4);

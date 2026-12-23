@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Sections](specs/kernel-geometry.md#sections-in-iron_engine) | 2026-12-22 · iron_engine clips a retained solid on the GPU. The heatsink samples temperature on a filled section. Next reuse geometry across copies. |
 | [Binary kernel geometry](specs/kernel-geometry.md#binary-columns-in-iron_engine) | 2026-12-22 · iron_engine carries typed arrays without JSON and retains GPU streams independently. Heatsink cut collection fell from 11.0 to 2.7 ms per draw. Next separate the section from the body. |
 | [Live demo drags](specs/demo.md#5-live-model-drags) | 2026-12-22 · iron_engine shows the lens and ray trace during a stroke, from zero to 50.7–54.7 redraws/s. Linked beam and Ising runs now match their upstream counts. Solar draws each tenth of a kW. Next move geometry off JSON. |
 | [Agent pictures, narrative and Layers](rendering/implementation/test-cleanup.md#operations-iron_engine-does-not-implement) | 2026-12-21 · iron_engine restored 28 operations. Pictures match composition points exactly in Chrome at 1× and 2×. 42 scripts for the retired renderer deleted. Rooms, 3D SDK queries and diagnostics remain. |

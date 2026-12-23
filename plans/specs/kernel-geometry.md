@@ -17,7 +17,9 @@ ui.mesh3d({
 
 Keep the existing indexed geometry input. Positions and optional normals
 are XYZ triples, optional colors are linear RGBA in [0,1], and indices are
-zero-based triangle triples. Use Float32Array and Uint32Array respectively.
+zero-based triangle triples. Reserve optional `uvs` for two finite texture
+coordinates per vertex. Transport and retain them independently of colors.
+Texture sampling belongs to the materials work. Use Float32Array and Uint32Array respectively.
 Ordinary numeric arrays work too. Validate before narrowing. Repeated keys
 identify items within a model across evaluations. The key alone never
 proves equality. Each answer describes the whole scene, including after a
@@ -25,7 +27,13 @@ worker restart, undo, stale delivery, removal or reorder.
 
 ## Transport and retention
 
-Send the numeric columns separately from JSON metadata. Publish the packet
+Send the numeric columns separately from JSON metadata. This applies to
+named outputs too. A component can return `{ data: { sleeve: geometry } }`
+and bind a template mesh to that record. Address the columns by references
+in the answer, independent of scene indices. One source array shared by
+several items occupies one packet range. Reuse the previous Arc when the
+same column is equal at publication. Keep positions in a separate GPU
+buffer so a depth pass can bind them alone. Publish the packet
 and the rest of the answer together under the model node and Store request
 sequence. The ordinary message path for oversized answers or unavailable
 shared memory carries the same typed columns. Snapshot arrays before the
@@ -43,7 +51,9 @@ distinct selections, alpha ordering and lifetimes across cameras.
 
 Optional `clip.plane` gives a local-space half-space. Keep points where
 `dot(plane.xyz, position) + plane.w >= 0`. Reject a zero normal. Clip on
-the GPU and use the same half-space for picking. Optional `clip.cap` is
+the GPU and use the same half-space for picking. Resolve the plane to world
+space for each draw so a section owned by a parent can cut transformed
+children in a common frame. A cap picks as the item it closes. Optional `clip.cap` is
 indexed geometry on the section with its own normals and vertex colors.
 A kernel can sample the interior field there, including between surface
 samples. A translated plane alone cannot infer interior temperatures.
